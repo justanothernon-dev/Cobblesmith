@@ -4,7 +4,7 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 
 ## Where it stands
 
-The repository currently holds the Swift Package Manager scaffold (`granny` and `GrannyCore`), macOS CI (`swift build`, `swift test`, and `swiftlint --strict`), post-edit checks, repository and Apple Notes skills, and the `photos` skill. Component designs and upstream package selections are being mapped before implementation.
+The repository currently holds the Swift Package Manager scaffold (`granny` and `GrannyCore`), macOS CI (`swift build`, `swift test`, and `swiftlint --strict`), post-edit checks, repository and Apple Notes skills, the `photos` skill, and the settled Wave 1 platform architecture in [GLOSSARY.md](GLOSSARY.md) and [`docs/adr/`](docs/adr/). Wave 1 implementation (`messages`, `transcribe`, `memos`, `authorize`, `doctor`, and the macOS install script) comes next.
 
 ## Development
 
