@@ -4,7 +4,7 @@ status: accepted
 
 # Split domain engines into sibling modules above a slim `GrannyCore`
 
-GrannySwift integrates macOS capabilities with System Integrity Protection enabled across three routes: direct Apple frameworks (`Contacts`, `EventKit`, `AVFoundation`, read-only `SQLite3`), linked open-source Swift packages where Apple has no public framework or heavy ML internals exist (`beeper/platform-imessage`, `FluidInference/FluidAudio`, `mattt/TSRP`), and standalone external tools with zero pass-through Swift wrapper where upstream tools already cover rich workflows (`sweetrb/apple-notes-mcp`, `viticci/remctl`, `osxphotos`). Within the Swift package (`swift-tools-version: 6.2`, macOS 15.1+), one `granny` executable links slim `GrannyCore` alongside isolated domain modules (`GrannyMessages`, `GrannyTranscription`, and later `GrannyCalendar`).
+GrannySwift integrates macOS capabilities with System Integrity Protection enabled across three routes: direct Apple frameworks (`Contacts`, `EventKit`, `AVFoundation`, read-only `SQLite3`), linked open-source Swift packages where Apple has no public framework or heavy ML internals exist (`beeper/platform-imessage`, `FluidInference/FluidAudio`, `mattt/TSRP`), and standalone external tools with zero pass-through Swift wrapper where upstream tools already cover rich workflows (`sweetrb/apple-notes-mcp`, `viticci/remctl`, `osxphotos`). Within the Swift package (`swift-tools-version: 6.2`, macOS 15.1+), one `granny` executable links slim `GrannyCore` alongside isolated domain modules (`GrannyMessages`, `GrannyTranscription`, `GrannyCalendar`, and `GrannyContacts`).
 
 ## Considered Options
 
@@ -16,3 +16,7 @@ GrannySwift integrates macOS capabilities with System Integrity Protection enabl
 
 - `GrannyCore` stays fast to compile and test with invented fixtures, and each domain module hides its upstream package types and concurrency model behind a `Sendable` interface.
 - `FluidAudio` links with Swift 6.2 `traits: ["Diarizer"]` so text-to-speech copyleft resources and prebuilt Rust binaries never enter the build, and `PhoneNumberKit`'s metadata resource bundle ships alongside the executable inside `Granny.app`.
+
+## Changelog
+
+- Added the `GrannyCalendar` and `GrannyContacts` sibling modules for `granny calendar` and `granny contacts`. They own their EventKit and Apple Contacts operations, respectively, and reuse shared Contact Resolution and Permission Host routing from `GrannyCore`.

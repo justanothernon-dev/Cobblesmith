@@ -4,7 +4,14 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 
 ## Where it stands
 
-Wave 1 core, Messages, and Transcription/Voice Memos are implemented: `GrannyCore` (lazy `ContactResolver`, compacted JSON envelopes, on-demand `Granny.app` Permission Host, `granny doctor`, `granny authorize`, `scripts/install-macos.sh`, and `.claude-plugin`); `GrannyMessages` (`granny messages`: 7 passive read/watch verbs `unread`, `recent`, `owe`, `thread`, `search`, `who`, `watch`, 12 SIP-on write verbs `send`, `reply`, `react`, `unreact`, `edit`, `undo-send`, `new`, `mark-read`, `mark-unread`, `mute`, `unmute`, `notify-anyway`, and `stop-host` backed by a warm Unix-socket write host and truthful Write Receipts); and `GrannyTranscription` (`granny transcribe` for on-device Parakeet Ultra + Nemotron 3 diarization, and `granny memos` for read-only Apple Voice Memos browsing, embedded `apple_tsrp` transcripts, and export). Both install routes deliver the Shipped Skills (`texting`, `transcribe`, `photos`, and `granny-setup`). See [GLOSSARY.md](GLOSSARY.md), the [texting skill](skills/texting/SKILL.md), the [transcribe skill](skills/transcribe/SKILL.md), and [`docs/adr/`](docs/adr/).
+One `granny` executable uses `GrannyCore` for shared Contact Resolution, JSON envelopes, and the signed `Granny.app` Permission Host.
+
+- `GrannyMessages` provides passive reads and watches and verified SIP-on writes through `granny messages`. See the [texting Shipped Skill](skills/texting/SKILL.md).
+- `GrannyTranscription` provides on-device transcription and diarization through `granny transcribe`, plus read-only Voice Memos browsing, embedded transcripts, and export through `granny memos`. See the [transcribe Shipped Skill](skills/transcribe/SKILL.md).
+- `GrannyCalendar` provides Apple Calendar inventory, agenda and search reads, and previewable Event writes through `granny calendar`. See the [calendar Shipped Skill](skills/calendar/SKILL.md).
+- `GrannyContacts` provides Apple Contacts search, duplicate detection, and previewable card writes through `granny contacts`. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
+
+Both install routes deliver the Shipped Skills `calendar`, `contacts`, `texting`, `transcribe`, `photos`, and `granny-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
 
 `granny messages unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Pass `--include-automated` to include all senders. `recent` includes them by default and accepts `--no-automated`. The response includes `meta.automatedHidden` when at least one Conversation was hidden.
 
@@ -41,7 +48,19 @@ For the plugin route, install the `granny` plugin from this repository's Claude 
 
 The installer signs `Granny.app` with a persistent local certificate named `GrannySwift Local Code Signing`. Trust it for Code Signing when Keychain Access asks, so macOS privacy grants survive rebuilds.
 
-Then run `granny authorize` once in an interactive terminal for macOS privacy onboarding, and `granny doctor` to check the install. Compare its `version` and `commit` with `git rev-parse --short=12 HEAD` to catch a binary that lags the checkout.
+Then run `granny authorize` in an interactive terminal. It requests Contacts access and Calendars Full Access when macOS has yet to record a decision, requests Accessibility access when needed, and lists remaining System Settings steps. Run `granny doctor` to check the install and privacy grants without prompting. Calendar commands need Full Access. If `doctor` reports `write_only` or `denied` for Calendars, check its remediation for System Settings. Compare the reported `version` with the checkout and the reported `commit` with `git rev-parse --short=12 HEAD`.
+
+## Read Calendar and Contacts
+
+```bash
+granny calendar calendars
+granny calendar today
+granny calendar events --from 2030-01-14 --to 2030-01-20 --all-calendars
+granny contacts find "Example Organization" --limit 10
+granny contacts duplicates
+```
+
+Give `get` an ID copied from the corresponding results. For an Event in a recurring series, use the full Occurrence ID. Check Calendar coverage before relying on an agenda, and use `--dry-run` to review Calendar or Contacts changes before saving.
 
 ## Transcribe audio and video
 
