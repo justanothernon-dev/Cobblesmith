@@ -47,11 +47,7 @@ extension BeeperPlatformSession {
         /// Releases our verified secondary Messages instance without invoking `PlatformAPI.dispose()`,
         /// which unconditionally removes `$TMPDIR/platform-imessage` and could race another Beeper process.
         func dispose(runtime: LiveWriteHostRuntime) async throws {
-            guard lock.withLock({ platform != nil }), !primary else { return }
-            for process in runtime.listMessagesProcesses() where process.isSecondaryMessagesInstance {
-                if !runtime.terminateProcess(pid: process.pid) { throw POSIXError(.EBUSY) }
-            }
-            // Even if writing messages-write-host.json failed during cold launch, catch any child by live parentASN.
+            guard !primary else { return }
             try runtime.terminateCurrentHostSecondaries()
         }
     }
@@ -111,16 +107,18 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
         do {
             let result = try await platform.sendMessage(threadID: conversationId, text: text, filePath: filePath,
                                                         quotedMessageID: quotedMessageId)
-            if case let .messages(messages) = result {
-                if let matched = Self.matchingSentMessage(
-                    in: messages, expectedConversationId: conversationId,
-                    expectedText: text, expectedFilePath: filePath, expectedLink: quotedMessageId
-                ) {
-                    return .verified(messageId: matched.id, linkedMessageId: matched.linkedMessageID)
+            if case let .messages(messages) = result, !messages.isEmpty {
+                let expectation = SentMessageExpectation(conversation: conversationId, text: text,
+                                                         file: filePath, link: quotedMessageId)
+                let result = try await expectation.readback(in: messages, runtime: runtime) {
+                    try await platform.getMessage(threadID: conversationId, messageID: $0)
                 }
-                let mismatchDetail = session.takeReports()
-                    ?? "Sent Message did not match requested Conversation, content, or reply link."
-                return .uncertain(messageId: messages.first?.id, warning: "send_mismatch", detail: mismatchDetail)
+                if let reason = result.mismatch {
+                    return .uncertain(messageId: result.message?.id, warning: "send_mismatch", detail: reason)
+                }
+                if let sent = result.message {
+                    return .verified(messageId: sent.id, linkedMessageId: sent.linkedMessageID)
+                }
             }
             return .uncertain(warning: "send_unconfirmed", detail: session.takeReports() ?? "Check the Conversation.")
         } catch {
@@ -128,82 +126,6 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
             let detail = session.takeReports() ?? MessagesAdvancedWriteService.describeError(error)
             return .uncertain(warning: "send_unconfirmed", detail: detail)
         }
-    }
-
-    static func matchingSentMessage(
-        in messages: [PlatformSDK.Message],
-        expectedConversationId: String? = nil,
-        expectedText: String?,
-        expectedFilePath: String?,
-        expectedLink: String?
-    ) -> PlatformSDK.Message? {
-        let expectedFile = expectedFilePath.map(Self.fileExpectation(path:))
-        return messages.first { message in
-            guard message.isSender != false,
-                  message.isErrored != true,
-                  message.sendStatus?.status != .pending else { return false }
-            if let expectedConversationId, let actualThread = message.threadID, actualThread != expectedConversationId {
-                return false
-            }
-            if expectedLink == nil, message.linkedMessageID != nil { return false }
-            if let expectedText {
-                let actual = message.text?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let wanted = expectedText.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard actual == wanted else { return false }
-            }
-            if let expectedFile {
-                let attachments = message.attachments ?? []
-                guard !attachments.isEmpty else { return false }
-                let matchedAttachment = attachments.contains { attachment in
-                    let nameMatch = attachment.fileName?.lowercased() == expectedFile.name
-                    let sizeMatch = expectedFile.size != nil && attachment.fileSize == expectedFile.size
-                    let stemMatch = attachment.fileName.map {
-                        URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent.lowercased()
-                            == expectedFile.stem
-                    } ?? false
-                    let exactNameAndSize = nameMatch && (
-                        expectedFile.size == nil || attachment.fileSize == nil
-                            || sizeMatch || expectedFile.transcodedType != nil
-                    )
-                    let transcodedMedia = expectedFile.transcodedType == attachment.type.rawValue && stemMatch
-                    return exactNameAndSize || transcodedMedia
-                }
-                guard matchedAttachment else { return false }
-            }
-            return true
-        }
-    }
-
-    private struct FileExpectation {
-        let name: String
-        let stem: String
-        let size: Int64?
-        let transcodedType: String?
-    }
-
-    private static let transcodableImageExtensions: Set<String> = [
-        "heic", "heif", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff"
-    ]
-    private static let transcodableVideoExtensions: Set<String> = ["mov", "mp4", "m4v"]
-
-    private static func fileExpectation(path: String) -> FileExpectation {
-        let url = URL(fileURLWithPath: path)
-        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
-        let size = (attrs?[.size] as? NSNumber)?.int64Value
-        let ext = url.pathExtension.lowercased()
-        let transcodedType: String? = if transcodableImageExtensions.contains(ext) {
-            "img"
-        } else if transcodableVideoExtensions.contains(ext) {
-            "video"
-        } else {
-            nil
-        }
-        return FileExpectation(
-            name: url.lastPathComponent.lowercased(),
-            stem: url.deletingPathExtension().lastPathComponent.lowercased(),
-            size: size,
-            transcodedType: transcodedType
-        )
     }
 
     public func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome {
@@ -221,8 +143,9 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
             }
         } catch {
             // Post-dispatch failure cannot be treated as retry-safe.
-            let detail = session.takeReports() ?? error.localizedDescription
-            throw GrannyError(code: "create_thread_unconfirmed", message: detail,
+            let detail = session.takeReports() ?? MessagesAdvancedWriteService.describeError(error)
+            throw GrannyError(code: "create_thread_unconfirmed",
+                             message: detail,
                              exitCode: .runtimeOrUncertainFailure, retrySafe: false)
         }
     }
@@ -331,9 +254,121 @@ extension LiveBeeperMessagesWriteEngine: WriteFullHistoryLookup, MessagesNewMess
         guard let sent = try await platform.getMessage(threadID: conversationId, messageID: messageId) else {
             return false
         }
-        return Self.matchingSentMessage(
-            in: [sent], expectedConversationId: conversationId,
-            expectedText: expectedText, expectedFilePath: nil, expectedLink: nil
-        ) != nil
+        return SentMessageExpectation(conversation: conversationId, text: expectedText, file: nil, link: nil)
+            .mismatch(sent) == nil
+    }
+}
+
+struct SentMessageExpectation {
+    let conversation: String
+    let text: String?
+    private let file: FileExpectation?
+    let link: String?
+
+    init(conversation: String, text: String?, file: String?, link: String?) {
+        self.conversation = conversation
+        self.text = text
+        self.file = file.map(Self.fileExpectation(path:))
+        self.link = link
+    }
+
+    static func sameConversation(_ lhs: String, _ rhs: String) -> Bool {
+        if lhs == rhs { return true }
+        let left = lhs.components(separatedBy: ";")
+        let right = rhs.components(separatedBy: ";")
+        let services = ["any", "iMessage", "SMS"]
+        guard left.count == 3, right.count == 3, services.contains(left[0]), services.contains(right[0]),
+              !left[2].isEmpty, !right[2].isEmpty, left[1] == right[1] else { return false }
+        if left[1] == "+" { return left[2] == right[2] }
+        return left[1] == "-" && MessagesHandle.keys(left[2]).first == MessagesHandle.keys(right[2]).first
+    }
+
+    func mismatch(_ message: PlatformSDK.Message) -> String? {
+        if let reason = contentMismatch(message) { return reason }
+        return message.sendStatus?.status == .pending ? "Delivery is pending." : nil
+    }
+
+    private func contentMismatch(_ message: PlatformSDK.Message) -> String? {
+        if message.isSender == false { return "Readback sender is not self." }
+        if message.isErrored == true || [.failPermanent, .failRetriable].contains(message.sendStatus?.status) {
+            return "Readback reported a delivery failure."
+        }
+        if let actual = message.threadID, !Self.sameConversation(actual, conversation) {
+            return "Readback conversation differs from the requested conversation."
+        }
+        if let text, message.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+            != text.trimmingCharacters(in: .whitespacesAndNewlines) { return "Readback text differs." }
+        if let file, !matchesAttachment(message, file) { return "Readback attachment differs." }
+        if message.linkedMessageID != link { return "Readback reply link differs." }
+        return nil
+    }
+
+    func readback(
+        in messages: [PlatformSDK.Message], runtime: any WriteHostRuntime,
+        fetch: (String) async throws -> PlatformSDK.Message?
+    ) async throws -> (message: PlatformSDK.Message?, mismatch: String?) {
+        if let sent = messages.first(where: { mismatch($0) == nil }) { return (sent, nil) }
+        guard var pending = messages.first(where: { $0.sendStatus?.status == .pending && contentMismatch($0) == nil })
+        else { return (messages.first, messages.first.flatMap(mismatch)) }
+        let deadline = ContinuousClock.now + .seconds(4)
+        for _ in 0..<20 where ContinuousClock.now < deadline {
+            try await runtime.sleep(milliseconds: 200)
+            if let updated = try await fetch(pending.id), updated.id == pending.id {
+                pending = updated
+                if updated.sendStatus?.status != .pending || contentMismatch(updated) != nil {
+                    return (updated, mismatch(updated))
+                }
+            }
+        }
+        return (pending, mismatch(pending))
+    }
+
+    private func matchesAttachment(_ message: PlatformSDK.Message, _ expectedFile: FileExpectation) -> Bool {
+        (message.attachments ?? []).contains { attachment in
+            let nameMatch = attachment.fileName?.lowercased() == expectedFile.name
+            let sizeMatch = expectedFile.size != nil && attachment.fileSize == expectedFile.size
+            let stemMatch = attachment.fileName.map {
+                URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent.lowercased()
+                    == expectedFile.stem
+            } ?? false
+            let exactNameAndSize = nameMatch && (
+                expectedFile.size == nil || attachment.fileSize == nil
+                    || sizeMatch || expectedFile.transcodedType != nil
+            )
+            let transcodedMedia = expectedFile.transcodedType == attachment.type.rawValue && stemMatch
+            return exactNameAndSize || transcodedMedia
+        }
+    }
+
+    private struct FileExpectation {
+        let name: String
+        let stem: String
+        let size: Int64?
+        let transcodedType: String?
+    }
+
+    private static let transcodableImageExtensions: Set<String> = [
+        "heic", "heif", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff"
+    ]
+    private static let transcodableVideoExtensions: Set<String> = ["mov", "mp4", "m4v"]
+
+    private static func fileExpectation(path: String) -> FileExpectation {
+        let url = URL(fileURLWithPath: path)
+        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value
+        let ext = url.pathExtension.lowercased()
+        let transcodedType: String? = if transcodableImageExtensions.contains(ext) {
+            "img"
+        } else if transcodableVideoExtensions.contains(ext) {
+            "video"
+        } else {
+            nil
+        }
+        return FileExpectation(
+            name: url.lastPathComponent.lowercased(),
+            stem: url.deletingPathExtension().lastPathComponent.lowercased(),
+            size: size,
+            transcodedType: transcodedType
+        )
     }
 }

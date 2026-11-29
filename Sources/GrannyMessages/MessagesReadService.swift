@@ -7,6 +7,7 @@ public struct MessagesReadOptions: Sendable, Equatable {
     public let skipReactionOnly: Bool
     public let all: Bool
     public let includeAutomated: Bool
+    public let noAutomated: Bool
     public let limit: Int?
     public let since: String?
     public let before: String?
@@ -18,6 +19,7 @@ public struct MessagesReadOptions: Sendable, Equatable {
         skipReactionOnly: Bool = false,
         all: Bool = false,
         includeAutomated: Bool = false,
+        noAutomated: Bool = false,
         limit: Int? = nil,
         since: String? = nil,
         before: String? = nil,
@@ -28,6 +30,7 @@ public struct MessagesReadOptions: Sendable, Equatable {
         self.skipReactionOnly = skipReactionOnly
         self.all = all
         self.includeAutomated = includeAutomated
+        self.noAutomated = noAutomated
         self.limit = limit
         self.since = since
         self.before = before
@@ -69,6 +72,9 @@ public struct MessagesReadService: Sendable {
         if options.skipReactionOnly {
             candidates = candidates.filter { !Self.isReactionOnly($0) }
         }
+        let beforeFiltering = candidates.count
+        if !options.includeAutomated { candidates.removeAll { !$0.isMarkedUnread && Self.isAutomated($0) } }
+        let hidden = beforeFiltering - candidates.count
         if !options.all {
             let activeCutoff = window.now.addingTimeInterval(-Self.unreadActiveWindow)
             let activeCount = candidates.prefix { ($0.timestamp ?? .distantPast) >= activeCutoff }.count
@@ -78,7 +84,8 @@ public struct MessagesReadService: Sendable {
         let loaded = await load(page.items, window: window)
         return render(
             loaded, window: window,
-            meta: MetaSeed(command: "messages unread", nextCursor: page.nextCursor, extraWarnings: listing.warnings)
+            meta: MetaSeed(command: "messages unread", nextCursor: page.nextCursor, automatedHidden: hidden,
+                           extraWarnings: listing.warnings)
         )
     }
 
@@ -88,15 +95,18 @@ public struct MessagesReadService: Sendable {
     ) async throws -> MessagesReadOutput<ConversationReadItem> {
         let window = try ReadWindow(options: options, now: now())
         let listing = try await listConversations()
-        let candidates = Self.newestFirst(listing.conversations, options: options).filter {
+        var candidates = Self.newestFirst(listing.conversations, options: options).filter {
             guard let stamp = $0.timestamp else { return window.since == nil && window.upper == nil }
             return stamp >= (window.since ?? .distantPast) && stamp <= (window.upper ?? .distantFuture)
         }
+        let beforeFiltering = candidates.count
+        if options.noAutomated { candidates.removeAll(where: Self.isAutomated) }
         let page = try Self.page(candidates, options: options, defaultLimit: Self.recentDefaultCount)
         let loaded = await load(page.items, window: window)
         return render(
             loaded, window: window,
-            meta: MetaSeed(command: "messages recent", nextCursor: page.nextCursor, extraWarnings: listing.warnings)
+            meta: MetaSeed(command: "messages recent", nextCursor: page.nextCursor,
+                           automatedHidden: beforeFiltering - candidates.count, extraWarnings: listing.warnings)
         )
     }
 
@@ -112,7 +122,7 @@ public struct MessagesReadService: Sendable {
             cursor: options.cursor
         )
         var owed: [LoadedConversation] = []
-        var skippedAutomated = 0
+        var automatedHidden = 0
         var nextCursor: String?
         for conversation in candidates {
             if owed.count == limit {
@@ -125,8 +135,8 @@ public struct MessagesReadService: Sendable {
             if loaded.error == nil && !Self.otherPartySpokeLast(loaded.messages) {
                 continue
             }
-            if !options.includeAutomated && Self.isAutomated(conversation) {
-                skippedAutomated += 1
+            if !options.includeAutomated && !conversation.isMarkedUnread && Self.isAutomated(conversation) {
+                automatedHidden += 1
                 continue
             }
             owed.append(loaded)
@@ -134,7 +144,7 @@ public struct MessagesReadService: Sendable {
         let meta = MetaSeed(
             command: "messages owe",
             nextCursor: nextCursor,
-            skippedAutomated: options.includeAutomated ? nil : skippedAutomated,
+            automatedHidden: automatedHidden,
             extraWarnings: listing.warnings
         )
         return render(owed, window: window, meta: meta)
@@ -160,7 +170,7 @@ extension MessagesReadService {
     struct MetaSeed {
         let command: String
         var nextCursor: String?
-        var skippedAutomated: Int?
+        var automatedHidden: Int?
         var extraWarnings: [String] = []
     }
 
@@ -227,7 +237,7 @@ extension MessagesReadService {
             partial: !warnings.isEmpty,
             warnings: warnings,
             nextCursor: seed.nextCursor,
-            skippedAutomated: seed.skippedAutomated
+            automatedHidden: seed.automatedHidden
         )
         return MessagesReadOutput(
             meta: meta,

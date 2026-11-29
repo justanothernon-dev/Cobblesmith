@@ -78,9 +78,20 @@ private enum HostSocket {
         guard status == 0 else { throw failure() }
     }
 
-    static func connected(_ url: URL) throws -> Int32 {
+    static func removeSocketIfPresent(_ url: URL) throws {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            if errno == ENOENT { return }
+            throw failure()
+        }
+        guard info.st_mode & S_IFMT == S_IFSOCK else { throw POSIXError(.EEXIST) }
+        guard unlink(url.path) == 0 else { throw failure() }
+    }
+
+    static func connected(_ url: URL, nonblocking: Bool = false) throws -> Int32 {
         let descriptor = try descriptor()
         do {
+            if nonblocking && fcntl(descriptor, F_SETFL, O_NONBLOCK) < 0 { throw failure() }
             try address(url.path) { Darwin.connect(descriptor, $0, $1) }
             return descriptor
         } catch {
@@ -158,13 +169,67 @@ public struct MessagesWriteHostClient: Sendable {
         return try response.checked()
     }
 
-    public func stopHost() throws -> WriteHostStopResult {
+    public func stopHost(force: Bool = false) throws -> WriteHostStopResult {
+        if force { return try cleanHost(force: true) }
         do {
             let response = try send(.init(action: "stop-host"))
             return try JSONDecoder().decode(WriteHostStopResult.self, from: Data(response.stdout.utf8))
         } catch let error as POSIXError where [.ENOENT, .ECONNREFUSED].contains(error.code) {
-            return WriteHostStopResult(stopped: true, wasRunning: false, hint: "The write host is already stopped.")
+            return try cleanHost(force: false)
         }
+    }
+
+    // Use the listener's directory lock to exclude a new cold starter throughout file cleanup.
+    private func cleanHost(force: Bool) throws -> WriteHostStopResult {
+        let parent = paths.socketURL.deletingLastPathComponent()
+        let directory = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if directory < 0 && errno == ENOENT { return .init(stopped: true, wasRunning: false) }
+        guard directory >= 0 else { throw HostSocket.failure() }
+        defer { close(directory) }
+        let runtime = LiveWriteHostRuntime(paths: paths)
+        var observed: [WriteHostProcessIdentity] = []
+        let running = flock(directory, LOCK_EX | LOCK_NB) != 0
+        if running {
+            guard errno == EWOULDBLOCK, force else { throw POSIXError(.EBUSY) }
+            observed = try killHost(runtime: runtime)
+            let deadline = ContinuousClock.now + .seconds(1)
+            while flock(directory, LOCK_EX | LOCK_NB) != 0 {
+                guard errno == EWOULDBLOCK, ContinuousClock.now < deadline else { throw POSIXError(.EBUSY) }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+        try paths.cleanSecondaries(runtime: runtime, observedBeforeStop: observed)
+        try HostSocket.removeSocketIfPresent(paths.socketURL)
+        guard unlink(paths.stateURL.path) == 0 || errno == ENOENT else { throw HostSocket.failure() }
+        return .init(stopped: true, wasRunning: running, hint: running ? nil : "The write host is already stopped.")
+    }
+
+    private func killHost(runtime: LiveWriteHostRuntime) throws -> [WriteHostProcessIdentity] {
+        guard let state = try paths.readState(), state.hostPid > 1,
+              state.hostPid != getpid(), let start = LiveWriteHostRuntime.startTime(state.hostPid),
+              try ownsListener(state, started: start) else { throw POSIXError(.EBUSY) }
+        let observed = runtime.listMessagesProcesses().filter(\.isSecondaryMessagesInstance)
+        guard LiveWriteHostRuntime.startTime(state.hostPid) == start else { throw POSIXError(.ESRCH) }
+        guard kill(state.hostPid, SIGKILL) == 0 || errno == ESRCH else { throw HostSocket.failure() }
+        return observed
+    }
+
+    private func ownsListener(_ state: WriteHostStateRecord, started: Double) throws -> Bool {
+        var name = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard proc_name(state.hostPid, &name, UInt32(name.count)) > 0,
+              name.starts(with: "granny".utf8CString)
+        else { return false }
+        if let expected = state.hostStartTime {
+            return expected == started && LiveWriteHostRuntime.process(
+                state.hostPid, holds: paths.socketURL.deletingLastPathComponent().path
+            )
+        }
+        // Older records omit the host birth time. Ask the kernel for the peer PID without sending a request.
+        let socket = try HostSocket.connected(paths.socketURL, nonblocking: true)
+        defer { close(socket) }
+        var owner: pid_t = 0
+        var size = socklen_t(MemoryLayout.size(ofValue: owner))
+        return getsockopt(socket, SOL_LOCAL, LOCAL_PEERPID, &owner, &size) == 0 && owner == state.hostPid
     }
 
     /// Runs blocking `AF_UNIX` request I/O off Swift's cooperative pool so in-process server tasks cannot starve.
@@ -181,16 +246,23 @@ public struct MessagesWriteHostClient: Sendable {
     }
 
     /// Runs blocking `stop-host` socket I/O off Swift's cooperative pool.
-    public func stopHostAsync() async throws -> WriteHostStopResult {
-        try await withCheckedThrowingContinuation { continuation in
+    public func stopHostAsync(force: Bool = false, restartMessages: Bool = false) async throws -> WriteHostStopResult {
+        try await stopHostAsync(force: force, restartMessages: restartMessages, restart: LiveWriteHostRuntime.restart)
+    }
+
+    func stopHostAsync(force: Bool, restartMessages: Bool, restart: () async throws -> Void)
+        async throws -> WriteHostStopResult {
+        let result: WriteHostStopResult = try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
-                    continuation.resume(returning: try stopHost())
+                    continuation.resume(returning: try stopHost(force: force))
                 } catch {
                     continuation.resume(throwing: error)
                 }
             }
         }
+        if restartMessages { try await restart() }
+        return result
     }
 }
 
@@ -223,11 +295,7 @@ final class WriteHostListener: @unchecked Sendable {
 
     private static func bindSocket(_ paths: WriteHostPaths) throws -> Int32 {
         if try MessagesWriteHostClient(paths: paths).isListening() { throw POSIXError(.EADDRINUSE) }
-        var info = stat()
-        if lstat(paths.socketURL.path, &info) == 0 {
-            guard info.st_mode & S_IFMT == S_IFSOCK else { throw POSIXError(.EEXIST) }
-            guard unlink(paths.socketURL.path) == 0 else { throw HostSocket.failure() }
-        }
+        try HostSocket.removeSocketIfPresent(paths.socketURL)
         let descriptor = try HostSocket.descriptor()
         do {
             try HostSocket.address(paths.socketURL.path) { Darwin.bind(descriptor, $0, $1) }

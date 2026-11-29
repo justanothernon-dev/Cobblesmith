@@ -273,6 +273,44 @@ publish "$staged_launcher_bundle" "$launcher_bundle" "$work_dir/previous-launche
 "$launcher" doctor --direct
 if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
     "$launcher" doctor
+    (
+        smoke_home=$(mktemp -d /tmp/gwh-smoke-XXXXXX)
+        smoke_host=
+        smoke_stop=
+        cleanup_smoke() {
+            [[ -z $smoke_stop ]] || { kill -KILL "$smoke_stop" 2>/dev/null || true; }
+            [[ -z $smoke_host ]] || { kill -KILL "$smoke_host" 2>/dev/null || true; }
+            wait 2>/dev/null || true
+            rm -rf "$smoke_home"
+        }
+        trap cleanup_smoke EXIT
+        trap 'exit 1' HUP INT TERM
+        HOME="$smoke_home" "$app/Contents/MacOS/granny" messages serve-write-host &
+        smoke_host=$!
+        socket="$smoke_home/.local/state/granny/messages-write-host.sock"
+        for ((i=0; i<100; i++)); do
+            [[ ! -S $socket ]] || break
+            kill -0 "$smoke_host" 2>/dev/null || fail 'Installed write host exited during startup.'
+            sleep 0.1
+        done
+        [[ -S $socket ]] || fail 'Installed write host failed to create its socket.'
+        sleep 0.2
+        HOME="$smoke_home" "$launcher" messages stop-host > "$smoke_home/stop.json" &
+        smoke_stop=$!
+        for ((i=0; i<100; i++)); do
+            if ! kill -0 "$smoke_host" 2>/dev/null && ! kill -0 "$smoke_stop" 2>/dev/null; then break; fi
+            sleep 0.1
+        done
+        if kill -0 "$smoke_host" 2>/dev/null || kill -0 "$smoke_stop" 2>/dev/null; then
+            fail 'Installed write host did not finish stop-host.'
+        fi
+        wait "$smoke_host"
+        smoke_host=
+        wait "$smoke_stop"
+        smoke_stop=
+        [[ $(/usr/bin/plutil -extract results.0.wasRunning raw "$smoke_home/stop.json") == true ]] ||
+            fail 'Installed write host did not acknowledge stop-host.'
+    )
 fi
 publishing=0
 

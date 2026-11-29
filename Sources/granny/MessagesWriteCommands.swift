@@ -70,10 +70,16 @@ struct StopHost: GrannyCommand {
     static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
     @OptionGroup var options: GrannyOptions
 
+    @Flag(help: "Stop the host immediately, even during a stalled write.") var force = false
+    @Flag(help: "Quit and reopen Messages after stopping the host.") var restartMessages = false
+
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
         -> PermissionHostOneShotResult {
         try WriteInvocation.render {
-            let result = try MessagesWriteHostClient(paths: .default()).stopHost()
+            let result = try MessagesAsyncBridge.run {
+                try await MessagesWriteHostClient(paths: .default()).stopHostAsync(force: force,
+                                                                                   restartMessages: restartMessages)
+            }
             let envelope = GrannyResponseEnvelope(meta: GrannyMeta(command: "messages stop-host"), results: [result])
             let json = try GrannyJSON.encodeToString(envelope, preservingFalseFor: receiptBooleans)
             return .init(exitCode: 0, stdout: Data((json + "\n").utf8), stderr: Data())

@@ -15,6 +15,8 @@ description: Reads, searches and watches Apple Messages Conversations, and sends
 
 That is the whole surface. For today's activity use `recent --since today`; for the latest Message use `thread <target> --lines 1`. No verb lists Send Later messages or sends at a later time, so tell the user a delayed send has to be arranged outside this CLI.
 
+`unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Use `--include-automated` when looking for a code or business reply. `recent` includes automated senders by default. Use `recent --no-automated` to hide them. A nonzero `meta.automatedHidden` counts hidden Conversations.
+
 ## Targets and IDs
 
 - A target is a Conversation ID, a Handle (phone number or email) or a Contact Card name. Read first, then write with the `id` of the Conversation you read, so the write lands in the Conversation the user saw.
@@ -41,7 +43,7 @@ Every write returns a **Write Receipt** per item in `results[]`. Read `status` o
 - `verified`: the write was read back from Messages (for `notify-anyway`, Messages accepted the Focus override action because `chat.db` stores no persisted flag for it). `sentMessageId` is the new Message.
 - `uncertain`: the write reached Messages but could not be proven.
 - `not_sent`: this item was never dispatched, usually because an earlier item stopped the run.
-- `failed`: this target of a multi-target verb (`mark-read`, `mark-unread`, `mute`, `unmute`) failed; the receipt's `error` says why.
+- `failed`: this target of a multi-target verb (`mark-read`, `mark-unread`, `mute`, `unmute`) failed. Each target has a 15-second timeout. Read its `error` and check the remaining receipts.
 - `dry_run`: a preview; nothing was dispatched.
 
 **Uncertain Write.** When a write command returns any receipt with `status: "uncertain"` (which exits `5`; note that partial reads and failed `stop-host` also exit `5` with no write receipts), the Message may already be on the recipient's phone. Run the receipt's `nextCommand` (which shell-quotes Conversation IDs containing `;`, or runs `granny messages recent` after `new`) and inspect the Conversation before deciding anything. Never retry an Uncertain Write blind: a duplicate text to a real person cannot be reliably taken back. Before concluding an item did not send, confirm the inspection read exited `0` without `meta.partial: true`, pass `--lines 20` or `--all` if newer traffic could push the item past the default two-Turn window, and for `reply` check whether the Message landed on the wrong `threadRootId` (never resend an already-delivered reply; report it to the user instead). Only resend items that a complete exit-`0` read proves are absent.
@@ -55,7 +57,7 @@ Every write returns a **Write Receipt** per item in `results[]`. Read `status` o
 
 ### Write host
 
-Writes run in a warm `Granny.app` write host that starts on the first write and stays up so later writes are fast. It expires by itself after two idle hours (`messages.writeHostIdleTimeout` in the user's config changes that). `granny messages stop-host` ends it at once and is safe when none is running (`wasRunning: false`); run it when the user wants nothing left in the background.
+Writes run in a warm `Granny.app` write host that starts on the first write and stays up so later writes are fast. It expires by itself after two idle hours (`messages.writeHostIdleTimeout` in the user's config changes that). `granny messages stop-host` waits up to five seconds for an active write and cleans up its secondary Messages instances. It returns `wasRunning: false` when already stopped. Use `stop-host --force` for a wedged host. Add `--restart-messages` only when the user wants primary Messages.app to quit and reopen.
 
 ### SIP-on rejections
 

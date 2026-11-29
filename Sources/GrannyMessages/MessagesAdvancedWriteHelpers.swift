@@ -42,6 +42,7 @@ extension MessagesAdvancedWriteService {
     }
 
     func requireUnlocked() throws {
+        try Task.checkCancellation()
         if runtime.isScreenLocked() { throw MessagesWriteShared.screenLockedError() }
     }
 
@@ -117,7 +118,8 @@ extension MessagesAdvancedWriteService {
     }
 
     func batch(
-        _ verb: String, _ options: MessagesBatchTargetOptions, dispatch: (String) async throws -> WriteReceiptItem
+        _ verb: String, _ options: MessagesBatchTargetOptions,
+        dispatch: @escaping @Sendable (String) async throws -> WriteReceiptItem
     ) async throws -> MessagesWriteOutput<WriteReceiptItem> {
         guard !options.targets.isEmpty else {
             throw GrannyError(code: "usage_error", message: "Specify at least one target.", exitCode: .usageError)
@@ -127,20 +129,20 @@ extension MessagesAdvancedWriteService {
         var receipts: [WriteReceiptItem] = []
         var code = GrannyExitCode.success
         for raw in options.targets {
+            try Task.checkCancellation()
             do {
-                let target = try await conversation(raw)
-                if meta.dryRun {
-                    receipts.append(.init(conversationId: target, status: "dry_run",
-                                          hint: "Would run \(meta.command)."))
-                    continue
-                }
-                try requireUnlocked()
-                let receipt: WriteReceiptItem
-                do {
-                    receipt = try await dispatch(target)
-                } catch {
-                    if MessagesWriteShared.isPreDispatchPermissionOrGuard(error) { throw error }
-                    receipt = uncertain(meta, target, nil, error)
+                let receipt = try await timedTarget {
+                    let target = try await conversation(raw)
+                    if meta.dryRun {
+                        return .init(conversationId: target, status: "dry_run", hint: "Would run \(meta.command).")
+                    }
+                    try requireUnlocked()
+                    do {
+                        return try await dispatch(target)
+                    } catch {
+                        if MessagesWriteShared.isPreDispatchPermissionOrGuard(error) { throw error }
+                        return uncertain(meta, target, nil, error)
+                    }
                 }
                 receipts.append(receipt)
                 if receipt.status == "uncertain" { code = .runtimeOrUncertainFailure }
@@ -155,5 +157,30 @@ extension MessagesAdvancedWriteService {
             }
         }
         return .init(meta: meta, results: receipts, exitCode: code)
+    }
+
+    // A structured task group would join a wedged SDK call before returning its timeout.
+    private func timedTarget(_ operation: @escaping @Sendable () async throws -> WriteReceiptItem)
+        async throws -> WriteReceiptItem {
+        let (results, completion) = AsyncStream<Result<WriteReceiptItem, Error>>.makeStream()
+        let work = Task {
+            do { completion.yield(.success(try await operation())) } catch { completion.yield(.failure(error)) }
+        }
+        let timer = Task {
+            try await Task.sleep(for: batchTargetTimeout)
+            completion.yield(.failure(GrannyError(code: "target_timeout", message: "Target timed out.",
+                                                  exitCode: .runtimeOrUncertainFailure, retrySafe: false)))
+        }
+        defer {
+            work.cancel()
+            timer.cancel()
+            completion.finish()
+        }
+        // A disconnect cancels the write. Keep its admission slot until it finishes or its deadline expires.
+        let first = Task {
+            for await result in results { return try result.get() }
+            throw CancellationError()
+        }
+        return try await withTaskCancellationHandler { try await first.value } onCancel: { work.cancel() }
     }
 }
