@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import GrannyCore
 @testable import GrannyTranscription
@@ -103,19 +104,66 @@ struct ReviewFixesUnitTests {
         try Data("NEW-JSON".utf8).write(to: stagedFirst)
         let missingSecond = dir.appendingPathComponent(".granny-export-missing.tmp")
         #expect(throws: (any Error).self) {
-            try TranscriptExporter.commitStagedExports([
-                TranscriptExporter.StagedExport(temp: stagedFirst, destination: jsonTarget),
-                TranscriptExporter.StagedExport(temp: missingSecond, destination: srtTarget)
+            try TranscriptExportCommitter.commit([
+                TranscriptExportCommitter.StagedFile(temp: stagedFirst, destination: jsonTarget),
+                TranscriptExportCommitter.StagedFile(temp: missingSecond, destination: srtTarget)
             ])
         }
         #expect(try String(contentsOf: jsonTarget, encoding: .utf8) == "ORIGINAL-JSON")
         #expect(try String(contentsOf: srtTarget, encoding: .utf8) == "ORIGINAL-SRT")
+
+        // Verify rollback never deletes a destination already replaced by a concurrent writer.
+        let concurrentBackup = dir.appendingPathComponent(".granny-backup-race.tmp")
+        try Data("OLD-BACKUP".utf8).write(to: concurrentBackup)
+        let foreignTemp = dir.appendingPathComponent(".foreign.tmp")
+        try Data("CONCURRENT-WRITER".utf8).write(to: foreignTemp)
+        let staleIdentity = TranscriptExportCommitter.fileIdentity(of: jsonTarget)
+        _ = Darwin.rename(foreignTemp.path, jsonTarget.path)
+        TranscriptExportCommitter.rollback([
+            TranscriptExportCommitter.CommittedFile(
+                destination: jsonTarget, backup: concurrentBackup, publishedIdentity: staleIdentity
+            )
+        ])
+        #expect(try String(contentsOf: jsonTarget, encoding: .utf8) == "CONCURRENT-WRITER")
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: dir.path)
             .filter { $0.hasPrefix(".granny-") }
         #expect(leftovers.isEmpty)
     }
 
-    @Test("WebVTT escapes cue markup characters and multibyte spill stems clamp safely in UTF-8 bytes")
+    @Test("Duplicate symlinked targets and symlink loops fail closed before writing")
+    func duplicateSymlinkTargetsAndSymlinkLoopsFailClosed() throws {
+        let dir = try AudioFixtureBuilder.makeTempDirectory(prefix: "granny-symlink-edges")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sharedFile = dir.appendingPathComponent("shared.out")
+        try Data("KEEP".utf8).write(to: sharedFile)
+        let aliasA = dir.appendingPathComponent("a.json")
+        let aliasB = dir.appendingPathComponent("b.txt")
+        try FileManager.default.createSymbolicLink(at: aliasA, withDestinationURL: sharedFile)
+        try FileManager.default.createSymbolicLink(at: aliasB, withDestinationURL: sharedFile)
+
+        let item = TranscriptionResultItem(
+            file: "/tmp/demo.wav", text: "Hello.", duration: 1.0, characters: 6,
+            segments: [TranscriptSegment(start: 0, end: 1, text: "Hello.")]
+        )
+        #expect(throws: GrannyError.self) {
+            _ = try TranscriptExporter.write(item, to: [
+                ExportTarget(format: .json, url: aliasA),
+                ExportTarget(format: .txt, url: aliasB)
+            ])
+        }
+        #expect(try String(contentsOf: sharedFile, encoding: .utf8) == "KEEP")
+
+        let loopA = dir.appendingPathComponent("loop-a")
+        let loopB = dir.appendingPathComponent("loop-b")
+        try FileManager.default.createSymbolicLink(atPath: loopA.path, withDestinationPath: loopB.path)
+        try FileManager.default.createSymbolicLink(atPath: loopB.path, withDestinationPath: loopA.path)
+        #expect(throws: GrannyError.self) {
+            try TranscriptExporter.ensureSafeWriteDestination(loopA.appendingPathComponent("out.json"))
+        }
+    }
+
+    @Test("WebVTT escapes cue markup, --out-dir keeps Unicode stems, and spill clamps UTF-8 bytes")
     func webVTTEscapesAndSpillClampsLongStems() throws {
         let vtt = TranscriptExporter.renderVTT(segments: [
             TranscriptSegment(start: 0, end: 1.2, text: "Compare A < B & C > D")
@@ -124,6 +172,15 @@ struct ReviewFixesUnitTests {
 
         let dir = try AudioFixtureBuilder.makeTempDirectory(prefix: "granny-long-spill")
         defer { try? FileManager.default.removeItem(at: dir) }
+        let japaneseA = dir.appendingPathComponent("会議メモ壱.wav")
+        let japaneseB = dir.appendingPathComponent("会議メモ弐.wav")
+        let planned = try #require(try TranscriptExporter.plan(
+            inputs: [japaneseA, japaneseB],
+            options: TranscriptionOptions(format: .json, outDir: dir.path)
+        ))
+        #expect(planned[0][0].url.lastPathComponent == "会議メモ壱.json")
+        #expect(planned[1][0].url.lastPathComponent == "会議メモ弐.json")
+
         let longName = String(repeating: "café-日本語-", count: 25) + ".wav"
         let fakeSource = dir.appendingPathComponent(longName)
         let item = TranscriptionResultItem(file: fakeSource.path, text: "Long", duration: 1, characters: 4)
@@ -131,7 +188,9 @@ struct ReviewFixesUnitTests {
         #expect(spilled.lastPathComponent.utf8.count <= 110)
         #expect(FileManager.default.fileExists(atPath: spilled.path))
     }
+}
 
+extension ReviewFixesUnitTests {
     @Test("transcribeFile delegates to batch pipeline and honors export options and startOffset")
     func transcribeFileHonorsExportAndStartOffset() async throws {
         let dir = try AudioFixtureBuilder.makeTempDirectory(prefix: "granny-single-delegate")

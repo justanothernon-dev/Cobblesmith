@@ -63,6 +63,12 @@ public enum MediaAudioDecoder {
             try files.createDirectory(
                 at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
             )
+            if GrannySignalCleanup.isTerminating {
+                try? files.removeItem(at: directory)
+                throw CancellationError()
+            }
+        } catch let error as CancellationError {
+            throw error
         } catch {
             throw stagingError(error)
         }

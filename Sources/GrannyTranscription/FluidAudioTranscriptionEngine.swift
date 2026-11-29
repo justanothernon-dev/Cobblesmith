@@ -80,7 +80,7 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
             loadedManager = loaded
             return loaded
         } catch {
-            if pendingManagers[offline] === load, await load.isFinished {
+            if await load.isFinished, pendingManagers[offline] === load {
                 pendingManagers[offline] = nil
             }
             throw error
@@ -107,7 +107,7 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
             loadedDiarizer = loaded
             return loaded
         } catch {
-            if pendingDiarizers[offline] === load, await load.isFinished {
+            if await load.isFinished, pendingDiarizers[offline] === load {
                 pendingDiarizers[offline] = nil
             }
             throw error
@@ -156,48 +156,90 @@ private actor OfflineDiarizer {
         let numSpeakers: Int
     }
 
-    private final class CancellationFlag: @unchecked Sendable {
-        private let lock = NSLock()
-        private var cancelled = false
+    private enum DiarizerPhase { case queued, resampling, inferring, done }
 
-        var isCancelled: Bool { lock.withLock { cancelled } }
+    /// Tracks queued/resampling/inferring phases so cancellation unwinds queued or post-resample callers immediately.
+    private final class QueuedCancellation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var phase: DiarizerPhase = .queued
+        private var cancelled = false
+        private var continuation: CheckedContinuation<DiarizerOutput, Error>?
+
+        func attach(_ cont: CheckedContinuation<DiarizerOutput, Error>) {
+            let earlyCancel = lock.withLock { () -> Bool in
+                if cancelled || Task.isCancelled { cancelled = true; phase = .done; return true }
+                continuation = cont
+                return false
+            }
+            if earlyCancel { cont.resume(throwing: CancellationError()) }
+        }
+
+        func beginResampling() -> Bool {
+            lock.withLock {
+                guard !cancelled else { return false }
+                phase = .resampling
+                return true
+            }
+        }
+
+        func beginInferring() -> Bool {
+            let cont = lock.withLock { () -> CheckedContinuation<DiarizerOutput, Error>? in
+                if cancelled { phase = .done; let pending = continuation; continuation = nil; return pending }
+                phase = .inferring
+                return nil
+            }
+            if let cont { cont.resume(throwing: CancellationError()); return false }
+            return !lock.withLock { cancelled }
+        }
 
         func cancel() {
-            lock.withLock { cancelled = true }
+            let cont = lock.withLock { () -> CheckedContinuation<DiarizerOutput, Error>? in
+                cancelled = true
+                guard phase == .queued || phase == .inferring else { return nil }
+                phase = .done
+                let pending = continuation
+                continuation = nil
+                return pending
+            }
+            cont?.resume(throwing: CancellationError())
+        }
+
+        func finish(_ result: Result<DiarizerOutput, Error>) {
+            let cont = lock.withLock { () -> CheckedContinuation<DiarizerOutput, Error>? in
+                phase = .done
+                let pending = continuation
+                continuation = nil
+                return pending
+            }
+            cont?.resume(with: result)
         }
     }
 
     func align(words: [TranscriptWord], from url: URL, duration: Double) async throws -> AlignedSpeakerTranscript {
         try Task.checkCancellation()
         let diarizerBox = box
-        let flag = CancellationFlag()
+        let state = QueuedCancellation()
         do {
             let output: DiarizerOutput = try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
+                    state.attach(continuation)
                     Self.inferenceQueue.async {
-                        if flag.isCancelled {
-                            continuation.resume(throwing: CancellationError())
-                            return
-                        }
+                        guard state.beginResampling() else { return }
                         do {
                             let samples = try AudioConverter(sampleRate: 16_000).resampleAudioFile(url)
-                            if flag.isCancelled {
-                                continuation.resume(throwing: CancellationError())
-                                return
-                            }
+                            guard state.beginInferring() else { return }
                             let (probs, frames) = try diarizerBox.diarizer.processComplete(samples)
-                            continuation.resume(returning: DiarizerOutput(
-                                probabilities: probs,
-                                frameCount: frames,
+                            state.finish(.success(DiarizerOutput(
+                                probabilities: probs, frameCount: frames,
                                 numSpeakers: diarizerBox.diarizer.config.numSpeakers
-                            ))
+                            )))
                         } catch {
-                            continuation.resume(throwing: error)
+                            state.finish(.failure(error))
                         }
                     }
                 }
             } onCancel: {
-                flag.cancel()
+                state.cancel()
             }
             try Task.checkCancellation()
             return SpeakerAligner.align(
@@ -306,66 +348,5 @@ private actor ModelLoader {
         default:
             return false
         }
-    }
-}
-
-/// Coalesces concurrent waiters onto one task; cancels the underlying load only when all waiters cancel.
-actor CoalescedLoad<Value: Sendable> {
-    private var task: Task<Void, Never>?
-    private var outcome: Result<Value, Error>?
-    private var waiters: [UUID: CheckedContinuation<Value, Error>] = [:]
-    private let operation: @Sendable () async throws -> Value
-
-    init(operation: @escaping @Sendable () async throws -> Value) {
-        self.operation = operation
-    }
-
-    var isFinished: Bool { outcome != nil }
-
-    func value() async throws -> Value {
-        try Task.checkCancellation()
-        if let outcome { return try outcome.get() }
-        let id = UUID()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                if Task.isCancelled {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
-                if let outcome {
-                    continuation.resume(with: outcome)
-                    return
-                }
-                waiters[id] = continuation
-                if task == nil {
-                    let work = operation
-                    task = Task {
-                        let result: Result<Value, Error>
-                        do { result = .success(try await work()) } catch { result = .failure(error) }
-                        self.finish(result)
-                    }
-                }
-            }
-        } onCancel: {
-            Task { await self.cancelWaiter(id: id) }
-        }
-    }
-
-    private func cancelWaiter(id: UUID) {
-        guard let continuation = waiters.removeValue(forKey: id) else { return }
-        continuation.resume(throwing: CancellationError())
-        if waiters.isEmpty, outcome == nil {
-            task?.cancel()
-            task = nil
-            outcome = .failure(CancellationError())
-        }
-    }
-
-    private func finish(_ result: Result<Value, Error>) {
-        guard outcome == nil else { return }
-        outcome = result
-        let pending = waiters
-        waiters = [:]
-        for continuation in pending.values { continuation.resume(with: result) }
     }
 }
