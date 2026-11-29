@@ -160,7 +160,13 @@ struct MessagesReviewFixesUnitTests {
             now: { now }
         )
         let collector = LineCollector()
-        let code = try await service.run(.init(afterRowId: 0), emit: { collector.append($0) }, waitUntilCancelled: {})
+        let (readyStream, readyDone) = AsyncStream.makeStream(of: Void.self)
+        let code = try await service.run(.init(afterRowId: 0), emit: { line in
+            collector.append(line)
+            if line.contains("\"type\":\"ready\"") { readyDone.finish() }
+        }, waitUntilCancelled: {
+            for await _ in readyStream {}
+        })
         #expect(code == .success)
         let ready = try #require(collector.frames().first { ($0["type"] as? String) == "ready" })
         #expect((ready["highWaterRowId"] as? Int) == 1)
