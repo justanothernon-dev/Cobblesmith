@@ -89,10 +89,10 @@ public enum MediaAudioDecoder {
         let startOffset: Double
     }
 
+    /// Serialized decode queue to avoid concurrent `AVAssetReader` / `MediaToolbox` initialization races on macOS 26.
     private static let decodeQueue = DispatchQueue(
         label: "dev.grannyswift.media-audio-decoder",
-        qos: .userInitiated,
-        attributes: .concurrent
+        qos: .userInitiated
     )
 
     private final class ReaderBox: @unchecked Sendable {
@@ -115,13 +115,8 @@ public enum MediaAudioDecoder {
         }
 
         func cancel() {
-            let shouldCancel = lock.withLock { () -> Bool in
-                if cancelled { return false }
+            lock.withLock {
                 cancelled = true
-                return true
-            }
-            if shouldCancel {
-                reader.cancelReading()
             }
         }
     }
