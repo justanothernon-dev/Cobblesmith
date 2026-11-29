@@ -15,7 +15,11 @@ struct Messages: ParsableCommand {
             Thread.self,
             Search.self,
             Who.self,
-            Watch.self
+            Watch.self,
+            Send.self,
+            New.self,
+            StopHost.self,
+            ServeWriteHost.self
         ]
     )
 

@@ -1,0 +1,264 @@
+import ArgumentParser
+import Foundation
+import GrannyCore
+import GrannyMessages
+
+private let receiptBooleans: Set<String> = ["markedRead", "retrySafe", "created", "wasRunning"]
+
+struct MessagesWriteFlags: ParsableArguments {
+    @Flag(inversion: .prefixedNo, help: "Preview the write without sending.")
+    var dryRun: Bool?
+    @Flag(inversion: .prefixedNo, help: "Clear unread state after a verified write.")
+    var markRead: Bool?
+    @Flag(help: "Use the primary Messages instance.")
+    var primaryInstance = false
+}
+
+struct Send: GrannyCommand {
+    static let configuration = CommandConfiguration(commandName: "send", abstract: "Send text or a file.")
+    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
+    @OptionGroup var options: GrannyOptions
+    @OptionGroup var flags: MessagesWriteFlags
+    @Argument(help: "Conversation GUID, Handle or Contact Card name.") var target: String?
+    @Option(name: .customLong("to"), help: "Conversation target.") var namedTarget: String?
+    @Option(name: .customLong("text"), help: "Text item. Repeat for additional items.") var texts: [String] = []
+    @Option(help: "File to send before the texts.") var file: String?
+    @Option(help: "Block if incoming Messages arrived after this Message ID.") var expectLatest: String?
+
+    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
+        -> PermissionHostOneShotResult {
+        try WriteInvocation.render {
+            guard (target == nil) != (namedTarget == nil), let recipient = target ?? namedTarget else {
+                throw GrannyError(code: "usage_error", message: "Specify one target.", exitCode: .usageError)
+            }
+            let path = file.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+            try MessagesWriteService.validateSend(.init(target: recipient, texts: texts, filePath: path))
+            let action = WriteAction.send(target: recipient, texts: texts, file: path, anchor: expectLatest)
+            return try WriteInvocation(action, flags: flags, direct: options.direct).run()
+        }
+    }
+}
+
+struct New: GrannyCommand {
+    static let configuration = CommandConfiguration(commandName: "new", abstract: "Start a Conversation.")
+    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
+    @OptionGroup var options: GrannyOptions
+    @OptionGroup var flags: MessagesWriteFlags
+    @Option(name: .customLong("to"), parsing: .upToNextOption, help: "Recipient Handles or Contact Card names.")
+    var recipients: [String]
+    @Option(help: "First Message.") var text: String
+    @Option(help: .hidden) var title: String?
+    @Option(help: .hidden) var name: String?
+
+    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
+        -> PermissionHostOneShotResult {
+        try WriteInvocation.render {
+            let creation = MessagesNewOptions(recipients: recipients, text: text, title: title, name: name)
+            try MessagesWriteService.validateCreation(creation)
+            let action = WriteAction.new(recipients: recipients, text: text)
+            return try WriteInvocation(action, flags: flags, direct: options.direct).run()
+        }
+    }
+}
+
+struct StopHost: GrannyCommand {
+    static let configuration = CommandConfiguration(commandName: "stop-host", abstract: "Stop the warm write host.")
+    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
+    @OptionGroup var options: GrannyOptions
+
+    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
+        -> PermissionHostOneShotResult {
+        try WriteInvocation.render {
+            let result = try MessagesWriteHostClient(paths: .default()).stopHost()
+            let envelope = GrannyResponseEnvelope(meta: GrannyMeta(command: "messages stop-host"), results: [result])
+            let json = try GrannyJSON.encodeToString(envelope, preservingFalseFor: receiptBooleans)
+            return .init(exitCode: 0, stdout: Data((json + "\n").utf8), stderr: Data())
+        }
+    }
+}
+
+private enum WriteAction: Codable {
+    case send(target: String, texts: [String], file: String?, anchor: String?)
+    case new(recipients: [String], text: String)
+
+    var name: String {
+        switch self {
+        case .send: "send"
+        case .new: "new"
+        }
+    }
+
+    var previewArguments: [String] {
+        var arguments = ["messages", name, "--dry-run"]
+        switch self {
+        case let .send(target, texts, file, anchor):
+            arguments += ["--to=\(target)"] + texts.map { "--text=\($0)" }
+            if let file { arguments.append("--file=\(file)") }
+            if let anchor { arguments.append("--expect-latest=\(anchor)") }
+        case let .new(recipients, text):
+            arguments += recipients.flatMap { ["--to", $0] } + ["--text=\(text)"]
+        }
+        return arguments
+    }
+}
+
+private struct WriteInvocation: Codable, Sendable {
+    let action: WriteAction
+    let primary: Bool
+    let direct: Bool
+    let dryRun: Bool
+    let markRead: Bool
+
+    init(_ action: WriteAction, flags: MessagesWriteFlags, direct: Bool?) throws {
+        let config = try GrannyConfigLoader.load()
+        self.action = action
+        let environment = ProcessInfo.processInfo.environment
+        primary = flags.primaryInstance || environment["GRANNY_MESSAGES_PRIMARY_INSTANCE"] == "1"
+        self.direct = direct ?? config.direct
+        dryRun = flags.dryRun ?? config.messages.defaultDryRun
+        markRead = flags.markRead ?? config.messages.autoMarkRead
+    }
+
+    static func render(_ body: () throws -> PermissionHostOneShotResult) throws -> PermissionHostOneShotResult {
+        do { return try body() } catch { return WriteHostWireResponse(error: error).cliResult }
+    }
+
+    func run() throws -> PermissionHostOneShotResult {
+        if dryRun {
+            let request = PermissionHostRequest(requirement: .requiresPermissionHost(.oneShot), directFlag: direct,
+                                                context: .current(), arguments: action.previewArguments)
+            return try PermissionHostDispatcher().dispatchOneShot(request: request) {
+                let runtime = LiveWriteHostRuntime()
+                let engine = LiveBeeperMessagesWriteEngine(primaryInstance: primary, runtime: runtime)
+                let service = MessagesWriteService(writeEngine: engine, readEngine: LiveBeeperMessagesEngine(),
+                                                   runtime: runtime)
+                return try MessagesAsyncBridge.run {
+                    do {
+                        let result = try await execute(service)
+                        await LiveBeeperMessagesEngine.shutdown()
+                        return result.cliResult
+                    } catch {
+                        await LiveBeeperMessagesEngine.shutdown()
+                        throw error
+                    }
+                }
+            }
+        }
+        let client = MessagesWriteHostClient(paths: .default())
+        let request = WriteHostWireRequest(action: action.name, payload: try JSONEncoder().encode(self))
+        try startIfNeeded(client)
+        do {
+            return try client.send(request).cliResult
+        } catch let error as GrannyError where error.code == "write_host_mode_mismatch" {
+            // Beeper caches its controller for the lifetime of the process. No dispatch occurred.
+            _ = try client.stopHost()
+            try startIfNeeded(client)
+            return try client.send(request).cliResult
+        }
+    }
+
+    private func startIfNeeded(_ client: MessagesWriteHostClient) throws {
+        guard try !client.isListening() else { return }
+        let process = Process()
+        var arguments = ["messages", "serve-write-host"]
+        if primary { arguments.append("--primary-instance") }
+        if direct {
+            arguments.append("--direct")
+            process.executableURL = Bundle.main.executableURL
+        } else {
+            let context = PermissionHostContext.current()
+            let bundle = Bundle.main.bundleURL
+            let app = bundle.pathExtension == "app" ? bundle : context.installedAppBundleURL
+            guard let app, FileManager.default.fileExists(atPath: app.path) else {
+                throw GrannyError(code: "permission_host_missing", message: "Install Granny.app or use --direct.",
+                                 exitCode: .permissionOrGuardBlocked, retrySafe: true)
+            }
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            let home = GrannyPaths.homeDirectoryURL().path
+            let primarySetting = "GRANNY_MESSAGES_PRIMARY_INSTANCE=\(primary ? 1 : 0)"
+            arguments = ["-n", app.path, "--env", "HOME=\(home)", "--env", primarySetting, "--args"] + arguments
+        }
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let deadline = ContinuousClock.now + .seconds(10)
+        repeat {
+            if try client.isListening() { return }
+            Thread.sleep(forTimeInterval: 0.025)
+        } while ContinuousClock.now < deadline
+        throw GrannyError(code: "write_host_unavailable", message: "The write host did not become ready.",
+                         exitCode: .permissionOrGuardBlocked, retrySafe: true, hint: "Check Granny.app and try again.")
+    }
+
+    func execute(_ service: MessagesWriteService) async throws -> WriteHostWireResponse {
+        let output: MessagesWriteOutput<WriteReceiptItem>
+        switch action {
+        case let .send(target, texts, file, anchor):
+            output = try await service.send(.init(target: target, texts: texts, filePath: file, dryRun: dryRun,
+                                                  markRead: markRead, expectLatest: anchor, primaryInstance: primary))
+        case let .new(recipients, text):
+            output = try await service.createConversation(.init(recipients: recipients, text: text, dryRun: dryRun,
+                                                                markRead: markRead, primaryInstance: primary))
+        }
+        let envelope = GrannyResponseEnvelope(meta: output.meta, results: output.results)
+        let json = try GrannyJSON.encodeToString(envelope, preservingFalseFor: receiptBooleans)
+        return .init(exitCode: output.exitCode.rawValue, stdout: json)
+    }
+}
+
+private extension WriteHostWireResponse {
+    var cliResult: PermissionHostOneShotResult {
+        .init(exitCode: exitCode, stdout: Data((stdout + "\n").utf8), stderr: Data())
+    }
+}
+
+struct ServeWriteHost: GrannyCommand {
+    static let configuration = CommandConfiguration(commandName: "serve-write-host", shouldDisplay: false)
+    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
+    @OptionGroup var options: GrannyOptions
+    @Flag var primaryInstance = false
+
+    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
+        -> PermissionHostOneShotResult {
+        let paths = WriteHostPaths.default()
+        let runtime = LiveWriteHostRuntime(paths: paths)
+        let primary = primaryInstance
+        let direct = options.direct == true
+        let engine = LiveBeeperMessagesWriteEngine(primaryInstance: primary, runtime: runtime)
+        let service = MessagesWriteService(writeEngine: engine, readEngine: engine, runtime: runtime)
+        let server = MessagesWriteHostServer(
+            paths: paths, runtime: runtime,
+            idleTimeoutSeconds: try GrannyConfigLoader.load().resolvedWriteHostIdleSeconds,
+            onDispose: {
+                do {
+                    try await engine.dispose()
+                } catch {
+                    FileHandle.standardError.write(Data("Write host cleanup failed: \(error)\n".utf8))
+                }
+            },
+            handler: { request in
+                do {
+                    let invocation = try JSONDecoder().decode(WriteInvocation.self, from: request.payload)
+                    guard invocation.action.name == request.action else { throw POSIXError(.EINVAL) }
+                    guard invocation.primary == primary, invocation.direct == direct else {
+                        throw GrannyError(code: "write_host_mode_mismatch", message: "Host mode differs.",
+                                         exitCode: .permissionOrGuardBlocked, retrySafe: true)
+                    }
+                    return try await invocation.execute(service)
+                } catch {
+                    return .init(error: error)
+                }
+            }
+        )
+        try server.start()
+        // Service Beeper's main-actor callbacks while sleeping between events, including during long idle periods.
+        let keepAlive = Port()
+        RunLoop.main.add(keepAlive, forMode: .default)
+        defer { keepAlive.invalidate() }
+        server.whenStopped { CFRunLoopStop(CFRunLoopGetMain()) }
+        withExtendedLifetime(server) { CFRunLoopRun() }
+        return .init(exitCode: 0, stdout: Data(), stderr: Data())
+    }
+}
