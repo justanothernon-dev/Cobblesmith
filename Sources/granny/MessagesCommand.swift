@@ -12,7 +12,7 @@ struct Messages: ParsableCommand {
             MessagesUnread.self,
             MessagesRecent.self,
             MessagesOwe.self,
-            Thread.self,
+            MessagesThread.self,
             Search.self,
             Who.self,
             Watch.self,
