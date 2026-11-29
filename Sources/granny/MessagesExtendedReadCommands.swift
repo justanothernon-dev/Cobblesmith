@@ -56,7 +56,7 @@ struct MessagesExtendedWindowOptions: ParsableArguments {
 }
 
 // Capture only parsed Sendable values before handing the read to the async bridge.
-struct Thread: MessagesExtendedReadCommand {
+struct MessagesThread: MessagesExtendedReadCommand {
     static let configuration = CommandConfiguration(abstract: "Read Turns in a Conversation.")
 
     @OptionGroup var options: GrannyOptions
