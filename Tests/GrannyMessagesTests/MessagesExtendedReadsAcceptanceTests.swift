@@ -238,12 +238,14 @@ private enum ExtendedReadsFixtures {
         sqlStore: SQLiteChatStore,
         contactsStatus: ContactsAccessStatus
     ) -> MessagesExtendedReadService {
-        let convs = (1...30).map { idx in
-            EngineConversationSnapshot(
+        let convs: [EngineConversationSnapshot] = (1...30).map { (idx: Int) -> EngineConversationSnapshot in
+            let conversationType = idx == 1 ? "single" : "group"
+            let title: String? = idx == 1 ? nil : "Team \(idx)"
+            return EngineConversationSnapshot(
                 id: "iMessage;-;group-casey-\(idx)",
                 rowId: Int64(idx),
-                type: idx == 1 ? "single" : "group",
-                title: idx == 1 ? nil : "Team \(idx)",
+                type: conversationType,
+                title: title,
                 participants: [EngineParticipantSnapshot(handle: "+14155550801")]
             )
         }
