@@ -27,7 +27,8 @@ public final class LiveEventKitCalendarStore: CalendarStore {
                 return CalendarInfo(
                     id: calendar.calendarIdentifier, title: calendar.title, source: source.title,
                     writable: calendar.allowsContentModifications, type: calendarType(calendar),
-                    colorHex: colorHex(calendar.cgColor), isDefault: calendar.calendarIdentifier == defaultId
+                    colorHex: colorHex(calendar.cgColor), isDefault: calendar.calendarIdentifier == defaultId,
+                    sourceIdentifier: source.sourceIdentifier
                 )
             }
         }
@@ -57,33 +58,38 @@ public final class LiveEventKitCalendarStore: CalendarStore {
 
     public func fetchEventCandidates(eventIdentifier: String, occurrenceDate: Date?) throws -> [CalendarEventRecord] {
         try read { store in
-            let event = store.event(withIdentifier: eventIdentifier)
-            guard let occurrenceDate else {
-                if let event { return [try eventRecord(event)] }
-                let matches = store.calendarItems(withExternalIdentifier: eventIdentifier).compactMap { $0 as? EKEvent }
-                return try matches.map(eventRecord)
-            }
-
-            var candidates = event.map { [$0] } ?? []
-            let calendar = event?.calendar
-            let externalId = event?.calendarItemExternalIdentifier
-            if let calendar, let externalId {
-                // A detached Occurrence may have a separate local identifier. External IDs are scoped to this Calendar.
-                let related = store.calendarItems(withExternalIdentifier: externalId).compactMap { $0 as? EKEvent }
-                candidates += related.filter { $0.calendar?.calendarIdentifier == calendar.calendarIdentifier }
-            }
-
-            let predicate = store.predicateForEvents(
-                withStart: occurrenceDate.addingTimeInterval(-86_400),
-                end: occurrenceDate.addingTimeInterval(86_400),
-                calendars: calendar.map { [$0] }
-            )
-            candidates += store.events(matching: predicate).filter {
-                $0.eventIdentifier == eventIdentifier
-                    || (externalId != nil && $0.calendarItemExternalIdentifier == externalId)
-            }
-            return try candidates.map(eventRecord)
+            try eventCandidates(in: store, identifier: eventIdentifier, date: occurrenceDate).map(eventRecord)
         }
+    }
+
+    func eventCandidates(in store: EKEventStore, identifier eventIdentifier: String, date occurrenceDate: Date?)
+        -> [EKEvent] {
+        let event = store.event(withIdentifier: eventIdentifier)
+        guard let occurrenceDate else {
+            if let event { return [event] }
+            let matches = store.calendarItems(withExternalIdentifier: eventIdentifier).compactMap { $0 as? EKEvent }
+            return matches
+        }
+
+        var candidates = event.map { [$0] } ?? []
+        let calendar = event?.calendar
+        let externalId = event?.calendarItemExternalIdentifier
+        if let calendar, let externalId {
+            // A detached Occurrence may have a separate local identifier. External IDs are scoped to this Calendar.
+            let related = store.calendarItems(withExternalIdentifier: externalId).compactMap { $0 as? EKEvent }
+            candidates += related.filter { $0.calendar?.calendarIdentifier == calendar.calendarIdentifier }
+        }
+
+        let predicate = store.predicateForEvents(
+            withStart: occurrenceDate.addingTimeInterval(-86_400),
+            end: occurrenceDate.addingTimeInterval(86_400),
+            calendars: calendar.map { [$0] }
+        )
+        candidates += store.events(matching: predicate).filter {
+            $0.eventIdentifier == eventIdentifier
+                || (externalId != nil && $0.calendarItemExternalIdentifier == externalId)
+        }
+        return candidates
     }
 
     private func read<Value: Sendable>(_ operation: (EKEventStore) throws -> Value) throws -> Value {
@@ -120,15 +126,21 @@ public final class LiveEventKitCalendarStore: CalendarStore {
         return events
     }
 
-    public func createEvent(_ input: CalendarStoreCreateInput) throws -> CalendarEventRecord {
-        throw GrannyError(code: "not_implemented", message: "LiveEventKitCalendarStore not yet implemented.")
-    }
-
-    public func updateEvent(_ input: CalendarStoreUpdateInput) throws -> CalendarEventRecord {
-        throw GrannyError(code: "not_implemented", message: "LiveEventKitCalendarStore not yet implemented.")
-    }
-
-    public func deleteEvent(_ target: CalendarEventRecord, span: CalendarSpan) throws {
-        throw GrannyError(code: "not_implemented", message: "LiveEventKitCalendarStore not yet implemented.")
+    /// Discard the store after a write so read-back cannot see unsaved or cached EKObjects.
+    func write<Value: Sendable>(_ operation: (EKEventStore) throws -> Value) throws -> Value {
+        try authorizationStatus().requireFullAccess()
+        return try store.withLock { cached in
+            defer { cached = nil }
+            let writer = EKEventStore()
+            writer.refreshSourcesIfNecessary()
+            do {
+                return try operation(writer)
+            } catch let error as GrannyError {
+                throw error
+            } catch let error as NSError {
+                try authorizationStatus().requireFullAccess()
+                throw calendarWriteError(error)
+            }
+        }
     }
 }

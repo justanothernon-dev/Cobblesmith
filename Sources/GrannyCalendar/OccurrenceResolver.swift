@@ -28,6 +28,13 @@ struct OccurrenceResolver {
     }
 
     func resolve(_ id: String) throws -> CalendarEventRecord {
+        guard let event = try find(id) else {
+            throw GrannyError(code: "event_not_found", message: "No Event matched the ID.", exitCode: .notFound)
+        }
+        return event
+    }
+
+    func find(_ id: String) throws -> CalendarEventRecord? {
         guard id.hasPrefix(Self.prefix) else {
             let candidates = try store.fetchEventCandidates(eventIdentifier: id, occurrenceDate: nil)
             if candidates.contains(where: { $0.canonicalOccurrenceStart != nil }) {
@@ -56,10 +63,8 @@ struct OccurrenceResolver {
         return try unique(detached.isEmpty ? exact : detached)
     }
 
-    private func unique(_ candidates: [CalendarEventRecord]) throws -> CalendarEventRecord {
-        guard let first = candidates.first else {
-            throw GrannyError(code: "event_not_found", message: "No Event matched the ID.", exitCode: .notFound)
-        }
+    private func unique(_ candidates: [CalendarEventRecord]) throws -> CalendarEventRecord? {
+        guard let first = candidates.first else { return nil }
         guard candidates.allSatisfy({ $0 == first }) else {
             throw GrannyError(
                 code: "ambiguous_target",

@@ -232,14 +232,4 @@ public struct CalendarWriteReceipt: Codable, Sendable, Equatable {
 }
 
 /// Output envelope and exit code produced by Calendar write operations.
-public struct CalendarWriteOutput: Sendable, Equatable {
-    public let meta: CalendarMeta
-    public let results: [CalendarWriteReceipt]
-    public let exitCode: GrannyExitCode
-
-    public init(meta: CalendarMeta, results: [CalendarWriteReceipt], exitCode: GrannyExitCode = .success) {
-        self.meta = meta
-        self.results = results
-        self.exitCode = exitCode
-    }
-}
+public typealias CalendarWriteOutput = CalendarReadOutput<CalendarWriteReceipt>

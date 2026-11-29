@@ -95,7 +95,7 @@ extension CalendarsAccessStatus {
         guard self == .granted else {
             throw GrannyError(
                 code: "calendars_permission_required",
-                message: "Calendars full access is required to read Events.",
+                message: "Calendars full access is required to access Events.",
                 exitCode: .permissionOrGuardBlocked,
                 missingPermission: "calendars",
                 status: rawValue,

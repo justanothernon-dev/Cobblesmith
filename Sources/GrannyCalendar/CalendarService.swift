@@ -3,10 +3,10 @@ import GrannyCore
 
 /// Service facade implementing `granny calendar` reads and writes over `CalendarStore`.
 public struct CalendarService: Sendable {
-    private let store: any CalendarStore
+    let store: any CalendarStore
     private let contactResolver: ContactResolver
-    private let config: GrannyCalendarConfig?
-    private let timeZone: TimeZone
+    let config: GrannyCalendarConfig?
+    let timeZone: TimeZone
     private let now: @Sendable () -> Date
 
     public init(
@@ -105,26 +105,18 @@ public struct CalendarService: Sendable {
     public func get(id: String) throws -> CalendarReadOutput<CalendarEventDetail> {
         try store.authorizationStatus().requireFullAccess()
         let record = try OccurrenceResolver(store: store).resolve(id)
-        let item = summary(record, includeNotes: true)
         let contacts = resolveAttendees(record.attendees)
-        let detail = CalendarEventDetail(
-            id: item.id, title: item.title, start: item.start, end: item.end, allDay: item.allDay,
-            calendar: item.calendar, calendarId: item.calendarId, source: item.source,
-            location: item.location, notes: item.notes, url: item.url, availability: item.availability,
-            isRecurring: item.isRecurring, alarms: record.alarms, recurrence: record.recurrence,
-            organizer: record.organizer, attendees: contacts.attendees
-        )
         return CalendarReadOutput(
             meta: CalendarMeta(
                 command: "calendar get", calendarsAccess: CalendarsAccessStatus.granted.rawValue,
                 contactsAccess: contacts.access.rawValue, calendarsRead: [record.coverage], complete: true,
                 warnings: contacts.warnings
             ),
-            results: [detail]
+            results: [detail(record, attendees: contacts.attendees)]
         )
     }
 
-    private var calendar: Calendar {
+    var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         return calendar
@@ -253,15 +245,14 @@ public struct CalendarService: Sendable {
         }
     }
 
-    public func create(_ request: CalendarCreateRequest) throws -> CalendarWriteOutput {
-        throw GrannyError(code: "not_implemented", message: "CalendarService.create not yet implemented.")
-    }
-
-    public func update(_ request: CalendarUpdateRequest) throws -> CalendarWriteOutput {
-        throw GrannyError(code: "not_implemented", message: "CalendarService.update not yet implemented.")
-    }
-
-    public func delete(_ request: CalendarDeleteRequest) throws -> CalendarWriteOutput {
-        throw GrannyError(code: "not_implemented", message: "CalendarService.delete not yet implemented.")
+    func detail(_ record: CalendarEventRecord, attendees: [CalendarParticipant]) -> CalendarEventDetail {
+        let item = summary(record, includeNotes: true)
+        return CalendarEventDetail(
+            id: item.id, title: item.title, start: item.start, end: item.end, allDay: item.allDay,
+            calendar: item.calendar, calendarId: item.calendarId, source: item.source,
+            location: item.location, notes: item.notes, url: item.url, availability: item.availability,
+            isRecurring: item.isRecurring, alarms: record.alarms, recurrence: record.recurrence,
+            organizer: record.organizer, attendees: attendees
+        )
     }
 }

@@ -28,6 +28,7 @@ public struct CalendarInfo: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let title: String
     public let source: String
+    public let sourceIdentifier: String?
     public let writable: Bool
     public let type: String
     public let colorHex: String?
@@ -40,11 +41,13 @@ public struct CalendarInfo: Codable, Sendable, Equatable, Identifiable {
         writable: Bool = true,
         type: String = "caldav",
         colorHex: String? = nil,
-        isDefault: Bool = false
+        isDefault: Bool = false,
+        sourceIdentifier: String? = nil
     ) {
         self.id = id
         self.title = title
         self.source = source
+        self.sourceIdentifier = sourceIdentifier
         self.writable = writable
         self.type = type
         self.colorHex = colorHex
@@ -210,21 +213,21 @@ public struct CalendarParticipant: Codable, Sendable, Equatable {
 public struct CalendarEventRecord: Codable, Sendable, Equatable {
     public let eventIdentifier: String
     public let externalIdentifier: String?
-    public let title: String
-    public let startDate: Date
-    public let endDate: Date
+    public internal(set) var title: String
+    public internal(set) var startDate: Date
+    public internal(set) var endDate: Date
     public let occurrenceDate: Date?
     public let isDetached: Bool
-    public let allDay: Bool
-    public let calendarId: String
-    public let calendarTitle: String
-    public let source: String
-    public let location: String?
-    public let notes: String?
-    public let url: String?
-    public let availability: CalendarAvailability?
+    public internal(set) var allDay: Bool
+    public internal(set) var calendarId: String
+    public internal(set) var calendarTitle: String
+    public internal(set) var source: String
+    public internal(set) var location: String?
+    public internal(set) var notes: String?
+    public internal(set) var url: String?
+    public internal(set) var availability: CalendarAvailability?
     public let isRecurring: Bool
-    public let alarms: [CalendarAlarm]
+    public internal(set) var alarms: [CalendarAlarm]
     public let recurrence: CalendarRecurrence?
     public let organizer: CalendarParticipant?
     public let attendees: [CalendarParticipant]

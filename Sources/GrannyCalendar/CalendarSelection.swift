@@ -33,18 +33,26 @@ struct CalendarSelection {
                 skipped.append(CalendarSkippedRef(title: rule.title, source: rule.source, reason: "weekday_rule"))
                 continue
             }
-            let matches = inventory.filter {
-                $0.title.caseInsensitiveCompare(rule.title) == .orderedSame
-                    && (rule.source == nil || rule.source?.caseInsensitiveCompare($0.source) == .orderedSame)
-            }
-            if let match = matches.first, matches.count == 1 {
-                if selectedIDs.insert(match.id).inserted {
-                    selected.append(match)
-                }
-            } else {
-                failures.append(Self.resolutionFailure(rule, matches: matches))
+            do {
+                let match = try Self.resolve(rule, in: inventory)
+                if selectedIDs.insert(match.id).inserted { selected.append(match) }
+            } catch {
+                failures.append(error)
             }
         }
+    }
+
+    static func resolve(
+        _ rule: GrannyCalendarSelectionRule, in inventory: [CalendarInfo]
+    ) throws(GrannyError) -> CalendarInfo {
+        let matches = inventory.filter {
+            $0.title.caseInsensitiveCompare(rule.title) == .orderedSame
+                && (rule.source == nil || rule.source?.caseInsensitiveCompare($0.source) == .orderedSame)
+        }
+        guard matches.count == 1, let match = matches.first else {
+            throw resolutionFailure(rule, matches: matches)
+        }
+        return match
     }
 
     private static func resolutionFailure(_ rule: GrannyCalendarSelectionRule, matches: [CalendarInfo]) -> GrannyError {

@@ -313,7 +313,7 @@ public final class FixtureCalendarStore: CalendarStore, @unchecked Sendable {
             title: input.title,
             startDate: range.start,
             endDate: range.end,
-            occurrenceDate: base.isRecurring ? range.start : nil,
+            occurrenceDate: detached ? base.canonicalOccurrenceStart : (base.isRecurring ? range.start : nil),
             isDetached: detached,
             allDay: input.allDay,
             calendarId: calendar.id,
