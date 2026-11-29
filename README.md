@@ -41,7 +41,7 @@ granny transcribe --diarize --format srt --out-dir ./captions interview.mov conv
 granny transcribe --memo 42
 ```
 
-`granny transcribe` accepts WAV, M4A, QTA, CAF, MP4, and MOV files and runs Parakeet Ultra on-device. Local files require no macOS privacy grants. The `--memo` example uses a recording ID and shares the Voice Memos permissions below. The first run downloads the models it needs. See `granny transcribe --help` for output formats and model options.
+`granny transcribe` accepts macOS-supported audio and video files (including WAV, M4A, MP3, FLAC, CAF, QTA, MP4, and MOV) and runs Parakeet Ultra on-device. Local files require no macOS privacy grants. The `--memo` example uses a recording ID and shares the Voice Memos permissions below. The first run downloads the models it needs. See `granny transcribe --help` for output formats and model options.
 
 ## Browse and export Voice Memos
 

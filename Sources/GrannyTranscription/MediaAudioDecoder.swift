@@ -25,9 +25,12 @@ public struct StagedAudio: Sendable, Equatable {
     }
 }
 
-/// Decodes supported Apple audio and video containers into temporary 16 kHz mono PCM via `AVAssetReader`.
+/// Decodes AVFoundation-supported audio and video containers into temporary 16 kHz mono PCM via `AVAssetReader`.
 public enum MediaAudioDecoder {
-    public static let supportedExtensions: Set<String> = ["wav", "m4a", "qta", "caf", "mp4", "mov"]
+    /// Common audio and video extensions decoded natively by macOS `AVAssetReader` (not enforced as a rigid gate).
+    public static let supportedExtensions: Set<String> = [
+        "wav", "m4a", "qta", "caf", "mp3", "flac", "aac", "aif", "aiff", "mp4", "mov"
+    ]
 
     public static func withStagedPCM<T: Sendable>(
         from inputURL: URL,
@@ -44,8 +47,7 @@ public enum MediaAudioDecoder {
                 exitCode: .notFound
             )
         }
-        guard inputURL.isFileURL, !isDirectory.boolValue, files.isReadableFile(atPath: inputURL.path),
-              supportedExtensions.contains(inputURL.pathExtension.lowercased()) else {
+        guard inputURL.isFileURL, !isDirectory.boolValue, files.isReadableFile(atPath: inputURL.path) else {
             throw unsupportedMedia(inputURL)
         }
 
@@ -267,7 +269,8 @@ public enum MediaAudioDecoder {
             code: "unsupported_media",
             message: "Could not read a supported audio track from \(url.path).",
             exitCode: .usageError,
-            hint: "Use a readable WAV, M4A, QTA, CAF, MP4, or MOV file with audio."
+            hint: "Use a readable audio or video file supported by macOS AVFoundation "
+                + "(such as WAV, M4A, MP3, FLAC, CAF, QTA, MP4, or MOV)."
         )
     }
 

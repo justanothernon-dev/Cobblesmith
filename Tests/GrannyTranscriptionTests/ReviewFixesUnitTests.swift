@@ -306,4 +306,38 @@ extension ReviewFixesUnitTests {
         }
         #expect(try await second.value == "loaded")
     }
+
+    @Test("MediaAudioDecoder decodes CoreAudio formats beyond the original 6 extensions (FLAC and AIFF)")
+    func decoderAcceptsFLACAndAIFFWithoutExtensionGate() async throws {
+        let dir = try AudioFixtureBuilder.makeTempDirectory(prefix: "granny-extra-formats")
+        let staging = try AudioFixtureBuilder.makeTempDirectory(prefix: "granny-extra-stage")
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(at: staging)
+        }
+
+        let wav = dir.appendingPathComponent("source.wav")
+        try AudioFixtureBuilder.writeSineWAV(to: wav, durationSeconds: 0.5)
+        let flac = dir.appendingPathComponent("source.flac")
+        let aiff = dir.appendingPathComponent("source.aiff")
+        let afconvert = URL(fileURLWithPath: "/usr/bin/afconvert")
+        let flacRun = try await AudioFixtureBuilder.runProcessAsync(
+            executable: afconvert, arguments: ["-f", "flac", "-d", "flac", wav.path, flac.path]
+        )
+        let aiffRun = try await AudioFixtureBuilder.runProcessAsync(
+            executable: afconvert, arguments: ["-f", "AIFF", "-d", "BEI16", wav.path, aiff.path]
+        )
+        #expect(flacRun.exitCode == 0)
+        #expect(aiffRun.exitCode == 0)
+
+        for input in [flac, aiff] {
+            let decoded = try await MediaAudioDecoder.withStagedPCM(from: input, temporaryRoot: staging) { staged in
+                (staged.sampleRate, staged.channels, staged.duration)
+            }
+            #expect(decoded.0 == 16_000)
+            #expect(decoded.1 == 1)
+            #expect(decoded.2 > 0.3)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty)
+        }
+    }
 }
