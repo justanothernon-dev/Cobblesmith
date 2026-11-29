@@ -2,7 +2,7 @@ import Foundation
 import GrannyCore
 import Testing
 
-@Suite("TSS-50 Core Foundation Acceptance")
+@Suite("Core Foundation Acceptance")
 struct CoreFoundationAcceptanceTests {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
