@@ -307,6 +307,11 @@ public struct DoctorService: Sendable {
             remediations.append("Review Contacts access for \(settingsTarget) in System Settings > Privacy & Security.")
         }
 
+        if permissions.calendars == .notDetermined {
+            let command = executionMode == .direct ? "granny authorize --direct" : "granny authorize"
+            remediations.append("Run \(command) in an interactive terminal to request Calendars full access.")
+        }
+
         return DoctorReport(snapshot: snapshot, healthy: remediations.isEmpty, remediations: remediations)
     }
 }
@@ -319,7 +324,7 @@ public struct AuthorizeService: Sendable {
         self.environment = environment
     }
 
-    /// Call before dispatch as well as in the process that requests Contacts access.
+    /// Call before dispatch as well as in the process that requests privacy grants.
     public func requireInteractiveTTY() throws {
         guard environment.isInteractiveTTY else {
             throw GrannyError(
@@ -338,6 +343,10 @@ public struct AuthorizeService: Sendable {
         if contactsPrompted {
             _ = try environment.requestContactsAccess()
         }
+        let calendarsPrompted = before.calendars == .notDetermined
+        if calendarsPrompted {
+            _ = try environment.requestCalendarsAccess()
+        }
         let accessibilityPrompted = before.accessibility != .granted
         if accessibilityPrompted {
             _ = environment.requestAccessibilityAccess()
@@ -348,6 +357,7 @@ public struct AuthorizeService: Sendable {
             before: before,
             after: after,
             contactsPrompted: contactsPrompted,
+            calendarsPrompted: calendarsPrompted,
             accessibilityPrompted: accessibilityPrompted,
             manualSteps: after.manualSteps(for: settingsTarget, includeOnDemandAutomation: true)
         )
@@ -358,6 +368,9 @@ private extension PermissionSummary {
     func manualSteps(for settingsTarget: String, includeOnDemandAutomation: Bool) -> [String] {
         let settings = "System Settings > Privacy & Security"
         var steps: [String] = []
+        if calendars != .granted {
+            steps.append("Enable Full Access for \(settingsTarget) in \(settings) > Calendars.")
+        }
         if fullDiskAccess != .granted {
             steps.append("Add or enable \(settingsTarget) in \(settings) > Full Disk Access.")
         }

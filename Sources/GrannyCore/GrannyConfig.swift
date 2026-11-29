@@ -241,7 +241,36 @@ public enum GrannyConfigLoader {
                 remediation: "Use a duration such as 30s, 15m, 2h or 1d, or \"never\"."
             )
         }
+        if let calendar = config.calendar {
+            try validateCalendar(calendar)
+        }
         return config
+    }
+
+    private static func validateCalendar(_ calendar: GrannyCalendarConfig) throws {
+        for (index, rule) in (calendar.calendars ?? []).enumerated() {
+            let key = "calendar.calendars[\(index)]"
+            try validateCalendarTarget(title: rule.title, source: rule.source, key: key)
+            if rule.days?.isEmpty == true {
+                throw invalidCalendarField("\(key).days", expected: "a non-empty list of weekdays (mon through sun)")
+            }
+        }
+        if let target = calendar.defaultCalendar {
+            try validateCalendarTarget(title: target.title, source: target.source, key: "calendar.defaultCalendar")
+        }
+    }
+
+    private static func validateCalendarTarget(title: String, source: String?, key: String) throws {
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw invalidCalendarField("\(key).title", expected: "a non-blank Calendar title")
+        }
+        if source?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
+            throw invalidCalendarField("\(key).source", expected: "a non-blank Calendar Source")
+        }
+    }
+
+    private static func invalidCalendarField(_ key: String, expected: String) -> GrannyError {
+        GrannyError(code: "invalid_config", message: "\(key) must be \(expected).", exitCode: .usageError)
     }
 }
 
