@@ -1,0 +1,7 @@
+{
+  "name": "granny",
+  "version": "0.1.0",
+  "description": "GrannySwift for macOS: Shipped Skills for the granny CLI and a guided setup that installs the signed Granny.app Permission Host.",
+  "author": { "name": "GrannySwift Contributors" },
+  "skills": "./skills/"
+}
