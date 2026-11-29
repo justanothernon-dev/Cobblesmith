@@ -8,7 +8,8 @@ struct Messages: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "messages",
         abstract: "Read Apple Messages Conversations as JSON.",
-        subcommands: [MessagesUnread.self, MessagesRecent.self, MessagesOwe.self]
+        subcommands: [MessagesUnread.self, MessagesRecent.self, MessagesOwe.self,
+                      Send.self, New.self, StopHost.self, ServeWriteHost.self]
     )
 
     @OptionGroup var options: GrannyOptions

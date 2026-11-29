@@ -19,8 +19,11 @@ public struct WriteHostStateRecord: Codable, Sendable, Equatable {
     public let hostPid: Int32
     public let secondaryMessages: WriteHostProcessIdentity?
     public let updatedAt: String
+    public let hostApplicationSerialNumber: String?
 
-    public init(hostPid: Int32, secondaryMessages: WriteHostProcessIdentity?, updatedAt: String) {
+    public init(hostPid: Int32, secondaryMessages: WriteHostProcessIdentity?, updatedAt: String,
+                hostApplicationSerialNumber: String? = nil) {
+        self.hostApplicationSerialNumber = hostApplicationSerialNumber
         self.hostPid = hostPid
         self.secondaryMessages = secondaryMessages
         self.updatedAt = updatedAt
@@ -114,5 +117,22 @@ public final class FixtureWriteHostRuntime: WriteHostRuntime, @unchecked Sendabl
         if milliseconds > 0 {
             try await Task.sleep(for: .milliseconds(min(milliseconds, 10)))
         }
+    }
+}
+
+extension WriteHostPaths {
+    func recoverState(runtime: any WriteHostRuntime) throws {
+        if FileManager.default.fileExists(atPath: stateURL.path) {
+            let data = try Data(contentsOf: stateURL)
+            let state = try JSONDecoder().decode(WriteHostStateRecord.self, from: data)
+            if let recorded = state.secondaryMessages, recorded.isSecondaryMessagesInstance,
+               let match = runtime.listMessagesProcesses().first(where: {
+                   $0.pid == recorded.pid && $0.isSecondaryMessagesInstance &&
+                   abs($0.startTimeEpochSeconds - recorded.startTimeEpochSeconds) < 1
+               }) {
+                guard runtime.terminateProcess(pid: match.pid) else { throw POSIXError(.EBUSY) }
+            }
+        }
+        try record(secondary: nil, at: runtime.now())
     }
 }
