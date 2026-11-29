@@ -36,12 +36,13 @@ extension GrannyCommand {
 
     func response<Item: Encodable & Sendable>(
         _ results: [Item],
+        commandName: String? = nil,
         contactsAccess: ContactsAccessStatus? = nil,
         partialFailure: Bool = false,
         preservingFalseFor keys: Set<String> = []
     ) throws -> PermissionHostOneShotResult {
         let meta = GrannyMeta(
-            command: Self.configuration.commandName ?? "granny",
+            command: commandName ?? Self.configuration.commandName ?? "granny",
             version: GrannyCore.version,
             commit: GrannyCore.buildCommit,
             contactsAccess: contactsAccess?.rawValue,
@@ -74,7 +75,7 @@ struct Granny: GrannyCommand {
         commandName: "granny",
         abstract: "Agent-first macOS integration CLI for Apple apps and media.",
         version: "\(GrannyCore.version) (\(GrannyCore.buildCommit))",
-        subcommands: [Doctor.self, Authorize.self, Transcribe.self]
+        subcommands: [Doctor.self, Authorize.self, Transcribe.self, Memos.self]
     )
 
     @OptionGroup var options: GrannyOptions
@@ -148,12 +149,13 @@ struct Granny: GrannyCommand {
 
             let requirement = command.permissionRequirement
             let config = requirement == .zeroPermission ? GrannyConfig.default : try GrannyConfigLoader.load()
+            let hostArguments = (command as? Memos.Export)?.argumentsForPermissionHost ?? arguments
             let request = PermissionHostRequest(
                 requirement: requirement,
                 directOverride: command.options.direct,
                 config: config,
                 context: .current(),
-                arguments: requiresInteractiveTTY ? arguments + [callerTTYArgument] : arguments
+                arguments: requiresInteractiveTTY ? hostArguments + [callerTTYArgument] : hostArguments
             )
             let executionMode: DoctorExecutionMode = request.context.isRunningInsidePermissionHost
                 && !request.directFlag ? .permissionHost : .direct

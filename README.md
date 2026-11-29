@@ -43,6 +43,19 @@ granny transcribe --diarize --words conversation.m4a
 
 The command accepts WAV, M4A, QTA, CAF, MP4, and MOV files and returns compact JSON with the text and timed segments. Use `--words` to include word-level timestamps. Parakeet Ultra runs on-device without requiring macOS privacy grants or `Granny.app`. Use `--diarize` to add anonymous speaker labels such as `SPEAKER_00` to segments and any included words. Diarization uses the Nemotron 3 model on-device. The first run with each model downloads it to the local cache. Use `--offline` once the models you need are cached to disable downloads.
 
+## Browse and export Voice Memos
+
+```bash
+granny memos list --folder Work --since 2026-01-01 --limit 20
+granny memos search "project notes"
+granny memos transcript 42
+granny memos export 42 --out ./recording.m4a
+```
+
+Use `--deleted` with list or search to browse Recently Deleted. Transcript and export accept a recording ID or its cross-device UUID. Embedded transcripts are tagged `apple_tsrp`. Export copies the original audio to a new file and keeps the original filename when given an existing directory. Download iCloud-only recordings in Voice Memos before requesting a transcript or export.
+
+These commands use the read-only Voice Memos store and require Full Disk Access for `Granny.app`. With `--direct`, grant Full Disk Access to the calling terminal.
+
 ## Development
 
 Build, test, and lint from the repository root on macOS:
