@@ -8,6 +8,7 @@ public struct MessagesAdvancedWriteService: Sendable {
     let readEngine: any MessagesReadEngine
     let contactResolver: ContactResolver
     let runtime: any WriteHostRuntime
+    let batchTargetTimeout: Duration
     let config: GrannyConfig
 
     public init(
@@ -15,13 +16,15 @@ public struct MessagesAdvancedWriteService: Sendable {
         readEngine: any MessagesReadEngine,
         contactResolver: ContactResolver = ContactResolver(),
         runtime: any WriteHostRuntime,
-        config: GrannyConfig = .default
+        config: GrannyConfig = .default,
+        batchTargetTimeout: Duration = .seconds(15)
     ) {
         self.writeEngine = writeEngine
         self.readEngine = readEngine
         self.contactResolver = contactResolver
         self.runtime = runtime
         self.config = config
+        self.batchTargetTimeout = batchTargetTimeout
     }
 
     public static func unsupportedSIPOnError(feature: String) -> GrannyError {
@@ -49,7 +52,7 @@ public struct MessagesAdvancedWriteService: Sendable {
         try Self.validateReply(options)
         let target = try await conversation(options.target)
         guard let message = try await writeEngine.lookupMessage(conversationId: target, messageId: options.messageId),
-              message.threadId == target else {
+              SentMessageExpectation.sameConversation(message.threadId, target) else {
             throw GrannyError(code: "message_not_found", message: "Message missing from Conversation.",
                              exitCode: .notFound, retrySafe: true)
         }
@@ -73,7 +76,7 @@ public struct MessagesAdvancedWriteService: Sendable {
             if MessagesWriteShared.isPreDispatchPermissionOrGuard(error) { throw error }
             let receipt = WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
                                           targetMessageId: options.messageId, threadRootId: root,
-                                          warning: "reply_unconfirmed", hint: error.localizedDescription,
+                                          warning: "reply_unconfirmed", hint: Self.describeError(error),
                                           nextCommand: MessagesFormatting.threadCommand(for: target))
             return .init(meta: meta, results: [receipt], exitCode: .runtimeOrUncertainFailure)
         }
@@ -83,7 +86,8 @@ public struct MessagesAdvancedWriteService: Sendable {
                                           sentMessageId: outcome.messageId, targetMessageId: options.messageId,
                                           threadRootId: root,
                                           warning: mismatch ? "reply_thread_mismatch" : "reply_unconfirmed",
-                                          hint: "Check the sent reply and its Thread Root before retrying.",
+                                          hint: outcome.reportedErrorMessage
+                                              ?? "Check the sent reply link and Thread Root before retrying.",
                                           nextCommand: MessagesFormatting.threadCommand(for: target))
             return .init(meta: meta, results: [receipt], exitCode: .runtimeOrUncertainFailure)
         }

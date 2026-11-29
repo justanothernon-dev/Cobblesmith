@@ -43,11 +43,18 @@ public struct WriteReceiptItem: Codable, Sendable, Equatable {
         self.created = created
         self.markedRead = markedRead
         self.warning = warning
-        self.hint = hint
+        self.hint = Self.parkedWindowHint(hint) ?? Self.parkedWindowHint(error?.message) ?? hint
         self.nextCommand = nextCommand
         self.itemKind = itemKind
         self.error = error
         self.candidates = candidates
+    }
+
+    private static func parkedWindowHint(_ detail: String?) -> String? {
+        guard detail?.localizedCaseInsensitiveContains("Timed out verifying parked Messages AX main window") == true
+        else { return nil }
+        return "Messages could not park its window. Leave full-screen Spaces, run granny messages stop-host " +
+            "--restart-messages, or use --primary-instance."
     }
 }
 

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import GrannyCore
 
@@ -10,11 +11,13 @@ public final class MessagesWriteHostServer: @unchecked Sendable {
     private let primaryInstance: Bool
     private let idleTimeoutSeconds: Int?
     private let busyWaitMilliseconds: Int
+    private let stopDrainMilliseconds: Int
     private let onDispose: @Sendable () async throws -> Void
     private let handler: CommandHandler
     private let gate = NSCondition()
     private var listener: WriteHostListener?
-    private var active = false
+    private var active: Task<WriteHostWireResponse, Never>?
+    private var disposing = false
     private var stopping = false
     private var stopped = false
     private var disposeError: Error?
@@ -25,12 +28,13 @@ public final class MessagesWriteHostServer: @unchecked Sendable {
 
     public convenience init(
         paths: WriteHostPaths, runtime: any WriteHostRuntime, idleTimeoutSeconds: Int? = 7200,
-        busyWaitMilliseconds: Int = 5000, onDispose: @escaping @Sendable () async -> Void,
+        busyWaitMilliseconds: Int = 5000, stopDrainMilliseconds: Int = 5000,
+        onDispose: @escaping @Sendable () async -> Void,
         handler: @escaping CommandHandler
     ) {
         self.init(
             paths: paths, runtime: runtime, primaryInstance: false, idleTimeoutSeconds: idleTimeoutSeconds,
-            busyWaitMilliseconds: busyWaitMilliseconds,
+            busyWaitMilliseconds: busyWaitMilliseconds, stopDrainMilliseconds: stopDrainMilliseconds,
             onDisposeThrowing: { await onDispose() }, handler: handler
         )
     }
@@ -38,11 +42,12 @@ public final class MessagesWriteHostServer: @unchecked Sendable {
     public init(
         paths: WriteHostPaths, runtime: any WriteHostRuntime, primaryInstance: Bool = false,
         idleTimeoutSeconds: Int? = 7200, busyWaitMilliseconds: Int = 5000,
-        onDisposeThrowing: @escaping @Sendable () async throws -> Void,
+        stopDrainMilliseconds: Int = 5000, onDisposeThrowing: @escaping @Sendable () async throws -> Void,
         handler: @escaping CommandHandler
     ) {
         (self.paths, self.runtime, self.primaryInstance) = (paths, runtime, primaryInstance)
         (self.idleTimeoutSeconds, self.busyWaitMilliseconds) = (idleTimeoutSeconds, busyWaitMilliseconds)
+        self.stopDrainMilliseconds = stopDrainMilliseconds
         (self.onDispose, self.handler) = (onDisposeThrowing, handler)
     }
 
@@ -104,28 +109,51 @@ public final class MessagesWriteHostServer: @unchecked Sendable {
             }
             return
         }
-        let admitted = gate.withLock {
+        let task = gate.withLock { () -> Task<WriteHostWireResponse, Never>? in
             let deadline = Date(timeIntervalSinceNow: Double(busyWaitMilliseconds) / 1000)
-            while active && !stopping {
-                if !gate.wait(until: deadline) { return false }
+            while active != nil && !stopping {
+                if !gate.wait(until: deadline) { return nil }
             }
-            guard listener != nil, !stopping else { return false }
-            active = true
+            guard listener != nil, !stopping, !Self.disconnected(client) else { return nil }
             idleTimer?.cancel()
             idleTimer = nil
-            return true
+            let task = Task { await handler(request) }
+            active = task
+            return task
         }
-        guard admitted else {
+        guard let task else {
             let error = GrannyError(code: "write_busy", message: "Another write or shutdown is in progress.",
                                    exitCode: .permissionOrGuardBlocked, retrySafe: true, hint: "Try again shortly.")
             WriteHostListener.reply(.init(error: error), to: client)
             return
         }
+        handle(task, client: client)
+    }
+
+    private static func disconnected(_ client: Int32) -> Bool {
+        // A request ends with SHUT_WR. On Darwin only the write filter distinguishes that from a full close.
+        var peer = pollfd(fd: client, events: Int16(POLLOUT), revents: 0)
+        return poll(&peer, 1, 0) > 0 && peer.revents & Int16(POLLHUP) != 0
+    }
+
+    private func handle(_ task: Task<WriteHostWireResponse, Never>, client: Int32) {
+        let monitorQueue = DispatchQueue(label: "granny.messages.disconnect")
+        let monitor = DispatchSource.makeTimerSource(queue: monitorQueue)
+        monitor.schedule(deadline: .now(), repeating: .milliseconds(20))
+        monitor.setEventHandler {
+            if Self.disconnected(client) {
+                task.cancel()
+                monitor.cancel()
+            }
+        }
+        monitor.resume()
         Task {
-            let response = await handler(request)
+            let response = await task.value
+            monitor.cancel()
+            monitorQueue.sync {} // Finish any poll before reply closes and recycles the descriptor.
             WriteHostListener.reply(response, to: client)
             gate.withLock {
-                active = false
+                active = nil
                 if stopping { dispose() } else { armIdleTimer() }
                 gate.broadcast()
             }
@@ -138,7 +166,7 @@ public final class MessagesWriteHostServer: @unchecked Sendable {
 
     private func requestStop(idleGeneration: Int? = nil, completion: @escaping Completion) {
         gate.withLock {
-            if let token = idleGeneration, token != generation || active { return }
+            if let token = idleGeneration, token != generation || active != nil { return }
             if stopped {
                 completion(disposeError)
                 return
@@ -148,11 +176,24 @@ public final class MessagesWriteHostServer: @unchecked Sendable {
             stopping = true
             idleTimer?.cancel()
             gate.broadcast()
-            if !active { dispose() }
+            if active == nil {
+                dispose()
+            } else {
+                let deadline = DispatchTime.now() + .milliseconds(stopDrainMilliseconds)
+                DispatchQueue.global().asyncAfter(deadline: deadline) { [weak self] in
+                    guard let self else { return }
+                    self.gate.withLock {
+                        self.active?.cancel()
+                        self.dispose()
+                    }
+                }
+            }
         }
     }
 
     private func dispose() {
+        guard !disposing else { return }
+        disposing = true
         Task {
             var caught: Error?
             do {

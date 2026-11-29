@@ -17,13 +17,23 @@ public struct WriteHostProcessIdentity: Codable, Sendable, Equatable {
 /// Persisted warm write host metadata stored in `~/.local/state/granny/messages-write-host.json`.
 public struct WriteHostStateRecord: Codable, Sendable, Equatable {
     public let hostPid: Int32
+    public let hostStartTime: Double?
+    // The singular entry was written by earlier hosts.
     public let secondaryMessages: WriteHostProcessIdentity?
+    public let secondaryProcesses: [WriteHostProcessIdentity]?
     public let updatedAt: String
     public let hostApplicationSerialNumber: String?
     public let primaryInstance: Bool?
 
+    var ownedProcesses: [WriteHostProcessIdentity] {
+        secondaryProcesses ?? secondaryMessages.map { [$0] } ?? []
+    }
+
     public init(hostPid: Int32, secondaryMessages: WriteHostProcessIdentity?, updatedAt: String,
-                hostApplicationSerialNumber: String? = nil, primaryInstance: Bool? = nil) {
+                hostApplicationSerialNumber: String? = nil, primaryInstance: Bool? = nil,
+                secondaryProcesses: [WriteHostProcessIdentity]? = nil, hostStartTime: Double? = nil) {
+        self.hostStartTime = hostStartTime
+        self.secondaryProcesses = secondaryProcesses
         self.hostApplicationSerialNumber = hostApplicationSerialNumber
         self.primaryInstance = primaryInstance
         self.hostPid = hostPid
@@ -123,25 +133,31 @@ public final class FixtureWriteHostRuntime: WriteHostRuntime, @unchecked Sendabl
 }
 
 extension WriteHostPaths {
-    func recoverState(runtime: any WriteHostRuntime, primaryInstance: Bool = false) throws {
-        if FileManager.default.fileExists(atPath: stateURL.path) {
-            let data = try Data(contentsOf: stateURL)
-            let state = try JSONDecoder().decode(WriteHostStateRecord.self, from: data)
-            if let recorded = state.secondaryMessages, recorded.isSecondaryMessagesInstance,
-               let match = runtime.listMessagesProcesses().first(where: {
-                   $0.pid == recorded.pid && $0.isSecondaryMessagesInstance &&
-                   abs($0.startTimeEpochSeconds - recorded.startTimeEpochSeconds) < 1
-               }) {
-                guard runtime.terminateProcess(pid: match.pid) else { throw POSIXError(.EBUSY) }
-            } else if state.primaryInstance == false, state.secondaryMessages == nil,
-                      let priorASN = state.hostApplicationSerialNumber,
-                      let live = runtime as? LiveWriteHostRuntime {
-                // Only non-primary hosts ever launch a secondary Messages instance.
-                try live.terminateOrphanSecondary(parentASN: priorASN)
-            }
+    func readState() throws -> WriteHostStateRecord? {
+        do {
+            return try JSONDecoder().decode(WriteHostStateRecord.self, from: Data(contentsOf: stateURL))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
         }
-        // Never record parentASN in primary mode so crash recovery can never touch primary Messages.app.
+    }
+
+    func cleanSecondaries(
+        runtime: any WriteHostRuntime, observedBeforeStop: [WriteHostProcessIdentity] = []
+    ) throws {
+        guard let state = try readState(), state.primaryInstance != true else { return }
+        if let live = runtime as? LiveWriteHostRuntime {
+            try live.terminateSecondaries(observedBeforeStop: observedBeforeStop)
+            return
+        }
+        let owned = runtime.listMessagesProcesses().filter {
+            $0.isSecondaryMessagesInstance && state.ownedProcesses.contains($0)
+        }
+        if owned.map({ runtime.terminateProcess(pid: $0.pid) }).contains(false) { throw POSIXError(.EBUSY) }
+    }
+
+    func recoverState(runtime: any WriteHostRuntime, primaryInstance: Bool = false) throws {
+        try cleanSecondaries(runtime: runtime)
         let parentASN = primaryInstance ? nil : (runtime as? LiveWriteHostRuntime)?.currentHostApplicationSerialNumber()
-        try record(secondary: nil, at: runtime.now(), parent: parentASN, primaryInstance: primaryInstance)
+        try record(secondaries: [], at: runtime.now(), parent: parentASN, primaryInstance: primaryInstance)
     }
 }

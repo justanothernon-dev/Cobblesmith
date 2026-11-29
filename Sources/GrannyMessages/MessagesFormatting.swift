@@ -102,6 +102,10 @@ enum MessagesFormatting {
         if lowered.hasSuffix("@rbm.goog") || lowered.hasPrefix("urn:biz:") {
             return true
         }
+        if lowered.hasSuffix("(smsft)") {
+            let code = lowered.dropLast("(smsft)".count)
+            return (5...6).contains(code.count) && code.allSatisfy(\.isNumber)
+        }
         guard !lowered.contains("@"), lowered.rangeOfCharacter(from: .letters) == nil else {
             return false
         }

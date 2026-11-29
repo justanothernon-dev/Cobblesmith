@@ -53,7 +53,7 @@ struct MessagesReadsContractAcceptanceTests {
             partial: true,
             warnings: ["One conversation could not be decoded."],
             nextCursor: "opaque-token",
-            skippedAutomated: 2,
+            automatedHidden: 2,
             query: "invoice",
             dryRun: true
         )
@@ -67,7 +67,7 @@ struct MessagesReadsContractAcceptanceTests {
 
         #expect(metaObj?["partial"] as? Bool == true)
         #expect(metaObj?["nextCursor"] as? String == "opaque-token")
-        #expect(metaObj?["skippedAutomated"] as? Int == 2)
+        #expect(metaObj?["automatedHidden"] as? Int == 2)
         #expect(metaObj?["query"] as? String == "invoice")
         #expect(metaObj?["dryRun"] as? Bool == true)
         #expect((first?["turns"] as? [Any])?.isEmpty == true)

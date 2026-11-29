@@ -13,7 +13,10 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine, MessagesId
         } catch {
             throw mapDatabaseError(error)
         }
-        guard let message, message.threadID == nil || message.threadID == conversationId else { return nil }
+        guard let message else { return nil }
+        if let actual = message.threadID, !SentMessageExpectation.sameConversation(actual, conversationId) {
+            return nil
+        }
         let snapshot = LiveBeeperMessagesEngine.snapshot(message: message, threadId: conversationId)
         if message.linkedMessageID != nil && message.threadID != nil { return snapshot }
         let guid = messageGUID(fromID: messageId)
@@ -41,33 +44,20 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine, MessagesId
             if let report = session.takeReports() { return .init(confirmed: false, reportedErrorMessage: report) }
             throw error
         }
-        let reports = session.takeReportList()
-        guard case let .messages(messages) = result,
-              let sent = Self.matchingSentMessage(
-                  in: messages, expectedConversationId: conversationId,
-                  expectedText: text, expectedFilePath: filePath, expectedLink: threadRootId
-              ) ?? messages.first else {
-            let joined = reports.isEmpty ? nil : reports.joined(separator: "\n")
-            return .init(confirmed: false, reportedErrorMessage: joined)
+        guard case let .messages(messages) = result else {
+            return .init(confirmed: false, reportedErrorMessage: session.takeReports())
         }
-        let contentMatched = Self.matchingSentMessage(
-            in: [sent], expectedConversationId: conversationId,
-            expectedText: text, expectedFilePath: filePath, expectedLink: threadRootId
-        ) != nil
-        let relevantReports = reports.filter { report in
-            if sent.linkedMessageID == threadRootId, contentMatched,
-               report.hasPrefix("imessage sendMessage failed:") {
-                return false
-            }
-            return true
+        let expectation = SentMessageExpectation(conversation: conversationId, text: text, file: filePath,
+                                                 link: threadRootId)
+        let readback = try await self.readback(messages, expecting: expectation, platform: platform)
+        let confirmed = readback.message != nil && readback.mismatch == nil
+        let reports = session.takeReportList().filter {
+            !(confirmed && $0.hasPrefix("imessage sendMessage failed:"))
         }
-        let reported = relevantReports.isEmpty ? nil : relevantReports.joined(separator: "\n")
-        return .init(
-            confirmed: contentMatched,
-            messageId: sent.id,
-            linkedMessageId: sent.linkedMessageID,
-            reportedErrorMessage: reported
-        )
+        let reported = reports.isEmpty ? nil : reports.joined(separator: "\n")
+        return .init(confirmed: confirmed,
+                     messageId: readback.message?.id, linkedMessageId: readback.message?.linkedMessageID,
+                     reportedErrorMessage: readback.mismatch ?? reported)
     }
 
     private func perform(_ operation: (PlatformAPI) async throws -> Void) async throws {

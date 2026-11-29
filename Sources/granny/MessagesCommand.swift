@@ -103,7 +103,7 @@ extension MessagesReadCommand {
             partial: output.meta.partial,
             warnings: output.meta.warnings,
             nextCursor: output.meta.nextCursor,
-            skippedAutomated: output.meta.skippedAutomated
+            automatedHidden: output.meta.automatedHidden
         )
         let envelope = GrannyResponseEnvelope(meta: meta, results: output.results)
         let text = try GrannyJSON.encodeToString(envelope, preservingEmptyArraysFor: ["turns"])
@@ -130,6 +130,8 @@ struct MessagesUnread: MessagesReadCommand {
     @Flag(help: "Hide Conversations whose only new activity is a Reaction (marked-unread ones always stay).")
     var skipReactionOnly = false
 
+    @Flag(help: "Include automated senders.") var includeAutomated = false
+
     static let verb = MessagesReadVerb.unread
 
     var readOptions: MessagesReadOptions {
@@ -137,6 +139,7 @@ struct MessagesUnread: MessagesReadCommand {
             noGroups: window.noGroups,
             skipReactionOnly: skipReactionOnly,
             all: all,
+            includeAutomated: includeAutomated,
             limit: window.limit,
             contextSince: window.contextSince,
             cursor: window.cursor
@@ -159,11 +162,14 @@ struct MessagesRecent: MessagesReadCommand {
     @Option(help: "Only Conversations and Turns at or before this time.")
     var before: String?
 
+    @Flag(help: "Hide automated senders.") var noAutomated = false
+
     static let verb = MessagesReadVerb.recent
 
     var readOptions: MessagesReadOptions {
         MessagesReadOptions(
             noGroups: window.noGroups,
+            noAutomated: noAutomated,
             limit: window.limit,
             since: since,
             before: before,

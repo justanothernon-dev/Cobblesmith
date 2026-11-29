@@ -273,6 +273,27 @@ publish "$staged_launcher_bundle" "$launcher_bundle" "$work_dir/previous-launche
 "$launcher" doctor --direct
 if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
     "$launcher" doctor
+    (
+        smoke_home=$(mktemp -d /tmp/gwh-smoke-XXXXXX)
+        cleanup_smoke() {
+            HOME="$smoke_home" "$launcher" messages stop-host --force >/dev/null 2>&1 || true
+            rm -rf "$smoke_home"
+        }
+        trap cleanup_smoke EXIT
+        trap 'exit 1' HUP INT TERM
+        /usr/bin/open -n "$app" --env "HOME=$smoke_home" --args messages serve-write-host
+        socket="$smoke_home/.local/state/granny/messages-write-host.sock"
+        for ((i=0; i<100; i++)); do
+            [[ ! -S $socket ]] || break
+            sleep 0.1
+        done
+        [[ -S $socket ]] || fail 'Installed write host failed to create its socket.'
+        sleep 0.2
+        HOME="$smoke_home" "$launcher" messages stop-host > "$smoke_home/stop.json" ||
+            fail 'Installed write host failed stop-host.'
+        [[ $(/usr/bin/plutil -extract results.0.wasRunning raw "$smoke_home/stop.json") == true ]] ||
+            fail 'Installed write host did not acknowledge stop-host.'
+    )
 fi
 publishing=0
 

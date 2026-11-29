@@ -11,7 +11,7 @@ public struct GrannyMeta: Codable, Sendable, Equatable {
     public let partialFailure: Bool
     public let warnings: [String]
     public let nextCursor: String?
-    public let skippedAutomated: Int?
+    public let automatedHidden: Int?
     public let query: String?
     public let dryRun: Bool
 
@@ -24,7 +24,7 @@ public struct GrannyMeta: Codable, Sendable, Equatable {
         partialFailure: Bool = false,
         warnings: [String] = [],
         nextCursor: String? = nil,
-        skippedAutomated: Int? = nil,
+        automatedHidden: Int? = nil,
         query: String? = nil,
         dryRun: Bool = false
     ) {
@@ -36,7 +36,7 @@ public struct GrannyMeta: Codable, Sendable, Equatable {
         self.partialFailure = partialFailure
         self.warnings = warnings
         self.nextCursor = nextCursor
-        self.skippedAutomated = skippedAutomated
+        self.automatedHidden = automatedHidden.flatMap { $0 > 0 ? $0 : nil }
         self.query = query
         self.dryRun = dryRun
     }

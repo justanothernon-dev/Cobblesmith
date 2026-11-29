@@ -60,7 +60,7 @@ struct MessagesCoreReadsAcceptanceTests {
 
         let oweDefault = try await service.owe(MessagesReadOptions())
         #expect(oweDefault.results.map(\.id) == [humanChat])
-        #expect(oweDefault.meta.skippedAutomated == 4)
+        #expect(oweDefault.meta.automatedHidden == 4)
 
         let oweAll = try await service.owe(MessagesReadOptions(includeAutomated: true))
         #expect(oweAll.results.count == 5)
