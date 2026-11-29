@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Contacts
 import Darwin
+import EventKit
 import Foundation
 import PhoneNumberKit
 import Security
@@ -34,6 +35,7 @@ public struct LiveSystemEnvironment: SystemEnvironment {
             entitlements: signature.entitlements,
             permissions: PermissionSummary(
                 contacts: LiveContactStore().authorizationStatus(),
+                calendars: Self.calendarsAuthorizationStatus(),
                 fullDiskAccess: Self.fullDiskAccess(),
                 accessibility: AXIsProcessTrusted() ? .granted : .denied,
                 automation: Self.automationAccess()
@@ -68,8 +70,39 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         return status
     }
 
+    package static func calendarsAuthorizationStatus() -> CalendarsAccessStatus {
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .fullAccess: .granted
+        case .writeOnly: .writeOnly
+        case .denied: .denied
+        case .restricted: .restricted
+        case .notDetermined: .notDetermined
+        @unknown default: .restricted
+        }
+    }
+
     public func requestCalendarsAccess() throws -> CalendarsAccessStatus {
-        .notDetermined
+        let store = EKEventStore()
+        let completion = DispatchSemaphore(value: 0)
+        let failed = Mutex(false)
+        store.requestFullAccessToEvents { _, error in
+            failed.withLock { $0 = error != nil }
+            completion.signal()
+        }
+        withExtendedLifetime(store) { completion.wait() }
+
+        let status = Self.calendarsAuthorizationStatus()
+        if status == .notDetermined, failed.withLock({ $0 }) {
+            throw GrannyError(
+                code: "calendars_authorization_failed",
+                message: "Could not request Calendars full access.",
+                exitCode: .permissionOrGuardBlocked,
+                missingPermission: "calendars",
+                status: status.rawValue,
+                remediation: "Review Calendars Full Access in System Settings > Privacy & Security."
+            )
+        }
+        return status
     }
 
     public func requestAccessibilityAccess() -> TCCGrantState {

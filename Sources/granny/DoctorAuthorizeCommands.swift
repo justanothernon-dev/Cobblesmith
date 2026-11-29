@@ -25,7 +25,7 @@ struct Doctor: GrannyCommand {
 struct Authorize: GrannyCommand {
     static let configuration = CommandConfiguration(
         commandName: "authorize",
-        abstract: "Request Contacts and Accessibility access from an interactive terminal and list other setup steps."
+        abstract: "Request Contacts, Calendars, and Accessibility access interactively and list other setup steps."
     )
 
     @OptionGroup var options: GrannyOptions
@@ -38,7 +38,7 @@ struct Authorize: GrannyCommand {
         return try response(
             [report],
             contactsAccess: report.after.contacts,
-            preservingFalseFor: ["contactsPrompted", "accessibilityPrompted"]
+            preservingFalseFor: ["contactsPrompted", "calendarsPrompted", "accessibilityPrompted"]
         )
     }
 }

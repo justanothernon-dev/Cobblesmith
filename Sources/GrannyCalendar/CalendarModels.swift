@@ -144,14 +144,16 @@ public struct CalendarMeta: Codable, Sendable, Equatable {
     }
 }
 
-/// Relative alarm attached to a Calendar Event.
+/// Alarm attached to a Calendar Event, reported relative to the start and with its absolute time when set.
 public struct CalendarAlarm: Codable, Sendable, Equatable {
     public let relativeOffsetSeconds: Int
     public let label: String
+    public let absoluteDate: String?
 
-    public init(relativeOffsetSeconds: Int, label: String) {
+    public init(relativeOffsetSeconds: Int, label: String, absoluteDate: String? = nil) {
         self.relativeOffsetSeconds = relativeOffsetSeconds
         self.label = label
+        self.absoluteDate = absoluteDate
     }
 }
 
