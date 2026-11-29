@@ -40,14 +40,14 @@ public struct LiveTSRPVoiceMemosStore: VoiceMemosStore {
             var records: [VoiceMemoRecord] = []
             for recording in result.recordings {
                 try Task.checkCancellation()
-                let record = await makeRecord(recording)
                 if queryMatchesUntitled, let needle {
-                    let haystack = record.title.folding(
+                    let displayedTitle = recording.title ?? "Untitled Recording"
+                    let haystack = displayedTitle.folding(
                         options: [.caseInsensitive, .diacriticInsensitive], locale: .current
                     )
                     guard haystack.contains(needle) else { continue }
                 }
-                records.append(record)
+                records.append(await makeRecord(recording))
                 if records.count >= limit { break }
             }
             return records

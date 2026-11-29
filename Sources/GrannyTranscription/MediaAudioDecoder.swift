@@ -29,13 +29,6 @@ public struct StagedAudio: Sendable, Equatable {
 public enum MediaAudioDecoder {
     public static let supportedExtensions: Set<String> = ["wav", "m4a", "qta", "caf", "mp4", "mov"]
 
-    private static let activeStaging = ActiveStagingRegistry()
-
-    /// Removes all currently active `granny-pcm-*` staging directories; called on process `SIGINT`/`SIGTERM`.
-    public static func cleanupActiveStagingDirectories() {
-        activeStaging.removeAll()
-    }
-
     public static func withStagedPCM<T: Sendable>(
         from inputURL: URL,
         temporaryRoot: URL = FileManager.default.temporaryDirectory,
@@ -59,17 +52,19 @@ public enum MediaAudioDecoder {
         let (reader, output) = try await makeReader(for: inputURL)
         try Task.checkCancellation()
         let directory = temporaryRoot.appendingPathComponent("granny-pcm-\(UUID().uuidString)", isDirectory: true)
+        let signalToken = GrannySignalCleanup.register {
+            try? FileManager.default.removeItem(at: directory)
+        }
+        defer {
+            try? files.removeItem(at: directory)
+            GrannySignalCleanup.unregister(signalToken)
+        }
         do {
             try files.createDirectory(
                 at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
             )
         } catch {
             throw stagingError(error)
-        }
-        activeStaging.register(directory)
-        defer {
-            activeStaging.unregister(directory)
-            try? files.removeItem(at: directory)
         }
 
         let wav = directory.appendingPathComponent("audio.wav")
@@ -91,30 +86,6 @@ public enum MediaAudioDecoder {
         qos: .userInitiated,
         attributes: .concurrent
     )
-
-    private final class ActiveStagingRegistry: @unchecked Sendable {
-        private let lock = NSLock()
-        private var directories: Set<URL> = []
-
-        func register(_ url: URL) {
-            lock.withLock { _ = directories.insert(url) }
-        }
-
-        func unregister(_ url: URL) {
-            lock.withLock { _ = directories.remove(url) }
-        }
-
-        func removeAll() {
-            let snapshot = lock.withLock { () -> [URL] in
-                let items = Array(directories)
-                directories.removeAll()
-                return items
-            }
-            for dir in snapshot {
-                try? FileManager.default.removeItem(at: dir)
-            }
-        }
-    }
 
     private final class ReaderBox: @unchecked Sendable {
         let reader: AVAssetReader

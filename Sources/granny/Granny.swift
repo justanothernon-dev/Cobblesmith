@@ -1,8 +1,6 @@
 import ArgumentParser
-import Darwin
 import Foundation
 import GrannyCore
-import GrannyTranscription
 
 struct GrannyOptions: ParsableArguments {
     @Flag(
@@ -102,36 +100,18 @@ struct Granny: GrannyCommand {
     }
 
     static func main() async {
-        let signalSources = installTerminationCleanupHandlers()
-        defer { signalSources.forEach { $0.cancel() } }
         let arguments = Array(CommandLine.arguments.dropFirst())
         let trampolined = await PermissionHostTrampolineChild.handleIfTrampolined(
             arguments: arguments,
             execute: dispatchTrampolined
         )
         if let trampolined {
-            MediaAudioDecoder.cleanupActiveStagingDirectories()
             Foundation.exit(trampolined)
         }
         let result = await dispatch(arguments: arguments)
         FileHandle.standardOutput.write(result.stdout)
         FileHandle.standardError.write(result.stderr)
-        MediaAudioDecoder.cleanupActiveStagingDirectories()
         Foundation.exit(result.exitCode)
-    }
-
-    private static func installTerminationCleanupHandlers() -> [any DispatchSourceSignal] {
-        let queue = DispatchQueue(label: "dev.grannyswift.signal-cleanup")
-        return [(SIGINT, Int32(130)), (SIGTERM, Int32(143))].map { sig, exitCode in
-            signal(sig, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: sig, queue: queue)
-            source.setEventHandler {
-                MediaAudioDecoder.cleanupActiveStagingDirectories()
-                Foundation.exit(exitCode)
-            }
-            source.resume()
-            return source
-        }
     }
 
     private static func dispatchTrampolined(

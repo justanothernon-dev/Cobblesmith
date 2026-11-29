@@ -83,6 +83,17 @@ final class PermissionHostChildHandle: @unchecked Sendable {
     }
 }
 
+/// Registers process-wide SIGINT/SIGTERM cleanup callbacks shared across Permission Host and domain modules.
+public enum GrannySignalCleanup {
+    public static func register(_ cleanup: @escaping @Sendable () -> Void) -> UUID {
+        PermissionHostSignalCleanup.shared.register(cleanup)
+    }
+
+    public static func unregister(_ token: UUID) {
+        PermissionHostSignalCleanup.shared.unregister(token)
+    }
+}
+
 /// Runs registered cleanups on SIGINT/SIGTERM, then lets the signal take its previous effect.
 final class PermissionHostSignalCleanup: @unchecked Sendable {
     static let shared = PermissionHostSignalCleanup()

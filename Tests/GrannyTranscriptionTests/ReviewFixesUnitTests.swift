@@ -34,26 +34,47 @@ struct ReviewFixesUnitTests {
         #expect((first["words"] as? [Any])?.isEmpty == true)
     }
 
-    @Test("Export and spill refuse destinations inside Apple Group Containers")
+    @Test("Export and spill refuse Apple Group Containers including symlinks across boundaries")
     func exportAndSpillRefuseAppleGroupContainers() throws {
         let tempHome = try AudioFixtureBuilder.makeTempDirectory(prefix: "granny-group-guard")
-        defer { try? FileManager.default.removeItem(at: tempHome) }
+        let safeDir = try AudioFixtureBuilder.makeTempDirectory(prefix: "granny-safe-out")
+        defer {
+            try? FileManager.default.removeItem(at: tempHome)
+            try? FileManager.default.removeItem(at: safeDir)
+        }
         let groupContainer = tempHome.appendingPathComponent(
             "Library/Group Containers/group.com.apple.VoiceMemos.shared", isDirectory: true
         )
         try FileManager.default.createDirectory(at: groupContainer, withIntermediateDirectories: true)
+        let env = ["HOME": tempHome.path]
+        let item = TranscriptionResultItem(
+            file: "/tmp/demo.wav", text: "Hello.", duration: 1.0, characters: 6,
+            segments: [TranscriptSegment(start: 0, end: 1, text: "Hello.")]
+        )
 
-        let targetInContainer = groupContainer.appendingPathComponent("leaked.json")
-        #expect(throws: GrannyError.self) {
-            try TranscriptExporter.ensureSafeWriteDestination(
-                targetInContainer,
-                environment: ["HOME": tempHome.path]
-            )
+        let directTarget = groupContainer.appendingPathComponent("leaked.json")
+        let linkInsideProtected = groupContainer.appendingPathComponent("escape.json")
+        try FileManager.default.createSymbolicLink(
+            at: linkInsideProtected, withDestinationURL: safeDir.appendingPathComponent("real.json")
+        )
+        let danglingIntoProtected = safeDir.appendingPathComponent("dangling.json")
+        try FileManager.default.createSymbolicLink(
+            at: danglingIntoProtected, withDestinationURL: groupContainer.appendingPathComponent("future.json")
+        )
+
+        for candidate in [directTarget, linkInsideProtected, danglingIntoProtected] {
+            #expect(throws: GrannyError.self) {
+                _ = try TranscriptExporter.write(
+                    item, to: [ExportTarget(format: .json, url: candidate)], environment: env
+                )
+            }
         }
-        #expect(!FileManager.default.fileExists(atPath: targetInContainer.path))
+        #expect(!FileManager.default.fileExists(atPath: directTarget.path))
+        #expect(!FileManager.default.fileExists(atPath: safeDir.appendingPathComponent("real.json").path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: groupContainer.path) == ["escape.json"])
     }
 
-    @Test("Partial export failure cleans up previously staged files and leaves no half-written outputs")
+    @Test("Partial export failure restores pre-existing outputs intact and leaves no temp or backup files")
     func partialExportFailureLeavesNoPartialFiles() throws {
         let dir = try AudioFixtureBuilder.makeTempDirectory(prefix: "granny-atomic-export")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -63,22 +84,38 @@ struct ReviewFixesUnitTests {
         try Data("keep".utf8).write(to: blockingDir.appendingPathComponent("child.txt"))
 
         let jsonTarget = dir.appendingPathComponent("output.json")
+        try Data("ORIGINAL-JSON".utf8).write(to: jsonTarget)
         let item = TranscriptionResultItem(
             file: "/tmp/demo.wav", text: "Hello.", duration: 1.0, characters: 6,
             segments: [TranscriptSegment(start: 0, end: 1, text: "Hello.")]
         )
-        let targets = [
-            ExportTarget(format: .json, url: jsonTarget),
-            ExportTarget(format: .srt, url: blockingDir)
-        ]
-
         #expect(throws: GrannyError.self) {
-            _ = try TranscriptExporter.write(item, to: targets)
+            _ = try TranscriptExporter.write(item, to: [
+                ExportTarget(format: .json, url: jsonTarget),
+                ExportTarget(format: .srt, url: blockingDir)
+            ])
         }
-        #expect(!FileManager.default.fileExists(atPath: jsonTarget.path))
+        #expect(try String(contentsOf: jsonTarget, encoding: .utf8) == "ORIGINAL-JSON")
+
+        let srtTarget = dir.appendingPathComponent("output.srt")
+        try Data("ORIGINAL-SRT".utf8).write(to: srtTarget)
+        let stagedFirst = dir.appendingPathComponent(".granny-export-first.tmp")
+        try Data("NEW-JSON".utf8).write(to: stagedFirst)
+        let missingSecond = dir.appendingPathComponent(".granny-export-missing.tmp")
+        #expect(throws: (any Error).self) {
+            try TranscriptExporter.commitStagedExports([
+                TranscriptExporter.StagedExport(temp: stagedFirst, destination: jsonTarget),
+                TranscriptExporter.StagedExport(temp: missingSecond, destination: srtTarget)
+            ])
+        }
+        #expect(try String(contentsOf: jsonTarget, encoding: .utf8) == "ORIGINAL-JSON")
+        #expect(try String(contentsOf: srtTarget, encoding: .utf8) == "ORIGINAL-SRT")
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            .filter { $0.hasPrefix(".granny-") }
+        #expect(leftovers.isEmpty)
     }
 
-    @Test("WebVTT escapes cue markup characters and long spill stems clamp safely")
+    @Test("WebVTT escapes cue markup characters and multibyte spill stems clamp safely in UTF-8 bytes")
     func webVTTEscapesAndSpillClampsLongStems() throws {
         let vtt = TranscriptExporter.renderVTT(segments: [
             TranscriptSegment(start: 0, end: 1.2, text: "Compare A < B & C > D")
@@ -87,11 +124,11 @@ struct ReviewFixesUnitTests {
 
         let dir = try AudioFixtureBuilder.makeTempDirectory(prefix: "granny-long-spill")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let longName = String(repeating: "segment-", count: 30) + ".wav"
+        let longName = String(repeating: "café-日本語-", count: 25) + ".wav"
         let fakeSource = dir.appendingPathComponent(longName)
         let item = TranscriptionResultItem(file: fakeSource.path, text: "Long", duration: 1, characters: 4)
         let spilled = try TranscriptExporter.spill(item, source: fakeSource, directory: dir)
-        #expect(spilled.lastPathComponent.count <= 110)
+        #expect(spilled.lastPathComponent.utf8.count <= 110)
         #expect(FileManager.default.fileExists(atPath: spilled.path))
     }
 
@@ -123,7 +160,7 @@ struct ReviewFixesUnitTests {
         #expect(item.text == nil)
 
         let shifted = TranscriptionService.applyingStartOffset(
-            2.5,
+            0.02,
             to: RawTranscriptionOutput(
                 text: "Delayed",
                 duration: 1.0,
@@ -131,8 +168,8 @@ struct ReviewFixesUnitTests {
                 segments: [TranscriptSegment(start: 0.1, end: 0.5, text: "Delayed")]
             )
         )
-        #expect(shifted.words.first?.start == 2.6)
-        #expect(shifted.segments.first?.end == 3.0)
+        #expect(abs((shifted.words.first?.start ?? 0) - 0.12) < 0.0001)
+        #expect(abs((shifted.segments.first?.end ?? 0) - 0.52) < 0.0001)
     }
 
     @Test("Built granny binary links zero NemoTextProcessing or Rust runtime symbols and installer ships notices")
@@ -140,7 +177,7 @@ struct ReviewFixesUnitTests {
         let binaryURL = try AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
         let nmRun = try AudioFixtureBuilder.runProcess(
             executable: URL(fileURLWithPath: "/usr/bin/nm"),
-            arguments: ["-gU", binaryURL.path]
+            arguments: ["-a", binaryURL.path]
         )
         #expect(nmRun.exitCode == 0)
         #expect(!nmRun.stdout.contains("nemo_normalize"))
@@ -190,5 +227,24 @@ struct ReviewFixesUnitTests {
         let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore(root: dir))
         let found = try await service.search(query: "untitled recording")
         #expect(found.map(\.id) == ["9"])
+    }
+
+    @Test("CoalescedLoad isolates single-waiter cancellation and GrannySignalCleanup registers cleanly")
+    func coalescedLoadAndSignalCleanup() async throws {
+        let token = GrannySignalCleanup.register {}
+        GrannySignalCleanup.unregister(token)
+
+        let load = CoalescedLoad<String> {
+            try await Task.sleep(for: .milliseconds(80))
+            return "loaded"
+        }
+        let first = Task { try await load.value() }
+        let second = Task { try await load.value() }
+        try await Task.sleep(for: .milliseconds(15))
+        first.cancel()
+        await #expect(throws: CancellationError.self) {
+            _ = try await first.value
+        }
+        #expect(try await second.value == "loaded")
     }
 }

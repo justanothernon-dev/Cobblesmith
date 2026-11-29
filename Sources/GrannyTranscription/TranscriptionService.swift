@@ -185,7 +185,7 @@ public struct TranscriptionService: Sendable {
     }
 
     static func applyingStartOffset(_ offset: Double, to output: RawTranscriptionOutput) -> RawTranscriptionOutput {
-        guard offset > 0.05 else { return output }
+        guard offset > 0 else { return output }
         return RawTranscriptionOutput(
             text: output.text,
             duration: output.duration,
