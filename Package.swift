@@ -11,6 +11,7 @@ let package = Package(
     platforms: [.macOS("15.1")],
     products: [
         .library(name: "GrannyCore", targets: ["GrannyCore"]),
+        .library(name: "GrannyTranscription", targets: ["GrannyTranscription"]),
         .executable(name: "granny", targets: ["granny"])
     ],
     dependencies: [
@@ -26,14 +27,27 @@ let package = Package(
             ],
             plugins: lint
         ),
+        .target(
+            name: "GrannyTranscription",
+            dependencies: [
+                "GrannyCore"
+            ],
+            plugins: lint
+        ),
         .executableTarget(
             name: "granny",
             dependencies: [
                 "GrannyCore",
+                "GrannyTranscription",
                 .product(name: "ArgumentParser", package: "swift-argument-parser")
             ],
             plugins: lint
         ),
-        .testTarget(name: "GrannyCoreTests", dependencies: ["GrannyCore"], plugins: lint)
+        .testTarget(name: "GrannyCoreTests", dependencies: ["GrannyCore"], plugins: lint),
+        .testTarget(
+            name: "GrannyTranscriptionTests",
+            dependencies: ["GrannyCore", "GrannyTranscription"],
+            plugins: lint
+        )
     ]
 )

@@ -1,0 +1,110 @@
+import Foundation
+import GrannyCore
+
+/// A single word with start/end timestamps in seconds and optional anonymous speaker label.
+public struct TranscriptWord: Codable, Sendable, Equatable {
+    public let word: String
+    public let start: Double
+    public let end: Double
+    public let speaker: String?
+
+    public init(word: String, start: Double, end: Double, speaker: String? = nil) {
+        self.word = word
+        self.start = start
+        self.end = end
+        self.speaker = speaker
+    }
+}
+
+/// A timed transcript segment with optional anonymous speaker label.
+public struct TranscriptSegment: Codable, Sendable, Equatable {
+    public let start: Double
+    public let end: Double
+    public let text: String
+    public let speaker: String?
+
+    public init(start: Double, end: Double, text: String, speaker: String? = nil) {
+        self.start = start
+        self.end = end
+        self.text = text
+        self.speaker = speaker
+    }
+}
+
+/// One non-polymorphic result item emitted inside `granny transcribe`'s `{meta, results}` array.
+public struct TranscriptionResultItem: Codable, Sendable, Equatable {
+    public let file: String
+    public let memoId: String?
+    public let title: String?
+    public let text: String?
+    public let duration: Double?
+    public let characters: Int?
+    public let segments: [TranscriptSegment]?
+    public let words: [TranscriptWord]?
+    public let saved: [String]?
+    public let error: GrannyErrorPayload?
+
+    public init(
+        file: String,
+        memoId: String? = nil,
+        title: String? = nil,
+        text: String? = nil,
+        duration: Double? = nil,
+        characters: Int? = nil,
+        segments: [TranscriptSegment]? = nil,
+        words: [TranscriptWord]? = nil,
+        saved: [String]? = nil,
+        error: GrannyErrorPayload? = nil
+    ) {
+        self.file = file
+        self.memoId = memoId
+        self.title = title
+        self.text = text
+        self.duration = duration
+        self.characters = characters
+        self.segments = segments
+        self.words = words
+        self.saved = saved
+        self.error = error
+    }
+}
+
+/// Behavioral options for a transcription run.
+public struct TranscriptionOptions: Sendable, Equatable {
+    public let includeWords: Bool
+    public let offline: Bool
+    public let diarize: Bool
+    public let inline: Bool
+
+    public init(
+        includeWords: Bool = false,
+        offline: Bool = false,
+        diarize: Bool = false,
+        inline: Bool = false
+    ) {
+        self.includeWords = includeWords
+        self.offline = offline
+        self.diarize = diarize
+        self.inline = inline
+    }
+}
+
+/// Raw transcript output returned by a `TranscriptionEngine` implementation.
+public struct RawTranscriptionOutput: Sendable, Equatable {
+    public let text: String
+    public let duration: Double
+    public let words: [TranscriptWord]
+    public let segments: [TranscriptSegment]
+
+    public init(
+        text: String,
+        duration: Double,
+        words: [TranscriptWord] = [],
+        segments: [TranscriptSegment] = []
+    ) {
+        self.text = text
+        self.duration = duration
+        self.words = words
+        self.segments = segments
+    }
+}

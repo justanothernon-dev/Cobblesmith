@@ -22,9 +22,16 @@ struct CoreFoundationAcceptanceTests {
         #expect(manifest.contains("5.0.15"))
         #expect(manifest.contains("SwiftLintBuildToolPlugin"))
 
+        let coreTargetStart = try #require(manifest.range(of: "name: \"GrannyCore\""))
+        let afterCoreTarget = manifest[coreTargetStart.lowerBound...]
+        let nextTargetRange = afterCoreTarget.range(of: "plugins: lint")
+        let grannyCoreSection = nextTargetRange.map { String(afterCoreTarget[..<$0.upperBound]) }
+            ?? String(afterCoreTarget)
+        #expect(grannyCoreSection.contains("PhoneNumberKit"))
+
         let forbiddenInCore = ["platform-imessage", "FluidAudio", "TSRP", "EventKit"]
         for forbidden in forbiddenInCore {
-            #expect(!manifest.contains(forbidden))
+            #expect(!grannyCoreSection.contains(forbidden))
         }
 
         #expect(!GrannyCore.version.isEmpty)
