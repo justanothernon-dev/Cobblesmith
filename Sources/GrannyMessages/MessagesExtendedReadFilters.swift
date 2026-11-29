@@ -22,7 +22,8 @@ struct MessageReadWindow {
     }
 
     func contains(_ message: EngineMessageSnapshot) -> Bool {
-        if let since, message.timestamp < since { return false }
+        let effectiveDate = message.editedTimestamp.map { max($0, message.timestamp) } ?? message.timestamp
+        if let since, effectiveDate < since { return false }
         if let before, message.timestamp > before { return false }
         return cursor?.precedes(MessagesCursor(message: message)) ?? true
     }

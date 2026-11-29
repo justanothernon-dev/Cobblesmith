@@ -124,13 +124,25 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
                 }
                 pagination = PlatformSDK.PaginationArg(cursor: cursor, direction: .before)
             } catch {
-                if snapshots.isEmpty { throw error }
+                if snapshots.isEmpty { throw mapReadDatabaseError(error) }
                 warnings.append("Conversation pagination stopped early: \(error.localizedDescription)")
                 break
             }
         }
         let enriched = enrichConversations(snapshots, warnings: &warnings)
         return ConversationListingResult(conversations: enriched, warnings: warnings)
+    }
+
+    private func mapReadDatabaseError(_ error: any Error) -> any Error {
+        if let granny = error as? GrannyError { return granny }
+        do {
+            _ = try chatStore.isQueryOnlyEnabled()
+            return error
+        } catch let permission as GrannyError where permission.exitCode == .permissionOrGuardBlocked {
+            return permission
+        } catch {
+            return error
+        }
     }
 
     public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {

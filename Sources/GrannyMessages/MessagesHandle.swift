@@ -2,7 +2,16 @@ import Foundation
 
 enum MessagesHandle {
     static func looksLikeHandle(_ raw: String) -> Bool {
-        raw.contains("@") || raw.hasPrefix("urn:") || phoneDigits(raw) != nil
+        isEmailHandle(raw) || raw.hasPrefix("urn:") || phoneDigits(raw) != nil
+    }
+
+    private static func isEmailHandle(_ raw: String) -> Bool {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return false }
+        let parts = value.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return false }
+        let domain = parts[1]
+        return domain.contains(".") && !domain.hasPrefix(".") && !domain.hasSuffix(".")
     }
 
     static func keys(_ raw: String) -> [String] {

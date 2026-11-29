@@ -3,8 +3,30 @@ import GrannyCore
 import IMessage
 import SQLite3
 
+/// Optional gap check so `watch` never checkpoints past an unjoined Message above `--after-rowid`.
+protocol MessagesWatchGapStore: Sendable {
+    func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64?
+}
+
 /// Read-only `ROWID` queries behind `granny messages watch --after-rowid` replay and restore detection.
-extension SQLiteChatStore: MessagesWatchStore {
+extension SQLiteChatStore: MessagesWatchStore, MessagesWatchGapStore {
+    public func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64? {
+        let sql = """
+        SELECT MIN(m.ROWID) FROM message m
+        LEFT JOIN chat_message_join j ON j.message_id = m.ROWID
+        WHERE m.ROWID > ? AND j.message_id IS NULL
+          AND NOT (COALESCE(m.associated_message_type, 0) BETWEEN 2000 AND 3007)
+        """
+        return try withReadOnlyDatabase { database in
+            let statement = try WatchSQL.prepare(database, sql: sql)
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, rowId)
+            guard sqlite3_step(statement) == SQLITE_ROW else {
+                throw WatchSQL.failure(database, context: "check unjoined messages")
+            }
+            return sqlite3_column_type(statement, 0) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 0)
+        }
+    }
     public func currentMaxMessageRowId() throws -> Int64 {
         try withReadOnlyDatabase { database in
             // Only advance highWaterRowId across rows already joined to a chat so delayed chat_message_join rows

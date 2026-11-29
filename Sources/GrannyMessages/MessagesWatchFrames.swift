@@ -87,3 +87,35 @@ final class WatchStopFlag: @unchecked Sendable {
         }
     }
 }
+
+enum WatchFrameMapper {
+    static func messageItem(_ message: EngineMessageSnapshot, readEngine: any MessagesReadEngine) -> MessageItem {
+        MessageItem(
+            id: message.id, timestamp: MessagesFormatting.timestampString(message.timestamp),
+            sender: message.senderHandle, text: message.text,
+            attachments: message.attachments.map { attachmentItem($0, readEngine: readEngine) },
+            reactions: message.reactions.map(reactionItem),
+            threadRootId: message.linkedMessageId,
+            editedAt: message.editedTimestamp.map(MessagesFormatting.timestampString),
+            isDeleted: message.isDeleted
+        )
+    }
+
+    static func attachmentItem(
+        _ attachment: EngineAttachmentSnapshot, readEngine: any MessagesReadEngine
+    ) -> MessageAttachmentItem {
+        let resolved = try? readEngine.resolveAttachmentPath(attachmentId: attachment.id, srcURL: attachment.srcURL)
+        return MessageAttachmentItem(
+            id: attachment.id, type: attachment.type, path: resolved?.path, mime: attachment.mimeType,
+            fileName: attachment.fileName, fileSize: attachment.fileSize, voiceNote: attachment.isVoiceNote,
+            loading: resolved?.path == nil && (resolved?.loading ?? false || attachment.isLoading)
+        )
+    }
+
+    static func reactionItem(_ reaction: EngineReactionSnapshot) -> MessageReactionItem {
+        MessageReactionItem(
+            emoji: MessagesFormatting.emoji(forReactionKey: reaction.reactionKey, isEmoji: reaction.isEmoji),
+            sender: reaction.participantHandle
+        )
+    }
+}

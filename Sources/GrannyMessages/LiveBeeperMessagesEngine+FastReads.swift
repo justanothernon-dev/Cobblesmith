@@ -133,7 +133,8 @@ extension LiveBeeperMessagesEngine: MessagesAcceleratedReadEngine {
     private func isEligible(_ msg: EngineMessageSnapshot, request: MessageHistoryRequest) -> Bool {
         guard !msg.isAction else { return false }
         if let maxTimestamp = request.maxTimestamp, msg.timestamp > maxTimestamp { return false }
-        if let minTimestamp = request.minTimestamp, msg.timestamp < minTimestamp { return false }
+        let effectiveDate = msg.editedTimestamp.map { max($0, msg.timestamp) } ?? msg.timestamp
+        if let minTimestamp = request.minTimestamp, effectiveDate < minTimestamp { return false }
         if let cursor = request.cursor, !cursor.precedes(MessagesCursor(message: msg)) { return false }
         return request.senderFilter?.includes(msg) ?? true
     }
@@ -284,7 +285,33 @@ extension LiveBeeperMessagesEngine {
             if pagination?.cursor == nextCursor { break }
             pagination = PlatformSDK.PaginationArg(cursor: nextCursor, direction: .before)
         }
-        return try await attachConversations(api, messages: collected, target: request.target, warnings: [])
+        let finalMessages = request.target == nil ? await hydrateMissingReactions(api, messages: collected) : collected
+        return try await attachConversations(api, messages: finalMessages, target: request.target, warnings: [])
+    }
+
+    /// Beeper's unscoped `searchMessages` omits reactions when `threadID` is nil; hydrate them for the matched page.
+    private func hydrateMissingReactions(
+        _ api: PlatformAPI, messages: [EngineMessageSnapshot]
+    ) async -> [EngineMessageSnapshot] {
+        var result: [EngineMessageSnapshot] = []
+        result.reserveCapacity(messages.count)
+        for msg in messages {
+            guard msg.reactions.isEmpty, !msg.threadId.isEmpty,
+                  let full = try? await api.getMessage(threadID: msg.threadId, messageID: msg.id),
+                  let rawReactions = full.reactions, !rawReactions.isEmpty else {
+                result.append(msg)
+                continue
+            }
+            let mapped = Self.snapshot(message: full, threadId: msg.threadId, useRawDate: true)
+            result.append(EngineMessageSnapshot(
+                id: msg.id, rowId: msg.rowId, threadId: msg.threadId, timestamp: msg.timestamp,
+                editedTimestamp: msg.editedTimestamp, senderHandle: msg.senderHandle, isFromMe: msg.isFromMe,
+                text: msg.text, attachments: msg.attachments, reactions: mapped.reactions,
+                linkedMessageId: msg.linkedMessageId, isDeleted: msg.isDeleted, isAction: msg.isAction,
+                decodeError: msg.decodeError
+            ))
+        }
+        return result
     }
 
     private func attachConversations(

@@ -44,13 +44,15 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine, MessagesId
         let reports = session.takeReportList()
         guard case let .messages(messages) = result,
               let sent = Self.matchingSentMessage(
-                  in: messages, expectedText: text, expectedFilePath: filePath, expectedLink: threadRootId
+                  in: messages, expectedConversationId: conversationId,
+                  expectedText: text, expectedFilePath: filePath, expectedLink: threadRootId
               ) ?? messages.first else {
             let joined = reports.isEmpty ? nil : reports.joined(separator: "\n")
             return .init(confirmed: false, reportedErrorMessage: joined)
         }
         let contentMatched = Self.matchingSentMessage(
-            in: [sent], expectedText: text, expectedFilePath: filePath, expectedLink: threadRootId
+            in: [sent], expectedConversationId: conversationId,
+            expectedText: text, expectedFilePath: filePath, expectedLink: threadRootId
         ) != nil
         let relevantReports = reports.filter { report in
             if sent.linkedMessageID == threadRootId, contentMatched,
@@ -107,14 +109,29 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine, MessagesId
     }
 
     public func undoSend(conversationId: String, messageId: String) async throws {
+        let target: PlatformSDK.Message?
+        do {
+            let platform = try session.api()
+            target = try await platform.getMessage(threadID: conversationId, messageID: messageId)
+        } catch {
+            throw mapDatabaseError(error)
+        }
+        if target?.isErrored == true {
+            throw GrannyError(
+                code: "cannot_undo_failed_message",
+                message: "Cannot undo-send a failed Message because Messages would only delete it locally.",
+                exitCode: .permissionOrGuardBlocked,
+                retrySafe: true
+            )
+        }
         try await perform { try await $0.deleteMessage(threadID: conversationId, messageID: messageId) }
         try await pollUntil(timeoutSeconds: 3, failureCode: "undo_send_unconfirmed",
                             message: "Unsent Message was not marked retracted in Messages database.") {
             let state = try self.store.messageMutationState(conversationId: conversationId, messageGuid: messageId)
-            if !state.present || state.dateRetracted > 0 { return true }
+            if state.dateRetracted > 0 { return true }
             let platform = try self.session.api()
             let updated = try await platform.getMessage(threadID: conversationId, messageID: messageId)
-            return updated == nil || updated?.isDeleted == true || Self.isPartialUnsend(updated)
+            return updated?.isDeleted == true || Self.isPartialUnsend(updated)
         }
     }
 

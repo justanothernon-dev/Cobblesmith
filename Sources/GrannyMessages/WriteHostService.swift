@@ -82,14 +82,10 @@ public struct MessagesWriteService: Sendable {
             let receipt: WriteReceiptItem
             do {
                 receipt = try await dispatch(item, to: target, markRead: options.markRead)
-            } catch let error as GrannyError where error.exitCode == .permissionOrGuardBlocked {
-                // Preserve earlier verified receipts so a mid-batch permission loss never invites duplicate sends.
+            } catch {
                 if receipts.isEmpty { throw error }
-                receipts += items.dropFirst(index).map {
-                    .init(conversationId: target, status: "not_sent", retrySafe: true, warning: error.code,
-                          hint: error.remediation ?? error.hint ?? error.message, itemKind: $0.kind)
-                }
-                return .init(meta: meta, results: receipts, exitCode: .permissionOrGuardBlocked)
+                return midBatchFailure(error, meta: meta, target: target, prior: receipts,
+                                       remaining: Array(items.dropFirst(index)))
             }
             receipts.append(receipt)
             if receipt.status == "uncertain" {
@@ -100,6 +96,30 @@ public struct MessagesWriteService: Sendable {
             }
         }
         return .init(meta: meta, results: receipts)
+    }
+
+    private func midBatchFailure(
+        _ error: Error, meta: GrannyMeta, target: String, prior: [WriteReceiptItem], remaining: [Item]
+    ) -> MessagesWriteOutput<WriteReceiptItem> {
+        var receipts = prior
+        if let granny = error as? GrannyError, granny.exitCode == .permissionOrGuardBlocked {
+            receipts += remaining.map {
+                .init(conversationId: target, status: "not_sent", retrySafe: true, warning: granny.code,
+                      hint: granny.remediation ?? granny.hint ?? granny.message, itemKind: $0.kind)
+            }
+            return .init(meta: meta, results: receipts, exitCode: .permissionOrGuardBlocked)
+        }
+        if let failedItem = remaining.first {
+            receipts.append(.init(
+                conversationId: target, status: "uncertain", retrySafe: false, warning: "send_unconfirmed",
+                hint: MessagesAdvancedWriteService.describeError(error),
+                nextCommand: MessagesFormatting.threadCommand(for: target), itemKind: failedItem.kind
+            ))
+            receipts += remaining.dropFirst().map {
+                .init(conversationId: target, status: "not_sent", itemKind: $0.kind)
+            }
+        }
+        return .init(meta: meta, results: receipts, exitCode: .runtimeOrUncertainFailure)
     }
 
     private func dispatch(_ item: Item, to target: String, markRead: Bool?) async throws -> WriteReceiptItem {

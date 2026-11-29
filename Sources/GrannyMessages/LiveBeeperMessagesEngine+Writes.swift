@@ -113,25 +113,26 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
                                                         quotedMessageID: quotedMessageId)
             if case let .messages(messages) = result {
                 if let matched = Self.matchingSentMessage(
-                    in: messages, expectedText: text, expectedFilePath: filePath, expectedLink: quotedMessageId
+                    in: messages, expectedConversationId: conversationId,
+                    expectedText: text, expectedFilePath: filePath, expectedLink: quotedMessageId
                 ) {
                     return .verified(messageId: matched.id, linkedMessageId: matched.linkedMessageID)
                 }
-                return .uncertain(
-                    messageId: messages.first?.id,
-                    warning: "send_mismatch",
-                    detail: session.takeReports() ?? "Sent Message did not match requested content or reply link."
-                )
+                let mismatchDetail = session.takeReports()
+                    ?? "Sent Message did not match requested Conversation, content, or reply link."
+                return .uncertain(messageId: messages.first?.id, warning: "send_mismatch", detail: mismatchDetail)
             }
             return .uncertain(warning: "send_unconfirmed", detail: session.takeReports() ?? "Check the Conversation.")
         } catch {
             // Once UI dispatch has started, any failure (including readback DB errors) is post-dispatch uncertain.
-            return .uncertain(warning: "send_unconfirmed", detail: session.takeReports() ?? error.localizedDescription)
+            let detail = session.takeReports() ?? MessagesAdvancedWriteService.describeError(error)
+            return .uncertain(warning: "send_unconfirmed", detail: detail)
         }
     }
 
     static func matchingSentMessage(
         in messages: [PlatformSDK.Message],
+        expectedConversationId: String? = nil,
         expectedText: String?,
         expectedFilePath: String?,
         expectedLink: String?
@@ -141,6 +142,9 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
             guard message.isSender != false,
                   message.isErrored != true,
                   message.sendStatus?.status != .pending else { return false }
+            if let expectedConversationId, let actualThread = message.threadID, actualThread != expectedConversationId {
+                return false
+            }
             if expectedLink == nil, message.linkedMessageID != nil { return false }
             if let expectedText {
                 let actual = message.text?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -328,7 +332,8 @@ extension LiveBeeperMessagesWriteEngine: WriteFullHistoryLookup, MessagesNewMess
             return false
         }
         return Self.matchingSentMessage(
-            in: [sent], expectedText: expectedText, expectedFilePath: nil, expectedLink: nil
+            in: [sent], expectedConversationId: conversationId,
+            expectedText: expectedText, expectedFilePath: nil, expectedLink: nil
         ) != nil
     }
 }

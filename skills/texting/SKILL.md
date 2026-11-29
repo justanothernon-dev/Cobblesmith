@@ -18,7 +18,7 @@ That is the whole surface. For today's activity use `recent --since today`; for 
 ## Targets and IDs
 
 - A target is a Conversation ID, a Handle (phone number or email) or a Contact Card name. Read first, then write with the `id` of the Conversation you read, so the write lands in the Conversation the user saw.
-- A name that matches several Conversations or Contact Cards exits `10` with `candidates`. Show them to the user or pick by Conversation ID from `who`; choosing one silently can text the wrong person.
+- A name that matches several Conversations or Contact Cards exits `10` with `candidates`. Unless prior context in the session uniquely identifies one candidate, show the candidates to the user and ask them to pick before writing; choosing silently can text the wrong person.
 - `--message` and `--expect-latest` take a Message `id` from `thread` or `search` output.
 
 ## Exit codes

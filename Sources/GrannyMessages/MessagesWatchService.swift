@@ -34,9 +34,39 @@ public struct MessagesWatchService: Sendable {
         }
         let (events, inbox) = AsyncStream.makeStream(of: WatchInboxItem.self)
         let (fatalStream, fatalContinuation) = AsyncStream.makeStream(of: String.self)
-        let stop: @Sendable () async -> Void
+        let stop = try await startWatchStream(inbox: inbox, fatalContinuation: fatalContinuation)
+        let stopFlag = WatchStopFlag()
+        let stopTask = stopFlag.watch(waitUntilCancelled: waitUntilCancelled, fatalStream: fatalStream)
+        do {
+            let chats = try await chatFilter(options.chatTargets)
+            let session = WatchSession(service: self, options: options, chatFilter: chats, emit: emit)
+            let completed = try await session.replayAndAnnounceReady(shouldStop: { stopFlag.isStopped })
+            let pump: Task<Void, Never>? = completed ? Task {
+                for await item in events { await session.receive(item) }
+                await session.flushPending()
+            } : nil
+            let failed = await stopTask.value
+            fatalContinuation.finish(); await stop(); inbox.finish()
+            if let pump {
+                await pump.value
+            } else {
+                for await item in events {
+                    if case let .warning(code, message) = item { await session.emitWarning(code, message) }
+                }
+            }
+            return failed ? .runtimeOrUncertainFailure : .success
+        } catch {
+            stopTask.cancel(); fatalContinuation.finish(); inbox.finish(); await stop()
+            throw error
+        }
+    }
+
+    private func startWatchStream(
+        inbox: AsyncStream<WatchInboxItem>.Continuation,
+        fatalContinuation: AsyncStream<String>.Continuation
+    ) async throws -> @Sendable () async -> Void {
         if let extended = watchEngine as? any MessagesWatchExtendedEngine {
-            stop = try await extended.startWatching(
+            return try await extended.startWatching(
                 onEvent: { inbox.yield(.event($0)) },
                 onWarning: { code, message in inbox.yield(.warning(code: code, message: message)) },
                 onFatalError: { message in
@@ -45,37 +75,8 @@ public struct MessagesWatchService: Sendable {
                     fatalContinuation.finish()
                 }
             )
-        } else {
-            stop = try await watchEngine.startWatching { inbox.yield(.event($0)) }
         }
-        let stopFlag = WatchStopFlag()
-        let stopTask = stopFlag.watch(waitUntilCancelled: waitUntilCancelled, fatalStream: fatalStream)
-        do {
-            let chats = try await chatFilter(options.chatTargets)
-            let session = WatchSession(service: self, options: options, chatFilter: chats, emit: emit)
-            let completed = try await session.replayAndAnnounceReady(shouldStop: { stopFlag.isStopped })
-            let pump: Task<Void, Never>? = completed ? Task {
-                for await item in events {
-                    switch item {
-                    case let .event(event): await session.handle(event)
-                    case let .warning(code, message): await session.emitWarning(code, message)
-                    }
-                }
-                await session.flushPending()
-            } : nil
-            let failed = await stopTask.value
-            fatalContinuation.finish()
-            await stop()
-            inbox.finish()
-            await pump?.value
-            return failed ? .runtimeOrUncertainFailure : .success
-        } catch {
-            stopTask.cancel()
-            fatalContinuation.finish()
-            inbox.finish()
-            await stop()
-            throw error
-        }
+        return try await watchEngine.startWatching { inbox.yield(.event($0)) }
     }
 
     /// Resolves `--chat` targets (Conversation GUID, Handle, or Contact name) to Conversation IDs.
@@ -168,6 +169,10 @@ private actor WatchSession {
                 }
             }
             highWater = firstFailureRowId == nil ? max(currentMax, checkpoint) : checkpoint
+            if let gapStore = service.watchStore as? any MessagesWatchGapStore,
+               let unjoined = try gapStore.unjoinedMinimumRowId(after: afterRowId) {
+                highWater = min(highWater, unjoined - 1)
+            }
         }
         if shouldStop() { return false }
         let probe = try? service.contactResolver.resolveHandles(["contacts-access-probe"]).first
@@ -184,7 +189,7 @@ private actor WatchSession {
     }
 
     private func replay(_ row: ReplayRowSnapshot) async -> Bool {
-        guard wants(.messageUpserted) else { return true }
+        guard wants(.messageUpserted) || wants(.messageDeleted) else { return true }
         let (engine, chat, guid) = (service.watchEngine, row.conversationId, row.messageGuid)
         let hydratedParts: [EngineMessageSnapshot]
         do {
@@ -213,11 +218,18 @@ private actor WatchSession {
                     (deleted.messageId, deleted.rowId, deleted.replayed) = (part.id, row.rowId, .flag(true))
                     write(deleted)
                 }
-            } else {
+            } else if wants(.messageUpserted) {
                 await emitMessage(.messageUpserted, in: row.conversationId, part, rowId: row.rowId, replayed: true)
             }
         }
         return true
+    }
+
+    func receive(_ item: WatchInboxItem) async {
+        switch item {
+        case let .event(event): await handle(event)
+        case let .warning(code, message): emitWarning(code, message)
+        }
     }
 
     func handle(_ event: EngineWatchEvent) async {
@@ -339,32 +351,11 @@ private actor WatchSession {
     }
 
     private func item(_ message: EngineMessageSnapshot) -> MessageItem {
-        MessageItem(
-            id: message.id, timestamp: MessagesFormatting.timestampString(message.timestamp),
-            sender: message.senderHandle, text: message.text,
-            attachments: message.attachments.map(attachmentItem),
-            reactions: message.reactions.map(reactionItem),
-            threadRootId: message.linkedMessageId,
-            editedAt: message.editedTimestamp.map(MessagesFormatting.timestampString),
-            isDeleted: message.isDeleted
-        )
-    }
-
-    private func attachmentItem(_ attachment: EngineAttachmentSnapshot) -> MessageAttachmentItem {
-        let resolved = try? service.readEngine.resolveAttachmentPath(attachmentId: attachment.id,
-                                                                     srcURL: attachment.srcURL)
-        return MessageAttachmentItem(
-            id: attachment.id, type: attachment.type, path: resolved?.path, mime: attachment.mimeType,
-            fileName: attachment.fileName, fileSize: attachment.fileSize, voiceNote: attachment.isVoiceNote,
-            loading: resolved?.path == nil && (resolved?.loading ?? false || attachment.isLoading)
-        )
+        WatchFrameMapper.messageItem(message, readEngine: service.readEngine)
     }
 
     private func reactionItem(_ reaction: EngineReactionSnapshot) -> MessageReactionItem {
-        MessageReactionItem(
-            emoji: MessagesFormatting.emoji(forReactionKey: reaction.reactionKey, isEmoji: reaction.isEmoji),
-            sender: reaction.participantHandle
-        )
+        WatchFrameMapper.reactionItem(reaction)
     }
 
     private func warn(_ code: String, _ message: String) {

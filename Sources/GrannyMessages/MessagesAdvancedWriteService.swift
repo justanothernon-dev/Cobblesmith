@@ -161,14 +161,25 @@ public struct MessagesAdvancedWriteService: Sendable {
 
             try requireUnlocked()
             try await writeEngine.markAsUnread(conversationId: target)
-            try requireUnlocked()
-            try? await writeEngine.sendReadReceipt(conversationId: target)
-            try requireUnlocked()
-            try? await writeEngine.openConversation(conversationId: target)
-            guard try await writeEngine.isConversationUnread(conversationId: target) else { return verified }
-            return .init(conversationId: target, status: "uncertain", retrySafe: false, markedRead: false,
-                         warning: "still_unread_after_ladder", hint: "Check unread state in Messages.",
-                         nextCommand: MessagesFormatting.threadCommand(for: target))
+            do {
+                try requireUnlocked()
+                try? await writeEngine.sendReadReceipt(conversationId: target)
+                try requireUnlocked()
+                try? await writeEngine.openConversation(conversationId: target)
+                guard try await writeEngine.isConversationUnread(conversationId: target) else { return verified }
+                return .init(conversationId: target, status: "uncertain", retrySafe: false, markedRead: false,
+                             warning: "still_unread_after_ladder", hint: "Check unread state in Messages.",
+                             nextCommand: MessagesFormatting.threadCommand(for: target))
+            } catch {
+                // Rung 3 already mutated Messages; any subsequent guard or DB failure is uncertain, never retry-safe.
+                return .init(
+                    conversationId: target, status: "uncertain", retrySafe: false, markedRead: false,
+                    warning: "mark_read_unconfirmed", hint: "Check unread state in Messages before retrying.",
+                    nextCommand: MessagesFormatting.threadCommand(for: target),
+                    error: .init(code: (error as? GrannyError)?.code ?? "mark_read_unconfirmed",
+                                 message: Self.describeError(error))
+                )
+            }
         }
     }
 

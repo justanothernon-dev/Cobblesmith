@@ -144,6 +144,13 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
     /// Secondary Messages instances launched by Beeper are Dock-suppressed (`ApplicationType` is `"UIElement"` or
     /// `"invalid"`, never `"Foreground"`) and launched via `NSWorkspace.openApplication` (where `LSParentASN` is null).
     private func recordNewSecondary(excluding previous: Set<Int32>) throws {
+        // Keep our existing live secondary instead of adopting another client's secondary launched concurrently.
+        if let existing = recordedState()?.secondaryMessages ?? ownedLock.withLock({ ownedSecondary }),
+           existing.isSecondaryMessagesInstance,
+           Self.startTime(existing.pid) == existing.startTimeEpochSeconds,
+           isSuppressedSecondary(pid: existing.pid) {
+            return
+        }
         let recorded = recordedState()?.secondaryMessages
         let candidates = processes { _, _ in false }.filter {
             !previous.contains($0.pid) &&
