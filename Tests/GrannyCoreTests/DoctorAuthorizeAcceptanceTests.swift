@@ -25,7 +25,7 @@ struct DoctorAuthorizeAcceptanceTests {
         let healthyEnv = FixtureSystemEnvironment(snapshot: healthySnapshot, isInteractiveTTY: false)
         let healthyReport = try DoctorService(environment: healthyEnv).evaluate(executionMode: .permissionHost)
 
-        #expect(healthyEnv.requestContactsCallCount == 0)
+        #expect(healthyEnv.requestContactsCallCount == 0 && healthyEnv.requestAccessibilityCallCount == 0)
         #expect(healthyReport.healthy == true)
         #expect(healthyReport.executionMode == .permissionHost)
         #expect(healthyReport.signatureKind == .localCertificate)
@@ -54,7 +54,7 @@ struct DoctorAuthorizeAcceptanceTests {
         let degradedEnv = FixtureSystemEnvironment(snapshot: degradedSnapshot, isInteractiveTTY: true)
         let degradedReport = try DoctorService(environment: degradedEnv).evaluate(executionMode: .direct)
 
-        #expect(degradedEnv.requestContactsCallCount == 0)
+        #expect(degradedEnv.requestContactsCallCount == 0 && degradedEnv.requestAccessibilityCallCount == 0)
         #expect(degradedReport.healthy == false)
         #expect(degradedReport.executionMode == .direct)
         #expect(degradedReport.signatureKind == .adhoc)
@@ -88,6 +88,9 @@ struct DoctorAuthorizeAcceptanceTests {
 
         #expect(env.requestContactsCallCount == 1)
         #expect(report.contactsPrompted == true)
+        #expect(env.requestAccessibilityCallCount == 1)
+        #expect(report.accessibilityPrompted == true)
+        #expect(report.after.accessibility == .granted)
         #expect(report.before.contacts == .notDetermined)
         #expect(report.after.contacts == .granted)
         #expect(!report.manualSteps.isEmpty)
@@ -118,6 +121,7 @@ struct DoctorAuthorizeAcceptanceTests {
             Issue.record("Expected non-TTY authorize to fail with exit 4")
         } catch let error as GrannyError {
             #expect(env.requestContactsCallCount == 0)
+            #expect(env.requestAccessibilityCallCount == 0)
             #expect(error.exitCode == .permissionOrGuardBlocked)
             #expect(error.code == "interactive_tty_required")
         } catch {

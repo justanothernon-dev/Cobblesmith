@@ -84,6 +84,8 @@ public protocol SystemEnvironment: Sendable {
     var isInteractiveTTY: Bool { get }
     func inspectSnapshot(executionMode: DoctorExecutionMode) -> SystemSnapshot
     func requestContactsAccess() throws -> ContactsAccessStatus
+    /// Shows the system Accessibility prompt; only `granny authorize` may call this.
+    func requestAccessibilityAccess() -> TCCGrantState
 }
 
 /// Deterministic fixture SystemEnvironment for testing `doctor` and `authorize`.
@@ -92,16 +94,20 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
     private var snapshotValue: SystemSnapshot
     private var interactiveValue: Bool
     private var contactsAfterPrompt: ContactsAccessStatus
+    private var accessibilityAfterPrompt: TCCGrantState
     public private(set) var requestContactsCallCount = 0
+    public private(set) var requestAccessibilityCallCount = 0
 
     public init(
         snapshot: SystemSnapshot,
         isInteractiveTTY: Bool = false,
-        contactsAfterPrompt: ContactsAccessStatus = .granted
+        contactsAfterPrompt: ContactsAccessStatus = .granted,
+        accessibilityAfterPrompt: TCCGrantState = .granted
     ) {
         self.snapshotValue = snapshot
         self.interactiveValue = isInteractiveTTY
         self.contactsAfterPrompt = contactsAfterPrompt
+        self.accessibilityAfterPrompt = accessibilityAfterPrompt
     }
 
     public var isInteractiveTTY: Bool {
@@ -130,12 +136,31 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
         lock.lock()
         defer { lock.unlock() }
         requestContactsCallCount += 1
-        let updatedPermissions = PermissionSummary(
+        let permissions = snapshotValue.permissions
+        replacePermissions(PermissionSummary(
             contacts: contactsAfterPrompt,
-            fullDiskAccess: snapshotValue.permissions.fullDiskAccess,
-            accessibility: snapshotValue.permissions.accessibility,
-            automation: snapshotValue.permissions.automation
-        )
+            fullDiskAccess: permissions.fullDiskAccess,
+            accessibility: permissions.accessibility,
+            automation: permissions.automation
+        ))
+        return contactsAfterPrompt
+    }
+
+    public func requestAccessibilityAccess() -> TCCGrantState {
+        lock.lock()
+        defer { lock.unlock() }
+        requestAccessibilityCallCount += 1
+        let permissions = snapshotValue.permissions
+        replacePermissions(PermissionSummary(
+            contacts: permissions.contacts,
+            fullDiskAccess: permissions.fullDiskAccess,
+            accessibility: accessibilityAfterPrompt,
+            automation: permissions.automation
+        ))
+        return accessibilityAfterPrompt
+    }
+
+    private func replacePermissions(_ updatedPermissions: PermissionSummary) {
         snapshotValue = SystemSnapshot(
             bundleIdentifier: snapshotValue.bundleIdentifier,
             appBundlePath: snapshotValue.appBundlePath,
@@ -147,7 +172,6 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
             phoneNumberMetadataReady: snapshotValue.phoneNumberMetadataReady,
             bundledSkills: snapshotValue.bundledSkills
         )
-        return contactsAfterPrompt
     }
 }
 
@@ -195,17 +219,20 @@ public struct AuthorizeReport: Codable, Sendable, Equatable {
     public let before: PermissionSummary
     public let after: PermissionSummary
     public let contactsPrompted: Bool
+    public let accessibilityPrompted: Bool
     public let manualSteps: [String]
 
     public init(
         before: PermissionSummary,
         after: PermissionSummary,
         contactsPrompted: Bool,
+        accessibilityPrompted: Bool,
         manualSteps: [String]
     ) {
         self.before = before
         self.after = after
         self.contactsPrompted = contactsPrompted
+        self.accessibilityPrompted = accessibilityPrompted
         self.manualSteps = manualSteps
     }
 }
@@ -274,12 +301,17 @@ public struct AuthorizeService: Sendable {
         if contactsPrompted {
             _ = try environment.requestContactsAccess()
         }
+        let accessibilityPrompted = before.accessibility != .granted
+        if accessibilityPrompted {
+            _ = environment.requestAccessibilityAccess()
+        }
         let after = environment.inspectSnapshot(executionMode: executionMode).permissions
         let settingsTarget = executionMode == .permissionHost ? "Granny.app" : "the app that launched granny"
         return AuthorizeReport(
             before: before,
             after: after,
             contactsPrompted: contactsPrompted,
+            accessibilityPrompted: accessibilityPrompted,
             manualSteps: after.manualSteps(for: settingsTarget, includeOnDemandAutomation: true)
         )
     }
@@ -295,7 +327,8 @@ private extension PermissionSummary {
         if accessibility != .granted {
             steps.append("Add or enable \(settingsTarget) in \(settings) > Accessibility.")
         }
-        if automation != .granted && (automation != .onDemand || includeOnDemandAutomation) {
+        let automationUnused = automation == .onDemand || automation == .notDetermined
+        if automation != .granted && (includeOnDemandAutomation || !automationUnused) {
             steps.append("In \(settings) > Automation, allow \(settingsTarget) to control Messages when listed.")
         }
         return steps
