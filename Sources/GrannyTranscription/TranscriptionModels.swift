@@ -69,23 +69,60 @@ public struct TranscriptionResultItem: Codable, Sendable, Equatable {
     }
 }
 
+/// Supported export formats for `granny transcribe --format`.
+public enum TranscriptExportFormat: String, Codable, Sendable, CaseIterable {
+    case json
+    case txt
+    case srt
+    case vtt
+    case all
+}
+
 /// Behavioral options for a transcription run.
 public struct TranscriptionOptions: Sendable, Equatable {
+    public static let defaultSpillThreshold = 8_000
+
     public let includeWords: Bool
     public let offline: Bool
     public let diarize: Bool
     public let inline: Bool
+    public let format: TranscriptExportFormat?
+    public let outPath: String?
+    public let outDir: String?
+    public let spillThreshold: Int
+    public let cacheDirectoryURL: URL?
 
     public init(
         includeWords: Bool = false,
         offline: Bool = false,
         diarize: Bool = false,
-        inline: Bool = false
+        inline: Bool = false,
+        format: TranscriptExportFormat? = nil,
+        outPath: String? = nil,
+        outDir: String? = nil,
+        spillThreshold: Int = TranscriptionOptions.defaultSpillThreshold,
+        cacheDirectoryURL: URL? = nil
     ) {
         self.includeWords = includeWords
         self.offline = offline
         self.diarize = diarize
         self.inline = inline
+        self.format = format
+        self.outPath = outPath
+        self.outDir = outDir
+        self.spillThreshold = spillThreshold
+        self.cacheDirectoryURL = cacheDirectoryURL
+    }
+}
+
+/// Result of transcribing one or more inputs in order.
+public struct TranscriptionBatchResult: Sendable, Equatable {
+    public let items: [TranscriptionResultItem]
+    public let partialFailure: Bool
+
+    public init(items: [TranscriptionResultItem], partialFailure: Bool) {
+        self.items = items
+        self.partialFailure = partialFailure
     }
 }
 

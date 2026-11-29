@@ -37,4 +37,16 @@ public struct TranscriptionService: Sendable {
             )
         }
     }
+
+    public func transcribeBatch(
+        urls: [URL],
+        options: TranscriptionOptions = .init()
+    ) async throws -> TranscriptionBatchResult {
+        _ = (urls, options)
+        throw GrannyError(
+            code: "not_implemented",
+            message: "TranscriptionService.transcribeBatch is not implemented yet.",
+            exitCode: .runtimeOrUncertainFailure
+        )
+    }
 }
