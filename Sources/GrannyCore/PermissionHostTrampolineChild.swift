@@ -1,0 +1,115 @@
+import Darwin
+import Foundation
+
+/// Hidden trailing arguments that carry transport paths from the caller into Granny.app.
+enum PermissionHostTrampolineFlag {
+    static let prefix = "--_granny-trampoline-"
+    static let stdout = prefix + "stdout"
+    static let stderr = prefix + "stderr"
+    static let exit = prefix + "exit"
+    static let stream = prefix + "stream"
+    static let pid = prefix + "pid"
+    static let all: Set<String> = [stdout, stderr, exit, stream, pid]
+}
+
+/// A child invocation split into the original command arguments and its transport paths.
+struct PermissionHostTrampolineInvocation {
+    let commandArguments: [String]
+    let paths: [String: String]
+
+    /// Reads flag/value pairs from the end only, so command text that resembles a flag is never stripped.
+    init?(arguments: [String]) {
+        var remaining = arguments
+        var paths: [String: String] = [:]
+        while remaining.count >= 2, PermissionHostTrampolineFlag.all.contains(remaining[remaining.count - 2]) {
+            let value = remaining.removeLast()
+            paths[remaining.removeLast()] = value
+        }
+        guard !paths.isEmpty else { return nil }
+        self.commandArguments = remaining
+        self.paths = paths
+    }
+}
+
+/// Child-side writers for the one-shot files and the streaming FIFO.
+enum PermissionHostTrampolineWriter {
+    typealias Execute = ([String], @escaping @Sendable (String) -> Void) throws -> PermissionHostOneShotResult
+
+    static func runOneShot(invocation: PermissionHostTrampolineInvocation, execute: Execute) -> Int32 {
+        let early = LineSink(handle: nil)
+        let result = capture { try execute(invocation.commandArguments, early.emit) }
+        do {
+            try write(early.collected + result.stdout, to: invocation.paths[PermissionHostTrampolineFlag.stdout])
+            try write(result.stderr, to: invocation.paths[PermissionHostTrampolineFlag.stderr])
+            // Written last: its presence tells the caller the other two files are complete.
+            try write(Data("\(result.exitCode)\n".utf8), to: invocation.paths[PermissionHostTrampolineFlag.exit])
+        } catch {
+            return transportFailure(error)
+        }
+        return result.exitCode
+    }
+
+    static func runStreaming(
+        invocation: PermissionHostTrampolineInvocation,
+        streamPath: String,
+        execute: Execute
+    ) -> Int32 {
+        do {
+            try write(Data("\(getpid())\n".utf8), to: invocation.paths[PermissionHostTrampolineFlag.pid])
+        } catch {
+            return transportFailure(error)
+        }
+        guard let handle = FileHandle(forWritingAtPath: streamPath) else {
+            return transportFailure(CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: streamPath]))
+        }
+        defer { try? handle.close() }
+        let sink = LineSink(handle: handle)
+        let result = capture { try execute(invocation.commandArguments, sink.emit) }
+        try? handle.write(contentsOf: result.stdout)
+        FileHandle.standardError.write(result.stderr)
+        return result.exitCode
+    }
+
+    private static func capture(_ body: () throws -> PermissionHostOneShotResult) -> PermissionHostOneShotResult {
+        do {
+            return try body()
+        } catch {
+            return PermissionHostOneShotResult(error: error)
+        }
+    }
+
+    private static func write(_ data: Data, to path: String?) throws {
+        guard let path else { return }
+        try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+    }
+
+    private static func transportFailure(_ error: any Error) -> Int32 {
+        let message = "granny: Permission Host transport failed: \(error.localizedDescription)\n"
+        FileHandle.standardError.write(Data(message.utf8))
+        return GrannyExitCode.runtimeOrUncertainFailure.rawValue
+    }
+
+    /// Writes each line to the stream as it is emitted, or collects lines when there is no stream.
+    private final class LineSink: @unchecked Sendable {
+        private let lock = NSLock()
+        private let handle: FileHandle?
+        private var buffer = Data()
+
+        init(handle: FileHandle?) {
+            self.handle = handle
+        }
+
+        var collected: Data { lock.withLock { buffer } }
+
+        func emit(_ line: String) {
+            let data = Data((line + "\n").utf8)
+            lock.withLock {
+                if let handle {
+                    try? handle.write(contentsOf: data)
+                } else {
+                    buffer.append(data)
+                }
+            }
+        }
+    }
+}
