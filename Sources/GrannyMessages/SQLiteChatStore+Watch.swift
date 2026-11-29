@@ -7,7 +7,13 @@ import SQLite3
 extension SQLiteChatStore: MessagesWatchStore {
     public func currentMaxMessageRowId() throws -> Int64 {
         try withReadOnlyDatabase { database in
-            let statement = try WatchSQL.prepare(database, sql: "SELECT COALESCE(MAX(ROWID), 0) FROM message")
+            // Only advance highWaterRowId across rows already joined to a chat so delayed chat_message_join rows
+            // cannot be skipped on consumer restart.
+            let sql = """
+            SELECT COALESCE(MAX(j.message_id), 0) FROM chat_message_join j
+            JOIN message m ON m.ROWID = j.message_id
+            """
+            let statement = try WatchSQL.prepare(database, sql: sql)
             defer { sqlite3_finalize(statement) }
             guard sqlite3_step(statement) == SQLITE_ROW else {
                 throw WatchSQL.failure(database, context: "read the newest message ROWID")

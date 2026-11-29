@@ -4,6 +4,10 @@ import Foundation
 import SQLite3
 import Testing
 
+private struct CustomTextError: Error, CustomStringConvertible {
+    let description: String
+}
+
 struct MessagesRound3FixesUnitTests {
     @Test func multiChatJoinDeduplicationPreservesRawSQLHitLimit() throws {
         let searchDB = FileManager.default.temporaryDirectory
@@ -32,5 +36,29 @@ struct MessagesRound3FixesUnitTests {
         let unlimited = try SQLiteChatStore(databaseURL: searchDB)
             .indexedSearchRows(matching: IndexedSearchFilter(fromMe: true), limit: 10)
         #expect(unlimited.rows.count == 3 && unlimited.hitLimit == false)
+    }
+
+    @Test func describeErrorPrefersCustomStringConvertibleOverOpaqueNSErrorBridge() {
+        let err = CustomTextError(description: "Notify Anyway button not found")
+        #expect(MessagesAdvancedWriteService.describeError(err) == "Notify Anyway button not found")
+    }
+
+    @Test func watchMaxRowIdDoesNotAdvancePastUnjoinedTailMessage() throws {
+        let watchDB = FileManager.default.temporaryDirectory
+            .appendingPathComponent("granny-watch-max-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: watchDB) }
+        var database: OpaquePointer?
+        try #require(sqlite3_open(watchDB.path, &database) == SQLITE_OK)
+        defer { sqlite3_close(database) }
+        let sql = """
+            CREATE TABLE chat (guid TEXT);
+            CREATE TABLE message (guid TEXT, associated_message_type INTEGER);
+            CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
+            INSERT INTO chat VALUES ('c1');
+            INSERT INTO message VALUES ('m1', 0), ('m2', 0), ('m3-unjoined', 0);
+            INSERT INTO chat_message_join VALUES (1, 1), (1, 2);
+            """
+        try #require(sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK)
+        #expect(try SQLiteChatStore(databaseURL: watchDB).currentMaxMessageRowId() == 2)
     }
 }

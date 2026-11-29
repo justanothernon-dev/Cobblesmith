@@ -64,3 +64,26 @@ struct WatchFrame: Encodable {
     var highWaterRowId: Int64?
     var contactsAccess: String?
 }
+
+final class WatchStopFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    var isStopped: Bool { lock.withLock { stopped } }
+
+    func watch(
+        waitUntilCancelled: @escaping @Sendable () async -> Void,
+        fatalStream: AsyncStream<String>
+    ) -> Task<Bool, Never> {
+        Task {
+            let failed = await withTaskGroup(of: Bool.self) { group in
+                group.addTask { await waitUntilCancelled(); return false }
+                group.addTask { for await _ in fatalStream { return true }; return false }
+                let result = await group.next() ?? false
+                group.cancelAll()
+                return result
+            }
+            self.lock.withLock { self.stopped = true }
+            return failed
+        }
+    }
+}

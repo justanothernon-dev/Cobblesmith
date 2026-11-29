@@ -16,8 +16,10 @@ extension WriteHostPaths {
     }
 }
 
-public final class LiveWriteHostRuntime: WriteHostRuntime, Sendable {
+public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
     private let paths: WriteHostPaths
+    private let ownedLock = NSLock()
+    private var ownedSecondary: WriteHostProcessIdentity?
 
     public init(paths: WriteHostPaths = .default()) { self.paths = paths }
 
@@ -37,12 +39,12 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, Sendable {
 
     public func listMessagesProcesses() -> [WriteHostProcessIdentity] {
         let state = recordedState()
-        let recorded = state?.secondaryMessages
+        let recorded = state?.secondaryMessages ?? ownedLock.withLock { ownedSecondary }
         return processes { process, start in
             guard recorded?.pid == process, recorded?.startTimeEpochSeconds == start,
-                  recorded?.isSecondaryMessagesInstance == true, let parent = state?.hostApplicationSerialNumber
+                  recorded?.isSecondaryMessagesInstance == true
             else { return false }
-            return self.serialNumber("parentASN", pid: process) == parent
+            return self.isSuppressedSecondary(pid: process)
         }
     }
 
@@ -64,17 +66,25 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, Sendable {
         serialNumber("ASN", pid: getpid())
     }
 
-    /// Terminates any secondary Messages process launched by the current write host via LaunchServices.
+    /// Terminates any in-memory tracked secondary Messages instance even if persisting state.json failed.
     func terminateCurrentHostSecondaries() throws {
-        guard let currentASN = currentHostApplicationSerialNumber() else { return }
-        try terminateOrphanSecondary(parentASN: currentASN)
+        if let tracked = ownedLock.withLock({ ownedSecondary }),
+           Self.startTime(tracked.pid) == tracked.startTimeEpochSeconds,
+           isSuppressedSecondary(pid: tracked.pid) {
+            guard terminateVerifiedProcess(pid: tracked.pid, expectedStartTime: tracked.startTimeEpochSeconds) else {
+                throw POSIXError(.EBUSY)
+            }
+            ownedLock.withLock { ownedSecondary = nil }
+        }
+        if let currentASN = currentHostApplicationSerialNumber() {
+            try terminateOrphanSecondary(parentASN: currentASN)
+        }
     }
 
-    /// Terminates any secondary Messages process whose LaunchServices `parentASN` proves it was spawned
-    /// by a previous dead write host that crashed before persisting `secondaryMessages`.
+    /// Terminates any Dock-suppressed secondary Messages process whose LaunchServices `parentASN` matches.
     func terminateOrphanSecondary(parentASN: String) throws {
         let orphans = processes { _, _ in false }.filter { process in
-            serialNumber("parentASN", pid: process.pid) == parentASN
+            isSuppressedSecondary(pid: process.pid) && serialNumber("parentASN", pid: process.pid) == parentASN
         }
         for orphan in orphans {
             guard Self.startTime(orphan.pid) == orphan.startTimeEpochSeconds else { continue }
@@ -131,22 +141,35 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, Sendable {
         return kill(pid, SIGKILL) == 0 || errno == ESRCH
     }
 
-    /// A PID difference alone could be an unrelated Messages launch. Require LaunchServices attribution as well.
+    /// Secondary Messages instances launched by Beeper are Dock-suppressed (`ApplicationType` is `"UIElement"` or
+    /// `"invalid"`, never `"Foreground"`) and launched via `NSWorkspace.openApplication` (where `LSParentASN` is null).
     private func recordNewSecondary(excluding previous: Set<Int32>) throws {
         let recorded = recordedState()?.secondaryMessages
         let candidates = processes { _, _ in false }.filter {
             !previous.contains($0.pid) &&
             ($0.pid != recorded?.pid || $0.startTimeEpochSeconds != recorded?.startTimeEpochSeconds)
         }
-        guard !candidates.isEmpty, let parent = serialNumber("ASN", pid: getpid()) else { return }
-        let owned = candidates.filter { serialNumber("parentASN", pid: $0.pid) == parent }
+        let owned = candidates.filter { isSuppressedSecondary(pid: $0.pid) }
         guard owned.count == 1, let process = owned.first, Self.startTime(process.pid) == process.startTimeEpochSeconds
         else { return }
-        try paths.record(secondary: .init(pid: process.pid, startTimeEpochSeconds: process.startTimeEpochSeconds,
-                                          isSecondaryMessagesInstance: true), at: now(), parent: parent)
+        let identity = WriteHostProcessIdentity(
+            pid: process.pid, startTimeEpochSeconds: process.startTimeEpochSeconds, isSecondaryMessagesInstance: true
+        )
+        ownedLock.withLock { ownedSecondary = identity }
+        try paths.record(secondary: identity, at: now(), parent: currentHostApplicationSerialNumber())
+    }
+
+    private func isSuppressedSecondary(pid: Int32) -> Bool {
+        guard let type = appInfoValue("ApplicationType", pid: pid) else { return false }
+        return type == "invalid" || type == "UIElement"
     }
 
     private func serialNumber(_ key: String, pid: Int32) -> String? {
+        guard let value = appInfoValue(key, pid: pid), value.hasPrefix("ASN:0x") else { return nil }
+        return value
+    }
+
+    private func appInfoValue(_ key: String, pid: Int32) -> String? {
         let command = Process()
         let pipe = Pipe()
         command.executableURL = URL(fileURLWithPath: "/usr/bin/lsappinfo")
@@ -157,8 +180,9 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, Sendable {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         command.waitUntilExit()
         guard command.terminationStatus == 0 else { return nil }
-        let value = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let serial = value?.split(separator: "=").last, serial.hasPrefix("ASN:0x") else { return nil }
-        return String(serial)
+        let line = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let raw = line?.split(separator: "=", maxSplits: 1).last else { return nil }
+        let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+        return trimmed.isEmpty || trimmed == "[ NULL ]" ? nil : trimmed
     }
 }

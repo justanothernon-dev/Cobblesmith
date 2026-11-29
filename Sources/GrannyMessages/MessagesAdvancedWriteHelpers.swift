@@ -96,11 +96,24 @@ extension MessagesAdvancedWriteService {
         -> WriteReceiptItem {
         let verb = meta.command.split(separator: " ").last ?? "write"
         let warning = "\(verb.replacingOccurrences(of: "-", with: "_"))_unconfirmed"
-        let detail = error.localizedDescription
+        let detail = Self.describeError(error)
         return .init(conversationId: target, status: "uncertain", retrySafe: false, targetMessageId: message,
                      warning: warning, hint: "Check the Conversation before retrying.",
                      nextCommand: MessagesFormatting.threadCommand(for: target),
                      error: .init(code: (error as? GrannyError)?.code ?? warning, message: detail))
+    }
+
+    static func describeError(_ error: Error) -> String {
+        if let granny = error as? GrannyError { return granny.message }
+        if let localized = error as? LocalizedError, let text = localized.errorDescription, !text.isEmpty {
+            return text
+        }
+        let localized = error.localizedDescription
+        if localized.contains("The operation couldn’t be completed.") || localized.contains("error 1.)") {
+            let described = String(describing: error)
+            if !described.isEmpty { return described }
+        }
+        return localized
     }
 
     func batch(

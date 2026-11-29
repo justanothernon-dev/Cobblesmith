@@ -99,7 +99,9 @@ extension LiveBeeperMessagesEngine: MessagesAcceleratedReadEngine {
                 break
             }
             guard page.hasMore, let rawDate = boundaryDate else { break }
-            if let minTimestamp = request.minTimestamp, MessagesFormatting.cocoaDate(rawDate) < minTimestamp {
+            let hasOrdinary = accumulated.contains { !$0.isAction }
+            if let minTimestamp = request.minTimestamp, MessagesFormatting.cocoaDate(rawDate) < minTimestamp,
+               hasOrdinary || request.minLineCount != nil {
                 break
             }
             previousDate = rawDate
@@ -225,8 +227,9 @@ extension LiveBeeperMessagesEngine {
                     api, threadID: row.conversationGuid, messageGuid: row.messageGuid
                 )
                 for raw in parts {
-                    let snap = Self.snapshot(message: raw, threadId: row.conversationGuid, useRawDate: true)
-                    let withRow = withRealRowId(snap, rowId: row.rowId)
+                    let chatId = request.target?.id ?? row.conversationGuid
+                    let snap = Self.snapshot(message: raw, threadId: chatId, useRawDate: true)
+                    let withRow = withRealRowId(snap, rowId: row.rowId, threadId: chatId)
                     guard request.selection.includes(withRow),
                           withRow.text?.range(of: request.selection.query, options: .caseInsensitive) != nil
                     else { continue }
@@ -263,7 +266,9 @@ extension LiveBeeperMessagesEngine {
                 limit: batchSize
             )
             let enriched = try enrichMessages(page.items.map {
-                Self.snapshot(message: $0, threadId: $0.threadID ?? request.target?.id ?? "", useRawDate: true)
+                let snap = Self.snapshot(message: $0, threadId: request.target?.id ?? $0.threadID ?? "",
+                                         useRawDate: true)
+                return request.target.map { withRealRowId(snap, rowId: snap.rowId, threadId: $0.id) } ?? snap
             })
             for message in enriched where seenIds.insert(message.id).inserted {
                 guard request.selection.includes(message),
@@ -326,9 +331,11 @@ extension LiveBeeperMessagesEngine {
         return MessagesFormatting.cocoaDate(rawDate)
     }
 
-    private func withRealRowId(_ msg: EngineMessageSnapshot, rowId: Int64) -> EngineMessageSnapshot {
+    private func withRealRowId(
+        _ msg: EngineMessageSnapshot, rowId: Int64, threadId: String? = nil
+    ) -> EngineMessageSnapshot {
         EngineMessageSnapshot(
-            id: msg.id, rowId: rowId, threadId: msg.threadId, timestamp: msg.timestamp,
+            id: msg.id, rowId: rowId, threadId: threadId ?? msg.threadId, timestamp: msg.timestamp,
             editedTimestamp: msg.editedTimestamp, senderHandle: msg.senderHandle, isFromMe: msg.isFromMe,
             text: msg.text, attachments: msg.attachments, reactions: msg.reactions,
             linkedMessageId: msg.linkedMessageId, isDeleted: msg.isDeleted, isAction: msg.isAction,

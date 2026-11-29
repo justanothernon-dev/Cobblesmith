@@ -138,7 +138,9 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
     ) -> PlatformSDK.Message? {
         let expectedFile = expectedFilePath.map(Self.fileExpectation(path:))
         return messages.first { message in
-            guard message.isSender != false, message.isErrored != true else { return false }
+            guard message.isSender != false,
+                  message.isErrored != true,
+                  message.sendStatus?.status != .pending else { return false }
             if expectedLink == nil, message.linkedMessageID != nil { return false }
             if let expectedText {
                 let actual = message.text?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -157,10 +159,9 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
                     } ?? false
                     let exactNameAndSize = nameMatch && (
                         expectedFile.size == nil || attachment.fileSize == nil
-                            || sizeMatch || expectedFile.isTranscodableMedia
+                            || sizeMatch || expectedFile.transcodedType != nil
                     )
-                    let transcodedMedia = expectedFile.isTranscodableMedia && stemMatch
-                        && ["img", "video"].contains(attachment.type.rawValue)
+                    let transcodedMedia = expectedFile.transcodedType == attachment.type.rawValue && stemMatch
                     return exactNameAndSize || transcodedMedia
                 }
                 guard matchedAttachment else { return false }
@@ -173,22 +174,31 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
         let name: String
         let stem: String
         let size: Int64?
-        let isTranscodableMedia: Bool
+        let transcodedType: String?
     }
 
-    private static let transcodableExtensions: Set<String> = [
-        "heic", "heif", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "mov", "mp4", "m4v"
+    private static let transcodableImageExtensions: Set<String> = [
+        "heic", "heif", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff"
     ]
+    private static let transcodableVideoExtensions: Set<String> = ["mov", "mp4", "m4v"]
 
     private static func fileExpectation(path: String) -> FileExpectation {
         let url = URL(fileURLWithPath: path)
         let attrs = try? FileManager.default.attributesOfItem(atPath: path)
         let size = (attrs?[.size] as? NSNumber)?.int64Value
+        let ext = url.pathExtension.lowercased()
+        let transcodedType: String? = if transcodableImageExtensions.contains(ext) {
+            "img"
+        } else if transcodableVideoExtensions.contains(ext) {
+            "video"
+        } else {
+            nil
+        }
         return FileExpectation(
             name: url.lastPathComponent.lowercased(),
             stem: url.deletingPathExtension().lastPathComponent.lowercased(),
             size: size,
-            isTranscodableMedia: transcodableExtensions.contains(url.pathExtension.lowercased())
+            transcodedType: transcodedType
         )
     }
 

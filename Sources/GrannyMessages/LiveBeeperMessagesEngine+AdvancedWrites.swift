@@ -158,7 +158,16 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine, MessagesId
     ) async throws {
         let deadline = ContinuousClock.now + .milliseconds(Int(timeoutSeconds * 1000))
         while true {
-            if try await predicate() { return }
+            let matched: Bool
+            do {
+                matched = try await predicate()
+            } catch {
+                // Readback runs post-dispatch; never let an exit-4 DB open error masquerade as pre-dispatch not_sent.
+                let detail = (error as? GrannyError)?.message ?? String(describing: error)
+                throw GrannyError(code: failureCode, message: "\(message) (\(detail))",
+                                  exitCode: .runtimeOrUncertainFailure, retrySafe: false)
+            }
+            if matched { return }
             if ContinuousClock.now >= deadline {
                 throw GrannyError(code: failureCode, message: message,
                                   exitCode: .runtimeOrUncertainFailure, retrySafe: false)

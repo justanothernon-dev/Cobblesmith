@@ -105,7 +105,8 @@ extension LiveBeeperMessagesWatchEngine {
         case let .upsertMessages(threadID, messages):
             // Reaction rows arrive a second time as action Messages; the reaction events already cover them.
             return messages.filter { !Self.isReactionAction($0) }.map {
-                .messageUpserted(conversationId: threadID, message: snapshot($0, threadId: threadID))
+                .messageUpserted(conversationId: threadID,
+                                 message: snapshot($0, threadId: threadID, onWarning: onWarning))
             }
         case let .updateMessages(threadID, patches):
             return await mapMessageUpdates(threadID: threadID, patches: patches, onWarning: onWarning)
@@ -201,9 +202,24 @@ extension LiveBeeperMessagesWatchEngine {
     }
 
     /// Beeper exposes no SQLite row IDs, so the real `message.ROWID` is looked up by GUID (0 when unknown).
-    private func snapshot(_ message: PlatformSDK.Message, threadId: String) -> EngineMessageSnapshot {
+    private func snapshot(
+        _ message: PlatformSDK.Message,
+        threadId: String,
+        onWarning: (String, String) -> Void = { _, _ in }
+    ) -> EngineMessageSnapshot {
         let mapped = LiveBeeperMessagesEngine.snapshot(message: message, threadId: threadId)
-        let rowId = (try? chatStore.messageRowId(guid: mapped.id)) ?? 0
+        let rowId: Int64
+        do {
+            if let found = try chatStore.messageRowId(guid: mapped.id) {
+                rowId = found
+            } else {
+                onWarning("rowid_lookup_failed", "ROWID missing for Message \(mapped.id).")
+                rowId = 0
+            }
+        } catch {
+            onWarning("rowid_lookup_failed", "ROWID lookup failed for Message \(mapped.id).")
+            rowId = 0
+        }
         return EngineMessageSnapshot(
             id: mapped.id,
             rowId: rowId,

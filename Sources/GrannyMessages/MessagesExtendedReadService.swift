@@ -103,7 +103,8 @@ public struct MessagesExtendedReadService: Sendable {
         let next = matches.hits.count > limit ? hits.last.map { MessagesCursor(message: $0.message).token } : nil
         var attachmentWarnings: [String] = []
         let rendered = try renderHits(hits, attachmentWarnings: &attachmentWarnings)
-        let warnings = matches.warnings + attachmentWarnings
+        let targetWarnings = target?.conversation.loadError.map { [$0.message] } ?? []
+        let warnings = targetWarnings + matches.warnings + attachmentWarnings
         return output(
             rendered,
             meta: GrannyMeta(

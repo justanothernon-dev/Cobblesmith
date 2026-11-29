@@ -48,11 +48,13 @@ public struct MessagesWatchService: Sendable {
         } else {
             stop = try await watchEngine.startWatching { inbox.yield(.event($0)) }
         }
+        let stopFlag = WatchStopFlag()
+        let stopTask = stopFlag.watch(waitUntilCancelled: waitUntilCancelled, fatalStream: fatalStream)
         do {
             let chats = try await chatFilter(options.chatTargets)
             let session = WatchSession(service: self, options: options, chatFilter: chats, emit: emit)
-            try await session.replayAndAnnounceReady()
-            let pump = Task {
+            let completed = try await session.replayAndAnnounceReady(shouldStop: { stopFlag.isStopped })
+            let pump: Task<Void, Never>? = completed ? Task {
                 for await item in events {
                     switch item {
                     case let .event(event): await session.handle(event)
@@ -60,31 +62,19 @@ public struct MessagesWatchService: Sendable {
                     }
                 }
                 await session.flushPending()
-            }
-            let failed = await waitForStop(waitUntilCancelled: waitUntilCancelled, fatalStream: fatalStream)
+            } : nil
+            let failed = await stopTask.value
             fatalContinuation.finish()
             await stop()
             inbox.finish()
-            await pump.value
+            await pump?.value
             return failed ? .runtimeOrUncertainFailure : .success
         } catch {
+            stopTask.cancel()
             fatalContinuation.finish()
             inbox.finish()
             await stop()
             throw error
-        }
-    }
-
-    private func waitForStop(
-        waitUntilCancelled: @escaping @Sendable () async -> Void,
-        fatalStream: AsyncStream<String>
-    ) async -> Bool {
-        await withTaskGroup(of: Bool.self) { group in
-            group.addTask { await waitUntilCancelled(); return false }
-            group.addTask { for await _ in fatalStream { return true }; return false }
-            let result = await group.next() ?? false
-            group.cancelAll()
-            return result
         }
     }
 
@@ -157,7 +147,8 @@ private actor WatchSession {
 
     /// Replays rows after `--after-rowid` in ascending `ROWID` order, then emits `ready`.
     /// Never advances `ready.highWaterRowId` past a row whose replay hydration failed.
-    func replayAndAnnounceReady() async throws {
+    func replayAndAnnounceReady(shouldStop: @Sendable () -> Bool = { false }) async throws -> Bool {
+        if shouldStop() { return false }
         let currentMax = try service.watchStore.currentMaxMessageRowId()
         var highWater = currentMax
         if let afterRowId = options.afterRowId, afterRowId > currentMax {
@@ -168,6 +159,7 @@ private actor WatchSession {
             var checkpoint = afterRowId
             var firstFailureRowId: Int64?
             for row in rows where !replayedRowIds.contains(row.rowId) {
+                if shouldStop() { return false }
                 let succeeded = await replay(row)
                 if succeeded, firstFailureRowId == nil {
                     checkpoint = max(checkpoint, row.rowId)
@@ -177,6 +169,7 @@ private actor WatchSession {
             }
             highWater = firstFailureRowId == nil ? max(currentMax, checkpoint) : checkpoint
         }
+        if shouldStop() { return false }
         let probe = try? service.contactResolver.resolveHandles(["contacts-access-probe"]).first
         let access = probe?.contactsAccess ?? .denied
         if access != .granted {
@@ -187,6 +180,7 @@ private actor WatchSession {
         (ready.highWaterRowId, ready.contactsAccess) = (highWater, access.rawValue)
         ready.replayed = .count(replayedRowIds.count)
         write(ready)
+        return true
     }
 
     private func replay(_ row: ReplayRowSnapshot) async -> Bool {
@@ -213,7 +207,15 @@ private actor WatchSession {
         replayedRowIds.insert(row.rowId)
         for part in hydratedParts {
             replayedIds.insert(part.id)
-            await emitMessage(.messageUpserted, in: row.conversationId, part, rowId: row.rowId, replayed: true)
+            if part.isDeleted || (part.isAction && part.text == "{{sender}} unsent a message") {
+                if wants(.messageDeleted) {
+                    var deleted = frame(.messageDeleted, row.conversationId)
+                    (deleted.messageId, deleted.rowId, deleted.replayed) = (part.id, row.rowId, .flag(true))
+                    write(deleted)
+                }
+            } else {
+                await emitMessage(.messageUpserted, in: row.conversationId, part, rowId: row.rowId, replayed: true)
+            }
         }
         return true
     }
@@ -349,16 +351,11 @@ private actor WatchSession {
     }
 
     private func attachmentItem(_ attachment: EngineAttachmentSnapshot) -> MessageAttachmentItem {
-        let engine = service.readEngine
-        let resolved = try? engine.resolveAttachmentPath(attachmentId: attachment.id, srcURL: attachment.srcURL)
+        let resolved = try? service.readEngine.resolveAttachmentPath(attachmentId: attachment.id,
+                                                                     srcURL: attachment.srcURL)
         return MessageAttachmentItem(
-            id: attachment.id,
-            type: attachment.type,
-            path: resolved?.path,
-            mime: attachment.mimeType,
-            fileName: attachment.fileName,
-            fileSize: attachment.fileSize,
-            voiceNote: attachment.isVoiceNote,
+            id: attachment.id, type: attachment.type, path: resolved?.path, mime: attachment.mimeType,
+            fileName: attachment.fileName, fileSize: attachment.fileSize, voiceNote: attachment.isVoiceNote,
             loading: resolved?.path == nil && (resolved?.loading ?? false || attachment.isLoading)
         )
     }
@@ -381,7 +378,6 @@ private actor WatchSession {
         return WatchFrame(type: type, timestamp: stamp, conversationId: conversationId)
     }
 
-    /// `ready` and `warning` describe the stream itself, so `--events` never filters them out.
     private func wants(_ type: WatchEventType) -> Bool {
         type == .ready || type == .warning || options.eventTypes?.contains(type) ?? true
     }
@@ -390,10 +386,8 @@ private actor WatchSession {
         wants(type) && chatFilter?.contains(conversationId) ?? true
     }
 
-    /// Callers check `passes` first; a `false` patch value is kept because it is the news.
     private func write(_ frame: WatchFrame) {
-        if let line = try? GrannyJSON.encodeToString(frame, preservingFalseFor: ["unread", "muted", "pinned"]) {
-            emit(line)
-        }
+        let keep: Set<String> = ["unread", "muted", "pinned"]
+        if let line = try? GrannyJSON.encodeToString(frame, preservingFalseFor: keep) { emit(line) }
     }
 }
