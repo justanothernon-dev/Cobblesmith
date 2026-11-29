@@ -1,0 +1,34 @@
+---
+name: contacts
+description: >-
+  Find and inspect Apple Contacts cards, review duplicates, and preview,
+  create, update, or delete cards with granny contacts.
+  Not for Apple Messages, Calendar Events, Reminders, or Notes.
+---
+
+# Contacts
+
+Use `granny contacts <verb> --help` for flags. All verbs require Contacts access for the `Granny.app` **Permission Host**. With `--direct`, the calling app needs the grant. Use `granny doctor` to check access without prompting and `granny authorize` in an interactive terminal to request it.
+
+## Locate the right Contact Card
+
+- `find <query>` matches substrings of display, given or family name, nickname, or organization without regard to case. It also matches substrings of normalized email addresses and substrings of normalized phone digits. Use the native ID from the compact **Contact Card** and confirm the card before writing if several match.
+- `find` defaults to 25 cards. Check `meta.total` and `meta.truncated`. Use `--limit` to adjust the page size and pass `meta.nextCursor` with `--cursor` for the same query. `--all` returns every match from the start.
+- `get <id>` reads the full card, including labeled phones, emails and addresses, URLs, birthday, social profiles, relations, and groups when present. Empty fields are omitted. The `note` field is also omitted when the restricted Contacts notes entitlement is absent.
+- `duplicates` groups cards that share a normalized phone or email **Handle**, with each card's ID and display name. `meta.cardsScanned` counts all scanned cards. Review potential merges in Apple Contacts.
+
+## Preview and save changes
+
+- `create` requires a given name, family name, nickname, or organization. It normalizes phone numbers and email addresses and checks for matching existing cards, including on `--dry-run`. On `duplicate_contact`, inspect the candidates and update the intended card when appropriate. Pass `--allow-duplicate` only for a deliberate separate card.
+- `update <id>` changes the supplied scalar fields. Edit individual values with repeatable pairs `--add-phone` / `--remove-phone`, `--add-email` / `--remove-email`, `--add-url` / `--remove-url`, and `--add-address` / `--remove-address`. Phone, email, and URL fields accept optional `label:` prefixes. An unlabeled removal can match values across labels.
+- Quote postal address values as `'[label:]street|city|state|postalCode|country'` with the label omitted or written directly before the street. Keep empty position separators when skipping a middle field. Trailing fields can be omitted. For `--remove-address`, empty fields match any value, so supply enough fields to identify the intended address.
+- `create`, `update`, and `delete <id>` accept `--dry-run` without saving. On update, review `changedFields` and the `before` and `after` cards. Check the ID and display name before deleting. Committed writes return a read-back receipt in `{meta, results}`, with `deleted: true` confirming removal.
+
+| Error | Exit | Recovery |
+| --- | --- | --- |
+| `usage_error` | `2` | Correct the field format or pagination arguments. |
+| `contact_not_found` | `3` | Use `find` to refresh the ID. |
+| `contacts_permission_required` | `4` | Grant Contacts access for the app running the command. |
+| `duplicate_contact` | `4` | Inspect the matching cards before creating another. |
+| `unsupported_entitlement` | `4` | Remove `--note` from the request and handle notes separately in Apple Contacts. |
+| `contact_write_unverified` | `5` | Inspect the card in Apple Contacts before retrying. The write may have persisted. |

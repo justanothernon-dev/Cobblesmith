@@ -32,12 +32,28 @@ let targets: [Target] = [
         ],
         plugins: lint
     ),
+    .target(
+        name: "GrannyCalendar",
+        dependencies: [
+            "GrannyCore"
+        ],
+        plugins: lint
+    ),
+    .target(
+        name: "GrannyContacts",
+        dependencies: [
+            "GrannyCore"
+        ],
+        plugins: lint
+    ),
     .executableTarget(
         name: "granny",
         dependencies: [
             "GrannyCore",
             "GrannyMessages",
             "GrannyTranscription",
+            "GrannyCalendar",
+            "GrannyContacts",
             .product(name: "ArgumentParser", package: "swift-argument-parser")
         ],
         plugins: lint
@@ -52,6 +68,16 @@ let targets: [Target] = [
         name: "GrannyTranscriptionTests",
         dependencies: ["GrannyCore", "GrannyTranscription"],
         plugins: lint
+    ),
+    .testTarget(
+        name: "GrannyCalendarTests",
+        dependencies: ["GrannyCore", "GrannyCalendar"],
+        plugins: lint
+    ),
+    .testTarget(
+        name: "GrannyContactsTests",
+        dependencies: ["GrannyCore", "GrannyContacts"],
+        plugins: lint
     )
 ]
 
@@ -62,6 +88,8 @@ let package = Package(
         .library(name: "GrannyCore", targets: ["GrannyCore"]),
         .library(name: "GrannyMessages", targets: ["GrannyMessages"]),
         .library(name: "GrannyTranscription", targets: ["GrannyTranscription"]),
+        .library(name: "GrannyCalendar", targets: ["GrannyCalendar"]),
+        .library(name: "GrannyContacts", targets: ["GrannyContacts"]),
         .executable(name: "granny", targets: ["granny"])
     ],
     dependencies: [

@@ -24,20 +24,32 @@ public enum DoctorExecutionMode: String, Codable, Sendable, Equatable {
     case direct
 }
 
+/// Read-only authorization state for Apple Calendars access without triggering OS prompts.
+public enum CalendarsAccessStatus: String, Codable, Sendable, Equatable {
+    case granted
+    case writeOnly = "write_only"
+    case notDetermined = "not_determined"
+    case denied
+    case restricted
+}
+
 /// Summary of privacy grant states across macOS TCC domains.
 public struct PermissionSummary: Codable, Sendable, Equatable {
     public let contacts: ContactsAccessStatus
+    public let calendars: CalendarsAccessStatus
     public let fullDiskAccess: TCCGrantState
     public let accessibility: TCCGrantState
     public let automation: TCCGrantState
 
     public init(
         contacts: ContactsAccessStatus,
+        calendars: CalendarsAccessStatus = .granted,
         fullDiskAccess: TCCGrantState,
         accessibility: TCCGrantState,
         automation: TCCGrantState
     ) {
         self.contacts = contacts
+        self.calendars = calendars
         self.fullDiskAccess = fullDiskAccess
         self.accessibility = accessibility
         self.automation = automation
@@ -79,11 +91,12 @@ public struct SystemSnapshot: Codable, Sendable, Equatable {
     }
 }
 
-/// Seam abstracting read-only macOS environment probes and interactive Contacts authorization.
+/// Seam abstracting read-only macOS environment probes and interactive permission authorization.
 public protocol SystemEnvironment: Sendable {
     var isInteractiveTTY: Bool { get }
     func inspectSnapshot(executionMode: DoctorExecutionMode) -> SystemSnapshot
     func requestContactsAccess() throws -> ContactsAccessStatus
+    func requestCalendarsAccess() throws -> CalendarsAccessStatus
     /// Shows the system Accessibility prompt; only `granny authorize` may call this.
     func requestAccessibilityAccess() -> TCCGrantState
 }
@@ -94,19 +107,23 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
     private var snapshotValue: SystemSnapshot
     private var interactiveValue: Bool
     private var contactsAfterPrompt: ContactsAccessStatus
+    private var calendarsAfterPrompt: CalendarsAccessStatus
     private var accessibilityAfterPrompt: TCCGrantState
     public private(set) var requestContactsCallCount = 0
+    public private(set) var requestCalendarsCallCount = 0
     public private(set) var requestAccessibilityCallCount = 0
 
     public init(
         snapshot: SystemSnapshot,
         isInteractiveTTY: Bool = false,
         contactsAfterPrompt: ContactsAccessStatus = .granted,
+        calendarsAfterPrompt: CalendarsAccessStatus = .granted,
         accessibilityAfterPrompt: TCCGrantState = .granted
     ) {
         self.snapshotValue = snapshot
         self.interactiveValue = isInteractiveTTY
         self.contactsAfterPrompt = contactsAfterPrompt
+        self.calendarsAfterPrompt = calendarsAfterPrompt
         self.accessibilityAfterPrompt = accessibilityAfterPrompt
     }
 
@@ -139,11 +156,27 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
         let permissions = snapshotValue.permissions
         replacePermissions(PermissionSummary(
             contacts: contactsAfterPrompt,
+            calendars: permissions.calendars,
             fullDiskAccess: permissions.fullDiskAccess,
             accessibility: permissions.accessibility,
             automation: permissions.automation
         ))
         return contactsAfterPrompt
+    }
+
+    public func requestCalendarsAccess() throws -> CalendarsAccessStatus {
+        lock.lock()
+        defer { lock.unlock() }
+        requestCalendarsCallCount += 1
+        let permissions = snapshotValue.permissions
+        replacePermissions(PermissionSummary(
+            contacts: permissions.contacts,
+            calendars: calendarsAfterPrompt,
+            fullDiskAccess: permissions.fullDiskAccess,
+            accessibility: permissions.accessibility,
+            automation: permissions.automation
+        ))
+        return calendarsAfterPrompt
     }
 
     public func requestAccessibilityAccess() -> TCCGrantState {
@@ -153,6 +186,7 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
         let permissions = snapshotValue.permissions
         replacePermissions(PermissionSummary(
             contacts: permissions.contacts,
+            calendars: permissions.calendars,
             fullDiskAccess: permissions.fullDiskAccess,
             accessibility: accessibilityAfterPrompt,
             automation: permissions.automation
@@ -219,6 +253,7 @@ public struct AuthorizeReport: Codable, Sendable, Equatable {
     public let before: PermissionSummary
     public let after: PermissionSummary
     public let contactsPrompted: Bool
+    public let calendarsPrompted: Bool
     public let accessibilityPrompted: Bool
     public let manualSteps: [String]
 
@@ -226,12 +261,14 @@ public struct AuthorizeReport: Codable, Sendable, Equatable {
         before: PermissionSummary,
         after: PermissionSummary,
         contactsPrompted: Bool,
+        calendarsPrompted: Bool = false,
         accessibilityPrompted: Bool,
         manualSteps: [String]
     ) {
         self.before = before
         self.after = after
         self.contactsPrompted = contactsPrompted
+        self.calendarsPrompted = calendarsPrompted
         self.accessibilityPrompted = accessibilityPrompted
         self.manualSteps = manualSteps
     }
@@ -251,7 +288,8 @@ public struct DoctorService: Sendable {
         let settingsTarget = executionMode == .permissionHost ? "Granny.app" : "the app that launched granny"
         var remediations = permissions.manualSteps(
             for: settingsTarget,
-            includeOnDemandAutomation: false
+            includeOnDemandAutomation: false,
+            includeCalendarsStep: false
         )
 
         if snapshot.signatureKind == .unsigned || snapshot.signatureKind == .adhoc {
@@ -270,6 +308,18 @@ public struct DoctorService: Sendable {
             remediations.append("Review Contacts access for \(settingsTarget) in System Settings > Privacy & Security.")
         }
 
+        switch permissions.calendars {
+        case .granted:
+            break
+        case .notDetermined:
+            let command = executionMode == .direct ? "granny authorize --direct" : "granny authorize"
+            remediations.append("Run \(command) in an interactive terminal to request Calendars full access.")
+        case .writeOnly, .denied, .restricted:
+            remediations.append(
+                "Enable Full Access for \(settingsTarget) in System Settings > Privacy & Security > Calendars."
+            )
+        }
+
         return DoctorReport(snapshot: snapshot, healthy: remediations.isEmpty, remediations: remediations)
     }
 }
@@ -282,7 +332,7 @@ public struct AuthorizeService: Sendable {
         self.environment = environment
     }
 
-    /// Call before dispatch as well as in the process that requests Contacts access.
+    /// Call before dispatch as well as in the process that requests privacy grants.
     public func requireInteractiveTTY() throws {
         guard environment.isInteractiveTTY else {
             throw GrannyError(
@@ -301,6 +351,10 @@ public struct AuthorizeService: Sendable {
         if contactsPrompted {
             _ = try environment.requestContactsAccess()
         }
+        let calendarsPrompted = before.calendars == .notDetermined
+        if calendarsPrompted {
+            _ = try environment.requestCalendarsAccess()
+        }
         let accessibilityPrompted = before.accessibility != .granted
         if accessibilityPrompted {
             _ = environment.requestAccessibilityAccess()
@@ -311,6 +365,7 @@ public struct AuthorizeService: Sendable {
             before: before,
             after: after,
             contactsPrompted: contactsPrompted,
+            calendarsPrompted: calendarsPrompted,
             accessibilityPrompted: accessibilityPrompted,
             manualSteps: after.manualSteps(for: settingsTarget, includeOnDemandAutomation: true)
         )
@@ -318,9 +373,16 @@ public struct AuthorizeService: Sendable {
 }
 
 private extension PermissionSummary {
-    func manualSteps(for settingsTarget: String, includeOnDemandAutomation: Bool) -> [String] {
+    func manualSteps(
+        for settingsTarget: String,
+        includeOnDemandAutomation: Bool,
+        includeCalendarsStep: Bool = true
+    ) -> [String] {
         let settings = "System Settings > Privacy & Security"
         var steps: [String] = []
+        if includeCalendarsStep && calendars != .granted {
+            steps.append("Enable Full Access for \(settingsTarget) in \(settings) > Calendars.")
+        }
         if fullDiskAccess != .granted {
             steps.append("Add or enable \(settingsTarget) in \(settings) > Full Disk Access.")
         }
