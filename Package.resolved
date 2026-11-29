@@ -1,6 +1,15 @@
 {
-  "originHash" : "5897c6e30302b9a7d75f31bdbdcb5aa182ba273ecc54c672b89baebc35aa0a7b",
+  "originHash" : "ea5f630e9d27e07a5954a6c2273deb75574912fd553faf98da479c3bfc5ac0b7",
   "pins" : [
+    {
+      "identity" : "phonenumberkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/PhoneNumberKit/PhoneNumberKit.git",
+      "state" : {
+        "revision" : "3c9c4e9f084c7bf8b51b1f078867dbd8f51eb1b2",
+        "version" : "5.0.15"
+      }
+    },
     {
       "identity" : "swift-argument-parser",
       "kind" : "remoteSourceControl",
