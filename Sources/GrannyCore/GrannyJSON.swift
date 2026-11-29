@@ -61,13 +61,14 @@ public enum GrannyJSON {
     public static func encode<Value: Encodable>(
         _ value: Value,
         preservingFalseFor keys: Set<String> = [],
-        preservingEmptyArraysFor emptyArrayKeys: Set<String> = []
+        preservingEmptyArraysFor emptyArrayKeys: Set<String> = [],
+        preservingEmptyFor emptyKeys: Set<String> = []
     ) throws -> Data {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let rawData = try encoder.encode(value)
         let jsonObject = try JSONSerialization.jsonObject(with: rawData, options: [.fragmentsAllowed])
-        let rules = CompactionRules(falseKeys: keys, emptyArrayKeys: emptyArrayKeys)
+        let rules = CompactionRules(falseKeys: keys, emptyArrayKeys: emptyArrayKeys, emptyKeys: emptyKeys)
         let compacted = compactValue(jsonObject, isRoot: true, rules: rules)
         return try JSONSerialization.data(
             withJSONObject: compacted,
@@ -78,12 +79,14 @@ public enum GrannyJSON {
     public static func encodeToString<Value: Encodable>(
         _ value: Value,
         preservingFalseFor keys: Set<String> = [],
-        preservingEmptyArraysFor emptyArrayKeys: Set<String> = []
+        preservingEmptyArraysFor emptyArrayKeys: Set<String> = [],
+        preservingEmptyFor emptyKeys: Set<String> = []
     ) throws -> String {
         let data = try encode(
             value,
             preservingFalseFor: keys,
-            preservingEmptyArraysFor: emptyArrayKeys
+            preservingEmptyArraysFor: emptyArrayKeys,
+            preservingEmptyFor: emptyKeys
         )
         guard let text = String(data: data, encoding: .utf8) else {
             throw GrannyError(
@@ -98,6 +101,7 @@ public enum GrannyJSON {
     private struct CompactionRules {
         let falseKeys: Set<String>
         let emptyArrayKeys: Set<String>
+        let emptyKeys: Set<String>
     }
 
     private static func compactValue(_ value: Any, isRoot: Bool, rules: CompactionRules) -> Any {
@@ -132,11 +136,12 @@ public enum GrannyJSON {
         if value is NSNull {
             return true
         }
-        if let string = value as? String {
+        let preservesEmpty = rules.emptyKeys.contains(key)
+        if !preservesEmpty, let string = value as? String {
             return string.isEmpty
         }
         if let array = value as? [Any] {
-            return array.isEmpty && !rules.emptyArrayKeys.contains(key)
+            return array.isEmpty && !preservesEmpty && !rules.emptyArrayKeys.contains(key)
         }
         if !rules.falseKeys.contains(key), let number = value as? NSNumber,
            CFGetTypeID(number) == CFBooleanGetTypeID() {

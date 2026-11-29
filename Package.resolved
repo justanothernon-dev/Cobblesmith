@@ -1,5 +1,5 @@
 {
-  "originHash" : "70eaf952f08cd0c17aa116e9f15fbf2c14dcdeeff871f50b76406d1a63cf46da",
+  "originHash" : "c095911e49c9a9b191742226ef49fbc1408193b9288ca85bef4a829e5774237d",
   "pins" : [
     {
       "identity" : "betterswiftax",
@@ -26,6 +26,15 @@
       "state" : {
         "revision" : "5770ab8a5b89ad9592baad1298a5fa1e521f4301",
         "version" : "2.2.1"
+      }
+    },
+    {
+      "identity" : "fluidaudio",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/FluidInference/FluidAudio.git",
+      "state" : {
+        "revision" : "84f3724aa6fd7b53cb90360270acdf0276665fb4",
+        "version" : "0.18.5"
       }
     },
     {
@@ -134,6 +143,15 @@
       "state" : {
         "revision" : "ef7d692fc6706e8f5628e26bcafaefa445c58a97",
         "version" : "0.65.1"
+      }
+    },
+    {
+      "identity" : "tsrp",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mattt/TSRP.git",
+      "state" : {
+        "revision" : "13a72fffd8673f64a1b244b050a69d7f2ccc0543",
+        "version" : "0.1.2"
       }
     },
     {

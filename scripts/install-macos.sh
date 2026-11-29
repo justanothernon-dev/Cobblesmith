@@ -212,6 +212,10 @@ cp "$bin_dir/granny" "$staged_app/Contents/MacOS/granny"
 cp "$bin_dir/granny" "$staged_cli/granny"
 cp -R "$bin_dir/$phone_bundle" "$resources/"
 cp -R "$bin_dir/$phone_bundle" "$staged_cli/"
+if [[ -f "$source_root/THIRD_PARTY_NOTICES.md" ]]; then
+    cp "$source_root/THIRD_PARTY_NOTICES.md" "$resources/THIRD_PARTY_NOTICES.md"
+    cp "$source_root/THIRD_PARTY_NOTICES.md" "$staged_cli/THIRD_PARTY_NOTICES.md"
+fi
 for skill in "$source_root"/skills/*; do
     [[ -d $skill ]] || continue
     cp -R "$skill" "$resources/skills/"

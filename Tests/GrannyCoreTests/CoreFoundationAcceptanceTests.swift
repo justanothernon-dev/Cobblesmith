@@ -23,6 +23,7 @@ struct CoreFoundationAcceptanceTests {
         #expect(manifest.contains("SwiftLintBuildToolPlugin"))
 
         let coreTargetBlock = try PackageManifestParser.extractTargetBlock(named: "GrannyCore", from: manifest)
+        #expect(coreTargetBlock.contains("PhoneNumberKit"))
         let forbiddenInCore = ["platform-imessage", "IMessage", "PlatformSDK", "FluidAudio", "TSRP", "EventKit"]
         for forbidden in forbiddenInCore {
             #expect(!coreTargetBlock.contains(forbidden))

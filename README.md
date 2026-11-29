@@ -4,7 +4,7 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 
 ## Where it stands
 
-Wave 1 core is implemented: `GrannyCore`, the lazy `ContactResolver`, the on-demand `Granny.app` Permission Host, `granny doctor`, `granny authorize`, `scripts/install-macos.sh`, and the `.claude-plugin` with its `granny-setup` skill. The repository also holds macOS CI, post-edit checks, repository and Apple Notes skills, the `photos` skill, and the platform architecture in [GLOSSARY.md](GLOSSARY.md) and [`docs/adr/`](docs/adr/). Wave 1 `GrannyMessages` is implemented as `granny messages`: 7 read and watch verbs (`unread`, `recent`, `owe`, `thread`, `search`, `who`, `watch`), 12 writes that work with System Integrity Protection on (`send`, `reply`, `react`, `unreact`, `edit`, `undo-send`, `new`, `mark-read`, `mark-unread`, `mute`, `unmute`, `notify-anyway`), and `stop-host`. Writes run in a warm `Granny.app` write host that expires by itself when idle (`granny messages stop-host` ends it at once), and each write returns a Write Receipt saying whether it was proven. The shipped `texting` skill, alongside `photos` and `granny-setup`, tells agents how to use these commands safely. The Transcription domain module comes next.
+Wave 1 core, Messages, and Transcription/Voice Memos are implemented: `GrannyCore` (lazy `ContactResolver`, compacted JSON envelopes, on-demand `Granny.app` Permission Host, `granny doctor`, `granny authorize`, `scripts/install-macos.sh`, and `.claude-plugin`); `GrannyMessages` (`granny messages`: 7 passive read/watch verbs `unread`, `recent`, `owe`, `thread`, `search`, `who`, `watch`, 12 SIP-on write verbs `send`, `reply`, `react`, `unreact`, `edit`, `undo-send`, `new`, `mark-read`, `mark-unread`, `mute`, `unmute`, `notify-anyway`, and `stop-host` backed by a warm Unix-socket write host and truthful Write Receipts); and `GrannyTranscription` (`granny transcribe` for on-device Parakeet Ultra + Nemotron 3 diarization, and `granny memos` for read-only Apple Voice Memos browsing, embedded `apple_tsrp` transcripts, and export). Both install routes deliver the Shipped Skills (`texting`, `transcribe`, `photos`, and `granny-setup`). See [GLOSSARY.md](GLOSSARY.md), the [texting skill](skills/texting/SKILL.md), the [transcribe skill](skills/transcribe/SKILL.md), and [`docs/adr/`](docs/adr/).
 
 ## Install
 
@@ -32,6 +32,27 @@ For the plugin route, install the `granny` plugin from this repository's Claude 
 The installer signs `Granny.app` with a persistent local certificate named `GrannySwift Local Code Signing`. Trust it for Code Signing when Keychain Access asks, so macOS privacy grants survive rebuilds.
 
 Then run `granny authorize` once in an interactive terminal for macOS privacy onboarding, and `granny doctor` to check the install. Compare its `version` and `commit` with `git rev-parse --short=12 HEAD` to catch a binary that lags the checkout.
+
+## Transcribe audio and video
+
+```bash
+granny transcribe recording.m4a
+granny transcribe --diarize --format srt --out-dir ./captions interview.mov conversation.m4a
+granny transcribe --memo 42
+```
+
+`granny transcribe` accepts macOS-supported audio and video files (including WAV, M4A, MP3, FLAC, CAF, QTA, MP4, and MOV) and runs Parakeet Ultra on-device. Local files require no macOS privacy grants. The `--memo` example uses a recording ID and shares the Voice Memos permissions below. The first run downloads the models it needs. See `granny transcribe --help` for output formats and model options.
+
+## Browse and export Voice Memos
+
+```bash
+granny memos list --limit 20
+granny memos search "meeting"
+granny memos transcript 42
+granny memos export 42 --out ./recording.m4a
+```
+
+`memos transcript` reads Apple's embedded transcript, tagged `apple_tsrp`. Transcript and export accept a recording ID or UUID. Download iCloud-only recordings in Voice Memos before using commands that need their audio. Voice Memos commands require Full Disk Access for `Granny.app`, or for the calling terminal with `--direct`. See `granny memos --help` for subcommands.
 
 ## Development
 

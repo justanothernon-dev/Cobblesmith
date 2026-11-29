@@ -1,15 +1,39 @@
 import Foundation
 
-/// Candidate Contact Card or target returned when a query is ambiguous.
+/// Candidate Contact Card or Voice Memo target returned when a query is ambiguous.
 public struct GrannyCandidate: Codable, Sendable, Equatable {
     public let id: String
     public let displayName: String
     public let handles: [String]
+    public let title: String?
+    public let date: Date?
+    public let duration: TimeInterval?
+    public let local: Bool?
 
     public init(id: String, displayName: String, handles: [String] = []) {
         self.id = id
         self.displayName = displayName
         self.handles = handles
+        self.title = nil
+        self.date = nil
+        self.duration = nil
+        self.local = nil
+    }
+
+    public init(
+        id: String,
+        title: String,
+        date: Date? = nil,
+        duration: TimeInterval? = nil,
+        local: Bool
+    ) {
+        self.id = id
+        self.displayName = ""
+        self.handles = []
+        self.title = title
+        self.date = date
+        self.duration = duration
+        self.local = local
     }
 }
 

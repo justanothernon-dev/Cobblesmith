@@ -81,7 +81,10 @@ public struct PermissionHostOneShotResult: Sendable, Equatable {
             message: error.localizedDescription,
             exitCode: .genericFailure
         )
-        if let json = try? GrannyJSON.encodeToString(GrannyErrorEnvelope(error: structured)) {
+        if let json = try? GrannyJSON.encodeToString(
+            GrannyErrorEnvelope(error: structured),
+            preservingFalseFor: ["local"]
+        ) {
             self.init(exitCode: structured.exitCode.rawValue, stdout: Data((json + "\n").utf8), stderr: Data())
         } else {
             self.init(
@@ -228,6 +231,16 @@ public struct PermissionHostDispatcher: Sendable {
         return try launcher.runOneShot(appBundleURL: appBundleURL, arguments: request.arguments)
     }
 
+    public func dispatchOneShot(
+        request: PermissionHostRequest,
+        inProcess: () async throws -> PermissionHostOneShotResult
+    ) async throws -> PermissionHostOneShotResult {
+        guard let appBundleURL = try Self.hostBundleURL(for: request) else {
+            return try await inProcess()
+        }
+        return try launcher.runOneShot(appBundleURL: appBundleURL, arguments: request.arguments)
+    }
+
     public func dispatchStreaming(
         request: PermissionHostRequest,
         onLine: @escaping @Sendable (String) -> Void,
@@ -280,13 +293,19 @@ public enum PermissionHostTrampolineChild {
         guard let invocation = PermissionHostTrampolineInvocation(arguments: arguments) else {
             return nil
         }
-        if let streamPath = invocation.paths[PermissionHostTrampolineFlag.stream] {
-            return PermissionHostTrampolineWriter.runStreaming(
-                invocation: invocation,
-                streamPath: streamPath,
-                execute: execute
-            )
+        return PermissionHostTrampolineWriter.run(invocation: invocation, execute: execute)
+    }
+
+    /// Async command variant with the same child-side transport behavior.
+    public static func handleIfTrampolined(
+        arguments: [String],
+        execute: @Sendable (
+            [String], @escaping @Sendable (String) -> Void
+        ) async throws -> PermissionHostOneShotResult
+    ) async -> Int32? {
+        guard let invocation = PermissionHostTrampolineInvocation(arguments: arguments) else {
+            return nil
         }
-        return PermissionHostTrampolineWriter.runOneShot(invocation: invocation, execute: execute)
+        return await PermissionHostTrampolineWriter.run(invocation: invocation, execute: execute)
     }
 }
