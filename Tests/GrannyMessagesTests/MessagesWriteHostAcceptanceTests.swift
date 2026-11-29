@@ -170,6 +170,62 @@ struct MessagesWriteHostAcceptanceTests {
         #expect(titleReject.exitCode == GrannyExitCode.usageError.rawValue)
         #expect(titleReject.stdout.contains("unsupported_sip_on"))
     }
+
+    @Test("serve-write-host CLI process stays alive under async main until stop-host is sent")
+    func serveWriteHostCLIStaysAliveUntilStopHost() async throws {
+        let tempHome = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("gwh-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempHome, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempHome) }
+
+        let stateDir = tempHome.appendingPathComponent(".local/state/granny", isDirectory: true)
+        let paths = WriteHostPaths(
+            socketURL: stateDir.appendingPathComponent("messages-write-host.sock", isDirectory: false),
+            stateURL: stateDir.appendingPathComponent("messages-write-host.json", isDirectory: false)
+        )
+        let binaryURL = try WriteTestHelpers.locateGrannyExecutable()
+
+        let host = Process()
+        host.executableURL = binaryURL
+        host.arguments = ["messages", "serve-write-host", "--direct"]
+        var env = ProcessInfo.processInfo.environment
+        env["HOME"] = tempHome.path
+        host.environment = env
+        host.standardOutput = FileHandle.nullDevice
+        host.standardError = FileHandle.nullDevice
+        try host.run()
+        defer {
+            if host.isRunning { host.terminate() }
+        }
+
+        let client = MessagesWriteHostClient(paths: paths)
+        let deadline = ContinuousClock.now + .seconds(5)
+        var listening = false
+        while ContinuousClock.now < deadline {
+            if (try? client.isListening()) == true {
+                listening = true
+                break
+            }
+            if !host.isRunning { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(listening, "serve-write-host exited before becoming ready (running=\(host.isRunning))")
+
+        // Stay alive across a brief idle window instead of exiting immediately after binding.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(host.isRunning, "serve-write-host exited prematurely while idle")
+
+        let stopResult = try await client.stopHostAsync()
+        #expect(stopResult.stopped == true)
+        #expect(stopResult.wasRunning == true)
+
+        let exitDeadline = ContinuousClock.now + .seconds(5)
+        while host.isRunning && ContinuousClock.now < exitDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(!host.isRunning)
+        #expect(host.terminationStatus == 0)
+    }
 }
 
 private final class WriteCounter: @unchecked Sendable {
