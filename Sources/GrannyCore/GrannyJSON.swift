@@ -7,23 +7,38 @@ public struct GrannyMeta: Codable, Sendable, Equatable {
     public let version: String?
     public let commit: String?
     public let contactsAccess: String?
+    public let partial: Bool
     public let partialFailure: Bool
     public let warnings: [String]
+    public let nextCursor: String?
+    public let skippedAutomated: Int?
+    public let query: String?
+    public let dryRun: Bool
 
     public init(
         command: String,
         version: String? = nil,
         commit: String? = nil,
         contactsAccess: String? = nil,
+        partial: Bool = false,
         partialFailure: Bool = false,
-        warnings: [String] = []
+        warnings: [String] = [],
+        nextCursor: String? = nil,
+        skippedAutomated: Int? = nil,
+        query: String? = nil,
+        dryRun: Bool = false
     ) {
         self.command = command
         self.version = version
         self.commit = commit
         self.contactsAccess = contactsAccess
+        self.partial = partial
         self.partialFailure = partialFailure
         self.warnings = warnings
+        self.nextCursor = nextCursor
+        self.skippedAutomated = skippedAutomated
+        self.query = query
+        self.dryRun = dryRun
     }
 }
 
@@ -46,18 +61,15 @@ public enum GrannyJSON {
     public static func encode<Value: Encodable>(
         _ value: Value,
         preservingFalseFor keys: Set<String> = [],
+        preservingEmptyArraysFor emptyArrayKeys: Set<String> = [],
         preservingEmptyFor emptyKeys: Set<String> = []
     ) throws -> Data {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let rawData = try encoder.encode(value)
         let jsonObject = try JSONSerialization.jsonObject(with: rawData, options: [.fragmentsAllowed])
-        let compacted = compactValue(
-            jsonObject,
-            isRoot: true,
-            preservingFalseFor: keys,
-            preservingEmptyFor: emptyKeys
-        )
+        let rules = CompactionRules(falseKeys: keys, emptyArrayKeys: emptyArrayKeys, emptyKeys: emptyKeys)
+        let compacted = compactValue(jsonObject, isRoot: true, rules: rules)
         return try JSONSerialization.data(
             withJSONObject: compacted,
             options: [.sortedKeys, .withoutEscapingSlashes]
@@ -67,9 +79,15 @@ public enum GrannyJSON {
     public static func encodeToString<Value: Encodable>(
         _ value: Value,
         preservingFalseFor keys: Set<String> = [],
+        preservingEmptyArraysFor emptyArrayKeys: Set<String> = [],
         preservingEmptyFor emptyKeys: Set<String> = []
     ) throws -> String {
-        let data = try encode(value, preservingFalseFor: keys, preservingEmptyFor: emptyKeys)
+        let data = try encode(
+            value,
+            preservingFalseFor: keys,
+            preservingEmptyArraysFor: emptyArrayKeys,
+            preservingEmptyFor: emptyKeys
+        )
         guard let text = String(data: data, encoding: .utf8) else {
             throw GrannyError(
                 code: "encoding_failed",
@@ -80,37 +98,26 @@ public enum GrannyJSON {
         return text
     }
 
-    private static func compactValue(
-        _ value: Any,
-        isRoot: Bool,
-        preservingFalseFor keys: Set<String>,
-        preservingEmptyFor emptyKeys: Set<String>
-    ) -> Any {
+    private struct CompactionRules {
+        let falseKeys: Set<String>
+        let emptyArrayKeys: Set<String>
+        let emptyKeys: Set<String>
+    }
+
+    private static func compactValue(_ value: Any, isRoot: Bool, rules: CompactionRules) -> Any {
         if let dictionary = value as? [String: Any] {
             var compacted: [String: Any] = [:]
             compacted.reserveCapacity(dictionary.count)
             for (key, nestedValue) in dictionary {
                 if isRoot && preservedRootKeys.contains(key) {
-                    compacted[key] = compactValue(
-                        nestedValue,
-                        isRoot: false,
-                        preservingFalseFor: keys,
-                        preservingEmptyFor: emptyKeys
-                    )
+                    compacted[key] = compactValue(nestedValue, isRoot: false, rules: rules)
                     continue
                 }
-                let preservesFalse = keys.contains(key)
-                let preservesEmpty = emptyKeys.contains(key)
-                if shouldOmitProperty(nestedValue, preservesFalse: preservesFalse, preservesEmpty: preservesEmpty) {
+                if shouldOmitProperty(nestedValue, key: key, rules: rules) {
                     continue
                 }
-                let cleaned = compactValue(
-                    nestedValue,
-                    isRoot: false,
-                    preservingFalseFor: keys,
-                    preservingEmptyFor: emptyKeys
-                )
-                if shouldOmitProperty(cleaned, preservesFalse: preservesFalse, preservesEmpty: preservesEmpty) {
+                let cleaned = compactValue(nestedValue, isRoot: false, rules: rules)
+                if shouldOmitProperty(cleaned, key: key, rules: rules) {
                     continue
                 }
                 compacted[key] = cleaned
@@ -119,25 +126,24 @@ public enum GrannyJSON {
         }
 
         if let array = value as? [Any] {
-            return array.map {
-                compactValue($0, isRoot: false, preservingFalseFor: keys, preservingEmptyFor: emptyKeys)
-            }
+            return array.map { compactValue($0, isRoot: false, rules: rules) }
         }
 
         return value
     }
 
-    private static func shouldOmitProperty(_ value: Any, preservesFalse: Bool, preservesEmpty: Bool) -> Bool {
+    private static func shouldOmitProperty(_ value: Any, key: String, rules: CompactionRules) -> Bool {
         if value is NSNull {
             return true
         }
+        let preservesEmpty = rules.emptyKeys.contains(key)
         if !preservesEmpty, let string = value as? String {
             return string.isEmpty
         }
-        if !preservesEmpty, let array = value as? [Any] {
-            return array.isEmpty
+        if let array = value as? [Any] {
+            return array.isEmpty && !preservesEmpty && !rules.emptyArrayKeys.contains(key)
         }
-        if !preservesFalse, let number = value as? NSNumber,
+        if !rules.falseKeys.contains(key), let number = value as? NSNumber,
            CFGetTypeID(number) == CFBooleanGetTypeID() {
             return !number.boolValue
         }

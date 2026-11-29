@@ -15,6 +15,15 @@ let targets: [Target] = [
         plugins: lint
     ),
     .target(
+        name: "GrannyMessages",
+        dependencies: [
+            "GrannyCore",
+            .product(name: "IMessage", package: "platform-imessage"),
+            .product(name: "PlatformSDK", package: "platform-imessage")
+        ],
+        plugins: lint
+    ),
+    .target(
         name: "GrannyTranscription",
         dependencies: [
             "GrannyCore",
@@ -27,12 +36,18 @@ let targets: [Target] = [
         name: "granny",
         dependencies: [
             "GrannyCore",
+            "GrannyMessages",
             "GrannyTranscription",
             .product(name: "ArgumentParser", package: "swift-argument-parser")
         ],
         plugins: lint
     ),
     .testTarget(name: "GrannyCoreTests", dependencies: ["GrannyCore"], plugins: lint),
+    .testTarget(
+        name: "GrannyMessagesTests",
+        dependencies: ["GrannyMessages", "GrannyCore"],
+        plugins: lint
+    ),
     .testTarget(
         name: "GrannyTranscriptionTests",
         dependencies: ["GrannyCore", "GrannyTranscription"],
@@ -45,6 +60,7 @@ let package = Package(
     platforms: [.macOS("15.1")],
     products: [
         .library(name: "GrannyCore", targets: ["GrannyCore"]),
+        .library(name: "GrannyMessages", targets: ["GrannyMessages"]),
         .library(name: "GrannyTranscription", targets: ["GrannyTranscription"]),
         .executable(name: "granny", targets: ["granny"])
     ],
@@ -52,6 +68,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.2"),
         .package(url: "https://github.com/PhoneNumberKit/PhoneNumberKit.git", exact: "5.0.15"),
         .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins.git", from: "0.65.1"),
+        .package(url: "https://github.com/beeper/platform-imessage.git", exact: "0.26.2"),
         .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.4", traits: ["Diarizer"]),
         .package(url: "https://github.com/mattt/TSRP.git", from: "0.1.2")
     ],

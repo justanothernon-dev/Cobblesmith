@@ -4,7 +4,7 @@ status: accepted
 
 # Use Beeper `platform-imessage` as the sole Messages Swift package
 
-GrannySwift keeps System Integrity Protection enabled across every capability and needs full Messages reads, writes, targeted replies, reactions, and live events. We link `beeper/platform-imessage` (`IMessage` + `PlatformSDK`) as our sole Messages Swift package inside an isolated `GrannyMessages` module, paired with `GrannyCore`'s `ContactResolver` and a narrow read-only system `SQLite3` helper for Scheduled Messages and indexed GUID/metadata pre-filtering.
+GrannySwift keeps System Integrity Protection enabled across every capability and needs full Messages reads, writes, targeted replies, reactions, and live events. We link `beeper/platform-imessage` (`IMessage` + `PlatformSDK`) as our sole Messages Swift package inside an isolated `GrannyMessages` module, paired with `GrannyCore`'s `ContactResolver` and a narrow read-only system `SQLite3` helper for PNG local path fallback, indexed GUID/metadata pre-filtering, and fast unread/latest-message checks.
 
 ## Considered Options
 
@@ -15,4 +15,9 @@ GrannySwift keeps System Integrity Protection enabled across every capability an
 ## Consequences
 
 - `PlatformSDK` types, Swift 5 isolation, single-instance `PlatformAPI` lifecycle, and `beeper/platform-imessage`'s exact `swift-syntax` pin stay encapsulated behind `GrannyMessages`'s `Sendable` interface and an internal live/fixture adapter seam.
-- Ordinary reads, rich decoding, live events, and SIP-on writes run through Beeper; the read-only `SQLite3` helper stays strictly scoped to Scheduled Messages (`date >= now` with an `attributedBody` text fallback) and indexed GUID/date/handle/row-ID pre-filtering.
+- Ordinary reads, rich decoding, live events, and SIP-on writes run through Beeper; the read-only `SQLite3` helper stays strictly scoped to PNG local path fallback, indexed GUID/date/handle/row-ID pre-filtering, and fast unread/latest-message checks.
+- Note on upstream read-open behavior: GrannySwift's own `SQLiteChatStore` strictly opens `chat.db` with `SQLITE_OPEN_READONLY` and `PRAGMA query_only = ON`, and no read or `watch` verb ever touches Messages UI or read receipts. Pinned upstream `beeper/platform-imessage` (`0.26.2`) calls `IMDatabase(createIndexes: true)` on first open to ensure its helper indexes exist (`CREATE INDEX IF NOT EXISTS`).
+
+## Changelog
+
+- Dropped Apple Messages Scheduled Message (`Send Later`) listing from Wave 1 `GrannyMessages`; when a delayed send is needed it is scheduled externally through Windmill. This narrows the read-only `SQLite3` helper (`SQLITE_OPEN_READONLY` + `PRAGMA query_only = ON`) strictly to PNG local path fallback, indexed GUID/date/handle/row-ID pre-filtering, and fast unread/latest-message checks; it no longer reads Scheduled Messages (`date >= now` with an `attributedBody` text fallback).

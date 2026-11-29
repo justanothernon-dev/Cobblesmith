@@ -4,7 +4,7 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 
 ## Where it stands
 
-GrannySwift provides contact resolution, the on-demand `Granny.app` Permission Host, `granny doctor`, and `granny authorize`. `granny transcribe` runs on-device transcription for local media and Apple Voice Memos. `granny memos` provides read-only browsing, title search, embedded transcript retrieval, and audio export. Both install routes deliver the combined `transcribe` Shipped Skill alongside `photos` and `granny-setup`. See the [transcribe skill](skills/transcribe/SKILL.md) and [architecture decisions](docs/adr/).
+Wave 1 core, Messages, and Transcription/Voice Memos are implemented: `GrannyCore` (lazy `ContactResolver`, compacted JSON envelopes, on-demand `Granny.app` Permission Host, `granny doctor`, `granny authorize`, `scripts/install-macos.sh`, and `.claude-plugin`); `GrannyMessages` (`granny messages`: 7 passive read/watch verbs `unread`, `recent`, `owe`, `thread`, `search`, `who`, `watch`, 12 SIP-on write verbs `send`, `reply`, `react`, `unreact`, `edit`, `undo-send`, `new`, `mark-read`, `mark-unread`, `mute`, `unmute`, `notify-anyway`, and `stop-host` backed by a warm Unix-socket write host and truthful Write Receipts); and `GrannyTranscription` (`granny transcribe` for on-device Parakeet Ultra + Nemotron 3 diarization, and `granny memos` for read-only Apple Voice Memos browsing, embedded `apple_tsrp` transcripts, and export). Both install routes deliver the Shipped Skills (`texting`, `transcribe`, `photos`, and `granny-setup`). See [GLOSSARY.md](GLOSSARY.md), the [texting skill](skills/texting/SKILL.md), the [transcribe skill](skills/transcribe/SKILL.md), and [`docs/adr/`](docs/adr/).
 
 ## Install
 

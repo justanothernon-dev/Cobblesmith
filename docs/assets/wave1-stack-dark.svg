@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" width="1200" height="520" role="img" aria-label="How GrannySwift Wave 1 works: PR #9 transcribes Voice Memos and audio on-device in parallel, PR #10 reads, watches, and safely sends Apple Messages through a hidden background window while leaving your Messages app untouched, and both connect through one local tool with verified outputs.">
+<defs>
+  <pattern id="dot-grid" width="18" height="18" patternUnits="userSpaceOnUse">
+    <circle cx="1.5" cy="1.5" r="0.9" fill="#21262D"/>
+  </pattern>
+  <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <line x1="0" y1="0" x2="0" y2="6" stroke="#30363D" stroke-width="0.9" opacity="0.55"/>
+  </pattern>
+  <filter id="pulse-glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur stdDeviation="2.4" result="blur"/>
+    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+</defs>
+<style>
+  .bg { fill: #0D1117; }
+  .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+
+  .title { font-size: 14.5px; font-weight: 600; fill: #E6EDF3; letter-spacing: -0.01em; }
+  .subtitle { font-size: 11.2px; fill: #8B949E; }
+  .col-head { font-size: 10px; font-weight: 600; letter-spacing: 0.08em; fill: #8B949E; text-transform: uppercase; }
+  .card-title { font-size: 12.2px; font-weight: 600; fill: #E6EDF3; }
+  .card-sub { font-size: 10.5px; fill: #8B949E; }
+  .card-small { font-size: 10.2px; fill: #8B949E; }
+  .badge-text { font-size: 9.8px; font-weight: 600; fill: #3B82F6; }
+  .safe-text { font-size: 9.8px; font-weight: 600; fill: #4ADE80; }
+  .stat-num { font-size: 10.5px; font-weight: 600; fill: #3B82F6; }
+  .pill-text { font-size: 10px; font-weight: 600; letter-spacing: 0.02em; fill: #C9D1D9; }
+  .pr-tag { font-size: 9.5px; font-weight: 700; letter-spacing: 0.05em; fill: #3B82F6; }
+  .footer-text { font-size: 10px; fill: #8B949E; }
+
+  .panel { fill: #131922; stroke: #21262D; stroke-width: 1; }
+  .card { fill: #161B22; stroke: #30363D; stroke-width: 1; }
+  .card-accent { fill: #111D33; stroke: #1F6FEB; stroke-width: 1.1; }
+  .card-safe { fill: #0D2117; stroke: #1F6F3D; stroke-width: 1.1; }
+  .shield-box { fill: #131922; stroke: #6E7681; stroke-width: 1.1; stroke-dasharray: 4 3; }
+  .badge { fill: #111D33; stroke: #1F6FEB; stroke-width: 0.9; }
+  .safe-badge { fill: #0D2117; stroke: #1F6F3D; stroke-width: 0.9; }
+
+  .wire { fill: none; stroke: #30363D; stroke-width: 1.4; stroke-linecap: round; }
+  .wire-blue { fill: none; stroke: #3B82F6; stroke-width: 1.5; stroke-opacity: 0.55; stroke-linecap: round; }
+  .wire-bridge { fill: none; stroke: #60A5FA; stroke-width: 1.5; stroke-dasharray: 4 4; stroke-opacity: 0.85; }
+
+  .wave-bar { fill: #3B82F6; rx: 1.5; transform-box: fill-box; transform-origin: center; animation: wave 1.6s ease-in-out infinite; }
+  .dash-flow { animation: dashFlow 1.4s linear infinite; }
+  .live-dot { animation: liveBlink 2.2s ease-in-out infinite; }
+
+  @keyframes wave {
+    0%, 100% { transform: scaleY(0.45); opacity: 0.55; }
+    50% { transform: scaleY(1.0); opacity: 1; }
+  }
+  @keyframes dashFlow {
+    from { stroke-dashoffset: 16; }
+    to { stroke-dashoffset: 0; }
+  }
+  @keyframes liveBlink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wave-bar, .dash-flow, .live-dot { animation: none !important; }
+  }
+</style>
+<rect class="bg" x="0" y="0" width="1200" height="520" rx="12"/>
+<rect x="24" y="64" width="1152" height="418" rx="10" fill="url(#dot-grid)" opacity="0.55"/>
+<g class="header"><text class="sans title" x="28" y="30">GrannySwift Wave 1 — Voice Memos &amp; Apple Messages in One Local Mac Tool</text><text class="sans subtitle" x="28" y="47">PR #10 builds on PR #9 so AI agents can transcribe recordings and read, watch, or send texts — locally on your Mac.</text><rect x="932" y="16" width="240" height="28" rx="14" fill="#131922" stroke="#30363D" stroke-width="1"/><circle class="live-dot" cx="948" cy="30" r="3.6" fill="#4ADE80"/><text class="mono pill-text" x="959" y="33.5">222 tests passing · 100% local</text></g>
+<g class="col-headers"><text class="mono col-head" x="30" y="84">1 · On Your Mac</text><text class="mono col-head" x="276" y="84">2 · Inside Granny (Stacked PR #9 + PR #10)</text><text class="mono col-head" x="932" y="84">3 · Verified Output</text></g>
+<g class="band-backdrops"><rect class="panel" x="276" y="94" width="606" height="132" rx="12" fill-opacity="0.82"/><rect class="panel" x="276" y="258" width="606" height="216" rx="12" fill-opacity="0.82"/></g>
+<g class="wires">
+<path id="p9-in-top" class="wire-blue" d="M 226 160 C 266 160, 282 146, 316 146"/>
+<path id="p9-in-bot" class="wire-blue" d="M 226 160 C 266 160, 282 196, 316 196"/>
+<path id="p9-out-top" class="wire-blue" d="M 572 146 C 626 146, 646 170, 690 170"/>
+<path id="p9-out-bot" class="wire-blue" d="M 572 196 C 626 196, 646 170, 690 170"/>
+<path id="p9-final" class="wire-blue" d="M 866 170 L 932 170"/>
+<path id="p10-read-in" class="wire-blue" d="M 226 312 L 316 312"/>
+<path id="p10-watch-in" class="wire-blue" d="M 226 338 C 264 338, 280 362, 316 362"/>
+<path id="p10-send-in" class="wire" d="M 226 364 C 260 364, 274 428, 316 428"/>
+<path id="p10-read-out" class="wire-blue" d="M 584 312 L 932 312"/>
+<path id="p10-watch-out" class="wire-blue" d="M 584 362 C 740 362, 820 344, 932 344"/>
+<path id="p10-host-to-win" class="wire-blue" d="M 554 428 L 612 428"/>
+<path id="p10-win-out" class="wire-blue" d="M 866 428 L 932 428"/>
+<path id="cross-bridge" class="wire-bridge dash-flow" d="M 778 206 L 778 236 Q 778 243 771 243 L 605 243 Q 598 243 598 250 L 598 421 Q 598 428 605 428 L 612 428"/>
+</g>
+<g class="pulses">
+<circle r="2.9" fill="#93C5FD" filter="url(#pulse-glow)"><animateMotion dur="2.00s" begin="0.00s" repeatCount="indefinite"><mpath href="#p9-in-top"/></animateMotion></circle>
+<circle r="2.9" fill="#93C5FD" filter="url(#pulse-glow)"><animateMotion dur="2.00s" begin="-0.30s" repeatCount="indefinite"><mpath href="#p9-in-bot"/></animateMotion></circle>
+<circle r="2.9" fill="#93C5FD" filter="url(#pulse-glow)"><animateMotion dur="2.00s" begin="-0.70s" repeatCount="indefinite"><mpath href="#p9-out-top"/></animateMotion></circle>
+<circle r="2.9" fill="#93C5FD" filter="url(#pulse-glow)"><animateMotion dur="2.00s" begin="-1.00s" repeatCount="indefinite"><mpath href="#p9-out-bot"/></animateMotion></circle>
+<circle r="2.9" fill="#93C5FD" filter="url(#pulse-glow)"><animateMotion dur="1.50s" begin="-0.40s" repeatCount="indefinite"><mpath href="#p9-final"/></animateMotion></circle>
+<circle r="2.9" fill="#93C5FD" filter="url(#pulse-glow)"><animateMotion dur="1.70s" begin="-0.20s" repeatCount="indefinite"><mpath href="#p10-read-in"/></animateMotion></circle>
+<circle r="2.9" fill="#93C5FD" filter="url(#pulse-glow)"><animateMotion dur="2.80s" begin="-0.90s" repeatCount="indefinite"><mpath href="#p10-read-out"/></animateMotion></circle>
+<circle r="2.9" fill="#93C5FD" filter="url(#pulse-glow)"><animateMotion dur="2.10s" begin="-0.50s" repeatCount="indefinite"><mpath href="#p10-watch-in"/></animateMotion></circle>
+<circle r="2.9" fill="#93C5FD" filter="url(#pulse-glow)"><animateMotion dur="3.00s" begin="-1.40s" repeatCount="indefinite"><mpath href="#p10-watch-out"/></animateMotion></circle>
+<circle r="2.9" fill="#93C5FD" filter="url(#pulse-glow)"><animateMotion dur="2.40s" begin="-0.30s" repeatCount="indefinite"><mpath href="#p10-send-in"/></animateMotion></circle>
+<circle r="2.9" fill="#93C5FD" filter="url(#pulse-glow)"><animateMotion dur="1.30s" begin="-0.10s" repeatCount="indefinite"><mpath href="#p10-host-to-win"/></animateMotion></circle>
+<circle r="2.9" fill="#93C5FD" filter="url(#pulse-glow)"><animateMotion dur="1.50s" begin="-0.60s" repeatCount="indefinite"><mpath href="#p10-win-out"/></animateMotion></circle>
+<circle r="3.4" fill="#93C5FD" filter="url(#pulse-glow)"><animateMotion dur="4.00s" begin="-1.10s" repeatCount="indefinite"><mpath href="#cross-bridge"/></animateMotion></circle>
+</g>
+<g class="col-inputs">
+<g transform="translate(28, 104)"><rect class="card" x="0" y="0" width="198" height="112" rx="10"/><rect x="14" y="14" width="32" height="32" rx="7" fill="#111D33" stroke="#1F6FEB" stroke-width="0.9"/><rect class="wave-bar" x="20" y="25" width="3" height="10" style="animation-delay:-0.0s"/><rect class="wave-bar" x="25.5" y="20" width="3" height="20" style="animation-delay:-0.3s"/><rect class="wave-bar" x="31" y="22" width="3" height="16" style="animation-delay:-0.6s"/><rect class="wave-bar" x="36.5" y="26" width="3" height="8" style="animation-delay:-0.9s"/><text class="sans card-title" x="56" y="27">Voice Memos</text><text class="sans card-sub" x="56" y="42">&amp; local audio</text><line x1="14" y1="56" x2="184" y2="56" stroke="#21262D" stroke-width="1"/><text class="sans card-small" x="14" y="74">232 recordings on disk</text><text class="sans card-small" x="14" y="90">Search or transcribe any file</text><text class="mono badge-text" x="14" y="104">No cloud upload</text></g>
+<g transform="translate(28, 268)"><rect class="card" x="0" y="0" width="198" height="116" rx="10"/><rect x="14" y="14" width="32" height="32" rx="7" fill="#111D33" stroke="#1F6FEB" stroke-width="0.9"/><rect x="21" y="22" width="18" height="13" rx="4" fill="none" stroke="#3B82F6" stroke-width="1.5"/><circle cx="26.5" cy="28.5" r="1.2" fill="#3B82F6"/><circle cx="30" cy="28.5" r="1.2" fill="#3B82F6"/><circle cx="33.5" cy="28.5" r="1.2" fill="#3B82F6"/><text class="sans card-title" x="56" y="27">Apple Messages</text><text class="sans card-sub" x="56" y="42">1.26 GB history</text><line x1="14" y1="56" x2="184" y2="56" stroke="#21262D" stroke-width="1"/><text class="sans card-small" x="14" y="74">Reads history directly</text><text class="sans card-small" x="14" y="90">Replies, reactions &amp; edits</text><text class="mono badge-text" x="14" y="104">Mac security stays ON</text></g>
+<g transform="translate(28, 402)"><rect class="shield-box" x="0" y="0" width="198" height="68" rx="10"/><rect x="1" y="1" width="196" height="66" rx="9" fill="url(#hatch)" opacity="0.22"/><circle cx="20" cy="24" r="4" fill="#4ADE80"/><text class="sans card-title" x="31" y="28">Your Messages App</text><text class="sans card-small" x="16" y="45">Never hijacked or closed —</text><text class="sans card-small" x="16" y="59">sends use a hidden window</text></g>
+</g>
+<g class="pr9-content"><rect class="badge" x="290" y="102" width="52" height="18" rx="4"/><text class="mono pr-tag" x="316" y="114.5" text-anchor="middle">PR #9</text><text class="sans card-title" x="350" y="115">Listen &amp; Transcribe on Apple Silicon</text><text class="mono stat-num" x="866" y="115" text-anchor="end">38 min memo -> 17.5s</text><g transform="translate(316, 126)"><rect class="card" x="0" y="0" width="256" height="40" rx="8"/><circle cx="15" cy="20" r="3.5" fill="#3B82F6"/><text class="sans card-title" x="26" y="17.5" style="font-size:11.6px;">Speech to Text</text><text class="sans card-small" x="26" y="31.5">Neural Engine · 7.2s plain text</text><rect class="badge" x="192" y="11" width="54" height="18" rx="4"/><text class="mono badge-text" x="219" y="23" text-anchor="middle">318x</text></g><g transform="translate(316, 176)"><rect class="card" x="0" y="0" width="256" height="40" rx="8"/><circle cx="15" cy="20" r="3.5" fill="#60A5FA"/><text class="sans card-title" x="26" y="17.5" style="font-size:11.6px;">Speaker Labels</text><text class="sans card-small" x="26" y="31.5">Runs in parallel on GPU</text><rect class="badge" x="192" y="11" width="54" height="18" rx="4"/><text class="mono badge-text" x="219" y="23" text-anchor="middle">131x</text></g><g transform="translate(690, 134)"><rect class="card-accent" x="0" y="0" width="176" height="72" rx="8"/><text class="sans card-title" x="14" y="23">Clean Transcript</text><text class="sans card-small" x="14" y="40">Speakers + timestamps</text><text class="sans card-small" x="14" y="56">Text, JSON, or subtitles</text></g></g>
+<g class="cross-pill"><rect x="614" y="232" width="248" height="21" rx="10.5" fill="#161B22" stroke="#1F6FEB" stroke-width="1"/><text class="mono badge-text" x="738" y="245.5" text-anchor="middle">Together: transcribe -> send summary</text></g>
+<g class="pr10-content"><rect class="badge" x="290" y="266" width="58" height="18" rx="4"/><text class="mono pr-tag" x="319" y="278.5" text-anchor="middle">PR #10</text><text class="sans card-title" x="356" y="279">Read, Watch &amp; Safely Send Texts</text><text class="mono stat-num" x="866" y="279" text-anchor="end">20 commands · stacked</text><g transform="translate(316, 292)"><rect class="card" x="0" y="0" width="268" height="40" rx="8"/><circle cx="15" cy="20" r="3.5" fill="#3B82F6"/><text class="sans card-title" x="26" y="17.5" style="font-size:11.6px;">Fast Read &amp; Search</text><text class="sans card-small" x="26" y="31.5">Unread, inbox &amp; search on disk</text><rect class="badge" x="206" y="11" width="52" height="18" rx="4"/><text class="mono badge-text" x="232" y="23" text-anchor="middle">0.10s</text></g><g transform="translate(316, 342)"><rect class="card" x="0" y="0" width="268" height="40" rx="8"/><circle class="live-dot" cx="15" cy="20" r="3.5" fill="#3B82F6"/><text class="sans card-title" x="26" y="17.5" style="font-size:11.6px;">Live Message Watch</text><text class="sans card-small" x="26" y="31.5">Streams new, edited &amp; unsent texts</text><rect class="badge" x="206" y="11" width="52" height="18" rx="4"/><text class="mono badge-text" x="232" y="23" text-anchor="middle">live</text></g><g transform="translate(316, 396)"><rect class="card" x="0" y="0" width="238" height="64" rx="8"/><text class="sans card-title" x="14" y="21" style="font-size:11.6px;">Safe Send Queue</text><text class="sans card-small" x="14" y="38">Checks for new replies first</text><text class="sans card-small" x="14" y="53">Keeps your clipboard intact</text></g><g transform="translate(612, 396)"><rect class="card-accent" x="0" y="0" width="254" height="64" rx="8"/><text class="sans card-title" x="14" y="21" style="font-size:11.6px;">Hidden Messages Window</text><text class="sans card-small" x="14" y="38">Stays warm in background (2.6s)</text><text class="sans card-small" x="14" y="53">Cleans itself up automatically</text></g></g>
+<g class="col-outputs">
+<g transform="translate(932, 112)"><rect class="card" x="0" y="0" width="240" height="108" rx="10"/><rect class="safe-badge" x="14" y="13" width="66" height="18" rx="4"/><text class="mono safe-text" x="47" y="25" text-anchor="middle">READY</text><text class="sans card-title" x="88" y="26">Transcripts</text><line x1="14" y1="40" x2="226" y2="40" stroke="#21262D" stroke-width="1"/><text class="sans card-small" x="14" y="58">• Speaker-labeled text &amp; SRT</text><text class="sans card-small" x="14" y="75">• Fast Voice Memo search (64ms)</text><text class="sans card-small" x="14" y="92">• Instant Apple transcript read</text></g>
+<g transform="translate(932, 268)"><rect class="card" x="0" y="0" width="240" height="98" rx="10"/><rect class="safe-badge" x="14" y="13" width="76" height="18" rx="4"/><text class="mono safe-text" x="52" y="25" text-anchor="middle">READ-ONLY</text><text class="sans card-title" x="98" y="26">Inbox &amp; Feed</text><line x1="14" y1="40" x2="226" y2="40" stroke="#21262D" stroke-width="1"/><text class="sans card-small" x="14" y="58">• Unread, who you owe, search</text><text class="sans card-small" x="14" y="75">• Resumes cleanly after restart</text><text class="sans card-small" x="14" y="90">• Never triggers OS popups</text></g>
+<g transform="translate(932, 380)"><rect class="card-safe" x="0" y="0" width="240" height="94" rx="10"/><rect class="safe-badge" x="14" y="13" width="72" height="18" rx="4"/><text class="mono safe-text" x="50" y="25" text-anchor="middle">VERIFIED</text><text class="sans card-title" x="94" y="26">Send Receipts</text><line x1="14" y1="40" x2="226" y2="40" stroke="#1F6F3D" stroke-width="1"/><text class="sans card-small" x="14" y="58">• Confirms delivery in history</text><text class="sans card-small" x="14" y="75">• Stops safely if unsure —</text><text class="sans card-small" x="22" y="88">never retries a duplicate text</text></g>
+</g>
+<g class="footer"><text class="mono footer-text" x="28" y="504">One binary (granny) · 4 agent skills (setup, photos, transcribe, texting) · 9 shared PR overlaps resolved cleanly</text></g>
+</svg>

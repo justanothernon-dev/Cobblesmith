@@ -13,5 +13,5 @@ GrannySwift supplies Messages operations and a single passive live event stream 
 
 ## Consequences
 
-- `granny messages watch` writes one compact JSON event per line to stdout (starting with a `ready` frame carrying `highWaterRowId`) and stores zero watch state on disk.
+- `granny messages watch` writes one compact JSON event per line to stdout (emitting a `ready` frame carrying `highWaterRowId` after any `--after-rowid` replay frames and startup warnings, before live events) and stores zero watch state on disk.
 - Live events are treated as low-latency notifications rather than a durable replay log; consumers combine `--after-rowid` (new rows) with timestamped history reads (edits, unsends, and unread changes) to recover cleanly across downtime.

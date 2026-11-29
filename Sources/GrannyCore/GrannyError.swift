@@ -37,6 +37,28 @@ public struct GrannyCandidate: Codable, Sendable, Equatable {
     }
 }
 
+/// Preview of an unseen Message returned when `--expect-latest` blocks a write pre-dispatch.
+public struct GrannyErrorMessagePreview: Codable, Sendable, Equatable {
+    public let id: String
+    public let timestamp: String
+    public let sender: String
+    public let text: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case timestamp = "at"
+        case sender
+        case text
+    }
+
+    public init(id: String, timestamp: String, sender: String, text: String? = nil) {
+        self.id = id
+        self.timestamp = timestamp
+        self.sender = sender
+        self.text = text
+    }
+}
+
 /// Serializable payload nested under the top-level `"error"` key.
 public struct GrannyErrorPayload: Codable, Sendable, Equatable {
     public let code: String
@@ -49,6 +71,7 @@ public struct GrannyErrorPayload: Codable, Sendable, Equatable {
     public let hint: String?
     public let nextCommand: String?
     public let candidates: [GrannyCandidate]?
+    public let newMessages: [GrannyErrorMessagePreview]?
 
     public init(
         code: String,
@@ -60,7 +83,8 @@ public struct GrannyErrorPayload: Codable, Sendable, Equatable {
         retrySafe: Bool = false,
         hint: String? = nil,
         nextCommand: String? = nil,
-        candidates: [GrannyCandidate]? = nil
+        candidates: [GrannyCandidate]? = nil,
+        newMessages: [GrannyErrorMessagePreview]? = nil
     ) {
         self.code = code
         self.message = message
@@ -72,6 +96,7 @@ public struct GrannyErrorPayload: Codable, Sendable, Equatable {
         self.hint = hint
         self.nextCommand = nextCommand
         self.candidates = candidates
+        self.newMessages = newMessages
     }
 }
 
@@ -90,6 +115,7 @@ public struct GrannyError: Error, LocalizedError, Sendable, Equatable {
     public var hint: String? { payload.hint }
     public var nextCommand: String? { payload.nextCommand }
     public var candidates: [GrannyCandidate]? { payload.candidates }
+    public var newMessages: [GrannyErrorMessagePreview]? { payload.newMessages }
 
     public init(
         code: String,
@@ -102,7 +128,8 @@ public struct GrannyError: Error, LocalizedError, Sendable, Equatable {
         retrySafe: Bool = false,
         hint: String? = nil,
         nextCommand: String? = nil,
-        candidates: [GrannyCandidate]? = nil
+        candidates: [GrannyCandidate]? = nil,
+        newMessages: [GrannyErrorMessagePreview]? = nil
     ) {
         self.exitCode = exitCode
         self.payload = GrannyErrorPayload(
@@ -115,7 +142,8 @@ public struct GrannyError: Error, LocalizedError, Sendable, Equatable {
             retrySafe: retrySafe,
             hint: hint,
             nextCommand: nextCommand,
-            candidates: candidates
+            candidates: candidates,
+            newMessages: newMessages
         )
     }
 
