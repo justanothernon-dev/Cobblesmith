@@ -18,6 +18,9 @@ struct Transcribe: GrannyCommand {
     @Flag(help: "Use cached models and disable network downloads.")
     var offline = false
 
+    @Flag(help: "Attach anonymous speaker labels using Nemotron 3 diarization.")
+    var diarize = false
+
     @Flag(help: "Keep long transcripts inline on stdout instead of spilling them to the cache.")
     var inline = false
 
@@ -42,6 +45,7 @@ struct Transcribe: GrannyCommand {
         let transcriptionOptions = TranscriptionOptions(
             includeWords: words,
             offline: offline,
+            diarize: diarize,
             inline: inline,
             format: format,
             outPath: out,

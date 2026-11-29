@@ -2,15 +2,19 @@ import FluidAudio
 import Foundation
 import GrannyCore
 
-/// Loads Parakeet Ultra on demand and reuses it for subsequent files.
+/// Loads Parakeet Ultra and optional Nemotron 3 on demand and reuses them for subsequent files.
 public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
     private static let loader = ModelLoader()
     private var managerTask: Task<AsrManager, Error>?
+    private var diarizerTask: Task<OfflineDiarizer, Error>?
 
     public init() {}
 
     public func prepare(configuration: EngineConfiguration) async throws {
         _ = try await manager(configuration: configuration)
+        if configuration.diarize {
+            _ = try await diarizer(offline: configuration.offline)
+        }
     }
 
     public func transcribe(
@@ -20,19 +24,11 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
     ) async throws -> RawTranscriptionOutput {
         let manager = try await manager(configuration: configuration)
         try Task.checkCancellation()
+        let result: ASRResult
         do {
             var decoderState = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-            let result = try await manager.transcribe(stagedPCMURL, decoderState: &decoderState)
+            result = try await manager.transcribe(stagedPCMURL, decoderState: &decoderState)
             try Task.checkCancellation()
-            let words = buildWordTimings(from: result.tokenTimings ?? []).map {
-                TranscriptWord(word: $0.word, start: $0.startTime, end: $0.endTime)
-            }
-            return RawTranscriptionOutput(
-                text: result.text,
-                duration: duration,
-                words: words,
-                segments: Self.segments(text: result.text, duration: duration, words: words)
-            )
         } catch {
             try Task.checkCancellation()
             throw GrannyError(
@@ -41,6 +37,20 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
                 exitCode: .runtimeOrUncertainFailure
             )
         }
+        let words = buildWordTimings(from: result.tokenTimings ?? []).map {
+            TranscriptWord(word: $0.word, start: $0.startTime, end: $0.endTime)
+        }
+        if configuration.diarize {
+            let diarizer = try await diarizer(offline: configuration.offline)
+            let aligned = try await diarizer.align(words: words, from: stagedPCMURL, duration: duration)
+            return RawTranscriptionOutput(
+                text: result.text, duration: duration, words: aligned.words, segments: aligned.segments
+            )
+        }
+        return RawTranscriptionOutput(
+            text: result.text, duration: duration, words: words,
+            segments: Self.segments(text: result.text, duration: duration, words: words)
+        )
     }
 
     private func manager(configuration: EngineConfiguration) async throws -> AsrManager {
@@ -48,7 +58,14 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
         if let managerTask {
             return try await managerTask.value
         }
-        let task = Task { try await Self.loader.load(offline: configuration.offline) }
+        let task = Task {
+            try await Self.loader.load(offline: configuration.offline, modelName: "Parakeet Ultra") {
+                let models = try await AsrModels.downloadAndLoad(version: .ultra)
+                let manager = AsrManager(config: .default)
+                try await manager.loadModels(models)
+                return manager
+            }
+        }
         managerTask = task
         do {
             return try await task.value
@@ -58,32 +75,70 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
         }
     }
 
+    private func diarizer(offline: Bool) async throws -> OfflineDiarizer {
+        try Task.checkCancellation()
+        if let diarizerTask {
+            let result = await diarizerTask.result
+            try Task.checkCancellation()
+            return try result.get()
+        }
+        let task = Task {
+            try await Self.loader.load(offline: offline, modelName: "Nemotron 3") {
+                try await OfflineDiarizer.load()
+            }
+        }
+        diarizerTask = task
+        let result = await task.result
+        if case .failure = result {
+            diarizerTask = nil
+        }
+        try Task.checkCancellation()
+        return try result.get()
+    }
+
     static func segments(text: String, duration: Double, words: [TranscriptWord]) -> [TranscriptSegment] {
         guard !words.isEmpty else {
             return text.isEmpty ? [] : [TranscriptSegment(start: 0, end: duration, text: text)]
         }
 
-        var segments: [TranscriptSegment] = []
-        var cue: [TranscriptWord] = []
-        func flushCue() {
-            guard let first = cue.first, let last = cue.last else { return }
-            let cueText = cue.map(\.word).joined(separator: " ")
-            segments.append(TranscriptSegment(start: first.start, end: last.end, text: cueText))
-            cue.removeAll(keepingCapacity: true)
-        }
+        return TranscriptSegment.group(words: words)
+    }
+}
 
-        for word in words {
-            if let first = cue.first, let last = cue.last,
-               cue.count >= 25 || word.start - last.end > 1 || word.end - first.start > 12 {
-                flushCue()
-            }
-            cue.append(word)
-            if let lastCharacter = word.word.last, ".?!".contains(lastCharacter) {
-                flushCue()
-            }
+/// Nemotron's model buffers and diarizer state are used by one inference at a time.
+private actor OfflineDiarizer {
+    private let diarizer: Nemotron3Diarizer
+
+    private init(models: sending Nemotron3Models) {
+        diarizer = Nemotron3Diarizer(config: .offline, models: models)
+    }
+
+    static func load() async throws -> OfflineDiarizer {
+        try Task.checkCancellation()
+        let models = try await Nemotron3Models.loadFromHuggingFace(config: .offline)
+        try Task.checkCancellation()
+        return OfflineDiarizer(models: models)
+    }
+
+    func align(words: [TranscriptWord], from url: URL, duration: Double) throws -> AlignedSpeakerTranscript {
+        try Task.checkCancellation()
+        do {
+            let samples = try AudioConverter(sampleRate: 16_000).resampleAudioFile(url)
+            try Task.checkCancellation()
+            let (probabilities, frameCount) = try diarizer.processComplete(samples)
+            try Task.checkCancellation()
+            return SpeakerAligner.align(
+                words: words, probabilities10ms: probabilities, frameCount: frameCount,
+                numSpeakers: diarizer.config.numSpeakers, duration: duration
+            )
+        } catch {
+            try Task.checkCancellation()
+            throw GrannyError(
+                code: "diarization_failed",
+                message: "Nemotron 3 diarization failed: \(error.localizedDescription)",
+                exitCode: .runtimeOrUncertainFailure
+            )
         }
-        flushCue()
-        return segments
     }
 }
 
@@ -91,7 +146,9 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
 private actor ModelLoader {
     private var previous: Task<Void, Never>?
 
-    func load(offline: Bool) async throws -> AsrManager {
+    func load<Model: Sendable>(
+        offline: Bool, modelName: String, operation: @Sendable @escaping () async throws -> Model
+    ) async throws -> Model {
         let priorLoad = previous
         let load = Task {
             await priorLoad?.value
@@ -100,30 +157,28 @@ private actor ModelLoader {
             defer { ModelHub.offlineMode = previousMode }
 
             do {
-                let models = try await AsrModels.downloadAndLoad(version: .ultra)
-                let manager = AsrManager(config: .default)
-                try await manager.loadModels(models)
-                return manager
+                return try await operation()
             } catch {
-                throw Self.modelError(error, offline: offline)
+                try Task.checkCancellation()
+                throw Self.modelError(error, offline: offline, modelName: modelName)
             }
         }
         previous = Task { _ = await load.result }
         return try await load.value
     }
 
-    private static func modelError(_ error: any Error, offline: Bool) -> GrannyError {
+    private static func modelError(_ error: any Error, offline: Bool, modelName: String) -> GrannyError {
         if isOfflineCacheMiss(error, offline: offline) {
             return GrannyError(
                 code: "offline_model_unavailable",
-                message: "Parakeet Ultra models are missing from the local cache and network downloads are disabled.",
+                message: "\(modelName) models are missing from the local cache and network downloads are disabled.",
                 exitCode: .runtimeOrUncertainFailure,
                 remediation: "Run granny transcribe online without --offline to populate the model cache."
             )
         }
         return GrannyError(
             code: "model_load_failed",
-            message: "Could not load Parakeet Ultra: \(error.localizedDescription)",
+            message: "Could not load \(modelName): \(error.localizedDescription)",
             exitCode: .runtimeOrUncertainFailure
         )
     }

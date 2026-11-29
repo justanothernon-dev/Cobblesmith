@@ -13,14 +13,111 @@ public struct AlignedSpeakerTranscript: Sendable, Equatable {
 
 /// Maps Nemotron 3 10 ms speaker probabilities onto Parakeet Ultra word timings using single-best-speaker attribution.
 public enum SpeakerAligner {
+    private static let downsampleFactor = 8
+    private static let activityThreshold: Float = 0.5
+    private static let minimumActiveFrames = 25
+    private static let searchFrames = 12
+
     public static func align(
         words: [TranscriptWord],
         probabilities10ms: [Float],
         frameCount: Int,
         numSpeakers: Int = 8,
-        duration: Double
+        duration _: Double
     ) -> AlignedSpeakerTranscript {
-        _ = (probabilities10ms, frameCount, numSpeakers, duration)
-        return AlignedSpeakerTranscript(words: words, segments: [])
+        guard !words.isEmpty else { return AlignedSpeakerTranscript(words: [], segments: []) }
+
+        let frameSpeakers = bestSpeakersByFrame(
+            probabilities10ms, frameCount: frameCount, numSpeakers: numSpeakers
+        )
+        var previousSlot = 0
+        var labels: [Int: String] = [:]
+        let attributedWords = words.map { word in
+            let slot = nearestSpeaker(to: word.start, in: frameSpeakers) ?? previousSlot
+            previousSlot = slot
+            let label = labels[slot] ?? String(format: "SPEAKER_%02d", labels.count)
+            labels[slot] = label
+            return TranscriptWord(word: word.word, start: word.start, end: word.end, speaker: label)
+        }
+        let segments = TranscriptSegment.group(words: attributedWords)
+        return AlignedSpeakerTranscript(words: attributedWords, segments: segments)
+    }
+
+    private static func bestSpeakersByFrame(
+        _ probabilities: [Float], frameCount: Int, numSpeakers: Int
+    ) -> [Int?] {
+        guard frameCount > 0, numSpeakers > 0 else { return [] }
+        let inputFrames = min(frameCount, probabilities.count / numSpeakers)
+        var averages: [Float] = []
+        var activity = [Int](repeating: 0, count: numSpeakers)
+        for start in stride(from: 0, to: inputFrames, by: downsampleFactor) {
+            let end = min(start + downsampleFactor, inputFrames)
+            for slot in 0..<numSpeakers {
+                var sum: Float = 0
+                for frame in start..<end {
+                    sum += probabilities[frame * numSpeakers + slot]
+                }
+                let average = sum / Float(end - start)
+                averages.append(average)
+                if average > activityThreshold {
+                    activity[slot] += 1
+                }
+            }
+        }
+
+        var eligibleSlots = activity.indices.filter { activity[$0] >= minimumActiveFrames }
+        if eligibleSlots.isEmpty {
+            eligibleSlots = Array(activity.indices)
+        }
+        return stride(from: 0, to: averages.count, by: numSpeakers).map { offset in
+            var bestSlot: Int?
+            var bestProbability = activityThreshold
+            for slot in eligibleSlots where averages[offset + slot] > bestProbability {
+                bestSlot = slot
+                bestProbability = averages[offset + slot]
+            }
+            return bestSlot
+        }
+    }
+
+    private static func nearestSpeaker(to start: Double, in frames: [Int?]) -> Int? {
+        guard !frames.isEmpty else { return nil }
+        // 80 ms frames, clamped to the available timeline.
+        let frame = start > 0 ? Int(min(start * 12.5, Double(frames.count - 1))) : 0
+        if let slot = frames[frame] { return slot }
+        for distance in 1...searchFrames {
+            let earlier = frame - distance
+            if earlier >= 0, let slot = frames[earlier] { return slot }
+            let later = frame + distance
+            if later < frames.count, let slot = frames[later] { return slot }
+        }
+        return nil
+    }
+}
+
+extension TranscriptSegment {
+    static func group(words: [TranscriptWord]) -> [TranscriptSegment] {
+        var segments: [TranscriptSegment] = []
+        var cue: [TranscriptWord] = []
+        func flushCue() {
+            guard let first = cue.first, let last = cue.last else { return }
+            let cueText = cue.map(\.word).joined(separator: " ")
+            segments.append(TranscriptSegment(start: first.start, end: last.end, text: cueText, speaker: first.speaker))
+            cue.removeAll(keepingCapacity: true)
+        }
+
+        for word in words {
+            if let first = cue.first, let last = cue.last,
+               word.speaker != first.speaker || cue.count >= 25 || word.start - last.end > 1
+                   || word.end - first.start > 12 {
+                flushCue()
+            }
+            cue.append(word)
+            if let lastCharacter = word.word.last, ".?!".contains(lastCharacter) {
+                flushCue()
+            }
+        }
+        flushCue()
+        return segments
     }
 }
