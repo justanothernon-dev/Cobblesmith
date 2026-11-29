@@ -68,6 +68,12 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         return status
     }
 
+    public func requestAccessibilityAccess() -> TCCGrantState {
+        // Literal value of kAXTrustedCheckOptionPrompt, which Swift 6 imports as a shared mutable global.
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        return AXIsProcessTrustedWithOptions(options) ? .granted : .denied
+    }
+
     private static func fullDiskAccess() -> TCCGrantState {
         let home = GrannyPaths.homeDirectoryURL()
         let probes = ["Library/Messages/chat.db", "Library/Application Support/com.apple.TCC/TCC.db"]
