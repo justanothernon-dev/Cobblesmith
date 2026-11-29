@@ -17,6 +17,7 @@ public enum SpeakerAligner {
     private static let activityThreshold: Float = 0.5
     private static let minimumActiveFrames = 25
     private static let searchFrames = 12
+    private static let maxSmoothGapSeconds = 0.35
 
     public static func align(
         words: [TranscriptWord],
@@ -27,14 +28,19 @@ public enum SpeakerAligner {
     ) -> AlignedSpeakerTranscript {
         guard !words.isEmpty else { return AlignedSpeakerTranscript(words: [], segments: []) }
 
-        let frameSpeakers = bestSpeakersByFrame(
+        let (frameSpeakers, hasQualifiedSpeakers) = bestSpeakersByFrame(
             probabilities10ms, frameCount: frameCount, numSpeakers: numSpeakers
         )
         var previousSlot = 0
-        var labels: [Int: String] = [:]
-        let attributedWords = words.map { word in
+        let rawSlots = words.map { word -> Int in
             let slot = nearestSpeaker(to: word.start, in: frameSpeakers) ?? previousSlot
             previousSlot = slot
+            return slot
+        }
+        let smoothedSlots = hasQualifiedSpeakers ? smoothWordSlots(rawSlots, words: words) : rawSlots
+
+        var labels: [Int: String] = [:]
+        let attributedWords = zip(words, smoothedSlots).map { word, slot in
             let label = labels[slot] ?? String(format: "SPEAKER_%02d", labels.count)
             labels[slot] = label
             return TranscriptWord(word: word.word, start: word.start, end: word.end, speaker: label)
@@ -43,10 +49,45 @@ public enum SpeakerAligner {
         return AlignedSpeakerTranscript(words: attributedWords, segments: segments)
     }
 
+    /// Snaps isolated 1-word mid-sentence flips and 1-word punctuation-boundary jitter onto surrounding turns.
+    private static func smoothWordSlots(_ slots: [Int], words: [TranscriptWord]) -> [Int] {
+        guard slots.count >= 3 else { return slots }
+        var result = slots
+        for index in 1..<(slots.count - 1) {
+            let prev = result[index - 1]
+            let curr = result[index]
+            let next = result[index + 1]
+            guard curr != prev || curr != next else { continue }
+            let gapBefore = words[index].start - words[index - 1].end
+            let gapAfter = words[index + 1].start - words[index].end
+            if prev == next, curr != prev,
+               !endsSentence(words[index - 1]), !endsSentence(words[index]),
+               gapBefore <= maxSmoothGapSeconds, gapAfter <= maxSmoothGapSeconds {
+                result[index] = prev
+            } else if curr == next, curr != prev,
+                      index >= 2, result[index - 2] == prev,
+                      !endsSentence(words[index - 1]), endsSentence(words[index]),
+                      gapBefore <= maxSmoothGapSeconds {
+                result[index] = prev
+            } else if curr == prev, curr != next,
+                      index + 2 < slots.count, result[index + 2] == next,
+                      endsSentence(words[index - 1]), !endsSentence(words[index]),
+                      gapAfter <= maxSmoothGapSeconds {
+                result[index] = next
+            }
+        }
+        return result
+    }
+
+    private static func endsSentence(_ word: TranscriptWord) -> Bool {
+        guard let last = word.word.last else { return false }
+        return ".?!".contains(last)
+    }
+
     private static func bestSpeakersByFrame(
         _ probabilities: [Float], frameCount: Int, numSpeakers: Int
-    ) -> [Int?] {
-        guard frameCount > 0, numSpeakers > 0 else { return [] }
+    ) -> (frames: [Int?], hasQualifiedSpeakers: Bool) {
+        guard frameCount > 0, numSpeakers > 0 else { return ([], false) }
         let inputFrames = min(frameCount, probabilities.count / numSpeakers)
         var averages: [Float] = []
         var activity = [Int](repeating: 0, count: numSpeakers)
@@ -65,11 +106,9 @@ public enum SpeakerAligner {
             }
         }
 
-        var eligibleSlots = activity.indices.filter { activity[$0] >= minimumActiveFrames }
-        if eligibleSlots.isEmpty {
-            eligibleSlots = Array(activity.indices)
-        }
-        return stride(from: 0, to: averages.count, by: numSpeakers).map { offset in
+        let qualified = activity.indices.filter { activity[$0] >= minimumActiveFrames }
+        let eligibleSlots = qualified.isEmpty ? Array(activity.indices) : qualified
+        let frames = stride(from: 0, to: averages.count, by: numSpeakers).map { offset -> Int? in
             var bestSlot: Int?
             var bestProbability = activityThreshold
             for slot in eligibleSlots where averages[offset + slot] > bestProbability {
@@ -78,6 +117,7 @@ public enum SpeakerAligner {
             }
             return bestSlot
         }
+        return (frames, !qualified.isEmpty)
     }
 
     private static func nearestSpeaker(to start: Double, in frames: [Int?]) -> Int? {

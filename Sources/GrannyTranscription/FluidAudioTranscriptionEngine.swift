@@ -26,11 +26,38 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
     ) async throws -> RawTranscriptionOutput {
         let manager = try await manager(configuration: configuration)
         try Task.checkCancellation()
-        let result: ASRResult
+        if configuration.diarize {
+            let diarizer = try await diarizer(offline: configuration.offline)
+            try Task.checkCancellation()
+            async let asrTask = Self.runASR(manager: manager, stagedPCMURL: stagedPCMURL)
+            async let diarTask = diarizer.diarize(from: stagedPCMURL)
+            let (result, diarOutput) = try await (asrTask, diarTask)
+            let words = Self.words(from: result)
+            let aligned = SpeakerAligner.align(
+                words: words,
+                probabilities10ms: diarOutput.probabilities,
+                frameCount: diarOutput.frameCount,
+                numSpeakers: diarOutput.numSpeakers,
+                duration: duration
+            )
+            return RawTranscriptionOutput(
+                text: result.text, duration: duration, words: aligned.words, segments: aligned.segments
+            )
+        }
+        let result = try await Self.runASR(manager: manager, stagedPCMURL: stagedPCMURL)
+        let words = Self.words(from: result)
+        return RawTranscriptionOutput(
+            text: result.text, duration: duration, words: words,
+            segments: Self.segments(text: result.text, duration: duration, words: words)
+        )
+    }
+
+    private static func runASR(manager: AsrManager, stagedPCMURL: URL) async throws -> ASRResult {
         do {
             var decoderState = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-            result = try await manager.transcribe(stagedPCMURL, decoderState: &decoderState)
+            let result = try await manager.transcribe(stagedPCMURL, decoderState: &decoderState)
             try Task.checkCancellation()
+            return result
         } catch {
             try Task.checkCancellation()
             throw GrannyError(
@@ -39,20 +66,12 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
                 exitCode: .runtimeOrUncertainFailure
             )
         }
-        let words = buildWordTimings(from: result.tokenTimings ?? []).map {
+    }
+
+    private static func words(from result: ASRResult) -> [TranscriptWord] {
+        buildWordTimings(from: result.tokenTimings ?? []).map {
             TranscriptWord(word: $0.word, start: $0.startTime, end: $0.endTime)
         }
-        if configuration.diarize {
-            let diarizer = try await diarizer(offline: configuration.offline)
-            let aligned = try await diarizer.align(words: words, from: stagedPCMURL, duration: duration)
-            return RawTranscriptionOutput(
-                text: result.text, duration: duration, words: aligned.words, segments: aligned.segments
-            )
-        }
-        return RawTranscriptionOutput(
-            text: result.text, duration: duration, words: words,
-            segments: Self.segments(text: result.text, duration: duration, words: words)
-        )
     }
 
     private func manager(configuration: EngineConfiguration) async throws -> AsrManager {
@@ -150,7 +169,7 @@ private actor OfflineDiarizer {
         return OfflineDiarizer(models: models)
     }
 
-    private struct DiarizerOutput: Sendable {
+    struct DiarizerOutput: Sendable {
         let probabilities: [Float]
         let frameCount: Int
         let numSpeakers: Int
@@ -215,7 +234,7 @@ private actor OfflineDiarizer {
         }
     }
 
-    func align(words: [TranscriptWord], from url: URL, duration: Double) async throws -> AlignedSpeakerTranscript {
+    func diarize(from url: URL) async throws -> DiarizerOutput {
         try Task.checkCancellation()
         let diarizerBox = box
         let state = QueuedCancellation()
@@ -242,10 +261,7 @@ private actor OfflineDiarizer {
                 state.cancel()
             }
             try Task.checkCancellation()
-            return SpeakerAligner.align(
-                words: words, probabilities10ms: output.probabilities, frameCount: output.frameCount,
-                numSpeakers: output.numSpeakers, duration: duration
-            )
+            return output
         } catch {
             try Task.checkCancellation()
             throw GrannyError(

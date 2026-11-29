@@ -153,6 +153,9 @@ struct ReviewFixesUnitTests {
             ])
         }
         #expect(try String(contentsOf: sharedFile, encoding: .utf8) == "KEEP")
+        let leakedTemps = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            .filter { $0.hasPrefix(".granny-") }
+        #expect(leakedTemps.isEmpty)
 
         let loopA = dir.appendingPathComponent("loop-a")
         let loopB = dir.appendingPathComponent("loop-b")
@@ -339,5 +342,51 @@ extension ReviewFixesUnitTests {
             #expect(decoded.2 > 0.3)
             #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty)
         }
+    }
+
+    @Test("SpeakerAligner smooths 1-word mid-sentence and punctuation jitter while preserving paused backchannels")
+    func speakerAlignerSmoothsMidSentenceJitterAndPreservesBackchannels() {
+        // 8 seconds (800 x 10 ms frames), 2 speakers with >= 2.0 s speech each so smoothing activates.
+        let frameCount = 800
+        let numSpeakers = 2
+        var probs = [Float](repeating: 0, count: frameCount * numSpeakers)
+        func setSpeaker(_ slot: Int, from startFrame: Int, to endFrame: Int) {
+            for frame in startFrame..<endFrame {
+                probs[frame * numSpeakers] = slot == 0 ? 0.9 : 0
+                probs[frame * numSpeakers + 1] = slot == 1 ? 0.9 : 0
+            }
+        }
+        setSpeaker(0, from: 0, to: 400)
+        setSpeaker(1, from: 400, to: 800)
+        // 1-word mid-sentence blip of speaker 1 at 0.8s-1.0s
+        setSpeaker(1, from: 80, to: 105)
+        // 1-word early boundary at 3.7s-4.0s right before period at 3.9s
+        setSpeaker(1, from: 365, to: 400)
+        // Paused backchannel of speaker 0 at 6.0s-6.3s (> 0.35s gap before and after)
+        setSpeaker(0, from: 595, to: 635)
+
+        let words = [
+            TranscriptWord(word: "We", start: 0.2, end: 0.4),
+            TranscriptWord(word: "were", start: 0.5, end: 0.7),
+            TranscriptWord(word: "talking", start: 0.85, end: 1.05),
+            TranscriptWord(word: "about", start: 1.15, end: 1.4),
+            TranscriptWord(word: "shipping", start: 3.3, end: 3.6),
+            TranscriptWord(word: "Friday.", start: 3.7, end: 3.95),
+            TranscriptWord(word: "Sounds", start: 4.1, end: 4.4),
+            TranscriptWord(word: "good", start: 4.5, end: 4.8),
+            TranscriptWord(word: "Yeah", start: 6.0, end: 6.2),
+            TranscriptWord(word: "agreed.", start: 6.9, end: 7.3)
+        ]
+
+        let aligned = SpeakerAligner.align(
+            words: words, probabilities10ms: probs, frameCount: frameCount, numSpeakers: numSpeakers, duration: 8.0
+        )
+        #expect(aligned.words.map(\.speaker) == [
+            "SPEAKER_00", "SPEAKER_00", "SPEAKER_00", "SPEAKER_00",
+            "SPEAKER_00", "SPEAKER_00",
+            "SPEAKER_01", "SPEAKER_01",
+            "SPEAKER_00",
+            "SPEAKER_01"
+        ])
     }
 }

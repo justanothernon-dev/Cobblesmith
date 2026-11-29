@@ -282,10 +282,8 @@ extension TranscriptExporter {
         var seenDestinations: Set<String> = []
         do {
             for target in targets {
-                let entry = try stageTarget(
-                    target, item: item, protectedRoots: protectedRoots, environment: environment
-                )
-                guard seenDestinations.insert(entry.destination.path).inserted else {
+                let resolved = try canonicalPath(target.url)
+                guard seenDestinations.insert(resolved).inserted else {
                     throw GrannyError(
                         code: "overwrite_refused",
                         message: "Multiple export targets resolve to the same destination at \(target.url.path).",
@@ -293,6 +291,11 @@ extension TranscriptExporter {
                         hint: "Choose distinct output paths that do not symlink to the same file."
                     )
                 }
+            }
+            for target in targets {
+                let entry = try stageTarget(
+                    target, item: item, protectedRoots: protectedRoots, environment: environment
+                )
                 staged.append(entry)
             }
             try TranscriptExportCommitter.commit(staged)
