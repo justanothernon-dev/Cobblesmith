@@ -1,0 +1,21 @@
+# Coding standards
+
+Judgement calls that code reviewers check in GrannySwift alongside `AGENTS.md`, `GLOSSARY.md`, and the automated SwiftLint and test suites.
+
+## Error translation at adapter boundaries
+
+- **Classify upstream errors where they originate.** Translate SQLite, AppleScript, TCC, write-host, and upstream Swift package failures into typed `GrannyError` or module-owned error values inside the owning adapter (following `Sources/GrannyTranscription/LiveTSRPVoiceMemosStore.swift`). Avoid matching raw upstream or localized error wording inside shared models, services, or CLI commands.
+- **Preserve truthful Write Receipts.** Once a write reaches Apple Messages, treat post-dispatch readback or transport failures as an Uncertain Write (`retrySafe: false`, non-zero exit) rather than converting them into pre-dispatch permission or retry-safe errors (`Sources/GrannyMessages/LiveBeeperMessagesEngine+Writes.swift`, `LiveBeeperMessagesEngine+AdvancedWrites.swift`).
+
+## Human-shaped CLI, JSON, and Shipped Skills
+
+- **Hide macOS and vendor plumbing inside domain modules.** Keep SQLite queries, `PlatformSDK` types, LaunchServices trampolines, and Accessibility details encapsulated behind `Sendable` domain facades. CLI flags, JSON envelopes, and `skills/` descriptions expose only what callers need, using the ubiquitous language in `GLOSSARY.md`.
+- **Preserve meaningful `false` booleans.** `GrannyJSON` compacts `false`, `null`, and empty collections by default. Whenever callers inspect a boolean explicitly (such as `healthy`, `markedRead`, `retrySafe`, `wasRunning`, `contactsPrompted`, or `accessibilityPrompted`), list it in `preservingFalseFor` at the command boundary (`Sources/granny/DoctorAuthorizeCommands.swift`, `MessagesWriteCommands.swift`).
+- **Keep every tracked file public-safe.** Omit personal names, real Handles, local home paths, private tracker IDs, and private tool references from source files, test titles, fixtures, ADRs, and Shipped Skills.
+
+## Passive hot paths, locks, and single ownership
+
+- **Keep read and `doctor` paths strictly passive.** Read-only commands, `watch`, and `granny doctor` never launch Messages UI, send read receipts, or trigger macOS permission prompts (`Sources/GrannyCore/LiveSystemEnvironment.swift`). Only interactive-TTY `granny authorize` may request OS consent prompts.
+- **Keep locks short and non-blocking.** Never hold `NSLock` or `NSCondition` across async OS, IPC, or Accessibility awaits (`Sources/GrannyMessages/MessagesWriteHostServer.swift`). Bound waits and drains explicitly so a stalled macOS call cannot freeze the write host indefinitely.
+- **Write durable files atomically and fail closed.** Persist state and exports via atomic writes or temp-file-and-rename (`Sources/GrannyMessages/LiveWriteHostRuntime.swift`, `Sources/GrannyTranscription/TranscriptExporter.swift`), and refuse writes into protected Apple containers or across symlink boundaries.
+- **One owner per shared helper or rule.** Extract repeated helpers and classification rules into one shared owner rather than copy-pasting them across commands, services, or test suites (for example, shared readback matching in `GrannyMessages` or CLI test runners across `Tests/`).

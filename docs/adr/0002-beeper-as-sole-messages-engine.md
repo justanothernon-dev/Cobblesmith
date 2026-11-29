@@ -20,4 +20,4 @@ GrannySwift keeps System Integrity Protection enabled across every capability an
 
 ## Changelog
 
-- Dropped Apple Messages Scheduled Message (`Send Later`) listing from Wave 1 `GrannyMessages`; when a delayed send is needed it is scheduled externally through Windmill. This narrows the read-only `SQLite3` helper (`SQLITE_OPEN_READONLY` + `PRAGMA query_only = ON`) strictly to PNG local path fallback, indexed GUID/date/handle/row-ID pre-filtering, and fast unread/latest-message checks; it no longer reads Scheduled Messages (`date >= now` with an `attributedBody` text fallback).
+- Dropped Apple Messages Scheduled Message (`Send Later`) listing from Wave 1 `GrannyMessages`; when a delayed send is needed it is scheduled through an external scheduler. This narrows the read-only `SQLite3` helper (`SQLITE_OPEN_READONLY` + `PRAGMA query_only = ON`) strictly to PNG local path fallback, indexed GUID/date/handle/row-ID pre-filtering, and fast unread/latest-message checks; it no longer reads Scheduled Messages (`date >= now` with an `attributedBody` text fallback).
