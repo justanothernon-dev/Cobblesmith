@@ -37,17 +37,20 @@ extension GrannyCommand {
     func response<Item: Encodable & Sendable>(
         _ results: [Item],
         contactsAccess: ContactsAccessStatus? = nil,
+        partialFailure: Bool = false,
         preservingFalseFor keys: Set<String> = []
     ) throws -> PermissionHostOneShotResult {
         let meta = GrannyMeta(
             command: Self.configuration.commandName ?? "granny",
             version: GrannyCore.version,
             commit: GrannyCore.buildCommit,
-            contactsAccess: contactsAccess?.rawValue
+            contactsAccess: contactsAccess?.rawValue,
+            partialFailure: partialFailure
         )
         let envelope = GrannyResponseEnvelope(meta: meta, results: results)
         let output = try GrannyJSON.encodeToString(envelope, preservingFalseFor: keys)
-        return PermissionHostOneShotResult(exitCode: 0, stdout: Data((output + "\n").utf8), stderr: Data())
+        let exitCode = partialFailure ? GrannyExitCode.genericFailure.rawValue : GrannyExitCode.success.rawValue
+        return PermissionHostOneShotResult(exitCode: exitCode, stdout: Data((output + "\n").utf8), stderr: Data())
     }
 }
 

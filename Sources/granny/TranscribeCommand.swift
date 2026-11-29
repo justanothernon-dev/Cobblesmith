@@ -18,6 +18,18 @@ struct Transcribe: GrannyCommand {
     @Flag(help: "Use cached models and disable network downloads.")
     var offline = false
 
+    @Flag(help: "Keep long transcripts inline on stdout instead of spilling them to the cache.")
+    var inline = false
+
+    @Option(help: "Export format: json, txt, srt, vtt, or all. Requires --out or --out-dir.")
+    var format: TranscriptExportFormat?
+
+    @Option(help: "Export path for a single input file.")
+    var out: String?
+
+    @Option(help: "Export directory for one or more input files.")
+    var outDir: String?
+
     @OptionGroup var options: GrannyOptions
 
     static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
@@ -27,12 +39,20 @@ struct Transcribe: GrannyCommand {
         environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult {
         let service = TranscriptionService(engine: FluidAudioTranscriptionEngine())
-        let transcriptionOptions = TranscriptionOptions(includeWords: words, offline: offline)
-        var results: [TranscriptionResultItem] = []
-        for file in files {
-            let url = URL(fileURLWithPath: file)
-            results.append(try await service.transcribeFile(at: url, options: transcriptionOptions))
-        }
-        return try response(results)
+        let transcriptionOptions = TranscriptionOptions(
+            includeWords: words,
+            offline: offline,
+            inline: inline,
+            format: format,
+            outPath: out,
+            outDir: outDir
+        )
+        let batch = try await service.transcribeBatch(
+            urls: files.map { URL(fileURLWithPath: $0) },
+            options: transcriptionOptions
+        )
+        return try response(batch.items, partialFailure: batch.partialFailure)
     }
 }
+
+extension TranscriptExportFormat: ExpressibleByArgument {}
