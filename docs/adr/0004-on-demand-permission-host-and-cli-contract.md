@@ -15,6 +15,6 @@ When coding agents or automation shells spawn a bare command-line executable on 
 
 ## Consequences
 
-- Permission grants bind once to `Granny.app` (signed locally with a persistent code-signing certificate by default, or with Developer ID + hardened-runtime entitlements for notarized releases) and work identically across terminals and AI coding agents.
+- Permission grants bind once to `Granny.app` (signed locally with a persistent code-signing certificate by default, or with Developer ID + hardened-runtime entitlements for notarized releases) and work identically across terminals and AI coding agents (see [permission-host-flow.svg](../diagrams/permission-host-flow.svg)).
 - Messages reads continue running directly against `chat.db` without launching Messages, while concurrent writes serialize cleanly through the single warm write host (~0.35 s warm vs. ~15 s cold) and release the secondary `Messages.app` when idle.
 - Unattended callers never hang on offscreen dialogs and parse one consistent `{meta, results}` / `{error}` shape across every subcommand.

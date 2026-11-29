@@ -29,7 +29,7 @@ struct IndexedContactHandle {
 }
 
 final class ContactHandleNormalizer {
-    private lazy var utility = PhoneNumberUtility()
+    private lazy var utility = PhoneNumberMetadataLoader.makeUtility()
     private let defaultRegion: String
 
     init(defaultRegion: String) {
@@ -49,8 +49,13 @@ final class ContactHandleNormalizer {
         let raw = value.trimmingCharacters(in: .whitespacesAndNewlines)
         let isRegionless = !raw.hasPrefix("+")
         // PhoneNumberKit needs valid region metadata even for an explicit country code.
-        let parsed = try? utility.parse(raw, withRegion: isRegionless ? defaultRegion : "US")
-        let normalized = parsed.map { utility.format($0, toType: .e164) } ?? raw
+        let parsed = utility.flatMap { try? $0.parse(raw, withRegion: isRegionless ? defaultRegion : "US") }
+        let normalized: String
+        if let utility, let parsed {
+            normalized = utility.format(parsed, toType: .e164)
+        } else {
+            normalized = raw
+        }
         let digits = normalized.unicodeScalars.compactMap { scalar in
             CharacterSet.decimalDigits.contains(scalar) ? Character(String(scalar)).wholeNumberValue : nil
         }
@@ -91,8 +96,8 @@ struct ContactCatalog {
                 card.displayName, card.givenName, card.familyName,
                 [card.givenName, card.familyName].joined(separator: " "), card.nickname, card.organizationName
             ]
-            let organizationTokens = card.organizationName.components(separatedBy: CharacterSet.alphanumerics.inverted)
-            for key in Set((names + organizationTokens).map(Self.nameKey)) where !key.isEmpty {
+            let tokens = names.flatMap { $0.components(separatedBy: CharacterSet.alphanumerics.inverted) }
+            for key in Set((names + tokens).map(Self.nameKey)) where !key.isEmpty {
                 byName[key, default: []].append(normalized)
             }
         }

@@ -20,11 +20,13 @@ bash scripts/install-macos.sh
 bash scripts/install-macos.sh --no-link-skills
 ```
 
-For the plugin route, add this repository as a Claude Code marketplace, install the plugin, and ask the agent to run `granny-setup` (replace `<owner>/<repo>` with this repository):
+For the plugin route, install the `granny` plugin from this repository's Claude Code marketplace and ask the agent to run `granny-setup` (replace `<owner>/<repo>` with this repository):
 
 ```text
-/plugin marketplace add <owner>/<repo>
 /plugin install granny --marketplace <owner>/<repo>
+# or in two steps:
+/plugin marketplace add <owner>/<repo>
+/plugin install granny@grannyswift
 ```
 
 The installer signs `Granny.app` with a persistent local certificate named `GrannySwift Local Code Signing`. Trust it for Code Signing when Keychain Access asks, so macOS privacy grants survive rebuilds.

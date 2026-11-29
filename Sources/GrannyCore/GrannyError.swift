@@ -53,17 +53,19 @@ public struct GrannyErrorPayload: Codable, Sendable, Equatable {
 
 /// Structured error carried across GrannyCore and serialized on fatal CLI exits.
 public struct GrannyError: Error, LocalizedError, Sendable, Equatable {
-    public let code: String
-    public let message: String
     public let exitCode: GrannyExitCode
-    public let missingPermission: String?
-    public let status: String?
-    public let responsibleBundle: String?
-    public let remediation: String?
-    public let retrySafe: Bool
-    public let hint: String?
-    public let nextCommand: String?
-    public let candidates: [GrannyCandidate]?
+    public let payload: GrannyErrorPayload
+
+    public var code: String { payload.code }
+    public var message: String { payload.message }
+    public var missingPermission: String? { payload.missingPermission }
+    public var status: String? { payload.status }
+    public var responsibleBundle: String? { payload.responsibleBundle }
+    public var remediation: String? { payload.remediation }
+    public var retrySafe: Bool { payload.retrySafe }
+    public var hint: String? { payload.hint }
+    public var nextCommand: String? { payload.nextCommand }
+    public var candidates: [GrannyCandidate]? { payload.candidates }
 
     public init(
         code: String,
@@ -78,21 +80,8 @@ public struct GrannyError: Error, LocalizedError, Sendable, Equatable {
         nextCommand: String? = nil,
         candidates: [GrannyCandidate]? = nil
     ) {
-        self.code = code
-        self.message = message
         self.exitCode = exitCode
-        self.missingPermission = missingPermission
-        self.status = status
-        self.responsibleBundle = responsibleBundle
-        self.remediation = remediation
-        self.retrySafe = retrySafe
-        self.hint = hint
-        self.nextCommand = nextCommand
-        self.candidates = candidates
-    }
-
-    public var payload: GrannyErrorPayload {
-        GrannyErrorPayload(
+        self.payload = GrannyErrorPayload(
             code: code,
             message: message,
             missingPermission: missingPermission,
@@ -107,7 +96,7 @@ public struct GrannyError: Error, LocalizedError, Sendable, Equatable {
     }
 
     public var errorDescription: String? {
-        message
+        payload.message
     }
 }
 

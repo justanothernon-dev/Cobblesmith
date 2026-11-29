@@ -69,7 +69,7 @@ public struct LiveSystemEnvironment: SystemEnvironment {
     }
 
     private static func fullDiskAccess() -> TCCGrantState {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = GrannyPaths.homeDirectoryURL()
         let probes = ["Library/Messages/chat.db", "Library/Application Support/com.apple.TCC/TCC.db"]
         var sawDenial = false
         for path in probes {
@@ -140,19 +140,7 @@ public struct LiveSystemEnvironment: SystemEnvironment {
     }
 
     private static func phoneNumberMetadataReady(in bundle: Bundle) -> Bool {
-        // SwiftPM's Bundle.module traps when the resource bundle is absent.
-        let roots = [bundle.resourceURL, bundle.bundleURL, bundle.executableURL?.deletingLastPathComponent()]
-        for root in roots.compactMap({ $0 }) {
-            let resourceURL = root.appendingPathComponent("PhoneNumberKit_PhoneNumberKit.bundle")
-            let resourceBundle = Bundle(url: resourceURL)
-            guard let metadata = resourceBundle?.url(forResource: "PhoneNumberMetadata", withExtension: "json"),
-                  let data = try? Data(contentsOf: metadata) else {
-                continue
-            }
-            let utility = PhoneNumberUtility(metadataCallback: { data })
-            return (try? utility.parse("+14155552671", withRegion: "US")) != nil
-        }
-        return false
+        GrannyCore.canParseSamplePhoneNumber("+14155552671", in: bundle, allowModuleFallback: false) != nil
     }
 
     private static func bundledSkills(in appBundleURL: URL?) -> [String] {

@@ -44,7 +44,11 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
 /// Loads `GrannyConfig` from disk with safe defaults when absent and structured errors on invalid JSON.
 public enum GrannyConfigLoader {
     public static var defaultURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        defaultURL(environment: ProcessInfo.processInfo.environment)
+    }
+
+    public static func defaultURL(environment: [String: String]) -> URL {
+        GrannyPaths.homeDirectoryURL(environment: environment)
             .appendingPathComponent(".config", isDirectory: true)
             .appendingPathComponent("granny", isDirectory: true)
             .appendingPathComponent("config.json", isDirectory: false)

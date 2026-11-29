@@ -144,7 +144,7 @@ enum PermissionHostOneShotTransport {
         arguments: [String]
     ) throws -> PermissionHostOneShotResult {
         let directory = try PermissionHostTransportDirectory()
-        let child = PermissionHostChildHandle()
+        let child = PermissionHostChildHandle(pidFilePath: directory.path("pid"))
         let token = PermissionHostSignalCleanup.shared.register {
             child.terminate()
             directory.remove()
@@ -157,7 +157,8 @@ enum PermissionHostOneShotTransport {
         let process = try spawner(appBundleURL, arguments + [
             PermissionHostTrampolineFlag.stdout, directory.path("stdout"),
             PermissionHostTrampolineFlag.stderr, directory.path("stderr"),
-            PermissionHostTrampolineFlag.exit, directory.path("exit")
+            PermissionHostTrampolineFlag.exit, directory.path("exit"),
+            PermissionHostTrampolineFlag.pid, directory.path("pid")
         ])
         child.attach(process)
         process.waitUntilExit()
@@ -204,7 +205,9 @@ enum PermissionHostStreamTransport {
         defer { reader.close() }
         let process = try spawner(appBundleURL, arguments + [
             PermissionHostTrampolineFlag.stream, directory.path("stream"),
-            PermissionHostTrampolineFlag.pid, directory.path("pid")
+            PermissionHostTrampolineFlag.pid, directory.path("pid"),
+            PermissionHostTrampolineFlag.stderr, directory.path("stderr"),
+            PermissionHostTrampolineFlag.exit, directory.path("exit")
         ])
         child.attach(process)
 
@@ -222,6 +225,13 @@ enum PermissionHostStreamTransport {
             if exited { break }
         }
         process.waitUntilExit()
+        if let errBytes = FileManager.default.contents(atPath: directory.path("stderr")), !errBytes.isEmpty {
+            FileHandle.standardError.write(errBytes)
+        }
+        if let exitText = try? String(contentsOfFile: directory.path("exit"), encoding: .utf8),
+           let recordedExit = Int32(exitText.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            return recordedExit
+        }
         return process.terminationStatus
     }
 }

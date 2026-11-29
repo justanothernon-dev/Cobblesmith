@@ -1,15 +1,17 @@
 ---
 name: granny-setup
-description: Installs and checks GrannySwift on a Mac from the plugin checkout. Builds the signed Granny.app and granny CLI, runs the one-time privacy authorization, and verifies the binary matches the plugin version.
+description: Installs and checks GrannySwift on macOS from the repository or plugin checkout. Builds the signed Granny.app Permission Host and granny CLI, guides one-time terminal privacy onboarding, and checks binary/plugin version alignment.
 ---
 
 # Granny setup
 
-Run these steps from the plugin checkout (the repository root). `bash scripts/install-macos.sh --help` lists every flag; this file holds the order and the reasons.
+Resolve the repository root first (`${CLAUDE_PLUGIN_ROOT}` when loaded from the Claude Code plugin, or `cd "$(dirname "<path-to-this-SKILL.md>")/../.."` from a standalone install). `bash scripts/install-macos.sh --help` lists every flag; this file holds which steps the agent runs directly and which steps require the user at an interactive Mac screen.
 
-1. **Install without linking skills.** Run `bash scripts/install-macos.sh --no-link-skills`. The plugin already delivers the Shipped Skills, so linking them into `~/.claude/skills` or `~/.agents/skills` would load each one twice. The script installs `~/Applications/Granny.app` and `~/.local/bin/granny`.
-2. **Trust the signing certificate when asked.** On first run the script creates `GrannySwift Local Code Signing`. If it stops with Keychain steps, follow them (set Code Signing to Always Trust) and re-run. macOS ties privacy grants to this signature, so keeping one certificate keeps grants across rebuilds.
-3. **Authorize in an interactive terminal.** Run `granny authorize` once. It shows the macOS privacy prompts, which need a user at the screen.
-4. **Check for drift.** Run `granny doctor` and compare its `version` and `commit` fields with `git rev-parse --short=12 HEAD` in the checkout. After a plugin update, a mismatch means the skills are newer than the binary: pull, then re-run step 1.
+1. **Build and install (agent-run).**
+   - **Plugin-managed install:** run `bash scripts/install-macos.sh --no-link-skills` from the repository root so `~/Applications/Granny.app` and `~/.local/bin/granny` install without duplicating the plugin's Shipped Skills into `~/.claude/skills` or `~/.agents/skills`.
+   - **Standalone install update:** if this skill was loaded via a symlink into `Granny.app/Contents/Resources/skills/granny-setup` rather than a plugin, run `bash scripts/install-macos.sh` (without `--no-link-skills`) from the git checkout so skill symlinks stay current.
+2. **Trust the local signing certificate (user step in Keychain Access on first run).** On first run, `scripts/install-macos.sh` creates `GrannySwift Local Code Signing` and exits with Keychain Access instructions until the certificate is trusted. Hand those instructions to the user (set Code Signing to **Always Trust**), then re-run step 1 once confirmed so macOS privacy grants persist across rebuilds.
+3. **Authorize permissions in an interactive terminal (user step).** Ask the user to run `granny authorize` directly in an interactive terminal window (`Terminal.app` or `iTerm2`). Do not run `granny authorize` from a non-TTY agent shell: unattended runs intentionally exit `4` (`interactive_tty_required`) rather than blocking on offscreen macOS prompts.
+4. **Verify install health and check for binary drift (agent-run).** Run `granny doctor` (strictly read-only, zero prompts) and compare its reported `version` and `commit` fields against `git -C <repo-root> rev-parse --short=12 HEAD`. When `commit` lags the checkout after a pull or plugin update, re-run step 1 to rebuild `Granny.app` and `granny`.
 
-If the script reports that `swift build --version` failed, Apple's Command Line Tools on macOS 26 may ship a `swift-package` with a `dyld` mismatch. Select Xcode with `DEVELOPER_DIR` or reinstall the Command Line Tools.
+If preflight reports that `swift build --version` failed, Apple's Command Line Tools on macOS 26 may ship a `swift-package` with a `dyld` symbol mismatch; re-run with `DEVELOPER_DIR` pointing at Xcode (`Contents/Developer`) or reinstall matching Command Line Tools.

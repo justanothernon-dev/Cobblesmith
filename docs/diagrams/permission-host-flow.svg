@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 300" width="860" height="300" role="img" aria-labelledby="diagram-title diagram-desc">
+  <title id="diagram-title">GrannySwift CLI dispatch and on-demand Granny.app Permission Host flow</title>
+  <desc id="diagram-desc">Zero-permission commands and --direct runs stay inside the caller process, while TCC-protected commands trampoline via LaunchServices open -n -W into the persistently signed Granny.app Permission Host and return compacted plain JSON or line-flushed FIFO streams.</desc>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+      --direct: #0284c7;
+      --host: #059669;
+      --host-bg: #ecfdf5;
+      --host-border: #6ee7b7;
+      --code-bg: #f1f5f9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --border: #334155;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --direct: #38bdf8;
+        --host: #34d399;
+        --host-bg: #064e3b;
+        --host-border: #059669;
+        --code-bg: #020617;
+      }
+    }
+    .canvas { fill: var(--bg); rx: 12px; }
+    .box { fill: var(--card); stroke: var(--border); stroke-width: 1.5; rx: 8px; }
+    .host-box { fill: var(--host-bg); stroke: var(--host-border); stroke-width: 1.75; rx: 10px; }
+    .pill { fill: var(--code-bg); stroke: var(--border); stroke-width: 1; rx: 5px; }
+    .label { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--text); font-size: 13px; font-weight: 600; }
+    .sub { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--muted); font-size: 11.5px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: var(--text); font-size: 11px; }
+    .lane-direct { stroke: var(--direct); stroke-width: 2; fill: none; }
+    .lane-host { stroke: var(--host); stroke-width: 2; fill: none; }
+    .packet-direct { fill: var(--direct); }
+    .packet-host { fill: var(--host); }
+    @keyframes flowDirect {
+      0%, 10% { transform: translate(220px, 78px); opacity: 0; }
+      20% { opacity: 1; }
+      80% { transform: translate(590px, 78px); opacity: 1; }
+      90%, 100% { transform: translate(590px, 78px); opacity: 0; }
+    }
+    @keyframes flowHostOut {
+      0%, 10% { transform: translate(220px, 194px); opacity: 0; }
+      20% { opacity: 1; }
+      55% { transform: translate(495px, 194px); opacity: 1; }
+      65%, 100% { transform: translate(495px, 194px); opacity: 0; }
+    }
+    @keyframes flowHostReturn {
+      0%, 55% { transform: translate(495px, 232px); opacity: 0; }
+      65% { opacity: 1; }
+      92% { transform: translate(220px, 232px); opacity: 1; }
+      100% { transform: translate(220px, 232px); opacity: 0; }
+    }
+    .anim-direct { animation: flowDirect 4.8s ease-in-out infinite; }
+    .anim-host-out { animation: flowHostOut 4.8s ease-in-out infinite; }
+    .anim-host-ret { animation: flowHostReturn 4.8s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .anim-direct, .anim-host-out, .anim-host-ret { animation: none; opacity: 0; }
+    }
+  </style>
+
+  <defs>
+    <marker id="arrow-direct" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--direct)" />
+    </marker>
+    <marker id="arrow-host" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--host)" />
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="860" height="300" class="canvas" />
+
+  <!-- Caller / CLI Entry -->
+  <rect x="24" y="42" width="196" height="222" class="box" />
+  <text x="40" y="68" class="label">Agent or Terminal Shell</text>
+  <text x="40" y="88" class="sub">Invokes ~/.local/bin/granny</text>
+  <rect x="40" y="106" width="164" height="54" class="pill" />
+  <text x="50" y="126" class="mono">PermissionHostDispatcher</text>
+  <text x="50" y="145" class="sub">Checks policy &amp; --direct</text>
+  <rect x="40" y="176" width="164" height="70" class="pill" />
+  <text x="50" y="196" class="mono">{meta, results}</text>
+  <text x="50" y="214" class="mono">{error} + exit 0..10</text>
+  <text x="50" y="233" class="sub">Compacted JSON stdout</text>
+
+  <!-- Direct In-Process Lane -->
+  <path d="M 220 78 L 592 78" class="lane-direct" marker-end="url(#arrow-direct)" />
+  <text x="242" y="68" class="mono">--version, --help, transcribe, --direct</text>
+  <text x="242" y="96" class="sub">Runs directly in-process (zero LaunchServices overhead)</text>
+
+  <rect x="600" y="42" width="236" height="74" class="box" />
+  <text x="616" y="67" class="label">In-Process GrannyCore</text>
+  <text x="616" y="87" class="sub">GrannyConfig + PhoneNumberKit</text>
+  <text x="616" y="104" class="sub">Caller owns any TCC context</text>
+
+  <!-- Permission Host Trampoline Lane -->
+  <path d="M 220 194 L 492 194" class="lane-host" marker-end="url(#arrow-host)" />
+  <text x="242" y="184" class="mono">open -n -W ~/Applications/Granny.app</text>
+
+  <path d="M 500 232 L 228 232" class="lane-host" marker-end="url(#arrow-host)" />
+  <text x="242" y="250" class="sub">0700 temp stdout/stderr/exit/pid or 0600 streaming FIFO</text>
+
+  <rect x="500" y="144" width="336" height="124" class="host-box" />
+  <text x="518" y="170" class="label">Granny.app (Permission Host)</text>
+  <text x="518" y="190" class="sub">Signed: GrannySwift Local Code Signing</text>
+  <rect x="518" y="202" width="300" height="52" class="pill" />
+  <text x="528" y="221" class="mono">ContactResolver · doctor · authorize</text>
+  <text x="528" y="240" class="sub">Owns macOS Contacts, FDA &amp; Automation grants</text>
+
+  <!-- Animated packets -->
+  <circle cx="0" cy="0" r="4.5" class="packet-direct anim-direct" />
+  <circle cx="0" cy="0" r="4.5" class="packet-host anim-host-out" />
+  <circle cx="0" cy="0" r="4.5" class="packet-host anim-host-ret" />
+</svg>

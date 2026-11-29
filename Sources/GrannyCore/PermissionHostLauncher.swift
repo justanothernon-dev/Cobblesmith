@@ -29,8 +29,9 @@ public struct PermissionHostContext: Sendable, Equatable {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         arguments: [String] = CommandLine.arguments,
         bundleURL: URL = Bundle.main.bundleURL,
-        homeDirectoryURL: URL = FileManager.default.homeDirectoryForCurrentUser
+        homeDirectoryURL: URL? = nil
     ) -> PermissionHostContext {
+        let resolvedHome = homeDirectoryURL ?? GrannyPaths.homeDirectoryURL(environment: environment)
         let isInside = bundleURL.pathExtension == "app"
             || arguments.first?.contains(".app/Contents/MacOS/") == true
             || environment["GRANNY_IN_PERMISSION_HOST"] == "1"
@@ -39,7 +40,7 @@ public struct PermissionHostContext: Sendable, Equatable {
             isRunningInsidePermissionHost: isInside,
             installedAppBundleURL: installedAppBundleURL(
                 environment: environment,
-                homeDirectoryURL: homeDirectoryURL
+                homeDirectoryURL: resolvedHome
             )
         )
     }
@@ -187,6 +188,22 @@ public struct PermissionHostRequest: Sendable, Equatable {
         self.init(
             requirement: requirement,
             directFlag: directFlag || config.direct,
+            context: context,
+            arguments: arguments
+        )
+    }
+
+    /// Resolves explicit `--direct` / `--no-direct` CLI overrides over `config.json`.
+    public init(
+        requirement: CommandPermissionRequirement,
+        directOverride: Bool?,
+        config: GrannyConfig,
+        context: PermissionHostContext,
+        arguments: [String]
+    ) {
+        self.init(
+            requirement: requirement,
+            directFlag: config.applyingOverrides(direct: directOverride).direct,
             context: context,
             arguments: arguments
         )

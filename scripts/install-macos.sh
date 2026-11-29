@@ -268,8 +268,7 @@ publish "$staged_launcher_bundle" "$launcher_bundle" "$work_dir/previous-launche
 "$launcher" --version
 "$launcher" doctor --direct
 if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
-    # Foundation uses the login home even when the caller overrides HOME.
-    GRANNY_APP_BUNDLE="$app" "$launcher" doctor
+    "$launcher" doctor
 fi
 publishing=0
 

@@ -36,6 +36,7 @@ enum PermissionHostTrampolineWriter {
     typealias Execute = ([String], @escaping @Sendable (String) -> Void) throws -> PermissionHostOneShotResult
 
     static func runOneShot(invocation: PermissionHostTrampolineInvocation, execute: Execute) -> Int32 {
+        try? write(Data("\(getpid())\n".utf8), to: invocation.paths[PermissionHostTrampolineFlag.pid])
         let early = LineSink(handle: nil)
         let result = capture { try execute(invocation.commandArguments, early.emit) }
         do {
@@ -66,7 +67,12 @@ enum PermissionHostTrampolineWriter {
         let sink = LineSink(handle: handle)
         let result = capture { try execute(invocation.commandArguments, sink.emit) }
         try? handle.write(contentsOf: result.stdout)
-        FileHandle.standardError.write(result.stderr)
+        if let stderrPath = invocation.paths[PermissionHostTrampolineFlag.stderr] {
+            try? write(result.stderr, to: stderrPath)
+        } else {
+            FileHandle.standardError.write(result.stderr)
+        }
+        try? write(Data("\(result.exitCode)\n".utf8), to: invocation.paths[PermissionHostTrampolineFlag.exit])
         return result.exitCode
     }
 
