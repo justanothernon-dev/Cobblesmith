@@ -64,9 +64,9 @@ extension BeeperPlatformSession {
 }
 
 public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesReadEngine, Sendable {
-    private let session: BeeperPlatformSession.WriteSession
-    private let store: SQLiteChatStore
-    private let runtime: LiveWriteHostRuntime
+    let session: BeeperPlatformSession.WriteSession
+    let store: SQLiteChatStore
+    let runtime: LiveWriteHostRuntime
 
     public init(primaryInstance: Bool = false, chatStore: SQLiteChatStore = SQLiteChatStore(),
                 runtime: LiveWriteHostRuntime = LiveWriteHostRuntime()) {
@@ -126,7 +126,7 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
         }
     }
 
-    private func beginOperation() -> @Sendable () -> Void {
+    func beginOperation() -> @Sendable () -> Void {
         _ = session.takeReports()
         if session.primary { return {} }
         return runtime.trackSecondaryLaunches()
