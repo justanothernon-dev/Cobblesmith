@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Authorization state for Apple Contacts access without triggering OS prompts.
 public enum ContactsAccessStatus: String, Codable, Sendable, Equatable {
@@ -48,6 +49,7 @@ public protocol ContactStore: Sendable {
     func authorizationStatus() -> ContactsAccessStatus
     func hasNotesEntitlement() -> Bool
     func enumerateAllCards(includeNotes: Bool) throws -> [ContactCard]
+    /// Returns an optional token that keeps the observation active while retained.
     func observeChanges(_ handler: @escaping @Sendable () -> Void) -> AnyObject?
 }
 
@@ -58,8 +60,16 @@ public final class FixtureContactStore: ContactStore, @unchecked Sendable {
     private var notesEntitledValue: Bool
     private var cardsValue: [ContactCard]
     private var observers: [UUID: @Sendable () -> Void] = [:]
-    public private(set) var enumerateCallCount = 0
-    public private(set) var lastIncludeNotesRequested: Bool?
+    private var enumerationCount = 0
+    private var includeNotesRequested: Bool?
+
+    public var enumerateCallCount: Int {
+        lock.withLock { enumerationCount }
+    }
+
+    public var lastIncludeNotesRequested: Bool? {
+        lock.withLock { includeNotesRequested }
+    }
 
     public init(
         status: ContactsAccessStatus = .granted,
@@ -86,8 +96,8 @@ public final class FixtureContactStore: ContactStore, @unchecked Sendable {
     public func enumerateAllCards(includeNotes: Bool) throws -> [ContactCard] {
         lock.lock()
         defer { lock.unlock() }
-        enumerateCallCount += 1
-        lastIncludeNotesRequested = includeNotes
+        enumerationCount += 1
+        includeNotesRequested = includeNotes
         return cardsValue.map { card in
             guard includeNotes else {
                 return ContactCard(
@@ -107,7 +117,7 @@ public final class FixtureContactStore: ContactStore, @unchecked Sendable {
     }
 
     public func observeChanges(_ handler: @escaping @Sendable () -> Void) -> AnyObject? {
-        let token = ObserverToken()
+        let token = ObserverToken(store: self)
         lock.lock()
         observers[token.id] = handler
         lock.unlock()
@@ -125,19 +135,22 @@ public final class FixtureContactStore: ContactStore, @unchecked Sendable {
         }
     }
 
+    private func removeObserver(_ id: UUID) {
+        lock.withLock { _ = observers.removeValue(forKey: id) }
+    }
+
     private final class ObserverToken {
         let id = UUID()
+        private weak var store: FixtureContactStore?
+
+        init(store: FixtureContactStore) {
+            self.store = store
+        }
+
+        deinit {
+            store?.removeObserver(id)
+        }
     }
-}
-
-/// Live macOS CNContactStore adapter (implemented in Contact Resolution slice).
-public struct LiveContactStore: ContactStore, Sendable {
-    public init() {}
-
-    public func authorizationStatus() -> ContactsAccessStatus { .notDetermined }
-    public func hasNotesEntitlement() -> Bool { false }
-    public func enumerateAllCards(includeNotes: Bool) throws -> [ContactCard] { [] }
-    public func observeChanges(_ handler: @escaping @Sendable () -> Void) -> AnyObject? { nil }
 }
 
 /// Result of passive Handle-to-Contact Card lookup.
@@ -165,22 +178,113 @@ public struct HandleResolution: Codable, Sendable, Equatable {
 }
 
 /// Lazy single-pass Contact Resolution module in GrannyCore.
-public final class ContactResolver: @unchecked Sendable {
-    public init(store: any ContactStore = LiveContactStore(), defaultRegion: String = "US") {}
+public final class ContactResolver: Sendable {
+    private enum Observation {
+        case pending
+        case registered(AnyObject?)
+    }
+
+    private struct State {
+        let normalizer: ContactHandleNormalizer
+        var catalog: ContactCatalog?
+        var observation = Observation.pending
+    }
+
+    private let store: any ContactStore
+    private let state: Mutex<State>
+    // Notifications can arrive synchronously while the store is enumerating.
+    private let catalogIsStale = Mutex(false)
+
+    public init(store: any ContactStore = LiveContactStore(), defaultRegion: String = "US") {
+        self.store = store
+        state = Mutex(State(normalizer: ContactHandleNormalizer(defaultRegion: defaultRegion)))
+    }
 
     public func resolveHandle(_ handle: String) throws -> HandleResolution {
-        throw GrannyError(code: "unimplemented", message: "ContactResolver unimplemented")
+        try resolveHandles([handle])[0]
     }
 
     public func resolveHandles(_ handles: [String]) throws -> [HandleResolution] {
-        throw GrannyError(code: "unimplemented", message: "ContactResolver unimplemented")
+        guard !handles.isEmpty else { return [] }
+        return try state.withLock { state in
+            let status = store.authorizationStatus()
+            let catalog = try catalog(for: status, state: &state)
+            return handles.map { handle in
+                let indexed = state.normalizer.handle(handle)
+                return HandleResolution(
+                    rawHandle: handle,
+                    normalizedHandle: indexed.normalized,
+                    contact: catalog?.contact(for: indexed),
+                    contactsAccess: status
+                )
+            }
+        }
     }
 
     public func searchByName(_ query: String) throws -> [ContactCard] {
-        throw GrannyError(code: "unimplemented", message: "ContactResolver unimplemented")
+        try state.withLock { state in
+            let status = store.authorizationStatus()
+            guard let catalog = try catalog(for: status, state: &state) else {
+                throw GrannyError(
+                    code: "contacts_permission_required",
+                    message: "Contacts access is required to search by name.",
+                    exitCode: .permissionOrGuardBlocked,
+                    missingPermission: "contacts",
+                    status: status.rawValue,
+                    remediation: "Run granny authorize in an interactive terminal to grant Contacts access."
+                )
+            }
+            return catalog.contacts(named: query)
+        }
     }
 
     public func resolveByName(_ query: String) throws -> ContactCard {
-        throw GrannyError(code: "unimplemented", message: "ContactResolver unimplemented")
+        let matches = try searchByName(query)
+        guard let first = matches.first else {
+            throw GrannyError(
+                code: "contact_not_found",
+                message: "No Contact Card matched the name.",
+                exitCode: .notFound
+            )
+        }
+        guard matches.count == 1 else {
+            let candidates = matches.map {
+                GrannyCandidate(id: $0.id, displayName: $0.displayName, handles: $0.phoneHandles + $0.emailHandles)
+            }
+            throw GrannyError(
+                code: "ambiguous_target",
+                message: "Multiple Contact Cards matched the name.",
+                exitCode: .ambiguousTarget,
+                candidates: candidates
+            )
+        }
+        return first
+    }
+
+    private func catalog(for status: ContactsAccessStatus, state: inout State) throws -> ContactCatalog? {
+        guard status == .granted else {
+            state.catalog = nil
+            return nil
+        }
+
+        if case .pending = state.observation {
+            state.observation = .registered(store.observeChanges { [weak self] in
+                self?.catalogIsStale.withLock { $0 = true }
+            })
+        }
+
+        let wasStale = catalogIsStale.withLock { stale in
+            let previous = stale
+            stale = false
+            return previous
+        }
+        if wasStale {
+            state.catalog = nil
+        }
+        if state.catalog == nil {
+            let cards = try store.enumerateAllCards(includeNotes: store.hasNotesEntitlement())
+            state.catalog = ContactCatalog(cards: cards, normalizer: state.normalizer)
+        }
+        return state.catalog
     }
 }
