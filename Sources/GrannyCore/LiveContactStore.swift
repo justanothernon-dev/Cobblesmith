@@ -26,8 +26,10 @@ public struct LiveContactStore: ContactStore {
         try fetchCards(includeNotes: includeNotes, emails: nil)
     }
 
-    public func cards(matchingEmails emails: Set<String>) throws -> [ContactCard] {
-        try fetchCards(includeNotes: false, emails: emails)
+    public func cards(matchingEmails emails: Set<String>, includeNotes: Bool) throws -> [ContactCard] {
+        let targets = Set(emails.map(ContactHandleNormalizer.emailKey)).filter { !$0.isEmpty }
+        guard !targets.isEmpty else { return [] }
+        return try fetchCards(includeNotes: includeNotes, emails: targets)
     }
 
     private func fetchCards(includeNotes: Bool, emails: Set<String>?) throws -> [ContactCard] {

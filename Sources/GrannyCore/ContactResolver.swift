@@ -49,14 +49,16 @@ public protocol ContactStore: Sendable {
     func authorizationStatus() -> ContactsAccessStatus
     func hasNotesEntitlement() -> Bool
     func enumerateAllCards(includeNotes: Bool) throws -> [ContactCard]
-    func cards(matchingEmails emails: Set<String>) throws -> [ContactCard]
+    func cards(matchingEmails emails: Set<String>, includeNotes: Bool) throws -> [ContactCard]
     /// Returns an optional token that keeps the observation active while retained.
     func observeChanges(_ handler: @escaping @Sendable () -> Void) -> AnyObject?
 }
 
 public extension ContactStore {
-    func cards(matchingEmails emails: Set<String>) throws -> [ContactCard] {
-        try enumerateAllCards(includeNotes: false).filter { $0.matchesEmail(in: emails) }
+    func cards(matchingEmails emails: Set<String>, includeNotes: Bool = false) throws -> [ContactCard] {
+        let targets = Set(emails.map(ContactHandleNormalizer.emailKey)).filter { !$0.isEmpty }
+        guard !targets.isEmpty else { return [] }
+        return try enumerateAllCards(includeNotes: includeNotes).filter { $0.matchesEmail(in: targets) }
     }
 }
 
@@ -84,10 +86,13 @@ public final class FixtureContactStore: ContactStore, @unchecked Sendable {
         lock.withLock { emailLookupRequests }
     }
 
-    public func cards(matchingEmails emails: Set<String>) throws -> [ContactCard] {
-        lock.withLock {
-            emailLookupRequests.append(emails)
-            return cardsValue.filter { $0.matchesEmail(in: emails) }.map(\.withoutNote)
+    public func cards(matchingEmails emails: Set<String>, includeNotes: Bool = false) throws -> [ContactCard] {
+        let targets = Set(emails.map(ContactHandleNormalizer.emailKey)).filter { !$0.isEmpty }
+        guard !targets.isEmpty else { return [] }
+        return lock.withLock {
+            emailLookupRequests.append(targets)
+            let matches = cardsValue.filter { $0.matchesEmail(in: targets) }
+            return includeNotes ? matches : matches.map(\.withoutNote)
         }
     }
 
@@ -233,8 +238,9 @@ public final class ContactResolver: Sendable {
         guard !handles.isEmpty else { return [] }
         return try state.withLock { state in
             let status = store.authorizationStatus()
+            drainStaleCatalog(state: &state)
             if status == .granted, state.catalog == nil, handles.allSatisfy({ $0.contains("@") }) {
-                return try resolveEmails(handles)
+                return try resolveEmails(handles, normalizer: state.normalizer)
             }
             let catalog = try catalog(for: status, state: &state)
             return handles.map { handle in
@@ -249,20 +255,39 @@ public final class ContactResolver: Sendable {
         }
     }
 
-    private func resolveEmails(_ handles: [String]) throws -> [HandleResolution] {
+    private func resolveEmails(
+        _ handles: [String],
+        normalizer: ContactHandleNormalizer
+    ) throws -> [HandleResolution] {
         let keys = handles.map(ContactHandleNormalizer.emailKey)
-        let wanted = Set(keys)
-        let cards = try store.cards(matchingEmails: wanted)
+        let wanted = Set(keys).filter { !$0.isEmpty }
+        let cards = try store.cards(matchingEmails: wanted, includeNotes: store.hasNotesEntitlement())
         var byEmail: [String: [ContactCard]] = [:]
         for card in GrannyDeduplication.deduplicate(cards) {
-            for key in Set(card.emailHandles.map(ContactHandleNormalizer.emailKey)).intersection(wanted) {
+            let matching = Set(card.emailHandles.map(ContactHandleNormalizer.emailKey)).intersection(wanted)
+            guard !matching.isEmpty else { continue }
+            for key in matching {
                 byEmail[key, default: []].append(card)
             }
         }
+        var normalizedById: [String: ContactCard] = [:]
         return zip(handles, keys).map { raw, key in
             let matches = byEmail[key] ?? []
-            return HandleResolution(rawHandle: raw, normalizedHandle: key,
-                                    contact: matches.count == 1 ? matches.first : nil, contactsAccess: .granted)
+            let resolved: ContactCard?
+            if matches.count == 1, let match = matches.first {
+                if let cached = normalizedById[match.id] {
+                    resolved = cached
+                } else {
+                    let normalized = ContactCatalog.normalized(match, normalizer: normalizer).card
+                    normalizedById[match.id] = normalized
+                    resolved = normalized
+                }
+            } else {
+                resolved = nil
+            }
+            return HandleResolution(
+                rawHandle: raw, normalizedHandle: key, contact: resolved, contactsAccess: .granted
+            )
         }
     }
 
@@ -318,6 +343,15 @@ public final class ContactResolver: Sendable {
             })
         }
 
+        drainStaleCatalog(state: &state)
+        if state.catalog == nil {
+            let cards = try store.enumerateAllCards(includeNotes: store.hasNotesEntitlement())
+            state.catalog = ContactCatalog(cards: cards, normalizer: state.normalizer)
+        }
+        return state.catalog
+    }
+
+    private func drainStaleCatalog(state: inout State) {
         let wasStale = catalogIsStale.withLock { stale in
             let previous = stale
             stale = false
@@ -326,10 +360,5 @@ public final class ContactResolver: Sendable {
         if wasStale {
             state.catalog = nil
         }
-        if state.catalog == nil {
-            let cards = try store.enumerateAllCards(includeNotes: store.hasNotesEntitlement())
-            state.catalog = ContactCatalog(cards: cards, normalizer: state.normalizer)
-        }
-        return state.catalog
     }
 }
