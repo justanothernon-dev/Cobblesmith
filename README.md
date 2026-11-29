@@ -10,6 +10,12 @@ Wave 1 core, Messages, and Transcription/Voice Memos are implemented: `GrannyCor
 
 `mark-read`, `mark-unread`, `mute` and `unmute` have a 15-second per-target timeout and continue after a target times out. Use `granny messages stop-host --force` to stop a wedged host and its secondary Messages instances. Add `--restart-messages` to quit and reopen primary Messages.app.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/wave1-stack-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/wave1-stack-light.svg" />
+  <img alt="GrannySwift Wave 1 architecture overview" src="docs/assets/wave1-stack-light.svg" />
+</picture>
+
 ## Install
 
 Prerequisites: macOS 15.1 or later on Apple silicon, and Swift 6.2 or later from Xcode or a healthy Command Line Tools install. The installer runs a `swift build --version` preflight because macOS 26's current Command Line Tools can ship a `swift-package` with a `dyld` mismatch; if it fails, select Xcode with `xcode-select` or `DEVELOPER_DIR`, or reinstall Command Line Tools.
@@ -65,7 +71,9 @@ Build, test, and lint from the repository root on macOS:
 ```bash
 swift build
 swift test
-swift package plugin --allow-writing-to-package-directory swiftlint --strict
+swiftlint --strict
+# or without a globally installed swiftlint:
+# swift package plugin --allow-writing-to-package-directory swiftlint --strict
 ```
 
 Optional local Xcode agent skills (`swiftui-specialist`, `swiftui-whats-new-27`, `device-interaction`, `modernize-tests`, `xctrace`) are intentionally excluded from git under Apple's Xcode license; export them locally on macOS with `xcrun agent skills export --output-dir <dir>` and copy any you want into `.agents/skills/` (with symlinks in `.claude/skills/`).

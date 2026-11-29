@@ -42,10 +42,6 @@ _Avoid_: Grandparent, master message
 An emoji or standard tapback response attached to one specific **Message**.
 _Avoid_: Tapback
 
-**Scheduled Message**:
-An outgoing **Message** scheduled for future delivery whose send time has not yet passed.
-_Avoid_: Send Later item, queued text
-
 **Handle**:
 A raw phone number or email address used to address a person in Apple Messages before **Contact Resolution**.
 _Avoid_: Address, raw sender
@@ -57,3 +53,21 @@ _Avoid_: Confirmation, ack
 **Uncertain Write**:
 A write that reached Messages whose final state could not be proven cleanly (such as a timeout or a reply attached to the wrong **Thread Root**), which must be inspected before retrying.
 _Avoid_: Failed send, retryable error
+
+## Calendar
+
+**Calendar Source**:
+The backing account or store (such as iCloud, Google, or local Mac) that owns one or more **Calendars**, used to tell identically named **Calendars** apart.
+_Avoid_: Provider, profile
+
+**Calendar**:
+A named collection of **Events** inside a **Calendar Source**.
+_Avoid_: Account, list
+
+**Event**:
+A scheduled item on a **Calendar** with a start and end time or an all-day date range.
+_Avoid_: Appointment, meeting, entry
+
+**Occurrence**:
+One concrete dated instance of a recurring **Event**, addressable on its own apart from the rest of its series.
+_Avoid_: Instance, copy, slot

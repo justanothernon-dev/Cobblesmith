@@ -4,7 +4,7 @@ status: accepted
 
 # Install with one local script that signs the permission host, with skills linked by it or delivered by a plugin
 
-GrannySwift's `granny` runs inside a `Granny.app` permission host, and macOS ties privacy grants (Contacts, Full Disk Access, Automation) to the app's code signature. An install route must keep those grants across rebuilds and upgrades. It must also deliver the skills that describe `granny` to several coding agents, without letting a skill drift from the binary it describes and without loading a skill twice.
+GrannySwift's `granny` runs inside a `Granny.app` permission host, and macOS ties privacy grants (Contacts, Full Disk Access, Accessibility, Automation) to the app's code signature. An install route must keep those grants across rebuilds and upgrades. It must also deliver the skills that describe `granny` to several coding agents, without letting a skill drift from the binary it describes and without loading a skill twice.
 
 ## Considered Options
 
@@ -25,5 +25,5 @@ GrannySwift's `granny` runs inside a `Granny.app` permission host, and macOS tie
 
 ## Changelog
 
-- Added the thin plugin-guided install route as a peer of the standalone `scripts/install-macos.sh`: `.claude-plugin` delivers Shipped Skills (`photos`, `granny-setup`), `scripts/install-macos.sh --no-link-skills` installs the signed `Granny.app` Permission Host and `granny` CLI, and `granny doctor` version and commit reporting detects drift between binary and skills.
+- Added the thin plugin-guided install route as a peer of the standalone `scripts/install-macos.sh`: `.claude-plugin` delivers the Shipped Skills (`photos`, `texting`, `transcribe`, `granny-setup`), `scripts/install-macos.sh --no-link-skills` installs the signed `Granny.app` Permission Host and `granny` CLI, and `granny doctor` version and commit reporting detects drift between binary and skills.
 - Recorded the verified build prerequisites: the installer needs Swift 6.2 or later and a passing `swift build --version` preflight, and does not require `/Applications/Xcode.app`, so a healthy Command Line Tools release works. On macOS 26, current Command Line Tools (Swift 6.3.3) ship a `swift-package` that fails to load `BuildServerProtocol.framework` with a `dyld` error; the preflight detects it and directs the user to select Xcode (Swift 6.4 or later) with `xcode-select` or `DEVELOPER_DIR`, or to reinstall matching Command Line Tools.
