@@ -16,6 +16,7 @@ GrannySwift keeps System Integrity Protection enabled across every capability an
 
 - `PlatformSDK` types, Swift 5 isolation, single-instance `PlatformAPI` lifecycle, and `beeper/platform-imessage`'s exact `swift-syntax` pin stay encapsulated behind `GrannyMessages`'s `Sendable` interface and an internal live/fixture adapter seam.
 - Ordinary reads, rich decoding, live events, and SIP-on writes run through Beeper; the read-only `SQLite3` helper stays strictly scoped to PNG local path fallback, indexed GUID/date/handle/row-ID pre-filtering, and fast unread/latest-message checks.
+- Note on upstream read-open behavior: GrannySwift's own `SQLiteChatStore` strictly opens `chat.db` with `SQLITE_OPEN_READONLY` and `PRAGMA query_only = ON`, and no read or `watch` verb ever touches Messages UI or read receipts. Pinned upstream `beeper/platform-imessage` (`0.26.2`) calls `IMDatabase(createIndexes: true)` on first open to ensure its helper indexes exist (`CREATE INDEX IF NOT EXISTS`).
 
 ## Changelog
 

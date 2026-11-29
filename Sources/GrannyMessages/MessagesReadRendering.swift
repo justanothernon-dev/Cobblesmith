@@ -7,9 +7,13 @@ struct MessagesReadRendering {
     func conversation(
         _ snapshot: EngineConversationSnapshot,
         groups: [[EngineMessageSnapshot]],
-        error: ConversationInlineError?
+        error: ConversationInlineError?,
+        attachmentWarnings: inout [String]
     ) -> ConversationReadItem {
         let windowEmpty = groups.isEmpty && error == nil
+        var warnings: [String] = []
+        let turns = groups.map { makeTurn($0, attachmentWarnings: &warnings) }
+        attachmentWarnings += warnings
         return ConversationReadItem(
             id: snapshot.id,
             type: snapshot.type,
@@ -21,9 +25,18 @@ struct MessagesReadRendering {
             automated: MessagesReadService.isAutomated(snapshot),
             windowEmpty: windowEmpty,
             participants: participants(snapshot, messages: groups.flatMap { $0 }),
-            turns: groups.map(makeTurn),
+            turns: turns,
             error: error
         )
+    }
+
+    func conversation(
+        _ snapshot: EngineConversationSnapshot,
+        groups: [[EngineMessageSnapshot]],
+        error: ConversationInlineError?
+    ) -> ConversationReadItem {
+        var ignored: [String] = []
+        return conversation(snapshot, groups: groups, error: error, attachmentWarnings: &ignored)
     }
 
     func participants(
@@ -38,21 +51,36 @@ struct MessagesReadRendering {
         return GrannyDeduplication.deduplicate(participants)
     }
 
-    private func makeTurn(_ messages: [EngineMessageSnapshot]) -> MessageTurn {
-        MessageTurn(
+    private func makeTurn(
+        _ messages: [EngineMessageSnapshot],
+        attachmentWarnings: inout [String]
+    ) -> MessageTurn {
+        var items: [MessageItem] = []
+        for message in messages {
+            items.append(makeMessage(message, attachmentWarnings: &attachmentWarnings))
+        }
+        return MessageTurn(
             sender: messages[0].senderHandle,
             timestamp: MessagesFormatting.timestampString(messages[0].timestamp),
-            messages: messages.map { makeMessage($0) }
+            messages: items
         )
     }
 
-    func makeMessage(_ message: EngineMessageSnapshot, includeSender: Bool = false) -> MessageItem {
-        MessageItem(
+    func makeMessage(
+        _ message: EngineMessageSnapshot,
+        includeSender: Bool = false,
+        attachmentWarnings: inout [String]
+    ) -> MessageItem {
+        var items: [MessageAttachmentItem] = []
+        for attachment in message.attachments {
+            items.append(makeAttachment(attachment, warnings: &attachmentWarnings))
+        }
+        return MessageItem(
             id: message.id,
             timestamp: MessagesFormatting.timestampString(message.timestamp),
             sender: includeSender ? message.senderHandle : nil,
             text: message.text,
-            attachments: message.attachments.map(makeAttachment),
+            attachments: items,
             reactions: message.reactions.map {
                 MessageReactionItem(
                     emoji: MessagesFormatting.emoji(forReactionKey: $0.reactionKey, isEmoji: $0.isEmoji),
@@ -65,9 +93,22 @@ struct MessagesReadRendering {
         )
     }
 
-    private func makeAttachment(_ attachment: EngineAttachmentSnapshot) -> MessageAttachmentItem {
-        let resolution = (try? engine.resolveAttachmentPath(attachmentId: attachment.id, srcURL: attachment.srcURL))
-            ?? AttachmentPathResolution(path: nil, loading: attachment.isLoading)
+    func makeMessage(_ message: EngineMessageSnapshot, includeSender: Bool = false) -> MessageItem {
+        var ignored: [String] = []
+        return makeMessage(message, includeSender: includeSender, attachmentWarnings: &ignored)
+    }
+
+    private func makeAttachment(
+        _ attachment: EngineAttachmentSnapshot,
+        warnings: inout [String]
+    ) -> MessageAttachmentItem {
+        let resolution: AttachmentPathResolution
+        do {
+            resolution = try engine.resolveAttachmentPath(attachmentId: attachment.id, srcURL: attachment.srcURL)
+        } catch {
+            warnings.append("Attachment \(attachment.id) path lookup failed: \(error.localizedDescription)")
+            resolution = AttachmentPathResolution(path: nil, loading: attachment.isLoading)
+        }
         return MessageAttachmentItem(
             id: attachment.id,
             type: attachment.type,

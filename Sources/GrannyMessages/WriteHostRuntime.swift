@@ -131,8 +131,13 @@ extension WriteHostPaths {
                    abs($0.startTimeEpochSeconds - recorded.startTimeEpochSeconds) < 1
                }) {
                 guard runtime.terminateProcess(pid: match.pid) else { throw POSIXError(.EBUSY) }
+            } else if state.secondaryMessages == nil, let priorASN = state.hostApplicationSerialNumber,
+                      let live = runtime as? LiveWriteHostRuntime {
+                // Recover a secondary launched right before the previous host died and persisted its PID.
+                try live.terminateOrphanSecondary(parentASN: priorASN)
             }
         }
-        try record(secondary: nil, at: runtime.now())
+        let parentASN = (runtime as? LiveWriteHostRuntime)?.currentHostApplicationSerialNumber()
+        try record(secondary: nil, at: runtime.now(), parent: parentASN)
     }
 }

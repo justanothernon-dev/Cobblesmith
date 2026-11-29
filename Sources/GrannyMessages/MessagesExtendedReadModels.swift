@@ -29,6 +29,7 @@ public struct WhoConversationItem: Codable, Sendable, Equatable {
     public let participants: [MessageParticipant]
     public let lastMessageAt: String?
     public let unread: Bool
+    public let error: ConversationInlineError?
 
     public init(
         id: String,
@@ -36,7 +37,8 @@ public struct WhoConversationItem: Codable, Sendable, Equatable {
         title: String? = nil,
         participants: [MessageParticipant] = [],
         lastMessageAt: String? = nil,
-        unread: Bool = false
+        unread: Bool = false,
+        error: ConversationInlineError? = nil
     ) {
         self.id = id
         self.type = type
@@ -44,6 +46,7 @@ public struct WhoConversationItem: Codable, Sendable, Equatable {
         self.participants = participants
         self.lastMessageAt = lastMessageAt
         self.unread = unread
+        self.error = error
     }
 }
 

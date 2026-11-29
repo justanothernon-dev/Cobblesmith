@@ -119,6 +119,15 @@ private enum HostSocket {
     }
 }
 
+/// Raised when the warm write host closes or corrupts the response AFTER receiving a write request.
+public struct WriteHostPostDispatchDisconnectError: Error, Sendable, Equatable {
+    public let detail: String
+
+    public init(detail: String) {
+        self.detail = detail
+    }
+}
+
 public struct MessagesWriteHostClient: Sendable {
     private let paths: WriteHostPaths
 
@@ -137,7 +146,16 @@ public struct MessagesWriteHostClient: Sendable {
         let descriptor = try HostSocket.connected(paths.socketURL)
         defer { close(descriptor) }
         try HostSocket.write(request, to: descriptor)
-        return try HostSocket.read(WriteHostWireResponse.self, from: descriptor).checked()
+        let response: WriteHostWireResponse
+        do {
+            response = try HostSocket.read(WriteHostWireResponse.self, from: descriptor)
+        } catch {
+            if request.action != "stop-host" {
+                throw WriteHostPostDispatchDisconnectError(detail: error.localizedDescription)
+            }
+            throw error
+        }
+        return try response.checked()
     }
 
     public func stopHost() throws -> WriteHostStopResult {

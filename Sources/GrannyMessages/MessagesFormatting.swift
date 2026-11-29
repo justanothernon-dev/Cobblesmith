@@ -71,13 +71,29 @@ public enum MessagesTimeParser {
 enum MessagesFormatting {
     private static let tapbackEmoji: [String: String] = [
         "heart": "❤️", "like": "👍", "dislike": "👎",
-        "laugh": "😂", "emphasize": "‼️", "question": "❓"
+        "laugh": "😂", "emphasize": "‼️", "question": "❓",
+        // Beeper represents sticker tapbacks with the synthetic key "sticker".
+        "sticker": "🖼️"
     ]
     private static let tollFreePrefixes: Set<String> = ["800", "888", "877", "866", "855", "844", "833"]
 
     /// Maps a Beeper tapback key to its Unicode emoji; custom emoji (and unknown keys) pass through verbatim.
     static func emoji(forReactionKey key: String, isEmoji: Bool) -> String {
-        isEmoji ? key : (tapbackEmoji[key] ?? key)
+        isEmoji ? key : (tapbackEmoji[key.lowercased()] ?? key)
+    }
+
+    /// POSIX single-quotes a shell argument when it contains characters such as `;` or spaces.
+    static func shellQuoted(_ value: String) -> String {
+        let safe = value.unicodeScalars.allSatisfy { scalar in
+            ("A"..."Z").contains(scalar) || ("a"..."z").contains(scalar)
+                || ("0"..."9").contains(scalar) || "._/@:+-".unicodeScalars.contains(scalar)
+        }
+        if !value.isEmpty, safe { return value }
+        return "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    static func threadCommand(for conversationId: String) -> String {
+        "granny messages thread \(shellQuoted(conversationId))"
     }
 
     /// True for short codes, US/NANP toll-free numbers, RCS business (`@rbm.goog`), and `urn:biz:` Handles.

@@ -31,7 +31,20 @@ public struct MessagesExtendedReadService: Sendable {
         let limit = try options.lines.map { try Self.positive($0, flag: "--lines") }
         let target = try await resolveTarget(options.target)
         let sender = try resolveSender(options.from, target: target)
-        let loaded = await load(target.conversation)
+        let effectiveLower: Date? = switch (window.since, context) {
+        case let (lhs?, rhs?): max(lhs, rhs)
+        case let (lhs?, nil): lhs
+        case let (nil, rhs?): rhs
+        case (nil, nil): nil
+        }
+        let historyRequest = MessageHistoryRequest(
+            minTimestamp: effectiveLower,
+            maxTimestamp: window.effectiveUpperBound,
+            minTurnCount: options.all || limit != nil ? nil : MessagesReadService.defaultTurnCount,
+            minLineCount: limit,
+            senderFilter: sender
+        )
+        let loaded = await load(target.conversation, request: historyRequest)
         let withinWindow = loaded.messages.filter { message in
             !message.isAction && window.contains(message)
                 && (context.map { message.timestamp >= $0 } ?? true)
@@ -41,9 +54,12 @@ public struct MessagesExtendedReadService: Sendable {
         }.filter { !$0.isEmpty }
         let page = Self.threadPage(turns, limit: limit, all: options.all)
         let renderer = MessagesReadRendering(engine: engine)
-        let item = renderer.conversation(loaded.snapshot, groups: page.groups, error: loaded.error)
+        var attachmentWarnings: [String] = []
+        let item = renderer.conversation(
+            loaded.snapshot, groups: page.groups, error: loaded.error, attachmentWarnings: &attachmentWarnings
+        )
         let names = try participantNames(item.participants)
-        let warnings = Self.readWarnings(loaded, messages: withinWindow.filter(sender.includes))
+        let warnings = Self.readWarnings(loaded, messages: withinWindow.filter(sender.includes)) + attachmentWarnings
         return output(
             [item.namingParticipants(names)],
             meta: GrannyMeta(
@@ -69,19 +85,30 @@ public struct MessagesExtendedReadService: Sendable {
             conversationGuid: target?.conversation.id, senderHandles: sender.handles, fromMe: sender.fromMe,
             since: window.since, before: window.before, mediaOnly: options.mediaOnly
         )
-        let indexed = try indexedCandidates(filter)
         let selection = SearchSelection(
             query: options.query, window: window, sender: sender, mediaOnly: options.mediaOnly
         )
-        let matches = try await searchMessages(selection, target: target?.conversation, indexed: indexed)
+        let matches: (hits: [Hit], warnings: [String])
+        if let accelerated = engine as? any MessagesAcceleratedReadEngine {
+            let fast = try await accelerated.fastSearch(FastSearchRequest(
+                selection: selection, target: target?.conversation, filter: filter, limit: limit
+            ))
+            matches = (fast.hits.map { Hit(conversation: $0.conversation, message: $0.message) }, fast.warnings)
+        } else {
+            let indexed = try indexedCandidates(filter)
+            matches = try await searchMessages(selection, target: target?.conversation, indexed: indexed)
+        }
         let hits = Array(matches.hits.prefix(limit))
         let next = matches.hits.count > limit ? hits.last.map { MessagesCursor(message: $0.message).token } : nil
+        var attachmentWarnings: [String] = []
+        let rendered = try renderHits(hits, attachmentWarnings: &attachmentWarnings)
+        let warnings = matches.warnings + attachmentWarnings
         return output(
-            try renderHits(hits),
+            rendered,
             meta: GrannyMeta(
                 command: "messages search", contactsAccess: contactResolver.authorizationStatus().rawValue,
-                partial: !matches.warnings.isEmpty, partialFailure: !matches.warnings.isEmpty,
-                warnings: matches.warnings, nextCursor: next, query: options.query
+                partial: !warnings.isEmpty, partialFailure: !warnings.isEmpty,
+                warnings: warnings, nextCursor: next, query: options.query
             )
         )
     }
@@ -108,7 +135,8 @@ public struct MessagesExtendedReadService: Sendable {
                 id: conversation.id, type: conversation.type, title: conversation.title,
                 participants: recipients.map { $0.named(names[$0.handle]) },
                 lastMessageAt: conversation.timestamp.map(MessagesFormatting.timestampString),
-                unread: conversation.isUnread || conversation.isMarkedUnread
+                unread: conversation.isUnread || conversation.isMarkedUnread,
+                error: conversation.loadError
             )
         }
         warnings += ordered.compactMap { conversation in
@@ -206,8 +234,7 @@ extension MessagesExtendedReadService {
 
     private func threadContext(_ options: MessagesThreadOptions, now: Date) throws -> Date? {
         if let context = options.contextSince {
-            let date = try MessagesTimeParser.parse(context, now: now)
-            return options.since == nil ? date : nil
+            return try MessagesTimeParser.parse(context, now: now)
         }
         guard !options.all, options.lines == nil, options.since == nil, options.before == nil else { return nil }
         return try MessagesTimeParser.parse("5d", now: now)
@@ -240,8 +267,12 @@ extension MessagesExtendedReadService {
         }
     }
 
-    private func load(_ conversation: EngineConversationSnapshot) async -> MessagesReadService.LoadedConversation {
-        await MessagesReadService(engine: engine, contactResolver: contactResolver, now: now).load(conversation)
+    private func load(
+        _ conversation: EngineConversationSnapshot,
+        request: MessageHistoryRequest? = nil
+    ) async -> MessagesReadService.LoadedConversation {
+        await MessagesReadService(engine: engine, contactResolver: contactResolver, now: now)
+            .load(conversation, request: request)
     }
 
     private static func readWarnings(
@@ -295,7 +326,7 @@ extension MessagesExtendedReadService {
         let sqlite = indexStore as? SQLiteChatStore
         let chats = ids.isEmpty || filter.conversationGuid != nil
             ? nil
-            : try sqlite?.indexedConversationGuids(matching: filter)
+            : try sqlite.map { Set(try $0.indexedSearchRows(matching: filter).map(\.conversationGuid)) }
         return IndexedCandidates(messageIDs: Set(ids), conversationIDs: chats)
     }
 
@@ -335,16 +366,21 @@ extension MessagesExtendedReadService {
         return (hits.filter { seen.insert($0.message.id).inserted }, warnings)
     }
 
-    private func renderHits(_ hits: [Hit]) throws -> [SearchHitItem] {
+    private func renderHits(_ hits: [Hit], attachmentWarnings: inout [String]) throws -> [SearchHitItem] {
         let renderer = MessagesReadRendering(engine: engine)
         let participants = hits.map { renderer.participants($0.conversation, messages: [$0.message]) }
         let names = try participantNames(participants.flatMap { $0 })
-        return zip(hits, participants).map { hit, recipients in
-            SearchHitItem(
+        var items: [SearchHitItem] = []
+        for (hit, recipients) in zip(hits, participants) {
+            let renderedMessage = renderer.makeMessage(
+                hit.message, includeSender: true, attachmentWarnings: &attachmentWarnings
+            )
+            items.append(SearchHitItem(
                 conversationId: hit.conversation.id, conversationTitle: hit.conversation.title,
                 participants: recipients.map { $0.named(names[$0.handle]) },
-                message: renderer.makeMessage(hit.message, includeSender: true)
-            )
+                message: renderedMessage
+            ))
         }
+        return items
     }
 }

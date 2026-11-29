@@ -70,10 +70,11 @@ public struct MessagesAdvancedWriteService: Sendable {
             outcome = try await writeEngine.sendReply(conversationId: target, text: options.text,
                                                       filePath: options.filePath, threadRootId: root)
         } catch {
+            if MessagesWriteShared.isPreDispatchPermissionOrGuard(error) { throw error }
             let receipt = WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
                                           targetMessageId: options.messageId, threadRootId: root,
                                           warning: "reply_unconfirmed", hint: error.localizedDescription,
-                                          nextCommand: "granny messages thread \(target)")
+                                          nextCommand: MessagesFormatting.threadCommand(for: target))
             return .init(meta: meta, results: [receipt], exitCode: .runtimeOrUncertainFailure)
         }
         let mismatch = outcome.reportedErrorMessage != nil || outcome.linkedMessageId != root
@@ -83,7 +84,7 @@ public struct MessagesAdvancedWriteService: Sendable {
                                           threadRootId: root,
                                           warning: mismatch ? "reply_thread_mismatch" : "reply_unconfirmed",
                                           hint: "Check the sent reply and its Thread Root before retrying.",
-                                          nextCommand: "granny messages thread \(target)")
+                                          nextCommand: MessagesFormatting.threadCommand(for: target))
             return .init(meta: meta, results: [receipt], exitCode: .runtimeOrUncertainFailure)
         }
         let cleanup = await cleanup(target, enabled: options.markRead)
@@ -167,7 +168,7 @@ public struct MessagesAdvancedWriteService: Sendable {
             guard try await writeEngine.isConversationUnread(conversationId: target) else { return verified }
             return .init(conversationId: target, status: "uncertain", retrySafe: false, markedRead: false,
                          warning: "still_unread_after_ladder", hint: "Check unread state in Messages.",
-                         nextCommand: "granny messages thread \(target)")
+                         nextCommand: MessagesFormatting.threadCommand(for: target))
         }
     }
 

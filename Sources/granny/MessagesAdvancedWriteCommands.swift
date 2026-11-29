@@ -66,13 +66,23 @@ struct Reply: AdvancedWriteCommand {
     }
 }
 
+struct AccountSelectionGuard: ParsableArguments {
+    @Option(help: .hidden) var account: String?
+
+    func check() throws {
+        if account != nil { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Account selection") }
+    }
+}
+
 struct ReactionArguments: ParsableArguments {
     @OptionGroup private var recipient: ConversationArgument
+    @OptionGroup private var accountGuard: AccountSelectionGuard
     @Option(help: "Target Message ID.") var message: String
     @Option(help: "Required tapback name or one emoji.") var reaction: String?
     @Flag(help: .hidden) var sticker = false
 
     func action(adding: Bool) throws -> WriteAction {
+        try accountGuard.check()
         if sticker { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Sticker reactions") }
         guard let reaction else {
             throw GrannyError(code: "usage_error", message: "Specify --reaction.", exitCode: .usageError)
@@ -103,12 +113,14 @@ struct Edit: AdvancedWriteCommand {
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup private var recipient: ConversationArgument
+    @OptionGroup private var accountGuard: AccountSelectionGuard
     @Option(help: "Target Message ID.") var message: String
     @Option(help: "Replacement text.") var text: String
     @Flag(help: .hidden) var richFormat = false
     @Option(help: .hidden) var effect: String?
 
     func action() throws -> WriteAction {
+        try accountGuard.check()
         if richFormat { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Rich formatting") }
         if effect != nil { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Message effects") }
         return .edit(target: try recipient.resolve(), message: message, text: text)
@@ -120,10 +132,12 @@ struct UndoSend: AdvancedWriteCommand {
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup private var recipient: ConversationArgument
+    @OptionGroup private var accountGuard: AccountSelectionGuard
     @Option(help: "Target Message ID.") var message: String
     @Flag(help: .hidden) var forMe = false
 
     func action() throws -> WriteAction {
+        try accountGuard.check()
         if forMe { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Delete for me") }
         return .undoSend(target: try recipient.resolve(), message: message)
     }
@@ -134,8 +148,12 @@ struct NotifyAnyway: AdvancedWriteCommand {
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup private var recipient: ConversationArgument
+    @OptionGroup private var accountGuard: AccountSelectionGuard
 
-    func action() throws -> WriteAction { .notifyAnyway(target: try recipient.resolve()) }
+    func action() throws -> WriteAction {
+        try accountGuard.check()
+        return .notifyAnyway(target: try recipient.resolve())
+    }
 }
 
 enum BatchWriteVerb: String, Codable {
@@ -157,11 +175,13 @@ enum BatchWriteVerb: String, Codable {
 
 protocol BatchWriteCommand: AdvancedWriteCommand {
     static var verb: BatchWriteVerb { get }
+    var accountGuard: AccountSelectionGuard { get }
     var targets: [String] { get }
 }
 
 extension BatchWriteCommand {
     func action() throws -> WriteAction {
+        try accountGuard.check()
         guard !targets.isEmpty else {
             throw GrannyError(code: "usage_error", message: "Specify at least one target.", exitCode: .usageError)
         }
@@ -174,6 +194,7 @@ struct MarkRead: BatchWriteCommand {
     static let configuration = CommandConfiguration(abstract: "Mark Conversations as read.")
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
+    @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
 }
 
@@ -182,6 +203,7 @@ struct MarkUnread: BatchWriteCommand {
     static let configuration = CommandConfiguration(abstract: "Mark Conversations as unread.")
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
+    @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
 }
 
@@ -190,6 +212,7 @@ struct Mute: BatchWriteCommand {
     static let configuration = CommandConfiguration(abstract: "Hide alerts for Conversations.")
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
+    @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
 }
 
@@ -198,6 +221,7 @@ struct Unmute: BatchWriteCommand {
     static let configuration = CommandConfiguration(abstract: "Restore alerts for Conversations.")
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
+    @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
 }
 

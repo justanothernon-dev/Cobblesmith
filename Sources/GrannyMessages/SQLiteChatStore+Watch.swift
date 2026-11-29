@@ -1,5 +1,6 @@
 import Foundation
 import GrannyCore
+import IMessage
 import SQLite3
 
 /// Read-only `ROWID` queries behind `granny messages watch --after-rowid` replay and restore detection.
@@ -21,11 +22,12 @@ extension SQLiteChatStore: MessagesWatchStore {
         if let guids, guids.isEmpty {
             return []
         }
+        // Exclude only tapback/reaction add/remove rows (2000...3007), matching Beeper's live watcher.
         var sql = """
         SELECT message.ROWID, message.guid, chat.guid FROM message
         JOIN chat_message_join ON chat_message_join.message_id = message.ROWID
         JOIN chat ON chat.ROWID = chat_message_join.chat_id
-        WHERE message.ROWID > ? AND COALESCE(message.associated_message_type, 0) = 0
+        WHERE message.ROWID > ? AND NOT (COALESCE(message.associated_message_type, 0) BETWEEN 2000 AND 3007)
         """
         if let guids {
             sql += " AND chat.guid IN (" + Array(repeating: "?", count: guids.count).joined(separator: ", ") + ")"
@@ -60,13 +62,19 @@ extension SQLiteChatStore: MessagesWatchStore {
         }
     }
 
-    /// The `message.ROWID` for a Message GUID, so live events carry the same resume cursor as replay.
+    /// The `message.ROWID` for a Message GUID (including multipart IDs such as `GUID_1`).
     func messageRowId(guid: String) throws -> Int64? {
-        try withReadOnlyDatabase { database in
+        let bare = messageGUID(fromID: guid)
+        return try withReadOnlyDatabase { database in
             let statement = try WatchSQL.prepare(database, sql: "SELECT ROWID FROM message WHERE guid = ? LIMIT 1")
             defer { sqlite3_finalize(statement) }
-            sqlite3_bind_text(statement, 1, guid, -1, WatchSQL.transient)
-            return sqlite3_step(statement) == SQLITE_ROW ? sqlite3_column_int64(statement, 0) : nil
+            sqlite3_bind_text(statement, 1, bare, -1, WatchSQL.transient)
+            let status = sqlite3_step(statement)
+            if status == SQLITE_DONE { return nil }
+            guard status == SQLITE_ROW else {
+                throw WatchSQL.failure(database, context: "read message ROWID")
+            }
+            return sqlite3_column_int64(statement, 0)
         }
     }
 }

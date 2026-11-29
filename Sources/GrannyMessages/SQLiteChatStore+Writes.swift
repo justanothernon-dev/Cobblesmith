@@ -75,7 +75,7 @@ extension SQLiteChatStore {
         """
         let latestSQL = """
         SELECT m.guid FROM chat c JOIN chat_message_join j ON j.chat_id = c.ROWID
-        JOIN message m ON m.ROWID = j.message_id WHERE c.guid = ?
+        JOIN message m ON m.ROWID = j.message_id WHERE c.guid = ? AND m.is_from_me = 1
         ORDER BY j.message_date DESC, j.message_id DESC LIMIT 1
         """
         return try withReadOnlyDatabase { database in

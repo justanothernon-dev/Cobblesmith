@@ -80,8 +80,12 @@ public struct SQLiteChatStore: Sendable {
             )
             defer { sqlite3_finalize(statement) }
             sqlite3_bind_text(statement, 1, attachmentGuid, -1, Self.transientDestructor)
-            guard sqlite3_step(statement) == SQLITE_ROW else {
+            let stepStatus = sqlite3_step(statement)
+            if stepStatus == SQLITE_DONE {
                 return nil
+            }
+            guard stepStatus == SQLITE_ROW else {
+                throw Self.queryError(database, context: "read attachment filename")
             }
             return sqlite3_column_text(statement, 0).map { String(cString: $0) }
         }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import GrannyCore
 import IMessage
@@ -12,6 +13,11 @@ final class BeeperPlatformSession: @unchecked Sendable {
     private let lock = NSLock()
     private var platformAPI: PlatformAPI?
     private var bootstrapped = false
+    private var errorObserver: (@Sendable (String) -> Void)?
+
+    func setErrorObserver(_ observer: (@Sendable (String) -> Void)?) {
+        lock.withLock { errorObserver = observer }
+    }
 
     func api(stateDirectory: URL) throws -> PlatformAPI {
         lock.lock()
@@ -29,25 +35,37 @@ final class BeeperPlatformSession: @unchecked Sendable {
             )
             bootstrapped = true
         }
-        let created = try PlatformAPI(accountID: "granny-messages", reportErrorMessage: { message in
-            FileHandle.standardError.write(Data("granny messages: \(message)\n".utf8))
+        let created = try PlatformAPI(accountID: "granny-messages", reportErrorMessage: { [weak self] message in
+            let observer = self?.lock.withLock { self?.errorObserver }
+            if let observer {
+                observer(message)
+            } else {
+                FileHandle.standardError.write(Data("granny messages: \(message)\n".utf8))
+            }
         })
         platformAPI = created
         return created
     }
 
-    /// Disposes the API unless the shared `$TMPDIR/platform-imessage` folder holds files.
-    /// Reads never write there, so any files belong to another Beeper process; `dispose()` would delete them.
+    /// True only when `$TMPDIR/platform-imessage` is confirmed absent (`ENOENT`), so calling Beeper's
+    /// `dispose()` cannot race with or remove another process's temporary attachments.
+    static func isSharedAttachmentDirectoryAbsent() -> Bool {
+        let sharedDirectory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("platform-imessage", isDirectory: true)
+        var info = stat()
+        return lstat(sharedDirectory.path, &info) != 0 && errno == ENOENT
+    }
+
+    /// Stops any active watcher and disposes Beeper only when the shared temp directory does not exist.
     func shutdown() async {
         let api: PlatformAPI? = lock.withLock {
+            errorObserver = nil
             defer { platformAPI = nil }
             return platformAPI
         }
         guard let api else { return }
-        let sharedDirectory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("platform-imessage", isDirectory: true)
-        let sharedFiles = (try? FileManager.default.contentsOfDirectory(atPath: sharedDirectory.path)) ?? []
-        guard sharedFiles.isEmpty else { return }
+        await IMessageHost.stopEventWatching()
+        guard Self.isSharedAttachmentDirectoryAbsent() else { return }
         try? await api.dispose()
     }
 }
@@ -55,10 +73,10 @@ final class BeeperPlatformSession: @unchecked Sendable {
 /// Live `MessagesReadEngine` backed by `beeper/platform-imessage`. Reads only: it never calls
 /// `onThreadSelected`, sends read receipts, or changes unread state.
 public struct LiveBeeperMessagesEngine: MessagesReadEngine {
-    private let stateDirectory: URL
-    private let chatStore: SQLiteChatStore
-    private let homeDirectoryURL: URL
-    private let extendedHistory: Bool
+    let stateDirectory: URL
+    let chatStore: SQLiteChatStore
+    let homeDirectoryURL: URL
+    let extendedHistory: Bool
 
     public init(
         stateDirectory: URL = Self.defaultStateDirectory(),
@@ -82,18 +100,36 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
     public func listConversations() async throws -> [EngineConversationSnapshot] {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
         var snapshots: [EngineConversationSnapshot] = []
+        var seen = Set<String>()
         var pagination: PlatformSDK.PaginationArg?
+        var pageError: ConversationInlineError?
         while true {
-            let page = try await api.getThreads(folderName: "normal", pagination: pagination)
-            snapshots += page.items.map(Self.snapshot(thread:))
-            guard page.hasMore, let cursor = page.oldestCursor else { break }
-            pagination = PlatformSDK.PaginationArg(cursor: cursor, direction: .before)
+            do {
+                let page = try await api.getThreads(folderName: "normal", pagination: pagination)
+                for thread in page.items where seen.insert(thread.id).inserted {
+                    snapshots.append(Self.snapshot(thread: thread))
+                }
+                guard page.hasMore, let cursor = page.oldestCursor else { break }
+                // Beeper's thread cursor is strict (`msgDate < cursor`); recover any chats tied at the boundary.
+                if let rawDate = Int64(cursor),
+                   let tied = try? chatStore.conversationGuids(atLatestRawDate: rawDate) {
+                    let missing = Set(tied).subtracting(seen)
+                    if !missing.isEmpty {
+                        let recovered = try await listConversations(matchingIDs: missing)
+                        for item in recovered where seen.insert(item.id).inserted { snapshots.append(item) }
+                    }
+                }
+                pagination = PlatformSDK.PaginationArg(cursor: cursor, direction: .before)
+            } catch {
+                if snapshots.isEmpty { throw error }
+                pageError = ConversationInlineError(code: "messages_page_failed", message: error.localizedDescription)
+                break
+            }
         }
-        if extendedHistory {
-            let ids = Set(try await api.getThreadIDs())
-            snapshots += try await listConversations(matchingIDs: ids.subtracting(snapshots.map(\.id)))
+        if let pageError {
+            snapshots.append(EngineConversationSnapshot(id: "_page_incomplete", loadError: pageError))
         }
-        return snapshots
+        return enrichConversations(snapshots)
     }
 
     public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
@@ -110,7 +146,7 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
                 snapshots.append(EngineConversationSnapshot(id: id, loadError: inline))
             }
         }
-        return snapshots
+        return enrichConversations(snapshots)
     }
 
     public func storageGuid(for message: EngineMessageSnapshot) -> String {
@@ -118,71 +154,16 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
     }
 
     public func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] {
-        let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
-        let first = try await api.getMessages(threadID: conversationId, pagination: nil)
         if extendedHistory {
-            return try await history(api, firstPage: first, conversationID: conversationId)
-        }
-        return first.items.map { Self.snapshot(message: $0, threadId: conversationId) }
-    }
-
-    private func history(
-        _ api: PlatformAPI,
-        firstPage: PlatformSDK.Paginated<PlatformSDK.Message>,
-        conversationID: String
-    ) async throws -> [EngineMessageSnapshot] {
-        var page = firstPage
-        var messages: [PlatformSDK.Message] = []
-        var previousDate: Int64?
-        while true {
-            messages += page.items
-            guard page.hasMore else { break }
-            guard let rawDate = page.items.compactMap({ $0.cursor.flatMap(Int64.init) }).min(),
-                  previousDate.map({ rawDate < $0 }) ?? true else {
-                throw GrannyError(
-                    code: "messages_history_incomplete", message: "Could not continue reading Conversation history.",
-                    exitCode: .runtimeOrUncertainFailure
-                )
-            }
-            messages += try await recoverBoundary(
-                api, page: page.items, rawDate: rawDate, conversationID: conversationID
-            )
-            previousDate = rawDate
-            page = try await api.getMessages(
-                threadID: conversationID,
-                pagination: PlatformSDK.PaginationArg(cursor: String(rawDate), direction: .before)
+            return try await fetchBoundedMessages(
+                conversationId: conversationId,
+                request: MessageHistoryRequest()
             )
         }
-        return messages.map { message in
-            Self.snapshot(message: message, threadId: conversationID, useRawDate: true)
-        }
-    }
-
-    private func recoverBoundary(
-        _ api: PlatformAPI,
-        page: [PlatformSDK.Message],
-        rawDate: Int64,
-        conversationID: String
-    ) async throws -> [PlatformSDK.Message] {
-        let seen = Set(page.map { messageGUID(fromID: $0.id) })
-        let missing = try chatStore.messageGuids(conversationID: conversationID, rawDate: rawDate)
-            .filter { !seen.contains($0) }
-        guard !missing.isEmpty else { return [] }
-
-        // Read the tie from the other direction to preserve multipart payloads.
-        let reverse = try await api.getMessages(
-            threadID: conversationID,
-            pagination: PlatformSDK.PaginationArg(cursor: String(rawDate - 1), direction: .after)
+        return try await fetchBoundedMessages(
+            conversationId: conversationId,
+            request: MessageHistoryRequest(minTurnCount: MessagesReadService.defaultTurnCount)
         )
-        let missingSet = Set(missing)
-        var recovered = reverse.items.filter { missingSet.contains(messageGUID(fromID: $0.id)) }
-        let recoveredGuids = Set(recovered.map { messageGUID(fromID: $0.id) })
-        for guid in missing where !recoveredGuids.contains(guid) {
-            if let message = try await api.getMessage(threadID: conversationID, messageID: guid) {
-                recovered.append(message)
-            }
-        }
-        return recovered
     }
 
     public func resolveAttachmentPath(
@@ -209,6 +190,55 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
 // MARK: - Beeper to engine snapshot mapping
 
 extension LiveBeeperMessagesEngine {
+    func enrichConversations(_ snapshots: [EngineConversationSnapshot]) -> [EngineConversationSnapshot] {
+        let validIds = snapshots.filter { $0.loadError == nil }.map(\.id)
+        guard !validIds.isEmpty, let metadata = try? chatStore.chatMetadata(guids: validIds) else {
+            return snapshots
+        }
+        return snapshots.map { snap in
+            guard snap.loadError == nil, let meta = metadata[snap.id] else { return snap }
+            return EngineConversationSnapshot(
+                id: snap.id,
+                rowId: meta.rowId,
+                type: snap.type,
+                title: snap.title,
+                timestamp: snap.timestamp,
+                isUnread: snap.isUnread || meta.isUnread,
+                unreadCount: snap.unreadCount,
+                isMarkedUnread: meta.isMarkedUnread,
+                lastActivityIsReactionOnly: meta.isReactionOnly,
+                participants: snap.participants,
+                loadError: snap.loadError
+            )
+        }
+    }
+
+    func enrichMessages(_ messages: [EngineMessageSnapshot]) -> [EngineMessageSnapshot] {
+        guard !messages.isEmpty, let rowIds = try? chatStore.messageRowIds(guids: messages.map(\.id)) else {
+            return messages
+        }
+        return messages.map { msg in
+            let bare = messageGUID(fromID: msg.id)
+            guard let realRowId = rowIds[bare] else { return msg }
+            return EngineMessageSnapshot(
+                id: msg.id,
+                rowId: realRowId,
+                threadId: msg.threadId,
+                timestamp: msg.timestamp,
+                editedTimestamp: msg.editedTimestamp,
+                senderHandle: msg.senderHandle,
+                isFromMe: msg.isFromMe,
+                text: msg.text,
+                attachments: msg.attachments,
+                reactions: msg.reactions,
+                linkedMessageId: msg.linkedMessageId,
+                isDeleted: msg.isDeleted,
+                isAction: msg.isAction,
+                decodeError: msg.decodeError
+            )
+        }
+    }
+
     static func snapshot(thread: PlatformSDK.Thread) -> EngineConversationSnapshot {
         let latest = thread.messages.items.max { $0.timestamp < $1.timestamp }
         return EngineConversationSnapshot(
@@ -219,7 +249,6 @@ extension LiveBeeperMessagesEngine {
             timestamp: thread.timestamp.map(date(milliseconds:)),
             isUnread: thread.isUnread,
             unreadCount: thread.unreadCount ?? 0,
-            // Beeper mirrors `isUnread` into `isMarkedUnread`, so it carries no extra signal here.
             isMarkedUnread: false,
             lastActivityIsReactionOnly: latest.map(isReaction) ?? false,
             participants: thread.participants.items.map {
@@ -281,7 +310,7 @@ extension LiveBeeperMessagesEngine {
         Date(timeIntervalSince1970: Double(milliseconds) / 1000)
     }
 
-    /// Beeper does not expose SQLite row IDs; a stable FNV-1a hash of the ID breaks timestamp ties.
+    /// Fallback tie-breaker when a synthetic/fixture row is absent from `chat.db`.
     static func stableRowId(_ identifier: String) -> Int64 {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         for byte in identifier.utf8 {

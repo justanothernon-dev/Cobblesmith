@@ -32,29 +32,59 @@ public struct MessagesWatchService: Sendable {
         guard options.debounceMilliseconds >= 0 else {
             throw GrannyError(code: "usage_error", message: "--debounce-ms must be 0 or more.", exitCode: .usageError)
         }
-        // Subscribing first lets the stream buffer everything that lands while replay and `ready` are prepared.
-        let (events, inbox) = AsyncStream.makeStream(of: EngineWatchEvent.self)
-        let stop = try await watchEngine.startWatching { inbox.yield($0) }
+        let (events, inbox) = AsyncStream.makeStream(of: WatchInboxItem.self)
+        let (fatalStream, fatalContinuation) = AsyncStream.makeStream(of: String.self)
+        let stop: @Sendable () async -> Void
+        if let extended = watchEngine as? any MessagesWatchExtendedEngine {
+            stop = try await extended.startWatching(
+                onEvent: { inbox.yield(.event($0)) },
+                onWarning: { code, message in inbox.yield(.warning(code: code, message: message)) },
+                onFatalError: { message in
+                    inbox.yield(.warning(code: "watcher_died", message: message))
+                    fatalContinuation.yield(message)
+                    fatalContinuation.finish()
+                }
+            )
+        } else {
+            stop = try await watchEngine.startWatching { inbox.yield(.event($0)) }
+        }
         do {
             let chats = try await chatFilter(options.chatTargets)
             let session = WatchSession(service: self, options: options, chatFilter: chats, emit: emit)
             try await session.replayAndAnnounceReady()
             let pump = Task {
-                for await event in events {
-                    await session.handle(event)
+                for await item in events {
+                    switch item {
+                    case let .event(event): await session.handle(event)
+                    case let .warning(code, message): await session.emitWarning(code, message)
+                    }
                 }
                 await session.flushPending()
             }
-            await waitUntilCancelled()
-            // Stop the source, then let the pump drain what was already delivered before returning.
+            let failed = await waitForStop(waitUntilCancelled: waitUntilCancelled, fatalStream: fatalStream)
+            fatalContinuation.finish()
             await stop()
             inbox.finish()
             await pump.value
-            return .success
+            return failed ? .runtimeOrUncertainFailure : .success
         } catch {
+            fatalContinuation.finish()
             inbox.finish()
             await stop()
             throw error
+        }
+    }
+
+    private func waitForStop(
+        waitUntilCancelled: @escaping @Sendable () async -> Void,
+        fatalStream: AsyncStream<String>
+    ) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await waitUntilCancelled(); return false }
+            group.addTask { for await _ in fatalStream { return true }; return false }
+            let result = await group.next() ?? false
+            group.cancelAll()
+            return result
         }
     }
 
@@ -98,65 +128,6 @@ public struct MessagesWatchService: Sendable {
     }
 }
 
-extension MessagesWatchOptions {
-    /// Parses repeatable or comma-separated `--events` values; nil (no values) means every event type.
-    public static func parseEventTypes(_ raw: [String]) throws -> Set<WatchEventType>? {
-        let names = raw.flatMap { $0.split(separator: ",") }
-            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-            .filter { !$0.isEmpty }
-        guard !names.isEmpty else { return nil }
-        return Set(try names.map { name in
-            guard let type = WatchEventType(rawValue: name) else {
-                throw GrannyError(
-                    code: "usage_error",
-                    message: "Unknown --events type \"\(name)\".",
-                    exitCode: .usageError,
-                    hint: "Use any of: " + WatchEventType.allCases.map(\.rawValue).joined(separator: ", ")
-                )
-            }
-            return type
-        })
-    }
-}
-
-/// One NDJSON line. `replayed` is `true` on a replayed Message and a count on `ready`; `message` is the
-/// Message on Message events and the explanation on `warning`.
-private struct WatchFrame: Encodable {
-    enum Value: Encodable {
-        case flag(Bool)
-        case count(Int)
-        case text(String)
-        case item(MessageItem)
-
-        func encode(to encoder: any Encoder) throws {
-            var container = encoder.singleValueContainer()
-            switch self {
-            case let .flag(value): try container.encode(value)
-            case let .count(value): try container.encode(value)
-            case let .text(value): try container.encode(value)
-            case let .item(value): try container.encode(value)
-            }
-        }
-    }
-
-    let type: WatchEventType
-    let timestamp: String
-    var conversationId: String?
-    var rowId: Int64?
-    var replayed: Value?
-    var message: Value?
-    var messageId: String?
-    var reaction: MessageReactionItem?
-    var unread: Bool?
-    var muted: Bool?
-    var pinned: Bool?
-    var title: String?
-    var participants: [MessageParticipant]?
-    var code: String?
-    var highWaterRowId: Int64?
-    var contactsAccess: String?
-}
-
 /// Owns one run's in-memory state and serializes every emitted line.
 private actor WatchSession {
     private let service: MessagesWatchService
@@ -180,18 +151,31 @@ private actor WatchSession {
         self.emit = emit
     }
 
+    func emitWarning(_ code: String, _ message: String) {
+        warn(code, message)
+    }
+
     /// Replays rows after `--after-rowid` in ascending `ROWID` order, then emits `ready`.
+    /// Never advances `ready.highWaterRowId` past a row whose replay hydration failed.
     func replayAndAnnounceReady() async throws {
-        var highWater = try service.watchStore.currentMaxMessageRowId()
-        if let afterRowId = options.afterRowId, afterRowId > highWater {
-            warn("rowid_reset", "--after-rowid \(afterRowId) is past the newest Messages ROWID \(highWater): the "
+        let currentMax = try service.watchStore.currentMaxMessageRowId()
+        var highWater = currentMax
+        if let afterRowId = options.afterRowId, afterRowId > currentMax {
+            warn("rowid_reset", "--after-rowid \(afterRowId) is past the newest Messages ROWID \(currentMax): the "
                 + "database was restored or reset, so nothing was replayed. Resume from highWaterRowId.")
         } else if let afterRowId = options.afterRowId {
             let rows = try service.watchStore.rowsAfter(rowId: afterRowId, conversationGuids: chatFilter)
+            var checkpoint = afterRowId
+            var firstFailureRowId: Int64?
             for row in rows where !replayedRowIds.contains(row.rowId) {
-                highWater = max(highWater, row.rowId)
-                await replay(row)
+                let succeeded = await replay(row)
+                if succeeded, firstFailureRowId == nil {
+                    checkpoint = max(checkpoint, row.rowId)
+                } else if !succeeded, firstFailureRowId == nil {
+                    firstFailureRowId = row.rowId
+                }
             }
+            highWater = firstFailureRowId == nil ? max(currentMax, checkpoint) : checkpoint
         }
         let probe = try? service.contactResolver.resolveHandles(["contacts-access-probe"]).first
         let access = probe?.contactsAccess ?? .denied
@@ -201,21 +185,37 @@ private actor WatchSession {
         }
         var ready = frame(.ready)
         (ready.highWaterRowId, ready.contactsAccess) = (highWater, access.rawValue)
-        ready.replayed = .count(replayedIds.count)
+        ready.replayed = .count(replayedRowIds.count)
         write(ready)
     }
 
-    private func replay(_ row: ReplayRowSnapshot) async {
-        guard wants(.messageUpserted) else { return }
+    private func replay(_ row: ReplayRowSnapshot) async -> Bool {
+        guard wants(.messageUpserted) else { return true }
         let (engine, chat, guid) = (service.watchEngine, row.conversationId, row.messageGuid)
-        guard let hydrated = try? await engine.hydrateMessage(conversationId: chat, messageGuid: guid) else {
+        let hydratedParts: [EngineMessageSnapshot]
+        do {
+            if let extended = engine as? any MessagesWatchExtendedEngine {
+                hydratedParts = try await extended.hydrateMultipartMessages(conversationId: chat, messageGuid: guid)
+            } else if let single = try await engine.hydrateMessage(conversationId: chat, messageGuid: guid) {
+                hydratedParts = [single]
+            } else {
+                hydratedParts = []
+            }
+        } catch {
             warn("replay_unreadable", "Message \(row.messageGuid) (ROWID \(row.rowId)) could not be read for replay.")
-            return
+            return false
         }
-        // Buffered or later live arrivals of this Message are duplicates of the replayed frame.
+        guard !hydratedParts.isEmpty else {
+            warn("replay_unreadable", "Message \(row.messageGuid) (ROWID \(row.rowId)) could not be read for replay.")
+            return false
+        }
         replayedIds.insert(row.messageGuid)
         replayedRowIds.insert(row.rowId)
-        await emitMessage(.messageUpserted, in: row.conversationId, hydrated, rowId: row.rowId, replayed: true)
+        for part in hydratedParts {
+            replayedIds.insert(part.id)
+            await emitMessage(.messageUpserted, in: row.conversationId, part, rowId: row.rowId, replayed: true)
+        }
+        return true
     }
 
     func handle(_ event: EngineWatchEvent) async {
@@ -337,10 +337,8 @@ private actor WatchSession {
 
     private func item(_ message: EngineMessageSnapshot) -> MessageItem {
         MessageItem(
-            id: message.id,
-            timestamp: MessagesFormatting.timestampString(message.timestamp),
-            sender: message.senderHandle,
-            text: message.text,
+            id: message.id, timestamp: MessagesFormatting.timestampString(message.timestamp),
+            sender: message.senderHandle, text: message.text,
             attachments: message.attachments.map(attachmentItem),
             reactions: message.reactions.map(reactionItem),
             threadRootId: message.linkedMessageId,

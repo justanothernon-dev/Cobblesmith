@@ -1,0 +1,66 @@
+import Foundation
+import GrannyCore
+
+extension MessagesWatchOptions {
+    /// Parses repeatable or comma-separated `--events` values; nil (no values) means every event type.
+    public static func parseEventTypes(_ raw: [String]) throws -> Set<WatchEventType>? {
+        let names = raw.flatMap { $0.split(separator: ",") }
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            .filter { !$0.isEmpty }
+        guard !names.isEmpty else { return nil }
+        return Set(try names.map { name in
+            guard let type = WatchEventType(rawValue: name) else {
+                throw GrannyError(
+                    code: "usage_error",
+                    message: "Unknown --events type \"\(name)\".",
+                    exitCode: .usageError,
+                    hint: "Use any of: " + WatchEventType.allCases.map(\.rawValue).joined(separator: ", ")
+                )
+            }
+            return type
+        })
+    }
+}
+
+enum WatchInboxItem: Sendable {
+    case event(EngineWatchEvent)
+    case warning(code: String, message: String)
+}
+
+/// One NDJSON line. `replayed` is `true` on a replayed Message and a count on `ready`; `message` is the
+/// Message on Message events and the explanation on `warning`.
+struct WatchFrame: Encodable {
+    enum Value: Encodable {
+        case flag(Bool)
+        case count(Int)
+        case text(String)
+        case item(MessageItem)
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.singleValueContainer()
+            switch self {
+            case let .flag(value): try container.encode(value)
+            case let .count(value): try container.encode(value)
+            case let .text(value): try container.encode(value)
+            case let .item(value): try container.encode(value)
+            }
+        }
+    }
+
+    let type: WatchEventType
+    let timestamp: String
+    var conversationId: String?
+    var rowId: Int64?
+    var replayed: Value?
+    var message: Value?
+    var messageId: String?
+    var reaction: MessageReactionItem?
+    var unread: Bool?
+    var muted: Bool?
+    var pinned: Bool?
+    var title: String?
+    var participants: [MessageParticipant]?
+    var code: String?
+    var highWaterRowId: Int64?
+    var contactsAccess: String?
+}

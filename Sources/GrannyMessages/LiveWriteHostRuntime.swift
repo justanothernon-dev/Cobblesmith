@@ -57,6 +57,24 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, Sendable {
         return Set(applications.map(\.processIdentifier))
     }
 
+    func currentHostApplicationSerialNumber() -> String? {
+        serialNumber("ASN", pid: getpid())
+    }
+
+    /// Terminates any secondary Messages process whose LaunchServices `parentASN` proves it was spawned
+    /// by a previous dead write host that crashed before persisting `secondaryMessages`.
+    func terminateOrphanSecondary(parentASN: String) throws {
+        let orphans = processes { _, _ in false }.filter { process in
+            serialNumber("parentASN", pid: process.pid) == parentASN
+        }
+        for orphan in orphans {
+            guard Self.startTime(orphan.pid) == orphan.startTimeEpochSeconds else { continue }
+            guard terminateVerifiedProcess(pid: orphan.pid, expectedStartTime: orphan.startTimeEpochSeconds) else {
+                throw POSIXError(.EBUSY)
+            }
+        }
+    }
+
     /// Persist ownership during a cold launch, even if the host later dies waiting for Beeper's readback.
     func trackSecondaryLaunches() -> @Sendable () -> Void {
         let before = messagesPIDs()
@@ -70,7 +88,7 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, Sendable {
             }
         }
         timer.setEventHandler(handler: inspect)
-        timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
+        timer.schedule(deadline: .now() + .milliseconds(50), repeating: .milliseconds(50))
         timer.resume()
         return {
             timer.cancel()
@@ -88,14 +106,19 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, Sendable {
     }
 
     public func terminateProcess(pid: Int32) -> Bool {
-        guard let owned = listMessagesProcesses().first(where: { $0.pid == pid && $0.isSecondaryMessagesInstance }),
-              Self.startTime(pid) == owned.startTimeEpochSeconds else { return false }
+        guard let owned = listMessagesProcesses().first(where: { $0.pid == pid && $0.isSecondaryMessagesInstance })
+        else { return false }
+        return terminateVerifiedProcess(pid: pid, expectedStartTime: owned.startTimeEpochSeconds)
+    }
+
+    private func terminateVerifiedProcess(pid: Int32, expectedStartTime: Double) -> Bool {
+        guard Self.startTime(pid) == expectedStartTime else { return false }
         guard kill(pid, SIGTERM) == 0 else { return errno == ESRCH }
         for _ in 0..<20 {
-            if Self.startTime(pid) != owned.startTimeEpochSeconds { return true }
+            if Self.startTime(pid) != expectedStartTime { return true }
             Thread.sleep(forTimeInterval: 0.05)
         }
-        guard Self.startTime(pid) == owned.startTimeEpochSeconds else { return true }
+        guard Self.startTime(pid) == expectedStartTime else { return true }
         return kill(pid, SIGKILL) == 0 || errno == ESRCH
     }
 

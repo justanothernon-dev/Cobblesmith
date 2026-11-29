@@ -3,9 +3,22 @@ import GrannyCore
 import IMessage
 import PlatformSDK
 
+protocol MessagesWatchExtendedEngine: MessagesWatchEngine {
+    func startWatching(
+        onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
+        onWarning: @escaping @Sendable (String, String) -> Void,
+        onFatalError: @escaping @Sendable (String) -> Void
+    ) async throws -> @Sendable () async -> Void
+
+    func hydrateMultipartMessages(
+        conversationId: String,
+        messageGuid: String
+    ) async throws -> [EngineMessageSnapshot]
+}
+
 /// Live `MessagesWatchEngine` over Beeper's event watcher. Passive: it subscribes from the current database
 /// state and never calls `onThreadSelected`, so it sends no read receipts and changes no unread state.
-public struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
+public struct LiveBeeperMessagesWatchEngine: MessagesWatchExtendedEngine {
     private static let tapbackKeys = ["dislike", "emphasize", "question", "heart", "laugh", "like"]
 
     private let stateDirectory: URL
@@ -22,10 +35,25 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
     public func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void
     ) async throws -> @Sendable () async -> Void {
+        try await startWatching(onEvent: onEvent, onWarning: { _, _ in }, onFatalError: { _ in })
+    }
+
+    func startWatching(
+        onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
+        onWarning: @escaping @Sendable (String, String) -> Void,
+        onFatalError: @escaping @Sendable (String) -> Void
+    ) async throws -> @Sendable () async -> Void {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
+        BeeperPlatformSession.shared.setErrorObserver { message in
+            if message.localizedCaseInsensitiveContains("event watcher died") {
+                onFatalError(message)
+            } else {
+                onWarning("watcher_warning", message)
+            }
+        }
         api.subscribeToEvents { events in
             for event in events {
-                for mapped in await map(event) {
+                for mapped in await map(event, onWarning: onWarning) {
                     onEvent(mapped)
                 }
             }
@@ -33,7 +61,10 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
         try await api.startEventWatchingFromCurrentState()
         // Stops the watcher only; disposing the API (which clears shared temp attachments) stays with
         // `LiveBeeperMessagesEngine.shutdown()` and its guard.
-        return { await IMessageHost.stopEventWatching() }
+        return {
+            BeeperPlatformSession.shared.setErrorObserver(nil)
+            await IMessageHost.stopEventWatching()
+        }
     }
 
     public func hydrateMessage(conversationId: String, messageGuid: String) async throws -> EngineMessageSnapshot? {
@@ -42,6 +73,29 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
             return nil
         }
         return snapshot(message, threadId: conversationId)
+    }
+
+    /// Hydrates a bare SQLite Message GUID plus any multipart siblings (`GUID_1`, `GUID_2`, ...).
+    func hydrateMultipartMessages(
+        conversationId: String,
+        messageGuid: String
+    ) async throws -> [EngineMessageSnapshot] {
+        let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
+        var parts: [EngineMessageSnapshot] = []
+        if let primary = try await api.getMessage(threadID: conversationId, messageID: messageGuid) {
+            parts.append(snapshot(primary, threadId: conversationId))
+        }
+        // Check multipart suffixes (`_1`, `_2`, ...) until the first gap.
+        var index = 1
+        while index <= 32 {
+            let candidateID = "\(messageGuid)_\(index)"
+            guard let extra = try await api.getMessage(threadID: conversationId, messageID: candidateID) else {
+                break
+            }
+            parts.append(snapshot(extra, threadId: conversationId))
+            index += 1
+        }
+        return parts
     }
 
     public func conversationSnapshot(conversationId: String) async throws -> EngineConversationSnapshot? {
@@ -54,7 +108,10 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
 
 extension LiveBeeperMessagesWatchEngine {
     /// Typing, presence, toast and refresh events carry no Message state and map to nothing.
-    func map(_ event: ServerEvent) async -> [EngineWatchEvent] {
+    func map(
+        _ event: ServerEvent,
+        onWarning: @Sendable (String, String) -> Void = { _, _ in }
+    ) async -> [EngineWatchEvent] {
         switch event {
         case let .upsertMessages(threadID, messages):
             // Reaction rows arrive a second time as action Messages; the reaction events already cover them.
@@ -62,14 +119,7 @@ extension LiveBeeperMessagesWatchEngine {
                 .messageUpserted(conversationId: threadID, message: snapshot($0, threadId: threadID))
             }
         case let .updateMessages(threadID, patches):
-            // Patches are partial, so each one is re-read to emit the whole Message.
-            var updates: [EngineWatchEvent] = []
-            for messageID in patches.compactMap({ $0["id"] as? String }) {
-                if let message = try? await hydrateMessage(conversationId: threadID, messageGuid: messageID) {
-                    updates.append(.messageUpdated(conversationId: threadID, message: message))
-                }
-            }
-            return updates
+            return await mapMessageUpdates(threadID: threadID, patches: patches, onWarning: onWarning)
         case let .deleteMessages(threadID, ids):
             return ids.map { .messageDeleted(conversationId: threadID, messageId: $0) }
         case let .upsertMessageReactions(threadID, messageID, reactions):
@@ -92,6 +142,36 @@ extension LiveBeeperMessagesWatchEngine {
         default:
             return []
         }
+    }
+
+    private func mapMessageUpdates(
+        threadID: String,
+        patches: [[String: Any]],
+        onWarning: @Sendable (String, String) -> Void
+    ) async -> [EngineWatchEvent] {
+        var events: [EngineWatchEvent] = []
+        for patch in patches {
+            guard let messageID = patch["id"] as? String else { continue }
+            // Apple Messages unsends arrive as update patches with `isDeleted: true`.
+            if (patch["isDeleted"] as? Bool) == true {
+                events.append(.messageDeleted(conversationId: threadID, messageId: messageID))
+                continue
+            }
+            do {
+                guard let message = try await hydrateMessage(conversationId: threadID, messageGuid: messageID) else {
+                    onWarning("update_unreadable", "Updated Message \(messageID) could not be read.")
+                    continue
+                }
+                if message.isDeleted {
+                    events.append(.messageDeleted(conversationId: threadID, messageId: message.id))
+                } else {
+                    events.append(.messageUpdated(conversationId: threadID, message: message))
+                }
+            } catch {
+                onWarning("update_unreadable", "Updated Message \(messageID) failed to load: \(error)")
+            }
+        }
+        return events
     }
 
     /// Beeper gives a thread patch as loose JSON; only the fields the watch reports are read from it.

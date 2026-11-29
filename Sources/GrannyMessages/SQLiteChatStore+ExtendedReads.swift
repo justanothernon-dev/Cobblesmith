@@ -1,6 +1,12 @@
 import Foundation
 import SQLite3
 
+struct IndexedSearchRow: Sendable, Equatable {
+    let messageGuid: String
+    let conversationGuid: String
+    let rowId: Int64
+}
+
 extension SQLiteChatStore: MessagesExtendedReadStore {
     public func conversationGuids(matchingHandles handles: Set<String>) throws -> [String] {
         guard !handles.isEmpty else { return [] }
@@ -20,19 +26,53 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
     public func indexedMessageGuids(matching filter: IndexedSearchFilter) throws -> [String]? {
         guard filter.hasMetadata else { return nil }
         guard filter.senderHandles?.isEmpty != true else { return [] }
-        let query = MessageMetadataQuery(filter, selectingConversations: false)
         let guids = try withReadOnlyDatabase { database in
-            try Self.guids(database, sql: query.sql, bindings: query.bindings, handles: filter.senderHandles)
+            let legacy = try Self.hasLegacySecondDates(database)
+            let query = MessageMetadataQuery(filter, selecting: .messageGuids, useLegacyNormalization: legacy)
+            return try Self.guids(database, sql: query.sql, bindings: query.bindings, handles: filter.senderHandles)
         }
         var seen = Set<String>()
         return guids.filter { seen.insert($0).inserted }
     }
 
-    // The same metadata predicate lets live search skip chats with no eligible messages.
-    func indexedConversationGuids(matching filter: IndexedSearchFilter) throws -> Set<String> {
-        let query = MessageMetadataQuery(filter, selectingConversations: true)
+    /// Returns `(messageGuid, conversationGuid, rowId)` ordered newest-first using index-friendly predicates.
+    func indexedSearchRows(matching filter: IndexedSearchFilter, limit: Int? = nil) throws -> [IndexedSearchRow] {
+        guard filter.senderHandles?.isEmpty != true else { return [] }
         return try withReadOnlyDatabase { database in
-            Set(try Self.guids(database, sql: query.sql, bindings: query.bindings, handles: filter.senderHandles))
+            let legacy = try Self.hasLegacySecondDates(database)
+            let query = MessageMetadataQuery(
+                filter, selecting: .searchRows(limit: limit), useLegacyNormalization: legacy
+            )
+            return try Self.withHandleMatcher(database, handles: filter.senderHandles) {
+                let statement = try Self.prepare(database, sql: query.sql)
+                defer { sqlite3_finalize(statement) }
+                for (offset, binding) in query.bindings.enumerated() {
+                    guard binding.bind(to: statement, at: Int32(offset + 1)) == SQLITE_OK else {
+                        throw Self.queryError(database, context: "bind indexed search filter")
+                    }
+                }
+                var rows: [IndexedSearchRow] = []
+                var seen = Set<String>()
+                var status = sqlite3_step(statement)
+                while status == SQLITE_ROW {
+                    if let msgPtr = sqlite3_column_text(statement, 0),
+                       let chatPtr = sqlite3_column_text(statement, 1) {
+                        let msgGuid = String(cString: msgPtr)
+                        if seen.insert(msgGuid).inserted {
+                            rows.append(IndexedSearchRow(
+                                messageGuid: msgGuid,
+                                conversationGuid: String(cString: chatPtr),
+                                rowId: sqlite3_column_int64(statement, 2)
+                            ))
+                        }
+                    }
+                    status = sqlite3_step(statement)
+                }
+                guard status == SQLITE_DONE else {
+                    throw Self.queryError(database, context: "read indexed search rows")
+                }
+                return rows
+            }
         }
     }
 
@@ -48,6 +88,20 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
                 """
             return try Self.guids(database, sql: sql, bindings: [.text(conversationID), .integer(rawDate)])
         }
+    }
+
+    /// Instant O(1) index probe on `message_idx_date` to see if legacy Cocoa-second rows exist.
+    private static func hasLegacySecondDates(_ database: OpaquePointer) throws -> Bool {
+        let threshold = MessagesFormatting.cocoaSecondsThreshold
+        let sql = "SELECT 1 FROM message WHERE date BETWEEN ? AND ? AND date != 0 LIMIT 1"
+        let statement = try prepare(database, sql: sql)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, -threshold)
+        sqlite3_bind_int64(statement, 2, threshold)
+        let status = sqlite3_step(statement)
+        if status == SQLITE_ROW { return true }
+        guard status == SQLITE_DONE else { throw queryError(database, context: "probe date scale") }
+        return false
     }
 
     private static func guids(
@@ -84,7 +138,6 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
     ) throws -> Result {
         guard let handles else { return try body() }
         let keys = NSSet(set: Set(handles.flatMap(MessagesHandle.keys)))
-        // The binding stays alive until the statement finishes and the function is unregistered.
         let data = Unmanaged.passUnretained(keys).toOpaque()
         let status = sqlite3_create_function_v2(
             database, "granny_matches_handle", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, data,
@@ -121,9 +174,13 @@ private enum SQLBinding {
 }
 
 private struct MessageMetadataQuery {
-    // Older databases store Cocoa seconds. Normalize to integer nanoseconds for filtering and sorting.
+    enum Selection {
+        case messageGuids
+        case searchRows(limit: Int?)
+    }
+
     private static let secondsThreshold = MessagesFormatting.cocoaSecondsThreshold
-    private static let date = """
+    private static let legacyDate = """
         (CASE WHEN message.date BETWEEN -\(secondsThreshold) AND \(secondsThreshold)
               THEN message.date * 1000000000 ELSE message.date END)
         """
@@ -131,9 +188,36 @@ private struct MessageMetadataQuery {
     let sql: String
     let bindings: [SQLBinding]
 
-    init(_ filter: IndexedSearchFilter, selectingConversations: Bool) {
+    init(_ filter: IndexedSearchFilter, selecting: Selection, useLegacyNormalization: Bool) {
         var conditions = ["message.guid IS NOT NULL"]
         var bindings: [SQLBinding] = []
+        Self.appendCoreConditions(filter, into: &conditions, bindings: &bindings)
+        Self.appendDateConditions(filter, legacy: useLegacyNormalization, into: &conditions, bindings: &bindings)
+        self.bindings = bindings
+        let orderColumn = useLegacyNormalization ? Self.legacyDate : "message.date"
+        let columns: String
+        let limitClause: String
+        switch selecting {
+        case .messageGuids:
+            columns = "message.guid"
+            limitClause = ""
+        case .searchRows(let limit):
+            columns = "message.guid, chat.guid, message.ROWID"
+            limitClause = limit.map { " LIMIT \($0)" } ?? ""
+        }
+        sql = """
+            SELECT \(columns)
+            FROM message
+            JOIN chat_message_join ON chat_message_join.message_id = message.ROWID
+            JOIN chat ON chat.ROWID = chat_message_join.chat_id
+            WHERE \(conditions.joined(separator: " AND "))
+            ORDER BY \(orderColumn) DESC, message.ROWID DESC\(limitClause)
+            """
+    }
+
+    private static func appendCoreConditions(
+        _ filter: IndexedSearchFilter, into conditions: inout [String], bindings: inout [SQLBinding]
+    ) {
         if let guid = filter.conversationGuid {
             conditions.append("chat.guid = ?")
             bindings.append(.text(guid))
@@ -145,27 +229,35 @@ private struct MessageMetadataQuery {
             conditions.append("message.is_from_me = ?")
             bindings.append(.integer(fromMe ? 1 : 0))
         }
-        if let since = filter.since {
-            conditions.append("\(Self.date) / 1000000000.0 >= ?")
-            bindings.append(.real(since.timeIntervalSinceReferenceDate))
-        }
-        if let before = filter.before {
-            conditions.append("\(Self.date) / 1000000000.0 <= ?")
-            bindings.append(.real(before.timeIntervalSinceReferenceDate))
-        }
         if filter.mediaOnly {
             conditions.append("message.cache_has_attachments = 1")
         }
-        self.bindings = bindings
-        let columns = selectingConversations ? "DISTINCT chat.guid" : "message.guid"
-        let order = selectingConversations ? "" : "ORDER BY \(Self.date) DESC, message.ROWID DESC"
-        sql = """
-            SELECT \(columns)
-            FROM message
-            JOIN chat_message_join ON chat_message_join.message_id = message.ROWID
-            JOIN chat ON chat.ROWID = chat_message_join.chat_id
-            WHERE \(conditions.joined(separator: " AND "))
-            \(order)
-            """
+    }
+
+    private static func appendDateConditions(
+        _ filter: IndexedSearchFilter, legacy: Bool, into conditions: inout [String], bindings: inout [SQLBinding]
+    ) {
+        if let since = filter.since {
+            if legacy {
+                conditions.append("\(legacyDate) / 1000000000.0 >= ?")
+                bindings.append(.real(since.timeIntervalSinceReferenceDate))
+            } else {
+                conditions.append("message.date >= ?")
+                bindings.append(.integer(cocoaNanoseconds(since, rounding: .down)))
+            }
+        }
+        if let before = filter.before {
+            if legacy {
+                conditions.append("\(legacyDate) / 1000000000.0 <= ?")
+                bindings.append(.real(before.timeIntervalSinceReferenceDate))
+            } else {
+                conditions.append("message.date <= ?")
+                bindings.append(.integer(cocoaNanoseconds(before, rounding: .up)))
+            }
+        }
+    }
+
+    private static func cocoaNanoseconds(_ date: Date, rounding: FloatingPointRoundingRule) -> Int64 {
+        Int64((date.timeIntervalSinceReferenceDate * 1_000_000_000).rounded(rounding))
     }
 }

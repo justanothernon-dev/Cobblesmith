@@ -187,8 +187,64 @@ struct WriteInvocation: Codable, Sendable {
             // Beeper caches its controller for the lifetime of the process. No dispatch occurred.
             _ = try client.stopHost()
             try startIfNeeded(client)
-            return try client.send(request).cliResult
+            do {
+                return try client.send(request).cliResult
+            } catch let disconnect as WriteHostPostDispatchDisconnectError {
+                return try postDispatchDisconnectResult(disconnect)
+            }
+        } catch let disconnect as WriteHostPostDispatchDisconnectError {
+            return try postDispatchDisconnectResult(disconnect)
         }
+    }
+
+    private func postDispatchDisconnectResult(
+        _ error: WriteHostPostDispatchDisconnectError
+    ) throws -> PermissionHostOneShotResult {
+        let meta = GrannyMeta(command: "messages \(action.name)", dryRun: false)
+        let hint = "The write host disconnected after receiving this request (\(error.detail)). "
+            + "Inspect Messages before retrying."
+        let receipts = disconnectedReceipts(hint: hint)
+        let envelope = GrannyResponseEnvelope(meta: meta, results: receipts)
+        let json = try GrannyJSON.encodeToString(envelope, preservingFalseFor: receiptBooleans)
+        return .init(exitCode: GrannyExitCode.runtimeOrUncertainFailure.rawValue,
+                     stdout: Data((json + "\n").utf8), stderr: Data())
+    }
+
+    private func disconnectedReceipts(hint: String) -> [WriteReceiptItem] {
+        switch action {
+        case let .send(target, texts, file, _):
+            let kinds = (file == nil ? [] : ["file"]) + texts.map { _ in "text" }
+            return kinds.map { kind in
+                WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
+                                 warning: "write_host_disconnected", hint: hint,
+                                 nextCommand: Self.threadNextCommand(target), itemKind: kind)
+            }
+        case .new:
+            return [WriteReceiptItem(status: "uncertain", retrySafe: false, warning: "write_host_disconnected",
+                                     hint: hint, nextCommand: "granny messages recent")]
+        case let .reply(target, message, _, _, _),
+             let .reaction(target, message, _, _),
+             let .edit(target, message, _),
+             let .undoSend(target, message):
+            return [WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
+                                     targetMessageId: message, warning: "write_host_disconnected", hint: hint,
+                                     nextCommand: Self.threadNextCommand(target))]
+        case let .batch(_, targets):
+            return targets.map { target in
+                WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
+                                 warning: "write_host_disconnected", hint: hint,
+                                 nextCommand: Self.threadNextCommand(target))
+            }
+        case let .notifyAnyway(target):
+            return [WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
+                                     warning: "write_host_disconnected", hint: hint,
+                                     nextCommand: Self.threadNextCommand(target))]
+        }
+    }
+
+    private static func threadNextCommand(_ target: String) -> String {
+        let quoted = "'" + target.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return "granny messages thread \(quoted)"
     }
 
     private func startIfNeeded(_ client: MessagesWriteHostClient) throws {
@@ -283,13 +339,7 @@ struct ServeWriteHost: GrannyCommand {
         let server = MessagesWriteHostServer(
             paths: paths, runtime: runtime,
             idleTimeoutSeconds: try GrannyConfigLoader.load().resolvedWriteHostIdleSeconds,
-            onDispose: {
-                do {
-                    try await engine.dispose()
-                } catch {
-                    FileHandle.standardError.write(Data("Write host cleanup failed: \(error)\n".utf8))
-                }
-            },
+            onDisposeThrowing: { try await engine.dispose() },
             handler: { request in
                 do {
                     let invocation = try JSONDecoder().decode(WriteInvocation.self, from: request.payload)

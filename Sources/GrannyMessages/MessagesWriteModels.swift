@@ -16,6 +16,7 @@ public struct WriteReceiptItem: Codable, Sendable, Equatable {
     public let nextCommand: String?
     public let itemKind: String?
     public let error: ConversationInlineError?
+    public let candidates: [GrannyCandidate]?
 
     public init(
         conversationId: String? = nil,
@@ -30,7 +31,8 @@ public struct WriteReceiptItem: Codable, Sendable, Equatable {
         hint: String? = nil,
         nextCommand: String? = nil,
         itemKind: String? = nil,
-        error: ConversationInlineError? = nil
+        error: ConversationInlineError? = nil,
+        candidates: [GrannyCandidate]? = nil
     ) {
         self.conversationId = conversationId
         self.status = status
@@ -45,6 +47,7 @@ public struct WriteReceiptItem: Codable, Sendable, Equatable {
         self.nextCommand = nextCommand
         self.itemKind = itemKind
         self.error = error
+        self.candidates = candidates
     }
 }
 

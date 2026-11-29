@@ -74,7 +74,7 @@ public struct MessagesReadService: Sendable {
             candidates = Array(candidates.prefix(max(Self.unreadDefaultCount, activeCount)))
         }
         let page = try Self.page(candidates, options: options, defaultLimit: candidates.count)
-        let loaded = await load(page.items)
+        let loaded = await load(page.items, window: window)
         return render(loaded, window: window, meta: MetaSeed(command: "messages unread", nextCursor: page.nextCursor))
     }
 
@@ -88,7 +88,7 @@ public struct MessagesReadService: Sendable {
             return stamp >= (window.since ?? .distantPast) && stamp <= (window.upper ?? .distantFuture)
         }
         let page = try Self.page(candidates, options: options, defaultLimit: Self.recentDefaultCount)
-        let loaded = await load(page.items)
+        let loaded = await load(page.items, window: window)
         return render(loaded, window: window, meta: MetaSeed(command: "messages recent", nextCursor: page.nextCursor))
     }
 
@@ -110,7 +110,9 @@ public struct MessagesReadService: Sendable {
                 nextCursor = owed.last.map { MessagesCursor(conversation: $0.snapshot).token }
                 break
             }
-            let loaded = await load(conversation)
+            let loaded = await load(conversation, request: MessageHistoryRequest(
+                minTimestamp: window.lower, maxTimestamp: window.upper, minTurnCount: Self.defaultTurnCount
+            ))
             if loaded.error == nil && !Self.otherPartySpokeLast(loaded.messages) {
                 continue
             }
@@ -144,20 +146,34 @@ extension MessagesReadService {
         var skippedAutomated: Int?
     }
 
-    private func load(_ conversations: [EngineConversationSnapshot]) async -> [LoadedConversation] {
+    private func load(
+        _ conversations: [EngineConversationSnapshot],
+        window: ReadWindow
+    ) async -> [LoadedConversation] {
+        let request = MessageHistoryRequest(
+            minTimestamp: window.lower, maxTimestamp: window.upper, minTurnCount: Self.defaultTurnCount
+        )
         var loaded: [LoadedConversation] = []
         for conversation in conversations {
-            loaded.append(await load(conversation))
+            loaded.append(await load(conversation, request: request))
         }
         return loaded
     }
 
-    func load(_ conversation: EngineConversationSnapshot) async -> LoadedConversation {
+    func load(
+        _ conversation: EngineConversationSnapshot,
+        request: MessageHistoryRequest? = nil
+    ) async -> LoadedConversation {
         if let loadError = conversation.loadError {
             return LoadedConversation(snapshot: conversation, messages: [], error: loadError)
         }
         do {
-            let messages = try await engine.listMessages(conversationId: conversation.id)
+            let messages: [EngineMessageSnapshot]
+            if let request, let accelerated = engine as? any MessagesAcceleratedReadEngine {
+                messages = try await accelerated.listMessages(conversationId: conversation.id, request: request)
+            } else {
+                messages = try await engine.listMessages(conversationId: conversation.id)
+            }
             return LoadedConversation(snapshot: conversation, messages: messages, error: nil)
         } catch let error as GrannyError {
             let inline = ConversationInlineError(code: error.code, message: error.message)
@@ -173,7 +189,8 @@ extension MessagesReadService {
         window: ReadWindow,
         meta seed: MetaSeed
     ) -> MessagesReadOutput<ConversationReadItem> {
-        let drafts = loaded.map { makeItem($0, window: window) }
+        var attachmentWarnings: [String] = []
+        let drafts = loaded.map { makeItem($0, window: window, attachmentWarnings: &attachmentWarnings) }
         let handles = GrannyDeduplication.deduplicate(drafts.flatMap { $0.participants.map(\.handle) }, by: \.self)
         let resolutions = (try? contactResolver.resolveHandles(handles)) ?? []
         var names: [String: String] = [:]
@@ -183,10 +200,12 @@ extension MessagesReadService {
         let items = drafts.map { $0.namingParticipants(names) }
         let warnings = loaded.compactMap { entry in
             entry.error.map { "Conversation \(entry.snapshot.id) could not be read (\($0.code)): \($0.message)" }
-        }
+        } + attachmentWarnings
+        let contactsAccess = resolutions.first?.contactsAccess.rawValue
+            ?? contactResolver.authorizationStatus().rawValue
         let meta = GrannyMeta(
             command: seed.command,
-            contactsAccess: resolutions.first?.contactsAccess.rawValue,
+            contactsAccess: contactsAccess,
             partial: !warnings.isEmpty,
             warnings: warnings,
             nextCursor: seed.nextCursor,
@@ -199,11 +218,15 @@ extension MessagesReadService {
         )
     }
 
-    private func makeItem(_ loaded: LoadedConversation, window: ReadWindow) -> ConversationReadItem {
+    private func makeItem(
+        _ loaded: LoadedConversation,
+        window: ReadWindow,
+        attachmentWarnings: inout [String]
+    ) -> ConversationReadItem {
         let inWindow = loaded.messages.filter { !$0.isAction && window.contains($0.timestamp) }
         let groups = Self.groupTurns(inWindow).suffix(Self.defaultTurnCount)
         return MessagesReadRendering(engine: engine).conversation(
-            loaded.snapshot, groups: Array(groups), error: loaded.error
+            loaded.snapshot, groups: Array(groups), error: loaded.error, attachmentWarnings: &attachmentWarnings
         )
     }
 }
@@ -219,10 +242,20 @@ extension MessagesReadService {
 
         init(options: MessagesReadOptions, now: Date) throws {
             self.now = now
-            let contextStart = try MessagesTimeParser.parse(options.contextSince ?? "5d", now: now)
+            let explicitContext = try options.contextSince.map { try MessagesTimeParser.parse($0, now: now) }
+            let defaultContext = try MessagesTimeParser.parse("5d", now: now)
             since = try options.since.map { try MessagesTimeParser.parse($0, now: now) }
             upper = try options.before.map { try MessagesTimeParser.parse($0, now: now) }
-            lower = since ?? contextStart
+            switch (since, explicitContext) {
+            case let (sinceDate?, contextDate?):
+                lower = max(sinceDate, contextDate)
+            case let (sinceDate?, nil):
+                lower = sinceDate
+            case let (nil, contextDate?):
+                lower = contextDate
+            case (nil, nil):
+                lower = defaultContext
+            }
         }
 
         func contains(_ date: Date) -> Bool {

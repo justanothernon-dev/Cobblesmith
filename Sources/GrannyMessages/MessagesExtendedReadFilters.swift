@@ -11,6 +11,16 @@ struct MessageReadWindow {
         self.cursor = try cursor.map(MessagesCursor.init(token:))
     }
 
+    var effectiveUpperBound: Date? {
+        let cursorDate = cursor.map { Date(timeIntervalSince1970: Double($0.timestampMs) / 1000) }
+        switch (before, cursorDate) {
+        case let (lhs?, rhs?): return min(lhs, rhs)
+        case let (lhs?, nil): return lhs
+        case let (nil, rhs?): return rhs
+        case (nil, nil): return nil
+        }
+    }
+
     func contains(_ message: EngineMessageSnapshot) -> Bool {
         if let since, message.timestamp < since { return false }
         if let before, message.timestamp > before { return false }

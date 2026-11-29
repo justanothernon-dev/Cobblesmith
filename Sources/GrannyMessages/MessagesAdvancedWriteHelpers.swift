@@ -16,6 +16,9 @@ extension MessagesAdvancedWriteService {
 
     public static func reactionKey(_ value: String) throws -> String {
         let lower = value.lowercased()
+        if lower == "sticker" {
+            throw unsupportedSIPOnError(feature: "Sticker reactions")
+        }
         if ["heart", "like", "dislike", "laugh", "emphasize", "question"].contains(lower) { return lower }
         let scalars = value.unicodeScalars
         // ASCII digits, # and * have the emoji property only as bases for keycap sequences.
@@ -39,10 +42,7 @@ extension MessagesAdvancedWriteService {
     }
 
     func requireUnlocked() throws {
-        if runtime.isScreenLocked() {
-            throw GrannyError(code: "screen_locked", message: "Messages requires an unlocked screen.",
-                             exitCode: .permissionOrGuardBlocked, retrySafe: true, hint: "Unlock the screen and retry.")
-        }
+        if runtime.isScreenLocked() { throw MessagesWriteShared.screenLockedError() }
     }
 
     func metadata(_ verb: String, dryRun: Bool?) -> GrannyMeta {
@@ -50,53 +50,16 @@ extension MessagesAdvancedWriteService {
     }
 
     func conversation(_ raw: String) async throws -> String {
-        let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let missing = GrannyError(code: "target_not_found", message: "No matching Conversation.",
-                                  exitCode: .notFound, retrySafe: true)
-        guard !query.isEmpty else { throw missing }
-        if query.contains(";"), let indexed = readEngine as? any WriteConversationLookup {
-            guard let chat = try await indexed.lookupConversation(query) else { throw missing }
-            return chat.id
-        }
-        let chats = try await readEngine.listConversations()
-        if chats.contains(where: { $0.id == query }) { return query }
-        guard !query.contains(";") else { throw missing }
-        let handles: [String]
-        if MessagesHandle.looksLikeHandle(query) {
-            handles = [query]
-        } else {
-            let card = try contactResolver.resolveByName(query)
-            handles = card.phoneHandles + card.emailHandles
-        }
-        let normalized = Set(handles.map(SQLiteChatStore.normalizedHandle))
-        let matches = chats.filter { chat in
-            let peers = chat.participants.filter { !$0.isSelf }
-            return chat.type == "single" && peers.count == 1 && peers.contains {
-                normalized.contains(SQLiteChatStore.normalizedHandle($0.handle))
-            }
-        }
-        guard let match = matches.first else { throw missing }
-        guard matches.count == 1 else {
-            throw GrannyError(code: "ambiguous_target", message: "Multiple Conversations match.",
-                             exitCode: .ambiguousTarget, retrySafe: true, hint: "Choose one Conversation ID.",
-                             candidates: matches.map { .init(id: $0.id, displayName: $0.title ?? $0.id) })
-        }
-        return match.id
+        try await MessagesWriteShared.resolveConversationTarget(
+            raw, readEngine: readEngine, contactResolver: contactResolver
+        )
     }
 
     func cleanup(_ target: String, enabled: Bool?) async -> (marked: Bool, warning: String?) {
-        guard enabled ?? config.messages.autoMarkRead else { return (false, nil) }
-        do {
-            guard try await writeEngine.isConversationUnread(conversationId: target) else { return (false, nil) }
-            try requireUnlocked()
-            try await writeEngine.sendReadReceipt(conversationId: target)
-            if try await writeEngine.isConversationUnread(conversationId: target) {
-                return (false, "Conversation remains unread after cleanup.")
-            }
-            return (true, nil)
-        } catch {
-            return (false, "Read receipt cleanup failed: \(error.localizedDescription)")
-        }
+        await MessagesWriteShared.clearUnreadIfNeeded(
+            target: target, enabled: enabled, autoMarkRead: config.messages.autoMarkRead,
+            writeEngine: writeEngine, runtime: runtime
+        )
     }
 
     func single(
@@ -104,6 +67,13 @@ extension MessagesAdvancedWriteService {
         dispatch: (String) async throws -> Void
     ) async throws -> MessagesWriteOutput<WriteReceiptItem> {
         let target = try await conversation(raw)
+        if let message {
+            guard let found = try await writeEngine.lookupMessage(conversationId: target, messageId: message),
+                  found.threadId == target else {
+                throw GrannyError(code: "message_not_found", message: "Message missing from Conversation.",
+                                  exitCode: .notFound, retrySafe: true)
+            }
+        }
         if meta.dryRun {
             return .init(meta: meta, results: [.init(conversationId: target, status: "dry_run",
                                                      targetMessageId: message, hint: "Would run \(meta.command).")])
@@ -112,6 +82,7 @@ extension MessagesAdvancedWriteService {
         do {
             try await dispatch(target)
         } catch {
+            if MessagesWriteShared.isPreDispatchPermissionOrGuard(error) { throw error }
             return .init(meta: meta, results: [uncertain(meta, target, message, error)],
                          exitCode: .runtimeOrUncertainFailure)
         }
@@ -128,7 +99,7 @@ extension MessagesAdvancedWriteService {
         let detail = error.localizedDescription
         return .init(conversationId: target, status: "uncertain", retrySafe: false, targetMessageId: message,
                      warning: warning, hint: "Check the Conversation before retrying.",
-                     nextCommand: "granny messages thread \(target)",
+                     nextCommand: MessagesFormatting.threadCommand(for: target),
                      error: .init(code: (error as? GrannyError)?.code ?? warning, message: detail))
     }
 
@@ -155,6 +126,7 @@ extension MessagesAdvancedWriteService {
                 do {
                     receipt = try await dispatch(target)
                 } catch {
+                    if MessagesWriteShared.isPreDispatchPermissionOrGuard(error) { throw error }
                     receipt = uncertain(meta, target, nil, error)
                 }
                 receipts.append(receipt)
@@ -162,8 +134,10 @@ extension MessagesAdvancedWriteService {
             } catch {
                 let failure = error as? GrannyError ?? GrannyError(code: "lookup_failed",
                                                                    message: error.localizedDescription)
-                receipts.append(.init(conversationId: raw, status: "failed", retrySafe: failure.retrySafe,
-                                      hint: failure.hint, error: .init(code: failure.code, message: failure.message)))
+                receipts.append(.init(
+                    conversationId: raw, status: "failed", retrySafe: failure.retrySafe, hint: failure.hint,
+                    error: .init(code: failure.code, message: failure.message), candidates: failure.candidates
+                ))
                 if code == .success { code = failure.exitCode }
             }
         }

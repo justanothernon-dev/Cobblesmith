@@ -29,10 +29,10 @@ struct Messages: ParsableCommand {
     @OptionGroup var options: GrannyOptions
 }
 
-/// Register the thread command used by write receipts and preserve the previous derived spelling.
+/// Register the `thread` subcommand backed by `MessagesThread` (named to avoid shadowing `Foundation.Thread`).
 private struct ThreadRead: MessagesExtendedReadCommand {
     static let configuration = CommandConfiguration(
-        commandName: "thread", abstract: MessagesThread.configuration.abstract, aliases: ["messages-thread"]
+        commandName: "thread", abstract: MessagesThread.configuration.abstract
     )
     @OptionGroup var arguments: MessagesThread
     var options: GrannyOptions { arguments.options }

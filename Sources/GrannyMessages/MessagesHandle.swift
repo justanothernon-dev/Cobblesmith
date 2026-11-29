@@ -9,7 +9,20 @@ enum MessagesHandle {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.contains("@") { return [value.lowercased()] }
         guard let digits = phoneDigits(value) else { return [value] }
-        return digits.count >= 10 ? [digits, String(digits.suffix(10))] : [digits]
+        if value.hasPrefix("+") {
+            if digits.count == 11, digits.hasPrefix("1") {
+                return ["+" + digits, digits, String(digits.dropFirst())]
+            }
+            // Explicit non-NANP international numbers must not collide on their trailing 10 digits.
+            return ["+" + digits]
+        }
+        if digits.count == 10 {
+            return ["+1" + digits, "1" + digits, digits]
+        }
+        if digits.count == 11, digits.hasPrefix("1") {
+            return ["+" + digits, digits, String(digits.dropFirst())]
+        }
+        return [digits]
     }
 
     private static func phoneDigits(_ raw: String) -> String? {
