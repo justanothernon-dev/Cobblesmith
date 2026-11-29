@@ -21,14 +21,13 @@ public struct WriteHostStateRecord: Codable, Sendable, Equatable {
     // The singular entry was written by earlier hosts.
     public let secondaryMessages: WriteHostProcessIdentity?
     public let secondaryProcesses: [WriteHostProcessIdentity]?
+    public let updatedAt: String
+    public let hostApplicationSerialNumber: String?
+    public let primaryInstance: Bool?
 
     var ownedProcesses: [WriteHostProcessIdentity] {
         secondaryProcesses ?? secondaryMessages.map { [$0] } ?? []
     }
-
-    public let updatedAt: String
-    public let hostApplicationSerialNumber: String?
-    public let primaryInstance: Bool?
 
     public init(hostPid: Int32, secondaryMessages: WriteHostProcessIdentity?, updatedAt: String,
                 hostApplicationSerialNumber: String? = nil, primaryInstance: Bool? = nil,
@@ -150,12 +149,10 @@ extension WriteHostPaths {
             try live.terminateSecondaries(observedBeforeStop: observedBeforeStop)
             return
         }
-        var failed = false
-        for process in runtime.listMessagesProcesses() where process.isSecondaryMessagesInstance &&
-            state.ownedProcesses.contains(process) {
-            if !runtime.terminateProcess(pid: process.pid) { failed = true }
+        let owned = runtime.listMessagesProcesses().filter {
+            $0.isSecondaryMessagesInstance && state.ownedProcesses.contains($0)
         }
-        if failed { throw POSIXError(.EBUSY) }
+        if owned.map({ runtime.terminateProcess(pid: $0.pid) }).contains(false) { throw POSIXError(.EBUSY) }
     }
 
     func recoverState(runtime: any WriteHostRuntime, primaryInstance: Bool = false) throws {

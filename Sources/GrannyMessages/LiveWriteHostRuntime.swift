@@ -23,6 +23,7 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
     private let ownedLock = NSLock()
     private var disposing = false
     private var ownedSecondaries: [WriteHostProcessIdentity] = []
+    private var hostSerialNumber: String?
 
     public init(paths: WriteHostPaths = .default()) { self.paths = paths }
 
@@ -73,11 +74,15 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
         return Set(applications.map(\.processIdentifier))
     }
 
+    /// Fixed for this process's lifetime, so look it up once instead of launching `lsappinfo` on every write.
     func currentHostApplicationSerialNumber() -> String? {
-        serialNumber("ASN", pid: getpid())
+        if let cached = ownedLock.withLock({ hostSerialNumber }) { return cached }
+        let found = serialNumber("ASN", pid: getpid())
+        ownedLock.withLock { hostSerialNumber = found }
+        return found
     }
 
-    /// Terminates any in-memory tracked secondary Messages instance even if persisting state.json failed.
+    /// Stops recording new secondaries, then terminates every one this host owns.
     func terminateCurrentHostSecondaries() throws {
         ownedLock.withLock { disposing = true }
         try terminateSecondaries()
@@ -85,24 +90,21 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
 
     func terminateSecondaries(observedBeforeStop: [WriteHostProcessIdentity] = []) throws {
         let owned = listMessagesProcesses().filter(\.isSecondaryMessagesInstance)
-        var failed = false
-        for process in owned + observedBeforeStop.filter({ !owned.contains($0) }) {
-            let terminated = terminateVerifiedProcess(pid: process.pid,
-                                                      expectedStartTime: process.startTimeEpochSeconds)
-            if !terminated { failed = true }
-        }
-        if failed { throw POSIXError(.EBUSY) }
+        let targets = owned + observedBeforeStop.filter { !owned.contains($0) }
+        let results = targets.map { terminateVerifiedProcess(pid: $0.pid, expectedStartTime: $0.startTimeEpochSeconds) }
+        if results.contains(false) { throw POSIXError(.EBUSY) }
     }
 
     /// Persist ownership during a cold launch, even if the host later dies waiting for Beeper's readback.
     func trackSecondaryLaunches() -> @Sendable () -> Void {
         let before = messagesPIDs()
+        let persisted = (try? paths.readState())?.ownedProcesses ?? []
         let parent = currentHostApplicationSerialNumber()
         let queue = DispatchQueue(label: "granny.messages.secondary")
         let timer = DispatchSource.makeTimerSource(queue: queue)
         let inspect: @Sendable () -> Void = {
             do {
-                try self.recordNewSecondary(excluding: before, parent: parent)
+                try self.recordNewSecondary(excluding: before, persisted: persisted, parent: parent)
             } catch {
                 FileHandle.standardError.write(Data("Unable to persist secondary Messages identity: \(error)\n".utf8))
             }
@@ -132,20 +134,22 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
     }
 
     private func terminateVerifiedProcess(pid: Int32, expectedStartTime: Double) -> Bool {
-        guard isSuppressedSecondary(pid: pid), Self.startTime(pid) == expectedStartTime else { return true }
+        guard Self.startTime(pid) == expectedStartTime, isSuppressedSecondary(pid: pid) else { return true }
         guard kill(pid, SIGTERM) == 0 else { return errno == ESRCH }
         for _ in 0..<20 {
             if Self.startTime(pid) != expectedStartTime { return true }
             Thread.sleep(forTimeInterval: 0.05)
         }
-        guard isSuppressedSecondary(pid: pid), Self.startTime(pid) == expectedStartTime else { return true }
+        guard Self.startTime(pid) == expectedStartTime, isSuppressedSecondary(pid: pid) else { return true }
         return kill(pid, SIGKILL) == 0 || errno == ESRCH
     }
 
     /// Secondary Messages instances launched by Beeper are Dock-suppressed (`ApplicationType` is `"UIElement"` or
     /// `"invalid"`, never `"Foreground"`) and launched via `NSWorkspace.openApplication` (where `LSParentASN` is null).
-    private func recordNewSecondary(excluding previous: Set<Int32>, parent: String?) throws {
-        let known = (try? paths.readState())?.ownedProcesses ?? []
+    private func recordNewSecondary(
+        excluding previous: Set<Int32>, persisted: [WriteHostProcessIdentity], parent: String?
+    ) throws {
+        let known = persisted + ownedLock.withLock { ownedSecondaries }
         let candidates = processes { pid, start in
             !previous.contains(pid) &&
                 !known.contains(where: { $0.pid == pid && $0.startTimeEpochSeconds == start }) &&

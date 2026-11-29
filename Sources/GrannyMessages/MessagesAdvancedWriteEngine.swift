@@ -48,6 +48,7 @@ public final class FixtureMessagesAdvancedWriteEngine: MessagesAdvancedWriteEngi
     private var replyOutcome: EngineReplyOutcome
     private var unreadQueues: [String: [Bool]]
     private var failingTargets: [String: GrannyError]
+    private let stalledTargets: Set<String>
     private var actionLogValue: [String] = []
     private var lastReplyRootValue: String?
     private var lastReactionKeyValue: String?
@@ -61,13 +62,15 @@ public final class FixtureMessagesAdvancedWriteEngine: MessagesAdvancedWriteEngi
         messages: [EngineMessageSnapshot] = [],
         replyOutcome: EngineReplyOutcome = EngineReplyOutcome(confirmed: true, messageId: "reply-1"),
         unreadQueues: [String: [Bool]] = [:],
-        failingTargets: [String: GrannyError] = [:]
+        failingTargets: [String: GrannyError] = [:],
+        stalledTargets: Set<String> = []
     ) {
         self.base = base
         self.messages = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         self.replyOutcome = replyOutcome
         self.unreadQueues = unreadQueues
         self.failingTargets = failingTargets
+        self.stalledTargets = stalledTargets
     }
 
     public func setReplyOutcome(_ outcome: EngineReplyOutcome) {
@@ -191,6 +194,7 @@ public final class FixtureMessagesAdvancedWriteEngine: MessagesAdvancedWriteEngi
     }
 
     public func setMuted(conversationId: String, muted: Bool) async throws {
+        if stalledTargets.contains(conversationId) { try await Task.sleep(for: .seconds(10)) }
         try lock.withLock {
             actionLogValue.append("\(muted ? "mute" : "unmute"):\(conversationId)")
             if let err = failingTargets[conversationId] { throw err }

@@ -73,7 +73,7 @@ public struct MessagesReadService: Sendable {
             candidates = candidates.filter { !Self.isReactionOnly($0) }
         }
         let beforeFiltering = candidates.count
-        if !options.includeAutomated { candidates.removeAll { !$0.isMarkedUnread && Self.isAutomated($0) } }
+        candidates.removeAll { Self.hidesAutomated($0, options) }
         let hidden = beforeFiltering - candidates.count
         if !options.all {
             let activeCutoff = window.now.addingTimeInterval(-Self.unreadActiveWindow)
@@ -132,10 +132,8 @@ public struct MessagesReadService: Sendable {
             let loaded = await load(conversation, request: MessageHistoryRequest(
                 minTimestamp: window.lower, maxTimestamp: window.upper, minTurnCount: Self.defaultTurnCount
             ))
-            if loaded.error == nil && !Self.otherPartySpokeLast(loaded.messages) {
-                continue
-            }
-            if !options.includeAutomated && !conversation.isMarkedUnread && Self.isAutomated(conversation) {
+            if loaded.error == nil && !Self.otherPartySpokeLast(loaded.messages) { continue }
+            if Self.hidesAutomated(conversation, options) {
                 automatedHidden += 1
                 continue
             }
@@ -338,6 +336,11 @@ extension MessagesReadService {
 
     static func isReactionOnly(_ conversation: EngineConversationSnapshot) -> Bool {
         conversation.lastActivityIsReactionOnly && !conversation.isMarkedUnread
+    }
+
+    // `unread` and `owe` keep manually marked-unread Conversations even from automated senders.
+    static func hidesAutomated(_ conversation: EngineConversationSnapshot, _ options: MessagesReadOptions) -> Bool {
+        !options.includeAutomated && !conversation.isMarkedUnread && isAutomated(conversation)
     }
 
     static func isAutomated(_ conversation: EngineConversationSnapshot) -> Bool {

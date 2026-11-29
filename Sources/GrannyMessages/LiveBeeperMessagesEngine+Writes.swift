@@ -110,13 +110,11 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
             if case let .messages(messages) = result, !messages.isEmpty {
                 let expectation = SentMessageExpectation(conversation: conversationId, text: text,
                                                          file: filePath, link: quotedMessageId)
-                let result = try await expectation.readback(in: messages, runtime: runtime) {
-                    try await platform.getMessage(threadID: conversationId, messageID: $0)
+                let readback = try await self.readback(messages, expecting: expectation, platform: platform)
+                if let reason = readback.mismatch {
+                    return .uncertain(messageId: readback.message?.id, warning: "send_mismatch", detail: reason)
                 }
-                if let reason = result.mismatch {
-                    return .uncertain(messageId: result.message?.id, warning: "send_mismatch", detail: reason)
-                }
-                if let sent = result.message {
+                if let sent = readback.message {
                     return .verified(messageId: sent.id, linkedMessageId: sent.linkedMessageID)
                 }
             }
@@ -158,6 +156,15 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
         try await platform.sendReadReceipt(threadID: conversationId)
         if let report = session.takeReports() {
             throw GrannyError(code: "read_receipt_failed", message: report, exitCode: .runtimeOrUncertainFailure)
+        }
+    }
+
+    /// Matches the send result against the request, re-reading a pending Message until it settles.
+    func readback(
+        _ messages: [PlatformSDK.Message], expecting expectation: SentMessageExpectation, platform: PlatformAPI
+    ) async throws -> (message: PlatformSDK.Message?, mismatch: String?) {
+        try await expectation.readback(in: messages, runtime: runtime) {
+            try await platform.getMessage(threadID: expectation.conversation, messageID: $0)
         }
     }
 

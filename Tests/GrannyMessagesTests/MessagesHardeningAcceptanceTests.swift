@@ -17,7 +17,6 @@ struct MessagesHardeningAcceptanceTests {
 
     @Test("unread hides automated threads including (smsft) by default, keeps markedUnread, reports automatedHidden")
     func unreadDefaultHumanFilterAndIncludeAutomated() async throws {
-        let now = Self.fixedNow
         let conversations = [
             Self.unreadChat(id: "iMessage;-;+14155550101", handle: "+14155550101", rowId: 10, minutesAgo: 1),
             Self.unreadChat(id: "SMS;-;898287(smsft)", handle: "898287(smsft)", rowId: 9, minutesAgo: 2),
@@ -94,7 +93,7 @@ struct MessagesHardeningAcceptanceTests {
             EngineConversationSnapshot(id: chat2, rowId: 2, participants: [.init(handle: "+14155550942")])
         ])
         let service = MessagesAdvancedWriteService(
-            writeEngine: StallingBatchEngine(stalledTargets: [chat1]),
+            writeEngine: FixtureMessagesAdvancedWriteEngine(stalledTargets: [chat1]),
             readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
             runtime: FixtureWriteHostRuntime(),
@@ -327,66 +326,4 @@ private final class LockedCounter: @unchecked Sendable {
     private var count = 0
     var value: Int { lock.withLock { count } }
     func increment() { lock.withLock { count += 1 } }
-}
-
-private final class StallingBatchEngine: MessagesAdvancedWriteEngine, @unchecked Sendable {
-    private let base = FixtureMessagesAdvancedWriteEngine()
-    private let stalledTargets: Set<String>
-    init(stalledTargets: Set<String>) { self.stalledTargets = stalledTargets }
-
-    func sendMessage(conversationId: String, text: String?, filePath: String?, quotedMessageId: String?) async throws
-        -> EngineSendOutcome {
-        try await base.sendMessage(conversationId: conversationId, text: text, filePath: filePath,
-                                   quotedMessageId: quotedMessageId)
-    }
-    func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome {
-        try await base.createThread(handles: handles, text: text)
-    }
-    func sendReadReceipt(conversationId: String) async throws {
-        try await base.sendReadReceipt(conversationId: conversationId)
-    }
-    func isConversationUnread(conversationId: String) async throws -> Bool {
-        try await base.isConversationUnread(conversationId: conversationId)
-    }
-    func newestIncomingMessages(conversationId: String, afterMessageId: String) async throws
-        -> [GrannyErrorMessagePreview] {
-        try await base.newestIncomingMessages(conversationId: conversationId, afterMessageId: afterMessageId)
-    }
-    func matchingConversations(normalizedHandles: Set<String>) async throws -> [ParticipantConversationSnapshot] {
-        try await base.matchingConversations(normalizedHandles: normalizedHandles)
-    }
-    func dispose() async throws { try await base.dispose() }
-    func lookupMessage(conversationId: String, messageId: String) async throws -> EngineMessageSnapshot? {
-        try await base.lookupMessage(conversationId: conversationId, messageId: messageId)
-    }
-    func sendReply(conversationId: String, text: String?, filePath: String?, threadRootId: String) async throws
-        -> EngineReplyOutcome {
-        try await base.sendReply(conversationId: conversationId, text: text, filePath: filePath,
-                                 threadRootId: threadRootId)
-    }
-    func addReaction(conversationId: String, messageId: String, reactionKey: String) async throws {
-        try await base.addReaction(conversationId: conversationId, messageId: messageId, reactionKey: reactionKey)
-    }
-    func removeReaction(conversationId: String, messageId: String, reactionKey: String) async throws {
-        try await base.removeReaction(conversationId: conversationId, messageId: messageId, reactionKey: reactionKey)
-    }
-    func editMessage(conversationId: String, messageId: String, text: String) async throws {
-        try await base.editMessage(conversationId: conversationId, messageId: messageId, text: text)
-    }
-    func undoSend(conversationId: String, messageId: String) async throws {
-        try await base.undoSend(conversationId: conversationId, messageId: messageId)
-    }
-    func openConversation(conversationId: String) async throws {
-        try await base.openConversation(conversationId: conversationId)
-    }
-    func markAsUnread(conversationId: String) async throws {
-        try await base.markAsUnread(conversationId: conversationId)
-    }
-    func setMuted(conversationId: String, muted: Bool) async throws {
-        if stalledTargets.contains(conversationId) { try await Task.sleep(for: .seconds(10)) }
-        try await base.setMuted(conversationId: conversationId, muted: muted)
-    }
-    func notifyAnyway(conversationId: String) async throws {
-        try await base.notifyAnyway(conversationId: conversationId)
-    }
 }

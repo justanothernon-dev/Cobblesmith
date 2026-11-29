@@ -49,9 +49,7 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine, MessagesId
         }
         let expectation = SentMessageExpectation(conversation: conversationId, text: text, file: filePath,
                                                  link: threadRootId)
-        let readback = try await expectation.readback(in: messages, runtime: runtime) {
-            try await platform.getMessage(threadID: conversationId, messageID: $0)
-        }
+        let readback = try await self.readback(messages, expecting: expectation, platform: platform)
         let confirmed = readback.message != nil && readback.mismatch == nil
         let reports = session.takeReportList().filter {
             !(confirmed && $0.hasPrefix("imessage sendMessage failed:"))
