@@ -1,0 +1,105 @@
+import Foundation
+import GrannyCore
+import Testing
+
+@Suite("Packaging, Notices, and Transcribe Skill Acceptance")
+struct PackagingAndSkillAcceptanceTests {
+    private var repoRoot: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    @Test("Combined transcribe Shipped Skill lives only in skills/ and covers transcribe and memos")
+    func transcribeShippedSkillExistsWithoutDuplicateLoading() throws {
+        let skillURL = repoRoot.appendingPathComponent("skills/transcribe/SKILL.md")
+        #expect(FileManager.default.fileExists(atPath: skillURL.path))
+
+        let duplicateAgents = repoRoot.appendingPathComponent(".agents/skills/transcribe")
+        let duplicateClaude = repoRoot.appendingPathComponent(".claude/skills/transcribe")
+        #expect(!FileManager.default.fileExists(atPath: duplicateAgents.path))
+        #expect(!FileManager.default.fileExists(atPath: duplicateClaude.path))
+
+        let content = try String(contentsOf: skillURL, encoding: .utf8)
+        #expect(content.hasPrefix("---\n"))
+        #expect(content.contains("name: transcribe"))
+        #expect(content.contains("description:"))
+        #expect(content.contains("granny transcribe"))
+        #expect(content.contains("granny memos"))
+        #expect(content.contains("--diarize"))
+        #expect(content.contains("--memo"))
+        #expect(content.contains("--offline"))
+        #expect(content.contains("apple_tsrp"))
+        #expect(content.contains("icloud_only"))
+
+        let pluginURL = repoRoot.appendingPathComponent(".claude-plugin/plugin.json")
+        let pluginObj = try JSONSerialization.jsonObject(with: Data(contentsOf: pluginURL)) as? [String: Any]
+        #expect(pluginObj?["skills"] as? String == "./skills/")
+    }
+
+    @Test("THIRD_PARTY_NOTICES.md and README.md record FluidAudio, TSRP, transcribe, and memos accurately")
+    func noticesAndReadmeRecordDependenciesAndCommands() throws {
+        let noticesURL = repoRoot.appendingPathComponent("THIRD_PARTY_NOTICES.md")
+        let notices = try String(contentsOf: noticesURL, encoding: .utf8)
+        #expect(notices.contains("FluidAudio"))
+        #expect(notices.contains("Apache"))
+        #expect(notices.contains("TSRP"))
+        #expect(notices.contains("MIT"))
+        #expect(notices.contains("Diarizer"))
+
+        let readmeURL = repoRoot.appendingPathComponent("README.md")
+        let readme = try String(contentsOf: readmeURL, encoding: .utf8)
+        #expect(readme.contains("granny transcribe"))
+        #expect(readme.contains("granny memos"))
+        #expect(readme.contains("transcribe"))
+
+        let agentsURL = repoRoot.appendingPathComponent("AGENTS.md")
+        let agents = try String(contentsOf: agentsURL, encoding: .utf8)
+        #expect(agents.contains("skills/transcribe/"))
+    }
+
+    @Test("Installer bundles transcribe skill with zero LuxTtsG2pResources or Rust xcframework artifacts")
+    func installerBundlesTranscribeSkillWithZeroCopyleftOrRustArtifacts() throws {
+        let tempHome = try AudioFixtureBuilder.makeTempDirectory(prefix: "granny-w4-install")
+        defer { try? FileManager.default.removeItem(at: tempHome) }
+
+        let binaryURL = try AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
+        let binDir = binaryURL.deletingLastPathComponent()
+
+        let scriptURL = repoRoot.appendingPathComponent("scripts/install-macos.sh")
+        var env = ProcessInfo.processInfo.environment
+        env["HOME"] = tempHome.path
+        env["GRANNY_PREBUILT_BIN_DIR"] = binDir.path
+        env["GRANNY_SKIP_LAUNCHSERVICES_SMOKE"] = "1"
+        let localBin = tempHome.appendingPathComponent(".local/bin").path
+        env["PATH"] = "\(localBin):/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+        let run = try AudioFixtureBuilder.runProcess(
+            executable: URL(fileURLWithPath: "/bin/bash"),
+            arguments: [scriptURL.path, "--sign-identity", "-"],
+            environment: env
+        )
+        #expect(run.exitCode == 0, "Installer failed: \(run.stderr)")
+
+        let appURL = tempHome.appendingPathComponent("Applications/Granny.app", isDirectory: true)
+        let bundledSkill = appURL.appendingPathComponent("Contents/Resources/skills/transcribe/SKILL.md")
+        #expect(FileManager.default.fileExists(atPath: bundledSkill.path))
+
+        let agentsLink = tempHome.appendingPathComponent(".agents/skills/transcribe")
+        let claudeLink = tempHome.appendingPathComponent(".claude/skills/transcribe")
+        let agentsDest = try FileManager.default.destinationOfSymbolicLink(atPath: agentsLink.path)
+        let claudeDest = try FileManager.default.destinationOfSymbolicLink(atPath: claudeLink.path)
+        #expect(agentsDest.contains("Granny.app/Contents/Resources/skills/transcribe"))
+        #expect(claudeDest.contains("Granny.app/Contents/Resources/skills/transcribe"))
+
+        let enumerator = FileManager.default.enumerator(at: appURL, includingPropertiesForKeys: nil)
+        var appPaths: [String] = []
+        while let item = enumerator?.nextObject() as? URL {
+            appPaths.append(item.path)
+        }
+        for forbidden in ["LuxTtsG2pResources", "NemoTextProcessing", ".xcframework"] {
+            #expect(!appPaths.contains(where: { $0.contains(forbidden) }))
+        }
+    }
+}
