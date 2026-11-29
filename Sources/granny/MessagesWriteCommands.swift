@@ -327,7 +327,7 @@ struct ServeWriteHost: GrannyCommand {
     @OptionGroup var options: GrannyOptions
     @Flag var primaryInstance = false
 
-    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
+    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
         -> PermissionHostOneShotResult {
         let paths = WriteHostPaths.default()
         let runtime = LiveWriteHostRuntime(paths: paths)
@@ -356,12 +356,11 @@ struct ServeWriteHost: GrannyCommand {
             }
         )
         try server.start()
-        // Service Beeper's main-actor callbacks while sleeping between events, including during long idle periods.
-        let keepAlive = Port()
-        RunLoop.main.add(keepAlive, forMode: .default)
-        defer { keepAlive.invalidate() }
-        server.whenStopped { CFRunLoopStop(CFRunLoopGetMain()) }
-        withExtendedLifetime(server) { CFRunLoopRun() }
+        // Suspend under async main until stop-host or the idle timer fires; main-actor work stays serviced.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            server.whenStopped { continuation.resume() }
+        }
+        _ = server
         return .init(exitCode: 0, stdout: Data(), stderr: Data())
     }
 }
