@@ -38,9 +38,10 @@ Then run `granny authorize` once in an interactive terminal for macOS privacy on
 ```bash
 granny transcribe recording.m4a
 granny transcribe --words --offline interview.mov
+granny transcribe --diarize --words conversation.m4a
 ```
 
-The command accepts WAV, M4A, QTA, CAF, MP4, and MOV files and returns compact JSON with the text and timed segments. Use `--words` to include word-level timestamps. Parakeet Ultra runs on-device without requiring macOS privacy grants or `Granny.app`. The first run downloads the model to the local cache. Use `--offline` once the model is cached to disable downloads.
+The command accepts WAV, M4A, QTA, CAF, MP4, and MOV files and returns compact JSON with the text and timed segments. Use `--words` to include word-level timestamps. Parakeet Ultra runs on-device without requiring macOS privacy grants or `Granny.app`. Use `--diarize` to add anonymous speaker labels such as `SPEAKER_00` to segments and any included words. Diarization uses the Nemotron 3 model on-device. The first run with each model downloads it to the local cache. Use `--offline` once the models you need are cached to disable downloads.
 
 ## Development
 

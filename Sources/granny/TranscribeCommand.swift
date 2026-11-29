@@ -18,6 +18,9 @@ struct Transcribe: GrannyCommand {
     @Flag(help: "Use cached models and disable network downloads.")
     var offline = false
 
+    @Flag(help: "Attach anonymous speaker labels using Nemotron 3 diarization.")
+    var diarize = false
+
     @OptionGroup var options: GrannyOptions
 
     static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
@@ -27,7 +30,7 @@ struct Transcribe: GrannyCommand {
         environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult {
         let service = TranscriptionService(engine: FluidAudioTranscriptionEngine())
-        let transcriptionOptions = TranscriptionOptions(includeWords: words, offline: offline)
+        let transcriptionOptions = TranscriptionOptions(includeWords: words, offline: offline, diarize: diarize)
         var results: [TranscriptionResultItem] = []
         for file in files {
             let url = URL(fileURLWithPath: file)
