@@ -42,7 +42,6 @@ extension MessagesAdvancedWriteService {
     }
 
     func requireUnlocked() throws {
-        try Task.checkCancellation()
         if runtime.isScreenLocked() { throw MessagesWriteShared.screenLockedError() }
     }
 
@@ -129,7 +128,7 @@ extension MessagesAdvancedWriteService {
         var receipts: [WriteReceiptItem] = []
         var code = GrannyExitCode.success
         for raw in options.targets {
-            try Task.checkCancellation()
+            if Task.isCancelled { break }
             do {
                 let receipt = try await timedTarget {
                     let target = try await conversation(raw)
@@ -176,11 +175,7 @@ extension MessagesAdvancedWriteService {
             timer.cancel()
             completion.finish()
         }
-        // A disconnect cancels the write. Keep its admission slot until it finishes or its deadline expires.
-        let first = Task {
-            for await result in results { return try result.get() }
-            throw CancellationError()
-        }
-        return try await withTaskCancellationHandler { try await first.value } onCancel: { work.cancel() }
+        for await result in results { return try result.get() }
+        throw CancellationError()
     }
 }

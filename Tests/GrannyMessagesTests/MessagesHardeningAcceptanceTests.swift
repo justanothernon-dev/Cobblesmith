@@ -4,7 +4,7 @@ import GrannyCore
 import GrannyMessages
 import Testing
 
-@Suite("TSS-79 Messages Writes Hardening and Human Unread Acceptance")
+@Suite("Messages Writes Hardening and Human Unread Acceptance")
 struct MessagesHardeningAcceptanceTests {
     private static let fixedNow = ISO8601DateFormatter().date(from: "2026-11-29T12:00:00Z") ?? Date()
 
@@ -210,7 +210,7 @@ struct MessagesHardeningAcceptanceTests {
         }
     }
 
-    @Test("Installer smoke check, texting skill, and README cover TSS-79 additions")
+    @Test("Installer smoke check, texting skill, and README cover write hardening and unread defaults")
     func installerSkillAndReadmeCoverHardening() throws {
         let installer = try String(contentsOf: repoRoot.appendingPathComponent("scripts/install-macos.sh"),
                                    encoding: .utf8)

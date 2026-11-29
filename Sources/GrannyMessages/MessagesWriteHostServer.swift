@@ -141,7 +141,10 @@ public final class MessagesWriteHostServer: @unchecked Sendable {
         let monitor = DispatchSource.makeTimerSource(queue: monitorQueue)
         monitor.schedule(deadline: .now(), repeating: .milliseconds(20))
         monitor.setEventHandler {
-            if Self.disconnected(client) { task.cancel() }
+            if Self.disconnected(client) {
+                task.cancel()
+                monitor.cancel()
+            }
         }
         monitor.resume()
         Task {
@@ -176,7 +179,9 @@ public final class MessagesWriteHostServer: @unchecked Sendable {
             if active == nil {
                 dispose()
             } else {
-                DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(stopDrainMilliseconds)) {
+                let deadline = DispatchTime.now() + .milliseconds(stopDrainMilliseconds)
+                DispatchQueue.global().asyncAfter(deadline: deadline) { [weak self] in
+                    guard let self else { return }
                     self.gate.withLock {
                         self.active?.cancel()
                         self.dispose()

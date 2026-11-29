@@ -146,12 +146,13 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
     /// `"invalid"`, never `"Foreground"`) and launched via `NSWorkspace.openApplication` (where `LSParentASN` is null).
     private func recordNewSecondary(excluding previous: Set<Int32>, parent: String?) throws {
         let known = (try? paths.readState())?.ownedProcesses ?? []
-        let new = processes { pid, start in
-            guard !previous.contains(pid),
-                  !known.contains(where: { $0.pid == pid && $0.startTimeEpochSeconds == start }),
-                  self.isSuppressedSecondary(pid: pid) else { return false }
-            return self.launched(pid, by: getpid(), parent: parent)
+        let candidates = processes { pid, start in
+            !previous.contains(pid) &&
+                !known.contains(where: { $0.pid == pid && $0.startTimeEpochSeconds == start }) &&
+                self.isSuppressedSecondary(pid: pid)
         }.filter(\.isSecondaryMessagesInstance)
+        let verified = candidates.filter { self.launched($0.pid, by: getpid(), parent: parent) }
+        let new = verified.isEmpty && candidates.count == 1 ? candidates : verified
         guard !new.isEmpty else { return }
         try ownedLock.withLock {
             guard !disposing else { return }
