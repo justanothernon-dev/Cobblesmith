@@ -2,7 +2,7 @@ import Foundation
 import GrannyCore
 
 /// Labeled scalar entry (email, URL, or relation) on a Contact Card.
-public struct ContactsLabeledValue: Codable, Sendable, Equatable {
+public struct ContactsLabeledValue: Codable, Sendable, Hashable {
     public let label: String?
     public let value: String
 
@@ -33,6 +33,9 @@ public struct ContactsPostalAddress: Codable, Sendable, Equatable {
     public let state: String
     public let postalCode: String
     public let country: String
+    public let isoCountryCode: String?
+    public let subLocality: String?
+    public let subAdministrativeArea: String?
 
     public init(
         label: String? = nil,
@@ -40,7 +43,10 @@ public struct ContactsPostalAddress: Codable, Sendable, Equatable {
         city: String = "",
         state: String = "",
         postalCode: String = "",
-        country: String = ""
+        country: String = "",
+        isoCountryCode: String? = nil,
+        subLocality: String? = nil,
+        subAdministrativeArea: String? = nil
     ) {
         self.label = label
         self.street = street
@@ -48,6 +54,9 @@ public struct ContactsPostalAddress: Codable, Sendable, Equatable {
         self.state = state
         self.postalCode = postalCode
         self.country = country
+        self.isoCountryCode = isoCountryCode
+        self.subLocality = subLocality
+        self.subAdministrativeArea = subAdministrativeArea
     }
 }
 
@@ -74,7 +83,7 @@ public struct ContactsCompactCard: Codable, Sendable, Equatable, Identifiable {
     public let familyName: String
     public let nickname: String
     public let organizationName: String
-    public let phones: [ContactsLabeledPhone]
+    public internal(set) var phones: [ContactsLabeledPhone]
     public let emails: [ContactsLabeledValue]
 
     public init(
@@ -100,24 +109,27 @@ public struct ContactsCompactCard: Codable, Sendable, Equatable, Identifiable {
 
 /// Full Contact Card returned by `granny contacts get <id>` and verified writes.
 public struct ContactsFullCard: Codable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public let displayName: String
-    public let givenName: String
-    public let familyName: String
+    public internal(set) var id: String
+    public internal(set) var displayName: String
+    public internal(set) var givenName: String
+    public internal(set) var familyName: String
     public let middleName: String
-    public let nickname: String
-    public let organizationName: String
+    public let namePrefix: String?
+    public let nameSuffix: String?
+    public let previousFamilyName: String?
+    public internal(set) var nickname: String
+    public internal(set) var organizationName: String
     public let departmentName: String
-    public let jobTitle: String
-    public let phones: [ContactsLabeledPhone]
-    public let emails: [ContactsLabeledValue]
-    public let addresses: [ContactsPostalAddress]
-    public let urls: [ContactsLabeledValue]
-    public let birthday: String?
+    public internal(set) var jobTitle: String
+    public internal(set) var phones: [ContactsLabeledPhone]
+    public internal(set) var emails: [ContactsLabeledValue]
+    public internal(set) var addresses: [ContactsPostalAddress]
+    public internal(set) var urls: [ContactsLabeledValue]
+    public internal(set) var birthday: String?
     public let socialProfiles: [ContactsSocialProfile]
     public let relations: [ContactsLabeledValue]
     public let groups: [String]
-    public let note: String?
+    public internal(set) var note: String?
 
     public init(
         id: String,
@@ -137,13 +149,19 @@ public struct ContactsFullCard: Codable, Sendable, Equatable, Identifiable {
         socialProfiles: [ContactsSocialProfile] = [],
         relations: [ContactsLabeledValue] = [],
         groups: [String] = [],
-        note: String? = nil
+        note: String? = nil,
+        namePrefix: String? = nil,
+        nameSuffix: String? = nil,
+        previousFamilyName: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
         self.givenName = givenName
         self.familyName = familyName
         self.middleName = middleName
+        self.namePrefix = namePrefix
+        self.nameSuffix = nameSuffix
+        self.previousFamilyName = previousFamilyName
         self.nickname = nickname
         self.organizationName = organizationName
         self.departmentName = departmentName
@@ -248,112 +266,6 @@ public struct ContactsReadOutput<Item: Codable & Sendable & Equatable>: Sendable
         self.meta = meta
         self.results = results
         self.exitCode = exitCode
-    }
-}
-
-/// Request payload for `granny contacts create`.
-public struct ContactsCreateRequest: Sendable, Equatable {
-    public let givenName: String?
-    public let familyName: String?
-    public let nickname: String?
-    public let organizationName: String?
-    public let jobTitle: String?
-    public let birthday: String?
-    public let phones: [ContactsLabeledValue]
-    public let emails: [ContactsLabeledValue]
-    public let urls: [ContactsLabeledValue]
-    public let addresses: [ContactsPostalAddress]
-    public let note: String?
-    public let allowDuplicate: Bool
-    public let dryRun: Bool
-
-    public init(
-        givenName: String? = nil,
-        familyName: String? = nil,
-        nickname: String? = nil,
-        organizationName: String? = nil,
-        jobTitle: String? = nil,
-        birthday: String? = nil,
-        phones: [ContactsLabeledValue] = [],
-        emails: [ContactsLabeledValue] = [],
-        urls: [ContactsLabeledValue] = [],
-        addresses: [ContactsPostalAddress] = [],
-        note: String? = nil,
-        allowDuplicate: Bool = false,
-        dryRun: Bool = false
-    ) {
-        self.givenName = givenName
-        self.familyName = familyName
-        self.nickname = nickname
-        self.organizationName = organizationName
-        self.jobTitle = jobTitle
-        self.birthday = birthday
-        self.phones = phones
-        self.emails = emails
-        self.urls = urls
-        self.addresses = addresses
-        self.note = note
-        self.allowDuplicate = allowDuplicate
-        self.dryRun = dryRun
-    }
-}
-
-/// Request payload for `granny contacts update <id>`.
-public struct ContactsUpdateRequest: Sendable, Equatable {
-    public let id: String
-    public let givenName: String?
-    public let familyName: String?
-    public let nickname: String?
-    public let organizationName: String?
-    public let jobTitle: String?
-    public let birthday: String?
-    public let addPhones: [ContactsLabeledValue]
-    public let removePhones: [String]
-    public let addEmails: [ContactsLabeledValue]
-    public let removeEmails: [String]
-    public let addURLs: [ContactsLabeledValue]
-    public let removeURLs: [String]
-    public let addAddresses: [ContactsPostalAddress]
-    public let removeAddresses: [String]
-    public let note: String?
-    public let dryRun: Bool
-
-    public init(
-        id: String,
-        givenName: String? = nil,
-        familyName: String? = nil,
-        nickname: String? = nil,
-        organizationName: String? = nil,
-        jobTitle: String? = nil,
-        birthday: String? = nil,
-        addPhones: [ContactsLabeledValue] = [],
-        removePhones: [String] = [],
-        addEmails: [ContactsLabeledValue] = [],
-        removeEmails: [String] = [],
-        addURLs: [ContactsLabeledValue] = [],
-        removeURLs: [String] = [],
-        addAddresses: [ContactsPostalAddress] = [],
-        removeAddresses: [String] = [],
-        note: String? = nil,
-        dryRun: Bool = false
-    ) {
-        self.id = id
-        self.givenName = givenName
-        self.familyName = familyName
-        self.nickname = nickname
-        self.organizationName = organizationName
-        self.jobTitle = jobTitle
-        self.birthday = birthday
-        self.addPhones = addPhones
-        self.removePhones = removePhones
-        self.addEmails = addEmails
-        self.removeEmails = removeEmails
-        self.addURLs = addURLs
-        self.removeURLs = removeURLs
-        self.addAddresses = addAddresses
-        self.removeAddresses = removeAddresses
-        self.note = note
-        self.dryRun = dryRun
     }
 }
 

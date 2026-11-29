@@ -6,8 +6,144 @@ import GrannyCore
 struct ContactsCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "contacts",
-        abstract: "Search, inspect, and safely manage Apple Contacts cards as JSON."
+        abstract: "Search, inspect, and safely manage Apple Contacts cards as JSON.",
+        subcommands: [Find.self, Get.self, Duplicates.self, Create.self, Update.self, Delete.self]
     )
 
     @OptionGroup var options: GrannyOptions
+
+    fileprivate struct Find: ContactsLeafCommand {
+        static let configuration = CommandConfiguration(abstract: "Search Contact Cards.")
+
+        @OptionGroup var options: GrannyOptions
+        @Argument(help: "Name, organization, email address, or phone digits.") var query: String
+        @Option(help: "Maximum cards per page (default: 25).") var limit: Int?
+        @Option(help: "Continue from meta.nextCursor for the same query.") var cursor: String?
+        @Flag(help: "Return all matching cards.") var all = false
+
+        func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsCompactCard> {
+            try service.find(query: query, options: ContactsFindOptions(limit: limit, cursor: cursor, all: all))
+        }
+    }
+
+    fileprivate struct Get: ContactsLeafCommand {
+        static let configuration = CommandConfiguration(abstract: "Read a full Contact Card by ID.")
+
+        @OptionGroup var options: GrannyOptions
+        @Argument(help: "Contact Card ID.") var id: String
+
+        func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsFullCard> {
+            try service.get(id: id)
+        }
+    }
+
+    fileprivate struct Duplicates: ContactsLeafCommand {
+        static let configuration = CommandConfiguration(abstract: "Find phone and email Handles shared by cards.")
+
+        @OptionGroup var options: GrannyOptions
+
+        func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsDuplicateGroup> {
+            try service.duplicates()
+        }
+    }
+
+    fileprivate struct Create: ContactsLeafCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Create a Contact Card after checking for duplicates."
+        )
+
+        @OptionGroup var options: GrannyOptions
+        @OptionGroup var fields: ContactsScalarOptions
+        @Option(help: "Repeatable [label:]phone.") var phone: [String] = []
+        @Option(help: "Repeatable [label:]email.") var email: [String] = []
+        @Option(help: "Repeatable [label:]URL.") var url: [String] = []
+        @Option(help: "Repeatable [label:]street|city|state|postalCode|country.") var address: [String] = []
+        @Flag(help: "Allow a phone or email already used by another card.") var allowDuplicate = false
+        @Flag(help: "Validate and preview the card without saving.") var dryRun = false
+
+        func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsFullCard> {
+            try service.create(ContactsCreateRequest(
+                givenName: fields.givenName, familyName: fields.familyName, nickname: fields.nickname,
+                organizationName: fields.organization, jobTitle: fields.jobTitle, birthday: fields.birthday,
+                phones: phone.map { try .parse($0) }, emails: email.map { try .parse($0) },
+                urls: url.map { try .parse($0, allowingURL: true) },
+                addresses: address.map(ContactsPostalAddress.parse),
+                note: fields.note, allowDuplicate: allowDuplicate, dryRun: dryRun
+            ))
+        }
+    }
+
+    fileprivate struct Update: ContactsLeafCommand {
+        static let configuration = CommandConfiguration(abstract: "Update selected fields on a Contact Card.")
+
+        @OptionGroup var options: GrannyOptions
+        @OptionGroup var fields: ContactsScalarOptions
+        @Argument(help: "Contact Card ID.") var id: String
+        @Option(help: "Repeatable [label:]phone to add.") var addPhone: [String] = []
+        @Option(help: "Repeatable [label:]phone to remove.") var removePhone: [String] = []
+        @Option(help: "Repeatable [label:]email to add.") var addEmail: [String] = []
+        @Option(help: "Repeatable [label:]email to remove.") var removeEmail: [String] = []
+        @Option(help: "Repeatable [label:]URL to add.") var addURL: [String] = []
+        @Option(help: "Repeatable [label:]URL to remove.") var removeURL: [String] = []
+        @Option(help: "Repeatable [label:]street|city|state|postalCode|country to add.") var addAddress: [String] = []
+        @Option(help: "Repeatable [label:]street|city|state|postalCode|country to match and remove.")
+        var removeAddress: [String] = []
+        @Flag(help: "Show the before and after cards without saving.") var dryRun = false
+
+        func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsUpdateReceipt> {
+            try service.update(ContactsUpdateRequest(
+                id: id, givenName: fields.givenName, familyName: fields.familyName, nickname: fields.nickname,
+                organizationName: fields.organization, jobTitle: fields.jobTitle, birthday: fields.birthday,
+                addPhones: addPhone.map { try .parse($0) }, removePhones: removePhone,
+                addEmails: addEmail.map { try .parse($0) }, removeEmails: removeEmail,
+                addURLs: addURL.map { try .parse($0, allowingURL: true) }, removeURLs: removeURL,
+                addAddresses: addAddress.map(ContactsPostalAddress.parse), removeAddresses: removeAddress,
+                note: fields.note, dryRun: dryRun
+            ))
+        }
+    }
+
+    fileprivate struct Delete: ContactsLeafCommand {
+        static let configuration = CommandConfiguration(abstract: "Delete a Contact Card by ID and verify removal.")
+
+        @OptionGroup var options: GrannyOptions
+        @Argument(help: "Contact Card ID.") var id: String
+        @Flag(help: "Show the card to delete without saving.") var dryRun = false
+
+        func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsDeleteReceipt> {
+            try service.delete(id: id, dryRun: dryRun)
+        }
+    }
+}
+
+private struct ContactsScalarOptions: ParsableArguments {
+    @Option(help: "Given name.") var givenName: String?
+    @Option(help: "Family name.") var familyName: String?
+    @Option(help: "Nickname.") var nickname: String?
+    @Option(help: "Organization name.") var organization: String?
+    @Option(help: "Job title.") var jobTitle: String?
+    @Option(parsing: .unconditional, help: "Birthday in YYYY-MM-DD or --MM-DD format.") var birthday: String?
+    @Option(help: "Contact note. Requires Apple's restricted notes entitlement.") var note: String?
+}
+
+private protocol ContactsLeafCommand: GrannyCommand {
+    associatedtype Item: Codable & Sendable & Equatable
+
+    func execute(_ service: ContactsService) throws -> ContactsReadOutput<Item>
+}
+
+extension ContactsLeafCommand {
+    func rendered(
+        executionMode: DoctorExecutionMode,
+        environment: any SystemEnvironment
+    ) throws -> PermissionHostOneShotResult {
+        let result = try execute(ContactsService())
+        let envelope = GrannyEnvelope(meta: result.meta, results: result.results)
+        let json = try GrannyJSON.encodeToString(
+            envelope, preservingFalseFor: ["truncated", "deleted"], preservingEmptyArraysFor: ["changedFields"]
+        )
+        return PermissionHostOneShotResult(
+            exitCode: result.exitCode.rawValue, stdout: Data((json + "\n").utf8), stderr: Data()
+        )
+    }
 }
