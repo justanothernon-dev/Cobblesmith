@@ -159,17 +159,7 @@ extension CalendarCommand {
         environment: any SystemEnvironment
     ) throws -> PermissionHostOneShotResult {
         let config = try GrannyConfigLoader.load()
-        let result: CalendarReadOutput<Item>
-        do {
-            result = try execute(CalendarService(config: config.calendar))
-        } catch let error as GrannyError where error.code == "calendar_write_unverified" {
-            let json = try GrannyJSON.encodeToString(
-                GrannyErrorEnvelope(error: error), preservingFalseFor: ["retrySafe"]
-            )
-            return PermissionHostOneShotResult(
-                exitCode: error.exitCode.rawValue, stdout: Data((json + "\n").utf8), stderr: Data()
-            )
-        }
+        let result = try execute(CalendarService(config: config.calendar))
         let envelope = GrannyEnvelope(meta: result.meta, results: result.results)
         let json = try GrannyJSON.encodeToString(
             envelope, preservingFalseFor: ["complete", "writable", "deleted"],

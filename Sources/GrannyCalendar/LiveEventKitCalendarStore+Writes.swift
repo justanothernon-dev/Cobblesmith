@@ -10,7 +10,8 @@ extension LiveEventKitCalendarStore {
             event.title = input.title
             event.isAllDay = input.allDay
             event.startDate = input.startDate
-            event.endDate = input.endDate
+            // EventKit all-day endDate is inclusive (23:59:59 of the last local day).
+            event.endDate = input.allDay ? input.endDate.addingTimeInterval(-1) : input.endDate
             event.location = input.location
             event.notes = input.notes
             event.url = input.url.flatMap(URL.init(string:))
@@ -36,7 +37,7 @@ extension LiveEventKitCalendarStore {
             if input.allDay != target.allDay || input.startDate != target.startDate || input.endDate != target.endDate {
                 event.isAllDay = input.allDay
                 event.startDate = input.startDate
-                event.endDate = input.endDate
+                event.endDate = input.allDay ? input.endDate.addingTimeInterval(-1) : input.endDate
             }
             if input.location != target.location { event.location = input.location }
             if input.notes != target.notes { event.notes = input.notes }

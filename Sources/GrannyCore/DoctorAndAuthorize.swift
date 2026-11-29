@@ -288,7 +288,8 @@ public struct DoctorService: Sendable {
         let settingsTarget = executionMode == .permissionHost ? "Granny.app" : "the app that launched granny"
         var remediations = permissions.manualSteps(
             for: settingsTarget,
-            includeOnDemandAutomation: false
+            includeOnDemandAutomation: false,
+            includeCalendarsStep: false
         )
 
         if snapshot.signatureKind == .unsigned || snapshot.signatureKind == .adhoc {
@@ -307,9 +308,16 @@ public struct DoctorService: Sendable {
             remediations.append("Review Contacts access for \(settingsTarget) in System Settings > Privacy & Security.")
         }
 
-        if permissions.calendars == .notDetermined {
+        switch permissions.calendars {
+        case .granted:
+            break
+        case .notDetermined:
             let command = executionMode == .direct ? "granny authorize --direct" : "granny authorize"
             remediations.append("Run \(command) in an interactive terminal to request Calendars full access.")
+        case .writeOnly, .denied, .restricted:
+            remediations.append(
+                "Enable Full Access for \(settingsTarget) in System Settings > Privacy & Security > Calendars."
+            )
         }
 
         return DoctorReport(snapshot: snapshot, healthy: remediations.isEmpty, remediations: remediations)
@@ -365,10 +373,14 @@ public struct AuthorizeService: Sendable {
 }
 
 private extension PermissionSummary {
-    func manualSteps(for settingsTarget: String, includeOnDemandAutomation: Bool) -> [String] {
+    func manualSteps(
+        for settingsTarget: String,
+        includeOnDemandAutomation: Bool,
+        includeCalendarsStep: Bool = true
+    ) -> [String] {
         let settings = "System Settings > Privacy & Security"
         var steps: [String] = []
-        if calendars != .granted {
+        if includeCalendarsStep && calendars != .granted {
             steps.append("Enable Full Access for \(settingsTarget) in \(settings) > Calendars.")
         }
         if fullDiskAccess != .granted {

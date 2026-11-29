@@ -81,9 +81,12 @@ public struct PermissionHostOneShotResult: Sendable, Equatable {
             message: error.localizedDescription,
             exitCode: .genericFailure
         )
+        let preservedFalse: Set<String> = structured.exitCode == .runtimeOrUncertainFailure
+            ? ["local", "retrySafe"]
+            : ["local"]
         if let json = try? GrannyJSON.encodeToString(
             GrannyErrorEnvelope(error: structured),
-            preservingFalseFor: ["local"]
+            preservingFalseFor: preservedFalse
         ) {
             self.init(exitCode: structured.exitCode.rawValue, stdout: Data((json + "\n").utf8), stderr: Data())
         } else {

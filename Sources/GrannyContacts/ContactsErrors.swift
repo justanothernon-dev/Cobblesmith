@@ -33,7 +33,8 @@ enum ContactsErrors {
             code: "contact_write_unverified",
             message: "Apple Contacts accepted the \(command) request for \(id), but readback could not verify it.",
             exitCode: .runtimeOrUncertainFailure,
-            remediation: "Inspect the Contact Card in Apple Contacts before retrying."
+            remediation: "Inspect the Contact Card in Apple Contacts before retrying.",
+            retrySafe: false
         )
     }
 }

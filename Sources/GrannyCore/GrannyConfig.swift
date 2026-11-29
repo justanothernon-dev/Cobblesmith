@@ -248,11 +248,19 @@ public enum GrannyConfigLoader {
     }
 
     private static func validateCalendar(_ calendar: GrannyCalendarConfig) throws {
-        for (index, rule) in (calendar.calendars ?? []).enumerated() {
-            let key = "calendar.calendars[\(index)]"
-            try validateCalendarTarget(title: rule.title, source: rule.source, key: key)
-            if rule.days?.isEmpty == true {
-                throw invalidCalendarField("\(key).days", expected: "a non-empty list of weekdays (mon through sun)")
+        if let rules = calendar.calendars {
+            if rules.isEmpty {
+                throw invalidCalendarField("calendar.calendars", expected: "a non-empty list of Calendar rules")
+            }
+            for (index, rule) in rules.enumerated() {
+                let key = "calendar.calendars[\(index)]"
+                try validateCalendarTarget(title: rule.title, source: rule.source, key: key)
+                if rule.days?.isEmpty == true {
+                    throw invalidCalendarField(
+                        "\(key).days",
+                        expected: "a non-empty list of weekdays (mon through sun)"
+                    )
+                }
             }
         }
         if let target = calendar.defaultCalendar {

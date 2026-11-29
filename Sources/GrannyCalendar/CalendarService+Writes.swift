@@ -12,7 +12,9 @@ extension CalendarService {
         let draft = CalendarEventRecord(
             eventIdentifier: "", title: request.title, startDate: range.start, endDate: range.end,
             allDay: request.allDay, calendarId: target.id, calendarTitle: target.title, source: target.source,
-            location: request.location, notes: request.notes, url: request.url.flatMap { $0.isEmpty ? nil : $0 },
+            location: request.location.flatMap { $0.isEmpty ? nil : $0 },
+            notes: request.notes.flatMap { $0.isEmpty ? nil : $0 },
+            url: request.url.flatMap { $0.isEmpty ? nil : $0 },
             availability: request.availability, alarms: try request.alarms.map(CalendarAlarm.init(duration:)),
             recurrence: try recurrence(for: request, start: range.start)
         )
@@ -52,8 +54,8 @@ extension CalendarService {
         draft.startDate = range.start
         draft.endDate = range.end
         draft.title = request.title ?? existing.title
-        draft.location = request.location ?? existing.location
-        draft.notes = request.notes ?? existing.notes
+        if let location = request.location { draft.location = location.isEmpty ? nil : location }
+        if let notes = request.notes { draft.notes = notes.isEmpty ? nil : notes }
         if let url = request.url { draft.url = url.isEmpty ? nil : url }
         draft.availability = request.availability ?? existing.availability
         if request.clearAlarms || !request.alarms.isEmpty {

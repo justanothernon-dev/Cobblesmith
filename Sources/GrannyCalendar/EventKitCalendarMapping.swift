@@ -32,17 +32,25 @@ func eventRecord(_ event: EKEvent) throws -> CalendarEventRecord {
             exitCode: .runtimeOrUncertainFailure
         )
     }
+    let recurring = event.hasRecurrenceRules || event.isDetached
+    let normalizedEnd = event.isAllDay ? normalizedAllDayEnd(end, start: start) : end
     return CalendarEventRecord(
         eventIdentifier: id, externalIdentifier: event.calendarItemExternalIdentifier, title: event.title ?? "",
-        startDate: start, endDate: end, occurrenceDate: event.occurrenceDate, isDetached: event.isDetached,
-        allDay: event.isAllDay, calendarId: calendar.calendarIdentifier, calendarTitle: calendar.title,
-        source: source.title, location: event.location, notes: event.notes, url: event.url?.absoluteString,
-        availability: availability(event.availability),
-        isRecurring: event.hasRecurrenceRules || event.isDetached || event.occurrenceDate != nil,
+        startDate: start, endDate: normalizedEnd, occurrenceDate: recurring ? event.occurrenceDate : nil,
+        isDetached: event.isDetached, allDay: event.isAllDay, calendarId: calendar.calendarIdentifier,
+        calendarTitle: calendar.title, source: source.title, location: event.location, notes: event.notes,
+        url: event.url?.absoluteString, availability: availability(event.availability), isRecurring: recurring,
         alarms: (event.alarms ?? []).map { alarm($0, relativeTo: start) },
         recurrence: event.recurrenceRules?.first.flatMap(recurrence),
         organizer: event.organizer.map(participant), attendees: (event.attendees ?? []).map(participant)
     )
+}
+
+func normalizedAllDayEnd(_ end: Date, start: Date, calendar: Calendar = .current) -> Date {
+    if end > start, calendar.startOfDay(for: end) == end {
+        return end
+    }
+    return calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: end)) ?? end
 }
 
 private func alarm(_ alarm: EKAlarm, relativeTo start: Date) -> CalendarAlarm {

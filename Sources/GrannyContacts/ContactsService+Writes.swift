@@ -39,10 +39,16 @@ extension ContactsService {
             throw ContactsErrors.usage("Supply at least one field to update.")
         }
 
-        var after = try applying(request, to: before)
-        if !request.dryRun, !after.changedFields(from: before).isEmpty {
-            try repository.updateContact(after, replacing: before)
+        let expected = try applying(request, to: before)
+        let requestedFields = expected.changedFields(from: before)
+        var after = expected
+        if !request.dryRun, !requestedFields.isEmpty {
+            try repository.updateContact(expected, replacing: before)
             after = try readback("update", id: before.id)
+            let mismatches = Set(after.changedFields(from: expected))
+            if requestedFields.contains(where: { mismatches.contains($0) }) {
+                throw ContactsErrors.unverifiedWrite("update", id: before.id)
+            }
         }
         let receipt = ContactsUpdateReceipt(
             id: before.id, dryRun: request.dryRun, changedFields: after.changedFields(from: before).map(\.rawValue),
@@ -170,12 +176,20 @@ extension ContactsFullCard {
             (.organizationName, organizationName != before.organizationName),
             (.jobTitle, jobTitle != before.jobTitle),
             (.birthday, birthday != before.birthday),
-            (.phones, phones != before.phones),
-            (.emails, emails != before.emails),
+            (.phones, normalizedPhoneKeys(phones) != normalizedPhoneKeys(before.phones)),
+            (.emails, normalizedEmailKeys(emails) != normalizedEmailKeys(before.emails)),
             (.urls, urls != before.urls),
             (.addresses, addresses != before.addresses),
             (.note, note != before.note)
         ]
         return comparisons.compactMap { field, changed in changed ? field : nil }
+    }
+
+    private func normalizedPhoneKeys(_ list: [ContactsLabeledPhone]) -> [String] {
+        list.map { "\($0.label ?? ""):\($0.normalized)" }
+    }
+
+    private func normalizedEmailKeys(_ list: [ContactsLabeledValue]) -> [String] {
+        list.map { "\($0.label ?? ""):\($0.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())" }
     }
 }

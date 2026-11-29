@@ -158,21 +158,11 @@ public struct CalendarService: Sendable {
             window: window, calendar: calendar
         )
         var warnings = selection.failures.map(\.message)
-        var read: [CalendarSummaryRef] = []
-        var events: [CalendarEventRecord] = []
-        for calendar in selection.selected {
-            do {
-                events += try store.fetchEvents(from: window.start, to: window.queryEnd, calendarIDs: [calendar.id])
-                read.append(calendar.coverage)
-            } catch {
-                let failure = error as? GrannyError ?? GrannyError(
-                    code: "calendar_read_failed", message: "Could not load Events.",
-                    exitCode: .runtimeOrUncertainFailure
-                )
-                warnings.append("\(calendar.title) (\(calendar.source)): \(failure.message)")
-                selection.failures.append(failure)
-            }
-        }
+        let loaded = loadEvents(for: selection.selected, in: window)
+        let read = loaded.read
+        let events = loaded.events
+        warnings += loaded.warnings
+        selection.failures += loaded.failures
         if read.isEmpty, let failure = selection.failures.first(where: { $0.exitCode == .ambiguousTarget })
             ?? selection.failures.first {
             throw failure
@@ -254,5 +244,42 @@ public struct CalendarService: Sendable {
             isRecurring: item.isRecurring, alarms: record.alarms, recurrence: record.recurrence,
             organizer: record.organizer, attendees: attendees
         )
+    }
+}
+
+private extension CalendarService {
+    struct LoadedEvents {
+        var read: [CalendarSummaryRef] = []
+        var events: [CalendarEventRecord] = []
+        var warnings: [String] = []
+        var failures: [GrannyError] = []
+    }
+
+    func loadEvents(for selected: [CalendarInfo], in window: CalendarReadWindow) -> LoadedEvents {
+        guard !selected.isEmpty else { return LoadedEvents() }
+        do {
+            let events = try store.fetchEvents(
+                from: window.start, to: window.queryEnd, calendarIDs: selected.map(\.id)
+            )
+            return LoadedEvents(read: selected.map(\.coverage), events: events)
+        } catch {
+            var loaded = LoadedEvents()
+            for calendar in selected {
+                do {
+                    loaded.events += try store.fetchEvents(
+                        from: window.start, to: window.queryEnd, calendarIDs: [calendar.id]
+                    )
+                    loaded.read.append(calendar.coverage)
+                } catch {
+                    let failure = error as? GrannyError ?? GrannyError(
+                        code: "calendar_read_failed", message: "Could not load Events.",
+                        exitCode: .runtimeOrUncertainFailure
+                    )
+                    loaded.warnings.append("\(calendar.title) (\(calendar.source)): \(failure.message)")
+                    loaded.failures.append(failure)
+                }
+            }
+            return loaded
+        }
     }
 }

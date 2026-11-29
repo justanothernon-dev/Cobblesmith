@@ -32,6 +32,13 @@ extension CalendarService {
         record.allDay ? calendar.startOfDay(for: record.endDate.addingTimeInterval(-1)) : record.endDate
     }
 
+    private func normalizedRepeatUntilDay(_ isoString: String) -> String {
+        guard let date = try? Date.ISO8601FormatStyle().parse(isoString) else { return isoString }
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        guard let year = comps.year, let month = comps.month, let day = comps.day else { return isoString }
+        return String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
     func changes(from previous: CalendarEventRecord?, to record: CalendarEventRecord) -> [CalendarFieldChange] {
         func fields(_ item: CalendarEventRecord) -> [String: String?] {
             [
@@ -44,7 +51,8 @@ extension CalendarService {
                 "alarms": item.alarms.isEmpty ? nil : item.alarms.map {
                     $0.absoluteDate ?? "\($0.relativeOffsetSeconds)s"
                 }.sorted().joined(separator: ", "),
-                "repeat": item.recurrence?.frequency.rawValue, "repeatUntil": item.recurrence?.endDate,
+                "repeat": item.recurrence?.frequency.rawValue,
+                "repeatUntil": item.recurrence?.endDate.map(normalizedRepeatUntilDay),
                 "repeatCount": item.recurrence?.occurrenceCount.map(String.init)
             ]
         }

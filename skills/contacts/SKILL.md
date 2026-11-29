@@ -12,7 +12,7 @@ Use `granny contacts <verb> --help` for flags. All verbs require Contacts access
 
 ## Locate the right Contact Card
 
-- `find <query>` matches substrings of display, given or family name, nickname, or organization without regard to case. It also matches exact normalized email addresses and substrings of normalized phone digits. Use the native ID from the compact **Contact Card** and confirm the card before writing if several match.
+- `find <query>` matches substrings of display, given or family name, nickname, or organization without regard to case. It also matches substrings of normalized email addresses and substrings of normalized phone digits. Use the native ID from the compact **Contact Card** and confirm the card before writing if several match.
 - `find` defaults to 25 cards. Check `meta.total` and `meta.truncated`. Use `--limit` to adjust the page size and pass `meta.nextCursor` with `--cursor` for the same query. `--all` returns every match from the start.
 - `get <id>` reads the full card, including labeled phones, emails and addresses, URLs, birthday, social profiles, relations, and groups when present. Empty fields are omitted. The `note` field is also omitted when the restricted Contacts notes entitlement is absent.
 - `duplicates` groups cards that share a normalized phone or email **Handle**, with each card's ID and display name. `meta.cardsScanned` counts all scanned cards. Review potential merges in Apple Contacts.

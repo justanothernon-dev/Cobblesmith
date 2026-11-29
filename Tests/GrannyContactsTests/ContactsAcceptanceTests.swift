@@ -28,7 +28,7 @@ struct ContactsAcceptanceTests {
         #expect(try service.find(query: "northwind").results.map(\.id) == ["card-alex"])
         #expect(try service.find(query: "5550199").results.map(\.id) == ["card-alex"])
         #expect(try service.find(query: "al").results.contains(where: { $0.id == "card-alex" }))
-        #expect(try service.find(query: "alex.rivera@northwind.example").results.map(\.id) == ["card-alex"])
+        #expect(try service.find(query: "alex.rivera@northwind.test").results.map(\.id) == ["card-alex"])
 
         let page1 = try service.find(query: "Example")
         #expect(page1.results.count == 25)
@@ -224,7 +224,7 @@ private enum ContactsFixtures {
             nickname: "Al",
             organizationName: "Northwind Studio",
             phones: [ContactsLabeledPhone(label: "mobile", value: "(415) 555-0199", normalized: "+14155550199")],
-            emails: [ContactsLabeledValue(label: "work", value: "alex.rivera@northwind.example")]
+            emails: [ContactsLabeledValue(label: "work", value: "alex.rivera@northwind.test")]
         ))
         return cards
     }

@@ -24,9 +24,9 @@ public struct ContactsService: Sendable {
         let matches = try repository.fetchHandleCards().filter { card in
             let names = [card.displayName, card.givenName, card.familyName, card.nickname, card.organizationName]
             return search.isEmpty || names.contains { $0.lowercased().contains(search) }
-                || card.emails.contains { Self.normalizeEmail($0.value) == search }
+                || card.emails.contains { Self.normalizeEmail($0.value).contains(search) }
                 || (!digits.isEmpty && card.phones.contains {
-                    Self.phoneDigits(contactResolver.normalizeHandle($0.value)).contains(digits)
+                    Self.phoneDigits(normalizedPhoneValue($0)).contains(digits)
                 })
         }.sorted { ($0.displayName.lowercased(), $0.id) < ($1.displayName.lowercased(), $1.id) }
 
@@ -107,7 +107,11 @@ public struct ContactsService: Sendable {
     }
 
     func normalizedPhones(_ phones: [ContactsLabeledPhone]) -> [ContactsLabeledPhone] {
-        phones.map { ContactsLabeledPhone(label: $0.label, value: $0.value, normalized: normalize($0.value)) }
+        phones.map { ContactsLabeledPhone(label: $0.label, value: $0.value, normalized: normalizedPhoneValue($0)) }
+    }
+
+    private func normalizedPhoneValue(_ phone: ContactsLabeledPhone) -> String {
+        phone.normalized.isEmpty ? normalize(phone.value) : phone.normalized
     }
 
     func checkDuplicates(for card: ContactsFullCard) throws {
@@ -139,7 +143,7 @@ public struct ContactsService: Sendable {
     }
 
     private func handles(phones: [ContactsLabeledPhone], emails: [ContactsLabeledValue]) -> Set<Handle> {
-        let values = phones.map { Handle(kind: .phone, value: normalize($0.value)) }
+        let values = phones.map { Handle(kind: .phone, value: normalizedPhoneValue($0)) }
             + emails.map { Handle(kind: .email, value: Self.normalizeEmail($0.value)) }
         return Set(values.filter { !$0.value.isEmpty })
     }
@@ -161,18 +165,20 @@ private struct ContactsPage {
 
     init(options: ContactsFindOptions, query: String) throws {
         self.query = query
+        if let requestedLimit = options.limit, requestedLimit <= 0 {
+            throw ContactsErrors.usage("--limit must be greater than zero.")
+        }
         limit = options.all ? .max : options.limit ?? 25
-        guard limit > 0 else { throw ContactsErrors.usage("--limit must be greater than zero.") }
-        guard !options.all, let token = options.cursor else {
+        if let token = options.cursor {
+            guard let data = Data(base64Encoded: token),
+                  let cursor = try? JSONDecoder().decode(Cursor.self, from: data),
+                  cursor.query == query, cursor.offset > 0 else {
+                throw ContactsErrors.usage("Use the nextCursor from a previous Contacts find with the same query.")
+            }
+            offset = options.all ? 0 : cursor.offset
+        } else {
             offset = 0
-            return
         }
-        guard let data = Data(base64Encoded: token),
-              let cursor = try? JSONDecoder().decode(Cursor.self, from: data),
-              cursor.query == query, cursor.offset > 0 else {
-            throw ContactsErrors.usage("Use the nextCursor from a previous Contacts find with the same query.")
-        }
-        offset = cursor.offset
     }
 
     func cursor(at offset: Int) throws -> String {
