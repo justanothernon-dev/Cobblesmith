@@ -58,7 +58,26 @@ enum AudioFixtureBuilder {
         try file.write(from: buffer)
     }
 
-    /// Transcodes a synthetic WAV source into an AAC `.m4a` container using `AVAssetWriter`.
+    private final class TranscodeBox: @unchecked Sendable {
+        let reader: AVAssetReader
+        let output: AVAssetReaderTrackOutput
+        let writer: AVAssetWriter
+        let input: AVAssetWriterInput
+
+        init(
+            reader: AVAssetReader,
+            output: AVAssetReaderTrackOutput,
+            writer: AVAssetWriter,
+            input: AVAssetWriterInput
+        ) {
+            self.reader = reader
+            self.output = output
+            self.writer = writer
+            self.input = input
+        }
+    }
+
+    /// Transcodes a synthetic WAV source into an AAC `.m4a` container off Swift's cooperative pool.
     static func writeSyntheticM4A(to url: URL, durationSeconds: Double = 0.6) async throws {
         let scratchDir = try makeTempDirectory(prefix: "granny-m4a-src")
         defer { try? FileManager.default.removeItem(at: scratchDir) }
@@ -66,14 +85,21 @@ enum AudioFixtureBuilder {
         try writeSineWAV(to: wavURL, durationSeconds: durationSeconds)
 
         let asset = AVURLAsset(url: wavURL)
-        let tracks = try await asset.loadTracks(withMediaType: .audio)
-        guard let audioTrack = tracks.first else {
+        guard let audioTrack = try await asset.loadTracks(withMediaType: .audio).first else {
             throw NSError(domain: "AudioFixtureBuilder", code: 3)
         }
+        let box = try makeM4ATranscodeBox(asset: asset, track: audioTrack, outputURL: url)
+        try await runM4ATranscode(box)
+    }
 
+    private static func makeM4ATranscodeBox(
+        asset: AVURLAsset,
+        track: AVAssetTrack,
+        outputURL: URL
+    ) throws -> TranscodeBox {
         let reader = try AVAssetReader(asset: asset)
         let readerOutput = AVAssetReaderTrackOutput(
-            track: audioTrack,
+            track: track,
             outputSettings: [
                 AVFormatIDKey: kAudioFormatLinearPCM,
                 AVSampleRateKey: 44_100,
@@ -86,7 +112,7 @@ enum AudioFixtureBuilder {
         )
         reader.add(readerOutput)
 
-        let writer = try AVAssetWriter(outputURL: url, fileType: .m4a)
+        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
         let writerInput = AVAssetWriterInput(
             mediaType: .audio,
             outputSettings: [
@@ -98,21 +124,34 @@ enum AudioFixtureBuilder {
         )
         writerInput.expectsMediaDataInRealTime = false
         writer.add(writerInput)
+        return TranscodeBox(reader: reader, output: readerOutput, writer: writer, input: writerInput)
+    }
 
-        reader.startReading()
-        writer.startWriting()
-        writer.startSession(atSourceTime: .zero)
-
-        while let buffer = readerOutput.copyNextSampleBuffer() {
-            while !writerInput.isReadyForMoreMediaData {
-                try await Task.sleep(nanoseconds: 5_000_000)
+    private static func runM4ATranscode(_ box: TranscodeBox) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let queue = DispatchQueue(label: "dev.grannyswift.fixture-m4a-transcode")
+            box.reader.startReading()
+            box.writer.startWriting()
+            box.writer.startSession(atSourceTime: .zero)
+            box.input.requestMediaDataWhenReady(on: queue) {
+                while box.input.isReadyForMoreMediaData {
+                    if let buffer = box.output.copyNextSampleBuffer() {
+                        box.input.append(buffer)
+                    } else {
+                        box.input.markAsFinished()
+                        box.writer.finishWriting {
+                            if box.writer.status == .completed {
+                                continuation.resume()
+                            } else {
+                                continuation.resume(
+                                    throwing: box.writer.error ?? NSError(domain: "AudioFixtureBuilder", code: 4)
+                                )
+                            }
+                        }
+                        break
+                    }
+                }
             }
-            writerInput.append(buffer)
-        }
-        writerInput.markAsFinished()
-        await writer.finishWriting()
-        if writer.status != .completed {
-            throw writer.error ?? NSError(domain: "AudioFixtureBuilder", code: 4)
         }
     }
 
