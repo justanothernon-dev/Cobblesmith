@@ -11,12 +11,14 @@ let package = Package(
     platforms: [.macOS("15.1")],
     products: [
         .library(name: "GrannyCore", targets: ["GrannyCore"]),
+        .library(name: "GrannyMessages", targets: ["GrannyMessages"]),
         .executable(name: "granny", targets: ["granny"])
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.2"),
         .package(url: "https://github.com/PhoneNumberKit/PhoneNumberKit.git", exact: "5.0.15"),
-        .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins.git", from: "0.65.1")
+        .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins.git", from: "0.65.1"),
+        .package(url: "https://github.com/beeper/platform-imessage.git", exact: "0.26.2")
     ],
     targets: [
         .target(
@@ -26,14 +28,29 @@ let package = Package(
             ],
             plugins: lint
         ),
+        .target(
+            name: "GrannyMessages",
+            dependencies: [
+                "GrannyCore",
+                .product(name: "IMessage", package: "platform-imessage"),
+                .product(name: "PlatformSDK", package: "platform-imessage")
+            ],
+            plugins: lint
+        ),
         .executableTarget(
             name: "granny",
             dependencies: [
                 "GrannyCore",
+                "GrannyMessages",
                 .product(name: "ArgumentParser", package: "swift-argument-parser")
             ],
             plugins: lint
         ),
-        .testTarget(name: "GrannyCoreTests", dependencies: ["GrannyCore"], plugins: lint)
+        .testTarget(name: "GrannyCoreTests", dependencies: ["GrannyCore"], plugins: lint),
+        .testTarget(
+            name: "GrannyMessagesTests",
+            dependencies: ["GrannyMessages", "GrannyCore"],
+            plugins: lint
+        )
     ]
 )

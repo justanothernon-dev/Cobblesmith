@@ -22,9 +22,10 @@ struct CoreFoundationAcceptanceTests {
         #expect(manifest.contains("5.0.15"))
         #expect(manifest.contains("SwiftLintBuildToolPlugin"))
 
-        let forbiddenInCore = ["platform-imessage", "FluidAudio", "TSRP", "EventKit"]
+        let coreTargetBlock = try PackageManifestParser.extractTargetBlock(named: "GrannyCore", from: manifest)
+        let forbiddenInCore = ["platform-imessage", "IMessage", "PlatformSDK", "FluidAudio", "TSRP", "EventKit"]
         for forbidden in forbiddenInCore {
-            #expect(!manifest.contains(forbidden))
+            #expect(!coreTargetBlock.contains(forbidden))
         }
 
         #expect(!GrannyCore.version.isEmpty)
@@ -246,5 +247,39 @@ struct CoreFoundationAcceptanceTests {
             stdout: String(data: outData, encoding: .utf8) ?? "",
             stderr: String(data: errData, encoding: .utf8) ?? ""
         )
+    }
+}
+
+private enum PackageManifestParser {
+    static func extractTargetBlock(named targetName: String, from manifest: String) throws -> String {
+        guard let targetsStart = manifest.range(of: "targets: [") else {
+            throw GrannyError(code: "manifest_parse_error", message: "Could not locate targets section.")
+        }
+        let targetsSlice = manifest[targetsStart.upperBound...]
+        let marker = "name: \"\(targetName)\""
+        guard let markerRange = targetsSlice.range(of: marker),
+              let openTarget = targetsSlice[..<markerRange.lowerBound].range(
+                of: ".target(",
+                options: .backwards
+              ) else {
+            throw GrannyError(code: "manifest_parse_error", message: "Could not locate .target block.")
+        }
+        var depth = 0
+        var index = openTarget.lowerBound
+        var sawOpen = false
+        while index < manifest.endIndex {
+            let char = manifest[index]
+            if char == "(" {
+                depth += 1
+                sawOpen = true
+            } else if char == ")" {
+                depth -= 1
+                if sawOpen && depth == 0 {
+                    return String(manifest[openTarget.lowerBound...index])
+                }
+            }
+            index = manifest.index(after: index)
+        }
+        throw GrannyError(code: "manifest_parse_error", message: "Unterminated .target block for \(targetName).")
     }
 }

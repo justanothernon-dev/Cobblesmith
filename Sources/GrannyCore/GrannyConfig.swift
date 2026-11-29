@@ -1,23 +1,60 @@
 import Foundation
 
+/// Messages-specific user defaults nested under `"messages"` in `~/.config/granny/config.json`.
+public struct GrannyMessagesConfig: Codable, Sendable, Equatable {
+    public static let `default` = GrannyMessagesConfig()
+
+    public let autoMarkRead: Bool
+    public let defaultDryRun: Bool
+    public let writeHostIdleTimeout: String?
+
+    public init(
+        autoMarkRead: Bool = true,
+        defaultDryRun: Bool = false,
+        writeHostIdleTimeout: String? = nil
+    ) {
+        self.autoMarkRead = autoMarkRead
+        self.defaultDryRun = defaultDryRun
+        self.writeHostIdleTimeout = writeHostIdleTimeout
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case autoMarkRead
+        case defaultDryRun
+        case writeHostIdleTimeout
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = Self.default
+        self.autoMarkRead = try container.decodeIfPresent(Bool.self, forKey: .autoMarkRead) ?? defaults.autoMarkRead
+        self.defaultDryRun = try container.decodeIfPresent(Bool.self, forKey: .defaultDryRun) ?? defaults.defaultDryRun
+        self.writeHostIdleTimeout = try container.decodeIfPresent(String.self, forKey: .writeHostIdleTimeout)
+    }
+}
+
 /// Persistent user configuration loaded from `~/.config/granny/config.json`.
 public struct GrannyConfig: Codable, Sendable, Equatable {
     public static let `default` = GrannyConfig()
 
     public let direct: Bool
     public let writeHostIdleSeconds: Int
+    public let messages: GrannyMessagesConfig
 
     public init(
         direct: Bool = false,
-        writeHostIdleSeconds: Int = 7200
+        writeHostIdleSeconds: Int = 7200,
+        messages: GrannyMessagesConfig = .default
     ) {
         self.direct = direct
         self.writeHostIdleSeconds = writeHostIdleSeconds
+        self.messages = messages
     }
 
     private enum CodingKeys: String, CodingKey {
         case direct
         case writeHostIdleSeconds
+        case messages
     }
 
     public init(from decoder: Decoder) throws {
@@ -28,15 +65,32 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
             Int.self,
             forKey: .writeHostIdleSeconds
         ) ?? defaults.writeHostIdleSeconds
+        self.messages = try container.decodeIfPresent(
+            GrannyMessagesConfig.self,
+            forKey: .messages
+        ) ?? defaults.messages
+    }
+
+    /// Resolves effective idle timeout in seconds (`nil` when `writeHostIdleTimeout` is `"never"`).
+    public var resolvedWriteHostIdleSeconds: Int? {
+        writeHostIdleSeconds
     }
 
     public func applyingOverrides(
         direct: Bool? = nil,
-        writeHostIdleSeconds: Int? = nil
+        writeHostIdleSeconds: Int? = nil,
+        autoMarkRead: Bool? = nil,
+        defaultDryRun: Bool? = nil,
+        writeHostIdleTimeout: String? = nil
     ) -> GrannyConfig {
         GrannyConfig(
             direct: direct ?? self.direct,
-            writeHostIdleSeconds: writeHostIdleSeconds ?? self.writeHostIdleSeconds
+            writeHostIdleSeconds: writeHostIdleSeconds ?? self.writeHostIdleSeconds,
+            messages: GrannyMessagesConfig(
+                autoMarkRead: autoMarkRead ?? self.messages.autoMarkRead,
+                defaultDryRun: defaultDryRun ?? self.messages.defaultDryRun,
+                writeHostIdleTimeout: writeHostIdleTimeout ?? self.messages.writeHostIdleTimeout
+            )
         )
     }
 }

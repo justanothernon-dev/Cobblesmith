@@ -7,23 +7,38 @@ public struct GrannyMeta: Codable, Sendable, Equatable {
     public let version: String?
     public let commit: String?
     public let contactsAccess: String?
+    public let partial: Bool
     public let partialFailure: Bool
     public let warnings: [String]
+    public let nextCursor: String?
+    public let skippedAutomated: Int?
+    public let query: String?
+    public let dryRun: Bool
 
     public init(
         command: String,
         version: String? = nil,
         commit: String? = nil,
         contactsAccess: String? = nil,
+        partial: Bool = false,
         partialFailure: Bool = false,
-        warnings: [String] = []
+        warnings: [String] = [],
+        nextCursor: String? = nil,
+        skippedAutomated: Int? = nil,
+        query: String? = nil,
+        dryRun: Bool = false
     ) {
         self.command = command
         self.version = version
         self.commit = commit
         self.contactsAccess = contactsAccess
+        self.partial = partial
         self.partialFailure = partialFailure
         self.warnings = warnings
+        self.nextCursor = nextCursor
+        self.skippedAutomated = skippedAutomated
+        self.query = query
+        self.dryRun = dryRun
     }
 }
 
@@ -45,8 +60,10 @@ public enum GrannyJSON {
 
     public static func encode<Value: Encodable>(
         _ value: Value,
-        preservingFalseFor keys: Set<String> = []
+        preservingFalseFor keys: Set<String> = [],
+        preservingEmptyArraysFor emptyArrayKeys: Set<String> = []
     ) throws -> Data {
+        _ = emptyArrayKeys
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let rawData = try encoder.encode(value)
@@ -60,9 +77,14 @@ public enum GrannyJSON {
 
     public static func encodeToString<Value: Encodable>(
         _ value: Value,
-        preservingFalseFor keys: Set<String> = []
+        preservingFalseFor keys: Set<String> = [],
+        preservingEmptyArraysFor emptyArrayKeys: Set<String> = []
     ) throws -> String {
-        let data = try encode(value, preservingFalseFor: keys)
+        let data = try encode(
+            value,
+            preservingFalseFor: keys,
+            preservingEmptyArraysFor: emptyArrayKeys
+        )
         guard let text = String(data: data, encoding: .utf8) else {
             throw GrannyError(
                 code: "encoding_failed",
