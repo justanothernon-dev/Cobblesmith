@@ -117,14 +117,14 @@ struct MessagesExtendedReadsAcceptanceTests {
 
     @Test("granny messages CLI exposes thread, search, and who with expected flags")
     func cliExposesThreadSearchAndWho() throws {
-        let binaryURL = try ExtendedReadsFixtures.locateGrannyExecutable()
-        let help = try ExtendedReadsFixtures.runCLI(executable: binaryURL, arguments: ["messages", "--help"])
+        let binaryURL = try MessagesTestCLI.executable()
+        let help = try MessagesTestCLI.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("thread"))
         #expect(help.stdout.contains("search"))
         #expect(help.stdout.contains("who"))
 
-        let searchHelp = try ExtendedReadsFixtures.runCLI(
+        let searchHelp = try MessagesTestCLI.run(
             executable: binaryURL,
             arguments: ["messages", "search", "--help"]
         )
@@ -136,12 +136,6 @@ struct MessagesExtendedReadsAcceptanceTests {
 }
 
 private enum ExtendedReadsFixtures {
-    static var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
 
     static func sampleContacts() -> [ContactCard] {
         [
@@ -276,29 +270,5 @@ private enum ExtendedReadsFixtures {
         guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else {
             throw GrannyError(code: "sqlite_setup", message: "Could not populate synthetic DB.")
         }
-    }
-
-    static func locateGrannyExecutable() throws -> URL {
-        let candidates = [
-            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/granny"),
-            repoRoot.appendingPathComponent(".build/debug/granny")
-        ]
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        throw GrannyError(code: "binary_not_found", message: "Built granny executable not found.")
-    }
-
-    static func runCLI(executable: URL, arguments: [String]) throws -> (exitCode: Int32, stdout: String) {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        let outPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = Pipe()
-        try process.run()
-        process.waitUntilExit()
-        let out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return (process.terminationStatus, out)
     }
 }

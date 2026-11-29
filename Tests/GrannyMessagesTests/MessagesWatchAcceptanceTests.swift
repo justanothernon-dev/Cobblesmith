@@ -103,8 +103,8 @@ struct MessagesWatchAcceptanceTests {
 
     @Test("granny messages watch CLI exposes flags and streaming help without legacy flags")
     func cliExposesWatchFlags() throws {
-        let binaryURL = try WatchTestHelpers.locateGrannyExecutable()
-        let help = try WatchTestHelpers.runCLI(executable: binaryURL, arguments: ["messages", "watch", "--help"])
+        let binaryURL = try MessagesTestCLI.executable()
+        let help = try MessagesTestCLI.run(executable: binaryURL, arguments: ["messages", "watch", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("--chat"))
         #expect(help.stdout.contains("--after-rowid"))
@@ -135,12 +135,6 @@ private final class WatchLineCollector: @unchecked Sendable {
 }
 
 private enum WatchTestHelpers {
-    static var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
 
     static func emitAllLiveEventKinds(
         to watchEngine: FixtureMessagesWatchEngine,
@@ -240,29 +234,5 @@ private enum WatchTestHelpers {
         guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else {
             throw GrannyError(code: "sqlite_setup", message: "Could not populate synthetic watch DB.")
         }
-    }
-
-    static func locateGrannyExecutable() throws -> URL {
-        let candidates = [
-            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/granny"),
-            repoRoot.appendingPathComponent(".build/debug/granny")
-        ]
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        throw GrannyError(code: "binary_not_found", message: "Built granny executable not found.")
-    }
-
-    static func runCLI(executable: URL, arguments: [String]) throws -> (exitCode: Int32, stdout: String) {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        let outPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = Pipe()
-        try process.run()
-        process.waitUntilExit()
-        let out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return (process.terminationStatus, out)
     }
 }

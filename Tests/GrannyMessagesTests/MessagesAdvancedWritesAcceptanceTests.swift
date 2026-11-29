@@ -163,8 +163,8 @@ struct MessagesAdvancedWritesAcceptanceTests {
 
     @Test("granny messages CLI exposes all 10 Wave C write verbs and enforces reply --file --text exit 2")
     func cliExposesAllWaveCWriteVerbs() throws {
-        let binaryURL = try AdvancedWriteFixtures.locateGrannyExecutable()
-        let help = try AdvancedWriteFixtures.runCLI(executable: binaryURL, arguments: ["messages", "--help"])
+        let binaryURL = try MessagesTestCLI.executable()
+        let help = try MessagesTestCLI.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         for verb in [
             "reply", "react", "unreact", "edit", "undo-send",
@@ -173,7 +173,7 @@ struct MessagesAdvancedWritesAcceptanceTests {
             #expect(help.stdout.contains(verb))
         }
 
-        let badReply = try AdvancedWriteFixtures.runCLI(
+        let badReply = try MessagesTestCLI.run(
             executable: binaryURL,
             arguments: [
                 "messages", "reply", "+14155550931",
@@ -188,13 +188,6 @@ private enum AdvancedWriteFixtures {
     struct Harness {
         let service: MessagesAdvancedWriteService
         let engine: FixtureMessagesAdvancedWriteEngine
-    }
-
-    static var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
     }
 
     static func makeReplyFixture(chatID: String) -> Harness {
@@ -257,29 +250,5 @@ private enum AdvancedWriteFixtures {
             runtime: FixtureWriteHostRuntime()
         )
         return Harness(service: service, engine: engine)
-    }
-
-    static func locateGrannyExecutable() throws -> URL {
-        let candidates = [
-            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/granny"),
-            repoRoot.appendingPathComponent(".build/debug/granny")
-        ]
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        throw GrannyError(code: "binary_not_found", message: "Built granny executable not found.")
-    }
-
-    static func runCLI(executable: URL, arguments: [String]) throws -> (exitCode: Int32, stdout: String) {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        let outPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = Pipe()
-        try process.run()
-        process.waitUntilExit()
-        let out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return (process.terminationStatus, out)
     }
 }
