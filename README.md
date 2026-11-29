@@ -4,7 +4,7 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 
 ## Where it stands
 
-Wave 1 core is implemented: `GrannyCore`, the lazy `ContactResolver`, the on-demand `Granny.app` Permission Host, `granny doctor`, `granny authorize`, `scripts/install-macos.sh`, and the `.claude-plugin` with its `granny-setup` skill. The repository also holds macOS CI, post-edit checks, repository and Apple Notes skills, the `photos` skill, and the platform architecture in [GLOSSARY.md](GLOSSARY.md) and [`docs/adr/`](docs/adr/). Local file transcription is available through `granny transcribe`.
+GrannySwift provides contact resolution, the on-demand `Granny.app` Permission Host, `granny doctor`, and `granny authorize`. `granny transcribe` runs on-device transcription for local media and Apple Voice Memos. `granny memos` provides read-only browsing, title search, embedded transcript retrieval, and audio export. Both install routes deliver the combined `transcribe` Shipped Skill alongside `photos` and `granny-setup`. See the [transcribe skill](skills/transcribe/SKILL.md) and [architecture decisions](docs/adr/).
 
 ## Install
 
@@ -33,28 +33,26 @@ The installer signs `Granny.app` with a persistent local certificate named `Gran
 
 Then run `granny authorize` once in an interactive terminal for macOS privacy onboarding, and `granny doctor` to check the install. Compare its `version` and `commit` with `git rev-parse --short=12 HEAD` to catch a binary that lags the checkout.
 
-## Transcribe local files
+## Transcribe audio and video
 
 ```bash
 granny transcribe recording.m4a
-granny transcribe --words --offline interview.mov
-granny transcribe --diarize --words conversation.m4a
+granny transcribe --diarize --format srt --out-dir ./captions interview.mov conversation.m4a
+granny transcribe --memo 42
 ```
 
-The command accepts WAV, M4A, QTA, CAF, MP4, and MOV files and returns compact JSON with the text and timed segments. Use `--words` to include word-level timestamps. Parakeet Ultra runs on-device without requiring macOS privacy grants or `Granny.app`. Use `--diarize` to add anonymous speaker labels such as `SPEAKER_00` to segments and any included words. Diarization uses the Nemotron 3 model on-device. The first run with each model downloads it to the local cache. Use `--offline` once the models you need are cached to disable downloads.
+`granny transcribe` accepts WAV, M4A, QTA, CAF, MP4, and MOV files and runs Parakeet Ultra on-device. Local files require no macOS privacy grants. The `--memo` example uses a recording ID and shares the Voice Memos permissions below. The first run downloads the models it needs. See `granny transcribe --help` for output formats and model options.
 
 ## Browse and export Voice Memos
 
 ```bash
-granny memos list --folder Work --since 2026-01-01 --limit 20
-granny memos search "project notes"
+granny memos list --limit 20
+granny memos search "meeting"
 granny memos transcript 42
 granny memos export 42 --out ./recording.m4a
 ```
 
-Use `--deleted` with list or search to browse Recently Deleted. Transcript and export accept a recording ID or its cross-device UUID. Embedded transcripts are tagged `apple_tsrp`. Export copies the original audio to a new file and keeps the original filename when given an existing directory. Download iCloud-only recordings in Voice Memos before requesting a transcript or export.
-
-These commands use the read-only Voice Memos store and require Full Disk Access for `Granny.app`. With `--direct`, grant Full Disk Access to the calling terminal.
+`memos transcript` reads Apple's embedded transcript, tagged `apple_tsrp`. Transcript and export accept a recording ID or UUID. Download iCloud-only recordings in Voice Memos before using commands that need their audio. Voice Memos commands require Full Disk Access for `Granny.app`, or for the calling terminal with `--direct`. See `granny memos --help` for subcommands.
 
 ## Development
 
