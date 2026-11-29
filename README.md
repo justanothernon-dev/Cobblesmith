@@ -4,7 +4,32 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 
 ## Where it stands
 
-The repository currently holds the Swift Package Manager scaffold (`granny` and `GrannyCore`), macOS CI (`swift build`, `swift test`, and `swiftlint --strict`), post-edit checks, repository and Apple Notes skills, the `photos` skill, and the settled Wave 1 platform architecture in [GLOSSARY.md](GLOSSARY.md) and [`docs/adr/`](docs/adr/). Wave 1 implementation (`messages`, `transcribe`, `memos`, `authorize`, `doctor`, and the macOS install script) comes next.
+Wave 1 core is implemented: `GrannyCore`, the lazy `ContactResolver`, the on-demand `Granny.app` Permission Host, `granny doctor`, `granny authorize`, `scripts/install-macos.sh`, and the `.claude-plugin` with its `granny-setup` skill. The repository also holds macOS CI, post-edit checks, repository and Apple Notes skills, the `photos` skill, and the platform architecture in [GLOSSARY.md](GLOSSARY.md) and [`docs/adr/`](docs/adr/). The Messages and Transcription domain modules come next.
+
+## Install
+
+Prerequisites: macOS 15.1 or later on Apple silicon, and Swift 6.2 or later from Xcode or a healthy Command Line Tools install. The installer runs a `swift build --version` preflight because macOS 26's current Command Line Tools can ship a `swift-package` with a `dyld` mismatch; if it fails, select Xcode with `xcode-select` or `DEVELOPER_DIR`, or reinstall Command Line Tools.
+
+Choose one route (see [ADR 0006](docs/adr/0006-install-and-skill-delivery.md)):
+
+```bash
+# Standalone: installs Granny.app and granny, and links the shipped skills
+bash scripts/install-macos.sh
+
+# Plugin-guided: the Claude Code plugin delivers the skills, so skip linking
+bash scripts/install-macos.sh --no-link-skills
+```
+
+For the plugin route, add this repository as a Claude Code marketplace, install the plugin, and ask the agent to run `granny-setup` (replace `<owner>/<repo>` with this repository):
+
+```text
+/plugin marketplace add <owner>/<repo>
+/plugin install granny --marketplace <owner>/<repo>
+```
+
+The installer signs `Granny.app` with a persistent local certificate named `GrannySwift Local Code Signing`. Trust it for Code Signing when Keychain Access asks, so macOS privacy grants survive rebuilds.
+
+Then run `granny authorize` once in an interactive terminal for macOS privacy onboarding, and `granny doctor` to check the install. Compare its `version` and `commit` with `git rev-parse --short=12 HEAD` to catch a binary that lags the checkout.
 
 ## Development
 
