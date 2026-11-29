@@ -40,6 +40,7 @@ public struct MessagesExtendedReadService: Sendable {
         let historyRequest = MessageHistoryRequest(
             minTimestamp: effectiveLower,
             maxTimestamp: window.effectiveUpperBound,
+            cursor: window.cursor,
             minTurnCount: options.all || limit != nil ? nil : MessagesReadService.defaultTurnCount,
             minLineCount: limit,
             senderFilter: sender

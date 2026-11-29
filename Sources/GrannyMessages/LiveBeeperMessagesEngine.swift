@@ -47,26 +47,11 @@ final class BeeperPlatformSession: @unchecked Sendable {
         return created
     }
 
-    /// True only when `$TMPDIR/platform-imessage` is confirmed absent (`ENOENT`), so calling Beeper's
-    /// `dispose()` cannot race with or remove another process's temporary attachments.
-    static func isSharedAttachmentDirectoryAbsent() -> Bool {
-        let sharedDirectory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("platform-imessage", isDirectory: true)
-        var info = stat()
-        return lstat(sharedDirectory.path, &info) != 0 && errno == ENOENT
-    }
-
-    /// Stops any active watcher and disposes Beeper only when the shared temp directory does not exist.
+    /// Stops any active watcher without calling `PlatformAPI.dispose()`, which unconditionally removes
+    /// `$TMPDIR/platform-imessage` and could race with another Beeper process's temporary attachments.
     func shutdown() async {
-        let api: PlatformAPI? = lock.withLock {
-            errorObserver = nil
-            defer { platformAPI = nil }
-            return platformAPI
-        }
-        guard let api else { return }
+        lock.withLock { errorObserver = nil }
         await IMessageHost.stopEventWatching()
-        guard Self.isSharedAttachmentDirectoryAbsent() else { return }
-        try? await api.dispose()
     }
 }
 
@@ -98,11 +83,15 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
     }
 
     public func listConversations() async throws -> [EngineConversationSnapshot] {
+        try await listConversationsWithWarnings().conversations
+    }
+
+    func listConversationsWithWarnings() async throws -> ConversationListingResult {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
         var snapshots: [EngineConversationSnapshot] = []
         var seen = Set<String>()
+        var warnings: [String] = []
         var pagination: PlatformSDK.PaginationArg?
-        var pageError: ConversationInlineError?
         while true {
             do {
                 let page = try await api.getThreads(folderName: "normal", pagination: pagination)
@@ -110,26 +99,27 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
                     snapshots.append(Self.snapshot(thread: thread))
                 }
                 guard page.hasMore, let cursor = page.oldestCursor else { break }
-                // Beeper's thread cursor is strict (`msgDate < cursor`); recover any chats tied at the boundary.
-                if let rawDate = Int64(cursor),
-                   let tied = try? chatStore.conversationGuids(atLatestRawDate: rawDate) {
-                    let missing = Set(tied).subtracting(seen)
-                    if !missing.isEmpty {
-                        let recovered = try await listConversations(matchingIDs: missing)
-                        for item in recovered where seen.insert(item.id).inserted { snapshots.append(item) }
+                if let rawDate = Int64(cursor) {
+                    do {
+                        let tied = try chatStore.conversationGuids(atLatestRawDate: rawDate)
+                        let missing = Set(tied).subtracting(seen)
+                        if !missing.isEmpty {
+                            let recovered = try await listConversations(matchingIDs: missing)
+                            for item in recovered where seen.insert(item.id).inserted { snapshots.append(item) }
+                        }
+                    } catch {
+                        warnings.append("Boundary tie recovery failed: \(error.localizedDescription)")
                     }
                 }
                 pagination = PlatformSDK.PaginationArg(cursor: cursor, direction: .before)
             } catch {
                 if snapshots.isEmpty { throw error }
-                pageError = ConversationInlineError(code: "messages_page_failed", message: error.localizedDescription)
+                warnings.append("Conversation pagination stopped early: \(error.localizedDescription)")
                 break
             }
         }
-        if let pageError {
-            snapshots.append(EngineConversationSnapshot(id: "_page_incomplete", loadError: pageError))
-        }
-        return enrichConversations(snapshots)
+        let enriched = enrichConversations(snapshots, warnings: &warnings)
+        return ConversationListingResult(conversations: enriched, warnings: warnings)
     }
 
     public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
@@ -146,7 +136,8 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
                 snapshots.append(EngineConversationSnapshot(id: id, loadError: inline))
             }
         }
-        return enrichConversations(snapshots)
+        var ignoredWarnings: [String] = []
+        return enrichConversations(snapshots, warnings: &ignoredWarnings)
     }
 
     public func storageGuid(for message: EngineMessageSnapshot) -> String {
@@ -190,9 +181,17 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
 // MARK: - Beeper to engine snapshot mapping
 
 extension LiveBeeperMessagesEngine {
-    func enrichConversations(_ snapshots: [EngineConversationSnapshot]) -> [EngineConversationSnapshot] {
+    func enrichConversations(
+        _ snapshots: [EngineConversationSnapshot],
+        warnings: inout [String]
+    ) -> [EngineConversationSnapshot] {
         let validIds = snapshots.filter { $0.loadError == nil }.map(\.id)
-        guard !validIds.isEmpty, let metadata = try? chatStore.chatMetadata(guids: validIds) else {
+        guard !validIds.isEmpty else { return snapshots }
+        let metadata: [String: ChatUnreadMetadata]
+        do {
+            metadata = try chatStore.chatMetadata(guids: validIds)
+        } catch {
+            warnings.append("Conversation metadata lookup failed: \(error.localizedDescription)")
             return snapshots
         }
         return snapshots.map { snap in

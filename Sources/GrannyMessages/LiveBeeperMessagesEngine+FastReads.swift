@@ -3,9 +3,15 @@ import GrannyCore
 import IMessage
 import PlatformSDK
 
+struct ConversationListingResult: Sendable {
+    let conversations: [EngineConversationSnapshot]
+    let warnings: [String]
+}
+
 struct MessageHistoryRequest: Sendable {
     var minTimestamp: Date?
     var maxTimestamp: Date?
+    var cursor: MessagesCursor?
     var minTurnCount: Int?
     var minLineCount: Int?
     var senderFilter: MessageSenderFilter?
@@ -31,6 +37,8 @@ struct FastSearchRequest: Sendable {
 /// Internal acceleration seam implemented by `LiveBeeperMessagesEngine` so live reads stay bounded
 /// while keeping `MessagesReadEngine` and fixture tests simple.
 protocol MessagesAcceleratedReadEngine: MessagesReadEngine {
+    func listConversationsWithWarnings() async throws -> ConversationListingResult
+
     func listMessages(
         conversationId: String,
         request: MessageHistoryRequest
@@ -55,23 +63,34 @@ extension LiveBeeperMessagesEngine: MessagesAcceleratedReadEngine {
     ) async throws -> [EngineMessageSnapshot] {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
         var page = try await api.getMessages(threadID: conversationId, pagination: nil)
-        var rawMessages: [PlatformSDK.Message] = []
+        var accumulated: [EngineMessageSnapshot] = []
+        var seenIds = Set<String>()
+        var eligible: [EngineMessageSnapshot] = []
         var previousDate: Int64?
         while true {
-            rawMessages += page.items
-            if shouldStopPaging(rawMessages, conversationId: conversationId, request: request) { break }
-            guard page.hasMore else { break }
-            guard let rawDate = page.items.compactMap({ $0.cursor.flatMap(Int64.init) }).min(),
-                  previousDate.map({ rawDate < $0 }) ?? true else {
-                throw GrannyError(
-                    code: "messages_history_incomplete",
-                    message: "Could not continue reading Conversation history.",
-                    exitCode: .runtimeOrUncertainFailure
+            var batch = page.items
+            let boundaryDate = page.items.compactMap({ $0.cursor.flatMap(Int64.init) }).min()
+            if page.hasMore, let rawDate = boundaryDate {
+                guard previousDate.map({ rawDate < $0 }) ?? true else {
+                    throw GrannyError(
+                        code: "messages_history_incomplete",
+                        message: "Could not continue reading Conversation history.",
+                        exitCode: .runtimeOrUncertainFailure
+                    )
+                }
+                batch += try await recoverBoundary(
+                    api, page: page.items, rawDate: rawDate, conversationID: conversationId
                 )
             }
-            rawMessages += try await recoverBoundary(
-                api, page: page.items, rawDate: rawDate, conversationID: conversationId
-            )
+            let mapped = enrichMessages(batch.map {
+                Self.snapshot(message: $0, threadId: conversationId, useRawDate: true)
+            })
+            for msg in mapped where seenIds.insert(msg.id).inserted {
+                accumulated.append(msg)
+                if isEligible(msg, request: request) { eligible.append(msg) }
+            }
+            if hasEnoughMessages(eligible, request: request) { break }
+            guard page.hasMore, let rawDate = boundaryDate else { break }
             if let minTimestamp = request.minTimestamp, MessagesFormatting.cocoaDate(rawDate) < minTimestamp {
                 break
             }
@@ -81,31 +100,22 @@ extension LiveBeeperMessagesEngine: MessagesAcceleratedReadEngine {
                 pagination: PlatformSDK.PaginationArg(cursor: String(rawDate), direction: .before)
             )
         }
-        let snapshots = deduplicateMessages(
-            rawMessages.map { Self.snapshot(message: $0, threadId: conversationId, useRawDate: true) }
-        )
-        return enrichMessages(snapshots)
+        return accumulated
     }
 
-    private func shouldStopPaging(
-        _ messages: [PlatformSDK.Message],
-        conversationId: String,
-        request: MessageHistoryRequest
-    ) -> Bool {
-        let snapshots = messages.map { Self.snapshot(message: $0, threadId: conversationId, useRawDate: true) }
-        let eligible = snapshots.filter { msg in
-            guard !msg.isAction else { return false }
-            if let maxTimestamp = request.maxTimestamp, msg.timestamp > maxTimestamp { return false }
-            if let minTimestamp = request.minTimestamp, msg.timestamp < minTimestamp { return false }
-            return request.senderFilter?.includes(msg) ?? true
-        }
-        if let minLines = request.minLineCount, eligible.count >= minLines + 1 {
-            return true
-        }
+    private func isEligible(_ msg: EngineMessageSnapshot, request: MessageHistoryRequest) -> Bool {
+        guard !msg.isAction else { return false }
+        if let maxTimestamp = request.maxTimestamp, msg.timestamp > maxTimestamp { return false }
+        if let minTimestamp = request.minTimestamp, msg.timestamp < minTimestamp { return false }
+        if let cursor = request.cursor, !cursor.precedes(MessagesCursor(message: msg)) { return false }
+        return request.senderFilter?.includes(msg) ?? true
+    }
+
+    private func hasEnoughMessages(_ eligible: [EngineMessageSnapshot], request: MessageHistoryRequest) -> Bool {
+        if let minLines = request.minLineCount, eligible.count >= minLines + 1 { return true }
         if let minTurns = request.minTurnCount {
             // Require one extra turn boundary so the oldest returned turn is guaranteed complete.
-            let turns = MessagesReadService.groupTurns(eligible)
-            if turns.count >= minTurns + 1 { return true }
+            return MessagesReadService.groupTurns(eligible).count >= minTurns + 1
         }
         return false
     }
@@ -128,36 +138,48 @@ extension LiveBeeperMessagesEngine: MessagesAcceleratedReadEngine {
         var recovered = reverse.items.filter { missingSet.contains(messageGUID(fromID: $0.id)) }
         let recoveredGuids = Set(recovered.map { messageGUID(fromID: $0.id) })
         for guid in missing where !recoveredGuids.contains(guid) {
-            if let message = try await api.getMessage(threadID: conversationID, messageID: guid) {
-                recovered.append(message)
-            }
+            recovered += try await Self.hydrateAllParts(api, threadID: conversationID, messageGuid: guid)
         }
         return recovered
     }
 
-    private func deduplicateMessages(_ messages: [EngineMessageSnapshot]) -> [EngineMessageSnapshot] {
-        var seen = Set<String>()
-        return messages.filter { seen.insert($0.id).inserted }
+    /// Hydrates subject (`_-1`), primary (bare), and indexed (`_1`, `_2`, ...) parts for a SQLite row.
+    static func hydrateAllParts(
+        _ api: PlatformAPI, threadID: String, messageGuid: String
+    ) async throws -> [PlatformSDK.Message] {
+        var parts: [PlatformSDK.Message] = []
+        if let subject = try await api.getMessage(threadID: threadID, messageID: "\(messageGuid)_-1") {
+            parts.append(subject)
+        }
+        if let primary = try await api.getMessage(threadID: threadID, messageID: messageGuid) {
+            parts.append(primary)
+        }
+        var index = 1
+        while index <= 64 {
+            guard let extra = try await api.getMessage(threadID: threadID, messageID: "\(messageGuid)_\(index)") else {
+                break
+            }
+            parts.append(extra)
+            index += 1
+        }
+        return parts
     }
 }
 
-// MARK: - Fast search via Beeper searchMessages + indexed SQLite pre-filtering
+// MARK: - Fast search via Beeper searchMessages + bounded indexed SQLite pre-filtering
 
 extension LiveBeeperMessagesEngine {
     func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
-        let indexedSet: Set<String>?
         if request.filter.hasMetadata {
-            let candidates = try chatStore.indexedSearchRows(matching: request.filter)
-            if candidates.isEmpty { return FastSearchResult(hits: [], warnings: []) }
-            if candidates.count <= 150 {
-                return try await hydrateCandidates(api, candidates: candidates, request: request)
+            // Probe at most 151 rows in SQL so broad filters never materialize the whole database.
+            let sample = try chatStore.indexedSearchRows(matching: request.filter, limit: 151)
+            if sample.isEmpty { return FastSearchResult(hits: [], warnings: []) }
+            if sample.count <= 150 {
+                return try await hydrateCandidates(api, candidates: sample, request: request)
             }
-            indexedSet = Set(candidates.map(\.messageGuid))
-        } else {
-            indexedSet = nil
         }
-        return try await streamBeeperSearch(api, request: request, indexedGuids: indexedSet)
+        return try await streamBeeperSearch(api, request: request)
     }
 
     private func hydrateCandidates(
@@ -167,19 +189,21 @@ extension LiveBeeperMessagesEngine {
     ) async throws -> FastSearchResult {
         var matches: [EngineMessageSnapshot] = []
         var warnings: [String] = []
-        let needed = request.limit + 1
+        let needed = request.limit == Int.max ? Int.max : request.limit + 1
         for row in candidates {
             if matches.count >= needed { break }
             do {
-                guard let raw = try await api.getMessage(
-                    threadID: row.conversationGuid, messageID: row.messageGuid
-                ) else { continue }
-                let snap = Self.snapshot(message: raw, threadId: row.conversationGuid, useRawDate: true)
-                let withRow = withRealRowId(snap, rowId: row.rowId)
-                guard request.selection.includes(withRow),
-                      withRow.text?.range(of: request.selection.query, options: .caseInsensitive) != nil
-                else { continue }
-                matches.append(withRow)
+                let parts = try await Self.hydrateAllParts(
+                    api, threadID: row.conversationGuid, messageGuid: row.messageGuid
+                )
+                for raw in parts {
+                    let snap = Self.snapshot(message: raw, threadId: row.conversationGuid, useRawDate: true)
+                    let withRow = withRealRowId(snap, rowId: row.rowId)
+                    guard request.selection.includes(withRow),
+                          withRow.text?.range(of: request.selection.query, options: .caseInsensitive) != nil
+                    else { continue }
+                    matches.append(withRow)
+                }
             } catch {
                 warnings.append("Message \(row.messageGuid) could not be read: \(error.localizedDescription)")
             }
@@ -189,16 +213,15 @@ extension LiveBeeperMessagesEngine {
 
     private func streamBeeperSearch(
         _ api: PlatformAPI,
-        request: FastSearchRequest,
-        indexedGuids: Set<String>?
+        request: FastSearchRequest
     ) async throws -> FastSearchResult {
         let beeperSender: String? = switch (request.selection.sender.fromMe, request.selection.sender.handles) {
         case (true, _): "me"
         case (false, nil): "others"
         default: nil
         }
-        let batchSize = max(request.limit * 2, 25)
-        let needed = request.limit + 1
+        let batchSize = max(min(request.limit, 500) * 2, 25)
+        let needed = request.limit == Int.max ? Int.max : request.limit + 1
         var pagination = initialSearchPagination(window: request.selection.window)
         var collected: [EngineMessageSnapshot] = []
         var seenIds = Set<String>()
@@ -215,8 +238,6 @@ extension LiveBeeperMessagesEngine {
                 Self.snapshot(message: $0, threadId: $0.threadID ?? request.target?.id ?? "", useRawDate: true)
             })
             for message in enriched where seenIds.insert(message.id).inserted {
-                let guid = messageGUID(fromID: message.id)
-                if let indexedGuids, !indexedGuids.contains(guid) { continue }
                 guard request.selection.includes(message),
                       message.text?.range(of: request.selection.query, options: .caseInsensitive) != nil
                 else { continue }
@@ -264,12 +285,10 @@ extension LiveBeeperMessagesEngine {
     }
 
     private func initialSearchPagination(window: MessageReadWindow) -> PlatformSDK.PaginationArg? {
-        // Add a 1 ms cushion so equal-timestamp ties are never skipped before exact cursor filtering.
-        if let upperDate = window.effectiveUpperBound {
-            let rawNano = Int64((upperDate.timeIntervalSinceReferenceDate * 1_000_000_000).rounded(.up)) + 1_000_000
-            return PlatformSDK.PaginationArg(cursor: "\(rawNano),\(Int.max)", direction: .before)
-        }
-        return nil
+        guard let upperDate = window.effectiveUpperBound else { return nil }
+        let baseNano = MessagesFormatting.cocoaNanoseconds(upperDate, rounding: .up)
+        let cushion = baseNano <= Int64.max - 1_000_000 ? baseNano + 1_000_000 : Int64.max
+        return PlatformSDK.PaginationArg(cursor: "\(cushion),\(Int.max)", direction: .before)
     }
 
     private static func dateFromSearchCursor(_ cursor: String) -> Date? {

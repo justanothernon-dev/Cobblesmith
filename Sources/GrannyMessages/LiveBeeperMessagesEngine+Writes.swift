@@ -44,14 +44,11 @@ extension BeeperPlatformSession {
             return entries.isEmpty ? nil : entries.joined(separator: "\n")
         }
 
+        /// Releases only our verified secondary Messages instance without invoking `PlatformAPI.dispose()`,
+        /// which unconditionally removes `$TMPDIR/platform-imessage` and could race another Beeper process.
         func dispose(runtime: LiveWriteHostRuntime) async throws {
-            guard let platform = lock.withLock({ platform }), !primary else { return }
-            // Only invoke Beeper's `dispose()` when `$TMPDIR/platform-imessage` is confirmed absent (`ENOENT`),
-            // avoiding any race that would delete another Beeper process's temporary attachments.
-            if BeeperPlatformSession.isSharedAttachmentDirectoryAbsent() {
-                try await platform.dispose()
-                return
-            }
+            await IMessageHost.stopEventWatching()
+            guard lock.withLock({ platform != nil }), !primary else { return }
             for process in runtime.listMessagesProcesses() where process.isSecondaryMessagesInstance {
                 if !runtime.terminateProcess(pid: process.pid) { throw POSIXError(.EBUSY) }
             }
@@ -86,6 +83,19 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
         }
     }
 
+    /// Maps upstream Beeper DB-open errors (such as missing Full Disk Access) to exit-4 permission errors.
+    func mapDatabaseError(_ error: any Error) -> any Error {
+        if let granny = error as? GrannyError { return granny }
+        do {
+            _ = try store.isQueryOnlyEnabled()
+            return error
+        } catch let permissionError as GrannyError where permissionError.exitCode == .permissionOrGuardBlocked {
+            return permissionError
+        } catch {
+            return error
+        }
+    }
+
     public func sendMessage(conversationId: String, text: String?, filePath: String?, quotedMessageId: String?)
         async throws -> EngineSendOutcome {
         guard (text == nil) != (filePath == nil) else {
@@ -100,7 +110,7 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
                                                         quotedMessageID: quotedMessageId)
             if case let .messages(messages) = result {
                 if let matched = Self.matchingSentMessage(
-                    in: messages, expectedText: text, expectedFile: filePath != nil, expectedLink: quotedMessageId
+                    in: messages, expectedText: text, expectedFilePath: filePath, expectedLink: quotedMessageId
                 ) {
                     return .verified(messageId: matched.id, linkedMessageId: matched.linkedMessageID)
                 }
@@ -112,18 +122,20 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
             }
             return .uncertain(warning: "send_unconfirmed", detail: session.takeReports() ?? "Check the Conversation.")
         } catch {
-            if MessagesWriteShared.isPreDispatchPermissionOrGuard(error) { throw error }
-            return .uncertain(warning: "send_unconfirmed", detail: session.takeReports() ?? error.localizedDescription)
+            let mapped = mapDatabaseError(error)
+            if MessagesWriteShared.isPreDispatchPermissionOrGuard(mapped) { throw mapped }
+            return .uncertain(warning: "send_unconfirmed", detail: session.takeReports() ?? mapped.localizedDescription)
         }
     }
 
     static func matchingSentMessage(
         in messages: [PlatformSDK.Message],
         expectedText: String?,
-        expectedFile: Bool,
+        expectedFilePath: String?,
         expectedLink: String?
     ) -> PlatformSDK.Message? {
-        messages.first { message in
+        let expectedFile = expectedFilePath.map(Self.fileExpectation(path:))
+        return messages.first { message in
             guard message.isSender != false else { return false }
             if expectedLink == nil, message.linkedMessageID != nil { return false }
             if let expectedText {
@@ -131,11 +143,39 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
                 let wanted = expectedText.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard actual == wanted else { return false }
             }
-            if expectedFile {
-                guard !(message.attachments ?? []).isEmpty else { return false }
+            if let expectedFile {
+                let attachments = message.attachments ?? []
+                guard !attachments.isEmpty else { return false }
+                let matchedAttachment = attachments.contains { attachment in
+                    let nameMatch = attachment.fileName?.lowercased() == expectedFile.name
+                    let sizeMatch = expectedFile.size != nil && attachment.fileSize == expectedFile.size
+                    let stemMatch = attachment.fileName.map {
+                        URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent.lowercased()
+                            == expectedFile.stem
+                    } ?? false
+                    return nameMatch || sizeMatch || stemMatch
+                }
+                guard matchedAttachment else { return false }
             }
             return true
         }
+    }
+
+    private struct FileExpectation {
+        let name: String
+        let stem: String
+        let size: Int64?
+    }
+
+    private static func fileExpectation(path: String) -> FileExpectation {
+        let url = URL(fileURLWithPath: path)
+        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value
+        return FileExpectation(
+            name: url.lastPathComponent.lowercased(),
+            stem: url.deletingPathExtension().lastPathComponent.lowercased(),
+            size: size
+        )
     }
 
     public func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome {
@@ -152,8 +192,9 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
                 return .acceptedWithoutId
             }
         } catch {
-            if MessagesWriteShared.isPreDispatchPermissionOrGuard(error) { throw error }
-            let detail = session.takeReports() ?? error.localizedDescription
+            let mapped = mapDatabaseError(error)
+            if MessagesWriteShared.isPreDispatchPermissionOrGuard(mapped) { throw mapped }
+            let detail = session.takeReports() ?? mapped.localizedDescription
             throw GrannyError(code: "create_thread_unconfirmed", message: detail,
                              exitCode: .runtimeOrUncertainFailure, retrySafe: false)
         }
@@ -194,32 +235,44 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
     public func dispose() async throws { try await session.dispose(runtime: runtime) }
 
     public func listConversations() async throws -> [EngineConversationSnapshot] {
-        let platform = try session.api()
-        var result: [EngineConversationSnapshot] = []
-        var pagination: PlatformSDK.PaginationArg?
-        while true {
-            let page = try await platform.getThreads(folderName: "normal", pagination: pagination)
-            result += page.items.map(LiveBeeperMessagesEngine.snapshot(thread:))
-            guard page.hasMore, let cursor = page.oldestCursor else { return result }
-            pagination = .init(cursor: cursor, direction: .before)
+        do {
+            let platform = try session.api()
+            var result: [EngineConversationSnapshot] = []
+            var pagination: PlatformSDK.PaginationArg?
+            while true {
+                let page = try await platform.getThreads(folderName: "normal", pagination: pagination)
+                result += page.items.map(LiveBeeperMessagesEngine.snapshot(thread:))
+                guard page.hasMore, let cursor = page.oldestCursor else { return result }
+                pagination = .init(cursor: cursor, direction: .before)
+            }
+        } catch {
+            throw mapDatabaseError(error)
         }
     }
 
     public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
         guard !ids.isEmpty else { return [] }
-        let platform = try session.api()
-        var snapshots: [EngineConversationSnapshot] = []
-        for id in ids.sorted() {
-            if let thread = try await platform.getThread(threadID: id) {
-                snapshots.append(LiveBeeperMessagesEngine.snapshot(thread: thread))
+        do {
+            let platform = try session.api()
+            var snapshots: [EngineConversationSnapshot] = []
+            for id in ids.sorted() {
+                if let thread = try await platform.getThread(threadID: id) {
+                    snapshots.append(LiveBeeperMessagesEngine.snapshot(thread: thread))
+                }
             }
+            return snapshots
+        } catch {
+            throw mapDatabaseError(error)
         }
-        return snapshots
     }
 
     public func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] {
-        try await session.api().getMessages(threadID: conversationId, pagination: nil).items.map {
-            LiveBeeperMessagesEngine.snapshot(message: $0, threadId: conversationId)
+        do {
+            return try await session.api().getMessages(threadID: conversationId, pagination: nil).items.map {
+                LiveBeeperMessagesEngine.snapshot(message: $0, threadId: conversationId)
+            }
+        } catch {
+            throw mapDatabaseError(error)
         }
     }
 
@@ -232,12 +285,27 @@ protocol WriteConversationLookup {
     func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot?
 }
 
-extension LiveBeeperMessagesWriteEngine: WriteFullHistoryLookup {
+extension LiveBeeperMessagesWriteEngine: WriteFullHistoryLookup, MessagesNewMessageContentVerifier {
     func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
-        try await session.api().getThread(threadID: identifier).map(LiveBeeperMessagesEngine.snapshot(thread:))
+        do {
+            let thread = try await session.api().getThread(threadID: identifier)
+            return thread.map(LiveBeeperMessagesEngine.snapshot(thread:))
+        } catch {
+            throw mapDatabaseError(error)
+        }
     }
 
     func fullHistoryConversationGuids(matchingHandles handles: Set<String>) throws -> [String] {
         try store.conversationGuids(matchingHandles: handles)
+    }
+
+    func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
+        let platform = try session.api()
+        guard let sent = try await platform.getMessage(threadID: conversationId, messageID: messageId) else {
+            return false
+        }
+        return Self.matchingSentMessage(
+            in: [sent], expectedText: expectedText, expectedFilePath: nil, expectedLink: nil
+        ) != nil
     }
 }

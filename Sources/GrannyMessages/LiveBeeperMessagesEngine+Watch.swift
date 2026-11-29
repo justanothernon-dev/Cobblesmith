@@ -19,7 +19,7 @@ protocol MessagesWatchExtendedEngine: MessagesWatchEngine {
 /// Live `MessagesWatchEngine` over Beeper's event watcher. Passive: it subscribes from the current database
 /// state and never calls `onThreadSelected`, so it sends no read receipts and changes no unread state.
 public struct LiveBeeperMessagesWatchEngine: MessagesWatchExtendedEngine {
-    private static let tapbackKeys = ["dislike", "emphasize", "question", "heart", "laugh", "like"]
+    private static let tapbackKeys = ["dislike", "emphasize", "question", "sticker", "heart", "laugh", "like"]
 
     private let stateDirectory: URL
     private let chatStore: SQLiteChatStore
@@ -75,27 +75,16 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchExtendedEngine {
         return snapshot(message, threadId: conversationId)
     }
 
-    /// Hydrates a bare SQLite Message GUID plus any multipart siblings (`GUID_1`, `GUID_2`, ...).
+    /// Hydrates subject (`_-1`), primary (bare), and indexed (`_1`, `_2`, ...) parts for a SQLite row.
     func hydrateMultipartMessages(
         conversationId: String,
         messageGuid: String
     ) async throws -> [EngineMessageSnapshot] {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
-        var parts: [EngineMessageSnapshot] = []
-        if let primary = try await api.getMessage(threadID: conversationId, messageID: messageGuid) {
-            parts.append(snapshot(primary, threadId: conversationId))
-        }
-        // Check multipart suffixes (`_1`, `_2`, ...) until the first gap.
-        var index = 1
-        while index <= 32 {
-            let candidateID = "\(messageGuid)_\(index)"
-            guard let extra = try await api.getMessage(threadID: conversationId, messageID: candidateID) else {
-                break
-            }
-            parts.append(snapshot(extra, threadId: conversationId))
-            index += 1
-        }
-        return parts
+        let rawParts = try await LiveBeeperMessagesEngine.hydrateAllParts(
+            api, threadID: conversationId, messageGuid: messageGuid
+        )
+        return rawParts.map { snapshot($0, threadId: conversationId) }
     }
 
     public func conversationSnapshot(conversationId: String) async throws -> EngineConversationSnapshot? {

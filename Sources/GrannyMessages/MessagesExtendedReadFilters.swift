@@ -3,7 +3,7 @@ import Foundation
 struct MessageReadWindow {
     let since: Date?
     let before: Date?
-    private let cursor: MessagesCursor?
+    let cursor: MessagesCursor?
 
     init(since: String?, before: String?, cursor: String?, now: Date) throws {
         self.since = try since.map { try MessagesTimeParser.parse($0, now: now) }

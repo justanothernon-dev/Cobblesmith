@@ -3,11 +3,17 @@ import GrannyCore
 import IMessage
 import PlatformSDK
 
-extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine {
+extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine, MessagesIdempotentMarkUnreadEngine {
     public func lookupMessage(conversationId: String, messageId: String) async throws -> EngineMessageSnapshot? {
-        let platform = try session.api()
-        guard let message = try await platform.getMessage(threadID: conversationId, messageID: messageId),
-              message.threadID == nil || message.threadID == conversationId else { return nil }
+        let platform: PlatformAPI
+        let message: PlatformSDK.Message?
+        do {
+            platform = try session.api()
+            message = try await platform.getMessage(threadID: conversationId, messageID: messageId)
+        } catch {
+            throw mapDatabaseError(error)
+        }
+        guard let message, message.threadID == nil || message.threadID == conversationId else { return nil }
         let snapshot = LiveBeeperMessagesEngine.snapshot(message: message, threadId: conversationId)
         if message.linkedMessageID != nil && message.threadID != nil { return snapshot }
         let guid = messageGUID(fromID: messageId)
@@ -31,22 +37,22 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine {
             result = try await platform.sendMessage(threadID: conversationId, text: text, filePath: filePath,
                                                     quotedMessageID: threadRootId)
         } catch {
-            if MessagesWriteShared.isPreDispatchPermissionOrGuard(error) { throw error }
+            let mapped = mapDatabaseError(error)
+            if MessagesWriteShared.isPreDispatchPermissionOrGuard(mapped) { throw mapped }
             if let report = session.takeReports() { return .init(confirmed: false, reportedErrorMessage: report) }
-            throw error
+            throw mapped
         }
         let reports = session.takeReportList()
         guard case let .messages(messages) = result,
               let sent = Self.matchingSentMessage(
-                  in: messages, expectedText: text, expectedFile: filePath != nil, expectedLink: threadRootId
+                  in: messages, expectedText: text, expectedFilePath: filePath, expectedLink: threadRootId
               ) ?? messages.first else {
             let joined = reports.isEmpty ? nil : reports.joined(separator: "\n")
             return .init(confirmed: false, reportedErrorMessage: joined)
         }
         let contentMatched = Self.matchingSentMessage(
-            in: [sent], expectedText: text, expectedFile: filePath != nil, expectedLink: threadRootId
+            in: [sent], expectedText: text, expectedFilePath: filePath, expectedLink: threadRootId
         ) != nil
-        // Ignore superseded first-attempt retry reports when the final reply landed with the expected link & content.
         let relevantReports = reports.filter { report in
             if sent.linkedMessageID == threadRootId, contentMatched,
                report.hasPrefix("imessage sendMessage failed:") {
@@ -68,7 +74,11 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine {
         let platform = try session.api()
         let finish = beginOperation()
         defer { finish() }
-        try await operation(platform)
+        do {
+            try await operation(platform)
+        } catch {
+            throw mapDatabaseError(error)
+        }
         if let report = session.takeReports() {
             throw GrannyError(code: "write_unconfirmed", message: report, exitCode: .runtimeOrUncertainFailure)
         }
@@ -87,10 +97,17 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine {
     public func editMessage(conversationId: String, messageId: String, text: String) async throws {
         let before = try store.messageMutationState(conversationId: conversationId, messageGuid: messageId)
         try await perform { try await $0.editMessage(threadID: conversationId, messageID: messageId, content: text) }
+        let wanted = text.trimmingCharacters(in: .whitespacesAndNewlines)
         try await pollUntil(timeoutSeconds: 3, failureCode: "edit_unconfirmed",
-                            message: "Edited Message did not land in Messages database.") {
-            let after = try self.store.messageMutationState(conversationId: conversationId, messageGuid: messageId)
-            return after.present && after.dateEdited > before.dateEdited
+                            message: "Edited Message text did not land in Messages database.") {
+            let state = try self.store.messageMutationState(conversationId: conversationId, messageGuid: messageId)
+            guard state.present, state.dateEdited > before.dateEdited else { return false }
+            let platform = try self.session.api()
+            guard let updated = try await platform.getMessage(threadID: conversationId, messageID: messageId) else {
+                return false
+            }
+            let actual = updated.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return actual == wanted
         }
     }
 
@@ -98,8 +115,11 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine {
         try await perform { try await $0.deleteMessage(threadID: conversationId, messageID: messageId) }
         try await pollUntil(timeoutSeconds: 3, failureCode: "undo_send_unconfirmed",
                             message: "Unsent Message was not marked retracted in Messages database.") {
-            let after = try self.store.messageMutationState(conversationId: conversationId, messageGuid: messageId)
-            return !after.present || after.dateRetracted > 0
+            let state = try self.store.messageMutationState(conversationId: conversationId, messageGuid: messageId)
+            if !state.present || state.dateRetracted > 0 { return true }
+            let platform = try self.session.api()
+            let updated = try await platform.getMessage(threadID: conversationId, messageID: messageId)
+            return updated == nil || updated?.isDeleted == true
         }
     }
 
@@ -107,8 +127,13 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine {
         try await perform { _ = try await $0.getThreadActivityStatus(threadID: conversationId) }
     }
 
+    /// Unconditional toggle used by rung 3 of `mark-read` when resetting a stuck unread badge.
     public func markAsUnread(conversationId: String) async throws {
-        // Beeper's macOS Ventura+ path uses Cmd+Shift+U (a toggle); skip if already unread.
+        try await perform { try await $0.markAsUnread(threadID: conversationId) }
+    }
+
+    /// Idempotent user-facing `mark-unread`: skips if already unread, then verifies unread state in `chat.db`.
+    func markAsUnreadIfNeeded(conversationId: String) async throws {
         if try store.isConversationUnread(conversationId: conversationId) { return }
         try await perform { try await $0.markAsUnread(threadID: conversationId) }
         try await pollUntil(timeoutSeconds: 3, failureCode: "mark_unread_unconfirmed",
@@ -129,11 +154,11 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine {
         timeoutSeconds: Double,
         failureCode: String,
         message: String,
-        predicate: () throws -> Bool
+        predicate: () async throws -> Bool
     ) async throws {
         let deadline = ContinuousClock.now + .milliseconds(Int(timeoutSeconds * 1000))
         while true {
-            if try predicate() { return }
+            if try await predicate() { return }
             if ContinuousClock.now >= deadline {
                 throw GrannyError(code: failureCode, message: message,
                                   exitCode: .runtimeOrUncertainFailure, retrySafe: false)

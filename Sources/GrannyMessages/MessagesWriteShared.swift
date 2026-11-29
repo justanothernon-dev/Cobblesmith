@@ -7,6 +7,14 @@ protocol WriteFullHistoryLookup: WriteConversationLookup {
     func fullHistoryConversationGuids(matchingHandles handles: Set<String>) throws -> [String]
 }
 
+protocol MessagesNewMessageContentVerifier: MessagesWriteEngine {
+    func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool
+}
+
+protocol MessagesIdempotentMarkUnreadEngine: MessagesAdvancedWriteEngine {
+    func markAsUnreadIfNeeded(conversationId: String) async throws
+}
+
 enum MessagesWriteShared {
     static func screenLockedError() -> GrannyError {
         GrannyError(

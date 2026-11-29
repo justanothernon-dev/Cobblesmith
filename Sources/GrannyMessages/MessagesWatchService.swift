@@ -221,7 +221,8 @@ private actor WatchSession {
     func handle(_ event: EngineWatchEvent) async {
         switch event {
         case let .messageUpserted(conversationId, message):
-            guard !replayedIds.contains(message.id), !replayedRowIds.contains(message.rowId) else { return }
+            // Deduplicate by exact part ID so a live multipart sibling is never suppressed by another replayed part.
+            guard !replayedIds.contains(message.id) else { return }
             await emitMessage(.messageUpserted, in: conversationId, message, rowId: message.rowId)
         case let .messageUpdated(conversationId, message):
             await emitMessage(.messageUpdated, in: conversationId, message, rowId: message.rowId)

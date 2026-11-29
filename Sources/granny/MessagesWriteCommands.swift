@@ -337,7 +337,7 @@ struct ServeWriteHost: GrannyCommand {
         let service = MessagesWriteService(writeEngine: engine, readEngine: engine, runtime: runtime)
         let advanced = MessagesAdvancedWriteService(writeEngine: engine, readEngine: engine, runtime: runtime)
         let server = MessagesWriteHostServer(
-            paths: paths, runtime: runtime,
+            paths: paths, runtime: runtime, primaryInstance: primary,
             idleTimeoutSeconds: try GrannyConfigLoader.load().resolvedWriteHostIdleSeconds,
             onDisposeThrowing: { try await engine.dispose() },
             handler: { request in

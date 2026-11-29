@@ -5,10 +5,13 @@ import Foundation
 import GrannyCore
 
 extension WriteHostPaths {
-    func record(secondary: WriteHostProcessIdentity?, at date: Date, parent: String? = nil) throws {
+    func record(
+        secondary: WriteHostProcessIdentity?, at date: Date,
+        parent: String? = nil, primaryInstance: Bool = false
+    ) throws {
         let record = WriteHostStateRecord(hostPid: getpid(), secondaryMessages: secondary,
                                           updatedAt: ISO8601DateFormatter().string(from: date),
-                                          hostApplicationSerialNumber: parent)
+                                          hostApplicationSerialNumber: parent, primaryInstance: primaryInstance)
         try JSONEncoder().encode(record).write(to: stateURL, options: .atomic)
     }
 }

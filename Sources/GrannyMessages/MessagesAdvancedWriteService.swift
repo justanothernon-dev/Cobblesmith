@@ -175,7 +175,11 @@ public struct MessagesAdvancedWriteService: Sendable {
     public func markUnread(_ options: MessagesBatchTargetOptions) async throws
         -> MessagesWriteOutput<WriteReceiptItem> {
         try await batch("mark-unread", options) { target in
-            try await writeEngine.markAsUnread(conversationId: target)
+            if let idempotent = writeEngine as? any MessagesIdempotentMarkUnreadEngine {
+                try await idempotent.markAsUnreadIfNeeded(conversationId: target)
+            } else {
+                try await writeEngine.markAsUnread(conversationId: target)
+            }
             return .init(conversationId: target, status: "verified")
         }
     }

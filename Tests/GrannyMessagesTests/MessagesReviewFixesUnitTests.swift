@@ -197,7 +197,8 @@ struct MessagesReviewFixesUnitTests {
         let state5 = try store.messageMutationState(conversationId: "c-rxn-plus-text", messageGuid: "m5")
         #expect(state5.present && state5.dateRetracted == 999)
 
-        #expect(Set(MessagesHandle.keys("+447911123456")).isDisjoint(with: MessagesHandle.keys("+17911123456")))
+        // Ofcom UK drama range (+44 1632 960xxx) vs unassignable NANP N=1 prefix (+1 163...) share last 10 digits.
+        #expect(Set(MessagesHandle.keys("+441632960101")).isDisjoint(with: MessagesHandle.keys("+11632960101")))
         #expect(!Set(MessagesHandle.keys("(202) 555-0101")).isDisjoint(with: MessagesHandle.keys("+12025550101")))
 
         let emptyService = MessagesReadService(
@@ -206,6 +207,67 @@ struct MessagesReviewFixesUnitTests {
         )
         let emptyOut = try await emptyService.unread()
         #expect(emptyOut.meta.contactsAccess == "denied")
+    }
+}
+
+extension MessagesReviewFixesUnitTests {
+    @Test func multipartPaginationExtremeDatesStickerRemovalAndMidBatchPermission() async throws {
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let chatID = "iMessage;-;peer@example.invalid"
+        let parts = [
+            EngineMessageSnapshot(id: "M-1_-1", rowId: 42, threadId: chatID, timestamp: now,
+                                  senderHandle: "peer@example.invalid", isFromMe: false, text: "Subject"),
+            EngineMessageSnapshot(id: "M-1", rowId: 42, threadId: chatID, timestamp: now,
+                                  senderHandle: "peer@example.invalid", isFromMe: false, text: "Body"),
+            EngineMessageSnapshot(id: "M-1_1", rowId: 42, threadId: chatID, timestamp: now,
+                                  senderHandle: "peer@example.invalid", isFromMe: false, text: "Part 1")
+        ]
+        let ext = MessagesExtendedReadService(
+            engine: FixtureMessagesReadEngine(conversations: [.init(id: chatID)],
+                                              messagesByConversation: [chatID: parts]),
+            contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
+            now: { now }
+        )
+        let page1 = try await ext.thread(.init(target: chatID, lines: 1))
+        let page2 = try await ext.thread(.init(target: chatID, lines: 1, cursor: page1.meta.nextCursor))
+        let page3 = try await ext.thread(.init(target: chatID, lines: 1, cursor: page2.meta.nextCursor))
+        let ids = [page1, page2, page3].flatMap { $0.results.flatMap(\.turns).flatMap(\.messages).map(\.id) }
+        #expect(ids == ["M-1_1", "M-1", "M-1_-1"])
+        #expect(page3.meta.nextCursor == nil)
+
+        // Extreme future/past dates clamp instead of overflowing Int64 nanoseconds.
+        let farFuture = try MessagesTimeParser.parse("2500-01-01", now: now)
+        let farPast = try MessagesTimeParser.parse("1600-01-01", now: now)
+        #expect(MessagesFormatting.cocoaNanoseconds(farFuture, rounding: .up) == Int64.max)
+        #expect(MessagesFormatting.cocoaNanoseconds(farPast, rounding: .down) == Int64.min)
+
+        let removed = LiveBeeperMessagesWatchEngine.reaction(fromID: "+12025550101sticker")
+        #expect(removed.participantHandle == "+12025550101" && removed.reactionKey == "sticker")
+        #expect(MessagesFormatting.emoji(forReactionKey: removed.reactionKey, isEmoji: removed.isEmoji) == "🖼️")
+
+        // Mid-batch permission loss preserves item 1 verified receipt and marks item 2 not_sent.
+        let permEngine = SecondItemPermissionErrorWriteEngine()
+        let writeSvc = MessagesWriteService(
+            writeEngine: permEngine,
+            readEngine: FixtureMessagesReadEngine(conversations: [.init(id: chatID)]),
+            runtime: FixtureWriteHostRuntime()
+        )
+        let batch = try await writeSvc.send(.init(target: chatID, texts: ["One", "Two"]))
+        #expect(batch.exitCode == .permissionOrGuardBlocked)
+        #expect(batch.results.map(\.status) == ["verified", "not_sent"])
+        #expect(batch.results[0].sentMessageId == "sent-first")
+        #expect(batch.results[1].retrySafe == true && batch.results[1].warning == "accessibility_permission_required")
+
+        // Primary-instance state file records primaryInstance == true and nil parentASN.
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wh-primary-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let paths = WriteHostPaths(socketURL: dir.appendingPathComponent("s"),
+                                   stateURL: dir.appendingPathComponent("state.json"))
+        try paths.recoverState(runtime: FixtureWriteHostRuntime(), primaryInstance: true)
+        let saved = try JSONDecoder().decode(WriteHostStateRecord.self, from: Data(contentsOf: paths.stateURL))
+        #expect(saved.primaryInstance == true && saved.hostApplicationSerialNumber == nil)
     }
 
     @Test func sipGuardsDryRunMessageValidationStickerEmojiWhoErrorAndContextPrecedence() async throws {
@@ -260,6 +322,33 @@ struct MessagesReviewFixesUnitTests {
         let help = try runCLI(binary: binary, args: ["messages", "--help"])
         #expect(help.exit == 0 && !help.stdout.contains("messages-thread"))
     }
+}
+
+private final class SecondItemPermissionErrorWriteEngine: MessagesWriteEngine, @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+
+    func sendMessage(conversationId: String, text: String?, filePath: String?, quotedMessageId: String?)
+        async throws -> EngineSendOutcome {
+        let count = lock.withLock { calls += 1; return calls }
+        if count == 1 { return .verified(messageId: "sent-first") }
+        throw GrannyError(
+            code: "accessibility_permission_required",
+            message: "Accessibility revoked.",
+            exitCode: .permissionOrGuardBlocked,
+            missingPermission: "accessibility",
+            retrySafe: true
+        )
+    }
+
+    func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome { .acceptedWithoutId }
+    func sendReadReceipt(conversationId: String) async throws {}
+    func isConversationUnread(conversationId: String) async throws -> Bool { false }
+    func newestIncomingMessages(conversationId: String, afterMessageId: String)
+        async throws -> [GrannyErrorMessagePreview] { [] }
+    func matchingConversations(normalizedHandles: Set<String>)
+        async throws -> [ParticipantConversationSnapshot] { [] }
+    func dispose() async throws {}
 }
 
 private final class LineCollector: @unchecked Sendable {

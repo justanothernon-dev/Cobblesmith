@@ -73,13 +73,16 @@ extension SQLiteChatStore {
         SELECT c.guid, h.id FROM chat_handle_join j JOIN chat c ON c.ROWID = j.chat_id
         JOIN handle h ON h.ROWID = j.handle_id
         """
-        let latestSQL = """
-        SELECT m.guid FROM chat c JOIN chat_message_join j ON j.chat_id = c.ROWID
-        JOIN message m ON m.ROWID = j.message_id WHERE c.guid = ? AND m.is_from_me = 1
-        ORDER BY j.message_date DESC, j.message_id DESC LIMIT 1
-        """
         return try withReadOnlyDatabase { database in
             _ = try Self.rows(database, "BEGIN", []) { _ in () }
+            let msgColumns = try Self.tableColumnNames(database, table: "message")
+            let nonReaction = msgColumns.contains("associated_message_type")
+                ? " AND NOT (COALESCE(m.associated_message_type, 0) BETWEEN 2000 AND 3007)" : ""
+            let latestSQL = """
+            SELECT m.guid FROM chat c JOIN chat_message_join j ON j.chat_id = c.ROWID
+            JOIN message m ON m.ROWID = j.message_id WHERE c.guid = ? AND m.is_from_me = 1\(nonReaction)
+            ORDER BY j.message_date DESC, j.message_id DESC LIMIT 1
+            """
             let pairs = try Self.rows(database, sql, []) { (Self.string($0, 0) ?? "", Self.string($0, 1) ?? "") }
             let handles = Set(pairs.map { $0.1 })
             let lookup = Dictionary(uniqueKeysWithValues: handles.map { ($0, Self.normalizedHandle($0)) })

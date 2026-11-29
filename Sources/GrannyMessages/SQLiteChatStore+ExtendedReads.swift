@@ -258,6 +258,6 @@ private struct MessageMetadataQuery {
     }
 
     private static func cocoaNanoseconds(_ date: Date, rounding: FloatingPointRoundingRule) -> Int64 {
-        Int64((date.timeIntervalSinceReferenceDate * 1_000_000_000).rounded(rounding))
+        MessagesFormatting.cocoaNanoseconds(date, rounding: rounding)
     }
 }

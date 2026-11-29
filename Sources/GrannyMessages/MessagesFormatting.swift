@@ -127,21 +127,66 @@ enum MessagesFormatting {
         return Date(timeIntervalSinceReferenceDate: seconds)
     }
 
+    /// Converts a Date to Cocoa nanoseconds clamped to `Int64` bounds so extreme dates never trap.
+    static func cocoaNanoseconds(_ date: Date, rounding: FloatingPointRoundingRule) -> Int64 {
+        let scaled = (date.timeIntervalSinceReferenceDate * 1_000_000_000).rounded(rounding)
+        if !scaled.isFinite { return scaled.sign == .minus ? Int64.min : Int64.max }
+        // `Double(Int64.max)` rounds up to `2^63`, which overflows `Int64(...)`; clamp just below it.
+        let upper = 9_223_372_036_854_774_784.0
+        let lower = -9_223_372_036_854_775_808.0
+        if scaled >= upper { return Int64.max }
+        if scaled <= lower { return Int64.min }
+        return Int64(scaled)
+    }
+
+    /// Deterministic ordering across Beeper multipart siblings (`GUID_-1` < `GUID` < `GUID_1` < ...).
+    static func partOrder(for messageId: String) -> Int {
+        guard let separator = messageId.lastIndex(of: "_") else { return 0 }
+        let suffix = messageId[messageId.index(after: separator)...]
+        return Int(suffix) ?? 0
+    }
+
+    struct MessageSortKey: Comparable {
+        let timestamp: Date
+        let rowId: Int64
+        let partOrder: Int
+
+        init(_ message: EngineMessageSnapshot) {
+            timestamp = message.timestamp
+            rowId = message.rowId
+            partOrder = MessagesFormatting.partOrder(for: message.id)
+        }
+
+        static func < (lhs: Self, rhs: Self) -> Bool {
+            if lhs.timestamp != rhs.timestamp { return lhs.timestamp < rhs.timestamp }
+            if lhs.rowId != rhs.rowId { return lhs.rowId < rhs.rowId }
+            return lhs.partOrder < rhs.partOrder
+        }
+    }
+
     static func milliseconds(_ date: Date) -> Int64 {
-        Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
+        let scaled = (date.timeIntervalSince1970 * 1000).rounded(.down)
+        if !scaled.isFinite { return scaled.sign == .minus ? Int64.min : Int64.max }
+        let upper = 9_223_372_036_854_774_784.0
+        let lower = -9_223_372_036_854_775_808.0
+        if scaled >= upper { return Int64.max }
+        if scaled <= lower { return Int64.min }
+        return Int64(scaled)
     }
 }
 
-/// Opaque base64 timestamp and row ID page cursor ordered newest-first.
+/// Opaque base64 timestamp, row ID, and multipart index page cursor ordered newest-first.
 struct MessagesCursor: Equatable {
     let timestampMs: Int64
     let rowId: Int64
     private let timestamp: Double?
+    private let partOrder: Int
 
-    init(timestampMs: Int64, rowId: Int64) {
+    init(timestampMs: Int64, rowId: Int64, partOrder: Int = 0) {
         self.timestampMs = timestampMs
         self.rowId = rowId
         timestamp = nil
+        self.partOrder = partOrder
     }
 
     init(conversation: EngineConversationSnapshot) {
@@ -155,19 +200,23 @@ struct MessagesCursor: Equatable {
         timestampMs = MessagesFormatting.milliseconds(message.timestamp)
         rowId = message.rowId
         timestamp = message.timestamp.timeIntervalSinceReferenceDate
+        partOrder = MessagesFormatting.partOrder(for: message.id)
     }
 
     init(token: String) throws {
         let parts = Data(base64Encoded: token)
             .flatMap { String(data: $0, encoding: .utf8) }?
             .split(separator: ":", omittingEmptySubsequences: false)
-        if let parts, (2...3).contains(parts.count),
+        if let parts, (2...4).contains(parts.count),
            let stamp = Int64(parts[0]), let row = Int64(parts[1]) {
-            let precision = parts.count == 3 ? Double(parts[2]) : nil
-            if parts.count == 2 || precision?.isFinite == true {
+            let precision = parts.count >= 3 ? Double(parts[2]) : nil
+            let part = parts.count == 4 ? Int(parts[3]) : 0
+            let precisionOK = parts.count == 2 || precision?.isFinite == true
+            if precisionOK, let part {
                 timestampMs = stamp
                 rowId = row
                 timestamp = precision
+                partOrder = part
                 return
             }
         }
@@ -181,7 +230,8 @@ struct MessagesCursor: Equatable {
 
     var token: String {
         let precision = timestamp.map { ":\($0)" } ?? ""
-        return Data("\(timestampMs):\(rowId)\(precision)".utf8).base64EncodedString()
+        let partSuffix = partOrder != 0 && timestamp != nil ? ":\(partOrder)" : ""
+        return Data("\(timestampMs):\(rowId)\(precision)\(partSuffix)".utf8).base64EncodedString()
     }
 
     /// True when `other` sorts strictly after this cursor in newest-first order.
@@ -192,6 +242,9 @@ struct MessagesCursor: Equatable {
         if let timestamp, let otherTimestamp = other.timestamp, timestamp != otherTimestamp {
             return otherTimestamp < timestamp
         }
-        return other.rowId < rowId
+        if rowId != other.rowId {
+            return other.rowId < rowId
+        }
+        return other.partOrder < partOrder
     }
 }

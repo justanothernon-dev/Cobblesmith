@@ -20,10 +20,12 @@ public struct WriteHostStateRecord: Codable, Sendable, Equatable {
     public let secondaryMessages: WriteHostProcessIdentity?
     public let updatedAt: String
     public let hostApplicationSerialNumber: String?
+    public let primaryInstance: Bool?
 
     public init(hostPid: Int32, secondaryMessages: WriteHostProcessIdentity?, updatedAt: String,
-                hostApplicationSerialNumber: String? = nil) {
+                hostApplicationSerialNumber: String? = nil, primaryInstance: Bool? = nil) {
         self.hostApplicationSerialNumber = hostApplicationSerialNumber
+        self.primaryInstance = primaryInstance
         self.hostPid = hostPid
         self.secondaryMessages = secondaryMessages
         self.updatedAt = updatedAt
@@ -121,7 +123,7 @@ public final class FixtureWriteHostRuntime: WriteHostRuntime, @unchecked Sendabl
 }
 
 extension WriteHostPaths {
-    func recoverState(runtime: any WriteHostRuntime) throws {
+    func recoverState(runtime: any WriteHostRuntime, primaryInstance: Bool = false) throws {
         if FileManager.default.fileExists(atPath: stateURL.path) {
             let data = try Data(contentsOf: stateURL)
             let state = try JSONDecoder().decode(WriteHostStateRecord.self, from: data)
@@ -131,13 +133,15 @@ extension WriteHostPaths {
                    abs($0.startTimeEpochSeconds - recorded.startTimeEpochSeconds) < 1
                }) {
                 guard runtime.terminateProcess(pid: match.pid) else { throw POSIXError(.EBUSY) }
-            } else if state.secondaryMessages == nil, let priorASN = state.hostApplicationSerialNumber,
+            } else if state.primaryInstance == false, state.secondaryMessages == nil,
+                      let priorASN = state.hostApplicationSerialNumber,
                       let live = runtime as? LiveWriteHostRuntime {
-                // Recover a secondary launched right before the previous host died and persisted its PID.
+                // Only non-primary hosts ever launch a secondary Messages instance.
                 try live.terminateOrphanSecondary(parentASN: priorASN)
             }
         }
-        let parentASN = (runtime as? LiveWriteHostRuntime)?.currentHostApplicationSerialNumber()
-        try record(secondary: nil, at: runtime.now(), parent: parentASN)
+        // Never record parentASN in primary mode so crash recovery can never touch primary Messages.app.
+        let parentASN = primaryInstance ? nil : (runtime as? LiveWriteHostRuntime)?.currentHostApplicationSerialNumber()
+        try record(secondary: nil, at: runtime.now(), parent: parentASN, primaryInstance: primaryInstance)
     }
 }

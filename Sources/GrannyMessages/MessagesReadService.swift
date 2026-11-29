@@ -63,7 +63,8 @@ public struct MessagesReadService: Sendable {
         _ options: MessagesReadOptions = MessagesReadOptions()
     ) async throws -> MessagesReadOutput<ConversationReadItem> {
         let window = try ReadWindow(options: options, now: now())
-        var candidates = Self.newestFirst(try await engine.listConversations(), options: options)
+        let listing = try await listConversations()
+        var candidates = Self.newestFirst(listing.conversations, options: options)
             .filter { $0.isUnread || $0.isMarkedUnread }
         if options.skipReactionOnly {
             candidates = candidates.filter { !Self.isReactionOnly($0) }
@@ -75,7 +76,10 @@ public struct MessagesReadService: Sendable {
         }
         let page = try Self.page(candidates, options: options, defaultLimit: candidates.count)
         let loaded = await load(page.items, window: window)
-        return render(loaded, window: window, meta: MetaSeed(command: "messages unread", nextCursor: page.nextCursor))
+        return render(
+            loaded, window: window,
+            meta: MetaSeed(command: "messages unread", nextCursor: page.nextCursor, extraWarnings: listing.warnings)
+        )
     }
 
     /// Latest read or unread Conversations, optionally bounded by `--since` / `--before`.
@@ -83,13 +87,17 @@ public struct MessagesReadService: Sendable {
         _ options: MessagesReadOptions = MessagesReadOptions()
     ) async throws -> MessagesReadOutput<ConversationReadItem> {
         let window = try ReadWindow(options: options, now: now())
-        let candidates = Self.newestFirst(try await engine.listConversations(), options: options).filter {
+        let listing = try await listConversations()
+        let candidates = Self.newestFirst(listing.conversations, options: options).filter {
             guard let stamp = $0.timestamp else { return window.since == nil && window.upper == nil }
             return stamp >= (window.since ?? .distantPast) && stamp <= (window.upper ?? .distantFuture)
         }
         let page = try Self.page(candidates, options: options, defaultLimit: Self.recentDefaultCount)
         let loaded = await load(page.items, window: window)
-        return render(loaded, window: window, meta: MetaSeed(command: "messages recent", nextCursor: page.nextCursor))
+        return render(
+            loaded, window: window,
+            meta: MetaSeed(command: "messages recent", nextCursor: page.nextCursor, extraWarnings: listing.warnings)
+        )
     }
 
     /// Latest Conversations where another party sent the newest non-reaction Message.
@@ -98,8 +106,9 @@ public struct MessagesReadService: Sendable {
     ) async throws -> MessagesReadOutput<ConversationReadItem> {
         let window = try ReadWindow(options: options, now: now())
         let limit = try Self.resolvedLimit(options, defaultLimit: Self.oweDefaultCount)
+        let listing = try await listConversations()
         let candidates = try Self.afterCursor(
-            Self.newestFirst(try await engine.listConversations(), options: options),
+            Self.newestFirst(listing.conversations, options: options),
             cursor: options.cursor
         )
         var owed: [LoadedConversation] = []
@@ -125,9 +134,17 @@ public struct MessagesReadService: Sendable {
         let meta = MetaSeed(
             command: "messages owe",
             nextCursor: nextCursor,
-            skippedAutomated: options.includeAutomated ? nil : skippedAutomated
+            skippedAutomated: options.includeAutomated ? nil : skippedAutomated,
+            extraWarnings: listing.warnings
         )
         return render(owed, window: window, meta: meta)
+    }
+
+    private func listConversations() async throws -> ConversationListingResult {
+        if let accelerated = engine as? any MessagesAcceleratedReadEngine {
+            return try await accelerated.listConversationsWithWarnings()
+        }
+        return ConversationListingResult(conversations: try await engine.listConversations(), warnings: [])
     }
 }
 
@@ -144,6 +161,7 @@ extension MessagesReadService {
         let command: String
         var nextCursor: String?
         var skippedAutomated: Int?
+        var extraWarnings: [String] = []
     }
 
     private func load(
@@ -198,7 +216,7 @@ extension MessagesReadService {
             names[resolution.rawHandle] = resolution.contact?.displayName
         }
         let items = drafts.map { $0.namingParticipants(names) }
-        let warnings = loaded.compactMap { entry in
+        let warnings = seed.extraWarnings + loaded.compactMap { entry in
             entry.error.map { "Conversation \(entry.snapshot.id) could not be read (\($0.code)): \($0.message)" }
         } + attachmentWarnings
         let contactsAccess = resolutions.first?.contactsAccess.rawValue
@@ -320,15 +338,15 @@ extension MessagesReadService {
 
     /// Reactions arrive as action Messages and never change the last speaker.
     static func otherPartySpokeLast(_ messages: [EngineMessageSnapshot]) -> Bool {
-        let newest = messages.filter { !$0.isAction }.max { lhs, rhs in
-            (lhs.timestamp, lhs.rowId) < (rhs.timestamp, rhs.rowId)
+        let newest = messages.filter { !$0.isAction }.max {
+            MessagesFormatting.MessageSortKey($0) < MessagesFormatting.MessageSortKey($1)
         }
         return newest.map { !$0.isFromMe } ?? false
     }
 
     /// Splits chronological Messages into contiguous same-sender Turns.
     static func groupTurns(_ messages: [EngineMessageSnapshot]) -> [[EngineMessageSnapshot]] {
-        let ordered = messages.sorted { ($0.timestamp, $0.rowId) < ($1.timestamp, $1.rowId) }
+        let ordered = messages.sorted { MessagesFormatting.MessageSortKey($0) < MessagesFormatting.MessageSortKey($1) }
         var turns: [[EngineMessageSnapshot]] = []
         for message in ordered {
             if let lastSender = turns.last?.last?.senderHandle, lastSender == message.senderHandle {
