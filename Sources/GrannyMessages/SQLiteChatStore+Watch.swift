@@ -1,0 +1,119 @@
+import Foundation
+import GrannyCore
+import SQLite3
+
+/// Read-only `ROWID` queries behind `granny messages watch --after-rowid` replay and restore detection.
+extension SQLiteChatStore: MessagesWatchStore {
+    public func currentMaxMessageRowId() throws -> Int64 {
+        try withReadOnlyDatabase { database in
+            let statement = try WatchSQL.prepare(database, sql: "SELECT COALESCE(MAX(ROWID), 0) FROM message")
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_step(statement) == SQLITE_ROW else {
+                throw WatchSQL.failure(database, context: "read the newest message ROWID")
+            }
+            return sqlite3_column_int64(statement, 0)
+        }
+    }
+
+    /// Non-reaction Messages with `ROWID > rowId` in ascending order; a nil filter means every Conversation.
+    public func rowsAfter(rowId: Int64, conversationGuids: Set<String>?) throws -> [ReplayRowSnapshot] {
+        let guids = conversationGuids?.sorted()
+        if let guids, guids.isEmpty {
+            return []
+        }
+        var sql = """
+        SELECT message.ROWID, message.guid, chat.guid FROM message
+        JOIN chat_message_join ON chat_message_join.message_id = message.ROWID
+        JOIN chat ON chat.ROWID = chat_message_join.chat_id
+        WHERE message.ROWID > ? AND COALESCE(message.associated_message_type, 0) = 0
+        """
+        if let guids {
+            sql += " AND chat.guid IN (" + Array(repeating: "?", count: guids.count).joined(separator: ", ") + ")"
+        }
+        sql += " ORDER BY message.ROWID ASC"
+        return try withReadOnlyDatabase { database in
+            let statement = try WatchSQL.prepare(database, sql: sql)
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, rowId)
+            for (offset, guid) in (guids ?? []).enumerated() {
+                sqlite3_bind_text(statement, Int32(offset + 2), guid, -1, WatchSQL.transient)
+            }
+            var rows: [ReplayRowSnapshot] = []
+            while true {
+                let status = sqlite3_step(statement)
+                if status == SQLITE_DONE {
+                    return rows
+                }
+                guard status == SQLITE_ROW else {
+                    throw WatchSQL.failure(database, context: "read messages after a ROWID")
+                }
+                guard let messageGuid = sqlite3_column_text(statement, 1),
+                      let chatGuid = sqlite3_column_text(statement, 2) else {
+                    continue
+                }
+                rows.append(ReplayRowSnapshot(
+                    rowId: sqlite3_column_int64(statement, 0),
+                    messageGuid: String(cString: messageGuid),
+                    conversationId: String(cString: chatGuid)
+                ))
+            }
+        }
+    }
+
+    /// The `message.ROWID` for a Message GUID, so live events carry the same resume cursor as replay.
+    func messageRowId(guid: String) throws -> Int64? {
+        try withReadOnlyDatabase { database in
+            let statement = try WatchSQL.prepare(database, sql: "SELECT ROWID FROM message WHERE guid = ? LIMIT 1")
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_text(statement, 1, guid, -1, WatchSQL.transient)
+            return sqlite3_step(statement) == SQLITE_ROW ? sqlite3_column_int64(statement, 0) : nil
+        }
+    }
+}
+
+/// Statement helpers for the watch queries (the base store keeps its own private).
+private enum WatchSQL {
+    static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    static func prepare(_ database: OpaquePointer, sql: String) throws -> OpaquePointer {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw failure(database, context: "prepare query")
+        }
+        return statement
+    }
+
+    static func failure(_ database: OpaquePointer, context: String) -> GrannyError {
+        GrannyError(
+            code: "messages_database_query_failed",
+            message: "Messages database query failed (\(context)): \(String(cString: sqlite3_errmsg(database)))",
+            exitCode: .runtimeOrUncertainFailure
+        )
+    }
+}
+
+/// Deterministic in-memory `MessagesWatchStore` for replay and restore-guard tests.
+public final class FixtureMessagesWatchStore: MessagesWatchStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var maxRowIdValue: Int64
+    private var rowsValue: [ReplayRowSnapshot]
+
+    public init(maxRowId: Int64 = 0, rows: [ReplayRowSnapshot] = []) {
+        self.maxRowIdValue = maxRowId
+        self.rowsValue = rows
+    }
+
+    public func currentMaxMessageRowId() throws -> Int64 {
+        lock.withLock { maxRowIdValue }
+    }
+
+    public func rowsAfter(rowId: Int64, conversationGuids: Set<String>?) throws -> [ReplayRowSnapshot] {
+        lock.withLock {
+            rowsValue
+                .filter { row in
+                    row.rowId > rowId && (conversationGuids == nil || conversationGuids!.contains(row.conversationId))
+                }
+                .sorted { $0.rowId < $1.rowId }
+        }
+    }
+}
