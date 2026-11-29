@@ -17,7 +17,14 @@ struct Granny: ParsableCommand {
     )
     var direct = false
 
+    /// Root, `--help` and `--version` need no macOS permission, so they never leave the calling process.
+    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
+
     func run() throws {
+        FileHandle.standardOutput.write(try rendered().stdout)
+    }
+
+    private func rendered() throws -> PermissionHostOneShotResult {
         let meta = GrannyMeta(
             command: "granny",
             version: GrannyCore.version,
@@ -25,43 +32,70 @@ struct Granny: ParsableCommand {
         )
         let envelope = GrannyResponseEnvelope<String>(meta: meta, results: [])
         let output = try GrannyJSON.encodeToString(envelope)
-        print(output)
+        return PermissionHostOneShotResult(exitCode: 0, stdout: Data((output + "\n").utf8), stderr: Data())
     }
 
     static func main() {
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        let trampolined = PermissionHostTrampolineChild.handleIfTrampolined(arguments: arguments) { stripped, _ in
+            runInProcess(arguments: stripped)
+        }
+        if let trampolined {
+            Foundation.exit(trampolined)
+        }
+        let result = dispatch(arguments: arguments)
+        FileHandle.standardOutput.write(result.stdout)
+        FileHandle.standardError.write(result.stderr)
+        Foundation.exit(result.exitCode)
+    }
+
+    /// Runs the command here, or in Granny.app when it needs the Permission Host and is not running direct.
+    private static func dispatch(arguments: [String]) -> PermissionHostOneShotResult {
         do {
-            var command = try parseAsRoot()
-            try command.run()
-        } catch let error as GrannyError {
-            emitError(error)
-            Foundation.exit(error.exitCode.rawValue)
-        } catch {
-            let parserExitCode = exitCode(for: error)
-            if parserExitCode == .success {
-                exit(withError: error)
-            }
-            if parserExitCode == .validationFailure {
-                let message = fullMessage(for: error)
-                if !message.isEmpty {
-                    FileHandle.standardError.write(Data((message + "\n").utf8))
-                }
-                Foundation.exit(GrannyExitCode.usageError.rawValue)
-            }
-            let wrapped = GrannyError(
-                code: "unexpected_error",
-                message: error.localizedDescription,
-                exitCode: .genericFailure
+            let command = try parse(arguments)
+            let config = permissionRequirement == .zeroPermission ? GrannyConfig.default : try GrannyConfigLoader.load()
+            let request = PermissionHostRequest(
+                requirement: permissionRequirement,
+                directFlag: command.direct,
+                config: config,
+                context: .current(),
+                arguments: arguments
             )
-            emitError(wrapped)
-            Foundation.exit(wrapped.exitCode.rawValue)
+            return try PermissionHostDispatcher().dispatchOneShot(request: request) {
+                try command.rendered()
+            }
+        } catch {
+            return result(for: error)
         }
     }
 
-    private static func emitError(_ error: GrannyError) {
-        if let json = try? GrannyJSON.encodeToString(GrannyErrorEnvelope(error: error)) {
-            FileHandle.standardOutput.write(Data((json + "\n").utf8))
-        } else {
-            FileHandle.standardError.write(Data((error.message + "\n").utf8))
+    private static func runInProcess(arguments: [String]) -> PermissionHostOneShotResult {
+        do {
+            return try parse(arguments).rendered()
+        } catch {
+            return result(for: error)
         }
+    }
+
+    /// Help and version text go to stdout with exit 0, usage errors to stderr with exit 2, and every other
+    /// failure becomes an error envelope on stdout.
+    private static func result(for error: any Error) -> PermissionHostOneShotResult {
+        if error is GrannyError {
+            return PermissionHostOneShotResult(error: error)
+        }
+        let parserExitCode = exitCode(for: error)
+        let message = fullMessage(for: error)
+        let text = Data((message.isEmpty ? "" : message + "\n").utf8)
+        if parserExitCode == .success {
+            return PermissionHostOneShotResult(exitCode: GrannyExitCode.success.rawValue, stdout: text, stderr: Data())
+        }
+        if parserExitCode == .validationFailure {
+            return PermissionHostOneShotResult(
+                exitCode: GrannyExitCode.usageError.rawValue,
+                stdout: Data(),
+                stderr: text
+            )
+        }
+        return PermissionHostOneShotResult(error: error)
     }
 }
