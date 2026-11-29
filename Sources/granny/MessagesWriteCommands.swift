@@ -331,7 +331,8 @@ struct ServeWriteHost: GrannyCommand {
         -> PermissionHostOneShotResult {
         let paths = WriteHostPaths.default()
         let runtime = LiveWriteHostRuntime(paths: paths)
-        let primary = primaryInstance
+        let envPrimary = ProcessInfo.processInfo.environment["GRANNY_MESSAGES_PRIMARY_INSTANCE"] == "1"
+        let primary = primaryInstance || envPrimary
         let direct = options.direct == true
         let engine = LiveBeeperMessagesWriteEngine(primaryInstance: primary, runtime: runtime)
         let service = MessagesWriteService(writeEngine: engine, readEngine: engine, runtime: runtime)

@@ -13,10 +13,15 @@ final class BeeperPlatformSession: @unchecked Sendable {
     private let lock = NSLock()
     private var platformAPI: PlatformAPI?
     private var bootstrapped = false
+    private var watcherActive = false
     private var errorObserver: (@Sendable (String) -> Void)?
 
     func setErrorObserver(_ observer: (@Sendable (String) -> Void)?) {
         lock.withLock { errorObserver = observer }
+    }
+
+    func setWatcherActive(_ active: Bool) {
+        lock.withLock { watcherActive = active }
     }
 
     func api(stateDirectory: URL) throws -> PlatformAPI {
@@ -50,8 +55,14 @@ final class BeeperPlatformSession: @unchecked Sendable {
     /// Stops any active watcher without calling `PlatformAPI.dispose()`, which unconditionally removes
     /// `$TMPDIR/platform-imessage` and could race with another Beeper process's temporary attachments.
     func shutdown() async {
-        lock.withLock { errorObserver = nil }
-        await IMessageHost.stopEventWatching()
+        let shouldStop = lock.withLock { () -> Bool in
+            errorObserver = nil
+            defer { watcherActive = false }
+            return watcherActive
+        }
+        if shouldStop {
+            await IMessageHost.stopEventWatching()
+        }
     }
 }
 
@@ -136,8 +147,21 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
                 snapshots.append(EngineConversationSnapshot(id: id, loadError: inline))
             }
         }
-        var ignoredWarnings: [String] = []
-        return enrichConversations(snapshots, warnings: &ignoredWarnings)
+        var metadataWarnings: [String] = []
+        let enriched = enrichConversations(snapshots, warnings: &metadataWarnings)
+        if let firstWarning = metadataWarnings.first {
+            return enriched.map { snap in
+                guard snap.loadError == nil else { return snap }
+                let inline = ConversationInlineError(code: "messages_metadata_failed", message: firstWarning)
+                return EngineConversationSnapshot(
+                    id: snap.id, rowId: snap.rowId, type: snap.type, title: snap.title, timestamp: snap.timestamp,
+                    isUnread: snap.isUnread, unreadCount: snap.unreadCount, isMarkedUnread: snap.isMarkedUnread,
+                    lastActivityIsReactionOnly: snap.lastActivityIsReactionOnly, participants: snap.participants,
+                    loadError: inline
+                )
+            }
+        }
+        return enriched
     }
 
     public func storageGuid(for message: EngineMessageSnapshot) -> String {
@@ -212,10 +236,9 @@ extension LiveBeeperMessagesEngine {
         }
     }
 
-    func enrichMessages(_ messages: [EngineMessageSnapshot]) -> [EngineMessageSnapshot] {
-        guard !messages.isEmpty, let rowIds = try? chatStore.messageRowIds(guids: messages.map(\.id)) else {
-            return messages
-        }
+    func enrichMessages(_ messages: [EngineMessageSnapshot]) throws -> [EngineMessageSnapshot] {
+        guard !messages.isEmpty else { return messages }
+        let rowIds = try chatStore.messageRowIds(guids: messages.map(\.id))
         return messages.map { msg in
             let bare = messageGUID(fromID: msg.id)
             guard let realRowId = rowIds[bare] else { return msg }

@@ -64,6 +64,12 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, Sendable {
         serialNumber("ASN", pid: getpid())
     }
 
+    /// Terminates any secondary Messages process launched by the current write host via LaunchServices.
+    func terminateCurrentHostSecondaries() throws {
+        guard let currentASN = currentHostApplicationSerialNumber() else { return }
+        try terminateOrphanSecondary(parentASN: currentASN)
+    }
+
     /// Terminates any secondary Messages process whose LaunchServices `parentASN` proves it was spawned
     /// by a previous dead write host that crashed before persisting `secondaryMessages`.
     func terminateOrphanSecondary(parentASN: String) throws {

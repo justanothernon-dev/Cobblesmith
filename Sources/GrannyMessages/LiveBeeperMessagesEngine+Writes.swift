@@ -44,14 +44,15 @@ extension BeeperPlatformSession {
             return entries.isEmpty ? nil : entries.joined(separator: "\n")
         }
 
-        /// Releases only our verified secondary Messages instance without invoking `PlatformAPI.dispose()`,
+        /// Releases our verified secondary Messages instance without invoking `PlatformAPI.dispose()`,
         /// which unconditionally removes `$TMPDIR/platform-imessage` and could race another Beeper process.
         func dispose(runtime: LiveWriteHostRuntime) async throws {
-            await IMessageHost.stopEventWatching()
             guard lock.withLock({ platform != nil }), !primary else { return }
             for process in runtime.listMessagesProcesses() where process.isSecondaryMessagesInstance {
                 if !runtime.terminateProcess(pid: process.pid) { throw POSIXError(.EBUSY) }
             }
+            // Even if writing messages-write-host.json failed during cold launch, catch any child by live parentASN.
+            try runtime.terminateCurrentHostSecondaries()
         }
     }
 }
@@ -69,6 +70,7 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
         self.runtime = runtime
     }
 
+    /// Verifies pre-dispatch Accessibility and read-only `chat.db` access before any UI dispatch begins.
     func ensureWritePermissions() throws {
         guard AXIsProcessTrusted() else {
             throw GrannyError(
@@ -81,9 +83,10 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
                 retrySafe: true
             )
         }
+        _ = try store.isQueryOnlyEnabled()
     }
 
-    /// Maps upstream Beeper DB-open errors (such as missing Full Disk Access) to exit-4 permission errors.
+    /// Maps pre-dispatch Beeper DB-open errors (such as missing Full Disk Access) to exit-4 permission errors.
     func mapDatabaseError(_ error: any Error) -> any Error {
         if let granny = error as? GrannyError { return granny }
         do {
@@ -122,9 +125,8 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
             }
             return .uncertain(warning: "send_unconfirmed", detail: session.takeReports() ?? "Check the Conversation.")
         } catch {
-            let mapped = mapDatabaseError(error)
-            if MessagesWriteShared.isPreDispatchPermissionOrGuard(mapped) { throw mapped }
-            return .uncertain(warning: "send_unconfirmed", detail: session.takeReports() ?? mapped.localizedDescription)
+            // Once UI dispatch has started, any failure (including readback DB errors) is post-dispatch uncertain.
+            return .uncertain(warning: "send_unconfirmed", detail: session.takeReports() ?? error.localizedDescription)
         }
     }
 
@@ -136,7 +138,7 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
     ) -> PlatformSDK.Message? {
         let expectedFile = expectedFilePath.map(Self.fileExpectation(path:))
         return messages.first { message in
-            guard message.isSender != false else { return false }
+            guard message.isSender != false, message.isErrored != true else { return false }
             if expectedLink == nil, message.linkedMessageID != nil { return false }
             if let expectedText {
                 let actual = message.text?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -153,7 +155,13 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
                         URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent.lowercased()
                             == expectedFile.stem
                     } ?? false
-                    return nameMatch || sizeMatch || stemMatch
+                    let exactNameAndSize = nameMatch && (
+                        expectedFile.size == nil || attachment.fileSize == nil
+                            || sizeMatch || expectedFile.isTranscodableMedia
+                    )
+                    let transcodedMedia = expectedFile.isTranscodableMedia && stemMatch
+                        && ["img", "video"].contains(attachment.type.rawValue)
+                    return exactNameAndSize || transcodedMedia
                 }
                 guard matchedAttachment else { return false }
             }
@@ -165,7 +173,12 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
         let name: String
         let stem: String
         let size: Int64?
+        let isTranscodableMedia: Bool
     }
+
+    private static let transcodableExtensions: Set<String> = [
+        "heic", "heif", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "mov", "mp4", "m4v"
+    ]
 
     private static func fileExpectation(path: String) -> FileExpectation {
         let url = URL(fileURLWithPath: path)
@@ -174,7 +187,8 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
         return FileExpectation(
             name: url.lastPathComponent.lowercased(),
             stem: url.deletingPathExtension().lastPathComponent.lowercased(),
-            size: size
+            size: size,
+            isTranscodableMedia: transcodableExtensions.contains(url.pathExtension.lowercased())
         )
     }
 
@@ -192,9 +206,8 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
                 return .acceptedWithoutId
             }
         } catch {
-            let mapped = mapDatabaseError(error)
-            if MessagesWriteShared.isPreDispatchPermissionOrGuard(mapped) { throw mapped }
-            let detail = session.takeReports() ?? mapped.localizedDescription
+            // Post-dispatch failure cannot be treated as retry-safe.
+            let detail = session.takeReports() ?? error.localizedDescription
             throw GrannyError(code: "create_thread_unconfirmed", message: detail,
                              exitCode: .runtimeOrUncertainFailure, retrySafe: false)
         }

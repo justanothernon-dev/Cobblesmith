@@ -7,6 +7,12 @@ struct IndexedSearchRow: Sendable, Equatable {
     let rowId: Int64
 }
 
+struct IndexedSearchBatch: Sendable, Equatable {
+    let rows: [IndexedSearchRow]
+    /// True when the raw SQL query reached its row limit (before multi-chat deduplication).
+    let hitLimit: Bool
+}
+
 extension SQLiteChatStore: MessagesExtendedReadStore {
     public func conversationGuids(matchingHandles handles: Set<String>) throws -> [String] {
         guard !handles.isEmpty else { return [] }
@@ -36,8 +42,8 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
     }
 
     /// Returns `(messageGuid, conversationGuid, rowId)` ordered newest-first using index-friendly predicates.
-    func indexedSearchRows(matching filter: IndexedSearchFilter, limit: Int? = nil) throws -> [IndexedSearchRow] {
-        guard filter.senderHandles?.isEmpty != true else { return [] }
+    func indexedSearchRows(matching filter: IndexedSearchFilter, limit: Int? = nil) throws -> IndexedSearchBatch {
+        guard filter.senderHandles?.isEmpty != true else { return IndexedSearchBatch(rows: [], hitLimit: false) }
         return try withReadOnlyDatabase { database in
             let legacy = try Self.hasLegacySecondDates(database)
             let query = MessageMetadataQuery(
@@ -52,9 +58,11 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
                     }
                 }
                 var rows: [IndexedSearchRow] = []
+                var rawRowCount = 0
                 var seen = Set<String>()
                 var status = sqlite3_step(statement)
                 while status == SQLITE_ROW {
+                    rawRowCount += 1
                     if let msgPtr = sqlite3_column_text(statement, 0),
                        let chatPtr = sqlite3_column_text(statement, 1) {
                         let msgGuid = String(cString: msgPtr)
@@ -71,7 +79,8 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
                 guard status == SQLITE_DONE else {
                     throw Self.queryError(database, context: "read indexed search rows")
                 }
-                return rows
+                let hitLimit = limit.map { rawRowCount >= $0 } ?? false
+                return IndexedSearchBatch(rows: rows, hitLimit: hitLimit)
             }
         }
     }

@@ -10,7 +10,8 @@ struct Watch: GrannyStreamingCommand {
         abstract: "Stream Messages events as one JSON object per line until interrupted.",
         discussion: """
         Passive and read-only: nothing is marked read and no state is kept on disk. Each message.upserted \
-        line carries rowId; pass the last one you handled as --after-rowid to replay what arrived while away.
+        line carries rowId; save your checkpoint after processing all parts of a row (or resume from \
+        lastRowId - 1 and deduplicate by message.id if interrupted mid-multipart row).
         """
     )
 

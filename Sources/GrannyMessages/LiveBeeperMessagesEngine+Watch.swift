@@ -59,10 +59,10 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchExtendedEngine {
             }
         }
         try await api.startEventWatchingFromCurrentState()
-        // Stops the watcher only; disposing the API (which clears shared temp attachments) stays with
-        // `LiveBeeperMessagesEngine.shutdown()` and its guard.
+        BeeperPlatformSession.shared.setWatcherActive(true)
         return {
             BeeperPlatformSession.shared.setErrorObserver(nil)
+            BeeperPlatformSession.shared.setWatcherActive(false)
             await IMessageHost.stopEventWatching()
         }
     }
@@ -141,8 +141,10 @@ extension LiveBeeperMessagesWatchEngine {
         var events: [EngineWatchEvent] = []
         for patch in patches {
             guard let messageID = patch["id"] as? String else { continue }
-            // Apple Messages unsends arrive as update patches with `isDeleted: true`.
-            if (patch["isDeleted"] as? Bool) == true {
+            // Full unsends set `isDeleted: true`; partial unsends set action "{{sender}} unsent a message".
+            let isPartialUnsendPatch = (patch["isAction"] as? Bool) == true
+                && (patch["text"] as? String) == "{{sender}} unsent a message"
+            if (patch["isDeleted"] as? Bool) == true || isPartialUnsendPatch {
                 events.append(.messageDeleted(conversationId: threadID, messageId: messageID))
                 continue
             }
@@ -151,7 +153,7 @@ extension LiveBeeperMessagesWatchEngine {
                     onWarning("update_unreadable", "Updated Message \(messageID) could not be read.")
                     continue
                 }
-                if message.isDeleted {
+                if message.isDeleted || (message.isAction && message.text == "{{sender}} unsent a message") {
                     events.append(.messageDeleted(conversationId: threadID, messageId: message.id))
                 } else {
                     events.append(.messageUpdated(conversationId: threadID, message: message))

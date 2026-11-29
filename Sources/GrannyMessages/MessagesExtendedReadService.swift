@@ -327,7 +327,7 @@ extension MessagesExtendedReadService {
         let sqlite = indexStore as? SQLiteChatStore
         let chats = ids.isEmpty || filter.conversationGuid != nil
             ? nil
-            : try sqlite.map { Set(try $0.indexedSearchRows(matching: filter).map(\.conversationGuid)) }
+            : try sqlite.map { Set(try $0.indexedSearchRows(matching: filter).rows.map(\.conversationGuid)) }
         return IndexedCandidates(messageIDs: Set(ids), conversationIDs: chats)
     }
 

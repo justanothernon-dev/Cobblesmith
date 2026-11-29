@@ -65,7 +65,8 @@ extension LiveBeeperMessagesEngine: MessagesAcceleratedReadEngine {
         var page = try await api.getMessages(threadID: conversationId, pagination: nil)
         var accumulated: [EngineMessageSnapshot] = []
         var seenIds = Set<String>()
-        var eligible: [EngineMessageSnapshot] = []
+        var eligibleCount = 0
+        var turnTracker = IncrementalTurnTracker()
         var previousDate: Int64?
         while true {
             var batch = page.items
@@ -82,14 +83,21 @@ extension LiveBeeperMessagesEngine: MessagesAcceleratedReadEngine {
                     api, page: page.items, rawDate: rawDate, conversationID: conversationId
                 )
             }
-            let mapped = enrichMessages(batch.map {
+            let mapped = try enrichMessages(batch.map {
                 Self.snapshot(message: $0, threadId: conversationId, useRawDate: true)
             })
+            var pageEligible: [EngineMessageSnapshot] = []
             for msg in mapped where seenIds.insert(msg.id).inserted {
                 accumulated.append(msg)
-                if isEligible(msg, request: request) { eligible.append(msg) }
+                if isEligible(msg, request: request) {
+                    eligibleCount += 1
+                    pageEligible.append(msg)
+                }
             }
-            if hasEnoughMessages(eligible, request: request) { break }
+            turnTracker.prependOlderPage(pageEligible)
+            if hasEnoughMessages(eligibleCount: eligibleCount, turnCount: turnTracker.turnCount, request: request) {
+                break
+            }
             guard page.hasMore, let rawDate = boundaryDate else { break }
             if let minTimestamp = request.minTimestamp, MessagesFormatting.cocoaDate(rawDate) < minTimestamp {
                 break
@@ -103,6 +111,23 @@ extension LiveBeeperMessagesEngine: MessagesAcceleratedReadEngine {
         return accumulated
     }
 
+    private struct IncrementalTurnTracker {
+        var turnCount = 0
+        private var oldestSender: String?
+
+        /// Each backward page is strictly older than prior pages; count transitions in O(page) time.
+        mutating func prependOlderPage(_ page: [EngineMessageSnapshot]) {
+            guard !page.isEmpty else { return }
+            let newestFirst = page.sorted {
+                MessagesFormatting.MessageSortKey($0) > MessagesFormatting.MessageSortKey($1)
+            }
+            for msg in newestFirst where oldestSender != msg.senderHandle {
+                turnCount += 1
+                oldestSender = msg.senderHandle
+            }
+        }
+    }
+
     private func isEligible(_ msg: EngineMessageSnapshot, request: MessageHistoryRequest) -> Bool {
         guard !msg.isAction else { return false }
         if let maxTimestamp = request.maxTimestamp, msg.timestamp > maxTimestamp { return false }
@@ -111,11 +136,14 @@ extension LiveBeeperMessagesEngine: MessagesAcceleratedReadEngine {
         return request.senderFilter?.includes(msg) ?? true
     }
 
-    private func hasEnoughMessages(_ eligible: [EngineMessageSnapshot], request: MessageHistoryRequest) -> Bool {
-        if let minLines = request.minLineCount, eligible.count >= minLines + 1 { return true }
+    private func hasEnoughMessages(eligibleCount: Int, turnCount: Int, request: MessageHistoryRequest) -> Bool {
+        if let minLines = request.minLineCount {
+            let needed = minLines == Int.max ? Int.max : minLines + 1
+            if eligibleCount >= needed { return true }
+        }
         if let minTurns = request.minTurnCount {
-            // Require one extra turn boundary so the oldest returned turn is guaranteed complete.
-            return MessagesReadService.groupTurns(eligible).count >= minTurns + 1
+            let neededTurns = minTurns == Int.max ? Int.max : minTurns + 1
+            if turnCount >= neededTurns { return true }
         }
         return false
     }
@@ -155,7 +183,7 @@ extension LiveBeeperMessagesEngine: MessagesAcceleratedReadEngine {
             parts.append(primary)
         }
         var index = 1
-        while index <= 64 {
+        while true {
             guard let extra = try await api.getMessage(threadID: threadID, messageID: "\(messageGuid)_\(index)") else {
                 break
             }
@@ -172,11 +200,11 @@ extension LiveBeeperMessagesEngine {
     func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
         if request.filter.hasMetadata {
-            // Probe at most 151 rows in SQL so broad filters never materialize the whole database.
+            // Probe at most 151 raw joined rows in SQL; only hydrate directly if SQL did NOT hit the limit.
             let sample = try chatStore.indexedSearchRows(matching: request.filter, limit: 151)
-            if sample.isEmpty { return FastSearchResult(hits: [], warnings: []) }
-            if sample.count <= 150 {
-                return try await hydrateCandidates(api, candidates: sample, request: request)
+            if sample.rows.isEmpty { return FastSearchResult(hits: [], warnings: []) }
+            if !sample.hitLimit {
+                return try await hydrateCandidates(api, candidates: sample.rows, request: request)
             }
         }
         return try await streamBeeperSearch(api, request: request)
@@ -234,7 +262,7 @@ extension LiveBeeperMessagesEngine {
                 pagination: pagination,
                 limit: batchSize
             )
-            let enriched = enrichMessages(page.items.map {
+            let enriched = try enrichMessages(page.items.map {
                 Self.snapshot(message: $0, threadId: $0.threadID ?? request.target?.id ?? "", useRawDate: true)
             })
             for message in enriched where seenIds.insert(message.id).inserted {

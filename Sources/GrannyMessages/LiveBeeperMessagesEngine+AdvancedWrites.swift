@@ -37,10 +37,9 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine, MessagesId
             result = try await platform.sendMessage(threadID: conversationId, text: text, filePath: filePath,
                                                     quotedMessageID: threadRootId)
         } catch {
-            let mapped = mapDatabaseError(error)
-            if MessagesWriteShared.isPreDispatchPermissionOrGuard(mapped) { throw mapped }
+            // Once UI dispatch has started, never convert post-dispatch errors into pre-dispatch exit 4.
             if let report = session.takeReports() { return .init(confirmed: false, reportedErrorMessage: report) }
-            throw mapped
+            throw error
         }
         let reports = session.takeReportList()
         guard case let .messages(messages) = result,
@@ -74,11 +73,7 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine, MessagesId
         let platform = try session.api()
         let finish = beginOperation()
         defer { finish() }
-        do {
-            try await operation(platform)
-        } catch {
-            throw mapDatabaseError(error)
-        }
+        try await operation(platform)
         if let report = session.takeReports() {
             throw GrannyError(code: "write_unconfirmed", message: report, exitCode: .runtimeOrUncertainFailure)
         }
@@ -119,8 +114,13 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine, MessagesId
             if !state.present || state.dateRetracted > 0 { return true }
             let platform = try self.session.api()
             let updated = try await platform.getMessage(threadID: conversationId, messageID: messageId)
-            return updated == nil || updated?.isDeleted == true
+            return updated == nil || updated?.isDeleted == true || Self.isPartialUnsend(updated)
         }
+    }
+
+    static func isPartialUnsend(_ message: PlatformSDK.Message?) -> Bool {
+        guard let message else { return false }
+        return message.isAction == true && message.text == "{{sender}} unsent a message"
     }
 
     public func openConversation(conversationId: String) async throws {
