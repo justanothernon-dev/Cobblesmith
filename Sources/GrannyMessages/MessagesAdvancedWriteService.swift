@@ -4,11 +4,11 @@ import GrannyCore
 /// Orchestrates Wave C write verbs (`reply`, `react`, `unreact`, `edit`, `undo-send`,
 /// `mark-read`, `mark-unread`, `mute`, `unmute`, `notify-anyway`) and SIP-on non-goal guards.
 public struct MessagesAdvancedWriteService: Sendable {
-    private let writeEngine: any MessagesAdvancedWriteEngine
-    private let readEngine: any MessagesReadEngine
-    private let contactResolver: ContactResolver
-    private let runtime: any WriteHostRuntime
-    private let config: GrannyConfig
+    let writeEngine: any MessagesAdvancedWriteEngine
+    let readEngine: any MessagesReadEngine
+    let contactResolver: ContactResolver
+    let runtime: any WriteHostRuntime
+    let config: GrannyConfig
 
     public init(
         writeEngine: any MessagesAdvancedWriteEngine,
@@ -34,65 +34,164 @@ public struct MessagesAdvancedWriteService: Sendable {
         )
     }
 
+    public static func validateReply(_ options: MessagesReplyOptions) throws {
+        guard options.text == nil || options.filePath == nil else {
+            throw GrannyError(code: "usage_error", message: "Choose one reply item.", exitCode: .usageError,
+                             hint: "Send file and text replies as two separate commands.")
+        }
+        try requireMessage(options.messageId)
+        if let text = options.text { try requireText(text) }
+        try MessagesWriteService.validateSend(.init(target: options.target, texts: options.text.map { [$0] } ?? [],
+                                                    filePath: options.filePath))
+    }
+
     public func reply(_ options: MessagesReplyOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
-        _ = (options, writeEngine, readEngine, contactResolver, runtime, config)
-        throw Self.unimplemented("reply")
+        try Self.validateReply(options)
+        let target = try await conversation(options.target)
+        guard let message = try await writeEngine.lookupMessage(conversationId: target, messageId: options.messageId),
+              message.threadId == target else {
+            throw GrannyError(code: "message_not_found", message: "Message missing from Conversation.",
+                             exitCode: .notFound, retrySafe: true)
+        }
+        let root = message.linkedMessageId ?? message.id
+        let meta = metadata("reply", dryRun: options.dryRun)
+        if meta.dryRun {
+            return .init(meta: meta, results: [.init(conversationId: target, status: "dry_run",
+                                                     targetMessageId: options.messageId, threadRootId: root,
+                                                     hint: "Would reply to Thread Root \(root).")])
+        }
+        try requireUnlocked()
+        if let anchor = options.expectLatest {
+            try await checkLatest(target, after: anchor)
+            try requireUnlocked()
+        }
+        let outcome: EngineReplyOutcome
+        do {
+            outcome = try await writeEngine.sendReply(conversationId: target, text: options.text,
+                                                      filePath: options.filePath, threadRootId: root)
+        } catch {
+            let receipt = WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
+                                          targetMessageId: options.messageId, threadRootId: root,
+                                          warning: "reply_unconfirmed", hint: error.localizedDescription,
+                                          nextCommand: "granny messages thread \(target)")
+            return .init(meta: meta, results: [receipt], exitCode: .runtimeOrUncertainFailure)
+        }
+        let mismatch = outcome.reportedErrorMessage != nil || outcome.linkedMessageId != root
+        guard !mismatch, outcome.confirmed else {
+            let receipt = WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
+                                          sentMessageId: outcome.messageId, targetMessageId: options.messageId,
+                                          threadRootId: root,
+                                          warning: mismatch ? "reply_thread_mismatch" : "reply_unconfirmed",
+                                          hint: "Check the sent reply and its Thread Root before retrying.",
+                                          nextCommand: "granny messages thread \(target)")
+            return .init(meta: meta, results: [receipt], exitCode: .runtimeOrUncertainFailure)
+        }
+        let cleanup = await cleanup(target, enabled: options.markRead)
+        return .init(meta: meta, results: [.init(conversationId: target, status: "verified",
+                                                 sentMessageId: outcome.messageId, targetMessageId: options.messageId,
+                                                 threadRootId: root, markedRead: cleanup.marked,
+                                                 warning: cleanup.warning)])
     }
 
     public func react(_ options: MessagesReactionOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
-        _ = options
-        throw Self.unimplemented("react")
+        try await reaction(options, adding: true)
     }
 
     public func unreact(_ options: MessagesReactionOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
-        _ = options
-        throw Self.unimplemented("unreact")
+        try await reaction(options, adding: false)
+    }
+
+    private func reaction(_ options: MessagesReactionOptions, adding: Bool) async throws
+        -> MessagesWriteOutput<WriteReceiptItem> {
+        if options.isSticker { throw Self.unsupportedSIPOnError(feature: "Sticker reactions") }
+        try Self.requireMessage(options.messageId)
+        let key = try Self.reactionKey(options.reaction)
+        let meta = metadata(adding ? "react" : "unreact", dryRun: options.dryRun)
+        let markRead = adding ? options.markRead ?? config.messages.autoMarkRead : nil
+        return try await single(meta, target: options.target, message: options.messageId,
+                                cleanupEnabled: markRead) { target in
+            if adding {
+                try await writeEngine.addReaction(conversationId: target, messageId: options.messageId,
+                                                  reactionKey: key)
+            } else {
+                try await writeEngine.removeReaction(conversationId: target, messageId: options.messageId,
+                                                     reactionKey: key)
+            }
+        }
     }
 
     public func edit(_ options: MessagesEditOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
-        _ = options
-        throw Self.unimplemented("edit")
+        if options.richFormat { throw Self.unsupportedSIPOnError(feature: "Rich formatting") }
+        if options.effect != nil { throw Self.unsupportedSIPOnError(feature: "Message effects") }
+        try Self.requireMessage(options.messageId)
+        try Self.requireText(options.text)
+        return try await single(metadata("edit", dryRun: options.dryRun), target: options.target,
+                                message: options.messageId) { target in
+            try await writeEngine.editMessage(conversationId: target, messageId: options.messageId, text: options.text)
+        }
     }
 
     public func undoSend(_ options: MessagesUndoSendOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
-        _ = options
-        throw Self.unimplemented("undo-send")
+        if options.deleteForMe { throw Self.unsupportedSIPOnError(feature: "Delete for me") }
+        try Self.requireMessage(options.messageId)
+        return try await single(metadata("undo-send", dryRun: options.dryRun), target: options.target,
+                                message: options.messageId) { target in
+            try await writeEngine.undoSend(conversationId: target, messageId: options.messageId)
+        }
+    }
+
+    public func notifyAnyway(_ options: MessagesNotifyAnywayOptions) async throws
+        -> MessagesWriteOutput<WriteReceiptItem> {
+        try await single(metadata("notify-anyway", dryRun: options.dryRun), target: options.target) { target in
+            try await writeEngine.notifyAnyway(conversationId: target)
+        }
     }
 
     public func markRead(_ options: MessagesBatchTargetOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
-        _ = options
-        throw Self.unimplemented("mark-read")
+        try await batch("mark-read", options) { target in
+            let verified = WriteReceiptItem(conversationId: target, status: "verified", markedRead: true)
+            // Beeper also throws on a readback timeout. Recheck the database after each rung.
+            try? await writeEngine.sendReadReceipt(conversationId: target)
+            guard try await writeEngine.isConversationUnread(conversationId: target) else { return verified }
+
+            try requireUnlocked()
+            try? await writeEngine.openConversation(conversationId: target)
+            guard try await writeEngine.isConversationUnread(conversationId: target) else { return verified }
+
+            try requireUnlocked()
+            try await writeEngine.markAsUnread(conversationId: target)
+            try requireUnlocked()
+            try? await writeEngine.sendReadReceipt(conversationId: target)
+            try requireUnlocked()
+            try? await writeEngine.openConversation(conversationId: target)
+            guard try await writeEngine.isConversationUnread(conversationId: target) else { return verified }
+            return .init(conversationId: target, status: "uncertain", retrySafe: false, markedRead: false,
+                         warning: "still_unread_after_ladder", hint: "Check unread state in Messages.",
+                         nextCommand: "granny messages thread \(target)")
+        }
     }
 
-    public func markUnread(
-        _ options: MessagesBatchTargetOptions
-    ) async throws -> MessagesWriteOutput<WriteReceiptItem> {
-        _ = options
-        throw Self.unimplemented("mark-unread")
+    public func markUnread(_ options: MessagesBatchTargetOptions) async throws
+        -> MessagesWriteOutput<WriteReceiptItem> {
+        try await batch("mark-unread", options) { target in
+            try await writeEngine.markAsUnread(conversationId: target)
+            return .init(conversationId: target, status: "verified")
+        }
     }
 
     public func mute(_ options: MessagesBatchTargetOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
-        _ = options
-        throw Self.unimplemented("mute")
+        try await setMuted(true, options)
     }
 
     public func unmute(_ options: MessagesBatchTargetOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
-        _ = options
-        throw Self.unimplemented("unmute")
+        try await setMuted(false, options)
     }
 
-    public func notifyAnyway(
-        _ options: MessagesNotifyAnywayOptions
-    ) async throws -> MessagesWriteOutput<WriteReceiptItem> {
-        _ = options
-        throw Self.unimplemented("notify-anyway")
-    }
-
-    private static func unimplemented(_ name: String) -> GrannyError {
-        GrannyError(
-            code: "not_implemented",
-            message: "MessagesAdvancedWriteService.\(name) is not yet implemented.",
-            exitCode: .runtimeOrUncertainFailure
-        )
+    private func setMuted(_ muted: Bool, _ options: MessagesBatchTargetOptions) async throws
+        -> MessagesWriteOutput<WriteReceiptItem> {
+        try await batch(muted ? "mute" : "unmute", options) { target in
+            try await writeEngine.setMuted(conversationId: target, muted: muted)
+            return .init(conversationId: target, status: "verified")
+        }
     }
 }

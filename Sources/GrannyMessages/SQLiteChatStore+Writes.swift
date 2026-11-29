@@ -3,6 +3,28 @@ import GrannyCore
 import SQLite3
 
 extension SQLiteChatStore {
+    /// Beeper can omit the originator on individual parts of a multipart Message.
+    func replyOriginator(conversationId: String, messageGuid: String) throws -> String? {
+        let sql = """
+        SELECT m.thread_originator_guid, m.thread_originator_part FROM message m
+        JOIN chat_message_join j ON j.message_id = m.ROWID JOIN chat c ON c.ROWID = j.chat_id
+        WHERE c.guid = ? AND m.guid = ? LIMIT 1
+        """
+        return try withReadOnlyDatabase { database in
+            let roots = try Self.rows(database, sql, [conversationId, messageGuid]) { row -> String? in
+                guard let root = Self.string(row, 0), !root.isEmpty else { return nil }
+                let part = Self.string(row, 1)?.components(separatedBy: ":").first ?? ""
+                if part.isEmpty || part == "0" { return root }
+                return root + "_" + (part == String(UInt64.max) ? "-1" : part)
+            }
+            guard let root = roots.first else {
+                throw GrannyError(code: "message_not_found", message: "Message missing from Conversation.",
+                                 exitCode: .notFound, retrySafe: true)
+            }
+            return root
+        }
+    }
+
     public func isConversationUnread(conversationId: String) throws -> Bool {
         // Match Beeper's latest eligible incoming message, including its chat_message_join date index.
         let sql = """
