@@ -4,7 +4,7 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 
 ## Where it stands
 
-Wave 1 core is implemented: `GrannyCore`, the lazy `ContactResolver`, the on-demand `Granny.app` Permission Host, `granny doctor`, `granny authorize`, `scripts/install-macos.sh`, and the `.claude-plugin` with its `granny-setup` skill. The repository also holds macOS CI, post-edit checks, repository and Apple Notes skills, the `photos` skill, and the platform architecture in [GLOSSARY.md](GLOSSARY.md) and [`docs/adr/`](docs/adr/). The Messages and Transcription domain modules come next.
+Wave 1 core is implemented: `GrannyCore`, the lazy `ContactResolver`, the on-demand `Granny.app` Permission Host, `granny doctor`, `granny authorize`, `scripts/install-macos.sh`, and the `.claude-plugin` with its `granny-setup` skill. The repository also holds macOS CI, post-edit checks, repository and Apple Notes skills, the `photos` skill, and the platform architecture in [GLOSSARY.md](GLOSSARY.md) and [`docs/adr/`](docs/adr/). Apple Messages reads are available through `granny messages unread`, `recent`, `owe`, `thread`, `search`, and `who`. The Transcription domain module comes next.
 
 ## Install
 

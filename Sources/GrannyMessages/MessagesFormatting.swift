@@ -103,48 +103,79 @@ enum MessagesFormatting {
         return formatter.string(from: date)
     }
 
+    // The short integer representation is Cocoa seconds, the current one is nanoseconds.
+    static let cocoaSecondsThreshold: Int64 = 9_999_999_999
+
+    static func cocoaDate(_ raw: Int64) -> Date {
+        let seconds = raw.magnitude <= UInt64(cocoaSecondsThreshold) ? Double(raw) : Double(raw) / 1_000_000_000
+        return Date(timeIntervalSinceReferenceDate: seconds)
+    }
+
     static func milliseconds(_ date: Date) -> Int64 {
         Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
     }
 }
 
-/// Opaque base64 `(timestampMs, rowId)` page cursor ordered newest-first.
+/// Opaque base64 timestamp and row ID page cursor ordered newest-first.
 struct MessagesCursor: Equatable {
     let timestampMs: Int64
     let rowId: Int64
+    private let timestamp: Double?
 
     init(timestampMs: Int64, rowId: Int64) {
         self.timestampMs = timestampMs
         self.rowId = rowId
+        timestamp = nil
     }
 
     init(conversation: EngineConversationSnapshot) {
-        timestampMs = MessagesFormatting.milliseconds(conversation.timestamp ?? .distantPast)
-        rowId = conversation.rowId
+        self.init(
+            timestampMs: MessagesFormatting.milliseconds(conversation.timestamp ?? .distantPast),
+            rowId: conversation.rowId
+        )
+    }
+
+    init(message: EngineMessageSnapshot) {
+        timestampMs = MessagesFormatting.milliseconds(message.timestamp)
+        rowId = message.rowId
+        timestamp = message.timestamp.timeIntervalSinceReferenceDate
     }
 
     init(token: String) throws {
         let parts = Data(base64Encoded: token)
             .flatMap { String(data: $0, encoding: .utf8) }?
-            .split(separator: ":")
-        guard let parts, parts.count == 2, let stamp = Int64(parts[0]), let row = Int64(parts[1]) else {
-            throw GrannyError(
-                code: "usage_error",
-                message: "Invalid --cursor value.",
-                exitCode: .usageError,
-                hint: "Pass the meta.nextCursor value from the previous page unchanged."
-            )
+            .split(separator: ":", omittingEmptySubsequences: false)
+        if let parts, (2...3).contains(parts.count),
+           let stamp = Int64(parts[0]), let row = Int64(parts[1]) {
+            let precision = parts.count == 3 ? Double(parts[2]) : nil
+            if parts.count == 2 || precision?.isFinite == true {
+                timestampMs = stamp
+                rowId = row
+                timestamp = precision
+                return
+            }
         }
-        timestampMs = stamp
-        rowId = row
+        throw GrannyError(
+            code: "usage_error",
+            message: "Invalid --cursor value.",
+            exitCode: .usageError,
+            hint: "Pass the meta.nextCursor value from the previous page unchanged."
+        )
     }
 
     var token: String {
-        Data("\(timestampMs):\(rowId)".utf8).base64EncodedString()
+        let precision = timestamp.map { ":\($0)" } ?? ""
+        return Data("\(timestampMs):\(rowId)\(precision)".utf8).base64EncodedString()
     }
 
-    /// True when `other` sorts strictly after this cursor in newest-first `(timestamp, rowId)` order.
+    /// True when `other` sorts strictly after this cursor in newest-first order.
     func precedes(_ other: MessagesCursor) -> Bool {
-        other.timestampMs < timestampMs || (other.timestampMs == timestampMs && other.rowId < rowId)
+        if timestampMs != other.timestampMs {
+            return other.timestampMs < timestampMs
+        }
+        if let timestamp, let otherTimestamp = other.timestamp, timestamp != otherTimestamp {
+            return otherTimestamp < timestamp
+        }
+        return other.rowId < rowId
     }
 }

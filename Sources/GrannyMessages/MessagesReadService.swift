@@ -152,7 +152,7 @@ extension MessagesReadService {
         return loaded
     }
 
-    private func load(_ conversation: EngineConversationSnapshot) async -> LoadedConversation {
+    func load(_ conversation: EngineConversationSnapshot) async -> LoadedConversation {
         if let loadError = conversation.loadError {
             return LoadedConversation(snapshot: conversation, messages: [], error: loadError)
         }
@@ -200,74 +200,10 @@ extension MessagesReadService {
     }
 
     private func makeItem(_ loaded: LoadedConversation, window: ReadWindow) -> ConversationReadItem {
-        let snapshot = loaded.snapshot
-        var participants = snapshot.participants.map { MessageParticipant(handle: $0.handle, isSelf: $0.isSelf) }
-        var turns: [MessageTurn] = []
-        var windowEmpty = false
-        if loaded.error == nil {
-            let inWindow = loaded.messages.filter { !$0.isAction && window.contains($0.timestamp) }
-            let grouped = Self.groupTurns(inWindow).suffix(Self.defaultTurnCount)
-            windowEmpty = inWindow.isEmpty
-            turns = grouped.map(makeTurn)
-            for message in grouped.joined() {
-                participants.append(MessageParticipant(handle: message.senderHandle, isSelf: message.isFromMe))
-                participants += message.reactions.map { MessageParticipant(handle: $0.participantHandle) }
-            }
-        }
-        return ConversationReadItem(
-            id: snapshot.id,
-            type: snapshot.type,
-            title: snapshot.title,
-            unread: snapshot.isUnread || snapshot.isMarkedUnread,
-            unreadCount: snapshot.unreadCount > 0 ? snapshot.unreadCount : nil,
-            markedUnread: snapshot.isMarkedUnread,
-            reactionOnly: Self.isReactionOnly(snapshot),
-            automated: Self.isAutomated(snapshot),
-            windowEmpty: windowEmpty,
-            participants: GrannyDeduplication.deduplicate(participants),
-            turns: turns,
-            error: loaded.error
-        )
-    }
-
-    private func makeTurn(_ messages: [EngineMessageSnapshot]) -> MessageTurn {
-        MessageTurn(
-            sender: messages[0].senderHandle,
-            timestamp: MessagesFormatting.timestampString(messages[0].timestamp),
-            messages: messages.map(makeMessage)
-        )
-    }
-
-    private func makeMessage(_ message: EngineMessageSnapshot) -> MessageItem {
-        MessageItem(
-            id: message.id,
-            timestamp: MessagesFormatting.timestampString(message.timestamp),
-            text: message.text,
-            attachments: message.attachments.map(makeAttachment),
-            reactions: message.reactions.map {
-                MessageReactionItem(
-                    emoji: MessagesFormatting.emoji(forReactionKey: $0.reactionKey, isEmoji: $0.isEmoji),
-                    sender: $0.participantHandle
-                )
-            },
-            threadRootId: message.linkedMessageId,
-            editedAt: message.editedTimestamp.map(MessagesFormatting.timestampString),
-            isDeleted: message.isDeleted
-        )
-    }
-
-    private func makeAttachment(_ attachment: EngineAttachmentSnapshot) -> MessageAttachmentItem {
-        let resolution = (try? engine.resolveAttachmentPath(attachmentId: attachment.id, srcURL: attachment.srcURL))
-            ?? AttachmentPathResolution(path: nil, loading: attachment.isLoading)
-        return MessageAttachmentItem(
-            id: attachment.id,
-            type: attachment.type,
-            path: resolution.path,
-            mime: attachment.mimeType,
-            fileName: attachment.fileName,
-            fileSize: attachment.fileSize,
-            voiceNote: attachment.isVoiceNote,
-            loading: resolution.path == nil && (resolution.loading || attachment.isLoading)
+        let inWindow = loaded.messages.filter { !$0.isAction && window.contains($0.timestamp) }
+        let groups = Self.groupTurns(inWindow).suffix(Self.defaultTurnCount)
+        return MessagesReadRendering(engine: engine).conversation(
+            loaded.snapshot, groups: Array(groups), error: loaded.error
         )
     }
 }
@@ -385,10 +321,16 @@ extension ConversationReadItem {
             automated: automated,
             windowEmpty: windowEmpty,
             participants: participants.map {
-                MessageParticipant(handle: $0.handle, name: names[$0.handle], isSelf: $0.isSelf)
+                $0.named(names[$0.handle])
             },
             turns: turns,
             error: error
         )
+    }
+}
+
+extension MessageParticipant {
+    func named(_ name: String?) -> MessageParticipant {
+        MessageParticipant(handle: handle, name: name, isSelf: isSelf)
     }
 }

@@ -58,15 +58,18 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
     private let stateDirectory: URL
     private let chatStore: SQLiteChatStore
     private let homeDirectoryURL: URL
+    private let extendedHistory: Bool
 
     public init(
         stateDirectory: URL = Self.defaultStateDirectory(),
         chatStore: SQLiteChatStore = SQLiteChatStore(),
-        homeDirectoryURL: URL = GrannyPaths.homeDirectoryURL()
+        homeDirectoryURL: URL = GrannyPaths.homeDirectoryURL(),
+        extendedHistory: Bool = false
     ) {
         self.stateDirectory = stateDirectory
         self.chatStore = chatStore
         self.homeDirectoryURL = homeDirectoryURL
+        self.extendedHistory = extendedHistory
     }
 
     public static func defaultStateDirectory(
@@ -86,13 +89,100 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
             guard page.hasMore, let cursor = page.oldestCursor else { break }
             pagination = PlatformSDK.PaginationArg(cursor: cursor, direction: .before)
         }
+        if extendedHistory {
+            let ids = Set(try await api.getThreadIDs())
+            snapshots += try await listConversations(matchingIDs: ids.subtracting(snapshots.map(\.id)))
+        }
         return snapshots
+    }
+
+    public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
+        guard !ids.isEmpty else { return [] }
+        let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
+        var snapshots: [EngineConversationSnapshot] = []
+        for id in ids.sorted() {
+            do {
+                if let thread = try await api.getThread(threadID: id) {
+                    snapshots.append(Self.snapshot(thread: thread))
+                }
+            } catch {
+                let inline = ConversationInlineError(code: "messages_load_failed", message: error.localizedDescription)
+                snapshots.append(EngineConversationSnapshot(id: id, loadError: inline))
+            }
+        }
+        return snapshots
+    }
+
+    public func storageGuid(for message: EngineMessageSnapshot) -> String {
+        messageGUID(fromID: message.id)
     }
 
     public func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
-        let page = try await api.getMessages(threadID: conversationId, pagination: nil)
-        return page.items.map { Self.snapshot(message: $0, threadId: conversationId) }
+        let first = try await api.getMessages(threadID: conversationId, pagination: nil)
+        if extendedHistory {
+            return try await history(api, firstPage: first, conversationID: conversationId)
+        }
+        return first.items.map { Self.snapshot(message: $0, threadId: conversationId) }
+    }
+
+    private func history(
+        _ api: PlatformAPI,
+        firstPage: PlatformSDK.Paginated<PlatformSDK.Message>,
+        conversationID: String
+    ) async throws -> [EngineMessageSnapshot] {
+        var page = firstPage
+        var messages: [PlatformSDK.Message] = []
+        var previousDate: Int64?
+        while true {
+            messages += page.items
+            guard page.hasMore else { break }
+            guard let rawDate = page.items.compactMap({ $0.cursor.flatMap(Int64.init) }).min(),
+                  previousDate.map({ rawDate < $0 }) ?? true else {
+                throw GrannyError(
+                    code: "messages_history_incomplete", message: "Could not continue reading Conversation history.",
+                    exitCode: .runtimeOrUncertainFailure
+                )
+            }
+            messages += try await recoverBoundary(
+                api, page: page.items, rawDate: rawDate, conversationID: conversationID
+            )
+            previousDate = rawDate
+            page = try await api.getMessages(
+                threadID: conversationID,
+                pagination: PlatformSDK.PaginationArg(cursor: String(rawDate), direction: .before)
+            )
+        }
+        return messages.map { message in
+            Self.snapshot(message: message, threadId: conversationID, useRawDate: true)
+        }
+    }
+
+    private func recoverBoundary(
+        _ api: PlatformAPI,
+        page: [PlatformSDK.Message],
+        rawDate: Int64,
+        conversationID: String
+    ) async throws -> [PlatformSDK.Message] {
+        let seen = Set(page.map { messageGUID(fromID: $0.id) })
+        let missing = try chatStore.messageGuids(conversationID: conversationID, rawDate: rawDate)
+            .filter { !seen.contains($0) }
+        guard !missing.isEmpty else { return [] }
+
+        // Read the tie from the other direction to preserve multipart payloads.
+        let reverse = try await api.getMessages(
+            threadID: conversationID,
+            pagination: PlatformSDK.PaginationArg(cursor: String(rawDate - 1), direction: .after)
+        )
+        let missingSet = Set(missing)
+        var recovered = reverse.items.filter { missingSet.contains(messageGUID(fromID: $0.id)) }
+        let recoveredGuids = Set(recovered.map { messageGUID(fromID: $0.id) })
+        for guid in missing where !recoveredGuids.contains(guid) {
+            if let message = try await api.getMessage(threadID: conversationID, messageID: guid) {
+                recovered.append(message)
+            }
+        }
+        return recovered
     }
 
     public func resolveAttachmentPath(
@@ -138,12 +228,15 @@ extension LiveBeeperMessagesEngine {
         )
     }
 
-    static func snapshot(message: PlatformSDK.Message, threadId: String) -> EngineMessageSnapshot {
-        EngineMessageSnapshot(
+    static func snapshot(
+        message: PlatformSDK.Message, threadId: String, useRawDate: Bool = false
+    ) -> EngineMessageSnapshot {
+        let rawDate = useRawDate ? message.cursor.flatMap(Int64.init) : nil
+        return EngineMessageSnapshot(
             id: message.id,
             rowId: stableRowId(message.id),
             threadId: message.threadID ?? threadId,
-            timestamp: date(milliseconds: message.timestamp),
+            timestamp: rawDate.map(MessagesFormatting.cocoaDate) ?? date(milliseconds: message.timestamp),
             editedTimestamp: message.editedTimestamp.map(date(milliseconds:)),
             senderHandle: message.senderID,
             isFromMe: message.isSender ?? false,
