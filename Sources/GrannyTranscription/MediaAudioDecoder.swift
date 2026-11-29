@@ -54,11 +54,72 @@ public enum MediaAudioDecoder {
         defer { try? files.removeItem(at: directory) }
 
         let wav = directory.appendingPathComponent("audio.wav")
-        let duration = try writePCM(from: reader, output: output, inputURL: inputURL, to: wav)
+        let duration = try await writePCMOffCooperativePool(from: reader, output: output, inputURL: inputURL, to: wav)
         try Task.checkCancellation()
         let result = try await operation(StagedAudio(url: wav, duration: duration))
         try Task.checkCancellation()
         return result
+    }
+
+    private static let decodeQueue = DispatchQueue(
+        label: "dev.grannyswift.media-audio-decoder",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+
+    private final class ReaderBox: @unchecked Sendable {
+        let reader: AVAssetReader
+        let output: AVAssetReaderTrackOutput
+        private let lock = NSLock()
+        private var cancelled = false
+
+        init(reader: AVAssetReader, output: AVAssetReaderTrackOutput) {
+            self.reader = reader
+            self.output = output
+        }
+
+        var isCancelled: Bool {
+            lock.withLock { cancelled }
+        }
+
+        func checkCancellation() throws {
+            if isCancelled { throw CancellationError() }
+        }
+
+        func cancel() {
+            let shouldCancel = lock.withLock { () -> Bool in
+                if cancelled { return false }
+                cancelled = true
+                return true
+            }
+            if shouldCancel {
+                reader.cancelReading()
+            }
+        }
+    }
+
+    /// Runs blocking `AVAssetReader` decoding off Swift's cooperative thread pool so parallel tasks cannot deadlock.
+    private static func writePCMOffCooperativePool(
+        from reader: AVAssetReader,
+        output: AVAssetReaderTrackOutput,
+        inputURL: URL,
+        to wav: URL
+    ) async throws -> Double {
+        let box = ReaderBox(reader: reader, output: output)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                decodeQueue.async {
+                    do {
+                        let duration = try writePCM(box: box, inputURL: inputURL, to: wav)
+                        continuation.resume(returning: duration)
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } onCancel: {
+            box.cancel()
+        }
     }
 
     private static var pcmSettings: [String: Any] {
@@ -92,43 +153,51 @@ public enum MediaAudioDecoder {
     }
 
     private static func writePCM(
-        from reader: AVAssetReader,
-        output: AVAssetReaderTrackOutput,
+        box: ReaderBox,
         inputURL: URL,
         to wav: URL
     ) throws -> Double {
-        try Task.checkCancellation()
+        let reader = box.reader
+        let output = box.output
+        try box.checkCancellation()
         guard reader.startReading() else { throw unsupportedMedia(inputURL) }
         defer {
             if reader.status == .reading { reader.cancelReading() }
         }
 
-        let file: AVAudioFile
-        do {
-            file = try AVAudioFile(forWriting: wav, settings: pcmSettings, commonFormat: .pcmFormatInt16,
-                                   interleaved: true)
-        } catch {
-            throw stagingError(error)
-        }
+        let file = try openPCMFile(at: wav)
         defer { file.close() }
 
         var frames: AVAudioFramePosition = 0
-        while true {
-            try Task.checkCancellation()
-            guard let sample = output.copyNextSampleBuffer() else { break }
+        while let sample = output.copyNextSampleBuffer() {
+            try box.checkCancellation()
             guard sample.numSamples > 0 else { continue }
             let buffer = try pcmBuffer(from: sample, format: file.processingFormat, inputURL: inputURL)
-            do {
-                try file.write(from: buffer)
-            } catch {
-                throw stagingError(error)
-            }
+            try writeBuffer(buffer, to: file)
             frames += AVAudioFramePosition(buffer.frameLength)
         }
 
-        try Task.checkCancellation()
+        try box.checkCancellation()
         guard reader.status == .completed, frames > 0 else { throw unsupportedMedia(inputURL) }
         return Double(frames) / file.processingFormat.sampleRate
+    }
+
+    private static func openPCMFile(at wav: URL) throws -> AVAudioFile {
+        do {
+            return try AVAudioFile(
+                forWriting: wav, settings: pcmSettings, commonFormat: .pcmFormatInt16, interleaved: true
+            )
+        } catch {
+            throw stagingError(error)
+        }
+    }
+
+    private static func writeBuffer(_ buffer: AVAudioPCMBuffer, to file: AVAudioFile) throws {
+        do {
+            try file.write(from: buffer)
+        } catch {
+            throw stagingError(error)
+        }
     }
 
     private static func pcmBuffer(
