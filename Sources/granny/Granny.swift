@@ -68,7 +68,7 @@ struct Granny: GrannyCommand {
         commandName: "granny",
         abstract: "Agent-first macOS integration CLI for Apple apps and media.",
         version: "\(GrannyCore.version) (\(GrannyCore.buildCommit))",
-        subcommands: [Doctor.self, Authorize.self]
+        subcommands: [Doctor.self, Authorize.self, Messages.self]
     )
 
     @OptionGroup var options: GrannyOptions

@@ -72,8 +72,16 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
     }
 
     /// Resolves effective idle timeout in seconds (`nil` when `writeHostIdleTimeout` is `"never"`).
+    /// Falls back to `writeHostIdleSeconds` when `writeHostIdleTimeout` is unset or unparseable;
+    /// `GrannyConfigLoader.load` rejects unparseable values before they reach here.
     public var resolvedWriteHostIdleSeconds: Int? {
-        writeHostIdleSeconds
+        guard let timeout = messages.writeHostIdleTimeout else {
+            return writeHostIdleSeconds
+        }
+        guard let parsed = GrannyDurationParser.idleTimeoutSeconds(timeout) else {
+            return writeHostIdleSeconds
+        }
+        return parsed.seconds
     }
 
     public func applyingOverrides(
@@ -126,8 +134,9 @@ public enum GrannyConfigLoader {
             )
         }
 
+        let config: GrannyConfig
         do {
-            return try JSONDecoder().decode(GrannyConfig.self, from: data)
+            config = try JSONDecoder().decode(GrannyConfig.self, from: data)
         } catch {
             throw GrannyError(
                 code: "invalid_config",
@@ -136,5 +145,39 @@ public enum GrannyConfigLoader {
                 remediation: "Fix the JSON syntax in \(targetURL.path) or remove the file to use defaults."
             )
         }
+        if let timeout = config.messages.writeHostIdleTimeout,
+           GrannyDurationParser.idleTimeoutSeconds(timeout) == nil {
+            throw GrannyError(
+                code: "invalid_config",
+                message: "Invalid messages.writeHostIdleTimeout \"\(timeout)\" in \(targetURL.path).",
+                exitCode: .usageError,
+                remediation: "Use a duration such as 30s, 15m, 2h or 1d, or \"never\"."
+            )
+        }
+        return config
     }
+}
+
+/// Parses config idle-timeout strings: `<n>s`, `<n>m`, `<n>h`, `<n>d`, or `"never"`.
+public enum GrannyDurationParser {
+    /// Parsed idle timeout; `seconds` is `nil` for `"never"`.
+    public struct IdleTimeout: Sendable, Equatable {
+        public let seconds: Int?
+    }
+
+    /// Returns `nil` when the value is not a valid duration or `"never"`.
+    public static func idleTimeoutSeconds(_ raw: String) -> IdleTimeout? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if value == "never" {
+            return IdleTimeout(seconds: nil)
+        }
+        guard let unit = value.last, let multiplier = unitSeconds[unit],
+              let amount = Int(value.dropLast()), amount > 0 else {
+            return nil
+        }
+        let (product, overflow) = amount.multipliedReportingOverflow(by: multiplier)
+        return overflow ? nil : IdleTimeout(seconds: product)
+    }
+
+    private static let unitSeconds: [Character: Int] = ["s": 1, "m": 60, "h": 3600, "d": 86_400]
 }
