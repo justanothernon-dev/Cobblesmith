@@ -138,12 +138,9 @@ extension ContactsLeafCommand {
         environment: any SystemEnvironment
     ) throws -> PermissionHostOneShotResult {
         let result = try execute(ContactsService())
-        let envelope = GrannyEnvelope(meta: result.meta, results: result.results)
-        let json = try GrannyJSON.encodeToString(
-            envelope, preservingFalseFor: ["truncated", "deleted"], preservingEmptyArraysFor: ["changedFields"]
-        )
-        return PermissionHostOneShotResult(
-            exitCode: result.exitCode.rawValue, stdout: Data((json + "\n").utf8), stderr: Data()
+        return try render(
+            meta: result.meta, results: result.results, exitCode: result.exitCode,
+            preservingFalseFor: ["truncated", "deleted"], preservingEmptyArraysFor: ["changedFields"]
         )
     }
 }

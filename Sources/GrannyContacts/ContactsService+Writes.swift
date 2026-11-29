@@ -62,13 +62,13 @@ extension ContactsService {
         let card = try existingCard(id: id)
         if !dryRun {
             try repository.deleteContact(id: card.id)
-            let remaining: ContactsFullCard?
+            let remaining: Bool
             do {
-                remaining = try repository.fetchContact(id: card.id, includeNotes: false)
+                remaining = try repository.contactExists(id: card.id)
             } catch {
                 throw ContactsErrors.unverifiedWrite("delete", id: card.id)
             }
-            guard remaining == nil else { throw ContactsErrors.unverifiedWrite("delete", id: card.id) }
+            guard !remaining else { throw ContactsErrors.unverifiedWrite("delete", id: card.id) }
         }
         let receipt = ContactsDeleteReceipt(
             id: card.id, displayName: card.displayName, dryRun: dryRun, deleted: !dryRun

@@ -26,7 +26,8 @@ public struct ContactsService: Sendable {
             return search.isEmpty || names.contains { $0.lowercased().contains(search) }
                 || card.emails.contains { Self.normalizeEmail($0.value).contains(search) }
                 || (!digits.isEmpty && card.phones.contains {
-                    Self.phoneDigits(normalizedPhoneValue($0)).contains(digits)
+                    Self.phoneDigits($0.value).contains(digits)
+                        || Self.phoneDigits(normalizedPhoneValue($0)).contains(digits)
                 })
         }.sorted { ($0.displayName.lowercased(), $0.id) < ($1.displayName.lowercased(), $1.id) }
 

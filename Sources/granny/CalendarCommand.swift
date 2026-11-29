@@ -121,7 +121,9 @@ struct CalendarCLI: ParsableCommand {
     }
 
     struct Search: CalendarCommand {
-        static let configuration = CommandConfiguration(abstract: "Find Events by title, location, or notes.")
+        static let configuration = CommandConfiguration(
+            abstract: "Find Events by title, location, notes, or organizer and attendee names and emails."
+        )
         @OptionGroup var options: GrannyOptions
         @OptionGroup var filters: Filters
         @Argument(help: "Text to find.")
@@ -149,24 +151,29 @@ struct CalendarCLI: ParsableCommand {
 }
 
 protocol CalendarCommand: GrannyCommand {
+    var preservedArrays: Set<String> { get }
     associatedtype Item: Codable & Sendable & Equatable
     func execute(_ service: CalendarService) throws -> CalendarReadOutput<Item>
 }
 
+protocol CalendarWriteCommand: CalendarCommand where Item == CalendarWriteReceipt {}
+
+extension CalendarWriteCommand {
+    var preservedArrays: Set<String> { [] }
+}
+
 extension CalendarCommand {
+    var preservedArrays: Set<String> { ["calendarsRead", "calendarsSkipped"] }
+
     func rendered(
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment
     ) throws -> PermissionHostOneShotResult {
         let config = try GrannyConfigLoader.load()
         let result = try execute(CalendarService(config: config.calendar))
-        let envelope = GrannyEnvelope(meta: result.meta, results: result.results)
-        let json = try GrannyJSON.encodeToString(
-            envelope, preservingFalseFor: ["complete", "writable", "deleted"],
-            preservingEmptyArraysFor: Item.self == CalendarWriteReceipt.self
-                ? [] : ["calendarsRead", "calendarsSkipped"]
+        return try render(
+            meta: result.meta, results: result.results, exitCode: result.exitCode,
+            preservingFalseFor: ["complete", "writable", "deleted"], preservingEmptyArraysFor: preservedArrays
         )
-        return PermissionHostOneShotResult(exitCode: result.exitCode.rawValue, stdout: Data((json + "\n").utf8),
-                                           stderr: Data())
     }
 }

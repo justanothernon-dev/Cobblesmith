@@ -1,10 +1,23 @@
+import Contacts
 import Foundation
-import GrannyContacts
+@testable import GrannyContacts
 import GrannyCore
 import Testing
 
 @Suite("Contacts Review Regression Fixes")
 struct ContactsReviewFixesUnitTests {
+    @Test func compactEnumerationDefersPhoneNormalization() {
+        let native = CNMutableContact()
+        native.organizationName = "Fixture"
+        native.phoneNumbers = [CNLabeledValue(label: CNLabelWork, value: CNPhoneNumber(stringValue: "202.555.0101"))]
+        let repository = LiveContactsRepository()
+        let compact = repository.compactCard(native)
+        let full = repository.fullCard(native, groups: [], includeNotes: false)
+        #expect(compact.phones.map(\.value) == ["202.555.0101"])
+        #expect(compact.phones.map(\.normalized) == [""])
+        #expect(full.phones.map(\.normalized) == ["+12025550101"])
+    }
+
     @Test("find matches email substrings including domains and local parts case-insensitively")
     func findMatchesEmailSubstrings() throws {
         let card = ContactsFullCard(
@@ -44,6 +57,22 @@ struct ContactsReviewFixesUnitTests {
         }
     }
 
+    @Test func deleteVerifiesExistenceAfterSaving() throws {
+        let card = ContactsFullCard(id: "fixture", displayName: "Fixture")
+        for exists in [false, true, nil] {
+            let repository = StaleUpdateRepository(card: card, exists: exists)
+            let service = ContactsService(repository: repository)
+            if exists == false {
+                #expect(try service.delete(id: card.id).results.first?.deleted == true)
+            } else {
+                let error = #expect(throws: GrannyError.self) { try service.delete(id: card.id) }
+                #expect(error?.code == "contact_write_unverified")
+                #expect(error?.retrySafe == false)
+            }
+            #expect(repository.checkedIDs == [card.id])
+        }
+    }
+
     @Test("find validates --limit and --cursor even when --all is set")
     func findAllStillValidatesLimitAndCursor() {
         let service = ContactsService(repository: FixtureContactsRepository(cards: []))
@@ -58,7 +87,19 @@ struct ContactsReviewFixesUnitTests {
 
 private final class StaleUpdateRepository: ContactsRepository, @unchecked Sendable {
     private let card: ContactsFullCard
-    init(card: ContactsFullCard) { self.card = card }
+    private let exists: Bool?
+    private(set) var checkedIDs: [String] = []
+
+    init(card: ContactsFullCard, exists: Bool? = true) {
+        self.card = card
+        self.exists = exists
+    }
+
+    func contactExists(id: String) throws -> Bool {
+        checkedIDs.append(id)
+        guard let exists else { throw CocoaError(.fileReadUnknown) }
+        return exists
+    }
     func authorizationStatus() -> ContactsAccessStatus { .granted }
     func hasNotesEntitlement() -> Bool { false }
     func fetchAllContacts(includeNotes: Bool) throws -> [ContactsFullCard] { [card] }

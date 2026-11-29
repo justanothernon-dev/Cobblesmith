@@ -187,7 +187,9 @@ public struct CalendarService: Sendable {
 
     private static func matches(_ event: CalendarEventRecord, query: String?) -> Bool {
         guard let query else { return true }
-        return [event.title, event.location, event.notes].contains { $0?.localizedStandardContains(query) == true }
+        func matchesText(_ text: String?) -> Bool { text?.localizedStandardContains(query) == true }
+        return [event.title, event.location, event.notes, event.organizer?.name, event.organizer?.email]
+            .contains(where: matchesText) || event.attendees.contains { matchesText($0.name) || matchesText($0.email) }
     }
 
     private func summary(_ event: CalendarEventRecord, id: String? = nil, includeNotes: Bool) -> CalendarEventSummary {

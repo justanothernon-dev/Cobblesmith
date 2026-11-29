@@ -49,8 +49,27 @@ public protocol ContactStore: Sendable {
     func authorizationStatus() -> ContactsAccessStatus
     func hasNotesEntitlement() -> Bool
     func enumerateAllCards(includeNotes: Bool) throws -> [ContactCard]
+    func cards(matchingEmails emails: Set<String>) throws -> [ContactCard]
     /// Returns an optional token that keeps the observation active while retained.
     func observeChanges(_ handler: @escaping @Sendable () -> Void) -> AnyObject?
+}
+
+public extension ContactStore {
+    func cards(matchingEmails emails: Set<String>) throws -> [ContactCard] {
+        try enumerateAllCards(includeNotes: false).filter { $0.matchesEmail(in: emails) }
+    }
+}
+
+private extension ContactCard {
+    func matchesEmail(in emails: Set<String>) -> Bool {
+        emailHandles.contains { emails.contains(ContactHandleNormalizer.emailKey($0)) }
+    }
+
+    var withoutNote: ContactCard {
+        ContactCard(id: id, displayName: displayName, givenName: givenName, familyName: familyName,
+                    nickname: nickname, organizationName: organizationName, phoneHandles: phoneHandles,
+                    emailHandles: emailHandles, note: nil)
+    }
 }
 
 /// In-memory fixture ContactStore for deterministic Contact Resolution tests.
@@ -60,6 +79,18 @@ public final class FixtureContactStore: ContactStore, @unchecked Sendable {
     private var notesEntitledValue: Bool
     private var cardsValue: [ContactCard]
     private var observers: [UUID: @Sendable () -> Void] = [:]
+    private var emailLookupRequests: [Set<String>] = []
+    public var targetedEmailLookups: [Set<String>] {
+        lock.withLock { emailLookupRequests }
+    }
+
+    public func cards(matchingEmails emails: Set<String>) throws -> [ContactCard] {
+        lock.withLock {
+            emailLookupRequests.append(emails)
+            return cardsValue.filter { $0.matchesEmail(in: emails) }.map(\.withoutNote)
+        }
+    }
+
     private var enumerationCount = 0
     private var includeNotesRequested: Bool?
 
@@ -98,22 +129,7 @@ public final class FixtureContactStore: ContactStore, @unchecked Sendable {
         defer { lock.unlock() }
         enumerationCount += 1
         includeNotesRequested = includeNotes
-        return cardsValue.map { card in
-            guard includeNotes else {
-                return ContactCard(
-                    id: card.id,
-                    displayName: card.displayName,
-                    givenName: card.givenName,
-                    familyName: card.familyName,
-                    nickname: card.nickname,
-                    organizationName: card.organizationName,
-                    phoneHandles: card.phoneHandles,
-                    emailHandles: card.emailHandles,
-                    note: nil
-                )
-            }
-            return card
-        }
+        return includeNotes ? cardsValue : cardsValue.map(\.withoutNote)
     }
 
     public func observeChanges(_ handler: @escaping @Sendable () -> Void) -> AnyObject? {
@@ -217,6 +233,9 @@ public final class ContactResolver: Sendable {
         guard !handles.isEmpty else { return [] }
         return try state.withLock { state in
             let status = store.authorizationStatus()
+            if status == .granted, state.catalog == nil, handles.allSatisfy({ $0.contains("@") }) {
+                return try resolveEmails(handles)
+            }
             let catalog = try catalog(for: status, state: &state)
             return handles.map { handle in
                 let indexed = state.normalizer.handle(handle)
@@ -227,6 +246,23 @@ public final class ContactResolver: Sendable {
                     contactsAccess: status
                 )
             }
+        }
+    }
+
+    private func resolveEmails(_ handles: [String]) throws -> [HandleResolution] {
+        let keys = handles.map(ContactHandleNormalizer.emailKey)
+        let wanted = Set(keys)
+        let cards = try store.cards(matchingEmails: wanted)
+        var byEmail: [String: [ContactCard]] = [:]
+        for card in GrannyDeduplication.deduplicate(cards) {
+            for key in Set(card.emailHandles.map(ContactHandleNormalizer.emailKey)).intersection(wanted) {
+                byEmail[key, default: []].append(card)
+            }
+        }
+        return zip(handles, keys).map { raw, key in
+            let matches = byEmail[key] ?? []
+            return HandleResolution(rawHandle: raw, normalizedHandle: key,
+                                    contact: matches.count == 1 ? matches.first : nil, contactsAccess: .granted)
         }
     }
 

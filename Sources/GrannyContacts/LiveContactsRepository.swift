@@ -50,10 +50,17 @@ public struct LiveContactsRepository: ContactsRepository {
     public func fetchContact(id: String, includeNotes: Bool) throws -> ContactsFullCard? {
         let notes = includeNotes && hasNotesEntitlement()
         return try withStore(id: id) { store in
-            guard let contact = try nativeContact(id: id, includeNotes: notes, in: store) else { return nil }
+            let keys = Self.fullKeys(includeNotes: notes)
+            guard let contact = try nativeContact(id: id, keys: keys, in: store) else { return nil }
             let memberships = try groupMemberships(in: store)
             let groups = memberships[contact.identifier, default: []].sorted()
             return fullCard(contact, groups: groups, includeNotes: notes)
+        }
+    }
+
+    public func contactExists(id: String) throws -> Bool {
+        try withStore(id: id) { store in
+            try nativeContact(id: id, keys: [CNContactIdentifierKey as NSString], in: store) != nil
         }
     }
 
@@ -115,9 +122,9 @@ public struct LiveContactsRepository: ContactsRepository {
         return memberships
     }
 
-    private func nativeContact(id: String, includeNotes: Bool, in store: CNContactStore) throws -> CNContact? {
+    private func nativeContact(id: String, keys: [any CNKeyDescriptor], in store: CNContactStore) throws -> CNContact? {
         do {
-            return try store.unifiedContact(withIdentifier: id, keysToFetch: Self.fullKeys(includeNotes: includeNotes))
+            return try store.unifiedContact(withIdentifier: id, keysToFetch: keys)
         } catch let error as CNError where Self.isMissing(error.code) {
             return nil
         }
@@ -131,7 +138,8 @@ public struct LiveContactsRepository: ContactsRepository {
         }
 
         try withStore(id: card.id) { store in
-            guard let native = try nativeContact(id: card.id, includeNotes: notes, in: store) else {
+            let keys = Self.fullKeys(includeNotes: notes)
+            guard let native = try nativeContact(id: card.id, keys: keys, in: store) else {
                 throw ContactsErrors.notFound(card.id)
             }
             let current = fullCard(native, groups: [], includeNotes: notes)

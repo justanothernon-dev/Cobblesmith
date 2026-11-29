@@ -26,7 +26,7 @@ extension CalendarCLI {
         @Flag(help: "Preview the change without saving.") var dryRun = false
     }
 
-    struct Create: CalendarCommand {
+    struct Create: CalendarWriteCommand {
         static let configuration = CommandConfiguration(abstract: "Create a Calendar Event.")
         @OptionGroup var options: GrannyOptions
         @OptionGroup var fields: WriteFields
@@ -48,7 +48,7 @@ extension CalendarCLI {
         }
     }
 
-    struct Update: CalendarCommand {
+    struct Update: CalendarWriteCommand {
         static let configuration = CommandConfiguration(abstract: "Update a Calendar Event or Occurrence.")
         @OptionGroup var options: GrannyOptions
         @OptionGroup var fields: WriteFields
@@ -70,7 +70,7 @@ extension CalendarCLI {
         }
     }
 
-    struct Delete: CalendarCommand {
+    struct Delete: CalendarWriteCommand {
         static let configuration = CommandConfiguration(abstract: "Delete a Calendar Event or Occurrence.")
         @OptionGroup var options: GrannyOptions
         @Argument(help: "Event or Occurrence ID from Calendar results.") var id: String

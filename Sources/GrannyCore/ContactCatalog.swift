@@ -40,14 +40,21 @@ final class ContactHandleNormalizer {
         value.contains("@") ? email(value) : phone(value)
     }
 
+    static func emailKey(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
     func email(_ value: String) -> IndexedContactHandle {
-        let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalized = Self.emailKey(value)
         return IndexedContactHandle(normalized: normalized, exactKey: .email(normalized))
     }
 
     func phone(_ value: String) -> IndexedContactHandle {
         let raw = value.trimmingCharacters(in: .whitespacesAndNewlines)
         let isRegionless = !raw.hasPrefix("+")
+        if let local = nanpNumber(raw, isRegionless: isRegionless) {
+            return local
+        }
         // PhoneNumberKit needs valid region metadata even for an explicit country code.
         let parsed = utility.flatMap { try? $0.parse(raw, withRegion: isRegionless ? defaultRegion : "US") }
         let normalized: String
@@ -66,6 +73,30 @@ final class ContactHandleNormalizer {
             suffix: suffix,
             isRegionless: isRegionless
         )
+    }
+
+    private func nanpNumber(_ raw: String, isRegionless: Bool) -> IndexedContactHandle? {
+        guard !isRegionless || defaultRegion.uppercased() == "US" else { return nil }
+        let body = isRegionless ? raw[...] : raw.dropFirst()
+        var digits: [Character] = []
+        for scalar in body.unicodeScalars {
+            switch scalar {
+            case "0"..."9": digits.append(Character(scalar))
+            case "-", "(", ")", ".": continue
+            default:
+                guard scalar.properties.isWhitespace else { return nil }
+            }
+        }
+        if digits.count == 11, digits.first == "1" {
+            digits.removeFirst()
+        } else if digits.count != 10 || !isRegionless {
+            return nil
+        }
+        guard digits[0] >= "2", digits[3] >= "2" else { return nil }
+        let suffix = String(digits)
+        let normalized = "+1" + suffix
+        return IndexedContactHandle(normalized: normalized, exactKey: .phone(normalized),
+                                    suffix: suffix, isRegionless: isRegionless)
     }
 }
 

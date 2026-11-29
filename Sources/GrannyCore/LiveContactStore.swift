@@ -23,6 +23,14 @@ public struct LiveContactStore: ContactStore {
     }
 
     public func enumerateAllCards(includeNotes: Bool) throws -> [ContactCard] {
+        try fetchCards(includeNotes: includeNotes, emails: nil)
+    }
+
+    public func cards(matchingEmails emails: Set<String>) throws -> [ContactCard] {
+        try fetchCards(includeNotes: false, emails: emails)
+    }
+
+    private func fetchCards(includeNotes: Bool, emails: Set<String>?) throws -> [ContactCard] {
         let fetchNotes = includeNotes && hasNotesEntitlement()
         var keys: [any CNKeyDescriptor] = [
             CNContactFormatter.descriptorForRequiredKeys(for: .fullName),
@@ -37,12 +45,10 @@ public struct LiveContactStore: ContactStore {
             keys.append(CNContactNoteKey as NSString)
         }
 
-        let request = CNContactFetchRequest(keysToFetch: keys)
-        var cards: [ContactCard] = []
-        try CNContactStore().enumerateContacts(with: request) { contact, _ in
+        func card(_ contact: CNContact) -> ContactCard {
             let displayName = CNContactFormatter.string(from: contact, style: .fullName)
             let names = [displayName ?? "", contact.nickname, contact.organizationName]
-            cards.append(ContactCard(
+            return ContactCard(
                 id: contact.identifier,
                 displayName: names.first { !$0.isEmpty } ?? "",
                 givenName: contact.givenName,
@@ -52,8 +58,18 @@ public struct LiveContactStore: ContactStore {
                 phoneHandles: contact.phoneNumbers.map { $0.value.stringValue },
                 emailHandles: contact.emailAddresses.map { $0.value as String },
                 note: fetchNotes ? contact.note : nil
-            ))
+            )
         }
+        let store = CNContactStore()
+        if let emails {
+            return try emails.flatMap { email in
+                try store.unifiedContacts(matching: CNContact.predicateForContacts(matchingEmailAddress: email),
+                                          keysToFetch: keys).map(card)
+            }
+        }
+        let request = CNContactFetchRequest(keysToFetch: keys)
+        var cards: [ContactCard] = []
+        try store.enumerateContacts(with: request) { contact, _ in cards.append(card(contact)) }
         return cards
     }
 
