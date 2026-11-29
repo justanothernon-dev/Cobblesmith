@@ -19,6 +19,7 @@ struct Send: GrannyCommand {
     static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
+    @OptionGroup var guards: MessageContentGuards
     @Argument(help: "Conversation GUID, Handle or Contact Card name.") var target: String?
     @Option(name: .customLong("to"), help: "Conversation target.") var namedTarget: String?
     @Option(name: .customLong("text"), help: "Text item. Repeat for additional items.") var texts: [String] = []
@@ -28,6 +29,7 @@ struct Send: GrannyCommand {
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
         -> PermissionHostOneShotResult {
         try WriteInvocation.render {
+            try guards.check()
             guard (target == nil) != (namedTarget == nil), let recipient = target ?? namedTarget else {
                 throw GrannyError(code: "usage_error", message: "Specify one target.", exitCode: .usageError)
             }
@@ -44,6 +46,7 @@ struct New: GrannyCommand {
     static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
+    @OptionGroup var guards: MessageContentGuards
     @Option(name: .customLong("to"), parsing: .upToNextOption, help: "Recipient Handles or Contact Card names.")
     var recipients: [String]
     @Option(help: "First Message.") var text: String
@@ -53,6 +56,7 @@ struct New: GrannyCommand {
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
         -> PermissionHostOneShotResult {
         try WriteInvocation.render {
+            try guards.check()
             let creation = MessagesNewOptions(recipients: recipients, text: text, title: title, name: name)
             try MessagesWriteService.validateCreation(creation)
             let action = WriteAction.new(recipients: recipients, text: text)
@@ -77,14 +81,27 @@ struct StopHost: GrannyCommand {
     }
 }
 
-private enum WriteAction: Codable {
+enum WriteAction: Codable {
     case send(target: String, texts: [String], file: String?, anchor: String?)
     case new(recipients: [String], text: String)
+
+    case reply(target: String, message: String, text: String?, file: String?, anchor: String?)
+    case reaction(target: String, message: String, key: String, adding: Bool)
+    case edit(target: String, message: String, text: String)
+    case undoSend(target: String, message: String)
+    case batch(verb: BatchWriteVerb, targets: [String])
+    case notifyAnyway(target: String)
 
     var name: String {
         switch self {
         case .send: "send"
         case .new: "new"
+        case .reply: "reply"
+        case let .reaction(_, _, _, adding): adding ? "react" : "unreact"
+        case .edit: "edit"
+        case .undoSend: "undo-send"
+        case let .batch(verb, _): verb.rawValue
+        case .notifyAnyway: "notify-anyway"
         }
     }
 
@@ -97,12 +114,27 @@ private enum WriteAction: Codable {
             if let anchor { arguments.append("--expect-latest=\(anchor)") }
         case let .new(recipients, text):
             arguments += recipients.flatMap { ["--to", $0] } + ["--text=\(text)"]
+        case let .reply(target, message, text, file, anchor):
+            arguments += ["--to=\(target)", "--message=\(message)"]
+            if let text { arguments.append("--text=\(text)") }
+            if let file { arguments.append("--file=\(file)") }
+            if let anchor { arguments.append("--expect-latest=\(anchor)") }
+        case let .reaction(target, message, key, _):
+            arguments += ["--to=\(target)", "--message=\(message)", "--reaction=\(key)"]
+        case let .edit(target, message, text):
+            arguments += ["--to=\(target)", "--message=\(message)", "--text=\(text)"]
+        case let .undoSend(target, message):
+            arguments += ["--to=\(target)", "--message=\(message)"]
+        case let .batch(_, targets):
+            arguments += ["--"] + targets
+        case let .notifyAnyway(target):
+            arguments.append("--to=\(target)")
         }
         return arguments
     }
 }
 
-private struct WriteInvocation: Codable, Sendable {
+struct WriteInvocation: Codable, Sendable {
     let action: WriteAction
     let primary: Bool
     let direct: Bool
@@ -129,12 +161,14 @@ private struct WriteInvocation: Codable, Sendable {
                                                 context: .current(), arguments: action.previewArguments)
             return try PermissionHostDispatcher().dispatchOneShot(request: request) {
                 let runtime = LiveWriteHostRuntime()
-                let engine = LiveBeeperMessagesWriteEngine(primaryInstance: primary, runtime: runtime)
+                // Previews only query the database. Use a single primary read-only session in this process.
+                let engine = LiveBeeperMessagesWriteEngine(primaryInstance: true, runtime: runtime)
                 let service = MessagesWriteService(writeEngine: engine, readEngine: LiveBeeperMessagesEngine(),
                                                    runtime: runtime)
+                let advanced = MessagesAdvancedWriteService(writeEngine: engine, readEngine: engine, runtime: runtime)
                 return try MessagesAsyncBridge.run {
                     do {
-                        let result = try await execute(service)
+                        let result = try await execute(service, advanced: advanced)
                         await LiveBeeperMessagesEngine.shutdown()
                         return result.cliResult
                     } catch {
@@ -192,7 +226,8 @@ private struct WriteInvocation: Codable, Sendable {
                          exitCode: .permissionOrGuardBlocked, retrySafe: true, hint: "Check Granny.app and try again.")
     }
 
-    func execute(_ service: MessagesWriteService) async throws -> WriteHostWireResponse {
+    func execute(_ service: MessagesWriteService, advanced: MessagesAdvancedWriteService) async throws
+        -> WriteHostWireResponse {
         let output: MessagesWriteOutput<WriteReceiptItem>
         switch action {
         case let .send(target, texts, file, anchor):
@@ -201,6 +236,22 @@ private struct WriteInvocation: Codable, Sendable {
         case let .new(recipients, text):
             output = try await service.createConversation(.init(recipients: recipients, text: text, dryRun: dryRun,
                                                                 markRead: markRead, primaryInstance: primary))
+        case let .reply(target, message, text, file, anchor):
+            output = try await advanced.reply(.init(target: target, messageId: message, text: text, filePath: file,
+                                                    dryRun: dryRun, markRead: markRead, expectLatest: anchor))
+        case let .reaction(target, message, key, adding):
+            let options = MessagesReactionOptions(target: target, messageId: message, reaction: key,
+                                                  dryRun: dryRun, markRead: markRead)
+            output = try await (adding ? advanced.react(options) : advanced.unreact(options))
+        case let .edit(target, message, text):
+            output = try await advanced.edit(.init(target: target, messageId: message, text: text, dryRun: dryRun))
+        case let .undoSend(target, message):
+            output = try await advanced.undoSend(.init(target: target, messageId: message, dryRun: dryRun))
+        case let .batch(verb, targets):
+            let options = MessagesBatchTargetOptions(targets: targets, dryRun: dryRun)
+            output = try await verb.execute(advanced, options: options)
+        case let .notifyAnyway(target):
+            output = try await advanced.notifyAnyway(.init(target: target, dryRun: dryRun))
         }
         let envelope = GrannyResponseEnvelope(meta: output.meta, results: output.results)
         let json = try GrannyJSON.encodeToString(envelope, preservingFalseFor: receiptBooleans)
@@ -228,6 +279,7 @@ struct ServeWriteHost: GrannyCommand {
         let direct = options.direct == true
         let engine = LiveBeeperMessagesWriteEngine(primaryInstance: primary, runtime: runtime)
         let service = MessagesWriteService(writeEngine: engine, readEngine: engine, runtime: runtime)
+        let advanced = MessagesAdvancedWriteService(writeEngine: engine, readEngine: engine, runtime: runtime)
         let server = MessagesWriteHostServer(
             paths: paths, runtime: runtime,
             idleTimeoutSeconds: try GrannyConfigLoader.load().resolvedWriteHostIdleSeconds,
@@ -246,7 +298,7 @@ struct ServeWriteHost: GrannyCommand {
                         throw GrannyError(code: "write_host_mode_mismatch", message: "Host mode differs.",
                                          exitCode: .permissionOrGuardBlocked, retrySafe: true)
                     }
-                    return try await invocation.execute(service)
+                    return try await invocation.execute(service, advanced: advanced)
                 } catch {
                     return .init(error: error)
                 }

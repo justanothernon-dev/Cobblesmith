@@ -7,23 +7,38 @@ import GrannyMessages
 struct Messages: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "messages",
-        abstract: "Read Apple Messages Conversations as JSON.",
+        abstract: "Read and update Apple Messages Conversations as JSON.",
         subcommands: [
             MessagesUnread.self,
             MessagesRecent.self,
             MessagesOwe.self,
-            MessagesThread.self,
+            ThreadRead.self,
             Search.self,
             Who.self,
             Watch.self,
             Send.self,
             New.self,
+            Reply.self, React.self, Unreact.self, Edit.self, UndoSend.self,
+            MarkRead.self, MarkUnread.self, Mute.self, Unmute.self, NotifyAnyway.self,
+            UnsupportedMessagesWrite.self,
             StopHost.self,
             ServeWriteHost.self
         ]
     )
 
     @OptionGroup var options: GrannyOptions
+}
+
+/// Register the thread command used by write receipts and preserve the previous derived spelling.
+private struct ThreadRead: MessagesExtendedReadCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "thread", abstract: MessagesThread.configuration.abstract, aliases: ["messages-thread"]
+    )
+    @OptionGroup var arguments: MessagesThread
+    var options: GrannyOptions { arguments.options }
+    var read: @Sendable (MessagesExtendedReadService) async throws -> MessagesReadOutput<ConversationReadItem> {
+        arguments.read
+    }
 }
 
 struct MessagesWindowOptions: ParsableArguments {
