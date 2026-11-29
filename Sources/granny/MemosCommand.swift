@@ -104,7 +104,11 @@ struct Memos: ParsableCommand {
             environment: any SystemEnvironment
         ) async throws -> PermissionHostOneShotResult {
             let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore())
-            return try await response([service.transcript(for: id)], commandName: "memos.transcript")
+            return try await response(
+                [service.transcript(for: id)],
+                commandName: "memos.transcript",
+                preservingEmptyFor: ["text", "segments"]
+            )
         }
     }
 

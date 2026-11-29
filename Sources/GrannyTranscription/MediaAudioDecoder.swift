@@ -8,18 +8,33 @@ public struct StagedAudio: Sendable, Equatable {
     public let duration: Double
     public let sampleRate: Int
     public let channels: Int
+    public let startOffset: Double
 
-    public init(url: URL, duration: Double, sampleRate: Int = 16_000, channels: Int = 1) {
+    public init(
+        url: URL,
+        duration: Double,
+        sampleRate: Int = 16_000,
+        channels: Int = 1,
+        startOffset: Double = 0
+    ) {
         self.url = url
         self.duration = duration
         self.sampleRate = sampleRate
         self.channels = channels
+        self.startOffset = startOffset
     }
 }
 
 /// Decodes supported Apple audio and video containers into temporary 16 kHz mono PCM via `AVAssetReader`.
 public enum MediaAudioDecoder {
     public static let supportedExtensions: Set<String> = ["wav", "m4a", "qta", "caf", "mp4", "mov"]
+
+    private static let activeStaging = ActiveStagingRegistry()
+
+    /// Removes all currently active `granny-pcm-*` staging directories; called on process `SIGINT`/`SIGTERM`.
+    public static func cleanupActiveStagingDirectories() {
+        activeStaging.removeAll()
+    }
 
     public static func withStagedPCM<T: Sendable>(
         from inputURL: URL,
@@ -51,14 +66,24 @@ public enum MediaAudioDecoder {
         } catch {
             throw stagingError(error)
         }
-        defer { try? files.removeItem(at: directory) }
+        activeStaging.register(directory)
+        defer {
+            activeStaging.unregister(directory)
+            try? files.removeItem(at: directory)
+        }
 
         let wav = directory.appendingPathComponent("audio.wav")
-        let duration = try await writePCMOffCooperativePool(from: reader, output: output, inputURL: inputURL, to: wav)
+        let timing = try await writePCMOffCooperativePool(from: reader, output: output, inputURL: inputURL, to: wav)
         try Task.checkCancellation()
-        let result = try await operation(StagedAudio(url: wav, duration: duration))
+        let staged = StagedAudio(url: wav, duration: timing.duration, startOffset: timing.startOffset)
+        let result = try await operation(staged)
         try Task.checkCancellation()
         return result
+    }
+
+    private struct DecodedTiming: Sendable {
+        let duration: Double
+        let startOffset: Double
     }
 
     private static let decodeQueue = DispatchQueue(
@@ -66,6 +91,30 @@ public enum MediaAudioDecoder {
         qos: .userInitiated,
         attributes: .concurrent
     )
+
+    private final class ActiveStagingRegistry: @unchecked Sendable {
+        private let lock = NSLock()
+        private var directories: Set<URL> = []
+
+        func register(_ url: URL) {
+            lock.withLock { _ = directories.insert(url) }
+        }
+
+        func unregister(_ url: URL) {
+            lock.withLock { _ = directories.remove(url) }
+        }
+
+        func removeAll() {
+            let snapshot = lock.withLock { () -> [URL] in
+                let items = Array(directories)
+                directories.removeAll()
+                return items
+            }
+            for dir in snapshot {
+                try? FileManager.default.removeItem(at: dir)
+            }
+        }
+    }
 
     private final class ReaderBox: @unchecked Sendable {
         let reader: AVAssetReader
@@ -104,14 +153,14 @@ public enum MediaAudioDecoder {
         output: AVAssetReaderTrackOutput,
         inputURL: URL,
         to wav: URL
-    ) async throws -> Double {
+    ) async throws -> DecodedTiming {
         let box = ReaderBox(reader: reader, output: output)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 decodeQueue.async {
                     do {
-                        let duration = try writePCM(box: box, inputURL: inputURL, to: wav)
-                        continuation.resume(returning: duration)
+                        let timing = try writePCM(box: box, inputURL: inputURL, to: wav)
+                        continuation.resume(returning: timing)
                     } catch {
                         continuation.resume(throwing: error)
                     }
@@ -156,7 +205,7 @@ public enum MediaAudioDecoder {
         box: ReaderBox,
         inputURL: URL,
         to wav: URL
-    ) throws -> Double {
+    ) throws -> DecodedTiming {
         let reader = box.reader
         let output = box.output
         try box.checkCancellation()
@@ -169,9 +218,13 @@ public enum MediaAudioDecoder {
         defer { file.close() }
 
         var frames: AVAudioFramePosition = 0
+        var firstPTS: Double?
         while let sample = output.copyNextSampleBuffer() {
             try box.checkCancellation()
             guard sample.numSamples > 0 else { continue }
+            if firstPTS == nil {
+                firstPTS = validPresentationSeconds(of: sample)
+            }
             let buffer = try pcmBuffer(from: sample, format: file.processingFormat, inputURL: inputURL)
             try writeBuffer(buffer, to: file)
             frames += AVAudioFramePosition(buffer.frameLength)
@@ -179,7 +232,16 @@ public enum MediaAudioDecoder {
 
         try box.checkCancellation()
         guard reader.status == .completed, frames > 0 else { throw unsupportedMedia(inputURL) }
-        return Double(frames) / file.processingFormat.sampleRate
+        return DecodedTiming(
+            duration: Double(frames) / file.processingFormat.sampleRate,
+            startOffset: firstPTS ?? 0
+        )
+    }
+
+    private static func validPresentationSeconds(of sample: CMSampleBuffer) -> Double {
+        let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+        guard pts.isValid, !pts.isIndefinite, pts.seconds.isFinite, pts.seconds > 0 else { return 0 }
+        return pts.seconds
     }
 
     private static func openPCMFile(at wav: URL) throws -> AVAudioFile {

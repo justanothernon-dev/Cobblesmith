@@ -84,17 +84,18 @@ struct Transcribe: GrannyCommand {
             outPath: out,
             outDir: outDir
         )
+        let emptyKeys: Set<String> = words ? ["text", "segments", "words"] : ["text", "segments"]
         if let memo {
             let item = try await service.transcribeMemo(
                 matching: memo, store: LiveTSRPVoiceMemosStore(), options: transcriptionOptions
             )
-            return try response([item])
+            return try response([item], preservingEmptyFor: emptyKeys)
         }
         let batch = try await service.transcribeBatch(
             urls: files.map { URL(fileURLWithPath: $0) },
             options: transcriptionOptions
         )
-        return try response(batch.items, partialFailure: batch.partialFailure)
+        return try response(batch.items, partialFailure: batch.partialFailure, preservingEmptyFor: emptyKeys)
     }
 }
 

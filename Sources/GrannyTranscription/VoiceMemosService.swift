@@ -60,6 +60,8 @@ public struct VoiceMemosService: Sendable {
         files.fileExists(atPath: requested.path, isDirectory: &isDirectory)
         let destination = isDirectory.boolValue ? requested.appendingPathComponent(source.lastPathComponent) : requested
         let parent = destination.deletingLastPathComponent()
+        let protectedRoots = store.recordingsDirectory.map { [$0] } ?? []
+        try TranscriptExporter.ensureSafeWriteDestination(destination, protectedRoots: protectedRoots)
         guard destination.standardizedFileURL.resolvingSymlinksInPath().path != source.path,
               !isInRecordingsDirectory(parent) else {
             throw Self.overwriteRefused(at: destination)
@@ -124,7 +126,7 @@ public struct VoiceMemosService: Sendable {
         GrannyError(
             code: "overwrite_refused",
             message: "Export requires a new file outside the Voice Memos library. Cannot write to \(destination.path).",
-            exitCode: .permissionOrGuardBlocked
+            exitCode: .usageError
         )
     }
 }

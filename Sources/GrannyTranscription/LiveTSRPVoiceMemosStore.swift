@@ -16,9 +16,14 @@ public struct LiveTSRPVoiceMemosStore: VoiceMemosStore {
         do {
             let limit = filter.limit ?? Int.max
             guard limit > 0 else { throw VoiceMemosError.invalidLimit(limit) }
+            let queryMatchesUntitled = filter.query.map { query in
+                let needle = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                return !needle.isEmpty && "untitled recording".contains(needle)
+            } ?? false
             var request = Recording.FetchRequest(
-                query: filter.query, startDate: filter.since,
-                scope: filter.includeDeleted ? .recentlyDeleted : .library, limit: limit
+                query: queryMatchesUntitled ? nil : filter.query, startDate: filter.since,
+                scope: filter.includeDeleted ? .recentlyDeleted : .library,
+                limit: queryMatchesUntitled ? Int.max : limit
             )
             if let nameOrID = filter.folder, !nameOrID.isEmpty {
                 let folders = try await store.folders()
@@ -31,10 +36,19 @@ public struct LiveTSRPVoiceMemosStore: VoiceMemosStore {
             }
 
             let result = try await store.search(request)
+            let needle = filter.query?.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
             var records: [VoiceMemoRecord] = []
             for recording in result.recordings {
                 try Task.checkCancellation()
-                records.append(await makeRecord(recording))
+                let record = await makeRecord(recording)
+                if queryMatchesUntitled, let needle {
+                    let haystack = record.title.folding(
+                        options: [.caseInsensitive, .diacriticInsensitive], locale: .current
+                    )
+                    guard haystack.contains(needle) else { continue }
+                }
+                records.append(record)
+                if records.count >= limit { break }
             }
             return records
         } catch let error as VoiceMemosError {

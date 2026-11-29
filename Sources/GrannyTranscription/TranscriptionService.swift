@@ -18,24 +18,15 @@ public struct TranscriptionService: Sendable {
         at url: URL,
         options: TranscriptionOptions = .init()
     ) async throws -> TranscriptionResultItem {
-        let configuration = EngineConfiguration(offline: options.offline, diarize: options.diarize)
-        return try await MediaAudioDecoder.withStagedPCM(from: url, temporaryRoot: temporaryRoot) { staged in
-            try await engine.prepare(configuration: configuration)
-            try Task.checkCancellation()
-            let output = try await engine.transcribe(
-                stagedPCMURL: staged.url,
-                duration: staged.duration,
-                configuration: configuration
-            )
-            return TranscriptionResultItem(
-                file: url.path,
-                text: output.text,
-                duration: output.duration,
-                characters: output.text.count,
-                segments: output.segments,
-                words: options.includeWords ? output.words : nil
+        let batch = try await transcribeBatch(urls: [url], options: options)
+        guard let first = batch.items.first else {
+            throw GrannyError(
+                code: "transcription_failed",
+                message: "No transcript result was produced for \(url.path).",
+                exitCode: .runtimeOrUncertainFailure
             )
         }
+        return first
     }
 
     /// Transcribes inputs in order, preparing the engine at most once. With several inputs, per-file failures
@@ -83,17 +74,21 @@ public struct TranscriptionService: Sendable {
               Self.hasAudio(at: audioURL) else {
             throw VoiceMemosService.iCloudOnly(id: record.id)
         }
-        let targets = try TranscriptExporter.plan(inputs: [audioURL], options: options)?.first
-        let library = VoiceMemosService(store: store)
-        if let clash = targets?.first(where: { library.isInRecordingsDirectory($0.url.deletingLastPathComponent()) }) {
-            throw VoiceMemosService.overwriteRefused(at: clash.url)
-        }
+        let protectedRoots = store.recordingsDirectory.map { [$0] } ?? []
+        let targets = try TranscriptExporter.plan(
+            inputs: [audioURL], options: options, protectedRoots: protectedRoots
+        )?.first
         let preparation = EnginePreparation(
             engine: engine, configuration: EngineConfiguration(offline: options.offline, diarize: options.diarize)
         )
         do {
             return try await batchItem(
-                url: audioURL, memo: record, options: options, targets: targets, preparation: preparation
+                url: audioURL,
+                memo: record,
+                options: options,
+                targets: targets,
+                protectedRoots: protectedRoots,
+                preparation: preparation
             )
         } catch let failure as EnginePreparationFailure {
             throw failure.underlying
@@ -148,37 +143,61 @@ public struct TranscriptionService: Sendable {
         memo: VoiceMemoRecord? = nil,
         options: TranscriptionOptions,
         targets: [ExportTarget]?,
+        protectedRoots: [URL] = [],
         preparation: EnginePreparation
     ) async throws -> TranscriptionResultItem {
         let configuration = preparation.configuration
-        let output = try await MediaAudioDecoder.withStagedPCM(from: url, temporaryRoot: temporaryRoot) { staged in
+        let (output, startOffset) = try await MediaAudioDecoder.withStagedPCM(
+            from: url, temporaryRoot: temporaryRoot
+        ) { staged in
             try await preparation.prepareIfNeeded()
             try Task.checkCancellation()
-            return try await engine.transcribe(
+            let raw = try await engine.transcribe(
                 stagedPCMURL: staged.url,
                 duration: staged.duration,
                 configuration: configuration
             )
+            return (raw, staged.startOffset)
         }
+        let shifted = Self.applyingStartOffset(startOffset, to: output)
         let item = TranscriptionResultItem(
             file: url.path,
             memoId: memo?.id,
             title: memo?.title,
-            text: output.text,
-            duration: output.duration,
-            characters: output.text.count,
-            segments: output.segments,
-            words: options.includeWords ? output.words : nil
+            text: shifted.text,
+            duration: shifted.duration,
+            characters: shifted.text.count,
+            segments: shifted.segments,
+            words: options.includeWords ? shifted.words : nil
         )
         if let targets {
-            return receipt(for: item, saved: try TranscriptExporter.write(item, to: targets))
+            let written = try TranscriptExporter.write(item, to: targets, protectedRoots: protectedRoots)
+            return receipt(for: item, saved: written)
         }
-        if !options.inline, output.text.count > options.spillThreshold {
+        if !options.inline, shifted.text.count > options.spillThreshold {
             let directory = options.cacheDirectoryURL ?? TranscriptExporter.defaultCacheDirectoryURL()
-            let spilled = try TranscriptExporter.spill(item, source: url, directory: directory)
+            let spilled = try TranscriptExporter.spill(
+                item, source: url, directory: directory, protectedRoots: protectedRoots
+            )
             return receipt(for: item, saved: [spilled.path])
         }
         return item
+    }
+
+    static func applyingStartOffset(_ offset: Double, to output: RawTranscriptionOutput) -> RawTranscriptionOutput {
+        guard offset > 0.05 else { return output }
+        return RawTranscriptionOutput(
+            text: output.text,
+            duration: output.duration,
+            words: output.words.map {
+                TranscriptWord(word: $0.word, start: $0.start + offset, end: $0.end + offset, speaker: $0.speaker)
+            },
+            segments: output.segments.map {
+                TranscriptSegment(
+                    start: $0.start + offset, end: $0.end + offset, text: $0.text, speaker: $0.speaker
+                )
+            }
+        )
     }
 
     private func receipt(for item: TranscriptionResultItem, saved: [String]) -> TranscriptionResultItem {

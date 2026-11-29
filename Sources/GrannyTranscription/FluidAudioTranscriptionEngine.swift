@@ -5,8 +5,8 @@ import GrannyCore
 /// Loads Parakeet Ultra and optional Nemotron 3 on demand and reuses them for subsequent files.
 public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
     private static let loader = ModelLoader()
-    private var managerTask: Task<AsrManager, Error>?
-    private var diarizerTask: Task<OfflineDiarizer, Error>?
+    private var loadedManager: AsrManager?
+    private var loadedDiarizer: OfflineDiarizer?
 
     public init() {}
 
@@ -55,45 +55,32 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
 
     private func manager(configuration: EngineConfiguration) async throws -> AsrManager {
         try Task.checkCancellation()
-        if let managerTask {
-            return try await managerTask.value
+        if let loadedManager {
+            return loadedManager
         }
-        let task = Task {
-            try await Self.loader.load(offline: configuration.offline, modelName: "Parakeet Ultra") {
-                let models = try await AsrModels.downloadAndLoad(version: .ultra)
-                let manager = AsrManager(config: .default)
-                try await manager.loadModels(models)
-                return manager
-            }
+        let loaded = try await Self.loader.load(offline: configuration.offline, modelName: "Parakeet Ultra") {
+            let models = try await AsrModels.downloadAndLoad(version: .ultra)
+            try Task.checkCancellation()
+            let manager = AsrManager(config: .default)
+            try await manager.loadModels(models)
+            return manager
         }
-        managerTask = task
-        do {
-            return try await task.value
-        } catch {
-            managerTask = nil
-            throw error
-        }
+        try Task.checkCancellation()
+        loadedManager = loaded
+        return loaded
     }
 
     private func diarizer(offline: Bool) async throws -> OfflineDiarizer {
         try Task.checkCancellation()
-        if let diarizerTask {
-            let result = await diarizerTask.result
-            try Task.checkCancellation()
-            return try result.get()
+        if let loadedDiarizer {
+            return loadedDiarizer
         }
-        let task = Task {
-            try await Self.loader.load(offline: offline, modelName: "Nemotron 3") {
-                try await OfflineDiarizer.load()
-            }
-        }
-        diarizerTask = task
-        let result = await task.result
-        if case .failure = result {
-            diarizerTask = nil
+        let loaded = try await Self.loader.load(offline: offline, modelName: "Nemotron 3") {
+            try await OfflineDiarizer.load()
         }
         try Task.checkCancellation()
-        return try result.get()
+        loadedDiarizer = loaded
+        return loaded
     }
 
     static func segments(text: String, duration: Double, words: [TranscriptWord]) -> [TranscriptSegment] {
@@ -105,12 +92,24 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
     }
 }
 
-/// Nemotron's model buffers and diarizer state are used by one inference at a time.
+/// Nemotron's model buffers and diarizer state are used by one inference at a time off the cooperative pool.
 private actor OfflineDiarizer {
-    private let diarizer: Nemotron3Diarizer
+    private static let inferenceQueue = DispatchQueue(
+        label: "dev.grannyswift.nemotron3-diarizer",
+        qos: .userInitiated
+    )
+
+    private let box: DiarizerBox
+
+    private final class DiarizerBox: @unchecked Sendable {
+        let diarizer: Nemotron3Diarizer
+        init(models: sending Nemotron3Models) {
+            diarizer = Nemotron3Diarizer(config: .offline, models: models)
+        }
+    }
 
     private init(models: sending Nemotron3Models) {
-        diarizer = Nemotron3Diarizer(config: .offline, models: models)
+        box = DiarizerBox(models: models)
     }
 
     static func load() async throws -> OfflineDiarizer {
@@ -120,16 +119,35 @@ private actor OfflineDiarizer {
         return OfflineDiarizer(models: models)
     }
 
-    func align(words: [TranscriptWord], from url: URL, duration: Double) throws -> AlignedSpeakerTranscript {
+    private struct DiarizerOutput: Sendable {
+        let probabilities: [Float]
+        let frameCount: Int
+        let numSpeakers: Int
+    }
+
+    func align(words: [TranscriptWord], from url: URL, duration: Double) async throws -> AlignedSpeakerTranscript {
         try Task.checkCancellation()
+        let diarizerBox = box
         do {
-            let samples = try AudioConverter(sampleRate: 16_000).resampleAudioFile(url)
-            try Task.checkCancellation()
-            let (probabilities, frameCount) = try diarizer.processComplete(samples)
+            let output: DiarizerOutput = try await withCheckedThrowingContinuation { continuation in
+                Self.inferenceQueue.async {
+                    do {
+                        let samples = try AudioConverter(sampleRate: 16_000).resampleAudioFile(url)
+                        let (probs, frames) = try diarizerBox.diarizer.processComplete(samples)
+                        continuation.resume(returning: DiarizerOutput(
+                            probabilities: probs,
+                            frameCount: frames,
+                            numSpeakers: diarizerBox.diarizer.config.numSpeakers
+                        ))
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
             try Task.checkCancellation()
             return SpeakerAligner.align(
-                words: words, probabilities10ms: probabilities, frameCount: frameCount,
-                numSpeakers: diarizer.config.numSpeakers, duration: duration
+                words: words, probabilities10ms: output.probabilities, frameCount: output.frameCount,
+                numSpeakers: output.numSpeakers, duration: duration
             )
         } catch {
             try Task.checkCancellation()
@@ -142,29 +160,66 @@ private actor OfflineDiarizer {
     }
 }
 
-/// Serializes model loads across engines because FluidAudio's offline flag is process-wide.
+/// Serializes model loads across engines because FluidAudio's offline flag is process-wide, while respecting
+/// caller cancellation immediately so staged temp directories can unwind without waiting for a cold download.
 private actor ModelLoader {
-    private var previous: Task<Void, Never>?
+    private var busy = false
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
 
     func load<Model: Sendable>(
         offline: Bool, modelName: String, operation: @Sendable @escaping () async throws -> Model
     ) async throws -> Model {
-        let priorLoad = previous
-        let load = Task {
-            await priorLoad?.value
-            let previousMode = ModelHub.offlineMode
-            ModelHub.offlineMode = offline
-            defer { ModelHub.offlineMode = previousMode }
+        try await acquireTurn()
+        defer { releaseTurn() }
 
-            do {
-                return try await operation()
-            } catch {
-                try Task.checkCancellation()
-                throw Self.modelError(error, offline: offline, modelName: modelName)
-            }
+        let previousMode = ModelHub.offlineMode
+        ModelHub.offlineMode = offline
+        defer { ModelHub.offlineMode = previousMode }
+
+        do {
+            try Task.checkCancellation()
+            return try await operation()
+        } catch {
+            try Task.checkCancellation()
+            throw Self.modelError(error, offline: offline, modelName: modelName)
         }
-        previous = Task { _ = await load.result }
-        return try await load.value
+    }
+
+    private func acquireTurn() async throws {
+        try Task.checkCancellation()
+        if !busy {
+            busy = true
+            return
+        }
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if !busy {
+                    busy = true
+                    continuation.resume()
+                } else {
+                    waiters.append((waiterID, continuation))
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id: waiterID) }
+        }
+    }
+
+    private func cancelWaiter(id: UUID) {
+        if let index = waiters.firstIndex(where: { $0.id == id }) {
+            let entry = waiters.remove(at: index)
+            entry.continuation.resume(throwing: CancellationError())
+        }
+    }
+
+    private func releaseTurn() {
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.continuation.resume()
+        } else {
+            busy = false
+        }
     }
 
     private static func modelError(_ error: any Error, offline: Bool, modelName: String) -> GrannyError {

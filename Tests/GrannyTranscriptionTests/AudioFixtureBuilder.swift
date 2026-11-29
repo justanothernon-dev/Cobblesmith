@@ -157,11 +157,12 @@ enum AudioFixtureBuilder {
 
     static func locateGrannyExecutable(repoRoot: URL) throws -> URL {
         let candidates = [
-            repoRoot.appendingPathComponent(".build/debug/granny"),
-            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/granny")
+            repoRoot.appendingPathComponent(".build/out/Products/Debug/granny"),
+            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/granny"),
+            repoRoot.appendingPathComponent(".build/debug/granny")
         ]
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
+        if let newest = newestExecutable(among: candidates) {
+            return newest
         }
         let buildProc = Process()
         buildProc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -169,14 +170,25 @@ enum AudioFixtureBuilder {
         buildProc.currentDirectoryURL = repoRoot
         try buildProc.run()
         buildProc.waitUntilExit()
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
+        if let newest = newestExecutable(among: candidates) {
+            return newest
         }
         throw GrannyError(
             code: "binary_not_found",
             message: "Built granny binary not found under .build.",
             exitCode: .runtimeOrUncertainFailure
         )
+    }
+
+    private static func newestExecutable(among urls: [URL]) -> URL? {
+        let existing = urls.filter { FileManager.default.isExecutableFile(atPath: $0.path) }
+        return existing.max { lhs, rhs in
+            let lhsDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                ?? .distantPast
+            let rhsDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                ?? .distantPast
+            return lhsDate < rhsDate
+        }
     }
 
     static func runProcess(
@@ -187,7 +199,8 @@ enum AudioFixtureBuilder {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
-        if let environment {
+        if var environment {
+            environment.removeValue(forKey: "GRANNY_IN_PERMISSION_HOST")
             process.environment = environment
         }
         let stdoutPipe = Pipe()
@@ -195,14 +208,44 @@ enum AudioFixtureBuilder {
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
         try process.run()
+
+        let readGroup = DispatchGroup()
+        let outBox = DataBox()
+        let errBox = DataBox()
+        let readQueue = DispatchQueue(label: "dev.grannyswift.test-pipe-reader", attributes: .concurrent)
+
+        readGroup.enter()
+        readQueue.async {
+            outBox.set(stdoutPipe.fileHandleForReading.readDataToEndOfFile())
+            readGroup.leave()
+        }
+        readGroup.enter()
+        readQueue.async {
+            errBox.set(stderrPipe.fileHandleForReading.readDataToEndOfFile())
+            readGroup.leave()
+        }
+
         process.waitUntilExit()
-        let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+        readGroup.wait()
+
         return ProcessRunResult(
             exitCode: process.terminationStatus,
-            stdout: String(data: outData, encoding: .utf8) ?? "",
-            stderr: String(data: errData, encoding: .utf8) ?? ""
+            stdout: String(data: outBox.get(), encoding: .utf8) ?? "",
+            stderr: String(data: errBox.get(), encoding: .utf8) ?? ""
         )
+    }
+
+    private final class DataBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data = Data()
+
+        func set(_ newData: Data) {
+            lock.withLock { data = newData }
+        }
+
+        func get() -> Data {
+            lock.withLock { data }
+        }
     }
 }
 

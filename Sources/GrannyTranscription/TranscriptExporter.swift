@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import GrannyCore
 
@@ -15,6 +16,7 @@ public struct ExportTarget: Sendable, Equatable {
 /// Formats transcripts to JSON, TXT, SRT, and WebVTT, handles auto-spill to cache, and prevents overwriting inputs.
 public enum TranscriptExporter {
     static let concreteFormats: [TranscriptExportFormat] = [.json, .txt, .srt, .vtt]
+    private static let maxSpillStemLength = 64
 
     public static func defaultCacheDirectoryURL(
         environment: [String: String] = ProcessInfo.processInfo.environment
@@ -43,9 +45,17 @@ public enum TranscriptExporter {
     public static func renderVTT(segments: [TranscriptSegment]) -> String {
         let cues = segments.map { segment in
             let range = "\(timestamp(segment.start, separator: ".")) --> \(timestamp(segment.end, separator: "."))"
-            return "\(range)\n\(speakerPrefix(segment))\(segment.text)\n"
+            let escapedText = escapeVTTCueText(speakerPrefix(segment) + segment.text)
+            return "\(range)\n\(escapedText)\n"
         }
         return "WEBVTT\n\n" + cues.joined(separator: "\n")
+    }
+
+    private static func escapeVTTCueText(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
     }
 
     /// Formats seconds as `HH:MM:SS<separator>mmm`, rounding to the nearest millisecond.
@@ -62,11 +72,18 @@ public enum TranscriptExporter {
         segment.speaker.map { "[\($0)] " } ?? ""
     }
 
-    // MARK: - Planning
+    // MARK: - Planning & Protection
+}
+
+extension TranscriptExporter {
 
     /// Validates export flag combinations and plans every output path before any ASR runs.
     /// Returns one target list per input (in input order), or nil when no file export was requested.
-    public static func plan(inputs: [URL], options: TranscriptionOptions) throws -> [[ExportTarget]]? {
+    public static func plan(
+        inputs: [URL],
+        options: TranscriptionOptions,
+        protectedRoots: [URL] = []
+    ) throws -> [[ExportTarget]]? {
         try validate(inputs: inputs, options: options)
         let formats = expand(options.format ?? .json)
         let plan: [[ExportTarget]]
@@ -78,7 +95,45 @@ public enum TranscriptExporter {
             return nil
         }
         try refuseOverwrite(inputs: inputs, plan: plan, outPath: options.outPath)
+        for target in plan.flatMap({ $0 }) {
+            try ensureSafeWriteDestination(target.url, protectedRoots: protectedRoots)
+        }
         return plan
+    }
+
+    /// Refuses writing inside Apple Group Containers or any protected library root (symlinks resolved).
+    public static func ensureSafeWriteDestination(
+        _ destination: URL,
+        protectedRoots: [URL] = [],
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) throws {
+        let roots = appleGroupContainerRoots(environment: environment) + protectedRoots
+        let resolvedDestination = canonicalPath(destination)
+        for root in roots {
+            let resolvedRoot = canonicalPath(root)
+            if resolvedDestination == resolvedRoot || resolvedDestination.hasPrefix(resolvedRoot + "/") {
+                throw GrannyError(
+                    code: "overwrite_refused",
+                    message: "Refusing to write inside protected container or library at \(destination.path).",
+                    exitCode: .usageError,
+                    hint: "Choose a destination outside Apple Group Containers and the Voice Memos library."
+                )
+            }
+        }
+    }
+
+    private static func appleGroupContainerRoots(environment: [String: String]) -> [URL] {
+        var homes: [URL] = [GrannyPaths.homeDirectoryURL(environment: environment)]
+        if let pwDir = getpwuid(getuid())?.pointee.pw_dir {
+            homes.append(URL(fileURLWithPath: String(cString: pwDir), isDirectory: true))
+        }
+        var seen: Set<String> = []
+        return homes.compactMap { home in
+            let container = home.appendingPathComponent("Library/Group Containers", isDirectory: true)
+            let key = container.standardizedFileURL.path
+            guard seen.insert(key).inserted else { return nil }
+            return container
+        }
     }
 
     private static func validate(inputs: [URL], options: TranscriptionOptions) throws {
@@ -173,49 +228,99 @@ public enum TranscriptExporter {
 
     // MARK: - Writing
 
-    /// Writes the full transcript item to each target and returns the written paths in order.
-    public static func write(_ item: TranscriptionResultItem, to targets: [ExportTarget]) throws -> [String] {
-        try targets.map { target in
-            let contents = try render(item, format: target.format)
-            try writeFile(contents, to: target.url)
-            return target.url.path
-        }
-    }
-
-    /// Writes the full transcript item as JSON under `directory` with a unique name and returns its URL.
-    public static func spill(_ item: TranscriptionResultItem, source: URL, directory: URL) throws -> URL {
-        let shortID = UUID().uuidString.prefix(8).lowercased()
-        let url = directory.appendingPathComponent("\(sanitizedStem(source))-\(shortID).json")
-        try writeFile(try GrannyJSON.encodeToString(item) + "\n", to: url)
-        return url
-    }
-
-    private static func render(_ item: TranscriptionResultItem, format: TranscriptExportFormat) throws -> String {
-        let segments = item.segments ?? []
-        switch format {
-        case .json, .all:
-            return try GrannyJSON.encodeToString(item) + "\n"
-        case .txt:
-            return renderTXT(text: item.text ?? "", segments: segments)
-        case .srt:
-            return renderSRT(segments: segments)
-        case .vtt:
-            return renderVTT(segments: segments)
-        }
-    }
-
-    private static func writeFile(_ contents: String, to url: URL) throws {
+    /// Writes the full transcript item to each target, staging temp files first so partial failure cleans up.
+    public static func write(
+        _ item: TranscriptionResultItem,
+        to targets: [ExportTarget],
+        protectedRoots: [URL] = []
+    ) throws -> [String] {
+        var staged: [(temp: URL, destination: URL)] = []
         do {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+            for target in targets {
+                try ensureSafeWriteDestination(target.url, protectedRoots: protectedRoots)
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: target.url.path, isDirectory: &isDir), isDir.boolValue {
+                    throw GrannyError(
+                        code: "export_failed",
+                        message: "Cannot overwrite directory at \(target.url.path).",
+                        exitCode: .runtimeOrUncertainFailure
+                    )
+                }
+                let contents = try render(item, format: target.format)
+                let parent = target.url.deletingLastPathComponent()
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+                let tempURL = parent.appendingPathComponent(".granny-export-\(UUID().uuidString).tmp")
+                try Data(contents.utf8).write(to: tempURL, options: .withoutOverwriting)
+                staged.append((temp: tempURL, destination: target.url))
+            }
+            var committed: [URL] = []
+            do {
+                for entry in staged {
+                    _ = try FileManager.default.replaceItemAt(entry.destination, withItemAt: entry.temp)
+                    committed.append(entry.destination)
+                }
+            } catch {
+                for written in committed { try? FileManager.default.removeItem(at: written) }
+                throw error
+            }
+            return targets.map(\.url.path)
+        } catch let error as GrannyError {
+            for entry in staged { try? FileManager.default.removeItem(at: entry.temp) }
+            throw error
+        } catch {
+            for entry in staged { try? FileManager.default.removeItem(at: entry.temp) }
+            throw GrannyError(
+                code: "export_failed",
+                message: "Could not write export files: \(error.localizedDescription)",
+                exitCode: .runtimeOrUncertainFailure
             )
-            try Data(contents.utf8).write(to: url, options: .atomic)
+        }
+    }
+
+    /// Writes the full transcript item as JSON under `directory` with a collision-free unique name.
+    public static func spill(
+        _ item: TranscriptionResultItem,
+        source: URL,
+        directory: URL,
+        protectedRoots: [URL] = []
+    ) throws -> URL {
+        let stem = String(sanitizedStem(source).prefix(maxSpillStemLength))
+        let uniqueID = UUID().uuidString.lowercased()
+        let url = directory.appendingPathComponent("\(stem)-\(uniqueID).json")
+        try ensureSafeWriteDestination(url, protectedRoots: protectedRoots)
+        let json = try encodeItemJSON(item) + "\n"
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data(json.utf8).write(to: url, options: .withoutOverwriting)
         } catch {
             throw GrannyError(
                 code: "export_failed",
                 message: "Could not write \(url.path): \(error.localizedDescription)",
                 exitCode: .runtimeOrUncertainFailure
             )
+        }
+        return url
+    }
+
+    private static func encodeItemJSON(_ item: TranscriptionResultItem) throws -> String {
+        var emptyKeys: Set<String> = ["text", "segments"]
+        if item.words != nil {
+            emptyKeys.insert("words")
+        }
+        return try GrannyJSON.encodeToString(item, preservingEmptyFor: emptyKeys)
+    }
+
+    private static func render(_ item: TranscriptionResultItem, format: TranscriptExportFormat) throws -> String {
+        let segments = item.segments ?? []
+        switch format {
+        case .json, .all:
+            return try encodeItemJSON(item) + "\n"
+        case .txt:
+            return renderTXT(text: item.text ?? "", segments: segments)
+        case .srt:
+            return renderSRT(segments: segments)
+        case .vtt:
+            return renderVTT(segments: segments)
         }
     }
 
