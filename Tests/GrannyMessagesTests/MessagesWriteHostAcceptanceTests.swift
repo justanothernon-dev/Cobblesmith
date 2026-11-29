@@ -41,12 +41,10 @@ struct MessagesWriteHostAcceptanceTests {
         #expect(runtime.terminatedPIDs == [4002])
 
         let client = MessagesWriteHostClient(paths: paths)
-        async let firstCall: WriteHostWireResponse = Task.detached {
-            try client.send(WriteHostWireRequest(action: "slow"))
-        }.value
+        async let firstCall: WriteHostWireResponse = client.sendAsync(WriteHostWireRequest(action: "slow"))
         try await Task.sleep(for: .milliseconds(25))
         do {
-            _ = try client.send(WriteHostWireRequest(action: "second"))
+            _ = try await client.sendAsync(WriteHostWireRequest(action: "second"))
             Issue.record("Expected write_busy pre-dispatch error")
         } catch let error as GrannyError {
             #expect(error.exitCode == .permissionOrGuardBlocked)
@@ -55,7 +53,7 @@ struct MessagesWriteHostAcceptanceTests {
         }
         #expect((try await firstCall).exitCode == 0)
 
-        let stopRes = try client.stopHost()
+        let stopRes = try await client.stopHostAsync()
         #expect(stopRes.stopped == true)
         #expect(stopRes.wasRunning == true)
         #expect(disposeCounter.count == 1)

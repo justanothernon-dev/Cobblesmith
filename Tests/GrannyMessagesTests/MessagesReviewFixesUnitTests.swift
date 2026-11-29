@@ -82,13 +82,13 @@ struct MessagesReviewFixesUnitTests {
         )
         try server.start()
         let client = MessagesWriteHostClient(paths: paths)
-        let error = #expect(throws: GrannyError.self) { _ = try client.stopHost() }
+        let error = await #expect(throws: GrannyError.self) { _ = try await client.stopHostAsync() }
         #expect(error?.code == "write_host_dispose_failed")
         #expect(error?.exitCode == .runtimeOrUncertainFailure)
         #expect(FileManager.default.fileExists(atPath: paths.stateURL.path))
     }
 
-    @Test func postDispatchSocketEOFThrowsDisconnectError() throws {
+    @Test func postDispatchSocketEOFThrowsDisconnectError() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wh-eof-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -118,8 +118,8 @@ struct MessagesReviewFixesUnitTests {
             }
         }
         let client = MessagesWriteHostClient(paths: paths)
-        #expect(throws: WriteHostPostDispatchDisconnectError.self) {
-            _ = try client.send(WriteHostWireRequest(action: "send", payload: Data("{}".utf8)))
+        await #expect(throws: WriteHostPostDispatchDisconnectError.self) {
+            _ = try await client.sendAsync(WriteHostWireRequest(action: "send", payload: Data("{}".utf8)))
         }
     }
 

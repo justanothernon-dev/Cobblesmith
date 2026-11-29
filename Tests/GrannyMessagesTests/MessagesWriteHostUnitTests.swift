@@ -28,7 +28,7 @@ struct MessagesWriteHostUnitTests {
             try await Task.sleep(for: .milliseconds(25))
         }
         #expect(!FileManager.default.fileExists(atPath: paths.stateURL.path))
-        #expect(try !MessagesWriteHostClient(paths: paths).stopHost().wasRunning)
+        #expect(try await !MessagesWriteHostClient(paths: paths).stopHostAsync().wasRunning)
         await server.stop()
         #expect(engine.disposeCount == 1)
     }
@@ -96,9 +96,9 @@ struct MessagesWriteHostUnitTests {
                                                handler: { _ in .init(exitCode: 1, stdout: "unexpected") })
         #expect(throws: POSIXError.self) { try contender.start() }
         let client = MessagesWriteHostClient(paths: paths)
-        let write = Task.detached { try client.send(.init(action: "send")) }
+        let write = Task { try await client.sendAsync(.init(action: "send")) }
         for await _ in started.stream {}
-        let stop = Task.detached { try client.stopHost() }
+        let stop = Task { try await client.stopHostAsync() }
         try await Task.sleep(for: .milliseconds(30))
         #expect(engine.disposeCount == 0)
         gate.continuation.finish()

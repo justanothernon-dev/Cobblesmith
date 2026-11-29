@@ -166,6 +166,32 @@ public struct MessagesWriteHostClient: Sendable {
             return WriteHostStopResult(stopped: true, wasRunning: false, hint: "The write host is already stopped.")
         }
     }
+
+    /// Runs blocking `AF_UNIX` request I/O off Swift's cooperative pool so in-process server tasks cannot starve.
+    public func sendAsync(_ request: WriteHostWireRequest) async throws -> WriteHostWireResponse {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    continuation.resume(returning: try send(request))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Runs blocking `stop-host` socket I/O off Swift's cooperative pool.
+    public func stopHostAsync() async throws -> WriteHostStopResult {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    continuation.resume(returning: try stopHost())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
 }
 
 final class WriteHostListener: @unchecked Sendable {
