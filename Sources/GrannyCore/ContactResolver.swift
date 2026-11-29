@@ -200,6 +200,15 @@ public final class ContactResolver: Sendable {
         state = Mutex(State(normalizer: ContactHandleNormalizer(defaultRegion: defaultRegion)))
     }
 
+    public func authorizationStatus() -> ContactsAccessStatus {
+        store.authorizationStatus()
+    }
+
+    /// Normalizes a Handle without enumerating Contacts or requiring permission.
+    public func normalizeHandle(_ handle: String) -> String {
+        state.withLock { $0.normalizer.handle(handle).normalized }
+    }
+
     public func resolveHandle(_ handle: String) throws -> HandleResolution {
         try resolveHandles([handle])[0]
     }

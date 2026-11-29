@@ -8,7 +8,7 @@ struct Messages: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "messages",
         abstract: "Read Apple Messages Conversations as JSON.",
-        subcommands: [MessagesUnread.self, MessagesRecent.self, MessagesOwe.self]
+        subcommands: [MessagesUnread.self, MessagesRecent.self, MessagesOwe.self, Thread.self, Search.self, Who.self]
     )
 
     @OptionGroup var options: GrannyOptions
@@ -198,7 +198,7 @@ enum MessagesAsyncBridge {
             done.signal()
         }
         // Beeper hops to the main actor (for example during dispose), so keep the main run loop serviced.
-        if Thread.isMainThread {
+        if Foundation.Thread.isMainThread {
             while done.wait(timeout: .now()) == .timedOut {
                 RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
             }

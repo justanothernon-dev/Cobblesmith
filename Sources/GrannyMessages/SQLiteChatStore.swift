@@ -100,9 +100,9 @@ public struct SQLiteChatStore: Sendable {
         return AttachmentPathResolution(path: expandedPath, loading: false)
     }
 
-    private static let transientDestructor = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    static let transientDestructor = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-    private static func prepare(_ database: OpaquePointer, sql: String) throws -> OpaquePointer {
+    static func prepare(_ database: OpaquePointer, sql: String) throws -> OpaquePointer {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
             throw queryError(database, context: "prepare query")
@@ -110,7 +110,7 @@ public struct SQLiteChatStore: Sendable {
         return statement
     }
 
-    private static func queryError(_ database: OpaquePointer, context: String) -> GrannyError {
+    static func queryError(_ database: OpaquePointer, context: String) -> GrannyError {
         GrannyError(
             code: "messages_database_query_failed",
             message: "Messages database query failed (\(context)): \(String(cString: sqlite3_errmsg(database)))",

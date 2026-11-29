@@ -162,11 +162,23 @@ public struct AttachmentPathResolution: Sendable, Equatable {
 /// Internal-style seam (public for SwiftPM test targets) isolating Messages reads from Beeper internals.
 public protocol MessagesReadEngine: Sendable {
     func listConversations() async throws -> [EngineConversationSnapshot]
+    func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot]
+    func storageGuid(for message: EngineMessageSnapshot) -> String
     func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot]
     func resolveAttachmentPath(
         attachmentId: String,
         srcURL: String?
     ) throws -> AttachmentPathResolution
+}
+
+extension MessagesReadEngine {
+    public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
+        try await listConversations().filter { ids.contains($0.id) }
+    }
+
+    public func storageGuid(for message: EngineMessageSnapshot) -> String {
+        message.id
+    }
 }
 
 /// Deterministic in-memory MessagesReadEngine adapter for invented fixture testing.

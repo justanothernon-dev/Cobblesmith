@@ -1,0 +1,48 @@
+import Foundation
+
+struct MessageReadWindow {
+    let since: Date?
+    let before: Date?
+    private let cursor: MessagesCursor?
+
+    init(since: String?, before: String?, cursor: String?, now: Date) throws {
+        self.since = try since.map { try MessagesTimeParser.parse($0, now: now) }
+        self.before = try before.map { try MessagesTimeParser.parse($0, now: now) }
+        self.cursor = try cursor.map(MessagesCursor.init(token:))
+    }
+
+    func contains(_ message: EngineMessageSnapshot) -> Bool {
+        if let since, message.timestamp < since { return false }
+        if let before, message.timestamp > before { return false }
+        return cursor?.precedes(MessagesCursor(message: message)) ?? true
+    }
+}
+
+struct MessageSenderFilter {
+    let fromMe: Bool?
+    let handles: Set<String>?
+    private let keys: Set<String>?
+
+    init(fromMe: Bool? = nil, handles: Set<String>? = nil) {
+        self.fromMe = fromMe
+        self.handles = handles
+        keys = handles.map { Set($0.flatMap(MessagesHandle.keys)) }
+    }
+
+    func includes(_ message: EngineMessageSnapshot) -> Bool {
+        if let fromMe, message.isFromMe != fromMe { return false }
+        return keys.map { !$0.isDisjoint(with: MessagesHandle.keys(message.senderHandle)) } ?? true
+    }
+}
+
+struct SearchSelection {
+    let query: String
+    let window: MessageReadWindow
+    let sender: MessageSenderFilter
+    let mediaOnly: Bool
+
+    func includes(_ message: EngineMessageSnapshot) -> Bool {
+        !message.isAction && window.contains(message) && sender.includes(message)
+            && (!mediaOnly || !message.attachments.isEmpty || message.decodeError != nil)
+    }
+}
