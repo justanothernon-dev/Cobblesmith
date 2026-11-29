@@ -63,12 +63,12 @@ public enum GrannyJSON {
         preservingFalseFor keys: Set<String> = [],
         preservingEmptyArraysFor emptyArrayKeys: Set<String> = []
     ) throws -> Data {
-        _ = emptyArrayKeys
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let rawData = try encoder.encode(value)
         let jsonObject = try JSONSerialization.jsonObject(with: rawData, options: [.fragmentsAllowed])
-        let compacted = compactValue(jsonObject, isRoot: true, preservingFalseFor: keys)
+        let rules = CompactionRules(falseKeys: keys, emptyArrayKeys: emptyArrayKeys)
+        let compacted = compactValue(jsonObject, isRoot: true, rules: rules)
         return try JSONSerialization.data(
             withJSONObject: compacted,
             options: [.sortedKeys, .withoutEscapingSlashes]
@@ -95,20 +95,25 @@ public enum GrannyJSON {
         return text
     }
 
-    private static func compactValue(_ value: Any, isRoot: Bool, preservingFalseFor keys: Set<String>) -> Any {
+    private struct CompactionRules {
+        let falseKeys: Set<String>
+        let emptyArrayKeys: Set<String>
+    }
+
+    private static func compactValue(_ value: Any, isRoot: Bool, rules: CompactionRules) -> Any {
         if let dictionary = value as? [String: Any] {
             var compacted: [String: Any] = [:]
             compacted.reserveCapacity(dictionary.count)
             for (key, nestedValue) in dictionary {
                 if isRoot && preservedRootKeys.contains(key) {
-                    compacted[key] = compactValue(nestedValue, isRoot: false, preservingFalseFor: keys)
+                    compacted[key] = compactValue(nestedValue, isRoot: false, rules: rules)
                     continue
                 }
-                if shouldOmitProperty(nestedValue, preservesFalse: keys.contains(key)) {
+                if shouldOmitProperty(nestedValue, key: key, rules: rules) {
                     continue
                 }
-                let cleaned = compactValue(nestedValue, isRoot: false, preservingFalseFor: keys)
-                if shouldOmitProperty(cleaned, preservesFalse: keys.contains(key)) {
+                let cleaned = compactValue(nestedValue, isRoot: false, rules: rules)
+                if shouldOmitProperty(cleaned, key: key, rules: rules) {
                     continue
                 }
                 compacted[key] = cleaned
@@ -117,13 +122,13 @@ public enum GrannyJSON {
         }
 
         if let array = value as? [Any] {
-            return array.map { compactValue($0, isRoot: false, preservingFalseFor: keys) }
+            return array.map { compactValue($0, isRoot: false, rules: rules) }
         }
 
         return value
     }
 
-    private static func shouldOmitProperty(_ value: Any, preservesFalse: Bool) -> Bool {
+    private static func shouldOmitProperty(_ value: Any, key: String, rules: CompactionRules) -> Bool {
         if value is NSNull {
             return true
         }
@@ -131,9 +136,9 @@ public enum GrannyJSON {
             return string.isEmpty
         }
         if let array = value as? [Any] {
-            return array.isEmpty
+            return array.isEmpty && !rules.emptyArrayKeys.contains(key)
         }
-        if !preservesFalse, let number = value as? NSNumber,
+        if !rules.falseKeys.contains(key), let number = value as? NSNumber,
            CFGetTypeID(number) == CFBooleanGetTypeID() {
             return !number.boolValue
         }
