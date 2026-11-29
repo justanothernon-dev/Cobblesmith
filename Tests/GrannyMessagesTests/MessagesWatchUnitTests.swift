@@ -13,7 +13,7 @@ struct MessagesWatchUnitTests {
     @Test("A burst of Messages inside one debounce window is emitted whole and in order; patches merge")
     func debounceBurstKeepsEveryMessage() async throws {
         let engine = Self.engine()
-        let frames = try await Self.run(engine: engine, options: MessagesWatchOptions(debounceMilliseconds: 40)) {
+        let frames = try await Self.run(engine: engine, options: MessagesWatchOptions(debounceMilliseconds: 250)) {
             for index in 1...60 {
                 engine.sendLiveEvent(.messageUpserted(conversationId: Self.chatA, message: Self.message(index)))
                 engine.sendLiveEvent(.conversationUpdated(

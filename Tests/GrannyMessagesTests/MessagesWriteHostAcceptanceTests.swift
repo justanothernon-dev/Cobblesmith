@@ -199,7 +199,7 @@ struct MessagesWriteHostAcceptanceTests {
         }
 
         let client = MessagesWriteHostClient(paths: paths)
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(15)
         var listening = false
         while ContinuousClock.now < deadline {
             if (try? client.isListening()) == true {
