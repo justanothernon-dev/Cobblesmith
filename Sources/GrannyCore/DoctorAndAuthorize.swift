@@ -151,36 +151,6 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
     }
 }
 
-/// Live macOS SystemEnvironment (implemented in Doctor & Authorize slice).
-public struct LiveSystemEnvironment: SystemEnvironment, Sendable {
-    public init(callerInteractiveTTYOverride: Bool? = nil) {}
-
-    public var isInteractiveTTY: Bool { false }
-
-    public func inspectSnapshot(executionMode: DoctorExecutionMode) -> SystemSnapshot {
-        SystemSnapshot(
-            bundleIdentifier: nil,
-            appBundlePath: nil,
-            executionMode: executionMode,
-            signatureKind: .unsigned,
-            signingIdentity: nil,
-            entitlements: [],
-            permissions: PermissionSummary(
-                contacts: .notDetermined,
-                fullDiskAccess: .unknown,
-                accessibility: .unknown,
-                automation: .onDemand
-            ),
-            phoneNumberMetadataReady: false,
-            bundledSkills: []
-        )
-    }
-
-    public func requestContactsAccess() throws -> ContactsAccessStatus {
-        throw GrannyError(code: "unimplemented", message: "LiveSystemEnvironment unimplemented")
-    }
-}
-
 /// Structured result emitted by `granny doctor`.
 public struct DoctorReport: Codable, Sendable, Equatable {
     public let executionMode: DoctorExecutionMode
@@ -242,18 +212,92 @@ public struct AuthorizeReport: Codable, Sendable, Equatable {
 
 /// Read-only diagnostic service backing `granny doctor`.
 public struct DoctorService: Sendable {
-    public init(environment: any SystemEnvironment = LiveSystemEnvironment()) {}
+    private let environment: any SystemEnvironment
+
+    public init(environment: any SystemEnvironment = LiveSystemEnvironment()) {
+        self.environment = environment
+    }
 
     public func evaluate(executionMode: DoctorExecutionMode) throws -> DoctorReport {
-        throw GrannyError(code: "unimplemented", message: "DoctorService unimplemented")
+        let snapshot = environment.inspectSnapshot(executionMode: executionMode)
+        let permissions = snapshot.permissions
+        let settingsTarget = executionMode == .permissionHost ? "Granny.app" : "the app that launched granny"
+        var remediations = permissions.manualSteps(
+            for: settingsTarget,
+            includeOnDemandAutomation: false
+        )
+
+        if snapshot.signatureKind == .unsigned || snapshot.signatureKind == .adhoc {
+            remediations.append("Install Granny.app signed with a persistent code-signing certificate.")
+        }
+        if !snapshot.phoneNumberMetadataReady {
+            remediations.append("Reinstall granny with its PhoneNumberKit metadata bundle.")
+        }
+        switch permissions.contacts {
+        case .granted:
+            break
+        case .notDetermined:
+            let command = executionMode == .direct ? "granny authorize --direct" : "granny authorize"
+            remediations.append("Run \(command) in an interactive terminal to request Contacts access.")
+        case .denied, .restricted:
+            remediations.append("Review Contacts access for \(settingsTarget) in System Settings > Privacy & Security.")
+        }
+
+        return DoctorReport(snapshot: snapshot, healthy: remediations.isEmpty, remediations: remediations)
     }
 }
 
 /// Interactive onboarding service backing `granny authorize`.
 public struct AuthorizeService: Sendable {
-    public init(environment: any SystemEnvironment = LiveSystemEnvironment()) {}
+    private let environment: any SystemEnvironment
+
+    public init(environment: any SystemEnvironment = LiveSystemEnvironment()) {
+        self.environment = environment
+    }
+
+    /// Call before dispatch as well as in the process that requests Contacts access.
+    public func requireInteractiveTTY() throws {
+        guard environment.isInteractiveTTY else {
+            throw GrannyError(
+                code: "interactive_tty_required",
+                message: "Authorizing permissions requires an interactive terminal.",
+                exitCode: .permissionOrGuardBlocked,
+                remediation: "Run granny authorize directly in an interactive terminal session."
+            )
+        }
+    }
 
     public func authorize(executionMode: DoctorExecutionMode) throws -> AuthorizeReport {
-        throw GrannyError(code: "unimplemented", message: "AuthorizeService unimplemented")
+        try requireInteractiveTTY()
+        let before = environment.inspectSnapshot(executionMode: executionMode).permissions
+        let contactsPrompted = before.contacts == .notDetermined
+        if contactsPrompted {
+            _ = try environment.requestContactsAccess()
+        }
+        let after = environment.inspectSnapshot(executionMode: executionMode).permissions
+        let settingsTarget = executionMode == .permissionHost ? "Granny.app" : "the app that launched granny"
+        return AuthorizeReport(
+            before: before,
+            after: after,
+            contactsPrompted: contactsPrompted,
+            manualSteps: after.manualSteps(for: settingsTarget, includeOnDemandAutomation: true)
+        )
+    }
+}
+
+private extension PermissionSummary {
+    func manualSteps(for settingsTarget: String, includeOnDemandAutomation: Bool) -> [String] {
+        let settings = "System Settings > Privacy & Security"
+        var steps: [String] = []
+        if fullDiskAccess != .granted {
+            steps.append("Add or enable \(settingsTarget) in \(settings) > Full Disk Access.")
+        }
+        if accessibility != .granted {
+            steps.append("Add or enable \(settingsTarget) in \(settings) > Accessibility.")
+        }
+        if automation != .granted && (automation != .onDemand || includeOnDemandAutomation) {
+            steps.append("In \(settings) > Automation, allow \(settingsTarget) to control Messages when listed.")
+        }
+        return steps
     }
 }
