@@ -1,0 +1,318 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() {
+    cat <<'HELP'
+Usage: scripts/install-macos.sh [--no-link-skills] [--sign-identity <identity>]
+
+Build and install granny and its signed macOS Permission Host.
+  --no-link-skills            Leave agent skill directories alone.
+  --sign-identity <identity>  Override GRANNY_SIGN_IDENTITY (use - for ad-hoc).
+  --help                      Show this help.
+
+The default identity is GrannySwift Local Code Signing.
+GRANNY_PREBUILT_BIN_DIR uses existing build artifacts.
+GRANNY_KEYCHAIN_PATH selects a signing keychain.
+GRANNY_SKIP_LAUNCHSERVICES_SMOKE=1 skips the Permission Host smoke check.
+HELP
+}
+
+fail() {
+    printf 'Installer error: %s\n' "$*" >&2
+    exit 1
+}
+
+default_identity='GrannySwift Local Code Signing'
+sign_identity=${GRANNY_SIGN_IDENTITY:-$default_identity}
+link_skills=1
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --no-link-skills) link_skills=0; shift ;;
+        --sign-identity)
+            [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail '--sign-identity requires an identity. See --help.'
+            sign_identity=$2
+            shift 2
+            ;;
+        --help) usage; exit 0 ;;
+        *) fail "Unknown option: $1. See --help." ;;
+    esac
+done
+
+at_least() {
+    local major minor rest
+    IFS=. read -r major minor rest <<< "$1"
+    [[ $major =~ ^[0-9]+$ && ${minor:-0} =~ ^[0-9]+$ ]] || return 1
+    (( 10#$major > $2 || (10#$major == $2 && 10#${minor:-0} >= $3) ))
+}
+
+[[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] ||
+    fail 'Run this installer on Apple silicon macOS in a native arm64 shell.'
+if ! macos_version=$(sw_vers -productVersion) || ! at_least "$macos_version" 15 1; then
+    fail 'macOS 15.1 or later is required. Update macOS and retry.'
+fi
+xcrun --sdk macosx --show-sdk-version >/dev/null 2>&1 ||
+    fail 'The macOS SDK is unavailable. Install Command Line Tools with xcode-select --install or select a working Xcode with DEVELOPER_DIR.'
+if ! swift_version=$(swift --version 2>/dev/null) ||
+    ! [[ $swift_version =~ Swift\ version\ ([0-9]+\.[0-9]+) ]] ||
+    ! at_least "${BASH_REMATCH[1]}" 6 2; then
+    fail 'Swift 6.2 or later is required. Update Command Line Tools or select a newer Xcode with DEVELOPER_DIR.'
+fi
+if [[ -z ${GRANNY_PREBUILT_BIN_DIR:-} ]] && ! { swift build --version; } >/dev/null 2>&1; then
+    fail 'swift build --version failed. If Command Line Tools has a swift-package dyld linkage error, update or reinstall Command Line Tools, or retry with DEVELOPER_DIR pointing to a working Xcode Contents/Developer directory.'
+fi
+
+source_root=$(cd "$(dirname "$0")/.." && pwd -P)
+app="$HOME/Applications/Granny.app"
+cli_parent="$HOME/.local/opt/granny"
+cli_dir="$cli_parent/current"
+launcher="$HOME/.local/bin/granny"
+phone_bundle=PhoneNumberKit_PhoneNumberKit.bundle
+launcher_bundle="$HOME/.local/bin/$phone_bundle"
+bundle_id=dev.grannyswift.Granny
+
+refuse_downgrade() {
+    local signature
+    if [[ $sign_identity == - ]] &&
+        signature=$(/usr/bin/codesign -dv "$app" 2>&1) &&
+        [[ $signature != *Signature=adhoc* && $signature != *'flags=0x2(adhoc)'* ]]; then
+        fail 'Refusing ad-hoc signing because the installed Granny.app is certificate-signed. Reuse its signing identity to preserve macOS privacy permissions.'
+    fi
+}
+refuse_downgrade
+
+work_dir=$(mktemp -d "$HOME/.granny-install.XXXXXXXX")
+lock_dir=
+publishing=0
+cleanup() {
+    local keep_work_dir=0
+    if [[ $publishing == 1 ]]; then
+        restore "$staged_launcher_bundle" "$launcher_bundle" "$work_dir/previous-launcher-bundle" || keep_work_dir=1
+        restore "$staged_launcher" "$launcher" "$work_dir/previous-launcher" || keep_work_dir=1
+        restore "$staged_cli" "$cli_dir" "$work_dir/previous-cli" || keep_work_dir=1
+        restore "$staged_app" "$app" "$work_dir/previous-app" || keep_work_dir=1
+    fi
+    if [[ $keep_work_dir == 0 ]]; then
+        rm -rf "$work_dir"
+    else
+        printf 'Could not restore the previous installation. Backups are in %s.\n' "$work_dir" >&2
+    fi
+    if [[ -n $lock_dir ]]; then
+        rmdir "$lock_dir"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+mkdir -p "$cli_parent"
+mkdir "$cli_parent/.install-lock" 2>/dev/null ||
+    fail "Could not lock $cli_parent. Wait for the other installer to finish, or remove .install-lock if no installer is running."
+lock_dir="$cli_parent/.install-lock"
+refuse_downgrade
+if [[ -e $launcher_bundle || -L $launcher_bundle ]] &&
+    ! [[ -L $launcher_bundle && $(readlink "$launcher_bundle") == "$cli_dir/$phone_bundle" ]]; then
+    fail "Move $launcher_bundle out of the way before installing Granny's PhoneNumberKit resource link."
+fi
+
+show_trust_steps() {
+    cat >&2 <<'STEPS'
+1. Open Keychain Access and select the keychain containing GrannySwift Local Code Signing.
+2. Open the certificate, expand Trust, and set Code Signing to Always Trust.
+3. Close the certificate window, confirm the change, and re-run scripts/install-macos.sh.
+STEPS
+    exit 1
+}
+
+create_local_identity() (
+    umask 077
+    local keychain=$1 password
+    password=$(/usr/bin/openssl rand -hex 32) || return 1
+    cat > "$work_dir/certificate.conf" <<'CERT'
+[req]
+prompt = no
+distinguished_name = name
+x509_extensions = extensions
+[name]
+CN = GrannySwift Local Code Signing
+[extensions]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, codeSigning
+CERT
+    /usr/bin/openssl req -new -x509 -newkey rsa:2048 -nodes -sha256 -days 3650 \
+        -config "$work_dir/certificate.conf" -keyout "$work_dir/key.pem" -out "$work_dir/cert.pem" &&
+        /usr/bin/openssl pkcs12 -export -inkey "$work_dir/key.pem" -in "$work_dir/cert.pem" \
+            -name "$default_identity" -out "$work_dir/identity.p12" -passout "pass:$password" &&
+        /usr/bin/security import "$work_dir/identity.p12" -k "$keychain" -f pkcs12 -P "$password" -T /usr/bin/codesign
+)
+
+find_signing_identity() {
+    local identities keychain
+    if [[ -n ${GRANNY_KEYCHAIN_PATH:-} ]]; then
+        identities=$(/usr/bin/security find-identity -v -p codesigning "$GRANNY_KEYCHAIN_PATH")
+    else
+        identities=$(/usr/bin/security find-identity -v -p codesigning)
+    fi
+    [[ $identities == *\""$sign_identity"\"* ]] && return 0
+    [[ $sign_identity == "$default_identity" ]] ||
+        fail "No trusted code signing identity named '$sign_identity'. Check that its certificate and private key are installed and trusted."
+
+    keychain=${GRANNY_KEYCHAIN_PATH:-$HOME/Library/Keychains/login.keychain-db}
+    [[ -f $keychain ]] || fail "Keychain not found at $keychain. Unlock your login keychain or set GRANNY_KEYCHAIN_PATH to an existing keychain."
+    if ! /usr/bin/security find-certificate -c "$default_identity" "$keychain" >/dev/null 2>&1; then
+        create_local_identity "$keychain" ||
+            fail "Could not create the signing identity in $keychain. Unlock that keychain and retry."
+        printf 'Created %s in %s.\n' "$default_identity" "$keychain"
+    fi
+    show_trust_steps
+}
+
+case "$sign_identity" in
+    - | 'Developer ID Application'*) ;;
+    *) find_signing_identity ;;
+esac
+
+build_bin_dir() {
+    local commit build_source metadata
+    commit=$(git -C "$source_root" rev-parse --short=12 HEAD 2>/dev/null || echo dev)
+    build_source="$work_dir/src"
+    mkdir "$build_source"
+    cp -R "$source_root/Package.swift" "$source_root/Package.resolved" "$source_root/.swiftlint.yml" \
+        "$source_root/Sources" "$source_root/Tests" "$build_source/"
+    metadata="$build_source/Sources/GrannyCore/GrannyCore.swift"
+    sed -i '' "s/static let embeddedCommit: String? = nil/static let embeddedCommit: String? = \"$commit\"/" "$metadata"
+    if ! grep -Fq "static let embeddedCommit: String? = \"$commit\"" "$metadata"; then
+        fail 'Could not embed the git revision in the release build.'
+    fi
+    printf 'Building granny %s in release mode.\n' "$commit"
+    (
+        cd "$build_source"
+        swift build -c release --product granny
+        swift build -c release --show-bin-path > "$work_dir/bin-path"
+    )
+}
+
+bin_dir=${GRANNY_PREBUILT_BIN_DIR:-}
+if [[ -z $bin_dir ]]; then
+    build_bin_dir
+    bin_dir=$(cat "$work_dir/bin-path")
+fi
+[[ -x "$bin_dir/granny" && -d "$bin_dir/$phone_bundle" ]] ||
+    fail "Expected granny and $phone_bundle in $bin_dir."
+
+staged_app="$work_dir/Granny.app"
+staged_cli="$work_dir/current"
+staged_launcher="$work_dir/granny"
+staged_launcher_bundle="$work_dir/$phone_bundle"
+resources="$staged_app/Contents/Resources"
+mkdir -p "$staged_app/Contents/MacOS" "$resources/skills" "$staged_cli"
+cp "$source_root/Packaging/Info.plist" "$staged_app/Contents/Info.plist"
+cp "$bin_dir/granny" "$staged_app/Contents/MacOS/granny"
+cp "$bin_dir/granny" "$staged_cli/granny"
+cp -R "$bin_dir/$phone_bundle" "$resources/"
+cp -R "$bin_dir/$phone_bundle" "$staged_cli/"
+for skill in "$source_root"/skills/*; do
+    [[ -d $skill ]] || continue
+    cp -R "$skill" "$resources/skills/"
+done
+
+signing_args=(--force --sign "$sign_identity" --identifier "$bundle_id")
+keychain_args=()
+if [[ $sign_identity != - && -n ${GRANNY_KEYCHAIN_PATH:-} ]]; then
+    keychain_args=(--keychain "$GRANNY_KEYCHAIN_PATH")
+fi
+case "$sign_identity" in
+    -)
+        codesign --force --deep --sign - --identifier "$bundle_id" "$staged_app"
+        ;;
+    'Developer ID Application'*)
+        signing_args=(--force --options runtime --timestamp --entitlements
+            "$source_root/Packaging/Granny.entitlements" --sign "$sign_identity")
+        codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_app"
+        ;;
+    *)
+        codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_app"
+        ;;
+esac
+codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_cli/granny"
+
+publish() {
+    local staged=$1 destination=$2 saved=$3
+    if [[ -e $destination || -L $destination ]]; then
+        mv -fh "$destination" "$saved"
+    fi
+    mv -fh "$staged" "$destination"
+}
+
+restore() {
+    local staged=$1 destination=$2 saved=$3
+    if [[ ! -e $staged && ! -L $staged ]]; then
+        rm -rf "$destination" || return 1
+    fi
+    if [[ -e $saved || -L $saved ]]; then
+        mv -fh "$saved" "$destination" || return 1
+    fi
+}
+
+mkdir -p "$HOME/Applications" "$HOME/.local/bin"
+ln -s "$cli_dir/granny" "$staged_launcher"
+# On macOS, Bundle.main can use the launcher directory when the CLI is invoked through a symlink.
+ln -s "$cli_dir/$phone_bundle" "$staged_launcher_bundle"
+publishing=1
+publish "$staged_app" "$app" "$work_dir/previous-app"
+publish "$staged_cli" "$cli_dir" "$work_dir/previous-cli"
+publish "$staged_launcher" "$launcher" "$work_dir/previous-launcher"
+publish "$staged_launcher_bundle" "$launcher_bundle" "$work_dir/previous-launcher-bundle"
+
+"$launcher" --version
+"$launcher" doctor --direct
+if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
+    # Foundation uses the login home even when the caller overrides HOME.
+    GRANNY_APP_BUNDLE="$app" "$launcher" doctor
+fi
+publishing=0
+
+link_skill() {
+    local link=$1 target=$2 source=$3 canonical_target=$4 existing resolved parent
+    if [[ -L $link ]]; then
+        existing=$(readlink "$link")
+        [[ $existing == "$target" ]] && return 0
+        resolved=$existing
+        [[ $resolved == /* ]] || resolved="$(dirname "$link")/$resolved"
+        if parent=$(cd "$(dirname "$resolved")" 2>/dev/null && pwd -P); then
+            resolved="$parent/$(basename "$resolved")"
+        fi
+        if [[ $existing != "$source" && $resolved != "$source" && $resolved != "$canonical_target" ]]; then
+            printf 'Skipped %s (points to %s).\n' "$link" "$existing"
+            return 0
+        fi
+        ln -shf "$target" "$link"
+    elif [[ -e $link ]]; then
+        printf 'Skipped %s (already exists).\n' "$link"
+    else
+        ln -s "$target" "$link"
+    fi
+}
+
+if [[ $link_skills == 1 ]]; then
+    skill_root="$app/Contents/Resources/skills"
+    canonical_skill_root=$(cd "$skill_root" && pwd -P)
+    for agent_skills in "$HOME/.agents/skills" "$HOME/.claude/skills"; do
+        mkdir -p "$agent_skills"
+        for skill in "$skill_root"/*; do
+            [[ -d $skill ]] || continue
+            name=${skill##*/}
+            link_skill "$agent_skills/$name" "$skill" "$source_root/skills/$name" "$canonical_skill_root/$name"
+        done
+    done
+fi
+
+printf 'Installed %s and %s.\n' "$app" "$launcher"
+case ":${PATH:-}:" in
+    *":$HOME/.local/bin:"*) ;;
+    *)
+        # shellcheck disable=SC2016
+        printf 'Add this line to ~/.zshrc, then open a new shell: export PATH="$HOME/.local/bin:$PATH"\n'
+        ;;
+esac
