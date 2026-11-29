@@ -71,21 +71,81 @@ public struct TranscriptionService: Sendable {
         return TranscriptionBatchResult(items: items, partialFailure: partialFailure)
     }
 
+    /// Resolves one Voice Memo read-only by identifier or title, then transcribes its local audio with the
+    /// same flag, spill, and export behavior as a local file.
     public func transcribeMemo(
         matching queryOrID: String,
         store: any VoiceMemosStore,
         options: TranscriptionOptions = .init()
     ) async throws -> TranscriptionResultItem {
-        _ = (queryOrID, store, options)
-        throw GrannyError(
-            code: "not_implemented",
-            message: "TranscriptionService.transcribeMemo is not implemented yet.",
-            exitCode: .runtimeOrUncertainFailure
+        let record = try await Self.resolveMemo(queryOrID, store: store)
+        guard record.isLocal, let audioURL = try await store.localAudioURL(for: record.id),
+              Self.hasAudio(at: audioURL) else {
+            throw VoiceMemosService.iCloudOnly(id: record.id)
+        }
+        let targets = try TranscriptExporter.plan(inputs: [audioURL], options: options)?.first
+        let library = VoiceMemosService(store: store)
+        if let clash = targets?.first(where: { library.isInRecordingsDirectory($0.url.deletingLastPathComponent()) }) {
+            throw VoiceMemosService.overwriteRefused(at: clash.url)
+        }
+        let preparation = EnginePreparation(
+            engine: engine, configuration: EngineConfiguration(offline: options.offline, diarize: options.diarize)
         )
+        do {
+            return try await batchItem(
+                url: audioURL, memo: record, options: options, targets: targets, preparation: preparation
+            )
+        } catch let failure as EnginePreparationFailure {
+            throw failure.underlying
+        }
+    }
+
+    static func resolveMemo(_ queryOrID: String, store: any VoiceMemosStore) async throws -> VoiceMemoRecord {
+        let trimmed = queryOrID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw GrannyError(code: "usage_error", message: "--memo needs an ID or title.", exitCode: .usageError)
+        }
+        do {
+            return try await store.recording(matchingID: trimmed)
+        } catch let error as GrannyError where error.code == "not_found" {
+            // Not an identifier: fall through to title search.
+        }
+        let needle = normalize(trimmed)
+        let matches = try await store.listRecordings(filter: VoiceMemoListFilter(query: trimmed))
+            .filter { normalize($0.title).contains(needle) }
+        let exact = matches.filter { normalize($0.title) == needle }
+        let chosen = exact.isEmpty ? matches : exact
+        guard chosen.count <= 1 else {
+            throw GrannyError(
+                code: "ambiguous_target",
+                message: "\(chosen.count) Voice Memos match '\(trimmed)'. Pass one candidate's id to --memo.",
+                exitCode: .ambiguousTarget,
+                candidates: chosen.map {
+                    GrannyCandidate(id: $0.id, title: $0.title, date: $0.date, duration: $0.duration, local: $0.isLocal)
+                }
+            )
+        }
+        guard let record = chosen.first else {
+            throw GrannyError(
+                code: "not_found", message: "No Voice Memo matches '\(trimmed)'.", exitCode: .notFound,
+                hint: "Run granny memos search to find the recording's id."
+            )
+        }
+        return record
+    }
+
+    private static func normalize(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+    }
+
+    private static func hasAudio(at url: URL) -> Bool {
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        return values?.isRegularFile == true && (values?.fileSize ?? 0) > 0
     }
 
     private func batchItem(
         url: URL,
+        memo: VoiceMemoRecord? = nil,
         options: TranscriptionOptions,
         targets: [ExportTarget]?,
         preparation: EnginePreparation
@@ -102,6 +162,8 @@ public struct TranscriptionService: Sendable {
         }
         let item = TranscriptionResultItem(
             file: url.path,
+            memoId: memo?.id,
+            title: memo?.title,
             text: output.text,
             duration: output.duration,
             characters: output.text.count,

@@ -86,7 +86,7 @@ public struct VoiceMemosService: Sendable {
         )
     }
 
-    private func isInRecordingsDirectory(_ directory: URL) -> Bool {
+    func isInRecordingsDirectory(_ directory: URL) -> Bool {
         guard let root = store.recordingsDirectory?.resolvingSymlinksInPath() else { return false }
         let rootID = try? root.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
         // Resolve the closest existing ancestor so aliases are recognized even with missing descendants.
@@ -120,7 +120,7 @@ public struct VoiceMemosService: Sendable {
         )
     }
 
-    private static func overwriteRefused(at destination: URL) -> GrannyError {
+    static func overwriteRefused(at destination: URL) -> GrannyError {
         GrannyError(
             code: "overwrite_refused",
             message: "Export requires a new file outside the Voice Memos library. Cannot write to \(destination.path).",

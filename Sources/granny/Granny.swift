@@ -13,6 +13,8 @@ struct GrannyOptions: ParsableArguments {
 protocol GrannyCommand: ParsableCommand {
     static var permissionRequirement: CommandPermissionRequirement { get }
     var permissionRequirement: CommandPermissionRequirement { get }
+    /// Arguments to relaunch in the Permission Host with, when the parsed ones depend on the caller's directory.
+    var argumentsForPermissionHost: [String]? { get }
     var options: GrannyOptions { get }
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -33,6 +35,8 @@ extension GrannyCommand {
     static var permissionRequirement: CommandPermissionRequirement { .requiresPermissionHost(.oneShot) }
 
     var permissionRequirement: CommandPermissionRequirement { Self.permissionRequirement }
+
+    var argumentsForPermissionHost: [String]? { nil }
 
     func response<Item: Encodable & Sendable>(
         _ results: [Item],
@@ -149,7 +153,7 @@ struct Granny: GrannyCommand {
 
             let requirement = command.permissionRequirement
             let config = requirement == .zeroPermission ? GrannyConfig.default : try GrannyConfigLoader.load()
-            let hostArguments = (command as? Memos.Export)?.argumentsForPermissionHost ?? arguments
+            let hostArguments = command.argumentsForPermissionHost ?? arguments
             let request = PermissionHostRequest(
                 requirement: requirement,
                 directOverride: command.options.direct,

@@ -122,7 +122,7 @@ struct Memos: ParsableCommand {
         private var destination: URL { URL(fileURLWithPath: out).standardizedFileURL }
 
         // LaunchServices can start Granny.app in a different working directory.
-        var argumentsForPermissionHost: [String] {
+        var argumentsForPermissionHost: [String]? {
             ["memos", "export", "--out=\(destination.path)", "--", id]
         }
 
