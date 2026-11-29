@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import GrannyCore
 
@@ -25,10 +26,147 @@ public enum MediaAudioDecoder {
         temporaryRoot: URL = FileManager.default.temporaryDirectory,
         operation: (StagedAudio) async throws -> T
     ) async throws -> T {
-        _ = (inputURL, temporaryRoot, operation)
-        throw GrannyError(
-            code: "not_implemented",
-            message: "MediaAudioDecoder.withStagedPCM is not implemented yet.",
+        try Task.checkCancellation()
+        let files = FileManager.default
+        var isDirectory: ObjCBool = false
+        guard files.fileExists(atPath: inputURL.path, isDirectory: &isDirectory) else {
+            throw GrannyError(
+                code: "file_not_found",
+                message: "Media file not found at \(inputURL.path).",
+                exitCode: .notFound
+            )
+        }
+        guard inputURL.isFileURL, !isDirectory.boolValue, files.isReadableFile(atPath: inputURL.path),
+              supportedExtensions.contains(inputURL.pathExtension.lowercased()) else {
+            throw unsupportedMedia(inputURL)
+        }
+
+        let (reader, output) = try await makeReader(for: inputURL)
+        try Task.checkCancellation()
+        let directory = temporaryRoot.appendingPathComponent("granny-pcm-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try files.createDirectory(
+                at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
+            )
+        } catch {
+            throw stagingError(error)
+        }
+        defer { try? files.removeItem(at: directory) }
+
+        let wav = directory.appendingPathComponent("audio.wav")
+        let duration = try writePCM(from: reader, output: output, inputURL: inputURL, to: wav)
+        try Task.checkCancellation()
+        let result = try await operation(StagedAudio(url: wav, duration: duration))
+        try Task.checkCancellation()
+        return result
+    }
+
+    private static var pcmSettings: [String: Any] {
+        [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 16_000,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false
+        ]
+    }
+
+    private static func makeReader(for url: URL) async throws -> (AVAssetReader, AVAssetReaderTrackOutput) {
+        let asset = AVURLAsset(url: url)
+        do {
+            guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+                throw unsupportedMedia(url)
+            }
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: pcmSettings)
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output) else { throw unsupportedMedia(url) }
+            reader.add(output)
+            return (reader, output)
+        } catch {
+            try Task.checkCancellation()
+            throw unsupportedMedia(url)
+        }
+    }
+
+    private static func writePCM(
+        from reader: AVAssetReader,
+        output: AVAssetReaderTrackOutput,
+        inputURL: URL,
+        to wav: URL
+    ) throws -> Double {
+        try Task.checkCancellation()
+        guard reader.startReading() else { throw unsupportedMedia(inputURL) }
+        defer {
+            if reader.status == .reading { reader.cancelReading() }
+        }
+
+        let file: AVAudioFile
+        do {
+            file = try AVAudioFile(forWriting: wav, settings: pcmSettings, commonFormat: .pcmFormatInt16,
+                                   interleaved: true)
+        } catch {
+            throw stagingError(error)
+        }
+        defer { file.close() }
+
+        var frames: AVAudioFramePosition = 0
+        while true {
+            try Task.checkCancellation()
+            guard let sample = output.copyNextSampleBuffer() else { break }
+            guard sample.numSamples > 0 else { continue }
+            let buffer = try pcmBuffer(from: sample, format: file.processingFormat, inputURL: inputURL)
+            do {
+                try file.write(from: buffer)
+            } catch {
+                throw stagingError(error)
+            }
+            frames += AVAudioFramePosition(buffer.frameLength)
+        }
+
+        try Task.checkCancellation()
+        guard reader.status == .completed, frames > 0 else { throw unsupportedMedia(inputURL) }
+        return Double(frames) / file.processingFormat.sampleRate
+    }
+
+    private static func pcmBuffer(
+        from sample: CMSampleBuffer,
+        format: AVAudioFormat,
+        inputURL: URL
+    ) throws -> AVAudioPCMBuffer {
+        let frames = AVAudioFrameCount(sample.numSamples)
+        guard let description = sample.formatDescription else { throw unsupportedMedia(inputURL) }
+        let sampleFormat = AVAudioFormat(cmAudioFormatDescription: description)
+        guard sampleFormat.sampleRate == format.sampleRate,
+              sampleFormat.channelCount == format.channelCount,
+              sampleFormat.commonFormat == format.commonFormat,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else {
+            throw unsupportedMedia(inputURL)
+        }
+        buffer.frameLength = frames
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(
+            sample, at: 0, frameCount: Int32(frames), into: buffer.mutableAudioBufferList
+        ) == noErr else {
+            throw unsupportedMedia(inputURL)
+        }
+        return buffer
+    }
+
+    private static func unsupportedMedia(_ url: URL) -> GrannyError {
+        GrannyError(
+            code: "unsupported_media",
+            message: "Could not read a supported audio track from \(url.path).",
+            exitCode: .usageError,
+            hint: "Use a readable WAV, M4A, QTA, CAF, MP4, or MOV file with audio."
+        )
+    }
+
+    private static func stagingError(_ error: any Error) -> GrannyError {
+        GrannyError(
+            code: "audio_staging_failed",
+            message: "Could not write temporary audio: \(error.localizedDescription)",
             exitCode: .runtimeOrUncertainFailure
         )
     }

@@ -35,52 +35,86 @@ struct PermissionHostTrampolineInvocation {
 enum PermissionHostTrampolineWriter {
     typealias Execute = ([String], @escaping @Sendable (String) -> Void) throws -> PermissionHostOneShotResult
 
-    static func runOneShot(invocation: PermissionHostTrampolineInvocation, execute: Execute) -> Int32 {
-        try? write(Data("\(getpid())\n".utf8), to: invocation.paths[PermissionHostTrampolineFlag.pid])
-        let early = LineSink(handle: nil)
-        let result = capture { try execute(invocation.commandArguments, early.emit) }
+    typealias AsyncExecute = @Sendable (
+        [String], @escaping @Sendable (String) -> Void
+    ) async throws -> PermissionHostOneShotResult
+
+    static func run(invocation: PermissionHostTrampolineInvocation, execute: Execute) -> Int32 {
         do {
-            try write(early.collected + result.stdout, to: invocation.paths[PermissionHostTrampolineFlag.stdout])
-            try write(result.stderr, to: invocation.paths[PermissionHostTrampolineFlag.stderr])
-            // Written last: its presence tells the caller the other two files are complete.
-            try write(Data("\(result.exitCode)\n".utf8), to: invocation.paths[PermissionHostTrampolineFlag.exit])
+            let transport = try Transport(invocation: invocation)
+            defer { transport.close() }
+            let result: PermissionHostOneShotResult
+            do {
+                result = try execute(invocation.commandArguments, transport.sink.emit)
+            } catch {
+                result = PermissionHostOneShotResult(error: error)
+            }
+            return try transport.finish(result)
         } catch {
             return transportFailure(error)
         }
-        return result.exitCode
     }
 
-    static func runStreaming(
-        invocation: PermissionHostTrampolineInvocation,
-        streamPath: String,
-        execute: Execute
-    ) -> Int32 {
+    static func run(invocation: PermissionHostTrampolineInvocation, execute: AsyncExecute) async -> Int32 {
         do {
-            try write(Data("\(getpid())\n".utf8), to: invocation.paths[PermissionHostTrampolineFlag.pid])
+            let transport = try Transport(invocation: invocation)
+            defer { transport.close() }
+            let result: PermissionHostOneShotResult
+            do {
+                result = try await execute(invocation.commandArguments, transport.sink.emit)
+            } catch {
+                result = PermissionHostOneShotResult(error: error)
+            }
+            return try transport.finish(result)
         } catch {
             return transportFailure(error)
         }
-        guard let handle = FileHandle(forWritingAtPath: streamPath) else {
-            return transportFailure(CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: streamPath]))
-        }
-        defer { try? handle.close() }
-        let sink = LineSink(handle: handle)
-        let result = capture { try execute(invocation.commandArguments, sink.emit) }
-        try? handle.write(contentsOf: result.stdout)
-        if let stderrPath = invocation.paths[PermissionHostTrampolineFlag.stderr] {
-            try? write(result.stderr, to: stderrPath)
-        } else {
-            FileHandle.standardError.write(result.stderr)
-        }
-        try? write(Data("\(result.exitCode)\n".utf8), to: invocation.paths[PermissionHostTrampolineFlag.exit])
-        return result.exitCode
     }
 
-    private static func capture(_ body: () throws -> PermissionHostOneShotResult) -> PermissionHostOneShotResult {
-        do {
-            return try body()
-        } catch {
-            return PermissionHostOneShotResult(error: error)
+    private struct Transport {
+        let paths: [String: String]
+        let handle: FileHandle?
+        let sink: LineSink
+
+        init(invocation: PermissionHostTrampolineInvocation) throws {
+            paths = invocation.paths
+            let pid = Data("\(getpid())\n".utf8)
+            if let streamPath = paths[PermissionHostTrampolineFlag.stream] {
+                try write(pid, to: paths[PermissionHostTrampolineFlag.pid])
+                guard let stream = FileHandle(forWritingAtPath: streamPath) else {
+                    throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: streamPath])
+                }
+                handle = stream
+            } else {
+                try? write(pid, to: paths[PermissionHostTrampolineFlag.pid])
+                handle = nil
+            }
+            sink = LineSink(handle: handle)
+        }
+
+        func close() {
+            try? handle?.close()
+        }
+
+        func finish(_ result: PermissionHostOneShotResult) throws -> Int32 {
+            let stderrPath = paths[PermissionHostTrampolineFlag.stderr]
+            let exitPath = paths[PermissionHostTrampolineFlag.exit]
+            let status = Data("\(result.exitCode)\n".utf8)
+            if let handle {
+                try? handle.write(contentsOf: result.stdout)
+                if let stderrPath {
+                    try? write(result.stderr, to: stderrPath)
+                } else {
+                    FileHandle.standardError.write(result.stderr)
+                }
+                try? write(status, to: exitPath)
+            } else {
+                try write(sink.collected + result.stdout, to: paths[PermissionHostTrampolineFlag.stdout])
+                try write(result.stderr, to: stderrPath)
+                // Written last: its presence tells the caller the other two files are complete.
+                try write(status, to: exitPath)
+            }
+            return result.exitCode
         }
     }
 

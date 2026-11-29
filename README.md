@@ -4,7 +4,7 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 
 ## Where it stands
 
-Wave 1 core is implemented: `GrannyCore`, the lazy `ContactResolver`, the on-demand `Granny.app` Permission Host, `granny doctor`, `granny authorize`, `scripts/install-macos.sh`, and the `.claude-plugin` with its `granny-setup` skill. The repository also holds macOS CI, post-edit checks, repository and Apple Notes skills, the `photos` skill, and the platform architecture in [GLOSSARY.md](GLOSSARY.md) and [`docs/adr/`](docs/adr/). The Messages and Transcription domain modules come next.
+Wave 1 core is implemented: `GrannyCore`, the lazy `ContactResolver`, the on-demand `Granny.app` Permission Host, `granny doctor`, `granny authorize`, `scripts/install-macos.sh`, and the `.claude-plugin` with its `granny-setup` skill. The repository also holds macOS CI, post-edit checks, repository and Apple Notes skills, the `photos` skill, and the platform architecture in [GLOSSARY.md](GLOSSARY.md) and [`docs/adr/`](docs/adr/). Local file transcription is available through `granny transcribe`.
 
 ## Install
 
@@ -32,6 +32,15 @@ For the plugin route, install the `granny` plugin from this repository's Claude 
 The installer signs `Granny.app` with a persistent local certificate named `GrannySwift Local Code Signing`. Trust it for Code Signing when Keychain Access asks, so macOS privacy grants survive rebuilds.
 
 Then run `granny authorize` once in an interactive terminal for macOS privacy onboarding, and `granny doctor` to check the install. Compare its `version` and `commit` with `git rev-parse --short=12 HEAD` to catch a binary that lags the checkout.
+
+## Transcribe local files
+
+```bash
+granny transcribe recording.m4a
+granny transcribe --words --offline interview.mov
+```
+
+The command accepts WAV, M4A, QTA, CAF, MP4, and MOV files and returns compact JSON with the text and timed segments. Use `--words` to include word-level timestamps. Parakeet Ultra runs on-device without requiring macOS privacy grants or `Granny.app`. The first run downloads the model to the local cache. Use `--offline` once the model is cached to disable downloads.
 
 ## Development
 

@@ -12,11 +12,12 @@ struct GrannyOptions: ParsableArguments {
 
 protocol GrannyCommand: ParsableCommand {
     static var permissionRequirement: CommandPermissionRequirement { get }
+    var permissionRequirement: CommandPermissionRequirement { get }
     var options: GrannyOptions { get }
     func rendered(
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment
-    ) throws -> PermissionHostOneShotResult
+    ) async throws -> PermissionHostOneShotResult
 }
 
 /// Implemented by long-running streaming subcommands such as `granny messages watch`.
@@ -30,6 +31,8 @@ protocol GrannyStreamingCommand: GrannyCommand {
 
 extension GrannyCommand {
     static var permissionRequirement: CommandPermissionRequirement { .requiresPermissionHost(.oneShot) }
+
+    var permissionRequirement: CommandPermissionRequirement { Self.permissionRequirement }
 
     func response<Item: Encodable & Sendable>(
         _ results: [Item],
@@ -68,7 +71,7 @@ struct Granny: GrannyCommand {
         commandName: "granny",
         abstract: "Agent-first macOS integration CLI for Apple apps and media.",
         version: "\(GrannyCore.version) (\(GrannyCore.buildCommit))",
-        subcommands: [Doctor.self, Authorize.self]
+        subcommands: [Doctor.self, Authorize.self, Transcribe.self]
     )
 
     @OptionGroup var options: GrannyOptions
@@ -83,21 +86,31 @@ struct Granny: GrannyCommand {
         try response([String]())
     }
 
-    static func main() {
+    static func main() async {
         let arguments = Array(CommandLine.arguments.dropFirst())
-        let trampolined = PermissionHostTrampolineChild.handleIfTrampolined(arguments: arguments) { stripped, emit in
-            // LaunchServices does not forward the caller's terminal descriptors.
-            let callerTTY = stripped.last == callerTTYArgument && Bundle.main.bundleURL.pathExtension == "app"
-            let commandArguments = callerTTY ? Array(stripped.dropLast()) : stripped
-            return dispatch(arguments: commandArguments, isTrampolined: true, callerTTY: callerTTY, streamEmit: emit)
-        }
+        let trampolined = await PermissionHostTrampolineChild.handleIfTrampolined(
+            arguments: arguments,
+            execute: dispatchTrampolined
+        )
         if let trampolined {
             Foundation.exit(trampolined)
         }
-        let result = dispatch(arguments: arguments)
+        let result = await dispatch(arguments: arguments)
         FileHandle.standardOutput.write(result.stdout)
         FileHandle.standardError.write(result.stderr)
         Foundation.exit(result.exitCode)
+    }
+
+    private static func dispatchTrampolined(
+        arguments: [String],
+        emit: @escaping @Sendable (String) -> Void
+    ) async -> PermissionHostOneShotResult {
+        // LaunchServices does not forward the caller's terminal descriptors.
+        let callerTTY = arguments.last == callerTTYArgument && Bundle.main.bundleURL.pathExtension == "app"
+        let commandArguments = callerTTY ? Array(arguments.dropLast()) : arguments
+        return await dispatch(
+            arguments: commandArguments, isTrampolined: true, callerTTY: callerTTY, streamEmit: emit
+        )
     }
 
     private static func dispatch(
@@ -105,7 +118,7 @@ struct Granny: GrannyCommand {
         isTrampolined: Bool = false,
         callerTTY: Bool = false,
         streamEmit: (@Sendable (String) -> Void)? = nil
-    ) -> PermissionHostOneShotResult {
+    ) async -> PermissionHostOneShotResult {
         do {
             var parsed = try parseAsRoot(arguments)
             guard let command = parsed as? any GrannyCommand else {
@@ -127,10 +140,10 @@ struct Granny: GrannyCommand {
                     )
                     return PermissionHostOneShotResult(exitCode: exitCode, stdout: Data(), stderr: Data())
                 }
-                return try command.rendered(executionMode: .permissionHost, environment: environment)
+                return try await command.rendered(executionMode: .permissionHost, environment: environment)
             }
 
-            let requirement = type(of: command).permissionRequirement
+            let requirement = command.permissionRequirement
             let config = requirement == .zeroPermission ? GrannyConfig.default : try GrannyConfigLoader.load()
             let request = PermissionHostRequest(
                 requirement: requirement,
@@ -151,8 +164,8 @@ struct Granny: GrannyCommand {
                 )
                 return PermissionHostOneShotResult(exitCode: exitCode, stdout: Data(), stderr: Data())
             }
-            return try PermissionHostDispatcher().dispatchOneShot(request: request) {
-                try command.rendered(executionMode: executionMode, environment: environment)
+            return try await PermissionHostDispatcher().dispatchOneShot(request: request) {
+                try await command.rendered(executionMode: executionMode, environment: environment)
             }
         } catch {
             return result(for: error)

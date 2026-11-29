@@ -1,6 +1,15 @@
 {
-  "originHash" : "ea5f630e9d27e07a5954a6c2273deb75574912fd553faf98da479c3bfc5ac0b7",
+  "originHash" : "77fcff40574efa321bbb2714c6817d2915bcd5f67fe8ebc3c5da07648385e343",
   "pins" : [
+    {
+      "identity" : "fluidaudio",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/FluidInference/FluidAudio.git",
+      "state" : {
+        "revision" : "84f3724aa6fd7b53cb90360270acdf0276665fb4",
+        "version" : "0.18.5"
+      }
+    },
     {
       "identity" : "phonenumberkit",
       "kind" : "remoteSourceControl",
@@ -26,6 +35,15 @@
       "state" : {
         "revision" : "ef7d692fc6706e8f5628e26bcafaefa445c58a97",
         "version" : "0.65.1"
+      }
+    },
+    {
+      "identity" : "tsrp",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mattt/TSRP.git",
+      "state" : {
+        "revision" : "13a72fffd8673f64a1b244b050a69d7f2ccc0543",
+        "version" : "0.1.2"
       }
     }
   ],

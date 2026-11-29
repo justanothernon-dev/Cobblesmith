@@ -18,11 +18,23 @@ public struct TranscriptionService: Sendable {
         at url: URL,
         options: TranscriptionOptions = .init()
     ) async throws -> TranscriptionResultItem {
-        _ = (url, options)
-        throw GrannyError(
-            code: "not_implemented",
-            message: "TranscriptionService.transcribeFile is not implemented yet.",
-            exitCode: .runtimeOrUncertainFailure
-        )
+        let configuration = EngineConfiguration(offline: options.offline, diarize: options.diarize)
+        return try await MediaAudioDecoder.withStagedPCM(from: url, temporaryRoot: temporaryRoot) { staged in
+            try await engine.prepare(configuration: configuration)
+            try Task.checkCancellation()
+            let output = try await engine.transcribe(
+                stagedPCMURL: staged.url,
+                duration: staged.duration,
+                configuration: configuration
+            )
+            return TranscriptionResultItem(
+                file: url.path,
+                text: output.text,
+                duration: output.duration,
+                characters: output.text.count,
+                segments: output.segments,
+                words: options.includeWords ? output.words : nil
+            )
+        }
     }
 }
