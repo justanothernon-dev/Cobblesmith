@@ -71,6 +71,19 @@ public struct TranscriptionService: Sendable {
         return TranscriptionBatchResult(items: items, partialFailure: partialFailure)
     }
 
+    public func transcribeMemo(
+        matching queryOrID: String,
+        store: any VoiceMemosStore,
+        options: TranscriptionOptions = .init()
+    ) async throws -> TranscriptionResultItem {
+        _ = (queryOrID, store, options)
+        throw GrannyError(
+            code: "not_implemented",
+            message: "TranscriptionService.transcribeMemo is not implemented yet.",
+            exitCode: .runtimeOrUncertainFailure
+        )
+    }
+
     private func batchItem(
         url: URL,
         options: TranscriptionOptions,
