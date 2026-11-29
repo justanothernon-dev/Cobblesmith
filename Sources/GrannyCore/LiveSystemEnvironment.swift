@@ -68,6 +68,10 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         return status
     }
 
+    public func requestCalendarsAccess() throws -> CalendarsAccessStatus {
+        .notDetermined
+    }
+
     public func requestAccessibilityAccess() -> TCCGrantState {
         // Literal value of kAXTrustedCheckOptionPrompt, which Swift 6 imports as a shared mutable global.
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary

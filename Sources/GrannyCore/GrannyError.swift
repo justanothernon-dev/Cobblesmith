@@ -1,11 +1,12 @@
 import Foundation
 
-/// Candidate Contact Card or Voice Memo target returned when a query is ambiguous.
+/// Candidate Contact Card, Calendar, or Voice Memo target returned when a query is ambiguous.
 public struct GrannyCandidate: Codable, Sendable, Equatable {
     public let id: String
     public let displayName: String
     public let handles: [String]
     public let title: String?
+    public let source: String?
     public let date: Date?
     public let duration: TimeInterval?
     public let local: Bool?
@@ -15,6 +16,18 @@ public struct GrannyCandidate: Codable, Sendable, Equatable {
         self.displayName = displayName
         self.handles = handles
         self.title = nil
+        self.source = nil
+        self.date = nil
+        self.duration = nil
+        self.local = nil
+    }
+
+    public init(id: String, title: String, source: String) {
+        self.id = id
+        self.displayName = ""
+        self.handles = []
+        self.title = title
+        self.source = source
         self.date = nil
         self.duration = nil
         self.local = nil
@@ -31,6 +44,7 @@ public struct GrannyCandidate: Codable, Sendable, Equatable {
         self.displayName = ""
         self.handles = []
         self.title = title
+        self.source = nil
         self.date = date
         self.duration = duration
         self.local = local

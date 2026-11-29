@@ -53,6 +53,17 @@ public struct GrannyResponseEnvelope<Item: Encodable & Sendable>: Encodable, Sen
     }
 }
 
+/// Generic top-level JSON envelope allowing domain modules to supply typed metadata.
+public struct GrannyEnvelope<Meta: Encodable & Sendable, Item: Encodable & Sendable>: Encodable, Sendable {
+    public let meta: Meta
+    public let results: [Item]
+
+    public init(meta: Meta, results: [Item]) {
+        self.meta = meta
+        self.results = results
+    }
+}
+
 /// Compact plain-JSON encoder that preserves top-level envelope keys while omitting
 /// empty strings, empty arrays, nulls, and false booleans from nested object properties.
 public enum GrannyJSON {

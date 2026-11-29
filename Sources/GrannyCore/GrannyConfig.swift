@@ -33,6 +33,84 @@ public struct GrannyMessagesConfig: Codable, Sendable, Equatable {
     }
 }
 
+/// Day of the week used in Calendar selection rules (`mon` through `sun`).
+public enum CalendarWeekday: String, Codable, Sendable, Equatable, CaseIterable, Hashable {
+    case mon
+    case tue
+    case wed
+    case thu
+    case fri
+    case sat
+    case sun
+
+    /// Matches `Foundation.Calendar.Component.weekday` (Sunday = 1 ... Saturday = 7).
+    public var calendarWeekdayNumber: Int {
+        switch self {
+        case .sun: 1
+        case .mon: 2
+        case .tue: 3
+        case .wed: 4
+        case .thu: 5
+        case .fri: 6
+        case .sat: 7
+        }
+    }
+}
+
+/// Configured Calendar selection entry under `"calendar.calendars"`.
+public struct GrannyCalendarSelectionRule: Codable, Sendable, Equatable {
+    public let title: String
+    public let source: String?
+    public let days: [CalendarWeekday]?
+
+    public init(title: String, source: String? = nil, days: [CalendarWeekday]? = nil) {
+        self.title = title
+        self.source = source
+        self.days = days
+    }
+}
+
+/// Configured default write target under `"calendar.defaultCalendar"` (string title or object with optional source).
+public struct GrannyCalendarDefaultTarget: Codable, Sendable, Equatable {
+    public let title: String
+    public let source: String?
+
+    public init(title: String, source: String? = nil) {
+        self.title = title
+        self.source = source
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case title
+        case source
+    }
+
+    public init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer(), let title = try? single.decode(String.self) {
+            self.title = title
+            self.source = nil
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.source = try container.decodeIfPresent(String.self, forKey: .source)
+    }
+}
+
+/// Calendar-specific user defaults nested under `"calendar"` in `~/.config/granny/config.json`.
+public struct GrannyCalendarConfig: Codable, Sendable, Equatable {
+    public let calendars: [GrannyCalendarSelectionRule]?
+    public let defaultCalendar: GrannyCalendarDefaultTarget?
+
+    public init(
+        calendars: [GrannyCalendarSelectionRule]? = nil,
+        defaultCalendar: GrannyCalendarDefaultTarget? = nil
+    ) {
+        self.calendars = calendars
+        self.defaultCalendar = defaultCalendar
+    }
+}
+
 /// Persistent user configuration loaded from `~/.config/granny/config.json`.
 public struct GrannyConfig: Codable, Sendable, Equatable {
     public static let `default` = GrannyConfig()
@@ -40,21 +118,25 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
     public let direct: Bool
     public let writeHostIdleSeconds: Int
     public let messages: GrannyMessagesConfig
+    public let calendar: GrannyCalendarConfig?
 
     public init(
         direct: Bool = false,
         writeHostIdleSeconds: Int = 7200,
-        messages: GrannyMessagesConfig = .default
+        messages: GrannyMessagesConfig = .default,
+        calendar: GrannyCalendarConfig? = nil
     ) {
         self.direct = direct
         self.writeHostIdleSeconds = writeHostIdleSeconds
         self.messages = messages
+        self.calendar = calendar
     }
 
     private enum CodingKeys: String, CodingKey {
         case direct
         case writeHostIdleSeconds
         case messages
+        case calendar
     }
 
     public init(from decoder: Decoder) throws {
@@ -69,6 +151,10 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
             GrannyMessagesConfig.self,
             forKey: .messages
         ) ?? defaults.messages
+        self.calendar = try container.decodeIfPresent(
+            GrannyCalendarConfig.self,
+            forKey: .calendar
+        )
     }
 
     /// Resolves effective idle timeout in seconds (`nil` when `writeHostIdleTimeout` is `"never"`).
@@ -98,7 +184,8 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
                 autoMarkRead: autoMarkRead ?? self.messages.autoMarkRead,
                 defaultDryRun: defaultDryRun ?? self.messages.defaultDryRun,
                 writeHostIdleTimeout: writeHostIdleTimeout ?? self.messages.writeHostIdleTimeout
-            )
+            ),
+            calendar: self.calendar
         )
     }
 }
