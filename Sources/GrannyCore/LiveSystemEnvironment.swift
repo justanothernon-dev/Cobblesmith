@@ -131,7 +131,7 @@ public struct LiveSystemEnvironment: SystemEnvironment {
     }
 
     private static func requestEventKitAccess(
-        _ request: (EKEventStore, @escaping EKEventStoreRequestAccessCompletionHandler) -> Void
+        _ request: (EKEventStore, @escaping @Sendable (Bool, (any Error)?) -> Void) -> Void
     ) -> Bool {
         let store = EKEventStore()
         let completion = DispatchSemaphore(value: 0)
