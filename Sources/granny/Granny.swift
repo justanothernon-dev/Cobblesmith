@@ -3,6 +3,7 @@ import Foundation
 import GrannyCalendar
 import GrannyCore
 import GrannyMessages
+import GrannyReminders
 
 struct GrannyOptions: ParsableArguments {
     @Flag(
@@ -43,6 +44,7 @@ extension WarmHostCommand {
 struct WarmHostServices: Sendable {
     let contactResolver = ContactResolver(preferTargetedEmailLookups: false)
     let calendarStore = LiveEventKitCalendarStore()
+    let remindersActor = RemindersSerialActor()
 }
 
 struct WarmHostInvocation: Sendable {
@@ -137,6 +139,7 @@ struct Granny: GrannyCommand {
             Memos.self,
             CalendarCLI.self,
             ContactsCLI.self,
+            RemindersCLI.self,
             StopPermissionHost.self,
             ServePermissionHost.self
         ]

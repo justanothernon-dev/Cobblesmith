@@ -46,6 +46,30 @@ let targets: [Target] = [
         ],
         plugins: lint
     ),
+    .target(
+        name: "CReminderKit",
+        publicHeadersPath: "include",
+        cSettings: [
+            .headerSearchPath("Internal"),
+            .unsafeFlags(["-fobjc-arc-exceptions"])
+        ],
+        linkerSettings: [
+            .linkedFramework("Foundation")
+        ]
+    ),
+    .target(
+        name: "GrannyReminders",
+        dependencies: [
+            "GrannyCore",
+            "CReminderKit"
+        ],
+        linkerSettings: [
+            .linkedFramework("EventKit"),
+            .linkedFramework("CoreLocation"),
+            .linkedLibrary("sqlite3")
+        ],
+        plugins: lint
+    ),
     .executableTarget(
         name: "granny",
         dependencies: [
@@ -54,6 +78,7 @@ let targets: [Target] = [
             "GrannyTranscription",
             "GrannyCalendar",
             "GrannyContacts",
+            "GrannyReminders",
             .product(name: "ArgumentParser", package: "swift-argument-parser")
         ],
         plugins: lint
@@ -78,6 +103,11 @@ let targets: [Target] = [
         name: "GrannyContactsTests",
         dependencies: ["GrannyCore", "GrannyContacts"],
         plugins: lint
+    ),
+    .testTarget(
+        name: "GrannyRemindersTests",
+        dependencies: ["GrannyCore", "GrannyReminders", "CReminderKit"],
+        plugins: lint
     )
 ]
 
@@ -90,6 +120,7 @@ let package = Package(
         .library(name: "GrannyTranscription", targets: ["GrannyTranscription"]),
         .library(name: "GrannyCalendar", targets: ["GrannyCalendar"]),
         .library(name: "GrannyContacts", targets: ["GrannyContacts"]),
+        .library(name: "GrannyReminders", targets: ["GrannyReminders"]),
         .executable(name: "granny", targets: ["granny"])
     ],
     dependencies: [

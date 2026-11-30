@@ -135,19 +135,22 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
     public let writeHostIdleSeconds: Int
     public let messages: GrannyMessagesConfig
     public let calendar: GrannyCalendarConfig?
+    public let reminders: GrannyRemindersConfig?
 
     public init(
         direct: Bool = false,
         hostIdleTimeout: String? = nil,
         writeHostIdleSeconds: Int = 7200,
         messages: GrannyMessagesConfig = .default,
-        calendar: GrannyCalendarConfig? = nil
+        calendar: GrannyCalendarConfig? = nil,
+        reminders: GrannyRemindersConfig? = nil
     ) {
         self.hostIdleTimeout = hostIdleTimeout
         self.direct = direct
         self.writeHostIdleSeconds = writeHostIdleSeconds
         self.messages = messages
         self.calendar = calendar
+        self.reminders = reminders
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -156,6 +159,7 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
         case writeHostIdleSeconds
         case messages
         case calendar
+        case reminders
     }
 
     public init(from decoder: Decoder) throws {
@@ -174,6 +178,10 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
         self.calendar = try container.decodeIfPresent(
             GrannyCalendarConfig.self,
             forKey: .calendar
+        )
+        self.reminders = try container.decodeIfPresent(
+            GrannyRemindersConfig.self,
+            forKey: .reminders
         )
     }
 
@@ -206,7 +214,8 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
                 secondaryIdleTimeout: messages.secondaryIdleTimeout,
                 primaryInstance: messages.primaryInstance
             ),
-            calendar: self.calendar
+            calendar: self.calendar,
+            reminders: self.reminders
         )
     }
 }
