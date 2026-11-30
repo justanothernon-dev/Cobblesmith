@@ -25,7 +25,7 @@ public enum RemindersDateParser {
         now: Date = Date(),
         timeZone: TimeZone = .current
     ) throws -> ParsedReminderDate {
-        throw GrannyError(code: "unimplemented", message: "RemindersDateParser.parse is not yet implemented.")
+        try ReminderDateGrammar.parse(raw, now: now, timeZone: timeZone)
     }
 }
 
@@ -37,7 +37,7 @@ public enum RecurrenceBuilder {
         count: Int? = nil,
         timeZone: TimeZone = .current
     ) throws -> ReminderRecurrenceRecord {
-        throw GrannyError(code: "unimplemented", message: "RecurrenceBuilder.parse is not yet implemented.")
+        try RecurrenceGrammar.parse(expression, until: until, count: count, timeZone: timeZone)
     }
 }
 
