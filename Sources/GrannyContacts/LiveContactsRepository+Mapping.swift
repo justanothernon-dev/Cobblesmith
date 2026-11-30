@@ -34,7 +34,7 @@ extension LiveContactsRepository {
         return keys
     }
 
-    func compactCard(_ contact: CNContact) -> ContactsCompactCard {
+    func compactCard(_ contact: CNContact, normalizePhones: Bool = false) -> ContactsCompactCard {
         let names = [
             CNContactFormatter.string(from: contact, style: .fullName) ?? "",
             contact.nickname, contact.organizationName
@@ -42,13 +42,15 @@ extension LiveContactsRepository {
         return ContactsCompactCard(
             id: contact.identifier, displayName: names.first { !$0.isEmpty } ?? "",
             givenName: contact.givenName, familyName: contact.familyName, nickname: contact.nickname,
-            organizationName: contact.organizationName, phones: contact.phoneNumbers.map(phone),
+            organizationName: contact.organizationName, phones: contact.phoneNumbers.map {
+                phone($0, normalize: normalizePhones)
+            },
             emails: contact.emailAddresses.map(Self.scalar)
         )
     }
 
     func fullCard(_ contact: CNContact, groups: [String], includeNotes: Bool) -> ContactsFullCard {
-        let compact = compactCard(contact)
+        let compact = compactCard(contact, normalizePhones: true)
         return ContactsFullCard(
             id: compact.id, displayName: compact.displayName, givenName: compact.givenName,
             familyName: compact.familyName, middleName: contact.middleName, nickname: compact.nickname,
@@ -80,9 +82,11 @@ extension LiveContactsRepository {
         if changedFields.contains(.birthday) { contact.birthday = try ContactsBirthday.components(card.birthday) }
 
         if changedFields.contains(.phones) {
-            contact.phoneNumbers = Self.reusing(contact.phoneNumbers, for: card.phones, matching: phone) {
-                CNLabeledValue(label: Self.nativeLabel($0.label), value: CNPhoneNumber(stringValue: $0.value))
-            }
+            contact.phoneNumbers = Self.reusing(
+                contact.phoneNumbers, for: card.phones, matching: { phone($0, normalize: true) }, creating: {
+                    CNLabeledValue(label: Self.nativeLabel($0.label), value: CNPhoneNumber(stringValue: $0.value))
+                }
+            )
         }
         if changedFields.contains(.emails) {
             contact.emailAddresses = Self.reusing(
@@ -101,10 +105,10 @@ extension LiveContactsRepository {
         }
     }
 
-    private func phone(_ entry: CNLabeledValue<CNPhoneNumber>) -> ContactsLabeledPhone {
+    private func phone(_ entry: CNLabeledValue<CNPhoneNumber>, normalize: Bool) -> ContactsLabeledPhone {
         let raw = entry.value.stringValue
         return ContactsLabeledPhone(label: Self.displayLabel(entry.label), value: raw,
-                                    normalized: contactResolver.normalizeHandle(raw))
+                                    normalized: normalize ? contactResolver.normalizeHandle(raw) : "")
     }
 
     private static func scalar(_ entry: CNLabeledValue<NSString>) -> ContactsLabeledValue {

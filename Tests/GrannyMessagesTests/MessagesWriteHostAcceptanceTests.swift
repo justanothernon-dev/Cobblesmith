@@ -156,14 +156,14 @@ struct MessagesWriteHostAcceptanceTests {
 
     @Test("granny messages CLI exposes send, new, stop-host and rejects new --title with exit 2")
     func cliExposesSendNewStopHostAndRejectsTitle() throws {
-        let binaryURL = try WriteTestHelpers.locateGrannyExecutable()
-        let help = try WriteTestHelpers.runCLI(executable: binaryURL, arguments: ["messages", "--help"])
+        let binaryURL = try MessagesTestCLI.executable()
+        let help = try MessagesTestCLI.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("send"))
         #expect(help.stdout.contains("new"))
         #expect(help.stdout.contains("stop-host"))
 
-        let titleReject = try WriteTestHelpers.runCLI(
+        let titleReject = try MessagesTestCLI.run(
             executable: binaryURL,
             arguments: ["messages", "new", "--to", "+14155550921", "--text", "Hi", "--title", "Forbidden", "--direct"]
         )
@@ -183,7 +183,7 @@ struct MessagesWriteHostAcceptanceTests {
             socketURL: stateDir.appendingPathComponent("messages-write-host.sock", isDirectory: false),
             stateURL: stateDir.appendingPathComponent("messages-write-host.json", isDirectory: false)
         )
-        let binaryURL = try WriteTestHelpers.locateGrannyExecutable()
+        let binaryURL = try MessagesTestCLI.executable()
 
         let host = Process()
         host.executableURL = binaryURL
@@ -236,12 +236,6 @@ private final class WriteCounter: @unchecked Sendable {
 }
 
 private enum WriteTestHelpers {
-    static var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
 
     struct SendFixture {
         let service: MessagesWriteService
@@ -276,29 +270,5 @@ private enum WriteTestHelpers {
             runtime: runtime
         )
         return SendFixture(service: service, writeEngine: writeEngine, runtime: runtime)
-    }
-
-    static func locateGrannyExecutable() throws -> URL {
-        let candidates = [
-            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/granny"),
-            repoRoot.appendingPathComponent(".build/debug/granny")
-        ]
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        throw GrannyError(code: "binary_not_found", message: "Built granny executable not found.")
-    }
-
-    static func runCLI(executable: URL, arguments: [String]) throws -> (exitCode: Int32, stdout: String) {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        let outPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = Pipe()
-        try process.run()
-        process.waitUntilExit()
-        let out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return (process.terminationStatus, out)
     }
 }

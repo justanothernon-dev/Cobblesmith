@@ -23,7 +23,7 @@ func colorHex(_ color: CGColor?) -> String? {
     return String(format: "#%02X%02X%02X", rgb[0], rgb[1], rgb[2])
 }
 
-func eventRecord(_ event: EKEvent) throws -> CalendarEventRecord {
+func eventRecord(_ event: EKEvent, includeDetails: Bool = true) throws -> CalendarEventRecord {
     guard let id = event.eventIdentifier, let start = event.startDate, let end = event.endDate,
           let calendar = event.calendar, let source = calendar.source else {
         throw GrannyError(
@@ -40,8 +40,8 @@ func eventRecord(_ event: EKEvent) throws -> CalendarEventRecord {
         isDetached: event.isDetached, allDay: event.isAllDay, calendarId: calendar.calendarIdentifier,
         calendarTitle: calendar.title, source: source.title, location: event.location, notes: event.notes,
         url: event.url?.absoluteString, availability: availability(event.availability), isRecurring: recurring,
-        alarms: (event.alarms ?? []).map { alarm($0, relativeTo: start) },
-        recurrence: event.recurrenceRules?.first.flatMap(recurrence),
+        alarms: includeDetails ? (event.alarms ?? []).map { alarm($0, relativeTo: start) } : [],
+        recurrence: includeDetails ? event.recurrenceRules?.first.flatMap(recurrence) : nil,
         organizer: event.organizer.map(participant), attendees: (event.attendees ?? []).map(participant)
     )
 }

@@ -8,6 +8,7 @@ public protocol ContactsRepository: Sendable {
     func fetchHandleCards() throws -> [ContactsCompactCard]
     func fetchAllContacts(includeNotes: Bool) throws -> [ContactsFullCard]
     func fetchContact(id: String, includeNotes: Bool) throws -> ContactsFullCard?
+    func contactExists(id: String) throws -> Bool
     func createContact(_ card: ContactsFullCard) throws -> String
     func updateContact(_ card: ContactsFullCard) throws
     func updateContact(_ card: ContactsFullCard, replacing previous: ContactsFullCard) throws
@@ -15,6 +16,10 @@ public protocol ContactsRepository: Sendable {
 }
 
 public extension ContactsRepository {
+    func contactExists(id: String) throws -> Bool {
+        try fetchContact(id: id, includeNotes: false) != nil
+    }
+
     func fetchHandleCards() throws -> [ContactsCompactCard] {
         try fetchAllContacts(includeNotes: false).map {
             ContactsCompactCard(

@@ -275,6 +275,8 @@ if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
     "$launcher" doctor
     (
         smoke_home=$(mktemp -d /tmp/gwh-smoke-XXXXXX)
+        # Called by the subshell EXIT trap.
+        # shellcheck disable=SC2329
         cleanup_smoke() {
             HOME="$smoke_home" "$launcher" messages stop-host --force >/dev/null 2>&1 || true
             rm -rf "$smoke_home"
@@ -296,6 +298,9 @@ if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
     )
 fi
 publishing=0
+if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
+    "$launcher" messages stop-host >/dev/null 2>&1 || true
+fi
 
 link_skill() {
     local link=$1 target=$2 source=$3 canonical_target=$4 existing resolved parent

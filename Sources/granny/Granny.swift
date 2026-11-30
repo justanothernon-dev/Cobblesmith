@@ -38,6 +38,19 @@ extension GrannyCommand {
 
     var argumentsForPermissionHost: [String]? { nil }
 
+    func render<Meta, Item>(
+        meta: Meta, results: [Item], exitCode: GrannyExitCode,
+        preservingFalseFor falseKeys: Set<String>, preservingEmptyArraysFor arrayKeys: Set<String>
+    ) throws -> PermissionHostOneShotResult where Meta: Encodable & Sendable, Item: Encodable & Sendable {
+        let json = try GrannyJSON.encodeToString(
+            GrannyEnvelope(meta: meta, results: results), preservingFalseFor: falseKeys,
+            preservingEmptyArraysFor: arrayKeys
+        )
+        return PermissionHostOneShotResult(
+            exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8), stderr: Data()
+        )
+    }
+
     func response<Item: Encodable & Sendable>(
         _ results: [Item],
         commandName: String? = nil,

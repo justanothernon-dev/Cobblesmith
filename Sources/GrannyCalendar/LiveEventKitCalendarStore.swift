@@ -52,13 +52,17 @@ public final class LiveEventKitCalendarStore: CalendarStore {
                 }
                 return calendar
             }
-            return try events(in: store, from: startDate, to: endDate, calendars: calendars).map(eventRecord)
+            return try events(in: store, from: startDate, to: endDate, calendars: calendars).map {
+                try eventRecord($0, includeDetails: false)
+            }
         }
     }
 
     public func fetchEventCandidates(eventIdentifier: String, occurrenceDate: Date?) throws -> [CalendarEventRecord] {
         try read { store in
-            try eventCandidates(in: store, identifier: eventIdentifier, date: occurrenceDate).map(eventRecord)
+            try eventCandidates(in: store, identifier: eventIdentifier, date: occurrenceDate).map {
+                try eventRecord($0, includeDetails: true)
+            }
         }
     }
 
