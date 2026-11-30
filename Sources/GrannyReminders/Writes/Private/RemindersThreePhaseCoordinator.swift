@@ -50,10 +50,9 @@ extension RemindersPublicWriteCoordinator {
             do {
                 record = try publicWrite(store)
             } catch let error as GrannyError where Self.postDispatchUncertainCodes.contains(error.code) {
-                let rawSavedId = error.nextCommand?.split(separator: " ").last.map(String.init)
-                    ?? preserveTriggersFrom?.id ?? ""
-                let canonicalId = draft.nativeId ?? priorDetails?.id
-                    ?? recoveryIdentity(rawSavedId, listId: draft.list?.id)
+                // A failed create has no returned record. An identifier in an adapter hint
+                // cannot establish that a visible native Reminder is the one just created.
+                let canonicalId = draft.nativeId ?? priorDetails?.id ?? ""
                 let failed = draft.publicFields + fields
                     + unprovenTriggerFields(prior: priorDetails, canonicalId: canonicalId)
                 return uncertain(
@@ -73,13 +72,6 @@ extension RemindersPublicWriteCoordinator {
                 record: record, draft: draft, plan: plan, fields: fields, priorDetails: priorDetails
             )
         }
-    }
-
-    /// A public save can leave an alias as the only clue. A failed lookup must not turn it into a mutation hint.
-    private func recoveryIdentity(_ raw: String, listId: String?) -> String {
-        guard let uuid = RemindersIdentifier.normalizeUUID(raw) else { return "" }
-        guard let privateStore else { return uuid }
-        return (try? privateStore.resolveCanonicalAndAliasIds(uuid, listId: listId))?.nativeId ?? ""
     }
 
     /// After an uncertain public save, inspects the Reminder and restores triggers the save dropped. Returns

@@ -174,19 +174,18 @@ struct RemindersSplitIdentityEdgeTests {
         #expect(fixture.publicStore.createdCount == 1 && fixture.privateStore.lastPlan == nil)
     }
 
-    @Test func uncertainPublicCreateResolvesOnlyAProvenRecoveryIdentity() async throws {
+    @Test func uncertainPublicCreateCannotRecoverAnIDFromAnAdapterHint() async throws {
         let privateStore = SplitIdentityPrivateStore()
-        let firstAlias = "CCCCCCCC-0000-4000-8000-000000000001"
-        privateStore.nativesByList[Self.errands] = [firstAlias: Self.scheduledNative]
+        let firstHint = "CCCCCCCC-0000-4000-8000-000000000001"
+        privateStore.nativesByList[Self.errands] = [firstHint: Self.scheduledNative]
         let store = UnverifiedUpdatePublicStore(base: FakePublicRemindersStore(), uncertainCreate: true)
         let writes = RemindersWriteService(publicStore: store, privateStore: privateStore)
-        let first = try await writes.create(.init(title: "First", list: "Errands"))
-        #expect(first.results.first?.id == Self.scheduledNative)
-        privateStore.failIdentityReadback = true
-        let second = try await writes.create(.init(title: "Second", list: "Errands"))
-        let receipt = try #require(second.results.first)
-        #expect(receipt.status == "uncertain" && receipt.id == nil)
-        #expect(receipt.nextCommand == "granny reminders lists")
+        for list: String? in ["Errands", nil] {
+            let output = try await writes.create(.init(title: "Fixture", list: list))
+            let receipt = try #require(output.results.first)
+            #expect(receipt.status == "uncertain" && receipt.retrySafe == false && receipt.id == nil)
+            #expect(receipt.nextCommand == "granny reminders lists")
+        }
     }
 
     @Test func moveRefusesSubstitutedNativeSourceBeforeDispatch() async throws {

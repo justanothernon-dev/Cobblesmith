@@ -315,6 +315,7 @@ extension LiveEventKitRemindersStore {
     }
 
     private func saveAndReload(_ store: EKEventStore, _ reminder: EKReminder, moving: Bool) throws -> EKReminder {
+        let expectedListId = reminder.calendar?.calendarIdentifier
         let candidateId = RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
             ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier)
             ?? reminder.calendarItemIdentifier
@@ -339,7 +340,9 @@ extension LiveEventKitRemindersStore {
         let reloadedId = RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
             ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier)
             ?? reminder.calendarItemIdentifier
-        guard let reloaded = try? find(store, id: reminder.calendarItemIdentifier), reloaded.calendar != nil else {
+        let localId = reminder.calendarItemIdentifier
+        guard let expectedListId, let reloaded = store.calendarItem(withIdentifier: localId) as? EKReminder,
+              reloaded.calendarItemIdentifier == localId, reloaded.calendar?.calendarIdentifier == expectedListId else {
             throw unverified(reloadedId, detail: "could not be reloaded with its list afterwards")
         }
         return reloaded
