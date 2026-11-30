@@ -35,6 +35,41 @@ extension GrannyPhotosSuite.PhotosLibraryBridgeTests {
         }
     }
 
+    @Test func bridgeVerifiesOnlyVisiblePersonalAndSyncedAssets() throws {
+        let root = try Stage2WritesSupport.makeTempDir(prefix: "identity-sources")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: root)
+        let handle = try PhotosSQLiteTestBuilder.openReadWrite(
+            path: library.appendingPathComponent("database/Photos.sqlite").path
+        )
+        defer { sqlite3_close(handle) }
+        try PhotosSQLiteTestBuilder.exec(handle, """
+            ALTER TABLE ZASSET ADD COLUMN ZBUNDLESCOPE INTEGER;
+            ALTER TABLE ZASSET ADD COLUMN ZCOMPLETE INTEGER;
+            INSERT INTO ZASSET (ZUUID, ZDATECREATED, ZTRASHEDSTATE, ZBUNDLESCOPE, ZSAVEDASSETTYPE, ZCOMPLETE,
+                                ZHIDDEN, ZAVALANCHEUUID, ZAVALANCHEPICKTYPE, ZCOLLECTIONSHARE) VALUES
+                ('personal',   1, 0, 0,    3,    1,    0, NULL,    0, NULL),
+                ('burst',      2, 0, 0,    3,    1,    0, 'group', 2, NULL),
+                ('synced',     3, 0, 0,    6,    1,    0, NULL,    0, NULL),
+                ('defaults',   4, 0, NULL, NULL, NULL, 0, NULL,    0, NULL),
+                ('incomplete', 5, 0, 0,    3,    0,    0, NULL,    0, NULL),
+                ('scope',      6, 0, 2,    3,    1,    0, NULL,    0, NULL),
+                ('type',       7, 0, 0,    4,    1,    0, NULL,    0, NULL),
+                ('shared',     8, 0, 2,    4,    1,    0, NULL,    0, 10),
+                ('syndicated', 9, 0, 3,    12,   1,    0, NULL,    0, NULL),
+                ('hidden',    10, 0, 0,    3,    1,    1, NULL,    0, NULL);
+            """)
+        let expectedIDs: Set<String> = ["PERSONAL", "BURST", "SYNCED", "DEFAULTS"]
+        #expect(try Set(PhotosLibraryIdentityBridge.sampledAssetIDs(in: library)) == expectedIDs)
+        try PhotosLibraryIdentityBridge.verifySQLite(in: library, photoKitCount: expectedIDs.count, ids: expectedIDs)
+        #expect(throws: PhotosLibraryIdentityBridge.unverified) {
+            try PhotosLibraryIdentityBridge.verifySQLite(in: library, photoKitCount: expectedIDs.count, ids: ["SHARED"])
+        }
+        #expect(throws: PhotosLibraryIdentityBridge.unverified) {
+            try PhotosLibraryIdentityBridge.verifySQLite(in: library, photoKitCount: expectedIDs.count, ids: ["HIDDEN"])
+        }
+    }
+
     @Test func distinctBookmarkAndConventionalLibrariesBlockPhotoKit() throws {
         let root = try Stage2WritesSupport.makeTempDir(prefix: "ambiguous")
         defer { try? FileManager.default.removeItem(at: root) }

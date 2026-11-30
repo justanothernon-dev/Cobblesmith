@@ -33,11 +33,15 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
                 exitCode: .permissionOrGuardBlocked
             )
         }
-        let options = PhotoKitAssetLookup.fetchOptions()
+        let options = PHFetchOptions()
+        // macOS omits Touch ID–locked assets even when requested. Compare visible personal and synced assets.
+        options.includeHiddenAssets = false
+        options.includeAllBurstAssets = true
+        options.includeAssetSourceTypes = [.typeUserLibrary, .typeiTunesSynced]
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         let assets = PHAsset.fetchAssets(with: options)
         let sqliteSample = Set(sampledSQLiteAssetIDs)
-        let fetched = PhotoKitAssetLookup.find(Array(sqliteSample)).compactMap { $0 }
+        let fetched = PhotoKitAssetLookup.find(Array(sqliteSample), options: options).compactMap { $0 }
         guard Set(fetched.map { PhotosLibraryIdentityBridge.assetUUID($0.localIdentifier) }) == sqliteSample else {
             throw PhotosLibraryIdentityBridge.unverified
         }
