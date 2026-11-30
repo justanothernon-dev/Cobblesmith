@@ -63,6 +63,8 @@ BOOL CRKVerifyForwardedSetter(id receiver, SEL selector, CRKErrorOut error);
 - (id)_copyReminder:(id)item toListChangeItem:(id)change;
 - (id)_copyReminder:(id)item toReminderSubtaskContextChangeItem:(id)change;
 - (id)fetchReminderWithObjectID:(id)objectID error:(NSError **)error;
+- (id)fetchReminderWithDACalendarItemUniqueIdentifier:(NSString *)daID inList:(id)list error:(NSError **)error;
+- (id)fetchListSectionWithReminderID:(id)reminderID error:(NSError **)error;
 - (id)initWithEmoji:(NSString *)emoji;
 - (id)initWithEmblem:(NSString *)emblem;
 - (id)initWithDASymbolicColorName:(NSString *)name daHexString:(NSString *)hex ckSymbolicColorName:(NSString *)cloudName;

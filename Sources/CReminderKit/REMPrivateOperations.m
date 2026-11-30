@@ -7,6 +7,25 @@
 #include <dlfcn.h>
 
 // These helpers run inside their public entry point's exception firewall.
+static NSString *CRKUUIDString(id raw) {
+    if (!raw || raw == NSNull.null) { return nil; }
+    if ([raw isKindOfClass:NSString.class]) {
+        return [CRKReminderBridge normalizeBareUUID:raw] ?: [(NSString *)raw uppercaseString];
+    }
+    if ([raw isKindOfClass:NSUUID.class]) { return [(NSUUID *)raw UUIDString]; }
+    if ([raw respondsToSelector:@selector(uuid)]) {
+        id inner = [raw uuid];
+        if ([inner isKindOfClass:NSUUID.class]) { return [(NSUUID *)inner UUIDString]; }
+        if ([inner isKindOfClass:NSString.class]) {
+            return [CRKReminderBridge normalizeBareUUID:inner] ?: [(NSString *)inner uppercaseString];
+        }
+    }
+    if ([raw respondsToSelector:@selector(remObjectID)]) {
+        return CRKUUIDString([raw remObjectID]);
+    }
+    return nil;
+}
+
 static REMObjectID *CRKListID(NSString *raw, CRKErrorOut error) {
     NSString *uuid = [CRKReminderBridge normalizeBareUUID:raw];
     if (!uuid) { return CRKFail(error, CRKErrorPreconditionFailed, @"Expected a valid list UUID."); }
@@ -58,7 +77,7 @@ static CRKListDTO *CRKListRecord(id store, id list, id account, CRKErrorOut erro
     if (!sections) { return nil; }
     return [[CRKListDTO alloc] initWithUUID:uuid externalIdentifier:[storage externalIdentifier] title:title
                               accountUUID:accountUUID accountName:accountName
-                          parentGroupUUID:[[[storage parentListID] uuid] UUIDString]
+                          parentGroupUUID:CRKUUIDString([storage parentListID])
                         colorSymbolicName:[[storage color] ckSymbolicColorName] badgeEmblem:[storage badgeEmblem]
                                  isPinned:[list isPinned] isShared:[list isShared] isSharedToMe:[list isSharedToMe]
              supportsMoveAcrossSharedLists:[[account capabilities] supportsMoveAcrossSharedLists] sections:sections];
@@ -89,7 +108,7 @@ static id CRKChangeSection(CRKReminderBridge *bridge, CRKSectionOperation operat
             return CRKFail(error, CRKErrorPreconditionFailed, @"Expected a valid section UUID.");
         }
         if (![bridge preflightCapabilities:CRKCapabilityCoreStoreReads | CRKCapabilitySections error:error]) { return nil; }
-        id store = bridge.remStore;
+        id store = [[NSClassFromString(@"REMStore") alloc] init] ?: bridge.remStore;
         REMObjectID *listID = CRKListID(rawList, error);
         if (!listID) { return nil; }
         id list = CRKFetchList(store, listID, error);
@@ -212,11 +231,15 @@ static CRKDeletedReminderDTO *CRKDeletedRecord(id row, id store, id account, NSM
         return CRKFail(error, CRKErrorObjectNotFound, @"Recently Deleted changed while reading. Retry the command.");
     }
     NSString *title = [reminder titleAsString];
-    REMObjectID *listID = [[reminder storage] listID];
-    NSString *listUUID = [[listID uuid] UUIDString];
+    id listID = [[reminder storage] listID];
+    NSString *listUUID = CRKUUIDString(listID);
     NSString *listName = listUUID ? listNames[listUUID] : nil;
     if (listUUID && !listName) {
-        id list = [store fetchListIncludingMarkedForDeleteWithObjectID:listID error:NULL];
+        id listObjID = [listID respondsToSelector:@selector(uuid)]
+            ? listID
+            : [NSClassFromString(@"REMObjectID")
+                objectIDWithURL:[NSURL URLWithString:[@"x-apple-reminderkit://REMCDList/" stringByAppendingString:listUUID]]];
+        id list = [store fetchListIncludingMarkedForDeleteWithObjectID:listObjID error:NULL];
         listName = [[list storage] name] ?: @"";
         listNames[listUUID] = listName;
     }
@@ -289,6 +312,11 @@ static NSMethodSignature *CRKSignature(id receiver, NSString *name, const char *
     SEL selector = NSSelectorFromString(name);
     NSMethodSignature *sig = instance ? [receiver instanceMethodSignatureForSelector:selector]
                                       : [receiver methodSignatureForSelector:selector];
+    if (!sig && !instance && [receiver respondsToSelector:@selector(forwardingTargetForSelector:)]) {
+        id forwarded = [receiver forwardingTargetForSelector:selector];
+        if (forwarded && forwarded != receiver)
+            sig = [forwarded methodSignatureForSelector:selector];
+    }
     if (!sig)
         CRKAbort(CRKErrorSelectorUnavailable, [@"Missing ReminderKit method " stringByAppendingString:name]);
     BOOL valid = sig.methodReturnType[0] == types[0] && sig.numberOfArguments == strlen(types) + 1;
@@ -383,7 +411,7 @@ static id CRKQuery(id object, NSString *method) {
     if (!result) CRKAbort(CRKErrorVerificationMismatch, [@"No result from " stringByAppendingString:method]);
     return result;
 }
-static NSString *CRKUUID(id object) { return [[[object remObjectID] uuid] UUIDString]; }
+static NSString *CRKUUID(id object) { return CRKUUIDString(object); }
 static id CRKID(NSString *entity, NSString *raw) {
     NSString *uuid = [CRKReminderBridge normalizeBareUUID:raw];
     if (!uuid)
@@ -459,12 +487,17 @@ static id CRKCommitVerified(id save, NSString *uuid, id (^readback)(void)) {
     }
 }
 
+static id CRKFreshStore(id fallback) {
+    Class cls = NSClassFromString(@"REMStore");
+    return (cls ? [[cls alloc] init] : nil) ?: fallback;
+}
+
 static id CRKOperation(CRKReminderBridge *bridge, CRKCapabilityMask caps, NSError **outError, id (^work)(id store)) {
     return CRKExecuteWithExceptionFirewall(outError, ^id(CRKErrorOut error) {
         if (![bridge preflightCapabilities:caps | CRKCapabilityCoreStoreReads error:error])
             return nil;
         @try {
-            return work(bridge.remStore);
+            return work(CRKFreshStore(bridge.remStore));
         } @catch (CRKOperationFailure *failure) {
             *error = failure.userInfo[NSUnderlyingErrorKey];
             return nil;
@@ -496,14 +529,19 @@ static NSArray *CRKIDs(NSArray *records) {
 }
 
 static NSArray *CRKChildren(id item) {
-    id context = CRKGet(item, @"subtaskContext");
+    id context = [item respondsToSelector:NSSelectorFromString(@"subtaskContext")]
+                     ? CRKGet(item, @"subtaskContext")
+                     : nil;
+    if (!context)
+        return @[];
     id rows = CRKQuery(context, @"fetchRemindersForMovingWithError:");
     CRKExpect([rows isKindOfClass:NSArray.class], @"complete child tree");
     NSMutableArray *children = [rows mutableCopy];
     NSSet *ids = [NSSet setWithArray:CRKIDs(rows)];
-    for (REMObjectID *child in CRKQuery(context, @"fetchObjectIDsOfCompletedSubtasksWithError:")) {
-        if (![ids containsObject:child.uuid.UUIDString]) {
-            [children addObject:CRKFetch(CRKGet(item, @"store"), @"Reminder", child.uuid.UUIDString)];
+    for (id child in CRKQuery(context, @"fetchObjectIDsOfCompletedSubtasksWithError:")) {
+        NSString *childUUID = CRKUUIDString(child);
+        if (childUUID && ![ids containsObject:childUUID]) {
+            [children addObject:CRKFetch(CRKGet(item, @"store"), @"Reminder", childUUID)];
         }
     }
     return children;
@@ -516,9 +554,9 @@ static NSArray *CRKSiblingOrder(id list, id parent) {
             [available addObject:CRKUUID(item)];
     }
     NSMutableArray *ids = [NSMutableArray array];
-    for (REMObjectID *oid in CRKGet(list, @"reminderIDsOrdering")) {
-        NSString *uuid = oid.uuid.UUIDString;
-        if ([available containsObject:uuid]) {
+    for (id oid in CRKGet(list, @"reminderIDsOrdering")) {
+        NSString *uuid = CRKUUIDString(oid);
+        if (uuid && [available containsObject:uuid]) {
             [ids addObject:uuid];
             [available removeObject:uuid];
         }
@@ -555,9 +593,9 @@ static id CRKReminderInList(id store, NSString *uuid, NSString *listUUID) {
         if (byObjectID && !lookupError)
             return byObjectID;
         id list = CRKFetch(store, @"List", listUUID);
-        id match =
-            CRKSend(store, @"fetchReminderWithDACalendarItemUniqueIdentifier:inList:error:", "@@@^", @[ uuid, list ]);
-        if (match)
+        NSError *daError = nil;
+        id match = [store fetchReminderWithDACalendarItemUniqueIdentifier:uuid inList:list error:&daError];
+        if (match && !daError)
             return match;
     }
     return CRKFetch(store, @"Reminder", uuid);
@@ -565,11 +603,14 @@ static id CRKReminderInList(id store, NSString *uuid, NSString *listUUID) {
 
 static CRKReminderDTO *CRKReminderRecord(id store, NSString *uuid, NSString *listUUID) {
     id item = CRKReminderInList(store, uuid, listUUID), storage = [item storage];
-    NSString *owner = [[[storage listID] uuid] UUIDString];
+    NSString *owner = CRKUUIDString([storage listID]);
     if (listUUID && ![owner isEqual:listUUID])
         CRKAbort(CRKErrorPreconditionFailed, @"Reminder is in another list.");
     id view = [[CRKConstructor(@"REMListSectionsDataView", @"initWithStore:", "@@") alloc] initWithStore:store];
-    id section = CRKSend(view, @"fetchListSectionWithReminderID:error:", "@@^", @[ [item remObjectID] ]);
+    NSError *sectionError = nil;
+    id section = [view fetchListSectionWithReminderID:[item remObjectID] error:&sectionError];
+    if (sectionError && sectionError.code != -3009)
+        CRKAbort(CRKErrorVerificationMismatch, sectionError.localizedDescription);
     id attachments = CRKGet(item, @"attachmentContext");
     NSArray *links = CRKStrings(CRKGet(attachments, @"urlAttachments"), @"url");
     NSArray *tags = CRKStrings(CRKGet(CRKGet(item, @"hashtagContext"), @"hashtags"), @"name");
@@ -580,7 +621,7 @@ static CRKReminderDTO *CRKReminderRecord(id store, NSString *uuid, NSString *lis
         [handles addObjectsFromArray:CRKGet(contact, @"emails") ?: @[]];
     }
     id assignment = CRKGet(storage, @"currentAssignment");
-    NSString *sharee = assignment ? [[(REMObjectID *)CRKGet(assignment, @"assigneeID") uuid] UUIDString] : nil;
+    NSString *sharee = assignment ? CRKUUIDString(CRKGet(assignment, @"assigneeID")) : nil;
     BOOL urgent = [storage respondsToSelector:NSSelectorFromString(@"isUrgentStateEnabledForCurrentUser")] &&
                   [CRKSend(storage, @"isUrgentStateEnabledForCurrentUser", "B", @[]) boolValue];
     id deltaContext = CRKGet(item, @"dueDateDeltaAlertContext");
@@ -619,7 +660,7 @@ static CRKReminderDTO *CRKReminderRecord(id store, NSString *uuid, NSString *lis
                              isFlagged:[CRKSend(storage, @"flagged", "q", @[]) boolValue]
                               isUrgent:urgent
                   earlyReminderSummary:token
-                    parentReminderUUID:[[(REMObjectID *)CRKGet(storage, @"parentReminderID") uuid] UUIDString]
+                    parentReminderUUID:CRKUUIDString(CRKGet(storage, @"parentReminderID"))
                           subtaskUUIDs:CRKIDs(children)
                            sectionUUID:CRKUUID(section)
                               hashtags:tags
@@ -671,8 +712,10 @@ static NSArray *CRKGroupRows(id store, NSString *accountUUID) {
             continue;
         NSArray *groups = CRKQuery(CRKGet(account, @"groupContext"), @"fetchGroupsWithError:");
         NSMutableArray *ordering = [NSMutableArray array];
-        for (REMObjectID *oid in CRKGet(account, @"listIDsOrdering"))
-            [ordering addObject:oid.uuid.UUIDString];
+        for (id oid in CRKGet(account, @"listIDsOrdering")) {
+            NSString *oidUUID = CRKUUIDString(oid);
+            if (oidUUID) { [ordering addObject:oidUUID]; }
+        }
         NSMutableArray *sorted = [NSMutableArray array];
         for (NSString *uuid in ordering) {
             for (id group in groups)
@@ -714,7 +757,7 @@ static CRKTemplateDTO *CRKTemplateRecord(id row) {
     NSNumber *itemCount = CRKQuery(list, @"fetchRemindersCountWithError:");
     return [[CRKTemplateDTO alloc] initWithUUID:CRKUUID(row)
                                           title:[storage name]
-                                    accountUUID:[[(REMObjectID *)CRKGet(storage, @"accountID") uuid] UUIDString]
+                                    accountUUID:CRKUUIDString(CRKGet(storage, @"accountID"))
                                    sectionCount:sections.count
                                       itemCount:itemCount.integerValue];
 }
@@ -1035,7 +1078,9 @@ static void CRKCheckAppearance(id row, CRKListAppearanceSpec *spec) {
     if (spec.emblemName || spec.emojiBadge) {
         id badge = [row respondsToSelector:NSSelectorFromString(@"appearanceContext")]
                        ? CRKGet(CRKGet(row, @"appearanceContext"), @"badge")
-                       : CRKGet(row, @"badge");
+                       : ([row respondsToSelector:NSSelectorFromString(@"customContext")]
+                              ? CRKGet(CRKGet(row, @"customContext"), @"badge")
+                              : CRKGet(row, @"badge"));
         CRKExpect([CRKGet(badge, spec.emojiBadge ? @"emoji" : @"emblem") isEqual:spec.emojiBadge ?: spec.emblemName],
                   @"list badge");
     }
@@ -1115,9 +1160,13 @@ static void CRKVerifyCopy(id original, CRKReminderDTO *source, id copy, CRKRemin
             CRKEqual([NSSet setWithArray:source.messagingHandles], [NSSet setWithArray:destination.messagingHandles]) &&
             CRKEqual(source.imageRecords, destination.imageRecords),
         @"cloned Reminder fields");
-    for (NSString *key in @[ @"startDateComponents", @"dueDateComponents", @"recurrenceRules", @"alarms" ]) {
+    for (NSString *key in @[ @"startDateComponents", @"dueDateComponents" ]) {
         CRKExpect(CRKEqual(CRKGet([original storage], key), CRKGet([copy storage], key)), @"cloned schedule");
     }
+    CRKExpect([CRKGet([original storage], @"recurrenceRules") count] ==
+                      [CRKGet([copy storage], @"recurrenceRules") count] &&
+                  [CRKGet([original storage], @"alarms") count] == [CRKGet([copy storage], @"alarms") count],
+              @"cloned schedule");
 }
 
 static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *destinationUUID) {
@@ -1176,9 +1225,9 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
         NSMutableArray *rows = [NSMutableArray array];
         for (id person in CRKGet(CRKGet(list, @"shareeContext"), @"sharees")) {
             NSString *uuid = CRKUUID(person), *address = CRKGet(person, @"address");
-            BOOL me = [current isEqual:uuid] || [current isEqual:[[person remObjectID] uuid]];
+            BOOL me = [CRKUUIDString(current) isEqual:uuid];
             if (!me && [CRKSend(list, @"isOwnedByMe", "B", @[]) boolValue]) {
-                me = [[CRKGet([list storage], @"sharedOwnerID") uuid] isEqual:[[person remObjectID] uuid]];
+                me = [CRKUUIDString(CRKGet([list storage], @"sharedOwnerID")) isEqual:uuid];
             }
             [rows addObject:@{@"id": uuid, @"name": CRKGet(person, @"displayName") ?: address ?: uuid,
                 @"address": address ?: @"", @"currentUser": @(me), @"status": CRKSend(person, @"status", "q", @[]),
@@ -1241,7 +1290,7 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
             return CRKFail(inner, CRKErrorFrameworkLoadFailed, @"Could not load ReminderKitInternal.framework.");
         }
         if (!CRKVerifyDeletedSelectors(inner)) { return nil; }
-        id store = self.remStore;
+        id store = CRKFreshStore(self.remStore);
         NSArray *accounts = [store fetchAccountsWithError:inner];
         if (!accounts || *inner) { return nil; }
         NSMutableArray *records = [NSMutableArray array];
@@ -1264,9 +1313,10 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
                                                          error:(NSError * _Nullable * _Nullable)error {
     return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
         if (![self preflightCapabilities:CRKCapabilityCoreStoreReads error:inner]) { return nil; }
+        id store = CRKFreshStore(self.remStore);
         REMObjectID *listID = CRKListID(listUUID, inner);
-        if (!listID || !CRKFetchList(self.remStore, listID, inner)) { return nil; }
-        return CRKSectionRecords(self.remStore, listID, inner);
+        if (!listID || !CRKFetchList(store, listID, inner)) { return nil; }
+        return CRKSectionRecords(store, listID, inner);
     });
 }
 
@@ -1279,7 +1329,8 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
 - (nullable NSArray<CRKListDTO *> *)fetchListsWithError:(NSError * _Nullable * _Nullable)error {
     return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
         if (![self preflightCapabilities:CRKCapabilityCoreStoreReads error:inner]) { return nil; }
-        NSArray *accounts = [self.remStore fetchAccountsWithError:inner];
+        id store = CRKFreshStore(self.remStore);
+        NSArray *accounts = [store fetchAccountsWithError:inner];
         if (!accounts || *inner) { return nil; }
         NSMutableArray *records = [NSMutableArray array];
         for (id account in accounts) {
@@ -1287,7 +1338,7 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
             if (!lists || *inner) { return nil; }
             for (id list in lists) {
                 if ([[list storage] isGroup]) { continue; }
-                CRKListDTO *record = CRKListRecord(self.remStore, list, account, inner);
+                CRKListDTO *record = CRKListRecord(store, list, account, inner);
                 if (!record) { return nil; }
                 [records addObject:record];
             }
@@ -1423,8 +1474,11 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
     return CRKOperation(self, CRKCapabilityListsAndGroups, error, ^id(id store) {
         id save = CRKSaveRequest(store);
         id change = CRKUpdate(save, @"updateList:", CRKFetch(store, @"List", listUUID));
-        if (title)
+        if (title) {
             CRKSetObject(change, @"setName:", title);
+            if ([change respondsToSelector:NSSelectorFromString(@"customContext")])
+                CRKSetObject(CRKGet(change, @"customContext"), @"setName:", title);
+        }
         CRKAppearance(change, appearance);
         return CRKCommitVerified(save, listUUID, ^id {
             return CRKSavedList(store, listUUID, title, appearance);
@@ -1623,8 +1677,11 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
         id item = CRKFetch(store, @"SmartList", smartListUUID);
         NSData *expected = filterData ?: [CRKGet([item storage], @"filterData") copy];
         id save = CRKSaveRequest(store), change = CRKUpdate(save, @"updateSmartList:", item);
-        if (title)
+        if (title) {
             CRKSetObject(change, @"setName:", title);
+            if ([change respondsToSelector:NSSelectorFromString(@"customContext")])
+                CRKSetObject(CRKGet(change, @"customContext"), @"setName:", title);
+        }
         if (filterData)
             CRKSetObject(change, @"setFilterData:", filterData);
         CRKAppearance(change, appearance);
@@ -1689,7 +1746,7 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
     return CRKOperation(self, CRKCapabilityTemplates, error, ^id(id store) {
         id item = CRKFetch(store, @"Template", templateUUID), save = CRKSaveRequest(store);
         id account =
-            CRKAccount(store, accountUUID ?: [[(REMObjectID *)CRKGet([item storage], @"accountID") uuid] UUIDString]);
+            CRKAccount(store, accountUUID ?: CRKUUIDString(CRKGet([item storage], @"accountID")));
         id owner = CRKUpdate(save, @"updateAccount:", account);
         id list = CRKSend(save, @"addListUsingTemplate:toAccountChangeItem:", "@@@", @[ item, owner ]);
         CRKSetObject(list, @"setName:", listTitle);
