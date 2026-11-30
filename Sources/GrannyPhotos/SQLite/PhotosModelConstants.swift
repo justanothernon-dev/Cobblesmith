@@ -12,12 +12,12 @@ enum PhotosModelConstants {
         1: PhotoMediaFilter.panorama, 2: .live, 10: .screenshot, 101: .slomo, 102: .timelapse, 103: .screenRecording
     ]
 
-    static func assetScope(_ bundleScope: String) -> String {
+    static func assetScope(bundleScope: String, savedAssetType: String, collectionShare: String) -> String {
         """
         CASE
-          WHEN \(bundleScope) = 2 OR a.ZSAVEDASSETTYPE = 4 OR a.ZCOLLECTIONSHARE IS NOT NULL
+          WHEN \(bundleScope) = 2 OR \(savedAssetType) = 4 OR \(collectionShare) IS NOT NULL
             THEN '\(PhotoAssetScope.sharedAlbum.rawValue)'
-          WHEN \(bundleScope) = 3 OR a.ZSAVEDASSETTYPE = 12 THEN '\(PhotoAssetScope.syndicated.rawValue)'
+          WHEN \(bundleScope) = 3 OR \(savedAssetType) = 12 THEN '\(PhotoAssetScope.syndicated.rawValue)'
           ELSE '\(PhotoAssetScope.personal.rawValue)'
         END
         """
