@@ -26,13 +26,15 @@ struct PhotosSchemaResolver {
     let ratingProjection: String
     let utiProjection: String
     let modelVersion: Int
+    let placeProjection: String
+    let hasPeople: Bool
+    let collectionShareEntity: Int?
 
     init(_ store: PhotosSQLiteStore) throws {
         let tables = Set(try store.rows("SELECT name FROM sqlite_schema WHERE type = 'table'") { $0.string("name") })
         func columns(_ table: String, requiring required: Set<String>) throws -> Set<String> {
             guard tables.contains(table) else { throw Self.unsupported("Missing table \(table).") }
-            let names = Set(try store.rows("SELECT name FROM pragma_table_xinfo(?)", [table]) { $0.string("name") }
-                .compactMap { $0 })
+            let names = try store.columns(in: table)
             guard names.isSuperset(of: required) else {
                 throw Self.unsupported("Missing columns in \(table): \(required.subtracting(names).sorted()).")
             }
@@ -60,22 +62,29 @@ struct PhotosSchemaResolver {
         _ = try columns("ZKEYWORD", requiring: ["Z_PK", "ZTITLE"])
         _ = try columns("ZGENERICALBUM", requiring: ["Z_PK", "ZUUID", "ZTITLE", "ZKIND", "ZPARENTFOLDER",
                                                       "ZTRASHEDSTATE", "ZSTARTDATE", "ZENDDATE"])
-        _ = try columns("ZADDITIONALASSETATTRIBUTES", requiring: ["Z_PK", "ZORIGINALFILENAME", "ZTITLE",
+        let attributes = try columns("ZADDITIONALASSETATTRIBUTES", requiring: ["Z_PK", "ZORIGINALFILENAME", "ZTITLE",
                             "ZASSETDESCRIPTION", "ZTIMEZONENAME", "ZTIMEZONEOFFSET", "ZCAMERACAPTUREDEVICE"])
         _ = try columns("ZASSETDESCRIPTION", requiring: ["Z_PK", "ZLONGDESCRIPTION"])
         let asset = try columns("ZASSET", requiring: Self.assetColumns)
         ratingProjection = asset.contains("ZRATING") ? "a.ZRATING" : "NULL"
+        placeProjection = attributes.isSuperset(of: ["ZREVERSELOCATIONDATA", "ZREVERSELOCATIONDATAISVALID"])
+            ? "CASE WHEN x.ZREVERSELOCATIONDATAISVALID = 1 THEN x.ZREVERSELOCATIONDATA END" : "NULL"
+        hasPeople = tables.contains("ZPERSON") && tables.contains("ZDETECTEDFACE")
+        collectionShareEntity = tables.contains("ZSHARE") && asset.contains("ZCOLLECTIONSHARE")
+            ? try? entity("CollectionShare") : nil
         if tables.contains("ZINTERNALRESOURCE") {
             _ = try columns("ZINTERNALRESOURCE", requiring: ["Z_PK", "ZASSET", "ZCOMPACTUTI", "ZDATASTORESUBTYPE"])
-            utiProjection = """
-                coalesce(nullif(a.ZUNIFORMTYPEIDENTIFIER, ''), (
-                  SELECT r.ZCOMPACTUTI FROM ZINTERNALRESOURCE r WHERE r.ZASSET = a.Z_PK
-                  AND r.ZDATASTORESUBTYPE = 1 AND r.ZCOMPACTUTI IS NOT NULL ORDER BY r.Z_PK LIMIT 1))
-                """
+            utiProjection = Self.resourceUTI
         } else {
             utiProjection = "a.ZUNIFORMTYPEIDENTIFIER"
         }
     }
+
+    private static let resourceUTI = """
+        coalesce(nullif(a.ZUNIFORMTYPEIDENTIFIER, ''), (
+          SELECT r.ZCOMPACTUTI FROM ZINTERNALRESOURCE r WHERE r.ZASSET = a.Z_PK
+          AND r.ZDATASTORESUBTYPE = 1 AND r.ZCOMPACTUTI IS NOT NULL ORDER BY r.Z_PK LIMIT 1))
+        """
 
     private static let assetColumns: Set<String> = [
         "Z_PK", "ZUUID", "ZKIND", "ZKINDSUBTYPE", "ZFILENAME", "ZUNIFORMTYPEIDENTIFIER", "ZADDITIONALATTRIBUTES",
