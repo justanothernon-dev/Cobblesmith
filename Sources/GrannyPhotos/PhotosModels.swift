@@ -224,3 +224,46 @@ public struct PhotoAssetSummary: Codable, Sendable, Equatable, Identifiable {
         self.location = location
     }
 }
+extension PhotoAssetSummary {
+    init(row: PhotoSQLRow) throws {
+        guard let uuid = row.string("ZUUID"), let filename = row.string("ZFILENAME"),
+              let json = row.string("keywords"),
+              let keywords = try? JSONDecoder().decode([String].self, from: Data(json.utf8)) else {
+            throw PhotosSchemaResolver.unsupported("Could not decode Media Asset metadata.")
+        }
+        let mediaKind = switch row.integer("ZKIND") {
+        case 0: "image"
+        case 1: "video"
+        default: "unknown"
+        }
+        let uti = CompactUTITable.identifier(row.string("uti"))
+        self.init(
+            id: uuid.uppercased(), filename: filename, originalFilename: row.string("ZORIGINALFILENAME"),
+            mediaKind: mediaKind, uti: uti, subtypes: PhotosModelConstants.subtypes(row, uti: uti),
+            creationDate: row.date("ZDATECREATED"), width: row.integer("ZWIDTH"), height: row.integer("ZHEIGHT"),
+            duration: row.number("ZDURATION"), title: row.string("ZTITLE"), caption: row.string("ZLONGDESCRIPTION"),
+            keywords: keywords, rating: row.integer("rating"), isFavorite: row.integer("ZFAVORITE") == 1,
+            isHidden: (row.integer("ZHIDDEN") ?? 0) != 0, isEdited: (row.integer("ZADJUSTMENTSSTATE") ?? 0) != 0,
+            isBurst: row.string("ZAVALANCHEUUID") != nil, burstCount: row.integer("burstCount"),
+            location: PhotosModelConstants.coordinate(row)
+        )
+    }
+}
+
+extension PhotoAssetDetail {
+    init(row: PhotoSQLRow, albumPaths: [String], burstMembers: [String]) throws {
+        let asset = try PhotoAssetSummary(row: row)
+        self.init(
+            id: asset.id, filename: asset.filename, originalFilename: asset.originalFilename,
+            mediaKind: asset.mediaKind, uti: asset.uti, subtypes: asset.subtypes, creationDate: asset.creationDate,
+            modificationDate: row.date("ZMODIFICATIONDATE"), addedDate: row.date("ZADDEDDATE"),
+            timezoneName: row.string("ZTIMEZONENAME"), timezoneOffsetSeconds: row.integer("ZTIMEZONEOFFSET"),
+            width: asset.width, height: asset.height, orientation: row.integer("ZORIENTATION"),
+            duration: asset.duration, title: asset.title, caption: asset.caption, keywords: asset.keywords,
+            rating: asset.rating,
+            isFavorite: asset.isFavorite, isHidden: asset.isHidden, isEdited: asset.isEdited, location: asset.location,
+            albums: albumPaths, burstId: row.string("ZAVALANCHEUUID"),
+            isBurstPick: asset.isBurst && row.integer("isPick") == 1, burstMemberIds: burstMembers
+        )
+    }
+}

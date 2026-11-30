@@ -15,7 +15,8 @@ public struct DoctorService: Sendable {
         var remediations = permissions.manualSteps(
             for: settingsTarget,
             includeOnDemandAutomation: false,
-            includeCalendarsStep: false
+            includeCalendarsStep: false,
+            photosAuthorizeCommand: executionMode == .direct ? "granny authorize --direct" : "granny authorize"
         )
 
         if snapshot.signatureKind == .unsigned || snapshot.signatureKind == .adhoc {
@@ -81,6 +82,10 @@ public struct AuthorizeService: Sendable {
         if calendarsPrompted {
             _ = try environment.requestCalendarsAccess()
         }
+        let photosPrompted = before.photos == .notDetermined
+        if photosPrompted {
+            _ = try environment.requestPhotosAccess()
+        }
         let accessibilityPrompted = before.accessibility != .granted
         if accessibilityPrompted {
             _ = environment.requestAccessibilityAccess()
@@ -92,6 +97,7 @@ public struct AuthorizeService: Sendable {
             after: after,
             contactsPrompted: contactsPrompted,
             calendarsPrompted: calendarsPrompted,
+            photosPrompted: photosPrompted,
             accessibilityPrompted: accessibilityPrompted,
             manualSteps: after.manualSteps(for: settingsTarget, includeOnDemandAutomation: true)
         )
@@ -102,12 +108,18 @@ extension PermissionSummary {
     func manualSteps(
         for settingsTarget: String,
         includeOnDemandAutomation: Bool,
-        includeCalendarsStep: Bool = true
+        includeCalendarsStep: Bool = true,
+        photosAuthorizeCommand: String? = nil
     ) -> [String] {
         let settings = "System Settings > Privacy & Security"
         var steps: [String] = []
         if includeCalendarsStep && calendars != .granted {
             steps.append("Enable Full Access for \(settingsTarget) in \(settings) > Calendars.")
+        }
+        if photos == .notDetermined, let command = photosAuthorizeCommand {
+            steps.append("Run \(command) in an interactive terminal to request Photos Read/Write access.")
+        } else if photos != .granted {
+            steps.append("Enable Full Access for \(settingsTarget) in \(settings) > Photos.")
         }
         if fullDiskAccess != .granted {
             steps.append("Add or enable \(settingsTarget) in \(settings) > Full Disk Access.")

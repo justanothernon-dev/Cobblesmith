@@ -137,6 +137,7 @@ struct Granny: GrannyCommand {
             Memos.self,
             CalendarCLI.self,
             ContactsCLI.self,
+            PhotosCLI.self,
             StopPermissionHost.self,
             ServePermissionHost.self
         ]

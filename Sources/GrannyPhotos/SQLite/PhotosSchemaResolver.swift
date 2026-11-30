@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from LadderKit's PhotosDatabase.swift.
+// Modified for GrannySwift: resolve entity IDs, validate join columns and reject unsupported model versions.
+// Keyword and optional-column probes also follow PhotosExporter and PhotosImportChecker (MIT).
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import Foundation
+import GrannyCore
+
+/// Resolve Core Data relationship names from entity IDs, then verify the physical tables and columns.
+struct PhotosSchemaResolver {
+    let albumTable: String
+    let albumColumn: String
+    let keywordColumn: String
+    let ratingProjection: String
+    let utiProjection: String
+    let modelVersion: Int
+
+    init(_ store: PhotosSQLiteStore) throws {
+        let tables = Set(try store.rows("SELECT name FROM sqlite_schema WHERE type = 'table'") { $0.string("name") })
+        func columns(_ table: String, requiring required: Set<String>) throws -> Set<String> {
+            guard tables.contains(table) else { throw Self.unsupported("Missing table \(table).") }
+            let names = Set(try store.rows("SELECT name FROM pragma_table_xinfo(?)", [table]) { $0.string("name") }
+                .compactMap { $0 })
+            guard names.isSuperset(of: required) else {
+                throw Self.unsupported("Missing columns in \(table): \(required.subtracting(names).sorted()).")
+            }
+            return names
+        }
+        _ = try columns("Z_METADATA", requiring: ["Z_VERSION", "Z_PLIST"])
+        modelVersion = try Self.modelVersion(store)
+        _ = try columns("Z_PRIMARYKEY", requiring: ["Z_ENT", "Z_NAME"])
+        func entity(_ name: String) throws -> Int {
+            let ids = try store.rows("SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = ?", [name]) { $0.integer("Z_ENT") }
+            guard ids.count == 1, let id = ids[0], id > 0 else { throw Self.unsupported("Invalid entity \(name).") }
+            return id
+        }
+        let album = try entity("Album")
+        albumTable = "Z_\(album)ASSETS"
+        albumColumn = "Z_\(album)ALBUMS"
+        keywordColumn = "Z_\(try entity("Keyword"))KEYWORDS"
+        guard try entity("AdditionalAssetAttributes") == 1, try entity("Asset") == 3 else {
+            throw Self.unsupported("Unexpected asset or attributes entity number.")
+        }
+        _ = try columns(albumTable, requiring: [albumColumn, "Z_3ASSETS", "Z_FOK_3ASSETS"])
+        let keywordColumns = try columns("Z_1KEYWORDS", requiring: ["Z_1ASSETATTRIBUTES", keywordColumn])
+        let relationships = keywordColumns.filter { $0.wholeMatch(of: /Z_[0-9]+KEYWORDS/) != nil }
+        guard relationships == [keywordColumn] else { throw Self.unsupported("Ambiguous keyword relationship.") }
+        _ = try columns("ZKEYWORD", requiring: ["Z_PK", "ZTITLE"])
+        _ = try columns("ZGENERICALBUM", requiring: ["Z_PK", "ZUUID", "ZTITLE", "ZKIND", "ZPARENTFOLDER",
+                                                      "ZTRASHEDSTATE", "ZSTARTDATE", "ZENDDATE"])
+        _ = try columns("ZADDITIONALASSETATTRIBUTES", requiring: ["Z_PK", "ZORIGINALFILENAME", "ZTITLE",
+                            "ZASSETDESCRIPTION", "ZTIMEZONENAME", "ZTIMEZONEOFFSET", "ZCAMERACAPTUREDEVICE"])
+        _ = try columns("ZASSETDESCRIPTION", requiring: ["Z_PK", "ZLONGDESCRIPTION"])
+        let asset = try columns("ZASSET", requiring: Self.assetColumns)
+        ratingProjection = asset.contains("ZRATING") ? "a.ZRATING" : "NULL"
+        if tables.contains("ZINTERNALRESOURCE") {
+            _ = try columns("ZINTERNALRESOURCE", requiring: ["Z_PK", "ZASSET", "ZCOMPACTUTI", "ZDATASTORESUBTYPE"])
+            utiProjection = """
+                coalesce(nullif(a.ZUNIFORMTYPEIDENTIFIER, ''), (
+                  SELECT r.ZCOMPACTUTI FROM ZINTERNALRESOURCE r WHERE r.ZASSET = a.Z_PK
+                  AND r.ZDATASTORESUBTYPE = 1 AND r.ZCOMPACTUTI IS NOT NULL ORDER BY r.Z_PK LIMIT 1))
+                """
+        } else {
+            utiProjection = "a.ZUNIFORMTYPEIDENTIFIER"
+        }
+    }
+
+    private static let assetColumns: Set<String> = [
+        "Z_PK", "ZUUID", "ZKIND", "ZKINDSUBTYPE", "ZFILENAME", "ZUNIFORMTYPEIDENTIFIER", "ZADDITIONALATTRIBUTES",
+        "ZWIDTH", "ZHEIGHT", "ZORIENTATION", "ZDURATION", "ZDATECREATED", "ZMODIFICATIONDATE", "ZADDEDDATE",
+        "ZFAVORITE", "ZHIDDEN", "ZTRASHEDSTATE", "ZADJUSTMENTSSTATE", "ZLATITUDE", "ZLONGITUDE", "ZSPATIALTYPE",
+        "ZAVALANCHEUUID", "ZAVALANCHEPICKTYPE"
+    ]
+
+    private static func modelVersion(_ store: PhotosSQLiteStore) throws -> Int {
+        let sql = "SELECT Z_PLIST FROM Z_METADATA ORDER BY Z_VERSION DESC LIMIT 1"
+        guard let blob = try store.rows(sql, map: { $0.blob("Z_PLIST") }).first ?? nil,
+              let plist = try? PropertyListSerialization.propertyList(from: blob, format: nil) as? [String: Any],
+              let raw = plist["PLModelVersion"],
+              let version = versionNumber(raw),
+              (19_063...19_999).contains(version) || (270_000_000...270_999_999).contains(version) else {
+            throw unsupported("Expected a macOS 26 or 27 Photos model in the latest metadata.")
+        }
+        return version
+    }
+
+    private static func versionNumber(_ raw: Any) -> Int? {
+        if let string = raw as? String {
+            guard string.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            return Int(string)
+        }
+        return raw as? Int
+    }
+
+    static func unsupported(_ reason: String) -> GrannyError {
+        GrannyError(code: "unsupported_photos_schema", message: reason, exitCode: .permissionOrGuardBlocked)
+    }
+}
