@@ -8,6 +8,7 @@ final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendabl
     typealias DetailsHook = (ReminderRecord, Int) throws -> ReminderRecord?
 
     let base = FakePrivateRemindersStore()
+    var failIdentityReadback = false
     var nativesByList: [String: [String: String]] = [:]
     var nativeByAlias: [String: String] = [:]
     var detailsHook: DetailsHook?
@@ -32,11 +33,20 @@ final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendabl
 
     func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws
         -> (nativeId: String, aliasId: String?)? {
+        if failIdentityReadback { throw GrannyError(code: "verification_mismatch", message: "Unloaded alerts.") }
         guard let normalized = RemindersIdentifier.normalizeUUID(rawId) else { return nil }
         if let listId, let native = nativesByList[listId]?[normalized] { return (native, normalized) }
         if let native = nativeByAlias[normalized] { return (native, normalized) }
         if let alias = nativeByAlias.first(where: { $0.value == normalized })?.key { return (normalized, alias) }
         return (normalized, nil)
+    }
+
+    func nativeIdentifiers(for items: [ReminderRecord]) throws -> [String: [String: String]] {
+        var result = nativesByList
+        for item in items where result[item.listId]?[item.id] == nil {
+            result[item.listId, default: [:]][item.id] = nativeByAlias[item.id]
+        }
+        return result
     }
 
     func preflightCapabilities(_ required: ReminderKitCapabilities) throws { preflights.append(required) }

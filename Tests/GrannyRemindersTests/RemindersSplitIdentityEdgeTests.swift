@@ -68,7 +68,10 @@ struct RemindersSplitIdentityEdgeTests {
         let publicStore = fixture.publicStore
         let privateStore = fixture.privateStore
         let service = fixture.service
-        privateStore.nativeByAlias[Self.parent] = "BBBBBBBB-1111-4000-8000-000000000001"
+        privateStore.nativeByAlias[Self.parent] = Self.child
+        await #expect {
+            _ = try await service.delete(targets: [Self.child])
+        } throws: { ($0 as? GrannyError)?.code == "ambiguous_target" }
         await #expect {
             _ = try await service.update(.init(targetId: "BBBBBBBB", newTitle: "Wrong record"))
         } throws: { error in
@@ -150,6 +153,7 @@ struct RemindersSplitIdentityEdgeTests {
         let fixture = Fixture()
         let publicStore = UnverifiedUpdatePublicStore(base: fixture.publicStore, uncertainDelete: true)
         let service = RemindersWriteService(publicStore: publicStore, privateStore: fixture.privateStore)
+        fixture.privateStore.failIdentityReadback = true
         let output = try await service.delete(targets: [Self.duplicateNative])
         let receipt = try #require(output.results.first)
         #expect(receipt.status == "uncertain" && receipt.retrySafe == false)

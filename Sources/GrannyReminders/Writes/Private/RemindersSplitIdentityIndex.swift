@@ -1,6 +1,15 @@
 import Foundation
 import GrannyCore
 
+struct ResolvedReminderTarget: Sendable {
+    let publicRecord: ReminderRecord
+    let nativeId: String
+
+    var nativeRecord: ReminderRecord {
+        publicRecord.merging(privateFields: publicRecord, nativeId: nativeId)
+    }
+}
+
 /// Phase 0 Reminder lookup across both identifier namespaces: the public `EventKit` identifier each item carries
 /// and its native `ReminderKit` UUID, which differ on accounts outside iCloud. Runs on the Reminders serial actor.
 struct RemindersSplitIdentityIndex {
@@ -13,21 +22,24 @@ struct RemindersSplitIdentityIndex {
         self.privateStore = privateStore
     }
 
-    /// Resolves a full identifier or a hex prefix. A prefix is matched against both namespaces of every item, so
-    /// one that fits two different Reminders is ambiguous even when each match is in a different namespace.
-    mutating func reminder(id raw: String) throws -> ReminderRecord {
+    /// Match both namespaces even for full UUIDs. An exact alias can be another Reminder's native ID.
+    mutating func reminder(id raw: String) throws -> ResolvedReminderTarget {
         let query = try RemindersIdentifier.Query(raw)
-        guard let privateStore else { return try RemindersWriteTargets.reminder(id: raw, in: items) }
-        if query.exact != nil {
-            do {
-                return try RemindersWriteTargets.reminder(id: raw, in: items)
-            } catch let error as GrannyError where error.code == "not_found" {
-                // A full native UUID may have a different public ID in this list.
-            }
-        }
-        let natives = try natives ?? privateStore.nativeIdentifiers(for: items)
-        self.natives = natives
-        return try query.resolve(in: items, id: \.id, nativeId: { natives[$0.listId]?[$0.id] },
-                                 candidate: RemindersWriteTargets.candidate)
+        let ids = try nativeIdentifiers()
+        let result = try query.resolve(in: items, id: \.id, nativeId: { ids[$0.listId]?[$0.id] },
+                                       candidate: RemindersWriteTargets.candidate)
+        return .init(publicRecord: result, nativeId: ids[result.listId]?[result.id] ?? result.id)
+    }
+
+    mutating func target(for record: ReminderRecord) throws -> ResolvedReminderTarget {
+        let id = try nativeIdentifiers()[record.listId]?[record.id] ?? record.id
+        return .init(publicRecord: record, nativeId: id)
+    }
+
+    private mutating func nativeIdentifiers() throws -> [String: [String: String]] {
+        if let natives { return natives }
+        let ids = try privateStore?.nativeIdentifiers(for: items) ?? [:]
+        natives = ids
+        return ids
     }
 }

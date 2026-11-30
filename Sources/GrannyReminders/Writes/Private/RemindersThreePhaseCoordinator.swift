@@ -26,7 +26,7 @@ extension RemindersPublicWriteCoordinator {
         }
         if let parent = request.parentId {
             let item = try await resolveTarget(.init(targetId: parent, account: request.account))
-            return try await scopedList(item.listId)
+            return try await scopedList(item.publicRecord.listId)
         }
         if let id = try await run({ try $0.defaultListId() }) {
             return try await scopedList(id, account: request.account)
@@ -52,7 +52,7 @@ extension RemindersPublicWriteCoordinator {
             } catch let error as GrannyError where Self.postDispatchUncertainCodes.contains(error.code) {
                 let rawSavedId = error.nextCommand?.split(separator: " ").last.map(String.init)
                     ?? preserveTriggersFrom?.id ?? ""
-                let canonicalId = priorDetails?.id
+                let canonicalId = draft.nativeId ?? priorDetails?.id
                     ?? (try? privateStore?.resolveCanonicalAndAliasIds(rawSavedId, listId: nil))?.nativeId
                     ?? rawSavedId
                 let failed = draft.publicFields + fields
@@ -111,28 +111,20 @@ extension RemindersPublicWriteCoordinator {
         }
         var effectivePlan = plan
         var effectiveFields = fields
-        var full = record
-        if let resolved = try? privateStore.resolveCanonicalAndAliasIds(record.id, listId: record.listId) {
-            full = ReminderRecord(
-                id: resolved.nativeId, title: record.title, listId: record.listId,
-                listTitle: record.listTitle, account: record.account, completed: record.completed,
-                completionDate: record.completionDate, dueDate: record.dueDate, startDate: record.startDate,
-                allDay: record.allDay, priority: record.priority, notes: record.notes, url: record.url,
-                alarms: record.alarms, recurrence: record.recurrence,
-                deepLink: RemindersIdentifier.reminderDeepLink(for: resolved.nativeId)
-            )
-        }
+        let nativeId = draft.nativeId
+            ?? (try? privateStore.resolveCanonicalAndAliasIds(record.id, listId: record.listId))?.nativeId
+        var full = record.merging(privateFields: record, nativeId: nativeId)
         do {
             if let prior = priorDetails {
-                let afterPublic = try privateStore.reminderDetails(record)
+                let afterPublic = try privateStore.reminderDetails(full)
                 full = record.merging(privateFields: afterPublic)
                 restoreDroppedTriggers(
-                    into: &effectivePlan, fields: &effectiveFields, record: record,
+                    into: &effectivePlan, fields: &effectiveFields, record: full,
                     prior: prior, afterPublic: afterPublic
                 )
             }
             if var toApply = effectivePlan {
-                toApply.reminderId = record.id
+                toApply.reminderId = full.id
                 toApply.listId = record.listId
                 let saved = try privateStore.applyReminderMutation(toApply)
                 try toApply.verify(saved)
@@ -203,8 +195,8 @@ extension RemindersPublicWriteCoordinator {
 }
 
 extension ReminderRecord {
-    func merging(privateFields value: Self) -> Self {
-        let canonicalId = value.id.isEmpty ? id : value.id
+    func merging(privateFields value: Self, nativeId: String? = nil) -> Self {
+        let canonicalId = nativeId ?? (value.id.isEmpty ? id : value.id)
         return Self(
             id: canonicalId, title: title, listId: listId, listTitle: listTitle, account: account,
             section: value.section, parentId: value.parentId, parentTitle: value.parentTitle,

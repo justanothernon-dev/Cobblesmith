@@ -9,6 +9,7 @@ struct ReminderReceiptDraft: Sendable {
     let schedule: ReminderSchedule
     let changes: [ReminderFieldChange]
     var publicFields: [String] = []
+    var nativeId: String?
 
     func receipt(record: ReminderRecord?, dryRun: Bool) -> ReminderWriteReceipt {
         ReminderWriteReceipt(

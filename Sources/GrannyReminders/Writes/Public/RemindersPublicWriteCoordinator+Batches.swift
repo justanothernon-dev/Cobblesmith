@@ -17,7 +17,8 @@ extension RemindersPublicWriteCoordinator {
         try await batch(request, change: { item in
             ReminderFieldChange(field: "completed", before: String(item.completed), after: String(completed))
         }, perform: { store, writeId, item in
-            let updated = canonicalized(try store.setCompleted(id: writeId, completed: completed))
+            let saved = try store.setCompleted(id: writeId, completed: completed)
+            let updated = saved.merging(privateFields: saved, nativeId: item.id)
             return Self.itemReceipt(request.action, updated, change: ReminderFieldChange(
                 field: "completed", before: String(item.completed), after: String(completed)
             ))
@@ -58,10 +59,12 @@ extension RemindersPublicWriteCoordinator {
             switch result {
             case let .failure(error):
                 receipts.append(Self.failedReceipt(request.action, id: raw, error: error))
-            case let .success(item) where request.dryRun:
+            case let .success(target) where request.dryRun:
+                let item = target.nativeRecord
                 receipts.append(Self.itemReceipt(request.action, item, dryRun: true, change: change(item)))
-            case let .success(item):
-                let receipt = try await performBatchItem(item, action: request.action, field: change(item).field,
+            case let .success(target):
+                let field = change(target.publicRecord).field
+                let receipt = try await performBatchItem(target, action: request.action, field: field,
                                                          single: resolved.count == 1, perform: perform)
                 receipts.append(receipt)
             }
@@ -69,12 +72,12 @@ extension RemindersPublicWriteCoordinator {
         return output(request.action, receipts, dryRun: request.dryRun)
     }
 
-    private func performBatchItem(_ item: ReminderRecord, action: String, field: String,
+    private func performBatchItem(_ target: ResolvedReminderTarget, action: String, field: String,
                                   single: Bool, perform: @escaping BatchStep) async throws -> ReminderWriteReceipt {
         try await run { store in
-            let canonical = canonicalized(item)
+            let canonical = target.nativeRecord
             do {
-                return try perform(store, store.writeIdentifier(for: item), canonical)
+                return try perform(store, store.writeIdentifier(for: target.publicRecord), canonical)
             } catch {
                 let failure = RemindersRuntimeBridge.translateError(error)
                 if Self.isPostDispatchUncertain(error) {
@@ -87,7 +90,7 @@ extension RemindersPublicWriteCoordinator {
     }
 
     private func resolveBatch(_ request: ReminderBatchRequest) async throws
-        -> [(String, Result<ReminderRecord, GrannyError>)] {
+        -> [(String, Result<ResolvedReminderTarget, GrannyError>)] {
         let items = try await run { try $0.reminders(includeCompleted: true) }
         if let title = request.matchTitle {
             var listId: String?
@@ -105,29 +108,25 @@ extension RemindersPublicWriteCoordinator {
                 in: visible
             )
             try policy.requireAllowed(.init(id: item.listId, title: item.listTitle, account: item.account))
-            return [(title, .success(item))]
+            return try await run { _ in
+                var index = RemindersSplitIdentityIndex(items: [item], privateStore: privateStore)
+                return [(title, .success(try index.target(for: item)))]
+            }
         }
         return try await run { _ in
             var seen: [String: Set<String>] = [:]
             var index = RemindersSplitIdentityIndex(items: items, privateStore: privateStore)
             return request.targets.compactMap { raw in
                 do {
-                    let item = try index.reminder(id: raw)
+                    let target = try index.reminder(id: raw)
+                    let item = target.publicRecord
                     try policy.requireAllowed(.init(id: item.listId, title: item.listTitle, account: item.account))
-                    return seen[item.listId, default: []].insert(item.id).inserted ? (raw, .success(item)) : nil
+                    return seen[item.listId, default: []].insert(item.id).inserted ? (raw, .success(target)) : nil
                 } catch {
                     return (raw, .failure(RemindersRuntimeBridge.translateError(error)))
                 }
             }
         }
-    }
-
-    func canonicalized(_ item: ReminderRecord) -> ReminderRecord {
-        guard let resolved = try? privateStore?.resolveCanonicalAndAliasIds(item.id, listId: item.listId),
-              resolved.nativeId != item.id else { return item }
-        return item.merging(privateFields: .init(
-            id: resolved.nativeId, title: item.title, listId: item.listId, listTitle: item.listTitle
-        ))
     }
 
     static func itemReceipt(

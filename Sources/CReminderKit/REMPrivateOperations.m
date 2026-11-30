@@ -592,7 +592,7 @@ static id CRKReminderInList(id store, NSString *uuid, NSString *listUUID) {
     if (listUUID) {
         NSError *lookupError = nil;
         id byObjectID = [store fetchReminderWithObjectID:CRKID(@"Reminder", uuid) error:&lookupError];
-        if (byObjectID && !lookupError)
+        if (byObjectID && !lookupError && [CRKUUIDString([[byObjectID storage] listID]) isEqual:listUUID])
             return byObjectID;
         id list = CRKFetch(store, @"List", listUUID);
         NSError *daError = nil;

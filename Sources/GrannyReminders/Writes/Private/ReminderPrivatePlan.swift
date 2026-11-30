@@ -176,9 +176,9 @@ extension RemindersPublicWriteCoordinator {
         if let raw = plan.parentId {
             var index = RemindersSplitIdentityIndex(items: items.filter { $0.listId == plan.listId },
                                                      privateStore: privateStore)
-            let publicParent = try index.reminder(id: raw)
-            let parent = try privateStore.reminderDetails(publicParent)
-            guard parent.parentId == nil, publicParent.id != target?.id, parent.id != existing?.id,
+            let parentTarget = try index.reminder(id: raw)
+            let parent = try privateStore.reminderDetails(parentTarget.nativeRecord)
+            guard parent.parentId == nil, parent.id != existing?.id,
                 parent.listId == plan.listId,
                 plan.subtasks.isEmpty, existing?.subtasks.isEmpty != false, (existing?.openSubtaskCount ?? 0) == 0
             else {
