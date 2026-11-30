@@ -11,9 +11,7 @@ extension PhotosService {
         limit: Int? = nil,
         samples: Int? = nil
     ) throws -> PhotosOutput<PhotoPersonInfo> {
-        for (flag, value) in [("--min-faces", minFaces), ("--limit", limit), ("--samples", samples)] {
-            if let value, value < 1 { throw invalidQuery("\(flag) must be at least 1.") }
-        }
+        try requireAtLeastOne([("--min-faces", minFaces), ("--limit", limit), ("--samples", samples)])
         return try read(libraryPath: libraryPath, command: "photos people") { catalog, _ in
             let people = catalog.schema.hasPeople
                 ? try PhotosPeopleAndFacesDecoder(store: catalog.store).people(
@@ -25,7 +23,7 @@ extension PhotosService {
     }
 
     public func query(_ request: PhotosQueryRequest = PhotosQueryRequest()) throws -> PhotosOutput<PhotoAssetSummary> {
-        let limit = request.limit ?? 25
+        let limit = request.limit ?? PhotosModelConstants.defaultPageLimit
         guard limit > 0 else { throw invalidQuery("A page limit must be positive.") }
         try request.validateScopeAndSize()
         let cursor = try request.cursor.map { try PhotoPageCursor(token: $0, sort: request.sort) }
@@ -272,7 +270,8 @@ extension PhotosCatalog {
             filter.add(bounds.sql, bounds.values)
         }
         try filter.addMediaAndDates(request, schema: schema)
-        filter.addScopeAndSize(request, schema: schema)
+        filter.addScope(request.scope, shared: request.shared, schema: schema)
+        filter.addSize(minBytes: request.minBytes, maxBytes: request.maxBytes)
         return filter
     }
 
@@ -316,10 +315,6 @@ extension PhotosCatalog {
                 OR \(PhotosPeopleAndFacesDecoder.displayName) = ? COLLATE NOCASE))
             """, [value, value])
     }
-}
-
-private func invalidQuery(_ message: String) -> GrannyError {
-    GrannyError(code: "invalid_query", message: message, exitCode: .usageError)
 }
 
 private extension PhotosQueryRequest {

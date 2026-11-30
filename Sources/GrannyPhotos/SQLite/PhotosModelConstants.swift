@@ -5,6 +5,7 @@ import GrannyCore
 
 /// Core Data stores capture times relative to 2001 and these subtype and pick codes across both model families.
 enum PhotosModelConstants {
+    static let defaultPageLimit = 25
     static let sort = "a.ZDATECREATED DESC, a.ZUUID ASC"
     static let originalFileSize = "x.ZORIGINALFILESIZE"
     static let burstPick = "(ZAVALANCHEPICKTYPE = 0 OR (ZAVALANCHEPICKTYPE & 28) != 0)"

@@ -30,25 +30,26 @@ struct PhotoFilter {
         return ("(a.ZDATECREATED IS NULL AND a.ZUUID > ?)", [cursor.uuid])
     }
 
-    mutating func addScopeAndSize(_ request: PhotosQueryRequest, schema: PhotosSchemaResolver) {
+    mutating func addScope(_ requestedScope: PhotoAssetScope?, shared: Bool? = nil, schema: PhotosSchemaResolver) {
         let scope = schema.assetScopeProjection
-        if let requestedScope = request.scope {
+        if let requestedScope {
             add("\(scope) = ?", [requestedScope.rawValue])
-        } else if let shared = request.shared {
+        } else if let shared {
             add("\(scope) \(shared ? "!=" : "=") ?", [PhotoAssetScope.personal.rawValue])
         }
+    }
+
+    mutating func addSize(minBytes: Int64?, maxBytes: Int64? = nil) {
         let size = PhotosModelConstants.originalFileSize
-        if let minimum = request.minBytes { add("\(size) >= CAST(? AS INTEGER)", [String(minimum)]) }
-        if let maximum = request.maxBytes { add("\(size) <= CAST(? AS INTEGER)", [String(maximum)]) }
+        if let minBytes { add("\(size) >= CAST(? AS INTEGER)", [String(minBytes)]) }
+        if let maxBytes { add("\(size) <= CAST(? AS INTEGER)", [String(maxBytes)]) }
     }
 
     mutating func addMediaAndDates(_ request: PhotosQueryRequest, schema: PhotosSchemaResolver) throws {
         for (value, comparison) in [(request.from, ">="), (request.end, "<")] {
             guard let value else { continue }
             guard let date = try? Date(value, strategy: .iso8601) else {
-                throw GrannyError(code: "invalid_query",
-                                  message: "Use an ISO 8601 timestamp with a time zone.",
-                                  exitCode: .usageError)
+                throw invalidQuery("Use an ISO 8601 timestamp with a time zone.")
             }
             add("a.ZDATECREATED \(comparison) ?", [String(date.timeIntervalSinceReferenceDate)])
         }
@@ -69,5 +70,15 @@ struct PhotoFilter {
             }
             add("(" + predicates.joined(separator: " OR ") + ")")
         }
+    }
+}
+
+func invalidQuery(_ message: String) -> GrannyError {
+    GrannyError(code: "invalid_query", message: message, exitCode: .usageError)
+}
+
+func requireAtLeastOne(_ options: [(flag: String, value: Int?)]) throws {
+    for (flag, value) in options {
+        if let value, value < 1 { throw invalidQuery("\(flag) must be at least 1.") }
     }
 }

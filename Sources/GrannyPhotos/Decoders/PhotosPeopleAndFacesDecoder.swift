@@ -136,7 +136,7 @@ struct PhotosPeopleAndFacesDecoder {
         // member can fill in for a higher-ranked iCloud-only member.
         return """
             WITH candidates AS (
-                SELECT f.*, \(ranking.projection), a.ZWIDTH AS assetWidth, a.ZHEIGHT AS assetHeight,
+                SELECT \(ranking.geometry), \(ranking.projection), a.ZWIDTH AS assetWidth, a.ZHEIGHT AS assetHeight,
                        a.ZORIENTATION AS assetOrientation, a.ZDATECREATED AS captureDate
                 \(Self.membershipJoin) JOIN ZASSET a ON a.Z_PK = f.ZASSETFORFACE
                 WHERE p.ZPERSONUUID = ? COLLATE NOCASE AND \(Self.visibleFace) AND \(visible)
@@ -152,6 +152,8 @@ struct PhotosPeopleAndFacesDecoder {
     private struct SampleRanking {
         static let order = "hidden ASC, personal DESC, quality DESC, size DESC, upper(assetUUID), faceKey"
         let projection: String
+        /// Face and optional body columns read by `PhotoDetectionGeometry`.
+        let geometry: String
 
         init(_ store: PhotosSQLiteStore) throws {
             let assets = try store.columns(in: "ZASSET")
@@ -162,6 +164,9 @@ struct PhotosPeopleAndFacesDecoder {
             let quality = faces.contains("ZQUALITY") ? "f.ZQUALITY" : "NULL"
             let duplicateGroup = assets.contains("ZDUPLICATEPERCEPTUALMATCHINGALBUM")
                 ? "a.ZDUPLICATEPERCEPTUALMATCHINGALBUM" : "NULL"
+            let body = ["ZBODYCENTERX", "ZBODYCENTERY", "ZBODYWIDTH", "ZBODYHEIGHT"]
+                .map { faces.contains($0) ? "f.\($0)" : "NULL AS \($0)" }
+            geometry = (["f.ZSIZE", "f.ZCENTERX", "f.ZCENTERY"] + body).joined(separator: ", ")
             projection = """
                 a.ZUUID AS assetUUID, coalesce(a.ZHIDDEN, 0) AS hidden, (\(bundle) AND \(savedType)) AS personal,
                 \(quality) AS quality, f.ZSIZE AS size, f.Z_PK AS faceKey,

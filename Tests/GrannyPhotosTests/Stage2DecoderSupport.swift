@@ -116,7 +116,7 @@ enum Stage2DecoderSupport {
         ))
     }
 
-    private static func bindPlaceArchive(
+    static func bindPlaceArchive(
         _ handle: OpaquePointer,
         attrPK: Int,
         blob: Data,

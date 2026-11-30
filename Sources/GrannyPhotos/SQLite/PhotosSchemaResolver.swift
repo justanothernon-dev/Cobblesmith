@@ -31,19 +31,9 @@ struct PhotosSchemaResolver {
     let utiProjection: String
     let modelVersion: Int
     let placeProjection: String
-    let bundleScopeProjection: String
-    let savedAssetTypeProjection: String
-    let collectionShareProjection: String
+    let assetScopeProjection: String
     let hasPeople: Bool
     let collectionShareEntity: Int?
-
-    var assetScopeProjection: String {
-        PhotosModelConstants.assetScope(
-            bundleScope: bundleScopeProjection,
-            savedAssetType: savedAssetTypeProjection,
-            collectionShare: collectionShareProjection
-        )
-    }
 
     init(_ store: PhotosSQLiteStore) throws {
         let tables = Set(try store.rows("SELECT name FROM sqlite_schema WHERE type = 'table'") { $0.string("name") })
@@ -71,9 +61,11 @@ struct PhotosSchemaResolver {
         _ = try store.requireColumns("ZASSETDESCRIPTION", requiring: ["Z_PK", "ZLONGDESCRIPTION"])
         let asset = try store.requireColumns("ZASSET", requiring: Self.assetColumns)
         ratingProjection = Self.optionalAssetColumn("ZRATING", in: asset)
-        bundleScopeProjection = Self.optionalAssetColumn("ZBUNDLESCOPE", in: asset)
-        savedAssetTypeProjection = Self.optionalAssetColumn("ZSAVEDASSETTYPE", in: asset)
-        collectionShareProjection = Self.optionalAssetColumn("ZCOLLECTIONSHARE", in: asset)
+        assetScopeProjection = PhotosModelConstants.assetScope(
+            bundleScope: Self.optionalAssetColumn("ZBUNDLESCOPE", in: asset),
+            savedAssetType: Self.optionalAssetColumn("ZSAVEDASSETTYPE", in: asset),
+            collectionShare: Self.optionalAssetColumn("ZCOLLECTIONSHARE", in: asset)
+        )
         placeProjection = attributes.isSuperset(of: ["ZREVERSELOCATIONDATA", "ZREVERSELOCATIONDATAISVALID"])
             ? "CASE WHEN x.ZREVERSELOCATIONDATAISVALID = 1 THEN x.ZREVERSELOCATIONDATA END" : "NULL"
         hasPeople = tables.contains("ZPERSON") || tables.contains("ZDETECTEDFACE")

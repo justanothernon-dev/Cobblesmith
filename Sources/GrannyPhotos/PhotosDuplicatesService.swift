@@ -32,7 +32,9 @@ public struct PhotosDuplicatesRequest: Sendable, Equatable {
         self.all = all
     }
 
-    package var hasInvalidBounds: Bool { (minBytes ?? 0) < 0 || (limit ?? 25) <= 0 }
+    package var hasInvalidBounds: Bool { (minBytes ?? 0) < 0 || pageLimit <= 0 }
+
+    fileprivate var pageLimit: Int { limit ?? PhotosModelConstants.defaultPageLimit }
 }
 
 /// Evidence used to group Media Assets in a duplicate audit.
@@ -49,7 +51,6 @@ public struct PhotoDuplicateGroup: Codable, Sendable, Equatable {
     public let matchKind: PhotoDuplicatesMatchKind
     public let bytesPerCopy: Int64
     public let reclaimableBytes: Int64
-    public let unverifiedAssetIds: [String]?
 
     fileprivate init(members: [DuplicateCandidate], kind: PhotoDuplicatesMatchKind) {
         let assets = members.sorted(by: DuplicateCandidate.precedes).map(\.asset)
@@ -58,15 +59,13 @@ public struct PhotoDuplicateGroup: Codable, Sendable, Equatable {
         matchKind = kind
         bytesPerCopy = max(0, keeper.originalFileSize ?? 0)
         reclaimableBytes = extras.reduce(0) { $0 + max(0, $1.originalFileSize ?? 0) }
-        unverifiedAssetIds = nil
     }
 }
 
 extension PhotosService {
     public func duplicates(_ request: PhotosDuplicatesRequest = .init()) throws -> PhotosOutput<PhotoDuplicateGroup> {
         guard !request.hasInvalidBounds else {
-            throw GrannyError(code: "invalid_query", message: "Use a nonnegative --min-bytes and a positive --limit.",
-                              exitCode: .usageError)
+            throw invalidQuery("Use a nonnegative --min-bytes and a positive --limit.")
         }
         return try read(libraryPath: request.libraryPath, command: "photos duplicates") { catalog, _ in
             try catalog.duplicateCandidates(request)
@@ -83,7 +82,8 @@ private extension PhotosCatalog {
             ? "a.ZDUPLICATEPERCEPTUALMATCHINGALBUM" : "NULL"
         let directory = request.verifyHash && columns.contains("ZDIRECTORY") ? "a.ZDIRECTORY" : "NULL"
         var filter = PhotoFilter()
-        filter.addScopeAndSize(.init(scope: request.scope, minBytes: request.minBytes), schema: schema)
+        filter.addScope(request.scope, schema: schema)
+        filter.addSize(minBytes: request.minBytes)
         if !request.includeHidden { filter.add("a.ZHIDDEN = 0") }
         let size = PhotosModelConstants.originalFileSize
         filter.add("(\(size) > 0 OR \(perceptual) > 0)")
@@ -153,7 +153,7 @@ private struct DuplicateAudit {
             return $0.matchKind.rawValue < $1.matchKind.rawValue
         }
         return PhotoPage(
-            items: request.all ? groups : Array(groups.prefix(request.limit ?? 25)),
+            items: request.all ? groups : Array(groups.prefix(request.pageLimit)),
             total: groups.count,
             warnings: verified?.warnings ?? [],
             totalReclaimableBytes: groups.reduce(0) { $0 + $1.reclaimableBytes }

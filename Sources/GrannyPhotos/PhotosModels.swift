@@ -242,7 +242,6 @@ public struct PhotoAssetSummary: Codable, Sendable, Equatable, Identifiable {
         burstCount: Int? = nil,
         location: PhotoCoordinate? = nil,
         scope: PhotoAssetScope = .personal,
-        isShared: Bool = false,
         originalFileSize: Int64? = nil
     ) {
         self.id = id
@@ -266,7 +265,7 @@ public struct PhotoAssetSummary: Codable, Sendable, Equatable, Identifiable {
         self.burstCount = burstCount
         self.location = location
         self.scope = scope
-        self.isShared = isShared
+        self.isShared = scope.isShared
         self.originalFileSize = originalFileSize
     }
 }
@@ -319,7 +318,7 @@ extension PhotoAssetSummary {
             keywords: keywords, rating: row.integer("rating"), isFavorite: row.integer("ZFAVORITE") == 1,
             isHidden: (row.integer("ZHIDDEN") ?? 0) != 0, isEdited: (row.integer("ZADJUSTMENTSSTATE") ?? 0) != 0,
             isBurst: row.string("ZAVALANCHEUUID") != nil, burstCount: row.integer("burstCount"),
-            location: PhotosModelConstants.coordinate(row), scope: scope, isShared: scope.isShared,
+            location: PhotosModelConstants.coordinate(row), scope: scope,
             originalFileSize: row.integer64("ZORIGINALFILESIZE")
         )
     }

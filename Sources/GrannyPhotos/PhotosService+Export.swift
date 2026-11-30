@@ -49,18 +49,17 @@ public struct PhotosPeopleCropExportRequest: Sendable, Equatable {
 
     public func validate() throws {
         guard (64...1024).contains(cropSize) else {
-            throw GrannyError(code: "invalid_query", message: "--crop-size must be between 64 and 1024.",
-                              exitCode: .usageError)
+            throw invalidQuery("--crop-size must be between 64 and 1024.")
         }
-        for (flag, value) in [("--samples", samples), ("--min-faces", minFaces), ("--limit", limit)] {
-            if let value, value < 1 {
-                throw GrannyError(code: "invalid_query", message: "\(flag) must be at least 1.", exitCode: .usageError)
-            }
-        }
-        guard timeoutSeconds > 0, timeoutSeconds.isFinite else {
-            throw GrannyError(code: "invalid_timeout", message: "Export timeout must be a positive number of seconds.",
-                              exitCode: .usageError)
-        }
+        try requireAtLeastOne([("--samples", samples), ("--min-faces", minFaces), ("--limit", limit)])
+        try requireValidExportTimeout(timeoutSeconds)
+    }
+}
+
+private func requireValidExportTimeout(_ seconds: Double) throws {
+    guard seconds > 0, seconds.isFinite else {
+        throw GrannyError(code: "invalid_timeout", message: "Export timeout must be a positive number of seconds.",
+                          exitCode: .usageError)
     }
 }
 
@@ -88,10 +87,7 @@ extension PhotosService {
 
     public func export(_ request: PhotosExportRequest) async throws -> PhotosOutput<PhotoExportReceipt> {
         let system = try requirePhotoKitSystemLibrary(libraryPath: request.libraryPath)
-        guard request.timeoutSeconds > 0, request.timeoutSeconds.isFinite else {
-            throw GrannyError(code: "invalid_timeout", message: "Export timeout must be a positive number of seconds.",
-                              exitCode: .usageError)
-        }
+        try requireValidExportTimeout(request.timeoutSeconds)
         let directory = try PhotosPathSafety.validatedOutputDirectory(
             request.outputPath,
             homeDirectory: discoveryConfig.homeDirectory,

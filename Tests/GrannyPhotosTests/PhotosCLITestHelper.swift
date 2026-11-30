@@ -1,6 +1,6 @@
 import Foundation
 import GrannyCore
-import SQLite3
+import Synchronization
 
 struct PhotosCLIRunResult: Sendable {
     let exitCode: Int32
@@ -34,11 +34,12 @@ enum PhotosCLITestHelper {
         try process.run()
 
         let group = DispatchGroup()
-        let errBox = LockedStringBox()
+        let errText = Mutex("")
         group.enter()
         DispatchQueue.global(qos: .utility).async {
             let data = errPipe.fileHandleForReading.readDataToEndOfFile()
-            errBox.set(String(data: data, encoding: .utf8) ?? "")
+            let text = String(data: data, encoding: .utf8) ?? ""
+            errText.withLock { $0 = text }
             group.leave()
         }
         let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
@@ -47,7 +48,7 @@ enum PhotosCLITestHelper {
         return PhotosCLIRunResult(
             exitCode: process.terminationStatus,
             stdout: String(data: outData, encoding: .utf8) ?? "",
-            stderr: errBox.get()
+            stderr: errText.withLock { $0 }
         )
     }
 
@@ -59,44 +60,10 @@ enum PhotosCLITestHelper {
     }
 
     static func makeTempDir(prefix: String) throws -> URL {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        try Stage2DecoderSupport.makeTempDir(prefix: prefix)
     }
 
     static func bindPlaceArchive(_ handle: OpaquePointer, attrPK: Int, blob: Data) throws {
-        var stmt: OpaquePointer?
-        let sql = "UPDATE ZADDITIONALASSETATTRIBUTES SET ZREVERSELOCATIONDATA = ?, "
-            + "ZREVERSELOCATIONDATAISVALID = 1 WHERE Z_PK = ?;"
-        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            throw GrannyError(code: "prep_failed", message: "Failed preparing place update.")
-        }
-        defer { sqlite3_finalize(stmt) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        _ = blob.withUnsafeBytes { raw in
-            sqlite3_bind_blob(stmt, 1, raw.baseAddress, Int32(blob.count), transient)
-        }
-        sqlite3_bind_int(stmt, 2, Int32(attrPK))
-        guard sqlite3_step(stmt) == SQLITE_DONE else {
-            throw GrannyError(code: "step_failed", message: "Failed updating place blob.")
-        }
-    }
-}
-
-private final class LockedStringBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = ""
-
-    func set(_ newValue: String) {
-        lock.lock()
-        value = newValue
-        lock.unlock()
-    }
-
-    func get() -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
+        try Stage2DecoderSupport.bindPlaceArchive(handle, attrPK: attrPK, blob: blob, isValid: 1)
     }
 }

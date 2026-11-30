@@ -186,8 +186,6 @@ struct PhotosCatalog {
                a.ZWIDTH, a.ZHEIGHT, a.ZORIENTATION, a.ZDURATION, a.ZDATECREATED, a.ZMODIFICATIONDATE,
                a.ZADDEDDATE, a.ZLATITUDE, a.ZLONGITUDE, a.ZFAVORITE, a.ZHIDDEN, a.ZADJUSTMENTSSTATE,
                a.ZAVALANCHEUUID, \(PhotosModelConstants.burstPick) AS isPick, a.ZSPATIALTYPE,
-               \(schema.bundleScopeProjection) AS ZBUNDLESCOPE, \(schema.savedAssetTypeProjection) AS ZSAVEDASSETTYPE,
-               \(schema.collectionShareProjection) AS ZCOLLECTIONSHARE,
                \(schema.assetScopeProjection) AS assetScope,
                \(PhotosModelConstants.originalFileSize),
                x.ZORIGINALFILENAME, x.ZTITLE, x.ZCAMERACAPTUREDEVICE, x.ZTIMEZONENAME, x.ZTIMEZONEOFFSET,

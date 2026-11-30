@@ -3,12 +3,7 @@ import GrannyCore
 import Testing
 
 extension GrannyPhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
-    private var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
+    private var repoRoot: URL { PhotosCLITestHelper.repoRoot }
 
     @Test("Native photos Shipped Skill replaces legacy osxphotos runtime and avoids duplicate repo skill links")
     func nativePhotosSkillIsPublicSafeAndReplacesLegacyOsxphotosRuntime() throws {
