@@ -60,7 +60,7 @@ enum SyntheticSearchAndPlaceGenerator {
             try PhotosSQLiteTestBuilder.exec(
                 handle,
                 "INSERT INTO groups (rowid, category, content_string, normalized_string, lookup_identifier) "
-                + "VALUES (\(groupRow), \(entry.category), '\(escaped)\0', '\(norm)', '');"
+                + "VALUES (\(groupRow), \(entry.category), '\(escaped)' || char(0), '\(norm)', '');"
             )
             try PhotosSQLiteTestBuilder.exec(
                 handle, "INSERT INTO ga (groupid, assetid) VALUES (\(groupRow), \(assetRow));"

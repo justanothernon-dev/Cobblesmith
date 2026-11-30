@@ -2,15 +2,27 @@ import Darwin
 import Foundation
 import GrannyCore
 
-/// Preference and bookmark locations follow osxphotos' library discovery (MIT).
+/// Preference, bookmark, and default-bundle discovery follow osxphotos (MIT) and SnapSift (MIT).
 struct PhotosLibraryDiscovery {
     let config: PhotosDiscoveryConfig
 
+    /// Resolves the System Photo Library across macOS 26 and 27:
+    /// 1. `SystemLibraryPath` in photolibraryd's group (macOS 27+) or container plist when present.
+    /// 2. Photos.app's `IPXDefaultLibraryURLBookmark` (macOS 26 dropped photolibraryd's `SystemLibraryPath`),
+    ///    provided the resolved bundle exists on disk (PhotoKit callers still verify UUID identity).
+    /// 3. Conventional `~/Pictures/Photos Library.photoslibrary` when present on disk.
     var systemLibrary: URL? {
         for url in [config.photolibrarydGroupPlistURL, config.photolibrarydContainerPlistURL] {
             if let path = preference("SystemLibraryPath", at: url) as? String, path.hasPrefix("/") {
                 return PhotosLibraryIdentityBridge.canonical(URL(fileURLWithPath: path))
             }
+        }
+        if let lastOpened, FileManager.default.fileExists(atPath: lastOpened.path) {
+            return PhotosLibraryIdentityBridge.canonical(lastOpened)
+        }
+        let conventional = config.homeDirectory.appendingPathComponent("Pictures/Photos Library.photoslibrary")
+        if FileManager.default.fileExists(atPath: conventional.path) {
+            return PhotosLibraryIdentityBridge.canonical(conventional)
         }
         return nil
     }
