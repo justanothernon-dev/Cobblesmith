@@ -36,12 +36,12 @@ struct RemindersReadsUnitTests {
         let fixture = try RemindersSQLiteFixtureBuilder.build()
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         try seed(fixture, """
-        INSERT INTO ZREMCDBASELIST (Z_PK, Z_ENT, ZNAME, ZCKIDENTIFIER, ZISGROUP)
+        INSERT OR REPLACE INTO ZREMCDBASELIST (Z_PK, Z_ENT, ZNAME, ZCKIDENTIFIER, ZISGROUP)
         VALUES (10, 103, 'Work', '22222222-2222-4222-8222-222222222222', 1);
         ALTER TABLE ZREMCDBASELIST ADD COLUMN ZSECTIONIDSORDERINGASDATA BLOB;
         UPDATE ZREMCDBASELIST SET ZSECTIONIDSORDERINGASDATA =
             '{"orderedIdentifiers":["44444444-4444-4444-8444-444444444444"]}' WHERE Z_PK = 11;
-        INSERT INTO ZREMCDBASESECTION (Z_PK, ZLIST, ZCKIDENTIFIER, ZDISPLAYNAME, ZCREATIONDATE) VALUES
+        INSERT OR REPLACE INTO ZREMCDBASESECTION (Z_PK, ZLIST, ZCKIDENTIFIER, ZDISPLAYNAME, ZCREATIONDATE) VALUES
             (21, 11, '33333333-3333-4333-8333-333333333333', 'Morning', 10),
             (22, 11, '44444444-4444-4444-8444-444444444444', 'Deep Work', 20);
         """)
@@ -58,6 +58,7 @@ struct RemindersReadsUnitTests {
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         try seed(fixture, """
         ALTER TABLE ZREMCDOBJECT ADD COLUMN ZREMINDER9 INTEGER;
+        DELETE FROM ZREMCDOBJECT WHERE Z_PK IN (201, 202, 210);
         INSERT INTO ZREMCDOBJECT (Z_PK, Z_ENT, ZREMINDER9, ZHASHTAGLABEL) VALUES
             (201, 128, 103, 1), (202, 128, 101, 2);
         INSERT INTO ZREMCDOBJECT (Z_PK, Z_ENT, ZREMINDER2, ZURL)
@@ -83,7 +84,7 @@ struct RemindersReadsUnitTests {
             > 16 * 1_024 * 1_024 })
         let hugeDigest = oversized.deletingPathExtension().lastPathComponent
         try seed(fixture, """
-        INSERT INTO ZREMCDOBJECT (Z_PK, Z_ENT, ZREMINDER2, ZFILENAME, ZUTI, ZSHA512SUM) VALUES
+        INSERT OR REPLACE INTO ZREMCDOBJECT (Z_PK, Z_ENT, ZREMINDER2, ZFILENAME, ZUTI, ZSHA512SUM) VALUES
             (220, 142, 107, 'stage-diagram.png', 'public.png', '\(validDigest)'),
             (221, 142, 107, 'tampered.png', 'public.png', '\(String(repeating: "ab", count: 64))'),
             (222, 142, 107, 'huge.png', 'public.png', '\(hugeDigest)');
@@ -99,12 +100,12 @@ struct RemindersReadsUnitTests {
         let fixture = try RemindersSQLiteFixtureBuilder.build()
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         try seed(fixture, """
-        INSERT INTO ZREMCDTEMPLATE (Z_PK, ZNAME, ZCKIDENTIFIER)
+        INSERT OR REPLACE INTO ZREMCDTEMPLATE (Z_PK, ZNAME, ZCKIDENTIFIER)
         VALUES (1, 'Release Checklist', '77777777-7777-4777-8777-777777777777');
-        INSERT INTO ZREMCDBASESECTION (Z_PK, ZTEMPLATE, ZCKIDENTIFIER, ZDISPLAYNAME) VALUES
+        INSERT OR REPLACE INTO ZREMCDBASESECTION (Z_PK, ZTEMPLATE, ZCKIDENTIFIER, ZDISPLAYNAME) VALUES
             (41, 1, '77777777-7777-4777-8777-000000000001', 'Preflight'),
             (42, 1, '77777777-7777-4777-8777-000000000002', 'Rollout');
-        INSERT INTO ZREMCDSAVEDREMINDER (Z_PK, ZTEMPLATE, ZTITLE) VALUES
+        INSERT OR REPLACE INTO ZREMCDSAVEDREMINDER (Z_PK, ZTEMPLATE, ZTITLE) VALUES
             (1, 1, 'Tag release'), (2, 1, 'Publish notes');
         """)
         let template = try #require(try reader(fixture).templates().results.first)

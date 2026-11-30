@@ -55,7 +55,7 @@ public enum SmartListFilterCodec {
     }
 
     public static func decode(_ data: Data) throws -> (encoding: String, summary: String) {
-        throw GrannyError(code: "unimplemented", message: "SmartListFilterCodec.decode is not yet implemented.")
+        try SmartListFilterDecoder.decode(data)
     }
 }
 

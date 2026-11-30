@@ -103,6 +103,10 @@ enum RemindersSQLiteFixtureBuilder {
     }
 
     static func bindExec(_ handle: OpaquePointer, _ sql: String, blobs: [(Int32, Data)]) {
+        if blobs.isEmpty {
+            exec(handle, sql)
+            return
+        }
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
             preconditionFailure("Prepare failed: \(String(cString: sqlite3_errmsg(handle)))")
