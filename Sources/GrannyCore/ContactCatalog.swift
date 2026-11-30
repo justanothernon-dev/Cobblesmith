@@ -1,6 +1,30 @@
 import Foundation
 import PhoneNumberKit
 
+/// Labeled phone Handle on a cached Contact Card snapshot.
+public struct ContactLabeledPhone: Codable, Sendable, Equatable {
+    public let label: String?
+    public let value: String
+    public let normalized: String
+
+    public init(label: String? = nil, value: String, normalized: String = "") {
+        self.label = label
+        self.value = value
+        self.normalized = normalized
+    }
+}
+
+/// Labeled email Handle on a cached Contact Card snapshot.
+public struct ContactLabeledEmail: Codable, Sendable, Equatable {
+    public let label: String?
+    public let value: String
+
+    public init(label: String? = nil, value: String) {
+        self.label = label
+        self.value = value
+    }
+}
+
 enum ContactHandleKey: Hashable {
     case email(String)
     case phone(String)

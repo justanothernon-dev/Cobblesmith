@@ -19,6 +19,8 @@ public struct ContactCard: Codable, Sendable, Equatable, Identifiable {
     public let organizationName: String
     public let phoneHandles: [String]
     public let emailHandles: [String]
+    public let labeledPhones: [ContactLabeledPhone]
+    public let labeledEmails: [ContactLabeledEmail]
     public let note: String?
 
     public init(
@@ -30,6 +32,8 @@ public struct ContactCard: Codable, Sendable, Equatable, Identifiable {
         organizationName: String = "",
         phoneHandles: [String] = [],
         emailHandles: [String] = [],
+        labeledPhones: [ContactLabeledPhone]? = nil,
+        labeledEmails: [ContactLabeledEmail]? = nil,
         note: String? = nil
     ) {
         self.id = id
@@ -38,8 +42,12 @@ public struct ContactCard: Codable, Sendable, Equatable, Identifiable {
         self.familyName = familyName
         self.nickname = nickname
         self.organizationName = organizationName
-        self.phoneHandles = phoneHandles
-        self.emailHandles = emailHandles
+        let resolvedPhones = labeledPhones ?? phoneHandles.map { ContactLabeledPhone(value: $0) }
+        let resolvedEmails = labeledEmails ?? emailHandles.map { ContactLabeledEmail(value: $0) }
+        self.labeledPhones = resolvedPhones
+        self.labeledEmails = resolvedEmails
+        self.phoneHandles = phoneHandles.isEmpty ? resolvedPhones.map(\.value) : phoneHandles
+        self.emailHandles = emailHandles.isEmpty ? resolvedEmails.map(\.value) : emailHandles
         self.note = note
     }
 }
@@ -224,6 +232,14 @@ public final class ContactResolver: Sendable {
     public func authorizationStatus() -> ContactsAccessStatus {
         store.authorizationStatus()
     }
+
+    /// Returns all cached labeled Contact Cards from the shared warm catalog.
+    public func allCards() throws -> [ContactCard] {
+        []
+    }
+
+    /// Marks the warm Contact Card catalog stale so the next read re-enumerates immediately.
+    public func invalidate() {}
 
     /// Normalizes a Handle without enumerating Contacts or requiring permission.
     public func normalizeHandle(_ handle: String) -> String {

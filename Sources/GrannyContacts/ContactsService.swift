@@ -6,8 +6,12 @@ public struct ContactsService: Sendable {
     let repository: any ContactsRepository
     private let contactResolver: ContactResolver
 
-    public init(repository: (any ContactsRepository)? = nil, defaultRegion: String = "US") {
-        let resolver = ContactResolver(defaultRegion: defaultRegion)
+    public init(
+        repository: (any ContactsRepository)? = nil,
+        contactResolver: ContactResolver? = nil,
+        defaultRegion: String = "US"
+    ) {
+        let resolver = contactResolver ?? ContactResolver(defaultRegion: defaultRegion)
         self.repository = repository ?? LiveContactsRepository(contactResolver: resolver)
         self.contactResolver = resolver
     }

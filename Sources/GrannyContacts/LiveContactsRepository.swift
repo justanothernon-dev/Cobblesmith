@@ -10,7 +10,7 @@ public struct LiveContactsRepository: ContactsRepository {
         self.init(contactResolver: ContactResolver(defaultRegion: defaultRegion))
     }
 
-    init(contactResolver: ContactResolver) {
+    public init(contactResolver: ContactResolver) {
         self.contactResolver = contactResolver
     }
 

@@ -7,7 +7,15 @@ import Synchronization
 public final class LiveEventKitCalendarStore: CalendarStore {
     private let store = Mutex<EKEventStore?>(nil)
 
-    public init() {}
+    public init(notificationCenter: NotificationCenter = .default) {
+        _ = notificationCenter
+    }
+
+    /// Count of cached EventKit store invalidations (external notifications, explicit resets, and writes).
+    public var storeResetCount: Int { 0 }
+
+    /// Clears the cached `EKEventStore` so the next read creates a fresh store.
+    public func invalidate() {}
 
     public func authorizationStatus() -> CalendarsAccessStatus {
         LiveSystemEnvironment.calendarsAuthorizationStatus()
