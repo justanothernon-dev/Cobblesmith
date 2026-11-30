@@ -10,6 +10,45 @@ struct PhotosPublishedFile {
     private let device: dev_t
     private let inode: ino_t
 
+    struct Stage {
+        let temp: URL
+        let destination: URL
+    }
+
+    static func publishAll(
+        _ commits: [Stage], to directory: URL, in output: Int32, scratch: URL, overwrite: Bool
+    ) throws -> [String] {
+        var published: [PhotosPublishedFile] = []
+        do {
+            for file in commits {
+                try Task.checkCancellation()
+                var pinned = stat()
+                var current = stat()
+                guard fstat(output, &pinned) == 0, lstat(directory.path, &current) == 0,
+                      pinned.st_dev == current.st_dev, pinned.st_ino == current.st_ino else {
+                    throw GrannyError(code: "protected_output_path",
+                                     message: "Export directory changed during staging.",
+                                      exitCode: .permissionOrGuardBlocked)
+                }
+                published.append(try publish(temp: file.temp, to: file.destination,
+                                             in: output, overwrite: overwrite))
+            }
+        } catch {
+            var rollbackFailed = false
+            for file in published.reversed() where !file.rollback() { rollbackFailed = true }
+            if rollbackFailed {
+                throw GrannyError(code: "export_rollback_failed",
+                                     message: "Inspect the export and backups in \(scratch.path).",
+                                  exitCode: .runtimeOrUncertainFailure, retrySafe: false)
+            }
+            throw error
+        }
+        return published.compactMap { file in
+            guard let backup = file.backup, unlink(backup.path) != 0 else { return nil }
+            return "Export committed. Could not remove backup at \(backup.path)."
+        }
+    }
+
     static func publish(temp: URL, to destination: URL, in directory: Int32, overwrite: Bool) throws -> Self {
         var staged = stat()
         guard lstat(temp.path, &staged) == 0 else { throw posixError(errno) }

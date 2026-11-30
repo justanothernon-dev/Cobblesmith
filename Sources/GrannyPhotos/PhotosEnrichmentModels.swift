@@ -113,6 +113,15 @@ public struct PhotoPersonInfo: Codable, Sendable, Equatable, Identifiable {
         self.exportedCrops = exportedCrops
         self.skippedDuplicates = skippedDuplicates
     }
+
+    func withCrops(_ crops: [PhotoExportedFaceCrop], skippedDuplicates: Int) -> Self {
+        Self(
+            id: id, displayName: displayName, fullName: fullName, detectionKind: detectionKind,
+            isFavorite: isFavorite, favoriteOrder: favoriteOrder, assetCount: assetCount, isNamed: isNamed,
+            verifiedType: verifiedType, sampleAssetIds: crops.map(\.assetId),
+            exportedCrops: crops, skippedDuplicates: skippedDuplicates
+        )
+    }
 }
 
 /// Face or pet body detection on a Media Asset in `granny photos get <id>`.

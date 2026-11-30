@@ -98,6 +98,8 @@ Reads need Full Disk Access. Use `libraries --search-root` to discover Photo Lib
 
 `granny photos people` lists named Persons by default. Use `granny photos people --include-unnamed --min-faces 3 --samples 2` to find recurring Face Clusters and see representative Media Asset IDs. Pass a cluster's UUID to `granny photos query --person <uuid>` to find its Media Assets. The detections in `granny photos get <id>` include `clusterId` when Photos has grouped the face.
 
+Add `--export-crops ./crops` to save deduplicated face crops from the verified System Photo Library. Crop export requires Photos Read/Write access and Full Disk Access. It uses local previews by default and reports any sample shortfall in `meta.warnings`. Use `--download` to allow iCloud downloads, `--timeout` to set the per-preview limit, and `--include-context` to save the full preview beside each crop.
+
 ## Transcribe audio and video
 
 ```bash

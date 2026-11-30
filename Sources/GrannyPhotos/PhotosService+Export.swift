@@ -46,14 +46,44 @@ public struct PhotosPeopleCropExportRequest: Sendable, Equatable {
         self.timeoutSeconds = timeoutSeconds
         self.overwrite = overwrite
     }
+
+    public func validate() throws {
+        guard (64...1024).contains(cropSize) else {
+            throw GrannyError(code: "invalid_query", message: "--crop-size must be between 64 and 1024.",
+                              exitCode: .usageError)
+        }
+        for (flag, value) in [("--samples", samples), ("--min-faces", minFaces), ("--limit", limit)] {
+            if let value, value < 1 {
+                throw GrannyError(code: "invalid_query", message: "\(flag) must be at least 1.", exitCode: .usageError)
+            }
+        }
+        guard timeoutSeconds > 0, timeoutSeconds.isFinite else {
+            throw GrannyError(code: "invalid_timeout", message: "Export timeout must be a positive number of seconds.",
+                              exitCode: .usageError)
+        }
+    }
 }
 
 extension PhotosService {
     public func exportPeopleCrops(
         _ request: PhotosPeopleCropExportRequest
     ) async throws -> PhotosOutput<PhotoPersonInfo> {
-        _ = request
-        throw GrannyError(code: "not_implemented", message: "Face crop export is not implemented yet.")
+        try request.validate()
+        let system = try requirePhotoKitSystemLibrary(libraryPath: request.libraryPath)
+        let directory = try PhotosPathSafety.validatedOutputDirectory(
+            request.outputPath, homeDirectory: discoveryConfig.homeDirectory, systemLibrary: system
+        )
+        let clusters = try PhotosSQLiteStore.read(library: system) { store in
+            guard try PhotosSchemaResolver(store).hasPeople else { return [PhotosFaceCropExporter.Cluster]() }
+            return try PhotosPeopleAndFacesDecoder(store: store).cropClusters(request)
+        }
+        let (people, warnings) = try await PhotosFaceCropExporter(engine: libraryEngine, request: request)
+            .run(clusters, in: directory)
+        return PhotosOutput(
+            meta: PhotosMeta(command: "photos people", libraryPath: system.path, isSystemLibrary: true,
+                             total: people.count, warnings: warnings),
+            results: people
+        )
     }
 
     public func export(_ request: PhotosExportRequest) async throws -> PhotosOutput<PhotoExportReceipt> {
