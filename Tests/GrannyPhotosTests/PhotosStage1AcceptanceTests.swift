@@ -5,8 +5,7 @@ import GrannyPhotos
 import SQLite3
 import Testing
 
-@Suite("Photos Stage 1 Permissions, Schema Bands, and WAL SQLite Acceptance")
-struct PhotosStage1AcceptanceTests {
+extension GrannyPhotosSuite.PhotosStage1AcceptanceTests {
     @Test("Package.swift keeps 15.1 floor and zero new external packages; Info.plist, entitlements, and 26+ guard hold")
     func packagingManifestAndOSFloorGuard() throws {
         let packageText = try String(

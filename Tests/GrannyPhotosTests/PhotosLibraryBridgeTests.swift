@@ -4,7 +4,7 @@ import GrannyCore
 import SQLite3
 import Testing
 
-struct PhotosLibraryBridgeTests {
+extension GrannyPhotosSuite.PhotosLibraryBridgeTests {
     private func service(for config: PhotosDiscoveryConfig) -> PhotosService {
         PhotosService(discoveryConfig: config,
                       operatingSystemVersion: .init(majorVersion: 26, minorVersion: 0, patchVersion: 0),

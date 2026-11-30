@@ -3,8 +3,7 @@ import GrannyCore
 @testable import GrannyPhotos
 import Testing
 
-@Suite("Photos export path safety and staging")
-struct PhotosExportUnitTests {
+extension GrannyPhotosSuite.PhotosExportUnitTests {
     private static let assetUUID = "72000000-0000-0000-0000-000000000001"
 
     @Test("Refuses empty paths and protected Apple containers, including through a symlinked parent")

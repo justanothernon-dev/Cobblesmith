@@ -2,8 +2,7 @@ import Foundation
 import GrannyCore
 import Testing
 
-@Suite("Photos Stage 3 Native Shipped Skill, Docs, Notices, and Installer Packaging Acceptance")
-struct PhotosStage3SkillAndDocsAcceptanceTests {
+extension GrannyPhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

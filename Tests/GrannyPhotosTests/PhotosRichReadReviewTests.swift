@@ -4,8 +4,7 @@ import GrannyPhotos
 import SQLite3
 import Testing
 
-@Suite("Photo Library rich read review regressions")
-struct PhotosRichReadReviewTests {
+extension GrannyPhotosSuite.PhotosRichReadReviewTests {
     private func withLibrary(_ body: (URL, OpaquePointer, PhotosService) throws -> Void) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

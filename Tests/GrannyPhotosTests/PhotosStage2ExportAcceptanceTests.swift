@@ -4,8 +4,7 @@ import GrannyCore
 import GrannyPhotos
 import Testing
 
-@Suite("Photos Stage 2 Export Variants, iCloud Downloads, and Path Safety Acceptance")
-struct PhotosStage2ExportAcceptanceTests {
+extension GrannyPhotosSuite.PhotosStage2ExportAcceptanceTests {
     private static let editedLiveUUID = "71000000-0000-0000-0000-000000000001"
     private static let rawPairUUID = "71000000-0000-0000-0000-000000000002"
     private static let cloudUUID = "71000000-0000-0000-0000-000000000003"

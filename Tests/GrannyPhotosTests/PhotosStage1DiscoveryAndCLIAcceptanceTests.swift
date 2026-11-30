@@ -4,8 +4,7 @@ import GrannyPhotos
 import SQLite3
 import Testing
 
-@Suite("Photos Stage 1 Discovery, Visibility, Albums, Pagination, and CLI Acceptance")
-struct PhotosStage1CatalogAcceptanceTests {
+extension GrannyPhotosSuite.PhotosStage1CatalogAcceptanceTests {
     @Test("Library discovery merges preference plists, bookmarks, Pictures, and search roots and stamps meta")
     func libraryDiscoveryAndMetaStamping() throws {
         let home = try Stage1CatalogSupport.makeTempDir(prefix: "granny-photos-home")

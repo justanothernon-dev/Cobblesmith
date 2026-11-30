@@ -4,8 +4,7 @@ import GrannyPhotos
 import SQLite3
 import Testing
 
-@Suite("Photos Stage 2 People, Pets, Places, Shared Albums, and Search Labels Acceptance")
-struct PhotosStage2DecodersAcceptanceTests {
+extension GrannyPhotosSuite.PhotosStage2DecodersAcceptanceTests {
     @Test("People lists named humans and pets with distinct namesakes, hidden policy, and orientation 1-8 boxes")
     func peoplePetsAndOrientationsOneToEight() throws {
         let root = try Stage2DecoderSupport.makeTempDir(prefix: "granny-s2-people")

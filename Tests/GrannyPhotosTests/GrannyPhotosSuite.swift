@@ -1,0 +1,43 @@
+import Testing
+
+@Suite("GrannyPhotos", .serialized)
+enum GrannyPhotosSuite {
+    @Suite("Photos Stage 1 Permissions, Schema Bands, and WAL SQLite Acceptance")
+    struct PhotosStage1AcceptanceTests {}
+
+    @Suite("Photos Stage 1 Discovery, Visibility, Albums, Pagination, and CLI Acceptance")
+    struct PhotosStage1CatalogAcceptanceTests {}
+
+    @Suite("Photos Stage 2 People, Pets, Places, Shared Albums, and Search Labels Acceptance")
+    struct PhotosStage2DecodersAcceptanceTests {}
+
+    @Suite("Photos Stage 2 Export Variants, iCloud Downloads, and Path Safety Acceptance")
+    struct PhotosStage2ExportAcceptanceTests {}
+
+    @Suite("Photos Stage 2 Import Pairing, Deduplication, Metadata Edits, and Albums Acceptance")
+    struct PhotosStage2WritesAcceptanceTests {}
+
+    @Suite("Photos Stage 3 Native Shipped Skill, Docs, Notices, and Installer Packaging Acceptance")
+    struct PhotosStage3SkillAndDocsAcceptanceTests {}
+
+    @Suite("Photo Library read edge cases")
+    struct PhotosSchemaResolverTests {}
+
+    @Suite("Photos decoder regressions")
+    struct PhotosDecodersUnitTests {}
+
+    @Suite("Photos export path safety and staging")
+    struct PhotosExportUnitTests {}
+
+    struct PhotosWritesUnitTests {}
+
+    struct PhotosHardeningUnitTests {}
+
+    struct PhotosLibraryBridgeTests {}
+
+    @Suite("Photos export resource completeness and adapter errors")
+    struct PhotosExportReviewTests {}
+
+    @Suite("Photo Library rich read review regressions")
+    struct PhotosRichReadReviewTests {}
+}

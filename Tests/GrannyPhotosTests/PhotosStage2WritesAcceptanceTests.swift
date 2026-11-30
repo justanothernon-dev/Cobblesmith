@@ -5,8 +5,7 @@ import SQLite3
 import Testing
 import UniformTypeIdentifiers
 
-@Suite("Photos Stage 2 Import Pairing, Deduplication, Metadata Edits, and Albums Acceptance")
-struct PhotosStage2WritesAcceptanceTests {
+extension GrannyPhotosSuite.PhotosStage2WritesAcceptanceTests {
     @Test("Import automatically pairs Live and RAW+JPEG inputs, skips SHA-256 and iCloud duplicates, and honors flags")
     func importAutoPairingTwoTierDedupeAndAlbumPlacement() async throws {
         let root = try Stage2WritesSupport.makeTempDir(prefix: "granny-s2-import")

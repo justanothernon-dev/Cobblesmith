@@ -4,7 +4,7 @@ import GrannyCore
 import SQLite3
 import Testing
 
-struct PhotosWritesUnitTests {
+extension GrannyPhotosSuite.PhotosWritesUnitTests {
     @Test("A matching filename cannot pair a movie with a different header identifier")
     func mismatchedLiveIdentifiers() async throws {
         let root = try Stage2WritesSupport.makeTempDir(prefix: "granny-pair")

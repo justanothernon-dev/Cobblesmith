@@ -3,8 +3,7 @@ import GrannyPhotos
 import SQLite3
 import Testing
 
-@Suite("Photos decoder regressions")
-struct PhotosDecodersUnitTests {
+extension GrannyPhotosSuite.PhotosDecodersUnitTests {
     @Test("PSI reads signed UUID halves and NUL-terminated labels from an uncheckpointed WAL")
     func psiReadsWAL() throws {
         let uuid = "F3000000-8888-4444-9999-ABCDEF012345"

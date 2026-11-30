@@ -6,8 +6,7 @@ import Photos
 import Synchronization
 import Testing
 
-@Suite("Photos export resource completeness and adapter errors")
-struct PhotosExportReviewTests {
+extension GrannyPhotosSuite.PhotosExportReviewTests {
     private func resource(_ role: String) -> PhotoEngineResourceDescriptor {
         PhotoEngineResourceDescriptor(resourceId: role, role: role, filename: role, uti: "public.data")
     }
@@ -39,7 +38,7 @@ struct PhotosExportReviewTests {
     }
 }
 
-extension PhotosExportReviewTests {
+extension GrannyPhotosSuite.PhotosExportReviewTests {
     @Test func finalResourceFinishingLateCannotPublish() async throws {
         let dir = try Stage2WritesSupport.makeTempDir(prefix: "expired")
         defer { try? FileManager.default.removeItem(at: dir) }

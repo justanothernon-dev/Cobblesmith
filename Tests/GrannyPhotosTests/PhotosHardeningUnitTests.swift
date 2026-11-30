@@ -6,7 +6,7 @@ import GrannyCore
 import SQLite3
 import Testing
 
-struct PhotosHardeningUnitTests {
+extension GrannyPhotosSuite.PhotosHardeningUnitTests {
     @Test func strictCoordinates() throws {
         #expect(throws: GrannyError.self) { try PhotosGeoFilter(near: "10,bad,20", radiusKm: 1) }
         let root = try Stage2WritesSupport.makeTempDir(prefix: "coordinate")
@@ -149,7 +149,7 @@ struct PhotosHardeningUnitTests {
     }
 }
 
-extension PhotosHardeningUnitTests {
+extension GrannyPhotosSuite.PhotosHardeningUnitTests {
     @Test func hostedWriteLanes() async throws {
         let cases: [[String]] = [
             ["import", "frame.jpg"], ["edit", "asset", "--favorite"], ["album", "create", "Album"],
@@ -216,7 +216,7 @@ extension PhotosHardeningUnitTests {
     }
 }
 
-extension PhotosHardeningUnitTests {
+extension GrannyPhotosSuite.PhotosHardeningUnitTests {
     @Test func knownFalseJSON() throws {
         func encoded<T>(_ item: T) throws -> [String: Any] where T: Codable & Equatable & Sendable {
             let output = PhotosOutput(meta: PhotosMeta(command: "photos"), results: [item])
@@ -248,7 +248,7 @@ extension PhotosHardeningUnitTests {
     }
 }
 
-extension PhotosHardeningUnitTests {
+extension GrannyPhotosSuite.PhotosHardeningUnitTests {
     @Test func cancellationReachesPhotoKitGate() async throws {
         let gate = PhotoKitRequestGate<Bool>()
         let cancelled = PhotoKitFlag()
@@ -295,7 +295,7 @@ extension PhotosHardeningUnitTests {
     }
 }
 
-extension PhotosHardeningUnitTests {
+extension GrannyPhotosSuite.PhotosHardeningUnitTests {
     @Test func preferFullIdentifier() {
         let full = "ASSET/L1/002"
         #expect(PhotoKitAssetLookup.localIdentifier(full) == full)
@@ -316,7 +316,7 @@ extension PhotosHardeningUnitTests {
     }
 }
 
-extension PhotosHardeningUnitTests {
+extension GrannyPhotosSuite.PhotosHardeningUnitTests {
     @Test func localResourceContradictsMissingPrimary() async throws {
         let root = try Stage2WritesSupport.makeTempDir(prefix: "eviction")
         defer { try? FileManager.default.removeItem(at: root) }
