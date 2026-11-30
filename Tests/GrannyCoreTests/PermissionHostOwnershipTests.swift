@@ -61,8 +61,9 @@ struct PermissionHostOwnershipTests {
         let home = try HostTestFixture.makeShortDir(prefix: "cleanup")
         defer { try? FileManager.default.removeItem(at: home) }
         let paths = HostTestFixture.paths(in: home)
+        let releaseDispose = AsyncStream<Void>.makeStream()
         let server = PermissionHostServer(paths: paths, stopDrainMilliseconds: 50, onDispose: {
-            try await Task.sleep(for: .milliseconds(300))
+            for await _ in releaseDispose.stream {}
         }, oneShotHandler: { _, _ in .init(exitCode: 0) })
         try server.start()
         let client = PermissionHostClient(paths: paths)
@@ -72,6 +73,7 @@ struct PermissionHostOwnershipTests {
         try #require(directory >= 0)
         defer { close(directory) }
         #expect(flock(directory, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK)
+        releaseDispose.continuation.finish()
         await server.waitUntilStopped()
         #expect(try !client.isListening())
     }

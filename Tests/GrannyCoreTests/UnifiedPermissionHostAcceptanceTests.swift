@@ -108,13 +108,16 @@ struct UnifiedPermissionHostAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let paths = HostTestFixture.paths(in: dir)
         let tracker = ConcurrencyTracker()
+        let writeEntered = AsyncStream<Void>.makeStream()
+        let releaseWrite = AsyncStream<Void>.makeStream()
 
         let server = PermissionHostServer(
             paths: paths, buildCommit: "c1", busyWaitMilliseconds: 80,
             oneShotHandler: { req, ctx in
                 if req.lane == .serializedWrite {
                     tracker.enterWrite()
-                    try? await Task.sleep(for: .milliseconds(300))
+                    writeEntered.continuation.finish()
+                    for await _ in releaseWrite.stream {}
                     tracker.leaveWrite()
                     return PermissionHostWireResponse(exitCode: 0, stdout: Data("write-ok".utf8))
                 }
@@ -127,7 +130,7 @@ struct UnifiedPermissionHostAcceptanceTests {
         let client = PermissionHostClient(paths: paths, buildCommit: "c1")
 
         async let slowWrite = client.sendOneShot(HostTestFixture.writeRequest(commit: "c1", cwd: "/tmp/write-dir"))
-        try await Task.sleep(for: .milliseconds(30))
+        for await _ in writeEntered.stream {}
 
         async let firstRead = client.sendOneShot(HostTestFixture.readRequest(commit: "c1", cwd: "/tmp/r1", tty: true))
         async let secondRead = client.sendOneShot(HostTestFixture.readRequest(commit: "c1", cwd: "/tmp/r2"))
@@ -138,7 +141,9 @@ struct UnifiedPermissionHostAcceptanceTests {
         }
         #expect(busyError?.exitCode == .permissionOrGuardBlocked && busyError?.retrySafe == true)
 
-        let (resOne, resTwo, resThree, writeRes) = try await (firstRead, secondRead, thirdRead, slowWrite)
+        let (resOne, resTwo, resThree) = try await (firstRead, secondRead, thirdRead)
+        releaseWrite.continuation.finish()
+        let writeRes = try await slowWrite
         #expect(String(data: resOne.stdout, encoding: .utf8) == "/tmp/r1|true")
         #expect(String(data: resTwo.stdout, encoding: .utf8) == "/tmp/r2|false")
         #expect(String(data: resThree.stdout, encoding: .utf8) == "/tmp/r3|false")
@@ -153,7 +158,8 @@ struct UnifiedPermissionHostAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let paths = HostTestFixture.paths(in: dir)
         let configURL = dir.appendingPathComponent("config.json")
-        try Data(#"{"hostIdleTimeout": "1s"}"#.utf8).write(to: configURL)
+        // Arm a long initial idle window so the server cannot expire before the stream connects on a busy runner.
+        try Data(#"{"hostIdleTimeout": "30s"}"#.utf8).write(to: configURL)
 
         let streamState = StreamSignalState()
         let server = PermissionHostServer(
@@ -172,6 +178,8 @@ struct UnifiedPermissionHostAcceptanceTests {
             }
         )
         try server.start()
+        // Switch to a 1s idle timeout right before the stream connects; the server reloads config on request arrival.
+        try Data(#"{"hostIdleTimeout": "1s"}"#.utf8).write(to: configURL, options: .atomic)
 
         let client = PermissionHostClient(paths: paths, buildCommit: "c-stream")
         let startedAt = ContinuousClock.now
@@ -183,7 +191,7 @@ struct UnifiedPermissionHostAcceptanceTests {
             }
         )
         #expect(exitCode == 0 && streamState.lineCount >= 3)
-        #expect(try await HostTestFixture.waitUntil(timeout: .seconds(2)) { streamState.wasCancelled })
-        #expect(try await HostTestFixture.waitUntil(timeout: .seconds(3)) { (try? client.isListening()) == false })
+        #expect(try await HostTestFixture.waitUntil(timeout: .seconds(5)) { streamState.wasCancelled })
+        #expect(try await HostTestFixture.waitUntil(timeout: .seconds(5)) { (try? client.isListening()) == false })
     }
 }

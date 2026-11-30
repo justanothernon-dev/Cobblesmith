@@ -19,7 +19,7 @@ struct UnifiedMessagesHostAcceptanceTests {
                 participants: [EngineParticipantSnapshot(handle: "+14155550931")]
             )
         ])
-        let writeEngine = SlowFixtureWriteEngine(delayMilliseconds: 250)
+        let writeEngine = SlowFixtureWriteEngine(delayMilliseconds: 0, holdUntilReleased: true)
         let watch = MessagesWatchBroadcaster(upstream: CountingWatchEngine())
         let coordinator = MessagesHostCoordinator(
             readEngine: readEngine, writeEngine: writeEngine, watchBroadcaster: watch,
@@ -35,11 +35,12 @@ struct UnifiedMessagesHostAcceptanceTests {
         async let slowWrite = coordinator.performWrite(primaryInstance: false, dryRun: false) { service in
             try await service.send(MessagesSendOptions(target: chatID, texts: ["Hello"]))
         }
-        try await Task.sleep(for: .milliseconds(30))
+        await writeEngine.waitUntilSendStarts()
         async let concurrentRead = coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
 
         let readOut = try await concurrentRead
         #expect(writeEngine.isSendInFlight)
+        writeEngine.releaseSend()
         let writeOut = try await slowWrite
         #expect(readOut.exitCode == .success && writeOut.exitCode == .success)
         #expect(secondary.launchCount == 1 && coordinator.isSecondaryActive)
@@ -285,17 +286,36 @@ private final class FixtureSecondaryController: MessagesSecondaryController, @un
 private final class SlowFixtureWriteEngine: MessagesWriteEngine, @unchecked Sendable {
     private let lock = NSLock()
     private let delayMilliseconds: Int
+    private let holdUntilReleased: Bool
+    private let started = AsyncStream<Void>.makeStream()
+    private let release = AsyncStream<Void>.makeStream()
     private var inFlight = false
     var isSendInFlight: Bool { lock.withLock { inFlight } }
 
-    init(delayMilliseconds: Int) { self.delayMilliseconds = delayMilliseconds }
+    init(delayMilliseconds: Int, holdUntilReleased: Bool = false) {
+        self.delayMilliseconds = delayMilliseconds
+        self.holdUntilReleased = holdUntilReleased
+    }
+
+    func waitUntilSendStarts() async {
+        for await _ in started.stream {}
+    }
+
+    func releaseSend() {
+        release.continuation.finish()
+    }
 
     func sendMessage(
         conversationId: String, text: String?, filePath: String?, quotedMessageId: String?
     ) async throws -> EngineSendOutcome {
         lock.withLock { inFlight = true }
+        started.continuation.finish()
         defer { lock.withLock { inFlight = false } }
-        try? await Task.sleep(for: .milliseconds(delayMilliseconds))
+        if holdUntilReleased {
+            for await _ in release.stream {}
+        } else if delayMilliseconds > 0 {
+            try? await Task.sleep(for: .milliseconds(delayMilliseconds))
+        }
         return .verified(messageId: "m-sent-\(UUID().uuidString.prefix(4))")
     }
 

@@ -10,12 +10,14 @@ struct UnifiedHostLifecycleAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let paths = HostTestFixture.paths(in: dir)
         let state = RotationTracker()
+        let writeEntered = AsyncStream<Void>.makeStream()
 
         let oldServer = PermissionHostServer(
-            paths: paths, buildCommit: "commit-old", stopDrainMilliseconds: 2000,
+            paths: paths, buildCommit: "commit-old", stopDrainMilliseconds: 5000,
             onDispose: { state.incrementDispose() },
             oneShotHandler: { req, _ in
                 if req.lane == .serializedWrite {
+                    writeEntered.continuation.finish()
                     try? await Task.sleep(for: .milliseconds(250))
                     return PermissionHostWireResponse(exitCode: 0, stdout: Data("receipt-preserved".utf8))
                 }
@@ -35,19 +37,18 @@ struct UnifiedHostLifecycleAcceptanceTests {
             try await oldClient.sendStreaming(HostTestFixture.streamRequest(commit: "commit-old", cwd: dir.path),
                                               onLine: { _ in state.markStreamLine() })
         }
-        #expect(try await HostTestFixture.waitUntil(timeout: .seconds(2)) { state.sawStreamLine })
+        #expect(try await HostTestFixture.waitUntil(timeout: .seconds(10)) { state.sawStreamLine })
 
         async let activeWrite = oldClient.sendOneShot(HostTestFixture.writeRequest(commit: "commit-old", cwd: dir.path))
-        try await Task.sleep(for: .milliseconds(40))
+        for await _ in writeEntered.stream {}
 
         let newClient = PermissionHostClient(
-            paths: paths, buildCommit: "commit-new", stopDrainMilliseconds: 2000,
+            paths: paths, buildCommit: "commit-new", stopDrainMilliseconds: 5000,
             spawner: { spawnPaths in
                 state.incrementSpawn()
-                let replacement = PermissionHostServer(
-                    paths: spawnPaths, buildCommit: "commit-new",
-                    oneShotHandler: { _, _ in PermissionHostWireResponse(exitCode: 0, stdout: Data("new-host".utf8)) }
-                )
+                let replacement = PermissionHostServer(paths: spawnPaths, buildCommit: "commit-new") { _, _ in
+                    PermissionHostWireResponse(exitCode: 0, stdout: Data("new-host".utf8))
+                }
                 try replacement.start()
                 state.hold(replacement)
             }
@@ -68,12 +69,15 @@ struct UnifiedHostLifecycleAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let paths = HostTestFixture.paths(in: dir)
         let state = RotationTracker()
+        let writeEntered = AsyncStream<Void>.makeStream()
+        let releaseWrite = AsyncStream<Void>.makeStream()
 
         let oldServer = PermissionHostServer(
             paths: paths, buildCommit: "commit-old", stopDrainMilliseconds: 120,
             oneShotHandler: { req, _ in
                 if req.lane == .serializedWrite {
-                    try? await Task.sleep(for: .milliseconds(450))
+                    writeEntered.continuation.finish()
+                    for await _ in releaseWrite.stream {}
                     return PermissionHostWireResponse(exitCode: 0, stdout: Data("still-delivered".utf8))
                 }
                 return PermissionHostWireResponse(exitCode: 0, stdout: Data("old".utf8))
@@ -83,7 +87,7 @@ struct UnifiedHostLifecycleAcceptanceTests {
 
         let oldClient = PermissionHostClient(paths: paths, buildCommit: "commit-old")
         async let slowWrite = oldClient.sendOneShot(HostTestFixture.writeRequest(commit: "commit-old", cwd: dir.path))
-        try await Task.sleep(for: .milliseconds(40))
+        for await _ in writeEntered.stream {}
 
         let newClient = PermissionHostClient(
             paths: paths, buildCommit: "commit-new", stopDrainMilliseconds: 120,
@@ -95,6 +99,7 @@ struct UnifiedHostLifecycleAcceptanceTests {
         #expect(err?.exitCode == .permissionOrGuardBlocked && err?.retrySafe == true)
         #expect(state.spawnCount == 0)
 
+        releaseWrite.continuation.finish()
         let writeRes = try await slowWrite
         #expect(writeRes.exitCode == 0 && String(data: writeRes.stdout, encoding: .utf8) == "still-delivered")
         _ = try? await oldClient.stopHostAsync()
