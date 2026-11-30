@@ -24,6 +24,8 @@ enum SyntheticMediaGenerator {
               let cgImage = context.makeImage(),
               let destination = CGImageDestinationCreateWithURL(
                   url as CFURL, type.identifier as CFString, 1, nil
+              ) ?? CGImageDestinationCreateWithURL(
+                  url as CFURL, UTType.tiff.identifier as CFString, 1, nil
               ) else {
             throw GrannyError(code: "image_gen_failed", message: "Could not create synthetic image at \(url.path).")
         }
