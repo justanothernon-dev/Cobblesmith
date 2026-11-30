@@ -44,5 +44,15 @@ struct PhotoPageCursor: Codable {
         self = cursor
     }
 
+    func isAfter(_ cursor: Self) -> Bool {
+        switch (date, cursor.date) {
+        case let (date?, previous?):
+            date < previous || (date == previous && cursor.uuid.utf8.lexicographicallyPrecedes(uuid.utf8))
+        case (nil, .some): true
+        case (.some, nil): false
+        case (nil, nil): cursor.uuid.utf8.lexicographicallyPrecedes(uuid.utf8)
+        }
+    }
+
     func token() throws -> String { try JSONEncoder().encode(self).base64EncodedString() }
 }

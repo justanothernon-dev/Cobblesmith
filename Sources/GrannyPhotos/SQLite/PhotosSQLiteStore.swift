@@ -33,7 +33,7 @@ struct PhotosSQLiteStore {
         }
     }
 
-    private static func snapshot<T>(path: String, _ body: (Self) throws -> T) throws -> T {
+    static func snapshot<T>(path: String, _ body: (Self) throws -> T) throws -> T {
         guard access(path, R_OK) == 0 else {
             let reason = errno
             if reason == EACCES || reason == EPERM { throw permissionError }
@@ -60,6 +60,16 @@ struct PhotosSQLiteStore {
     }
 
     func rows<T>(_ sql: String, _ bindings: [String] = [], map: (PhotoSQLRow) throws -> T) throws -> [T] {
+        var values: [T] = []
+        try forEachRow(sql, bindings) { values.append(try map($0)) }
+        return values
+    }
+
+    func columns(in table: String) throws -> Set<String> {
+        Set(try rows("SELECT name FROM pragma_table_xinfo(?)", [table]) { $0.string("name") }.compactMap { $0 })
+    }
+
+    func forEachRow(_ sql: String, _ bindings: [String] = [], _ visit: (PhotoSQLRow) throws -> Void) throws {
         var statement: OpaquePointer?
         try check(sqlite3_prepare_v2(handle, sql, -1, &statement, nil))
         defer { sqlite3_finalize(statement) }
@@ -69,12 +79,11 @@ struct PhotosSQLiteStore {
             try check(sqlite3_bind_text(statement, Int32(index + 1), value, Int32(value.utf8.count), transient))
         }
         let row = PhotoSQLRow(statement)
-        var values: [T] = []
         while true {
             let status = sqlite3_step(statement)
             switch status {
-            case SQLITE_ROW: values.append(try map(row))
-            case SQLITE_DONE: return values
+            case SQLITE_ROW: try visit(row)
+            case SQLITE_DONE: return
             default: throw Self.failure(status, handle)
             }
         }
@@ -181,26 +190,6 @@ struct PhotosCatalog {
         """
     }
 
-    func detail(uuid: String) throws -> PhotoAssetDetail {
-        let sql = "\(assetProjection) \(assetJoins) WHERE a.ZUUID = ? COLLATE NOCASE AND a.ZTRASHEDSTATE = 0"
-        let assets = try store.rows(sql, [uuid]) { row in
-            guard let key = row.integer("Z_PK") else { throw PhotosSchemaResolver.unsupported("Missing asset key.") }
-            let albums = try albums(includeHidden: true, containing: key)
-            let members = try row.string("ZAVALANCHEUUID").map { burst in
-                try store.rows("""
-                    SELECT upper(ZUUID) AS uuid FROM ZASSET a WHERE ZAVALANCHEUUID = ? AND ZTRASHEDSTATE = 0
-                    ORDER BY \(PhotosModelConstants.sort)
-                    """, [burst]) { $0.string("uuid") }.compactMap { $0 }
-            } ?? []
-            return try PhotoAssetDetail(row: row, albumPaths: albums.map(\.path), burstMembers: members)
-        }
-        guard let asset = assets.first else {
-            throw GrannyError(code: "not_found", message: "Media Asset not found in this Photo Library.",
-                              exitCode: .notFound)
-        }
-        return asset
-    }
-
     /// Include every user folder in the parent map, even when selecting the albums of just one asset.
     func albums(includeHidden: Bool, containing assetKey: Int? = nil) throws -> [PhotoAlbumInfo] {
         let membership = "\(schema.albumTable) j JOIN ZASSET a ON a.Z_PK = j.Z_3ASSETS"
@@ -226,8 +215,10 @@ struct PhotosCatalog {
                 throw PhotosSchemaResolver.unsupported("Duplicate folder key.")
             }
         }
-        return rows.filter { !$0.isFolder }.map { $0.album(in: folders) }
-            .sorted { ($0.path, $0.id) < ($1.path, $1.id) }
+        let userAlbums = rows.filter { !$0.isFolder }.map { $0.album(in: folders) }
+        let sharedAlbums = try PhotosSharedAlbumReader(store: store, schema: schema)
+            .albums(includeHidden: includeHidden, containing: assetKey)
+        return (userAlbums + sharedAlbums).sorted { ($0.path, $0.id) < ($1.path, $1.id) }
     }
 }
 

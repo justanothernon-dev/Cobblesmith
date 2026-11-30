@@ -16,7 +16,14 @@ extension PhotosCLI {
             environment: any SystemEnvironment,
             host: WarmHostInvocation?
         ) throws -> PermissionHostOneShotResult {
-            try photosResponse(PhotosService().people(libraryPath: selection.path(host), includeHidden: includeHidden))
+            let output = try PhotosService().people(libraryPath: selection.path(host), includeHidden: includeHidden)
+            return try render(
+                meta: output.meta,
+                results: output.results,
+                exitCode: output.exitCode,
+                preservingFalseFor: ["isSystemLibrary", "isFavorite"],
+                preservingEmptyArraysFor: ["results"]
+            )
         }
     }
 }
