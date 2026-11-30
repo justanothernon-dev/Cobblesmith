@@ -24,7 +24,9 @@ public struct LiveCRKRemindersPrivateStore: RemindersPrivateStore {
 
     public func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws
         -> (nativeId: String, aliasId: String?)? {
-        guard let normalized = RemindersIdentifier.normalizeUUID(rawId) else { return nil }
+        guard let normalized = RemindersIdentifier.normalizeUUID(rawId) else {
+            throw GrannyError(code: "verification_mismatch", message: "The saved Reminder has no verifiable UUID.")
+        }
         return try bridge { bridge in
             let ids = try bridge.identity(forPublicReminderUUID: normalized, inListUUID: listId)
             guard let native = ids["native"] else {

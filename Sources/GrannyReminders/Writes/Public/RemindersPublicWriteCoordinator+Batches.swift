@@ -109,7 +109,7 @@ extension RemindersPublicWriteCoordinator {
             )
             try policy.requireAllowed(.init(id: item.listId, title: item.listTitle, account: item.account))
             return try await run { _ in
-                let index = RemindersSplitIdentityIndex(items: [item], privateStore: privateStore)
+                let index = RemindersSplitIdentityIndex(items: items, privateStore: privateStore)
                 return [(title, .success(try index.target(for: item)))]
             }
         }

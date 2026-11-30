@@ -53,8 +53,7 @@ extension RemindersPublicWriteCoordinator {
                 let rawSavedId = error.nextCommand?.split(separator: " ").last.map(String.init)
                     ?? preserveTriggersFrom?.id ?? ""
                 let canonicalId = draft.nativeId ?? priorDetails?.id
-                    ?? (try? privateStore?.resolveCanonicalAndAliasIds(rawSavedId, listId: nil))?.nativeId
-                    ?? rawSavedId
+                    ?? recoveryIdentity(rawSavedId, listId: draft.list?.id)
                 let failed = draft.publicFields + fields
                     + unprovenTriggerFields(prior: priorDetails, canonicalId: canonicalId)
                 return uncertain(
@@ -74,6 +73,13 @@ extension RemindersPublicWriteCoordinator {
                 record: record, draft: draft, plan: plan, fields: fields, priorDetails: priorDetails
             )
         }
+    }
+
+    /// A public save can leave an alias as the only clue. A failed lookup must not turn it into a mutation hint.
+    private func recoveryIdentity(_ raw: String, listId: String?) -> String {
+        guard let uuid = RemindersIdentifier.normalizeUUID(raw) else { return "" }
+        guard let privateStore else { return uuid }
+        return (try? privateStore.resolveCanonicalAndAliasIds(uuid, listId: listId))?.nativeId ?? ""
     }
 
     /// After an uncertain public save, inspects the Reminder and restores triggers the save dropped. Returns
@@ -111,11 +117,16 @@ extension RemindersPublicWriteCoordinator {
         }
         var effectivePlan = plan
         var effectiveFields = fields
-        var full = record
+        let nativeId: String?
         do {
-            let nativeId = try draft.nativeId
+            nativeId = try draft.nativeId
                 ?? privateStore.resolveCanonicalAndAliasIds(record.id, listId: record.listId)?.nativeId
-            full = record.merging(privateFields: record, nativeId: nativeId)
+        } catch {
+            return uncertain(action: draft.action, id: "", committed: draft.publicFields,
+                             failed: fields.isEmpty ? ["readback"] : fields, error: error)
+        }
+        var full = record.merging(privateFields: record, nativeId: nativeId)
+        do {
             if let prior = priorDetails {
                 let afterPublic = try privateStore.checkedDetails(full)
                 full = record.merging(privateFields: afterPublic)
@@ -176,7 +187,7 @@ extension RemindersPublicWriteCoordinator {
         let failure = (error as? NativeUncertainWrite)?.failure ?? RemindersRuntimeBridge.translateError(error)
         let nextCommand: String?
         if action == "create" || action == "update" {
-            nextCommand = id.isEmpty ? nil : "granny reminders update \(id) ..."
+            nextCommand = id.isEmpty ? "granny reminders lists" : "granny reminders update \(id) ..."
         } else if action == "move", failed == ["source_cleanup"], let previousId {
             nextCommand = "granny reminders delete \(previousId)"
         } else if action == "move" {
@@ -186,7 +197,7 @@ extension RemindersPublicWriteCoordinator {
             nextCommand = failure.nextCommand
         }
         let receipt = ReminderWriteReceipt(
-            action: action, status: "uncertain", id: id, previousId: previousId, retrySafe: false,
+            action: action, status: "uncertain", id: id.isEmpty ? nil : id, previousId: previousId, retrySafe: false,
             moveMethod: previousId == nil ? nil : "clone_delete", committedFields: committed, failedFields: failed,
             nextCommand: nextCommand,
             error: .init(code: failure.code, message: failure.message)

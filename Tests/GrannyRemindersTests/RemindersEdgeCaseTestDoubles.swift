@@ -135,6 +135,7 @@ final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendabl
 /// Public store double whose update reports an unverified save after dispatch.
 struct UnverifiedUpdatePublicStore: RemindersPublicStore, @unchecked Sendable {
     let base: FakePublicRemindersStore
+    var uncertainCreate = false
     var uncertainDelete = false
     var movedAlias: String?
     var records: [ReminderRecord]?
@@ -147,7 +148,14 @@ struct UnverifiedUpdatePublicStore: RemindersPublicStore, @unchecked Sendable {
     func reminders(includeCompleted: Bool) throws -> [ReminderRecord] {
         try records ?? base.reminders(includeCompleted: includeCompleted)
     }
-    func createReminder(_ draft: PublicReminderWriteSpec) throws -> ReminderRecord { try base.createReminder(draft) }
+    func createReminder(_ draft: PublicReminderWriteSpec) throws -> ReminderRecord {
+        let saved = try base.createReminder(draft)
+        if uncertainCreate {
+            throw GrannyError(code: "reminder_save_unverified", message: "Created fields differed on readback.",
+                              exitCode: .runtimeOrUncertainFailure, nextCommand: "granny reminders get \(saved.id)")
+        }
+        return saved
+    }
     func updateReminder(id: String, _ mutation: PublicReminderUpdateSpec) throws -> ReminderRecord {
         throw GrannyError(
             code: "reminder_save_unverified", message: "The saved Reminder differed on readback.",

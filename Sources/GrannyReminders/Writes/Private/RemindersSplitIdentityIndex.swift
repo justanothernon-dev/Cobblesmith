@@ -32,6 +32,13 @@ struct RemindersSplitIdentityIndex {
     }
 
     func target(for record: ReminderRecord) throws -> ResolvedReminderTarget {
+        let sameID = items.filter {
+            $0.listId == record.listId && $0.id.caseInsensitiveCompare(record.id) == .orderedSame
+        }
+        guard sameID.count == 1 else {
+            throw GrannyError(code: "ambiguous_target", message: "Multiple Reminders share this list and identifier.",
+                              exitCode: .ambiguousTarget, candidates: sameID.map(RemindersWriteTargets.candidate))
+        }
         let ids = try privateStore?.nativeIdentifiers(for: [record], matching: nil)
         let id = ids?[record.listId]?[record.id] ?? record.id
         return .init(publicRecord: record, nativeId: id)

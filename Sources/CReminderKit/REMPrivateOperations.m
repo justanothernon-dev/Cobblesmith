@@ -1331,20 +1331,25 @@ static void CRKIndexNativeReminder(id item, NSMutableDictionary *natives) {
                                                                       inListUUID:(nullable NSString *)listUUID
                                                                            error:(NSError **)error {
     return CRKOperation(self, CRKCapabilityCoreStoreReads, error, ^id(id store) {
-        if (!listUUID) {
-            id item = CRKFetch(store, @"Reminder", uuid);
-            NSString *alias = CRKUUIDString(CRKGet([item storage], @"daCalendarItemUniqueIdentifier"));
-            return alias ? @{@"native": CRKUUID(item), @"alias": alias} : @{@"native": CRKUUID(item)};
+        NSMutableArray *lists = [NSMutableArray array];
+        if (listUUID) {
+            [lists addObject:CRKFetch(store, @"List", listUUID)];
+        } else {
+            // An uncertain create may not know its default list. Never treat its public alias as a bare native ID.
+            for (id account in CRKQuery(store, @"fetchAccountsWithError:")) {
+                for (id list in CRKQuery(account, @"fetchListsAndSublistsWithError:")) {
+                    if (![[list storage] isGroup]) { [lists addObject:list]; }
+                }
+            }
         }
-        id list = CRKFetch(store, @"List", listUUID);
-        // A fresh EventKit ID may be either a native UUID or a calendar-item alias.
-        // Resolve only inside the saved list and reject different owners before applying private fields.
         NSMutableDictionary *matches = [NSMutableDictionary dictionary];
-        for (id item in CRKQuery(list, @"fetchRemindersWithError:")) {
-            NSString *native = CRKUUID(item);
-            NSString *alias = CRKUUIDString(CRKGet([item storage], @"daCalendarItemUniqueIdentifier"));
-            if ([native isEqual:uuid] || [alias isEqual:uuid]) {
-                matches[native] = alias ? @{@"native": native, @"alias": alias} : @{@"native": native};
+        for (id list in lists) {
+            for (id item in CRKQuery(list, @"fetchRemindersWithError:")) {
+                NSString *native = CRKUUID(item);
+                NSString *alias = CRKUUIDString(CRKGet([item storage], @"daCalendarItemUniqueIdentifier"));
+                if ([native isEqual:uuid] || [alias isEqual:uuid]) {
+                    matches[native] = alias ? @{@"native": native, @"alias": alias} : @{@"native": native};
+                }
             }
         }
         if (!matches.count) { CRKAbort(CRKErrorObjectNotFound, @"Saved Reminder identity not found."); }
