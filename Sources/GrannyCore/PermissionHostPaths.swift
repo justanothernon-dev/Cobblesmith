@@ -72,13 +72,8 @@ public struct PermissionHostPaths: Sendable {
     }
 }
 
-public struct PermissionHostStateRecord: Codable, Sendable {
-    public let hostPid: pid_t
-    public let hostStartTime: Int64
-    public let buildCommit: String
-    let instance: UUID
-
-    static func startTime(_ pid: pid_t) -> Int64? {
+package enum ProcessInspection {
+    package static func startTimeMicroseconds(_ pid: pid_t) -> Int64? {
         var info = kinfo_proc()
         var size = MemoryLayout.size(ofValue: info)
         var query = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
@@ -87,19 +82,34 @@ public struct PermissionHostStateRecord: Codable, Sendable {
         return Int64(time.tv_sec) * 1_000_000 + Int64(time.tv_usec)
     }
 
+    package static func process(_ pid: pid_t, holdsPath path: String) -> Bool {
+        let size = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, 0, nil, 0)
+        guard size > 0 else { return false }
+        var pids = [pid_t](repeating: 0, count: Int(size) / MemoryLayout<pid_t>.stride)
+        let bytes = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, 0, &pids, size)
+        return bytes > 0 && pids.prefix(Int(bytes) / MemoryLayout<pid_t>.stride).contains(pid)
+    }
+}
+
+public struct PermissionHostStateRecord: Codable, Sendable {
+    public let hostPid: pid_t
+    public let hostStartTime: Int64
+    public let buildCommit: String
+    let instance: UUID
+
+    static func startTime(_ pid: pid_t) -> Int64? {
+        ProcessInspection.startTimeMicroseconds(pid)
+    }
+
     func signalVerifiedOwner(paths: PermissionHostPaths, signal: Int32 = SIGTERM) throws {
         var name = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard hostPid > 1, hostPid != getpid(),
               proc_name(hostPid, &name, UInt32(name.count)) > 0, name.starts(with: "granny".utf8CString)
         else { throw GrannyError.permissionHostBusy }
-        let size = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, paths.directory.path, 0, nil, 0)
-        guard size > 0 else { throw GrannyError.permissionHostBusy }
-        var owners = [pid_t](repeating: 0, count: Int(size) / MemoryLayout<pid_t>.stride)
-        let bytes = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, paths.directory.path, 0, &owners, size)
-        guard bytes > 0, owners.prefix(Int(bytes) / MemoryLayout<pid_t>.stride).contains(hostPid) else {
+        guard ProcessInspection.process(hostPid, holdsPath: paths.directory.path) else {
             throw GrannyError.permissionHostBusy
         }
-        // The legacy Messages host can hold the same directory. Verify the unified socket's kernel peer as well.
+        // Verify both the directory ownership and the Unix socket's kernel peer before signalling.
         guard let peer = try? PermissionHostSocket.connected(to: paths.socketURL, nonblocking: true),
               peer.processID == hostPid, Self.startTime(hostPid) == hostStartTime else {
             throw GrannyError.permissionHostBusy

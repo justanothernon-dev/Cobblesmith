@@ -140,7 +140,7 @@ struct NotifyAnyway: HostedMessagesWriteCommand {
     }
 }
 
-enum BatchWriteVerb: String, Codable {
+enum BatchWriteVerb: String, Sendable {
     case markRead = "mark-read"
     case markUnread = "mark-unread"
     case mute

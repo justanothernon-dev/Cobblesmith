@@ -1,8 +1,8 @@
-import AppKit
 import ArgumentParser
 import Foundation
 import GrannyCalendar
 import GrannyCore
+import GrannyMessages
 
 struct GrannyOptions: ParsableArguments {
     @Flag(
@@ -15,8 +15,6 @@ struct GrannyOptions: ParsableArguments {
 protocol GrannyCommand: ParsableCommand {
     static var permissionRequirement: CommandPermissionRequirement { get }
     var permissionRequirement: CommandPermissionRequirement { get }
-    /// Arguments to relaunch in the Permission Host with, when the parsed ones depend on the caller's directory.
-    var argumentsForPermissionHost: [String]? { get }
     var options: GrannyOptions { get }
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -71,8 +69,6 @@ extension GrannyCommand {
     static var permissionRequirement: CommandPermissionRequirement { .requiresPermissionHost(.oneShot) }
 
     var permissionRequirement: CommandPermissionRequirement { Self.permissionRequirement }
-
-    var argumentsForPermissionHost: [String]? { nil }
 
     func render<Meta, Item>(
         meta: Meta, results: [Item], exitCode: GrannyExitCode,
@@ -187,68 +183,47 @@ struct Granny: GrannyCommand {
         _ command: any GrannyCommand, arguments: [String], environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult {
         let context = PermissionHostContext.current()
+        let requirement = command.permissionRequirement
+        let needsConfig = requirement != .zeroPermission || MessagesHostWiring.isHostedMessagesCommand(command)
+        let config = needsConfig ? try GrannyConfigLoader.load() : GrannyConfig.default
         if !context.isRunningInsidePermissionHost,
-           let hosted = try await MessagesHostWiring.route(command, arguments, environment) {
+           let hosted = try await MessagesHostWiring.route(command, arguments, config: config,
+                                                           environment: environment) {
             return hosted
         }
-        let requirement = command.permissionRequirement
-        let config = requirement == .zeroPermission ? GrannyConfig.default : try GrannyConfigLoader.load()
+        let isDirect = command.options.direct ?? config.direct
         if command is any WarmHostCommand,
            requirement != .zeroPermission,
-           !(command.options.direct ?? config.direct),
+           !isDirect,
            !context.isRunningInsidePermissionHost {
-            return try await sendWarmRequest(arguments: arguments, context: context, environment: environment)
+            return try await sendWarmRequest(arguments: arguments, environment: environment)
         }
-        let request = PermissionHostRequest(
-            requirement: requirement,
-            directOverride: command.options.direct,
-            config: config,
-            context: context,
-            arguments: command.argumentsForPermissionHost ?? arguments
-        )
-        let executionMode: DoctorExecutionMode = request.context.isRunningInsidePermissionHost
-            && !request.directFlag ? .permissionHost : .direct
+        let executionMode: DoctorExecutionMode = context.isRunningInsidePermissionHost && !isDirect
+            ? .permissionHost : .direct
         if let streaming = command as? any GrannyStreamingCommand {
-            let exitCode = try PermissionHostDispatcher().dispatchStreaming(
-                request: request,
-                onLine: { line in FileHandle.standardOutput.write(Data((line + "\n").utf8)) },
-                inProcess: { emit in
-                    try streaming.runStreaming(executionMode: executionMode, environment: environment, emit: emit)
-                }
-            )
+            let exitCode = try streaming.runStreaming(executionMode: executionMode, environment: environment) { line in
+                FileHandle.standardOutput.write(Data((line + "\n").utf8))
+            }
             return PermissionHostOneShotResult(exitCode: exitCode, stdout: Data(), stderr: Data())
         }
-        return try await PermissionHostDispatcher().dispatchOneShot(request: request) {
-            try await command.rendered(executionMode: executionMode, environment: environment)
-        }
+        return try await command.rendered(executionMode: executionMode, environment: environment)
     }
 
     private static func sendWarmRequest(
-        arguments: [String], context: PermissionHostContext, environment: any SystemEnvironment
+        arguments: [String], environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult {
         let request = PermissionHostWireRequest(
             kind: .oneShot, lane: .concurrent, buildCommit: GrannyCore.buildCommit,
             callerCwd: FileManager.default.currentDirectoryPath,
             callerInteractiveTTY: environment.isInteractiveTTY, arguments: arguments
         )
-        do {
-            return try await PermissionHostClient().sendOneShot(request)
-        } catch let error as POSIXError where error.code == .ENAMETOOLONG {
-            if let bundle = context.installedAppBundleURL, !FileManager.default.fileExists(atPath: bundle.path) {
-                throw GrannyError(code: "permission_host_missing", message: "Install Granny.app first.",
-                                  exitCode: .permissionOrGuardBlocked, retrySafe: true)
-            }
-            throw GrannyError(code: "permission_host_socket_path_too_long",
-                              message: "The Permission Host socket path is too long for macOS.",
-                              exitCode: .permissionOrGuardBlocked, retrySafe: true)
-        }
+        return try await PermissionHostClient().sendOneShot(request)
     }
 
     fileprivate static func dispatchWarm(
-        arguments: [String], invocation: WarmHostInvocation
+        command parsed: any ParsableCommand, invocation: WarmHostInvocation
     ) async -> PermissionHostOneShotResult {
         do {
-            let parsed = try parseAsRoot(arguments)
             guard let command = parsed as? any WarmHostCommand,
                   command.permissionRequirement != .zeroPermission, command.options.direct != true else {
                 throw GrannyError(code: "unsupported_command", message: "No handler registered for this host command.",
@@ -301,9 +276,9 @@ struct ServePermissionHost: GrannyCommand {
         -> PermissionHostOneShotResult {
         let services = WarmHostServices()
         let messages = MessagesHostWiring(contactResolver: services.contactResolver)
-        let server = messages.makeServer { request, context in
+        let server = messages.makeServer { command, context in
             await Granny.dispatchWarm(
-                arguments: request.arguments, invocation: .init(services: services, context: context)
+                command: command, invocation: .init(services: services, context: context)
             )
         }
         // A verified force-stop bypasses the socket but still drains receipts and runs disposal hooks.
@@ -333,31 +308,7 @@ struct StopPermissionHost: GrannyCommand {
         let result = try await PermissionHostClient().stopHostAsync(
             force: force, onForceCleanup: MessagesHostWiring.cleanSecondaries
         )
-        if restartMessages { try await Self.restartPrimaryMessages() }
+        if restartMessages { try await LiveWriteHostRuntime.restart() }
         return try response([result], preservingFalseFor: ["wasRunning"])
-    }
-
-    @MainActor
-    private static func restartPrimaryMessages() async throws {
-        let identifier = "com.apple.MobileSMS"
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) else {
-            throw GrannyError(code: "messages_missing", message: "Could not locate Messages.app.")
-        }
-        let primary = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
-            .filter { $0.activationPolicy == .regular }
-        for app in primary {
-            guard app.terminate() || app.isTerminated else { throw POSIXError(.EBUSY) }
-        }
-        let deadline = ContinuousClock.now + .seconds(5)
-        while primary.contains(where: { !$0.isTerminated }) {
-            guard ContinuousClock.now < deadline else {
-                throw GrannyError(code: "messages_quit_timeout", message: "Messages did not finish quitting.")
-            }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.createsNewApplicationInstance = true
-        configuration.allowsRunningApplicationSubstitution = false
-        _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
 }

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 300" width="860" height="300" role="img" aria-labelledby="diagram-title diagram-desc">
-  <title id="diagram-title">GrannySwift CLI dispatch and on-demand Granny.app Permission Host flow</title>
-  <desc id="diagram-desc">Zero-permission commands and --direct runs stay inside the caller process, while TCC-protected commands trampoline via LaunchServices open -n -W into the persistently signed Granny.app Permission Host and return compacted plain JSON or line-flushed FIFO streams.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 310" width="860" height="310" role="img" aria-labelledby="diagram-title diagram-desc">
+  <title id="diagram-title">GrannySwift CLI dispatch and unified warm Granny.app Permission Host flow</title>
+  <desc id="diagram-desc">Zero-permission commands and --direct runs stay inside the caller process, while TCC-protected reads, streams, and Messages writes connect over a 0600 Unix domain socket to the single warm Granny.app Permission Host spawned on first demand.</desc>
   <style>
     :root {
       --bg: #f8fafc;
@@ -74,43 +74,46 @@
     </marker>
   </defs>
 
-  <rect x="0" y="0" width="860" height="300" class="canvas" />
+  <rect x="0" y="0" width="860" height="310" class="canvas" />
 
   <!-- Caller / CLI Entry -->
-  <rect x="24" y="42" width="196" height="222" class="box" />
+  <rect x="24" y="42" width="196" height="232" class="box" />
   <text x="40" y="68" class="label">Agent or Terminal Shell</text>
   <text x="40" y="88" class="sub">Invokes ~/.local/bin/granny</text>
   <rect x="40" y="106" width="164" height="54" class="pill" />
-  <text x="50" y="126" class="mono">PermissionHostDispatcher</text>
+  <text x="50" y="126" class="mono">PermissionHostClient</text>
   <text x="50" y="145" class="sub">Checks policy &amp; --direct</text>
-  <rect x="40" y="176" width="164" height="70" class="pill" />
+  <rect x="40" y="176" width="164" height="78" class="pill" />
   <text x="50" y="196" class="mono">{meta, results}</text>
   <text x="50" y="214" class="mono">{error} + exit 0..10</text>
   <text x="50" y="233" class="sub">Compacted JSON stdout</text>
+  <text x="50" y="248" class="sub">or NDJSON watch stream</text>
 
   <!-- Direct In-Process Lane -->
   <path d="M 220 78 L 592 78" class="lane-direct" marker-end="url(#arrow-direct)" />
-  <text x="242" y="68" class="mono">--version, --help, transcribe, --direct</text>
-  <text x="242" y="96" class="sub">Runs directly in-process (zero LaunchServices overhead)</text>
+  <text x="236" y="68" class="mono">--version, transcribe, stop-host, --direct</text>
+  <text x="236" y="96" class="sub">Runs directly in-process (zero socket overhead)</text>
 
   <rect x="600" y="42" width="236" height="74" class="box" />
   <text x="616" y="67" class="label">In-Process GrannyCore</text>
   <text x="616" y="87" class="sub">GrannyConfig + PhoneNumberKit</text>
   <text x="616" y="104" class="sub">Caller owns any TCC context</text>
 
-  <!-- Permission Host Trampoline Lane -->
+  <!-- Unified Warm Permission Host Lane -->
   <path d="M 220 194 L 492 194" class="lane-host" marker-end="url(#arrow-host)" />
-  <text x="242" y="184" class="mono">open -n -W ~/Applications/Granny.app</text>
+  <text x="236" y="182" class="mono">permission-host.sock (0600, peer-UID)</text>
+  <text x="236" y="210" class="sub">Cold miss spawns Granny.app serve-host once</text>
 
   <path d="M 500 232 L 228 232" class="lane-host" marker-end="url(#arrow-host)" />
-  <text x="242" y="250" class="sub">0700 temp stdout/stderr/exit/pid or 0600 streaming FIFO</text>
+  <text x="236" y="250" class="sub">Length-prefixed frames: concurrent reads + serialized writes</text>
 
-  <rect x="500" y="144" width="336" height="124" class="host-box" />
-  <text x="518" y="170" class="label">Granny.app (Permission Host)</text>
-  <text x="518" y="190" class="sub">Signed: GrannySwift Local Code Signing</text>
-  <rect x="518" y="202" width="300" height="52" class="pill" />
-  <text x="528" y="221" class="mono">ContactResolver · doctor · authorize</text>
-  <text x="528" y="240" class="sub">Owns macOS Contacts, FDA &amp; Automation grants</text>
+  <rect x="500" y="138" width="336" height="142" class="host-box" />
+  <text x="518" y="164" class="label">Granny.app (Unified Warm Permission Host)</text>
+  <text x="518" y="184" class="sub">Signed: GrannySwift Local Code Signing · hostIdleTimeout 2h</text>
+  <rect x="518" y="196" width="300" height="72" class="pill" />
+  <text x="528" y="215" class="mono">Contacts · Calendar · Messages · Memos</text>
+  <text x="528" y="233" class="sub">Warm caches + shared watch + Beeper write lane</text>
+  <text x="528" y="251" class="sub">Owns macOS Contacts, Calendar, FDA &amp; Automation</text>
 
   <!-- Animated packets -->
   <circle cx="0" cy="0" r="4.5" class="packet-direct anim-direct" />

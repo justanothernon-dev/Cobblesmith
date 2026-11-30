@@ -16,7 +16,6 @@ struct MessagesWriteFlags: ParsableArguments {
 
 struct Send: HostedMessagesWriteCommand {
     static let configuration = CommandConfiguration(commandName: "send", abstract: "Send text or a file.")
-    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var guards: MessageContentGuards
@@ -39,7 +38,6 @@ struct Send: HostedMessagesWriteCommand {
 
 struct New: HostedMessagesWriteCommand {
     static let configuration = CommandConfiguration(commandName: "new", abstract: "Start a Conversation.")
-    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var guards: MessageContentGuards
@@ -57,7 +55,7 @@ struct New: HostedMessagesWriteCommand {
     }
 }
 
-enum WriteAction: Codable {
+enum WriteAction: Sendable {
     case send(target: String, texts: [String], file: String?, anchor: String?)
     case new(recipients: [String], text: String)
 
@@ -82,18 +80,16 @@ enum WriteAction: Codable {
     }
 }
 
-struct WriteInvocation: Codable, Sendable {
+struct WriteInvocation: Sendable {
     let action: WriteAction
     let primary: Bool
-    let direct: Bool
     let dryRun: Bool
     let markRead: Bool
 
-    init(_ action: WriteAction, flags: MessagesWriteFlags, direct: Bool?, config: GrannyConfig) {
+    init(_ action: WriteAction, flags: MessagesWriteFlags, config: GrannyConfig) {
         self.action = action
         let envPrimary = ProcessInfo.processInfo.environment["GRANNY_MESSAGES_PRIMARY_INSTANCE"] == "1"
         primary = flags.primaryInstance || config.messages.primaryInstance || envPrimary
-        self.direct = direct ?? config.direct
         dryRun = flags.dryRun ?? config.messages.defaultDryRun
         markRead = flags.markRead ?? config.messages.autoMarkRead
     }

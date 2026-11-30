@@ -22,6 +22,22 @@ public struct PermissionHostClient: Sendable {
             return try PermissionHostSocket.connected(to: paths.socketURL, nonblocking: nonblocking)
         } catch let error as POSIXError where [.ENOENT, .ECONNREFUSED].contains(error.code) {
             return nil
+        } catch let error as POSIXError where error.code == .ENAMETOOLONG {
+            let environment = ProcessInfo.processInfo.environment
+            let home = paths.homeURL ?? GrannyPaths.homeDirectoryURL(environment: environment)
+            let bundle = PermissionHostContext.current(
+                environment: environment,
+                homeDirectoryURL: home
+            ).installedAppBundleURL
+            if let bundle, !FileManager.default.fileExists(atPath: bundle.path) {
+                throw GrannyError.permissionHostMissing(expected: bundle.path)
+            }
+            throw GrannyError(
+                code: "permission_host_socket_path_too_long",
+                message: "The Permission Host socket path is too long for macOS.",
+                exitCode: .permissionOrGuardBlocked,
+                retrySafe: true
+            )
         }
     }
 

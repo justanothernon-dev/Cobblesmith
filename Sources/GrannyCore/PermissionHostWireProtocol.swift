@@ -77,4 +77,15 @@ extension GrannyError {
         Self(code: "permission_host_busy", message: "The Permission Host is busy. Retry after active work finishes.",
              exitCode: .permissionOrGuardBlocked, retrySafe: true)
     }
+
+    static func permissionHostMissing(expected: String) -> Self {
+        Self(
+            code: "permission_host_missing",
+            message: "The Granny.app Permission Host is not installed at \(expected).",
+            exitCode: .permissionOrGuardBlocked,
+            remediation: "Build and install Granny.app into ~/Applications or /Applications, set "
+                + "GRANNY_APP_BUNDLE to its location, or pass --direct to run with the caller's own grants.",
+            retrySafe: true
+        )
+    }
 }

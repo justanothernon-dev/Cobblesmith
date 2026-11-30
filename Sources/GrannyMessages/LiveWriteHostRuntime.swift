@@ -28,13 +28,6 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
 
     public init(paths: WriteHostPaths = .default()) { self.paths = paths }
 
-    /// Separate ownership journal for the unified host while legacy/direct write hosts still coexist.
-    public static func permissionHostRuntime() -> LiveWriteHostRuntime {
-        let host = PermissionHostPaths.default()
-        let journal = host.stateURL.deletingLastPathComponent().appendingPathComponent("permission-host-messages.json")
-        return LiveWriteHostRuntime(paths: .init(socketURL: host.socketURL, stateURL: journal))
-    }
-
     public func cleanOwnershipJournal() throws {
         let state = try paths.readState()
         let recorded = (state?.ownedProcesses ?? []) + ownedLock.withLock { ownedSecondaries }
@@ -156,12 +149,7 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
     }
 
     static func startTime(_ process: pid_t) -> Double? {
-        var info = kinfo_proc()
-        var size = MemoryLayout.size(ofValue: info)
-        var query = [CTL_KERN, KERN_PROC, KERN_PROC_PID, process]
-        guard process > 0, sysctl(&query, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
-        let time = info.kp_proc.p_starttime
-        return Double(time.tv_sec) + Double(time.tv_usec) / 1_000_000
+        ProcessInspection.startTimeMicroseconds(process).map { Double($0) / 1_000_000 }
     }
 
     public func terminateProcess(pid: Int32) -> Bool {
@@ -206,15 +194,11 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
     }
 
     static func process(_ pid: pid_t, holds path: String) -> Bool {
-        let size = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, 0, nil, 0)
-        guard size > 0 else { return false }
-        var pids = [pid_t](repeating: 0, count: Int(size) / MemoryLayout<pid_t>.stride)
-        let bytes = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, 0, &pids, size)
-        return bytes > 0 && pids.prefix(Int(bytes) / MemoryLayout<pid_t>.stride).contains(pid)
+        ProcessInspection.process(pid, holdsPath: path)
     }
 
     @MainActor
-    static func restart() async throws {
+    public static func restart() async throws {
         let bundle = "com.apple.MobileSMS"
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
             throw GrannyError(code: "messages_missing", message: "Could not locate Messages.app.")

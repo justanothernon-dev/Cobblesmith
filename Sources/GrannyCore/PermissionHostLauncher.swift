@@ -12,7 +12,7 @@ public enum PermissionHostExecutionMode: Sendable, Equatable {
     case streaming
 }
 
-/// Runtime context inspected when deciding whether to trampoline into Granny.app.
+/// Runtime context inspected when deciding whether the process is already running inside Granny.app.
 public struct PermissionHostContext: Sendable, Equatable {
     public let isRunningInsidePermissionHost: Bool
     public let installedAppBundleURL: URL?
@@ -98,184 +98,20 @@ public struct PermissionHostOneShotResult: Codable, Sendable, Equatable {
     }
 }
 
-/// Seam abstracting LaunchServices (`open -n -W`) delegation into Granny.app.
-public protocol PermissionHostLauncher: Sendable {
-    func runOneShot(
-        appBundleURL: URL,
-        arguments: [String]
-    ) throws -> PermissionHostOneShotResult
-
-    func runStreaming(
-        appBundleURL: URL,
-        arguments: [String],
-        onLine: @escaping @Sendable (String) -> Void,
-        shouldTerminate: (@Sendable () -> Bool)?
-    ) throws -> Int32
-}
-
-/// Live LaunchServices Permission Host launcher.
+/// Spawns the unified warm `Granny.app` Permission Host via LaunchServices when not yet listening.
 ///
-/// The unified warm Permission Host is spawned via `spawnWarmHost(paths:)` and reached over
-/// `$HOME/.local/state/granny/permission-host.sock` by `PermissionHostClient`.
-public struct LivePermissionHostLauncher: PermissionHostLauncher, Sendable {
-    public init() {}
-
-    public func runOneShot(
-        appBundleURL: URL,
-        arguments: [String]
-    ) throws -> PermissionHostOneShotResult {
-        throw GrannyError(
-            code: "permission_host_unavailable",
-            message: "Direct LaunchServices one-shot delegation is no longer used; route through PermissionHostClient.",
-            exitCode: .permissionOrGuardBlocked,
-            retrySafe: true
-        )
-    }
-
-    public func runStreaming(
-        appBundleURL: URL,
-        arguments: [String],
-        onLine: @escaping @Sendable (String) -> Void,
-        shouldTerminate: (@Sendable () -> Bool)? = nil
-    ) throws -> Int32 {
-        throw GrannyError(
-            code: "permission_host_unavailable",
-            message: "Direct LaunchServices stream delegation is no longer used; route through PermissionHostClient.",
-            exitCode: .permissionOrGuardBlocked,
-            retrySafe: true
-        )
-    }
-}
-
-/// Parameters describing a CLI command's Permission Host routing context.
-public struct PermissionHostRequest: Sendable, Equatable {
-    public let requirement: CommandPermissionRequirement
-    public let directFlag: Bool
-    public let context: PermissionHostContext
-    public let arguments: [String]
-
-    public init(
-        requirement: CommandPermissionRequirement,
-        directFlag: Bool,
-        context: PermissionHostContext,
-        arguments: [String]
-    ) {
-        self.requirement = requirement
-        self.directFlag = directFlag
-        self.context = context
-        self.arguments = arguments
-    }
-
-    /// Runs direct when either the `--direct` flag or the config's `direct` setting asks for it.
-    public init(
-        requirement: CommandPermissionRequirement,
-        directFlag: Bool,
-        config: GrannyConfig,
-        context: PermissionHostContext,
-        arguments: [String]
-    ) {
-        self.init(
-            requirement: requirement,
-            directFlag: directFlag || config.direct,
-            context: context,
-            arguments: arguments
-        )
-    }
-
-    /// Resolves explicit `--direct` / `--no-direct` CLI overrides over `config.json`.
-    public init(
-        requirement: CommandPermissionRequirement,
-        directOverride: Bool?,
-        config: GrannyConfig,
-        context: PermissionHostContext,
-        arguments: [String]
-    ) {
-        self.init(
-            requirement: requirement,
-            directFlag: config.applyingOverrides(direct: directOverride).direct,
-            context: context,
-            arguments: arguments
-        )
-    }
-}
-
-/// Routes commands either directly in-process or through PermissionHostLauncher.
-public struct PermissionHostDispatcher: Sendable {
-    private let launcher: any PermissionHostLauncher
-
-    public init(launcher: any PermissionHostLauncher = LivePermissionHostLauncher()) {
-        self.launcher = launcher
-    }
-
-    public func dispatchOneShot(
-        request: PermissionHostRequest,
-        inProcess: () throws -> PermissionHostOneShotResult
-    ) throws -> PermissionHostOneShotResult {
-        guard let appBundleURL = try Self.hostBundleURL(for: request) else {
-            return try inProcess()
-        }
-        return try launcher.runOneShot(appBundleURL: appBundleURL, arguments: request.arguments)
-    }
-
-    public func dispatchOneShot(
-        request: PermissionHostRequest,
-        inProcess: () async throws -> PermissionHostOneShotResult
-    ) async throws -> PermissionHostOneShotResult {
-        guard let appBundleURL = try Self.hostBundleURL(for: request) else {
-            return try await inProcess()
-        }
-        return try launcher.runOneShot(appBundleURL: appBundleURL, arguments: request.arguments)
-    }
-
-    public func dispatchStreaming(
-        request: PermissionHostRequest,
-        onLine: @escaping @Sendable (String) -> Void,
-        shouldTerminate: (@Sendable () -> Bool)? = nil,
-        inProcess: (@escaping @Sendable (String) -> Void) throws -> Int32
-    ) throws -> Int32 {
-        guard let appBundleURL = try Self.hostBundleURL(for: request) else {
-            return try inProcess(onLine)
-        }
-        return try launcher.runStreaming(
-            appBundleURL: appBundleURL,
-            arguments: request.arguments,
-            onLine: onLine,
-            shouldTerminate: shouldTerminate
-        )
-    }
-
-    /// The bundle to trampoline into, or nil when the command runs in-process.
-    private static func hostBundleURL(for request: PermissionHostRequest) throws -> URL? {
-        guard case .requiresPermissionHost = request.requirement,
-              !request.directFlag,
-              !request.context.isRunningInsidePermissionHost else {
-            return nil
-        }
-        guard let appBundleURL = request.context.installedAppBundleURL,
-              FileManager.default.fileExists(atPath: appBundleURL.path) else {
-            let expected = request.context.installedAppBundleURL?.path ?? "~/Applications/Granny.app"
-            throw GrannyError(
-                code: "permission_host_missing",
-                message: "The Granny.app Permission Host is not installed at \(expected).",
-                exitCode: .permissionOrGuardBlocked,
-                remediation: "Build and install Granny.app into ~/Applications or /Applications, set "
-                    + "GRANNY_APP_BUNDLE to its location, or pass --direct to run with the caller's own grants.",
-                retrySafe: true
-            )
-        }
-        return appBundleURL
-    }
-}
-
-extension LivePermissionHostLauncher {
+/// Subsequent requests connect over `$HOME/.local/state/granny/permission-host.sock` via `PermissionHostClient`.
+public enum LivePermissionHostLauncher {
     static func spawnWarmHost(paths: PermissionHostPaths) throws {
         let environment = ProcessInfo.processInfo.environment
         let home = paths.homeURL ?? GrannyPaths.homeDirectoryURL(environment: environment)
-        guard let bundle = PermissionHostContext.current(environment: environment,
-                                                         homeDirectoryURL: home).installedAppBundleURL,
-              FileManager.default.fileExists(atPath: bundle.path) else {
-            throw GrannyError(code: "permission_host_missing", message: "Install Granny.app first.",
-                              exitCode: .permissionOrGuardBlocked, retrySafe: true)
+        let bundle = PermissionHostContext.current(
+            environment: environment,
+            homeDirectoryURL: home
+        ).installedAppBundleURL
+        guard let bundle, FileManager.default.fileExists(atPath: bundle.path) else {
+            let expected = bundle?.path ?? "~/Applications/Granny.app"
+            throw GrannyError.permissionHostMissing(expected: expected)
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")

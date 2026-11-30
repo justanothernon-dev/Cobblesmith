@@ -1,3 +1,4 @@
+import ArgumentParser
 import Foundation
 import GrannyCore
 import GrannyMessages
@@ -22,7 +23,7 @@ extension HostedMessagesWriteCommand {
     static var permissionRequirement: CommandPermissionRequirement { .zeroPermission }
 
     func invocation(config: GrannyConfig, cwd: String) throws -> WriteInvocation {
-        try WriteInvocation(action(callerCwd: cwd), flags: flags, direct: options.direct, config: config)
+        try WriteInvocation(action(callerCwd: cwd), flags: flags, config: config)
     }
 
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
@@ -48,7 +49,7 @@ struct MessagesHostWiring: Sendable {
     let watchService: MessagesWatchService
 
     init(contactResolver: ContactResolver = ContactResolver()) {
-        let runtime = LiveWriteHostRuntime.permissionHostRuntime()
+        let runtime = LiveWriteHostRuntime()
         let store = SQLiteChatStore()
         let reads = LiveBeeperMessagesEngine(chatStore: store)
         let writes = LiveBeeperMessagesWriteEngine(chatStore: store, runtime: runtime)
@@ -72,30 +73,36 @@ struct MessagesHostWiring: Sendable {
     }
 
     static func cleanSecondaries() throws {
-        try LiveWriteHostRuntime.permissionHostRuntime().cleanOwnershipJournal()
+        try LiveWriteHostRuntime().cleanOwnershipJournal()
     }
 
-    func makeServer(otherCommands: @escaping PermissionHostServer.OneShotHandler = { _, _ in
-        throw GrannyError(code: "unsupported_command", message: "Unknown host command.", exitCode: .usageError)
+    typealias OtherCommandHandler = @Sendable (any ParsableCommand, PermissionHostRequestContext)
+        async -> PermissionHostOneShotResult
+
+    func makeServer(otherCommands: @escaping OtherCommandHandler = { _, _ in
+        PermissionHostOneShotResult(error: GrannyError(
+            code: "unsupported_command", message: "Unknown host command.", exitCode: .usageError
+        ))
     }) -> PermissionHostServer {
         PermissionHostServer(onDispose: {
             try await coordinator.shutdown()
             await LiveBeeperMessagesEngine.shutdown()
         }, onConfigReload: coordinator.configDidReload, oneShotHandler: { request, context in
-            if let result = try await handle(request, context) { return result }
-            return try await otherCommands(request, context)
+            let command = try Granny.parseAsRoot(request.arguments)
+            if let result = try await handle(command, lane: request.lane, context: context) { return result }
+            return await otherCommands(command, context)
         }, streamHandler: stream)
     }
 
-    private func handle(_ request: PermissionHostWireRequest, _ context: PermissionHostRequestContext) async throws
-        -> PermissionHostOneShotResult? {
-        let command = try Granny.parseAsRoot(request.arguments)
-        if let read = command as? any HostedMessagesReadCommand, request.lane == .concurrent {
+    private func handle(
+        _ command: any ParsableCommand, lane: PermissionHostWireRequest.Lane, context: PermissionHostRequestContext
+    ) async throws -> PermissionHostOneShotResult? {
+        if let read = command as? any HostedMessagesReadCommand, lane == .concurrent {
             return try await read.read(using: self)
         }
         if let command = command as? any HostedMessagesWriteCommand {
             let write = try command.invocation(config: context.config, cwd: context.callerCwd)
-            guard write.lane == request.lane else {
+            guard write.lane == lane else {
                 throw GrannyError(code: "write_lane_mismatch", message: "Write mode differs from the requested lane.",
                                   exitCode: .permissionOrGuardBlocked, retrySafe: true)
             }
@@ -116,12 +123,21 @@ struct MessagesHostWiring: Sendable {
         }.rawValue
     }
 
-    static func route(_ command: any GrannyCommand, _ arguments: [String], _ environment: any SystemEnvironment)
-        async throws -> PermissionHostOneShotResult? {
+    static func isHostedMessagesCommand(_ command: any GrannyCommand) -> Bool {
+        command is any HostedMessagesWriteCommand
+            || command is Watch
+            || command is any HostedMessagesReadCommand
+    }
+
+    static func route(
+        _ command: any GrannyCommand,
+        _ arguments: [String],
+        config: GrannyConfig,
+        environment: any SystemEnvironment
+    ) async throws -> PermissionHostOneShotResult? {
         let writer = command as? any HostedMessagesWriteCommand
         let streaming = command is Watch
         guard writer != nil || streaming || command is any HostedMessagesReadCommand else { return nil }
-        let config = try GrannyConfigLoader.load()
         guard !(command.options.direct ?? config.direct) else { return nil }
         let cwd = FileManager.default.currentDirectoryPath
         let write: WriteInvocation?
