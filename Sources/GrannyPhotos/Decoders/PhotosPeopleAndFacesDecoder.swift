@@ -13,32 +13,169 @@ struct PhotosPeopleAndFacesDecoder {
         "ZCENTERX", "ZCENTERY", "ZSIZE"
     ]
     static let membershipJoin = "FROM ZDETECTEDFACE f JOIN ZPERSON p ON p.Z_PK = f.ZPERSONFORFACE"
-    private static let visibleFace = "coalesce(f.ZISINTRASH, 0) = 0 AND coalesce(f.ZHIDDEN, 0) = 0"
+    static let visibleFace = "coalesce(f.ZISINTRASH, 0) = 0 AND coalesce(f.ZHIDDEN, 0) = 0"
     private static let whitespace = "char(9, 10, 11, 12, 13, 32)"
     private static let fullName = "trim(p.ZFULLNAME, \(whitespace))"
     private static let named = "\(fullName) NOT IN ('', '_UNKNOWN_')"
     static let visibleNamedFace = "\(visibleFace) AND \(named)"
     static let displayName = "coalesce(nullif(trim(p.ZDISPLAYNAME, \(whitespace)), ''), \(fullName))"
 
-    func people(includeHidden: Bool) throws -> [PhotoPersonInfo] {
-        let visible = includeHidden ? "" : "AND a.ZHIDDEN = 0"
+    func people(
+        includeHidden: Bool,
+        includeUnnamed: Bool,
+        minFaces: Int?,
+        detectionKinds: [PhotoPersonDetectionKind],
+        limit: Int?,
+        samples: Int? = nil
+    ) throws -> [PhotoPersonInfo] {
+        let visible = Self.visibleAssets(includeHidden: includeHidden)
+        let verified = try store.columns(in: "ZPERSON").contains("ZVERIFIEDTYPE") ? "p.ZVERIFIEDTYPE" : "NULL"
+        let kinds = Self.detectionKinds.filter { detectionKinds.contains($0.value) }.keys.sorted()
+        let placeholders = kinds.map { _ in "?" }.joined(separator: ", ")
+        let kindFilter = detectionKinds.isEmpty ? "" : "AND p.ZDETECTIONTYPE IN (\(placeholders))"
+        let membership = includeUnnamed ? Self.visibleFace : Self.visibleNamedFace
+        let ordering = includeUnnamed
+            ? "assetCount DESC, named DESC, coalesce(p.ZTYPE = 1, 0) DESC, upper(p.ZPERSONUUID)"
+            : """
+              (p.ZTYPE = 1) DESC, CASE WHEN p.ZTYPE = 1 THEN p.ZMANUALORDER END,
+              displayName COLLATE NOCASE, p.ZPERSONUUID
+              """
+        let sampleSQL = try samples.map { _ in try sampleQuery(visible: visible) }
         return try store.rows("""
-            SELECT p.*, \(Self.displayName) AS displayName, count(DISTINCT a.Z_PK) AS assetCount
+            SELECT p.Z_PK, p.ZPERSONUUID, p.ZFULLNAME, p.ZDETECTIONTYPE, p.ZTYPE, p.ZMANUALORDER,
+                   \(Self.displayName) AS displayName, coalesce(\(Self.named), 0) AS named,
+                   \(verified) AS verifiedType, count(DISTINCT a.Z_PK) AS assetCount
             \(Self.membershipJoin) JOIN ZASSET a ON a.Z_PK = f.ZASSETFORFACE
-            WHERE \(Self.visibleNamedFace)
-              AND a.ZTRASHEDSTATE = 0 \(visible) AND length(trim(p.ZPERSONUUID)) > 0
+            WHERE \(membership) AND \(visible) AND length(trim(p.ZPERSONUUID)) > 0 \(kindFilter)
             GROUP BY p.Z_PK
-            ORDER BY (p.ZTYPE = 1) DESC, CASE WHEN p.ZTYPE = 1 THEN p.ZMANUALORDER END,
-                     displayName COLLATE NOCASE, p.ZPERSONUUID
-            """) { row in
-                let favorite = row.integer("ZTYPE") == 1
-                return PhotoPersonInfo(
-                    id: row.string("ZPERSONUUID")?.uppercased() ?? "", displayName: row.string("displayName") ?? "",
-                    fullName: row.string("ZFULLNAME"), detectionKind: Self.kind(row.integer("ZDETECTIONTYPE")),
-                    isFavorite: favorite, favoriteOrder: favorite ? row.integer("ZMANUALORDER") : nil,
-                    assetCount: row.integer("assetCount") ?? 0
+            HAVING count(DISTINCT a.Z_PK) >= CAST(? AS INTEGER)
+            ORDER BY \(ordering)
+            LIMIT ?
+            """, kinds.map(String.init) + [String(minFaces ?? 1), String(limit ?? -1)]) { row in
+                let sampleIDs: [String]?
+                if let sampleSQL, let samples, let key = row.integer("Z_PK") {
+                    sampleIDs = try store.rows(sampleSQL, [String(key), String(samples)]) {
+                        $0.string("ZUUID")?.uppercased() ?? ""
+                    }
+                } else {
+                    sampleIDs = nil
+                }
+                return Self.person(row, sampleIDs: sampleIDs)
+            }
+    }
+
+    private static func person(_ row: PhotoSQLRow, sampleIDs: [String]?) -> PhotoPersonInfo {
+        let favorite = row.integer("ZTYPE") == 1
+        let named = row.integer("named") == 1
+        let verifiedType: String? = switch row.integer("verifiedType") {
+        case 0: "unverified"
+        case 1: "user_verified"
+        case 2: "graph_verified"
+        default: nil
+        }
+        return PhotoPersonInfo(
+            id: row.string("ZPERSONUUID")?.uppercased() ?? "",
+            displayName: named ? row.string("displayName") ?? "" : "",
+            fullName: named ? row.string("ZFULLNAME") : nil,
+            detectionKind: kind(row.integer("ZDETECTIONTYPE")),
+            isFavorite: favorite, favoriteOrder: favorite ? row.integer("ZMANUALORDER") : nil,
+            assetCount: row.integer("assetCount") ?? 0, isNamed: named,
+            verifiedType: verifiedType, sampleAssetIds: sampleIDs
+        )
+    }
+
+    private static func visibleAssets(includeHidden: Bool) -> String {
+        includeHidden ? "a.ZTRASHEDSTATE = 0" : "a.ZTRASHEDSTATE = 0 AND a.ZHIDDEN = 0"
+    }
+
+    private func sampleQuery(visible: String) throws -> String {
+        let ranking = try SampleRanking(store)
+        // Always pick one face per asset, and one asset per non-null perceptual match group.
+        return """
+            WITH candidates AS (
+                SELECT \(ranking.projection)
+                FROM ZDETECTEDFACE f JOIN ZASSET a ON a.Z_PK = f.ZASSETFORFACE
+                WHERE f.ZPERSONFORFACE = ? AND \(Self.visibleFace) AND \(visible)
+                  AND length(trim(a.ZUUID)) > 0
+            ), ranked AS (
+                SELECT *, row_number() OVER (
+                    PARTITION BY duplicateGroup, CASE WHEN duplicateGroup IS NULL THEN assetKey END
+                    ORDER BY \(SampleRanking.order)
+                ) AS sampleRank FROM candidates
+            )
+            SELECT assetUUID AS ZUUID FROM ranked WHERE sampleRank = 1 ORDER BY \(SampleRanking.order) LIMIT ?
+            """
+    }
+
+    func cropClusters(_ request: PhotosPeopleCropExportRequest) throws -> [PhotosFaceCropExporter.Cluster] {
+        let people = try people(
+            includeHidden: request.includeHidden, includeUnnamed: request.includeUnnamed,
+            minFaces: request.minFaces, detectionKinds: request.detectionKinds, limit: request.limit
+        )
+        guard !people.isEmpty else { return [] }
+        let sql = try cropCandidateQuery(visible: Self.visibleAssets(includeHidden: request.includeHidden))
+        return try people.map { person in
+            let candidates = try store.rows(sql, [person.id]) { row in
+                let geometry = PhotoDetectionGeometry(
+                    orientation: row.integer("assetOrientation") ?? 1,
+                    width: row.integer("assetWidth") ?? 0, height: row.integer("assetHeight") ?? 0
+                )
+                return PhotosFaceCropCandidate(
+                    assetID: row.string("assetUUID")?.uppercased() ?? "",
+                    faceBox: geometry.face(row), bodyBox: geometry.body(row),
+                    captureDate: row.date("captureDate"), duplicateGroup: row.integer64("duplicateGroup")
                 )
             }
+            return PhotosFaceCropExporter.Cluster(person: person, candidates: candidates)
+        }
+    }
+
+    private func cropCandidateQuery(visible: String) throws -> String {
+        let ranking = try SampleRanking(store)
+        // Take the best face from each asset. Keep all members of a perceptual group so a local
+        // member can fill in for a higher-ranked iCloud-only member.
+        return """
+            WITH candidates AS (
+                SELECT \(ranking.geometry), \(ranking.projection), a.ZWIDTH AS assetWidth, a.ZHEIGHT AS assetHeight,
+                       a.ZORIENTATION AS assetOrientation, a.ZDATECREATED AS captureDate
+                \(Self.membershipJoin) JOIN ZASSET a ON a.Z_PK = f.ZASSETFORFACE
+                WHERE p.ZPERSONUUID = ? COLLATE NOCASE AND \(Self.visibleFace) AND \(visible)
+                  AND length(trim(a.ZUUID)) > 0
+            ), ranked AS (
+                SELECT *, row_number() OVER (PARTITION BY assetKey ORDER BY \(SampleRanking.order)) AS sampleRank
+                FROM candidates
+            )
+            SELECT * FROM ranked WHERE sampleRank = 1 ORDER BY \(SampleRanking.order)
+            """
+    }
+
+    private struct SampleRanking {
+        static let order = "hidden ASC, personal DESC, quality DESC, size DESC, upper(assetUUID), faceKey"
+        let projection: String
+        /// Face and optional body columns read by `PhotoDetectionGeometry`.
+        let geometry: String
+
+        init(_ store: PhotosSQLiteStore) throws {
+            let assets = try store.columns(in: "ZASSET")
+            let faces = try store.columns(in: "ZDETECTEDFACE")
+            let scope = PhotosModelConstants.assetScope(
+                bundleScope: assets.contains("ZBUNDLESCOPE") ? "a.ZBUNDLESCOPE" : "NULL",
+                savedAssetType: assets.contains("ZSAVEDASSETTYPE") ? "a.ZSAVEDASSETTYPE" : "NULL",
+                collectionShare: assets.contains("ZCOLLECTIONSHARE") ? "a.ZCOLLECTIONSHARE" : "NULL"
+            )
+            let quality = faces.contains("ZQUALITY") ? "f.ZQUALITY" : "NULL"
+            let duplicateGroup = assets.contains("ZDUPLICATEPERCEPTUALMATCHINGALBUM")
+                ? "a.ZDUPLICATEPERCEPTUALMATCHINGALBUM" : "NULL"
+            let body = ["ZBODYCENTERX", "ZBODYCENTERY", "ZBODYWIDTH", "ZBODYHEIGHT"]
+                .map { faces.contains($0) ? "f.\($0)" : "NULL AS \($0)" }
+            geometry = (["f.ZSIZE", "f.ZCENTERX", "f.ZCENTERY"] + body).joined(separator: ", ")
+            projection = """
+                a.ZUUID AS assetUUID, coalesce(a.ZHIDDEN, 0) AS hidden,
+                (\(scope) = '\(PhotoAssetScope.personal.rawValue)') AS personal,
+                \(quality) AS quality, f.ZSIZE AS size, f.Z_PK AS faceKey,
+                a.Z_PK AS assetKey, \(duplicateGroup) AS duplicateGroup
+                """
+        }
     }
 
     func detections(assetKey: Int, asset: PhotoSQLRow) throws -> [PhotoDetectedPerson] {
@@ -47,7 +184,8 @@ struct PhotosPeopleAndFacesDecoder {
         let height = asset.integer("ZHEIGHT") ?? 0
         return try store.rows("""
             SELECT f.*, p.ZPERSONUUID, \(Self.displayName) AS displayName,
-                   p.ZDETECTIONTYPE AS personType, \(Self.named) AS named
+                   p.ZDETECTIONTYPE AS personType, \(Self.named) AS named,
+                   nullif(trim(p.ZPERSONUUID, \(Self.whitespace)), '') AS clusterId
             FROM ZDETECTEDFACE f LEFT JOIN ZPERSON p ON p.Z_PK = f.ZPERSONFORFACE
             WHERE f.ZASSETFORFACE = ? AND \(Self.visibleFace)
             ORDER BY f.Z_PK
@@ -58,19 +196,16 @@ struct PhotosPeopleAndFacesDecoder {
                 return PhotoDetectedPerson(
                     personId: named ? row.string("ZPERSONUUID")?.uppercased() : nil,
                     displayName: named ? row.string("displayName") : nil, detectionKind: kind,
-                    faceBox: geometry.face(row), bodyBox: geometry.body(row)
+                    faceBox: geometry.face(row), bodyBox: geometry.body(row),
+                    clusterId: row.string("clusterId")?.uppercased()
                 )
             }
     }
 
+    private static let detectionKinds: [Int: PhotoPersonDetectionKind] = [1: .human, 2: .pet, 3: .dog, 4: .cat]
+
     private static func kind(_ value: Int?) -> PhotoPersonDetectionKind {
-        switch value {
-        case 1: .human
-        case 2: .pet
-        case 3: .dog
-        case 4: .cat
-        default: .unknown
-        }
+        value.flatMap { detectionKinds[$0] } ?? .unknown
     }
 }
 

@@ -80,4 +80,29 @@ enum GrannyPhotosSuite {
     struct PhotosRichReadReviewTests {
         init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
     }
+
+    @Suite("Photos query scope, file-size filters, and size sorting acceptance")
+    struct PhotosQueryScopeSizeAcceptanceTests {
+        init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
+    }
+
+    @Suite("Photos unnamed Face Clusters in people, query, and get acceptance")
+    struct PhotosUnnamedClustersAcceptanceTests {
+        init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
+    }
+
+    @Suite("Photos duplicates audit, hash verification, and perceptual groups acceptance")
+    struct PhotosDuplicatesAcceptanceTests {
+        init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
+    }
+
+    @Suite("Photos deduplicated face crop export acceptance")
+    struct PhotosFaceCropExportAcceptanceTests {
+        init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
+    }
+
+    @Suite("Photos audit, Face Cluster skill, glossary, and CLI help acceptance")
+    struct PhotosAuditDocsAcceptanceTests {
+        init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
+    }
 }

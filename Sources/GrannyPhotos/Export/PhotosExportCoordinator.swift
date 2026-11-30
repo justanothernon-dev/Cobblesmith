@@ -74,40 +74,11 @@ struct PhotosExportCoordinator {
             receipts.append(receipt)
             commits += files
         }
-        let warnings = try publish(commits, in: output, scratch: scratch)
+        let warnings = try PhotosPublishedFile.publishAll(
+            commits.map { .init(temp: $0.temp, destination: $0.destination) },
+            to: directory, in: output, scratch: scratch, overwrite: request.overwrite
+        )
         return (receipts, warnings)
-    }
-
-    private func publish(_ commits: [StagedFile], in output: Int32, scratch: URL) throws -> [String] {
-        var published: [PhotosPublishedFile] = []
-        do {
-            for file in commits {
-                try Task.checkCancellation()
-                var pinned = stat()
-                var current = stat()
-                guard fstat(output, &pinned) == 0, lstat(directory.path, &current) == 0,
-                      pinned.st_dev == current.st_dev, pinned.st_ino == current.st_ino else {
-                    throw GrannyError(code: "protected_output_path",
-                                     message: "Export directory changed during staging.",
-                                      exitCode: .permissionOrGuardBlocked)
-                }
-                published.append(try PhotosPublishedFile.publish(temp: file.temp, to: file.destination,
-                                                                 in: output, overwrite: request.overwrite))
-            }
-        } catch {
-            var rollbackFailed = false
-            for file in published.reversed() where !file.rollback() { rollbackFailed = true }
-            if rollbackFailed {
-                throw GrannyError(code: "export_rollback_failed",
-                                     message: "Inspect the export and backups in \(scratch.path).",
-                                  exitCode: .runtimeOrUncertainFailure, retrySafe: false)
-            }
-            throw error
-        }
-        return published.compactMap { file in
-            guard let backup = file.backup, unlink(backup.path) != 0 else { return nil }
-            return "Export committed. Could not remove backup at \(backup.path)."
-        }
     }
 
     /// Stages every file of one asset; `track` records each temp file so the caller can clean up on failure.
@@ -261,6 +232,10 @@ struct PhotosExportCoordinator {
     static func digest(of url: URL) throws -> (bytes: Int64, hex: String) {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        return try digest(of: handle)
+    }
+
+    static func digest(of handle: FileHandle) throws -> (bytes: Int64, hex: String) {
         var hasher = SHA256()
         var bytes: Int64 = 0
         while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {

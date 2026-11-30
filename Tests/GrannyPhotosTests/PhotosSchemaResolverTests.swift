@@ -5,10 +5,12 @@ import SQLite3
 import Testing
 
 extension GrannyPhotosSuite.PhotosSchemaResolverTests {
-    private func withLibrary(_ body: (URL, OpaquePointer, PhotosService) throws -> Void) throws {
+    func withLibrary(
+        band: SyntheticPhotosSchemaBand = .band261, _ body: (URL, OpaquePointer, PhotosService) throws -> Void
+    ) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let bundle = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: root)
+        let bundle = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: root, band: band)
         let path = bundle.appendingPathComponent("database/Photos.sqlite").path
         let database = try PhotosSQLiteTestBuilder.openReadWrite(path: path)
         defer { sqlite3_close(database) }
@@ -25,13 +27,14 @@ extension GrannyPhotosSuite.PhotosSchemaResolverTests {
                 try PhotosSQLiteTestBuilder.insertAsset(database, band: .band261, seed: .init(
                     primaryKey: index, uuid: "FRAME-\(index)", filename: "frame.jpg", originalFilename: "frame.jpg",
                     hidden: index == 3 ? 1 : 0, trashedState: index == 4 ? 1 : 0, avalancheUUID: "BURST",
-                    avalanchePickType: index == 3 ? 4 : 2
+                    avalanchePickType: index == 3 ? 4 : 2, originalFileSize: Int64(index)
                 ))
             }
             let page = try service.query(.init(libraryPath: library.path))
             #expect(page.results.map(\.id) == ["FRAME-1"])
             #expect(page.results.first?.burstCount == 3)
             #expect(page.results.first?.location == nil)
+            #expect(try service.query(.init(libraryPath: library.path, sort: .size)).results.map(\.id) == ["FRAME-1"])
             #expect(try service.query(.init(libraryPath: library.path, includeHidden: true)).results.map(\.id)
                     == ["FRAME-3"])
         }

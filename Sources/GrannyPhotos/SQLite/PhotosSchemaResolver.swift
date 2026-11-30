@@ -31,6 +31,7 @@ struct PhotosSchemaResolver {
     let utiProjection: String
     let modelVersion: Int
     let placeProjection: String
+    let assetScopeProjection: String
     let hasPeople: Bool
     let collectionShareEntity: Int?
 
@@ -59,7 +60,12 @@ struct PhotosSchemaResolver {
         let attributes = try store.requireColumns("ZADDITIONALASSETATTRIBUTES", requiring: Self.attributeColumns)
         _ = try store.requireColumns("ZASSETDESCRIPTION", requiring: ["Z_PK", "ZLONGDESCRIPTION"])
         let asset = try store.requireColumns("ZASSET", requiring: Self.assetColumns)
-        ratingProjection = asset.contains("ZRATING") ? "a.ZRATING" : "NULL"
+        ratingProjection = Self.optionalAssetColumn("ZRATING", in: asset)
+        assetScopeProjection = PhotosModelConstants.assetScope(
+            bundleScope: Self.optionalAssetColumn("ZBUNDLESCOPE", in: asset),
+            savedAssetType: Self.optionalAssetColumn("ZSAVEDASSETTYPE", in: asset),
+            collectionShare: Self.optionalAssetColumn("ZCOLLECTIONSHARE", in: asset)
+        )
         placeProjection = attributes.isSuperset(of: ["ZREVERSELOCATIONDATA", "ZREVERSELOCATIONDATAISVALID"])
             ? "CASE WHEN x.ZREVERSELOCATIONDATAISVALID = 1 THEN x.ZREVERSELOCATIONDATA END" : "NULL"
         hasPeople = tables.contains("ZPERSON") || tables.contains("ZDETECTEDFACE")
@@ -67,13 +73,9 @@ struct PhotosSchemaResolver {
             _ = try store.requireColumns("ZPERSON", requiring: PhotosPeopleAndFacesDecoder.personColumns)
             _ = try store.requireColumns("ZDETECTEDFACE", requiring: PhotosPeopleAndFacesDecoder.faceColumns)
         }
-        if tables.contains("ZSHARE") {
-            _ = try store.requireColumns("ZSHARE", requiring: ["Z_PK", "Z_ENT", "ZUUID", "ZTITLE", "ZTRASHEDSTATE"])
-            guard asset.contains("ZCOLLECTIONSHARE") else { throw Self.unsupported("Missing ZASSET.ZCOLLECTIONSHARE.") }
-            collectionShareEntity = try store.entity("CollectionShare")
-        } else {
-            collectionShareEntity = nil
-        }
+        collectionShareEntity = try Self.resolveCollectionShare(
+            hasShareTable: tables.contains("ZSHARE"), asset: asset, store: store
+        )
         if tables.contains("ZINTERNALRESOURCE") {
             let resourceColumns: Set<String> = ["Z_PK", "ZASSET", "ZCOMPACTUTI", "ZDATASTORESUBTYPE"]
             _ = try store.requireColumns("ZINTERNALRESOURCE", requiring: resourceColumns)
@@ -83,6 +85,19 @@ struct PhotosSchemaResolver {
             rawAlternatePredicate = "0"
             utiProjection = "a.ZUNIFORMTYPEIDENTIFIER"
         }
+    }
+
+    private static func optionalAssetColumn(_ name: String, in columns: Set<String>) -> String {
+        columns.contains(name) ? "a.\(name)" : "NULL"
+    }
+
+    private static func resolveCollectionShare(
+        hasShareTable: Bool, asset: Set<String>, store: PhotosSQLiteStore
+    ) throws -> Int? {
+        guard hasShareTable else { return nil }
+        _ = try store.requireColumns("ZSHARE", requiring: ["Z_PK", "Z_ENT", "ZUUID", "ZTITLE", "ZTRASHEDSTATE"])
+        guard asset.contains("ZCOLLECTIONSHARE") else { throw Self.unsupported("Missing ZASSET.ZCOLLECTIONSHARE.") }
+        return try store.entity("CollectionShare")
     }
 
     private static let rawAlternate = """
@@ -98,7 +113,7 @@ struct PhotosSchemaResolver {
 
     private static let attributeColumns: Set<String> = [
         "Z_PK", "ZORIGINALFILENAME", "ZTITLE", "ZASSETDESCRIPTION", "ZTIMEZONENAME", "ZTIMEZONEOFFSET",
-        "ZCAMERACAPTUREDEVICE"
+        "ZCAMERACAPTUREDEVICE", "ZORIGINALFILESIZE"
     ]
 
     private static let assetColumns: Set<String> = [

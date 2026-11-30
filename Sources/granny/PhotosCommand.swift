@@ -5,6 +5,8 @@ import GrannyPhotos
 
 extension PhotoMediaFilter: ExpressibleByArgument {}
 extension PhotoExportVariant: ExpressibleByArgument {}
+extension PhotoAssetScope: ExpressibleByArgument {}
+extension PhotoQuerySort: ExpressibleByArgument {}
 
 protocol PhotosHostCommand: WarmHostCommand {
     var requiresLocalValidation: Bool { get }
@@ -24,7 +26,7 @@ struct PhotosCLI: ParsableCommand {
         commandName: "photos",
         abstract: "Read and manage Apple Photos Libraries, Media Assets, Persons, and Albums as JSON.",
         subcommands: [
-            Libraries.self, Query.self, Get.self, Albums.self, People.self,
+            Libraries.self, Query.self, Get.self, Albums.self, People.self, Duplicates.self,
             Export.self, Import.self, Edit.self, Album.self
         ]
     )
@@ -60,7 +62,7 @@ struct PhotosCLI: ParsableCommand {
         @Option(help: "Search filenames, titles, captions, keywords, and places.") var text: String?
         @Option(help: "Match a keyword.") var keyword: String?
         @Option(help: "Album UUID, path, or title.") var album: String?
-        @Option(help: "Named Person UUID or display name.") var person: String?
+        @Option(help: "Named Person display name or Face Cluster UUID.") var person: String?
         @Option(help: "Search-index scene or landmark label.") var label: String?
         @Option(help: "Saved reverse-geocoded place substring.") var place: String?
         @Option(help: "Earliest capture time, as an ISO 8601 timestamp.") var from: String?
@@ -70,6 +72,12 @@ struct PhotosCLI: ParsableCommand {
         @Flag(inversion: .prefixedNo, help: "Filter by favorite status.") var favorite: Bool?
         @Flag(inversion: .prefixedNo, help: "Filter by edit status.") var edited: Bool?
         @Flag(inversion: .prefixedNo, help: "Filter by burst membership.") var burst: Bool?
+        @Option(help: "Asset scope (personal, shared_album, or syndicated).") var scope: PhotoAssetScope?
+        @Flag(inversion: .prefixedNo, help: "Match shared albums and syndicated assets, or only personal assets.")
+        var shared: Bool?
+        @Option(parsing: .unconditional, help: "Minimum original file size in bytes, inclusive.") var minBytes: Int64?
+        @Option(parsing: .unconditional, help: "Maximum original file size in bytes, inclusive.") var maxBytes: Int64?
+        @Option(help: "Sort descending by date (default) or original file size.") var sort: PhotoQuerySort = .date
         @Option(help: "GPS coordinate center as lat,lon.") var near: String?
         @Option(help: "Radius in kilometers around --near.") var radiusKm: Double?
         @Flag(help: "Include hidden assets.") var includeHidden = false
@@ -88,7 +96,8 @@ struct PhotosCLI: ParsableCommand {
                 person: person, keyword: keyword, label: label, place: place, media: media,
                 favorite: favorite, edited: edited, burst: burst, near: near, radiusKm: radiusKm,
                 includeHidden: includeHidden, includeBurstMembers: includeBurstMembers,
-                limit: limit, cursor: cursor, all: all
+                limit: limit, cursor: cursor, all: all,
+                scope: scope, shared: shared, minBytes: minBytes, maxBytes: maxBytes, sort: sort
             )))
         }
     }

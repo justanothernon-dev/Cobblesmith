@@ -3,12 +3,7 @@ import GrannyCore
 import Testing
 
 extension GrannyPhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
-    private var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
+    private var repoRoot: URL { PhotosCLITestHelper.repoRoot }
 
     @Test("Native photos Shipped Skill replaces legacy osxphotos runtime and avoids duplicate repo skill links")
     func nativePhotosSkillIsPublicSafeAndReplacesLegacyOsxphotosRuntime() throws {
@@ -31,10 +26,53 @@ extension GrannyPhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
             "preview", "current", "original", "--download",
             "--no-pair", "sha256", "metadata", "--allow-duplicate", "--dry-run",
             "macos_27_required", "--caption", "unsupported_field", "--title",
-            "album create", "album add", "album remove"
+            "album create", "album add", "album remove",
+            "duplicates", "--verify-hash", "--include-perceptual", "--min-bytes", "--max-bytes",
+            "--include-hidden", "--limit", "--all", "--scope", "shared_album", "syndicated",
+            "--shared", "--no-shared", "--sort size", "--person", "clusterId", "personId",
+            "Face Cluster", "--include-unnamed", "--min-faces", "--detection-kind", "--samples",
+            "--export-crops", "--crop-size", "--include-context", "--timeout", "--overwrite",
+            "0600", "perceptual hash", "Duplicate Review", "extras", "People to Name", "contact sheet"
         ]
         for token in requiredTokens {
             #expect(text.contains(token), "Missing \(token) in skills/photos/SKILL.md")
+        }
+        #expect(text.contains("Not for deleting Media Assets headlessly"))
+    }
+
+    @Test("Glossary defines Face Cluster as an unnamed cluster distinct from a named Person")
+    func glossaryDefinesFaceClusterDistinctFromPerson() throws {
+        let glossary = try String(contentsOf: repoRoot.appendingPathComponent("GLOSSARY.md"), encoding: .utf8)
+        let entry = try #require(glossary.range(of: "**Face Cluster**:"))
+        let remindersSection = try #require(glossary.range(of: "## Reminders"))
+        let definition = String(glossary[entry.lowerBound..<remindersSection.lowerBound])
+        #expect(definition.contains("unnamed"))
+        #expect(definition.contains("cluster UUID"))
+        #expect(definition.contains("**Person**"))
+        #expect(definition.contains("_Avoid_:"))
+    }
+
+    @Test("CLI help lists duplicates, query scope and size flags, and people cluster and crop flags")
+    func cliHelpCoversDuplicatesQueryScopeAndPeopleCropFlags() throws {
+        let expectations: [[String]: [String]] = [
+            ["photos", "duplicates", "--help"]: [
+                "--verify-hash", "--include-perceptual", "--min-bytes", "--scope",
+                "--include-hidden", "--limit", "--all", "--library"
+            ],
+            ["photos", "query", "--help"]: [
+                "--scope", "--shared", "--no-shared", "--min-bytes", "--max-bytes", "--sort", "Face Cluster UUID"
+            ],
+            ["photos", "people", "--help"]: [
+                "--include-unnamed", "--min-faces", "--detection-kind", "--limit", "--samples", "--export-crops",
+                "--crop-size", "--include-context", "--download", "--timeout", "--overwrite", "--library"
+            ]
+        ]
+        for (arguments, flags) in expectations {
+            let help = try PhotosCLITestHelper.run(arguments)
+            #expect(help.exitCode == 0)
+            for flag in flags {
+                #expect(help.stdout.contains(flag), "Missing \(flag) in granny \(arguments.joined(separator: " "))")
+            }
         }
     }
 
