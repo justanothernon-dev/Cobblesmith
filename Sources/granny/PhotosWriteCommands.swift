@@ -61,7 +61,10 @@ extension PhotosCLI {
         var permissionRequirement: CommandPermissionRequirement {
             let uses27Flag = caption != nil || clearCaption || rating != nil
                 || !addKeywords.isEmpty || !removeKeywords.isEmpty || clearKeywords
-            if title != nil || (uses27Flag && ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27) {
+            if title != nil { return .zeroPermission }
+            if uses27Flag, !LivePhotosLibraryEngine().supportsMacOS27ExtendedEdits(
+                operatingSystemVersion: ProcessInfo.processInfo.operatingSystemVersion
+            ) {
                 return .zeroPermission
             }
             return Self.permissionRequirement
@@ -89,7 +92,11 @@ extension PhotosCLI {
                 dryRun: dryRun,
                 libraryPath: selection.path(host)
             ))
-            return try photosResponse(output)
+            return try render(
+                meta: output.meta, results: output.results, exitCode: output.exitCode,
+                preservingFalseFor: ["isSystemLibrary", "dryRun", "isFavorite", "isHidden"],
+                preservingEmptyArraysFor: ["results", "changedFields", "keywords"]
+            )
         }
     }
 

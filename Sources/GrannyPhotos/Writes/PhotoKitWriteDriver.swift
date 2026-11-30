@@ -1,36 +1,51 @@
 import Foundation
 import GrannyCore
+import os
+import Photos
 
 enum PhotoKitWriteDriver {
-    static func fetchAlbums() throws -> [PhotoEngineAlbumRecord] {
-        throw GrannyError(code: "not_implemented", message: "PhotoKit album fetch not yet implemented.")
+    static func fetchOptions() -> PHFetchOptions {
+        let options = PHFetchOptions()
+        options.includeHiddenAssets = true
+        options.includeAllBurstAssets = true
+        options.includeAssetSourceTypes = [.typeUserLibrary, .typeCloudShared, .typeiTunesSynced]
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) { options.prefetchAssetExtendedMetadata = true }
+        #endif
+        return options
     }
 
-    static func createAssets(units: [PhotoCreationUnitInput], targetAlbumID: String?) async throws -> [String] {
-        _ = (units, targetAlbumID)
-        throw GrannyError(code: "not_implemented", message: "PhotoKit import creation not yet implemented.")
+    static func fetchAssets(_ ids: [String]) throws -> [PHAsset] {
+        let localIDs = ids.map { $0.contains("/L0/") ? $0 : "\(PhotosLibraryIdentityBridge.assetUUID($0))/L0/001" }
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: localIDs, options: fetchOptions())
+        var indexed: [String: PHAsset] = [:]
+        for index in 0..<assets.count {
+            let asset = assets.object(at: index)
+            indexed[asset.localIdentifier] = asset
+        }
+        return try localIDs.map {
+            guard let asset = indexed[$0] else { throw PhotosErrorTranslator.missing($0) }
+            return asset
+        }
     }
 
-    static func applyAssetEdits(
-        _ mutations: [PhotoEngineAssetMutation],
-        refetch: @Sendable ([String]) throws -> [PhotoEngineAssetRecord]
-    ) async throws -> [PhotoEngineAssetRecord] {
-        _ = (mutations, refetch)
-        throw GrannyError(code: "not_implemented", message: "PhotoKit asset mutation not yet implemented.")
-    }
-
-    static func createUserAlbum(title: String) async throws -> PhotoEngineAlbumRecord {
-        _ = title
-        throw GrannyError(code: "not_implemented", message: "PhotoKit album creation not yet implemented.")
-    }
-
-    static func addAssets(_ assetIDs: [String], toAlbumID albumID: String) async throws {
-        _ = (assetIDs, albumID)
-        throw GrannyError(code: "not_implemented", message: "PhotoKit album add not yet implemented.")
-    }
-
-    static func removeAssets(_ assetIDs: [String], fromAlbumID albumID: String) async throws {
-        _ = (assetIDs, albumID)
-        throw GrannyError(code: "not_implemented", message: "PhotoKit album remove not yet implemented.")
+    /// PhotoKit runs the change block on its own queue. Publish placeholder IDs only after commit.
+    /// A block can reject preflight before staging its first change.
+    static func changes<Value: Sendable>(
+        _ stage: @escaping @Sendable () throws(GrannyError) -> Value
+    ) async throws -> Value {
+        let result = OSAllocatedUnfairLock(initialState: Optional<Result<Value, GrannyError>>.none)
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let staged = Result(catching: stage)
+                result.withLock { $0 = staged }
+            }
+        } catch {
+            throw PhotosErrorTranslator.translate(error)
+        }
+        guard let staged = result.withLock({ $0 }) else {
+            throw PhotosErrorTranslator.uncertain("the PhotoKit transaction")
+        }
+        return try staged.get()
     }
 }
