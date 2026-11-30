@@ -3,6 +3,7 @@
 
 #import "CReminderKitBridge.h"
 #import "REMPrivateDeclarations.h"
+#include <dlfcn.h>
 
 static id _Nullable CRKUnimplementedNil(NSError * _Nullable * _Nullable error, NSString *name) {
     if (error != NULL) {
@@ -149,6 +150,126 @@ static id CRKChangeSection(CRKReminderBridge *bridge, CRKSectionOperation operat
     });
 }
 
+// Recently Deleted binary property-list protocol adapted from remctl (MIT).
+@interface NSObject (CRKRecentlyDeletedSelectors)
+- (BOOL)supportsRecentlyDeletedList;
+- (NSString *)entityName;
+- (id)initWithFetchResultTokenToDiffAgainst:(id)token;
+- (id)resultFromPerformingSwiftInvocation:(id)invocation parametersData:(NSData *)data
+                                storages:(id)storages error:(NSError **)error;
+- (NSData *)resultData;
+- (id)fetchReminderIncludingMarkedForDeleteWithObjectID:(id)objectID error:(NSError **)error;
+- (id)fetchListIncludingMarkedForDeleteWithObjectID:(id)objectID error:(NSError **)error;
+- (NSString *)titleAsString;
+- (REMObjectID *)listID;
+@end
+
+static id CRKDeletedValue(id object, NSString *key, Class type) {
+    id value = [object isKindOfClass:NSDictionary.class] ? object[key] : nil;
+    return [value isKindOfClass:type] ? value : nil;
+}
+
+static NSString *CRKDeletedUUID(id objectID) {
+    NSString *uuid = CRKDeletedValue(objectID, @"uuid", NSString.class);
+    return uuid ? [CRKReminderBridge normalizeBareUUID:uuid] : nil;
+}
+
+static NSArray *CRKDeletedRows(id store, id account, CRKErrorOut error) {
+    REMObjectID *accountID = [account remObjectID];
+    NSString *uuid = [[accountID uuid] UUIDString];
+    NSString *entity = [accountID entityName];
+    if (!uuid || !entity) {
+        return CRKFail(error, CRKErrorVerificationMismatch, @"Recently Deleted account identifier is unavailable.");
+    }
+    NSDictionary *parameters = @{
+        @"accountID": @{@"uuid": uuid, @"entityName": entity},
+        @"deletedAfterDate": [NSDate dateWithTimeIntervalSinceNow:-30 * 24 * 60 * 60],
+        @"remindersPrefetch": @{@"base": @"none"}, @"countCompleted": @YES,
+    };
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:parameters format:NSPropertyListBinaryFormat_v1_0
+                                                            options:0 error:error];
+    if (!data || *error) { return nil; }
+    id invocation = [[NSClassFromString(@"REMRemindersListDataView_RecentlyDeletedInvocation") alloc]
+                     initWithFetchResultTokenToDiffAgainst:nil];
+    if (!invocation) {
+        return CRKFail(error, CRKErrorSelectorUnavailable, @"Could not initialize the Recently Deleted query.");
+    }
+    id result = [store resultFromPerformingSwiftInvocation:invocation parametersData:data storages:nil error:error];
+    if (*error) { return nil; }
+    NSData *payload = [result respondsToSelector:@selector(resultData)] ? [result resultData] : nil;
+    if (![payload isKindOfClass:NSData.class]) {
+        return CRKFail(error, CRKErrorVerificationMismatch, @"Recently Deleted returned no result.");
+    }
+    id decoded = [NSPropertyListSerialization propertyListWithData:payload options:NSPropertyListImmutable
+                                                            format:NULL error:error];
+    if (*error) { return nil; }
+    NSArray *rows = CRKDeletedValue(CRKDeletedValue(decoded, @"model", NSDictionary.class), @"reminders", NSArray.class);
+    return rows ?: CRKFail(error, CRKErrorVerificationMismatch, @"Unexpected Recently Deleted response.");
+}
+
+static CRKDeletedReminderDTO *CRKDeletedRecord(id row, id store, id account, NSMutableDictionary *listNames,
+                                             CRKErrorOut error) {
+    NSString *uuid = CRKDeletedUUID(CRKDeletedValue(row, @"objectID", NSDictionary.class));
+    if (!uuid) { return CRKFail(error, CRKErrorVerificationMismatch, @"Recently Deleted returned an invalid UUID."); }
+    NSURL *url = [NSURL URLWithString:[@"x-apple-reminderkit://REMCDReminder/" stringByAppendingString:uuid]];
+    id objectID = [NSClassFromString(@"REMObjectID") objectIDWithURL:url];
+    id reminder = [store fetchReminderIncludingMarkedForDeleteWithObjectID:objectID error:error];
+    if (*error) { return nil; }
+    if (!reminder) {
+        return CRKFail(error, CRKErrorObjectNotFound, @"Recently Deleted changed while reading. Retry the command.");
+    }
+    NSString *title = [reminder titleAsString];
+    REMObjectID *listID = [[reminder storage] listID];
+    NSString *listUUID = [[listID uuid] UUIDString];
+    NSString *listName = listUUID ? listNames[listUUID] : nil;
+    if (listUUID && !listName) {
+        id list = [store fetchListIncludingMarkedForDeleteWithObjectID:listID error:NULL];
+        listName = [[list storage] name] ?: @"";
+        listNames[listUUID] = listName;
+    }
+    NSString *parentUUID = CRKDeletedUUID(CRKDeletedValue(row, @"parentReminderID", NSDictionary.class));
+    NSArray *children = CRKDeletedValue(row, @"subtasks", NSArray.class);
+    return [[CRKDeletedReminderDTO alloc] initWithUUID:uuid title:title ?: @""
+                                             listUUID:listUUID listTitle:listName.length ? listName : nil
+                                          accountUUID:[[[account remObjectID] uuid] UUIDString]
+                                          accountName:[[account storage] name] parentReminderUUID:parentUUID
+                                         subtaskCount:children.count
+                                         deletionDate:CRKDeletedValue(row, @"deletionDate", NSDate.class)];
+}
+
+static BOOL CRKVerifyDeletedSelectors(CRKErrorOut error) {
+    NSArray<NSArray *> *selectors = @[
+        @[@"REMRemindersListDataView_RecentlyDeletedInvocation", @"initWithFetchResultTokenToDiffAgainst:", @3],
+        @[@"REMObjectID", @"entityName", @2],
+        @[@"REMObjectID", @"uuid", @2],
+        @[@"REMStore", @"fetchAccountsWithError:", @3],
+        @[@"REMAccount", @"remObjectID", @2],
+        @[@"REMAccount", @"capabilities", @2],
+        @[@"REMAccount", @"storage", @2],
+        @[@"REMAccountStorage", @"name", @2],
+        @[@"REMList", @"storage", @2],
+        @[@"REMListStorage", @"name", @2],
+        @[@"REMStore", @"fetchReminderIncludingMarkedForDeleteWithObjectID:error:", @4],
+        @[@"REMStore", @"fetchListIncludingMarkedForDeleteWithObjectID:error:", @4],
+        @[@"REMReminder", @"titleAsString", @2],
+        @[@"REMReminder", @"storage", @2],
+        @[@"REMReminderStorage", @"listID", @2],
+    ];
+    for (NSArray *selector in selectors) {
+        if (![CRKReminderBridge verifySelectorNamed:selector[1] onClassNamed:selector[0] isClassMethod:NO
+                              expectedReturnPrefix:@"@" expectedArgumentCount:[selector[2] integerValue] error:error]) {
+            return NO;
+        }
+    }
+    if (![CRKReminderBridge verifySelectorNamed:@"objectIDWithURL:" onClassNamed:@"REMObjectID" isClassMethod:YES
+                          expectedReturnPrefix:@"@" expectedArgumentCount:3 error:error]) {
+        return NO;
+    }
+    return [CRKReminderBridge verifySelectorNamed:@"supportsRecentlyDeletedList" onClassNamed:@"REMAccountCapabilities"
+                                     isClassMethod:NO expectedReturnPrefix:@(@encode(BOOL))
+                             expectedArgumentCount:2 error:error];
+}
+
 @implementation CRKReminderBridge (REMPrivateOperations)
 
 - (nullable CRKReminderDTO *)fetchReminderByUUID:(NSString *)reminderUUID
@@ -159,7 +280,35 @@ static id CRKChangeSection(CRKReminderBridge *bridge, CRKSectionOperation operat
 }
 
 - (nullable NSArray<CRKDeletedReminderDTO *> *)fetchDeletedRemindersWithError:(NSError * _Nullable * _Nullable)error {
-    return CRKUnimplementedNil(error, @"fetchDeletedRemindersWithError");
+    return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
+        if (![self preflightCapabilities:CRKCapabilityRecentlyDeleted error:inner]) { return nil; }
+        static void *framework;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            framework = dlopen("/System/Library/PrivateFrameworks/ReminderKitInternal.framework/ReminderKitInternal",
+                               RTLD_LAZY | RTLD_LOCAL);
+        });
+        if (!framework) {
+            return CRKFail(inner, CRKErrorFrameworkLoadFailed, @"Could not load ReminderKitInternal.framework.");
+        }
+        if (!CRKVerifyDeletedSelectors(inner)) { return nil; }
+        id store = self.remStore;
+        NSArray *accounts = [store fetchAccountsWithError:inner];
+        if (!accounts || *inner) { return nil; }
+        NSMutableArray *records = [NSMutableArray array];
+        NSMutableDictionary *listNames = [NSMutableDictionary dictionary];
+        for (id account in accounts) {
+            if (![[account capabilities] supportsRecentlyDeletedList]) { continue; }
+            NSArray *rows = CRKDeletedRows(store, account, inner);
+            if (!rows || *inner) { return nil; }
+            for (id row in rows) {
+                CRKDeletedReminderDTO *record = CRKDeletedRecord(row, store, account, listNames, inner);
+                if (!record) { return nil; }
+                [records addObject:record];
+            }
+        }
+        return [records copy];
+    });
 }
 
 - (nullable NSArray<CRKSectionDTO *> *)fetchSectionsInListUUID:(NSString *)listUUID
