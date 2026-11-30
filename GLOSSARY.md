@@ -71,3 +71,25 @@ _Avoid_: Appointment, meeting, entry
 **Occurrence**:
 One concrete dated instance of a recurring **Event**, addressable on its own apart from the rest of its series.
 _Avoid_: Instance, copy, slot
+
+## Photos
+
+**Photo Library**:
+A library bundle managed by Apple Photos that stores **Media Assets**, **Albums**, and recognized **Persons**.
+_Avoid_: Database, catalog, folder
+
+**System Photo Library**:
+The single **Photo Library** designated in Apple Photos settings that syncs with iCloud Photos and accepts exports and edits through macOS system services.
+_Avoid_: Default library, active library
+
+**Media Asset**:
+A single capture in a **Photo Library** (such as a still image, video, Live Photo, or RAW+JPEG shot), which may comprise more than one underlying file such as a paired motion clip, RAW alternate, or edited render.
+_Avoid_: Photo, item, file, row
+
+**Album**:
+A named user album (including its folder path) or iCloud Shared Album in a **Photo Library** that groups **Media Assets**, excluding rule-based Smart Albums.
+_Avoid_: Folder, smart album, collection
+
+**Person**:
+A named human or pet recognized across **Media Assets** in a **Photo Library**, distinct from a **Contact Card** and excluding unnamed face detections.
+_Avoid_: Contact, face, tag
