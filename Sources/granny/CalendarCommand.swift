@@ -150,7 +150,7 @@ struct CalendarCLI: ParsableCommand {
     }
 }
 
-protocol CalendarCommand: GrannyCommand {
+protocol CalendarCommand: WarmHostCommand {
     var preservedArrays: Set<String> { get }
     associatedtype Item: Codable & Sendable & Equatable
     func execute(_ service: CalendarService) throws -> CalendarReadOutput<Item>
@@ -167,10 +167,20 @@ extension CalendarCommand {
 
     func rendered(
         executionMode: DoctorExecutionMode,
-        environment: any SystemEnvironment
+        environment: any SystemEnvironment,
+        host: WarmHostInvocation?
     ) throws -> PermissionHostOneShotResult {
-        let config = try GrannyConfigLoader.load()
-        let result = try execute(CalendarService(config: config.calendar))
+        let service: CalendarService
+        if let host {
+            service = CalendarService(
+                store: host.services.calendarStore,
+                contactResolver: host.services.contactResolver,
+                config: host.context.config.calendar
+            )
+        } else {
+            service = try CalendarService(config: GrannyConfigLoader.load().calendar)
+        }
+        let result = try execute(service)
         return try render(
             meta: result.meta, results: result.results, exitCode: result.exitCode,
             preservingFalseFor: ["complete", "writable", "deleted"], preservingEmptyArraysFor: preservedArrays

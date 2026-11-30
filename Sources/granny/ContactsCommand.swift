@@ -126,7 +126,7 @@ private struct ContactsScalarOptions: ParsableArguments {
     @Option(help: "Contact note. Requires Apple's restricted notes entitlement.") var note: String?
 }
 
-private protocol ContactsLeafCommand: GrannyCommand {
+private protocol ContactsLeafCommand: WarmHostCommand {
     associatedtype Item: Codable & Sendable & Equatable
 
     func execute(_ service: ContactsService) throws -> ContactsReadOutput<Item>
@@ -135,9 +135,10 @@ private protocol ContactsLeafCommand: GrannyCommand {
 extension ContactsLeafCommand {
     func rendered(
         executionMode: DoctorExecutionMode,
-        environment: any SystemEnvironment
+        environment: any SystemEnvironment,
+        host: WarmHostInvocation?
     ) throws -> PermissionHostOneShotResult {
-        let result = try execute(ContactsService())
+        let result = try execute(ContactsService(contactResolver: host?.services.contactResolver))
         return try render(
             meta: result.meta, results: result.results, exitCode: result.exitCode,
             preservingFalseFor: ["truncated", "deleted"], preservingEmptyArraysFor: ["changedFields"]

@@ -58,7 +58,13 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchExtendedEngine {
                 }
             }
         }
-        try await api.startEventWatchingFromCurrentState()
+        do {
+            try await api.startEventWatchingFromCurrentState()
+        } catch {
+            BeeperPlatformSession.shared.setErrorObserver(nil)
+            await IMessageHost.stopEventWatching()
+            throw error
+        }
         BeeperPlatformSession.shared.setWatcherActive(true)
         return {
             BeeperPlatformSession.shared.setErrorObserver(nil)

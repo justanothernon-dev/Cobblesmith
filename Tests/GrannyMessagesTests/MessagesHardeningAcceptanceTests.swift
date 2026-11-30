@@ -110,89 +110,6 @@ struct MessagesHardeningAcceptanceTests {
         #expect(output.results[1].status == "verified")
     }
 
-    @Test("Write host cancels remaining batch work on client disconnect and releases the write lock")
-    func writeHostCancelsBatchOnClientDisconnectAndReleasesLock() async throws {
-        let dir = URL(fileURLWithPath: "/tmp", isDirectory: true)
-            .appendingPathComponent("gwh-dc-\(UUID().uuidString.prefix(6))", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let paths = WriteHostPaths(
-            socketURL: dir.appendingPathComponent("s.sock"), stateURL: dir.appendingPathComponent("s.json")
-        )
-        let started = AsyncStream<Void>.makeStream()
-        let releaseItem1 = AsyncStream<Void>.makeStream()
-        let recorded = LockedItems()
-
-        let server = MessagesWriteHostServer(
-            paths: paths, runtime: FixtureWriteHostRuntime(), idleTimeoutSeconds: 60, busyWaitMilliseconds: 2000,
-            onDispose: {},
-            handler: { request in
-                if request.action == "probe" { return WriteHostWireResponse(exitCode: 0, stdout: "{\"ok\":true}") }
-                for item in ["item-1", "item-2", "item-3"] {
-                    if Task.isCancelled { break }
-                    recorded.append(item)
-                    if item == "item-1" {
-                        started.continuation.finish()
-                        for await _ in releaseItem1.stream {}
-                    }
-                }
-                return WriteHostWireResponse(exitCode: 0, stdout: "{\"done\":true}")
-            }
-        )
-        try server.start()
-
-        let rawClient = try Self.connectAndSendRawRequest(
-            socketPath: paths.socketURL.path, request: WriteHostWireRequest(action: "mark-read")
-        )
-        for await _ in started.stream {}
-        close(rawClient)
-        try await Task.sleep(for: .milliseconds(80))
-        releaseItem1.continuation.finish()
-
-        let client = MessagesWriteHostClient(paths: paths)
-        let probe = try await client.sendAsync(WriteHostWireRequest(action: "probe"))
-        #expect(probe.exitCode == 0)
-        #expect(recorded.items == ["item-1"])
-        _ = try await client.stopHostAsync()
-    }
-
-    @Test("stop-host bounds active write drain instead of hanging indefinitely")
-    func stopHostBoundsDrainOnWedgedWrite() async throws {
-        let dir = URL(fileURLWithPath: "/tmp", isDirectory: true)
-            .appendingPathComponent("gwh-dr-\(UUID().uuidString.prefix(6))", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let paths = WriteHostPaths(
-            socketURL: dir.appendingPathComponent("s.sock"), stateURL: dir.appendingPathComponent("s.json")
-        )
-        let started = AsyncStream<Void>.makeStream()
-        let disposed = LockedCounter()
-        let server = MessagesWriteHostServer(
-            paths: paths, runtime: FixtureWriteHostRuntime(), idleTimeoutSeconds: 60,
-            busyWaitMilliseconds: 100, stopDrainMilliseconds: 150,
-            onDisposeThrowing: { disposed.increment() },
-            handler: { _ in
-                started.continuation.finish()
-                try? await Task.sleep(for: .seconds(10))
-                return WriteHostWireResponse(exitCode: 0, stdout: "{}")
-            }
-        )
-        try server.start()
-
-        let client = MessagesWriteHostClient(paths: paths)
-        let wedged = Task { try? await client.sendAsync(WriteHostWireRequest(action: "mark-read")) }
-        for await _ in started.stream {}
-
-        let begin = ContinuousClock.now
-        let stopResult = try await client.stopHostAsync()
-        let elapsed = ContinuousClock.now - begin
-        #expect(stopResult.stopped == true)
-        #expect(stopResult.wasRunning == true)
-        #expect(elapsed < .seconds(2))
-        #expect(disposed.value == 1)
-        wedged.cancel()
-    }
-
     @Test("CLI exposes new unread, owe, recent, and stop-host flags")
     func cliExposesHardeningFlags() throws {
         let binaryURL = try Self.locateGrannyExecutable(repoRoot: repoRoot)
@@ -200,7 +117,7 @@ struct MessagesHardeningAcceptanceTests {
             (["messages", "unread", "--help"], ["--include-automated"]),
             (["messages", "owe", "--help"], ["--include-automated"]),
             (["messages", "recent", "--help"], ["--no-automated"]),
-            (["messages", "stop-host", "--help"], ["--force", "--restart-messages"])
+            (["stop-host", "--help"], ["--force", "--restart-messages"])
         ]
         for (args, expected) in checks {
             let output = try Self.runCLI(executable: binaryURL, arguments: args)
@@ -213,7 +130,7 @@ struct MessagesHardeningAcceptanceTests {
     func installerSkillAndReadmeCoverHardening() throws {
         let installer = try String(contentsOf: repoRoot.appendingPathComponent("scripts/install-macos.sh"),
                                    encoding: .utf8)
-        for token in ["serve-write-host", "stop-host", "GRANNY_SKIP_LAUNCHSERVICES_SMOKE"] {
+        for token in ["permission-host.sock", "stop-host", "GRANNY_SKIP_LAUNCHSERVICES_SMOKE"] {
             #expect(installer.contains(token), "Missing \(token) in scripts/install-macos.sh")
         }
         let tokens = ["--include-automated", "--no-automated", "--force", "--restart-messages"]
@@ -257,29 +174,6 @@ private extension MessagesHardeningAcceptanceTests {
         )
     }
 
-    static func connectAndSendRawRequest(socketPath: String, request: WriteHostWireRequest) throws -> Int32 {
-        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard descriptor >= 0 else { throw POSIXError(.EIO) }
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-        let bytes = socketPath.utf8CString
-        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes.map { UInt8(bitPattern: $0) }) }
-        let connected = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard connected == 0 else {
-            close(descriptor)
-            throw POSIXError(.ECONNREFUSED)
-        }
-        let data = try JSONEncoder().encode(request)
-        _ = data.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
-        _ = shutdown(descriptor, SHUT_WR)
-        return descriptor
-    }
-
     static func locateGrannyExecutable(repoRoot: URL) throws -> URL {
         let candidates = [
             repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/granny"),
@@ -312,18 +206,4 @@ private extension MessagesHardeningAcceptanceTests {
         return (process.terminationStatus, String(data: outPipe.fileHandleForReading.readDataToEndOfFile(),
                                                   encoding: .utf8) ?? "")
     }
-}
-
-private final class LockedItems: @unchecked Sendable {
-    private let lock = NSLock()
-    private var values: [String] = []
-    var items: [String] { lock.withLock { values } }
-    func append(_ value: String) { lock.withLock { values.append(value) } }
-}
-
-private final class LockedCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    var value: Int { lock.withLock { count } }
-    func increment() { lock.withLock { count += 1 } }
 }

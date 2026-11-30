@@ -6,8 +6,13 @@ public struct ContactsService: Sendable {
     let repository: any ContactsRepository
     private let contactResolver: ContactResolver
 
-    public init(repository: (any ContactsRepository)? = nil, defaultRegion: String = "US") {
-        let resolver = ContactResolver(defaultRegion: defaultRegion)
+    public init(
+        repository: (any ContactsRepository)? = nil,
+        contactResolver: ContactResolver? = nil,
+        defaultRegion: String = "US"
+    ) {
+        let resolver = contactResolver ?? (repository as? LiveContactsRepository)?.contactResolver
+            ?? ContactResolver(defaultRegion: defaultRegion)
         self.repository = repository ?? LiveContactsRepository(contactResolver: resolver)
         self.contactResolver = resolver
     }
@@ -96,6 +101,13 @@ public struct ContactsService: Sendable {
             command: "contacts \(command)", contactsAccess: ContactsAccessStatus.granted.rawValue, dryRun: dryRun
         )
         return ContactsReadOutput(meta: meta, results: [result])
+    }
+
+    func invalidateAfterWrite() {
+        // The live repository invalidates its own resolver immediately after saving.
+        if (repository as? LiveContactsRepository)?.contactResolver !== contactResolver {
+            contactResolver.invalidate()
+        }
     }
 
     func normalize(_ handle: String) -> String {

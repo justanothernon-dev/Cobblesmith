@@ -3,7 +3,7 @@ import Foundation
 import GrannyCore
 import GrannyTranscription
 
-struct Transcribe: GrannyCommand {
+struct Transcribe: WarmHostCommand {
     static let configuration = CommandConfiguration(
         commandName: "transcribe",
         abstract: "Transcribe local audio and video files, or a Voice Memo, on-device."
@@ -45,22 +45,6 @@ struct Transcribe: GrannyCommand {
         memo == nil ? .zeroPermission : .requiresPermissionHost(.oneShot)
     }
 
-    // LaunchServices can start Granny.app in a different working directory.
-    var argumentsForPermissionHost: [String]? {
-        guard let memo else { return nil }
-        var arguments = ["transcribe", "--memo=\(memo)"]
-        let flags = [("--words", words), ("--offline", offline), ("--diarize", diarize), ("--inline", inline)]
-        arguments += flags.filter(\.1).map(\.0)
-        if let format { arguments.append("--format=\(format.rawValue)") }
-        if let out { arguments.append("--out=\(Self.absolutePath(out))") }
-        if let outDir { arguments.append("--out-dir=\(Self.absolutePath(outDir))") }
-        return arguments
-    }
-
-    private static func absolutePath(_ path: String) -> String {
-        URL(fileURLWithPath: path).standardizedFileURL.path
-    }
-
     func validate() throws {
         if memo != nil, !files.isEmpty {
             throw ValidationError("Pass either --memo or input files, not both.")
@@ -72,7 +56,8 @@ struct Transcribe: GrannyCommand {
 
     func rendered(
         executionMode: DoctorExecutionMode,
-        environment: any SystemEnvironment
+        environment: any SystemEnvironment,
+        host: WarmHostInvocation?
     ) async throws -> PermissionHostOneShotResult {
         let service = TranscriptionService(engine: FluidAudioTranscriptionEngine())
         let transcriptionOptions = TranscriptionOptions(
@@ -81,8 +66,8 @@ struct Transcribe: GrannyCommand {
             diarize: diarize,
             inline: inline,
             format: format,
-            outPath: out,
-            outDir: outDir
+            outPath: out.map { WarmHostInvocation.resolvePath($0, host: host) },
+            outDir: outDir.map { WarmHostInvocation.resolvePath($0, host: host) }
         )
         let emptyKeys: Set<String> = words ? ["text", "segments", "words"] : ["text", "segments"]
         if let memo {

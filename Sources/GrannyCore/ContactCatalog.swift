@@ -1,6 +1,97 @@
 import Foundation
 import PhoneNumberKit
 
+/// Labeled phone Handle on a cached Contact Card snapshot.
+public struct ContactLabeledPhone: Codable, Sendable, Equatable {
+    public let label: String?
+    public let value: String
+    public let normalized: String
+
+    public init(label: String? = nil, value: String, normalized: String = "") {
+        self.label = label
+        self.value = value
+        self.normalized = normalized
+    }
+}
+
+/// Labeled email Handle on a cached Contact Card snapshot.
+public struct ContactLabeledEmail: Codable, Sendable, Equatable {
+    public let label: String?
+    public let value: String
+
+    public init(label: String? = nil, value: String) {
+        self.label = label
+        self.value = value
+    }
+}
+
+/// A saved person or organization record in Apple Contacts carrying display names and Handles.
+public struct ContactCard: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let displayName: String
+    public let givenName: String
+    public let familyName: String
+    public let nickname: String
+    public let organizationName: String
+    public let phoneHandles: [String]
+    public let emailHandles: [String]
+    public let labeledPhones: [ContactLabeledPhone]
+    public let labeledEmails: [ContactLabeledEmail]
+    public let note: String?
+
+    public init(
+        id: String,
+        displayName: String,
+        givenName: String = "",
+        familyName: String = "",
+        nickname: String = "",
+        organizationName: String = "",
+        phoneHandles: [String] = [],
+        emailHandles: [String] = [],
+        labeledPhones: [ContactLabeledPhone]? = nil,
+        labeledEmails: [ContactLabeledEmail]? = nil,
+        note: String? = nil
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.givenName = givenName
+        self.familyName = familyName
+        self.nickname = nickname
+        self.organizationName = organizationName
+        let resolvedPhones = labeledPhones ?? phoneHandles.map { ContactLabeledPhone(value: $0) }
+        let resolvedEmails = labeledEmails ?? emailHandles.map { ContactLabeledEmail(value: $0) }
+        self.labeledPhones = resolvedPhones
+        self.labeledEmails = resolvedEmails
+        self.phoneHandles = phoneHandles.isEmpty ? resolvedPhones.map(\.value) : phoneHandles
+        self.emailHandles = emailHandles.isEmpty ? resolvedEmails.map(\.value) : emailHandles
+        self.note = note
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, displayName, givenName, familyName, nickname, organizationName
+        case phoneHandles, emailHandles, labeledPhones, labeledEmails, note
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let phones = try container.decodeIfPresent([String].self, forKey: .phoneHandles) ?? []
+        let emails = try container.decodeIfPresent([String].self, forKey: .emailHandles) ?? []
+        self.init(
+            id: try container.decode(String.self, forKey: .id),
+            displayName: try container.decode(String.self, forKey: .displayName),
+            givenName: try container.decodeIfPresent(String.self, forKey: .givenName) ?? "",
+            familyName: try container.decodeIfPresent(String.self, forKey: .familyName) ?? "",
+            nickname: try container.decodeIfPresent(String.self, forKey: .nickname) ?? "",
+            organizationName: try container.decodeIfPresent(String.self, forKey: .organizationName) ?? "",
+            phoneHandles: phones,
+            emailHandles: emails,
+            labeledPhones: try container.decodeIfPresent([ContactLabeledPhone].self, forKey: .labeledPhones),
+            labeledEmails: try container.decodeIfPresent([ContactLabeledEmail].self, forKey: .labeledEmails),
+            note: try container.decodeIfPresent(String.self, forKey: .note)
+        )
+    }
+}
+
 enum ContactHandleKey: Hashable {
     case email(String)
     case phone(String)
@@ -180,12 +271,13 @@ struct ContactCatalog {
         let handles: [IndexedContactHandle]
     }
 
+    private(set) var cards: [ContactCard] = []
     private var byName: [String: [ContactCard]] = [:]
     private var byHandle: [ContactHandleKey: [ContactCard]] = [:]
 
     static func normalized(_ card: ContactCard, normalizer: ContactHandleNormalizer) -> NormalizedCard {
-        let phones = card.phoneHandles.map(normalizer.phone)
-        let emails = card.emailHandles.map(normalizer.email)
+        let phones = card.labeledPhones.map { normalizer.phone($0.value) }
+        let emails = card.labeledEmails.map { normalizer.email($0.value) }
         let normalized = ContactCard(
             id: card.id,
             displayName: card.displayName,
@@ -195,6 +287,10 @@ struct ContactCatalog {
             organizationName: card.organizationName,
             phoneHandles: phones.map(\.normalized),
             emailHandles: emails.map(\.normalized),
+            labeledPhones: zip(card.labeledPhones, phones).map { phone, indexed in
+                ContactLabeledPhone(label: phone.label, value: phone.value, normalized: indexed.normalized)
+            },
+            labeledEmails: card.labeledEmails,
             note: card.note
         )
         return NormalizedCard(card: normalized, handles: phones + emails)
@@ -203,6 +299,7 @@ struct ContactCatalog {
     init(cards: [ContactCard], normalizer: ContactHandleNormalizer) {
         for card in GrannyDeduplication.deduplicate(cards) {
             let entry = Self.normalized(card, normalizer: normalizer)
+            self.cards.append(entry.card)
             let keys = Set(entry.handles.filter { !$0.normalized.isEmpty }.flatMap(\.indexKeys))
             for key in keys {
                 byHandle[key, default: []].append(entry.card)

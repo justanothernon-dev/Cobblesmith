@@ -20,6 +20,13 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         callerInteractiveTTYOverride ?? (isatty(STDIN_FILENO) != 0 && isatty(STDOUT_FILENO) != 0)
     }
 
+    @MainActor
+    package static func activatePermissionHost() {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        _ = NSApplication.shared
+        NSRunningApplication.current.activate(options: [])
+    }
+
     public func inspectSnapshot(executionMode: DoctorExecutionMode) -> SystemSnapshot {
         let bundle = Bundle.main
         let appBundleURL = bundle.bundleURL.pathExtension == "app" ? bundle.bundleURL : nil

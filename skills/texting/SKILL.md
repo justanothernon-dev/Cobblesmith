@@ -11,7 +11,7 @@ description: Reads, searches and watches Apple Messages Conversations, and sends
 
 - **Read (7, passive: nothing is marked read):** `unread`, `recent`, `owe` (Conversations where someone else sent the newest Message), `thread`, `search`, `who` (Conversations for a Contact Card name or Handle) and `watch` (live events until interrupted).
 - **Write (12):** `send`, `reply`, `react`, `unreact`, `edit`, `undo-send`, `new`, `mark-read`, `mark-unread`, `mute`, `unmute`, `notify-anyway`.
-- **Housekeeping:** `stop-host`.
+- **Housekeeping (top-level):** `granny stop-host`.
 
 That is the whole surface. For today's activity use `recent --since today`; for the latest Message use `thread <target> --lines 1`. No verb lists Send Later messages or sends at a later time, so tell the user a delayed send has to be arranged outside this CLI.
 
@@ -46,18 +46,18 @@ Every write returns a **Write Receipt** per item in `results[]`. Read `status` o
 - `failed`: this target of a multi-target verb (`mark-read`, `mark-unread`, `mute`, `unmute`) failed. Each target has a 15-second timeout. Read its `error` and check the remaining receipts.
 - `dry_run`: a preview; nothing was dispatched.
 
-**Uncertain Write.** When a write command returns any receipt with `status: "uncertain"` (which exits `5`; note that partial reads and failed `stop-host` also exit `5` with no write receipts), the Message may already be on the recipient's phone. Run the receipt's `nextCommand` (which shell-quotes Conversation IDs containing `;`, or runs `granny messages recent` after `new`) and inspect the Conversation before deciding anything. Never retry an Uncertain Write blind: a duplicate text to a real person cannot be reliably taken back. Before concluding an item did not send, confirm the inspection read exited `0` without `meta.partial: true`, pass `--lines 20` or `--all` if newer traffic could push the item past the default two-Turn window, and for `reply` check whether the Message landed on the wrong `threadRootId` (never resend an already-delivered reply; report it to the user instead). Only resend items that a complete exit-`0` read proves are absent.
+**Uncertain Write.** When a write command returns any receipt with `status: "uncertain"` (which exits `5`; partial reads also exit `5` with no write receipts), the Message may already be on the recipient's phone. Run the receipt's `nextCommand` (which shell-quotes Conversation IDs containing `;`, or runs `granny messages recent` after `new`) and inspect the Conversation before deciding anything. Never retry an Uncertain Write blind: a duplicate text to a real person cannot be reliably taken back. Before concluding an item did not send, confirm the inspection read exited `0` without `meta.partial: true`, pass `--lines 20` or `--all` if newer traffic could push the item past the default two-Turn window, and for `reply` check whether the Message landed on the wrong `threadRootId` (never resend an already-delivered reply; report it to the user instead). Only resend items that a complete exit-`0` read proves are absent.
 
-- **`--dry-run`** resolves the target and returns `dry_run` receipts without dispatching or starting the write host. Use it when the target came from a name or the user has not seen the exact text. `meta.dryRun: true` on a real attempt means the user's config previews by default; pass `--no-dry-run` once they confirm.
+- **`--dry-run`** resolves the target and returns `dry_run` receipts without dispatching or launching a secondary Messages instance. Use it when the target came from a name or the user has not seen the exact text. `meta.dryRun: true` on a real attempt means the user's config previews by default; pass `--no-dry-run` once they confirm.
 - **`--expect-latest <messageId>`** (`send`, `reply`) takes the newest Message you read. If anything incoming arrived after it, the command exits `4` with `new_messages_arrived` and the unseen Messages in `error.newMessages`, and sends nothing. Pass it whenever the draft answers what you read, then re-read and reconsider the draft when it blocks, because the reply may no longer fit.
 - **Ordered send.** `send --file <path> --text A --text B` delivers the file first, then each text in order, as separate Messages with one receipt each. The run stops at the first `uncertain` item and marks the rest `not_sent`.
 - **`reply` sends one item.** `--file` together with `--text` exits `2`; send two `reply` commands, because one threaded reply can carry only one item.
 - **Unread badge.** A verified `send`, `reply` or `react` also clears the Conversation's unread badge (`markedRead` on the receipt). Pass `--no-mark-read` when the user wants it left unread.
 - **Unlocked screen.** Writes need the Mac unlocked. A locked screen exits `4` with `screen_locked` and `retrySafe: true`; retry after the user unlocks it.
 
-### Write host
+### Permission Host
 
-Writes run in a warm `Granny.app` write host that starts on the first write and stays up so later writes are fast. It expires by itself after two idle hours (`messages.writeHostIdleTimeout` in the user's config changes that). `granny messages stop-host` waits up to five seconds for an active write and cleans up its secondary Messages instances. It returns `wasRunning: false` when already stopped. Use `stop-host --force` for a wedged host. Add `--restart-messages` only when the user wants primary Messages.app to quit and reopen.
+Reads, `watch` streams, and writes share one warm `Granny.app` Permission Host that starts on demand and expires by itself after two idle hours (`hostIdleTimeout`, default `"2h"` in the user's config). Writes reuse a hidden secondary Messages instance that releases independently after 30 idle minutes (`messages.secondaryIdleTimeout`, default `"30m"`). `granny stop-host` waits up to 15 seconds for an active write and cleans up its secondary Messages instances (exiting `4` with `permission_host_busy` if active work does not finish within 15 seconds, and returning `wasRunning: false` when already stopped). Use `granny stop-host --force` for a wedged host (it signals the verified host to drain for up to 15 seconds and force-kills only if it still does not exit), and add `--restart-messages` only when the user wants primary Messages.app to quit and reopen.
 
 ### SIP-on rejections
 

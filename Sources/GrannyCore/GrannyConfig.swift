@@ -7,18 +7,30 @@ public struct GrannyMessagesConfig: Codable, Sendable, Equatable {
     public let autoMarkRead: Bool
     public let defaultDryRun: Bool
     public let writeHostIdleTimeout: String?
+    public let secondaryIdleTimeout: String
+    public let primaryInstance: Bool
 
     public init(
         autoMarkRead: Bool = true,
         defaultDryRun: Bool = false,
-        writeHostIdleTimeout: String? = nil
+        writeHostIdleTimeout: String? = nil,
+        secondaryIdleTimeout: String = "30m",
+        primaryInstance: Bool = false
     ) {
+        self.secondaryIdleTimeout = secondaryIdleTimeout
+        self.primaryInstance = primaryInstance
         self.autoMarkRead = autoMarkRead
         self.defaultDryRun = defaultDryRun
         self.writeHostIdleTimeout = writeHostIdleTimeout
     }
 
+    public var resolvedSecondaryIdleSeconds: Int? {
+        GrannyDurationParser.seconds(secondaryIdleTimeout, fallback: 1800)
+    }
+
     private enum CodingKeys: String, CodingKey {
+        case secondaryIdleTimeout
+        case primaryInstance
         case autoMarkRead
         case defaultDryRun
         case writeHostIdleTimeout
@@ -27,6 +39,9 @@ public struct GrannyMessagesConfig: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = Self.default
+        secondaryIdleTimeout = try container.decodeIfPresent(String.self, forKey: .secondaryIdleTimeout)
+            ?? defaults.secondaryIdleTimeout
+        primaryInstance = try container.decodeIfPresent(Bool.self, forKey: .primaryInstance) ?? defaults.primaryInstance
         self.autoMarkRead = try container.decodeIfPresent(Bool.self, forKey: .autoMarkRead) ?? defaults.autoMarkRead
         self.defaultDryRun = try container.decodeIfPresent(Bool.self, forKey: .defaultDryRun) ?? defaults.defaultDryRun
         self.writeHostIdleTimeout = try container.decodeIfPresent(String.self, forKey: .writeHostIdleTimeout)
@@ -115,6 +130,7 @@ public struct GrannyCalendarConfig: Codable, Sendable, Equatable {
 public struct GrannyConfig: Codable, Sendable, Equatable {
     public static let `default` = GrannyConfig()
 
+    public let hostIdleTimeout: String?
     public let direct: Bool
     public let writeHostIdleSeconds: Int
     public let messages: GrannyMessagesConfig
@@ -122,10 +138,12 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
 
     public init(
         direct: Bool = false,
+        hostIdleTimeout: String? = nil,
         writeHostIdleSeconds: Int = 7200,
         messages: GrannyMessagesConfig = .default,
         calendar: GrannyCalendarConfig? = nil
     ) {
+        self.hostIdleTimeout = hostIdleTimeout
         self.direct = direct
         self.writeHostIdleSeconds = writeHostIdleSeconds
         self.messages = messages
@@ -133,6 +151,7 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case hostIdleTimeout
         case direct
         case writeHostIdleSeconds
         case messages
@@ -142,6 +161,7 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = Self.default
+        hostIdleTimeout = try container.decodeIfPresent(String.self, forKey: .hostIdleTimeout)
         self.direct = try container.decodeIfPresent(Bool.self, forKey: .direct) ?? defaults.direct
         self.writeHostIdleSeconds = try container.decodeIfPresent(
             Int.self,
@@ -161,13 +181,11 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
     /// Falls back to `writeHostIdleSeconds` when `writeHostIdleTimeout` is unset or unparseable;
     /// `GrannyConfigLoader.load` rejects unparseable values before they reach here.
     public var resolvedWriteHostIdleSeconds: Int? {
-        guard let timeout = messages.writeHostIdleTimeout else {
-            return writeHostIdleSeconds
-        }
-        guard let parsed = GrannyDurationParser.idleTimeoutSeconds(timeout) else {
-            return writeHostIdleSeconds
-        }
-        return parsed.seconds
+        GrannyDurationParser.seconds(messages.writeHostIdleTimeout, fallback: writeHostIdleSeconds)
+    }
+
+    public var resolvedHostIdleSeconds: Int? {
+        GrannyDurationParser.seconds(hostIdleTimeout, fallback: resolvedWriteHostIdleSeconds)
     }
 
     public func applyingOverrides(
@@ -179,11 +197,14 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
     ) -> GrannyConfig {
         GrannyConfig(
             direct: direct ?? self.direct,
+            hostIdleTimeout: hostIdleTimeout,
             writeHostIdleSeconds: writeHostIdleSeconds ?? self.writeHostIdleSeconds,
             messages: GrannyMessagesConfig(
                 autoMarkRead: autoMarkRead ?? self.messages.autoMarkRead,
                 defaultDryRun: defaultDryRun ?? self.messages.defaultDryRun,
-                writeHostIdleTimeout: writeHostIdleTimeout ?? self.messages.writeHostIdleTimeout
+                writeHostIdleTimeout: writeHostIdleTimeout ?? self.messages.writeHostIdleTimeout,
+                secondaryIdleTimeout: messages.secondaryIdleTimeout,
+                primaryInstance: messages.primaryInstance
             ),
             calendar: self.calendar
         )
@@ -232,11 +253,18 @@ public enum GrannyConfigLoader {
                 remediation: "Fix the JSON syntax in \(targetURL.path) or remove the file to use defaults."
             )
         }
-        if let timeout = config.messages.writeHostIdleTimeout,
-           GrannyDurationParser.idleTimeoutSeconds(timeout) == nil {
+        guard config.writeHostIdleSeconds >= 0 else {
+            throw GrannyError(code: "invalid_config", message: "writeHostIdleSeconds must be nonnegative.",
+                              exitCode: .usageError)
+        }
+        let timeouts = [("hostIdleTimeout", config.hostIdleTimeout),
+                        ("messages.writeHostIdleTimeout", config.messages.writeHostIdleTimeout),
+                        ("messages.secondaryIdleTimeout", config.messages.secondaryIdleTimeout)]
+        for (key, value) in timeouts {
+            guard let timeout = value, GrannyDurationParser.idleTimeoutSeconds(timeout) == nil else { continue }
             throw GrannyError(
                 code: "invalid_config",
-                message: "Invalid messages.writeHostIdleTimeout \"\(timeout)\" in \(targetURL.path).",
+                message: "Invalid \(key) \"\(timeout)\" in \(targetURL.path).",
                 exitCode: .usageError,
                 remediation: "Use a duration such as 30s, 15m, 2h or 1d, or \"never\"."
             )
@@ -296,11 +324,17 @@ public enum GrannyDurationParser {
             return IdleTimeout(seconds: nil)
         }
         guard let unit = value.last, let multiplier = unitSeconds[unit],
-              let amount = Int(value.dropLast()), amount > 0 else {
+              value.dropLast().allSatisfy({ $0.isASCII && $0.isNumber }),
+              let amount = Int(value.dropLast()) else {
             return nil
         }
         let (product, overflow) = amount.multipliedReportingOverflow(by: multiplier)
         return overflow ? nil : IdleTimeout(seconds: product)
+    }
+
+    fileprivate static func seconds(_ raw: String?, fallback: @autoclosure () -> Int?) -> Int? {
+        guard let raw, let parsed = idleTimeoutSeconds(raw) else { return fallback() }
+        return parsed.seconds
     }
 
     private static let unitSeconds: [Character: Int] = ["s": 1, "m": 60, "h": 3600, "d": 86_400]

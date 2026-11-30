@@ -59,60 +59,6 @@ struct ReviewFixesUnitTests {
         #expect(context.installedAppBundleURL?.standardizedFileURL.path == appDir.standardizedFileURL.path)
     }
 
-    @Test("Streaming trampoline propagates child non-zero exit code even when launcher returns 0")
-    func streamingTrampolinePropagatesChildExitCodeOverLaunchServices() throws {
-        let tempApp = URL(fileURLWithPath: "/tmp/Granny.app")
-        let launcher = LivePermissionHostLauncher { _, arguments in
-            let code = PermissionHostTrampolineChild.handleIfTrampolined(arguments: arguments) { _, _ in
-                throw GrannyError(
-                    code: "interactive_tty_required",
-                    message: "Interactive TTY required.",
-                    exitCode: .permissionOrGuardBlocked
-                )
-            }
-            #expect(code == 4)
-            let openStub = Process()
-            openStub.executableURL = URL(fileURLWithPath: "/usr/bin/true")
-            try openStub.run()
-            return openStub
-        }
-
-        let streamedLines = Mutex<[String]>([])
-        let status = try launcher.runStreaming(
-            appBundleURL: tempApp,
-            arguments: ["authorize"],
-            onLine: { line in streamedLines.withLock { $0.append(line) } },
-            shouldTerminate: nil
-        )
-        #expect(status == GrannyExitCode.permissionOrGuardBlocked.rawValue)
-        let lines = streamedLines.withLock { $0 }
-        #expect(lines.first?.contains("interactive_tty_required") == true)
-    }
-
-    @Test("One-shot trampoline records child PID for signal teardown")
-    func oneShotTrampolinePassesAndWritesChildPID() throws {
-        let tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("granny-oneshot-pid-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-
-        let sawPIDFlag = Mutex(false)
-        let launcher = LivePermissionHostLauncher { _, arguments in
-            sawPIDFlag.withLock { $0 = arguments.contains("--_granny-trampoline-pid") }
-            _ = PermissionHostTrampolineChild.handleIfTrampolined(arguments: arguments) { _, _ in
-                PermissionHostOneShotResult(exitCode: 0, stdout: Data("{}\n".utf8), stderr: Data())
-            }
-            let openStub = Process()
-            openStub.executableURL = URL(fileURLWithPath: "/usr/bin/true")
-            try openStub.run()
-            return openStub
-        }
-
-        let res = try launcher.runOneShot(appBundleURL: tempRoot, arguments: ["doctor"])
-        #expect(sawPIDFlag.withLock { $0 })
-        #expect(res.exitCode == 0)
-    }
-
     @Test("ContactResolver indexes display-name, given/family-name, and nickname tokens")
     func contactResolverIndexesFullNameAndNicknameTokens() throws {
         let store = FixtureContactStore(

@@ -4,7 +4,7 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 
 ## Where it stands
 
-One `granny` executable uses `GrannyCore` for shared Contact Resolution, JSON envelopes, and the signed `Granny.app` Permission Host.
+One `granny` executable uses `GrannyCore` for shared Contact Resolution, JSON envelopes, and one unified, auto-expiring warm `Granny.app` Permission Host over `$HOME/.local/state/granny/permission-host.sock`. The Permission Host starts on demand, shares Contacts, Calendar, and Messages read/watch state across calls, expires after two idle hours (`hostIdleTimeout`, default `"2h"`), and releases any spawned secondary `Messages.app` instance after 30 idle minutes (`messages.secondaryIdleTimeout`, default `"30m"`).
 
 - `GrannyMessages` provides passive reads and watches and verified SIP-on writes through `granny messages`. See the [texting Shipped Skill](skills/texting/SKILL.md).
 - `GrannyTranscription` provides on-device transcription and diarization through `granny transcribe`, plus read-only Voice Memos browsing, embedded transcripts, and export through `granny memos`. See the [transcribe Shipped Skill](skills/transcribe/SKILL.md).
@@ -15,7 +15,7 @@ Both install routes deliver the Shipped Skills `calendar`, `contacts`, `texting`
 
 `granny messages unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Pass `--include-automated` to include all senders. `recent` includes them by default and accepts `--no-automated`. The response includes `meta.automatedHidden` when at least one Conversation was hidden.
 
-`mark-read`, `mark-unread`, `mute` and `unmute` have a 15-second per-target timeout and continue after a target times out. Use `granny messages stop-host --force` to stop a wedged host and its secondary Messages instances. Add `--restart-messages` to quit and reopen primary Messages.app.
+`mark-read`, `mark-unread`, `mute` and `unmute` have a 15-second per-target timeout and continue after a target times out. Use `granny stop-host` to stop the warm Permission Host early (`granny stop-host --force` for a wedged host and its secondary Messages instances). Add `--restart-messages` to quit and reopen primary Messages.app.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/wave1-stack-dark.svg" />

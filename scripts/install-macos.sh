@@ -259,7 +259,24 @@ restore() {
     fi
 }
 
+stop_existing_hosts() {
+    local status=0
+    "$launcher" stop-host >/dev/null 2>&1 || status=$?
+    if [[ $status -ne 0 && $status -ne 2 ]]; then
+        fail "Could not stop running Permission Host before upgrade (exit $status); retry after active work finishes or run granny stop-host --force."
+    fi
+    # When upgrading from an older binary that still supports the prior Messages subcommand, stop it cleanly too.
+    status=0
+    "$launcher" messages stop-host >/dev/null 2>&1 || status=$?
+    if [[ $status -ne 0 && $status -ne 2 ]]; then
+        fail "Could not stop existing legacy Messages host before upgrade (exit $status)."
+    fi
+}
+
 mkdir -p "$HOME/Applications" "$HOME/.local/bin"
+if [[ -x $launcher ]]; then
+    stop_existing_hosts
+fi
 ln -s "$cli_dir/granny" "$staged_launcher"
 # On macOS, Bundle.main can use the launcher directory when the CLI is invoked through a symlink.
 ln -s "$cli_dir/$phone_bundle" "$staged_launcher_bundle"
@@ -274,32 +291,28 @@ publish "$staged_launcher_bundle" "$launcher_bundle" "$work_dir/previous-launche
 if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
     "$launcher" doctor
     (
-        smoke_home=$(mktemp -d /tmp/gwh-smoke-XXXXXX)
+        smoke_home=$(mktemp -d /tmp/gph-smoke-XXXXXX)
         # Called by the subshell EXIT trap.
         # shellcheck disable=SC2329
         cleanup_smoke() {
-            HOME="$smoke_home" "$launcher" messages stop-host --force >/dev/null 2>&1 || true
+            HOME="$smoke_home" "$launcher" stop-host --force >/dev/null 2>&1 || true
             rm -rf "$smoke_home"
         }
         trap cleanup_smoke EXIT
         trap 'exit 1' HUP INT TERM
-        /usr/bin/open -n "$app" --env "HOME=$smoke_home" --args messages serve-write-host
-        socket="$smoke_home/.local/state/granny/messages-write-host.sock"
-        for ((i=0; i<100; i++)); do
-            [[ ! -S $socket ]] || break
-            sleep 0.1
-        done
-        [[ -S $socket ]] || fail 'Installed write host failed to create its socket.'
-        sleep 0.2
-        HOME="$smoke_home" "$launcher" messages stop-host > "$smoke_home/stop.json" ||
-            fail 'Installed write host failed stop-host.'
+        HOME="$smoke_home" GRANNY_APP_BUNDLE="$app" "$launcher" doctor >/dev/null ||
+            fail 'Installed Permission Host failed doctor smoke check.'
+        socket="$smoke_home/.local/state/granny/permission-host.sock"
+        [[ -S $socket ]] || fail 'Installed Permission Host failed to create permission-host.sock.'
+        HOME="$smoke_home" "$launcher" stop-host > "$smoke_home/stop.json" ||
+            fail 'Installed Permission Host failed stop-host.'
         [[ $(/usr/bin/plutil -extract results.0.wasRunning raw "$smoke_home/stop.json") == true ]] ||
-            fail 'Installed write host did not acknowledge stop-host.'
+            fail 'Installed Permission Host did not acknowledge stop-host.'
     )
 fi
 publishing=0
 if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
-    "$launcher" messages stop-host >/dev/null 2>&1 || true
+    "$launcher" stop-host >/dev/null 2>&1 || true
 fi
 
 link_skill() {

@@ -9,41 +9,6 @@ public enum ContactsAccessStatus: String, Codable, Sendable, Equatable {
     case restricted
 }
 
-/// A saved person or organization record in Apple Contacts carrying display names and Handles.
-public struct ContactCard: Codable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public let displayName: String
-    public let givenName: String
-    public let familyName: String
-    public let nickname: String
-    public let organizationName: String
-    public let phoneHandles: [String]
-    public let emailHandles: [String]
-    public let note: String?
-
-    public init(
-        id: String,
-        displayName: String,
-        givenName: String = "",
-        familyName: String = "",
-        nickname: String = "",
-        organizationName: String = "",
-        phoneHandles: [String] = [],
-        emailHandles: [String] = [],
-        note: String? = nil
-    ) {
-        self.id = id
-        self.displayName = displayName
-        self.givenName = givenName
-        self.familyName = familyName
-        self.nickname = nickname
-        self.organizationName = organizationName
-        self.phoneHandles = phoneHandles
-        self.emailHandles = emailHandles
-        self.note = note
-    }
-}
-
 /// Seam abstracting Apple Contacts access for live macOS and deterministic fixture tests.
 public protocol ContactStore: Sendable {
     func authorizationStatus() -> ContactsAccessStatus
@@ -70,7 +35,7 @@ private extension ContactCard {
     var withoutNote: ContactCard {
         ContactCard(id: id, displayName: displayName, givenName: givenName, familyName: familyName,
                     nickname: nickname, organizationName: organizationName, phoneHandles: phoneHandles,
-                    emailHandles: emailHandles, note: nil)
+                    emailHandles: emailHandles, labeledPhones: labeledPhones, labeledEmails: labeledEmails)
     }
 }
 
@@ -213,16 +178,34 @@ public final class ContactResolver: Sendable {
 
     private let store: any ContactStore
     private let state: Mutex<State>
+    private let preferTargetedEmailLookups: Bool
     // Notifications can arrive synchronously while the store is enumerating.
     private let catalogIsStale = Mutex(false)
 
-    public init(store: any ContactStore = LiveContactStore(), defaultRegion: String = "US") {
+    public init(
+        store: any ContactStore = LiveContactStore(),
+        defaultRegion: String = "US",
+        preferTargetedEmailLookups: Bool = true
+    ) {
         self.store = store
+        self.preferTargetedEmailLookups = preferTargetedEmailLookups
         state = Mutex(State(normalizer: ContactHandleNormalizer(defaultRegion: defaultRegion)))
     }
 
     public func authorizationStatus() -> ContactsAccessStatus {
         store.authorizationStatus()
+    }
+
+    /// Returns all cached labeled Contact Cards from the shared warm catalog.
+    public func allCards() throws -> [ContactCard] {
+        try state.withLock {
+            try requiredCatalog(state: &$0, purpose: "list Contact Cards").cards
+        }
+    }
+
+    /// Marks the warm Contact Card catalog stale so the next read re-enumerates immediately.
+    public func invalidate() {
+        catalogIsStale.withLock { $0 = true }
     }
 
     /// Normalizes a Handle without enumerating Contacts or requiring permission.
@@ -241,7 +224,8 @@ public final class ContactResolver: Sendable {
         return try state.withLock { state in
             let status = store.authorizationStatus()
             drainStaleCatalog(state: &state)
-            if status == .granted, state.catalog == nil, handles.allSatisfy({ $0.contains("@") }),
+            if preferTargetedEmailLookups, status == .granted, state.catalog == nil,
+               handles.allSatisfy({ $0.contains("@") }),
                ContactHandleNormalizer.emailKeys(handles).count <= Self.maxTargetedEmailBatch {
                 return try resolveEmails(handles, normalizer: state.normalizer)
             }
@@ -295,20 +279,24 @@ public final class ContactResolver: Sendable {
     }
 
     public func searchByName(_ query: String) throws -> [ContactCard] {
-        try state.withLock { state in
-            let status = store.authorizationStatus()
-            guard let catalog = try catalog(for: status, state: &state) else {
-                throw GrannyError(
-                    code: "contacts_permission_required",
-                    message: "Contacts access is required to search by name.",
-                    exitCode: .permissionOrGuardBlocked,
-                    missingPermission: "contacts",
-                    status: status.rawValue,
-                    remediation: "Run granny authorize in an interactive terminal to grant Contacts access."
-                )
-            }
-            return catalog.contacts(named: query)
+        try state.withLock {
+            try requiredCatalog(state: &$0, purpose: "search by name").contacts(named: query)
         }
+    }
+
+    private func requiredCatalog(state: inout State, purpose: String) throws -> ContactCatalog {
+        let status = store.authorizationStatus()
+        guard let catalog = try catalog(for: status, state: &state) else {
+            throw GrannyError(
+                code: "contacts_permission_required",
+                message: "Contacts access is required to \(purpose).",
+                exitCode: .permissionOrGuardBlocked,
+                missingPermission: "contacts",
+                status: status.rawValue,
+                remediation: "Run granny authorize in an interactive terminal to grant Contacts access."
+            )
+        }
+        return catalog
     }
 
     public func resolveByName(_ query: String) throws -> ContactCard {
@@ -340,16 +328,17 @@ public final class ContactResolver: Sendable {
             return nil
         }
 
-        if case .pending = state.observation {
-            state.observation = .registered(store.observeChanges { [weak self] in
-                self?.catalogIsStale.withLock { $0 = true }
-            })
-        }
-
         drainStaleCatalog(state: &state)
         if state.catalog == nil {
             let cards = try store.enumerateAllCards(includeNotes: store.hasNotesEntitlement())
             state.catalog = ContactCatalog(cards: cards, normalizer: state.normalizer)
+        }
+        if case .pending = state.observation {
+            // Register after the first enumeration so CNContactStore's initial XPC handshake notification
+            // does not mark the freshly built catalog stale before the second command runs.
+            state.observation = .registered(store.observeChanges { [weak self] in
+                self?.invalidate()
+            })
         }
         return state.catalog
     }

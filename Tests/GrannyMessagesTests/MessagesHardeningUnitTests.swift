@@ -51,7 +51,7 @@ struct MessagesHardeningUnitTests {
         let receipt = WriteReceiptItem(status: "uncertain", hint: "Timed out verifying parked Messages AX main window")
         let hint = try #require(receipt.hint)
         #expect(hint.contains("full-screen Spaces"))
-        #expect(hint.contains("granny messages stop-host --restart-messages"))
+        #expect(hint.contains("granny stop-host --restart-messages"))
         #expect(hint.contains("--primary-instance"))
     }
 
@@ -79,70 +79,5 @@ struct MessagesHardeningUnitTests {
         try paths.recoverState(runtime: runtime)
         #expect(runtime.terminatedPIDs == [101, 102])
         #expect(try paths.readState()?.ownedProcesses.isEmpty == true)
-    }
-
-    @Test func stopDisposesWhileHandlerStillIgnoresCancellation() async throws {
-        let home = try temporaryHome()
-        defer { try? FileManager.default.removeItem(at: home) }
-        let paths = WriteHostPaths(socketURL: home.appendingPathComponent("socket"),
-                                   stateURL: home.appendingPathComponent("state"))
-        let started = AsyncStream<Void>.makeStream()
-        let server = MessagesWriteHostServer(
-            paths: paths, runtime: FixtureWriteHostRuntime(), stopDrainMilliseconds: 50, onDispose: {},
-            handler: { _ in
-                started.continuation.finish()
-                // An SDK call that ignores the handler's cancellation still owns this task for one second.
-                _ = await Task { try? await Task.sleep(for: .seconds(1)) }.value
-                return .init(exitCode: 0, stdout: Task.isCancelled ? "cancelled" : "completed")
-            }
-        )
-        try server.start()
-        let client = MessagesWriteHostClient(paths: paths)
-        async let write = client.sendAsync(.init(action: "mark-read"))
-        for await _ in started.stream {}
-        let begin = ContinuousClock.now
-        let result = try await client.stopHostAsync()
-        #expect(ContinuousClock.now - begin < .milliseconds(800))
-        #expect(result.wasRunning)
-        #expect(!FileManager.default.fileExists(atPath: paths.stateURL.path))
-        #expect(try await write.stdout == "cancelled")
-    }
-
-    @Test func forceStopsSuspendedHostAndRemovesFiles() async throws {
-        let home = try temporaryHome()
-        defer { try? FileManager.default.removeItem(at: home) }
-        let paths = WriteHostPaths.default(environment: ["HOME": home.path])
-        let host = Process()
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        host.executableURL = root.appendingPathComponent(".build/debug/granny")
-        host.arguments = ["messages", "serve-write-host", "--direct"]
-        host.environment = ProcessInfo.processInfo.environment.merging(["HOME": home.path]) { _, new in new }
-        try host.run()
-        defer { if host.isRunning { kill(host.processIdentifier, SIGKILL) } }
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !FileManager.default.fileExists(atPath: paths.stateURL.path), host.isRunning,
-              ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        try #require(try paths.readState()?.hostPid == host.processIdentifier)
-        try #require(kill(host.processIdentifier, SIGSTOP) == 0)
-        let result = try await MessagesWriteHostClient(paths: paths).stopHostAsync(force: true)
-        #expect(result.wasRunning)
-        host.waitUntilExit()
-        #expect(host.terminationStatus == SIGKILL)
-        #expect(!FileManager.default.fileExists(atPath: paths.socketURL.path))
-        #expect(!FileManager.default.fileExists(atPath: paths.stateURL.path))
-    }
-
-    @Test(arguments: [true, false], [true, false])
-    func restartOnlyWhenRequested(force: Bool, restart: Bool) async throws {
-        let home = try temporaryHome()
-        defer { try? FileManager.default.removeItem(at: home) }
-        let client = MessagesWriteHostClient(paths: .default(environment: ["HOME": home.path]))
-        var restarted = false
-        let result = try await client.stopHostAsync(force: force, restartMessages: restart) { restarted = true }
-        #expect(result.stopped && !result.wasRunning)
-        #expect(restarted == restart)
     }
 }

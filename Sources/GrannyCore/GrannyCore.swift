@@ -8,6 +8,16 @@ enum GrannyBuildMetadata {
 
 /// Shared filesystem helpers honoring explicit process environment overrides.
 public enum GrannyPaths {
+    public static func resolvePath(
+        _ path: String, relativeTo cwd: String, environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        if path == "~" { return homeDirectoryURL(environment: environment).path }
+        if path.hasPrefix("~/") {
+            return homeDirectoryURL(environment: environment).appendingPathComponent(String(path.dropFirst(2))).path
+        }
+        return URL(fileURLWithPath: path, relativeTo: URL(fileURLWithPath: cwd, isDirectory: true)).absoluteURL.path
+    }
+
     public static func homeDirectoryURL(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {

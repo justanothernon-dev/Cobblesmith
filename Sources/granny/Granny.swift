@@ -1,6 +1,8 @@
 import ArgumentParser
 import Foundation
+import GrannyCalendar
 import GrannyCore
+import GrannyMessages
 
 struct GrannyOptions: ParsableArguments {
     @Flag(
@@ -13,13 +15,45 @@ struct GrannyOptions: ParsableArguments {
 protocol GrannyCommand: ParsableCommand {
     static var permissionRequirement: CommandPermissionRequirement { get }
     var permissionRequirement: CommandPermissionRequirement { get }
-    /// Arguments to relaunch in the Permission Host with, when the parsed ones depend on the caller's directory.
-    var argumentsForPermissionHost: [String]? { get }
     var options: GrannyOptions { get }
     func rendered(
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult
+}
+
+/// One-shot commands served by the unified warm Permission Host.
+protocol WarmHostCommand: GrannyCommand {
+    func rendered(
+        executionMode: DoctorExecutionMode,
+        environment: any SystemEnvironment,
+        host: WarmHostInvocation?
+    ) async throws -> PermissionHostOneShotResult
+}
+
+extension WarmHostCommand {
+    func rendered(
+        executionMode: DoctorExecutionMode,
+        environment: any SystemEnvironment
+    ) async throws -> PermissionHostOneShotResult {
+        try await rendered(executionMode: executionMode, environment: environment, host: nil)
+    }
+}
+
+struct WarmHostServices: Sendable {
+    let contactResolver = ContactResolver(preferTargetedEmailLookups: false)
+    let calendarStore = LiveEventKitCalendarStore()
+}
+
+struct WarmHostInvocation: Sendable {
+    let services: WarmHostServices
+    let context: PermissionHostRequestContext
+
+    static func resolvePath(_ path: String, host: Self?) -> String {
+        let cwd = host?.context.callerCwd ?? FileManager.default.currentDirectoryPath
+        let absolute = GrannyPaths.resolvePath(path, relativeTo: cwd)
+        return URL(fileURLWithPath: absolute).standardizedFileURL.path
+    }
 }
 
 /// Implemented by long-running streaming subcommands such as `granny messages watch`.
@@ -35,8 +69,6 @@ extension GrannyCommand {
     static var permissionRequirement: CommandPermissionRequirement { .requiresPermissionHost(.oneShot) }
 
     var permissionRequirement: CommandPermissionRequirement { Self.permissionRequirement }
-
-    var argumentsForPermissionHost: [String]? { nil }
 
     func render<Meta, Item>(
         meta: Meta, results: [Item], exitCode: GrannyExitCode,
@@ -104,14 +136,15 @@ struct Granny: GrannyCommand {
             Transcribe.self,
             Memos.self,
             CalendarCLI.self,
-            ContactsCLI.self
+            ContactsCLI.self,
+            StopPermissionHost.self,
+            ServePermissionHost.self
         ]
     )
 
     @OptionGroup var options: GrannyOptions
 
     static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
-    private static let callerTTYArgument = "--_granny-caller-tty"
 
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -122,37 +155,13 @@ struct Granny: GrannyCommand {
 
     static func main() async {
         let arguments = Array(CommandLine.arguments.dropFirst())
-        let trampolined = await PermissionHostTrampolineChild.handleIfTrampolined(
-            arguments: arguments,
-            execute: dispatchTrampolined
-        )
-        if let trampolined {
-            Foundation.exit(trampolined)
-        }
         let result = await dispatch(arguments: arguments)
         FileHandle.standardOutput.write(result.stdout)
         FileHandle.standardError.write(result.stderr)
         Foundation.exit(result.exitCode)
     }
 
-    private static func dispatchTrampolined(
-        arguments: [String],
-        emit: @escaping @Sendable (String) -> Void
-    ) async -> PermissionHostOneShotResult {
-        // LaunchServices does not forward the caller's terminal descriptors.
-        let callerTTY = arguments.last == callerTTYArgument && Bundle.main.bundleURL.pathExtension == "app"
-        let commandArguments = callerTTY ? Array(arguments.dropLast()) : arguments
-        return await dispatch(
-            arguments: commandArguments, isTrampolined: true, callerTTY: callerTTY, streamEmit: emit
-        )
-    }
-
-    private static func dispatch(
-        arguments: [String],
-        isTrampolined: Bool = false,
-        callerTTY: Bool = false,
-        streamEmit: (@Sendable (String) -> Void)? = nil
-    ) async -> PermissionHostOneShotResult {
+    private static func dispatch(arguments: [String]) async -> PermissionHostOneShotResult {
         do {
             var parsed = try parseAsRoot(arguments)
             guard let command = parsed as? any GrannyCommand else {
@@ -160,48 +169,72 @@ struct Granny: GrannyCommand {
                 try parsed.run()
                 return PermissionHostOneShotResult(exitCode: 0, stdout: Data(), stderr: Data())
             }
-            let environment = LiveSystemEnvironment(callerInteractiveTTYOverride: callerTTY ? true : nil)
-            let requiresInteractiveTTY = command is Authorize
-            if requiresInteractiveTTY {
+            let environment = LiveSystemEnvironment()
+            if command is Authorize {
                 try AuthorizeService(environment: environment).requireInteractiveTTY()
             }
-            if isTrampolined {
-                if let streaming = command as? any GrannyStreamingCommand, let streamEmit {
-                    let exitCode = try streaming.runStreaming(
-                        executionMode: .permissionHost,
-                        environment: environment,
-                        emit: streamEmit
-                    )
-                    return PermissionHostOneShotResult(exitCode: exitCode, stdout: Data(), stderr: Data())
-                }
-                return try await command.rendered(executionMode: .permissionHost, environment: environment)
-            }
+            return try await dispatchFromCaller(command, arguments: arguments, environment: environment)
+        } catch {
+            return result(for: error)
+        }
+    }
 
-            let requirement = command.permissionRequirement
-            let config = requirement == .zeroPermission ? GrannyConfig.default : try GrannyConfigLoader.load()
-            let hostArguments = command.argumentsForPermissionHost ?? arguments
-            let request = PermissionHostRequest(
-                requirement: requirement,
-                directOverride: command.options.direct,
-                config: config,
-                context: .current(),
-                arguments: requiresInteractiveTTY ? hostArguments + [callerTTYArgument] : hostArguments
+    private static func dispatchFromCaller(
+        _ command: any GrannyCommand, arguments: [String], environment: any SystemEnvironment
+    ) async throws -> PermissionHostOneShotResult {
+        let context = PermissionHostContext.current()
+        let requirement = command.permissionRequirement
+        let needsConfig = requirement != .zeroPermission || MessagesHostWiring.isHostedMessagesCommand(command)
+        let config = needsConfig ? try GrannyConfigLoader.load() : GrannyConfig.default
+        if !context.isRunningInsidePermissionHost,
+           let hosted = try await MessagesHostWiring.route(command, arguments, config: config,
+                                                           environment: environment) {
+            return hosted
+        }
+        let isDirect = command.options.direct ?? config.direct
+        if command is any WarmHostCommand,
+           requirement != .zeroPermission,
+           !isDirect,
+           !context.isRunningInsidePermissionHost {
+            return try await sendWarmRequest(arguments: arguments, environment: environment)
+        }
+        let executionMode: DoctorExecutionMode = context.isRunningInsidePermissionHost && !isDirect
+            ? .permissionHost : .direct
+        if let streaming = command as? any GrannyStreamingCommand {
+            let exitCode = try streaming.runStreaming(executionMode: executionMode, environment: environment) { line in
+                FileHandle.standardOutput.write(Data((line + "\n").utf8))
+            }
+            return PermissionHostOneShotResult(exitCode: exitCode, stdout: Data(), stderr: Data())
+        }
+        return try await command.rendered(executionMode: executionMode, environment: environment)
+    }
+
+    private static func sendWarmRequest(
+        arguments: [String], environment: any SystemEnvironment
+    ) async throws -> PermissionHostOneShotResult {
+        let request = PermissionHostWireRequest(
+            kind: .oneShot, lane: .concurrent, buildCommit: GrannyCore.buildCommit,
+            callerCwd: FileManager.default.currentDirectoryPath,
+            callerInteractiveTTY: environment.isInteractiveTTY, arguments: arguments
+        )
+        return try await PermissionHostClient().sendOneShot(request)
+    }
+
+    fileprivate static func dispatchWarm(
+        command parsed: any ParsableCommand, invocation: WarmHostInvocation
+    ) async -> PermissionHostOneShotResult {
+        do {
+            guard let command = parsed as? any WarmHostCommand,
+                  command.permissionRequirement != .zeroPermission, command.options.direct != true else {
+                throw GrannyError(code: "unsupported_command", message: "No handler registered for this host command.",
+                                  exitCode: .usageError)
+            }
+            let environment = LiveSystemEnvironment(
+                callerInteractiveTTYOverride: invocation.context.callerInteractiveTTY
             )
-            let executionMode: DoctorExecutionMode = request.context.isRunningInsidePermissionHost
-                && !request.directFlag ? .permissionHost : .direct
-            if let streaming = command as? any GrannyStreamingCommand {
-                let exitCode = try PermissionHostDispatcher().dispatchStreaming(
-                    request: request,
-                    onLine: { line in FileHandle.standardOutput.write(Data((line + "\n").utf8)) },
-                    inProcess: { emit in
-                        try streaming.runStreaming(executionMode: executionMode, environment: environment, emit: emit)
-                    }
-                )
-                return PermissionHostOneShotResult(exitCode: exitCode, stdout: Data(), stderr: Data())
-            }
-            return try await PermissionHostDispatcher().dispatchOneShot(request: request) {
-                try await command.rendered(executionMode: executionMode, environment: environment)
-            }
+            return try await command.rendered(
+                executionMode: .permissionHost, environment: environment, host: invocation
+            )
         } catch {
             return result(for: error)
         }
@@ -231,5 +264,51 @@ struct Granny: GrannyCommand {
             )
         }
         return PermissionHostOneShotResult(error: error)
+    }
+}
+
+struct ServePermissionHost: GrannyCommand {
+    static let configuration = CommandConfiguration(commandName: "serve-host", shouldDisplay: false)
+    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
+    @OptionGroup var options: GrannyOptions
+
+    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
+        -> PermissionHostOneShotResult {
+        let services = WarmHostServices()
+        let messages = MessagesHostWiring(contactResolver: services.contactResolver)
+        let server = messages.makeServer { command, context in
+            await Granny.dispatchWarm(
+                command: command, invocation: .init(services: services, context: context)
+            )
+        }
+        // A verified force-stop bypasses the socket but still drains receipts and runs disposal hooks.
+        let previous = signal(SIGTERM, SIG_IGN)
+        let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+        termination.setEventHandler { Task { await server.stop() } }
+        termination.resume()
+        defer {
+            termination.cancel()
+            signal(SIGTERM, previous)
+        }
+        try server.start()
+        await server.waitUntilStopped()
+        return .init(exitCode: 0, stdout: Data(), stderr: Data())
+    }
+}
+
+struct StopPermissionHost: GrannyCommand {
+    static let configuration = CommandConfiguration(commandName: "stop-host", abstract: "Stop the Permission Host.")
+    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
+    @OptionGroup var options: GrannyOptions
+    @Flag(help: "Signal the verified host directly to drain and stop.") var force = false
+    @Flag(help: "Quit and reopen Messages after stopping the host.") var restartMessages = false
+
+    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
+        -> PermissionHostOneShotResult {
+        let result = try await PermissionHostClient().stopHostAsync(
+            force: force, onForceCleanup: MessagesHostWiring.cleanSecondaries
+        )
+        if restartMessages { try await LiveWriteHostRuntime.restart() }
+        return try response([result], preservingFalseFor: ["wasRunning"])
     }
 }

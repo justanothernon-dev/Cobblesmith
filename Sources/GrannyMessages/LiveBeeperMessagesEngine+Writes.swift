@@ -5,32 +5,52 @@ import IMessage
 import PlatformSDK
 
 extension BeeperPlatformSession {
-    /// The write host owns one API. Target resolution uses this same API, so reads inside a write
-    /// cannot bootstrap a second singleton or reset Beeper to primary-instance mode.
+    /// Per-write diagnostics. Reads, previews, writes and the event watcher use the same platform API.
     final class WriteSession: @unchecked Sendable {
         private let lock = NSLock()
-        private var platform: PlatformAPI?
         private var reports: [String] = []
-        let primary: Bool
+        private var primaryMode: Bool
+        private var usedPrimary = false
+        var primary: Bool { lock.withLock { primaryMode } }
 
-        init(primary: Bool) { self.primary = primary }
+        init(primary: Bool) { primaryMode = primary }
 
         func api() throws -> PlatformAPI {
-            try lock.withLock {
-                if let platform { return platform }
-                let directory = LiveBeeperMessagesEngine.defaultStateDirectory()
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                IMessageHost.bootstrapWithOptions(dataDirPath: directory.path, verbose: false,
-                                                 useSecondaryInstance: !primary)
-                let created = try PlatformAPI(accountID: "granny-messages", reportErrorMessage: { [weak self] message in
-                    self?.record(message)
-                })
-                platform = created
-                return created
+            try BeeperPlatformSession.shared.api(stateDirectory: LiveBeeperMessagesEngine.defaultStateDirectory())
+        }
+
+        func select(primary: Bool, runtime: LiveWriteHostRuntime) throws {
+            // Beeper 0.26.2 retains its primary controller while the app runs. Changing only its mode flag
+            // would send the next secondary operation to the user's primary window.
+            if !primary && lock.withLock({ usedPrimary }) && runtime.hasRunningPrimaryMessages {
+                throw GrannyError(code: "primary_controller_in_use",
+                                 message: "Beeper may still hold the primary Messages controller.",
+                                 exitCode: .permissionOrGuardBlocked, retrySafe: true,
+                                 hint: "Run granny stop-host before the next secondary write.")
+            }
+            lock.withLock {
+                primaryMode = primary
+                if !primary { usedPrimary = false }
+            }
+            applyMode()
+        }
+
+        func applyMode() {
+            let useSecondary = !primary
+            if IMessageHost.useSecondaryMessagesInstance != useSecondary {
+                IMessageHost.useSecondaryMessagesInstance = useSecondary
             }
         }
 
-        private func record(_ message: String) { lock.withLock { reports.append(message) } }
+        func beginReports() {
+            lock.withLock {
+                usedPrimary = usedPrimary || primaryMode
+                reports.removeAll()
+            }
+            BeeperPlatformSession.shared.setWriteObserver { [weak self] message in
+                self?.lock.withLock { self?.reports.append(message) }
+            }
+        }
 
         func takeReportList() -> [String] {
             lock.withLock {
@@ -42,13 +62,6 @@ extension BeeperPlatformSession {
         func takeReports() -> String? {
             let entries = takeReportList()
             return entries.isEmpty ? nil : entries.joined(separator: "\n")
-        }
-
-        /// Releases our verified secondary Messages instance without invoking `PlatformAPI.dispose()`,
-        /// which unconditionally removes `$TMPDIR/platform-imessage` and could race another Beeper process.
-        func dispose(runtime: LiveWriteHostRuntime) async throws {
-            guard !primary else { return }
-            try runtime.terminateCurrentHostSecondaries()
         }
     }
 }
@@ -169,9 +182,13 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
     }
 
     func beginOperation() -> @Sendable () -> Void {
-        _ = session.takeReports()
-        if session.primary { return {} }
-        return runtime.trackSecondaryLaunches()
+        session.beginReports()
+        session.applyMode()
+        let finish = session.primary ? nil : runtime.trackSecondaryLaunches()
+        return {
+            finish?()
+            BeeperPlatformSession.shared.setWriteObserver(nil)
+        }
     }
 
     public func isConversationUnread(conversationId: String) async throws -> Bool {
@@ -189,7 +206,9 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
         try store.matchingConversations(normalizedHandles: normalizedHandles)
     }
 
-    public func dispose() async throws { try await session.dispose(runtime: runtime) }
+    public func dispose() async throws {
+        if !session.primary { try runtime.terminateCurrentHostSecondaries() }
+    }
 
     public func listConversations() async throws -> [EngineConversationSnapshot] {
         do {

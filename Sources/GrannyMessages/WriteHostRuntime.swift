@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import GrannyCore
 
@@ -14,7 +15,7 @@ public struct WriteHostProcessIdentity: Codable, Sendable, Equatable {
     }
 }
 
-/// Persisted warm write host metadata stored in `~/.local/state/granny/messages-write-host.json`.
+/// Persisted Permission Host Messages ownership journal (`permission-host-messages.json`).
 public struct WriteHostStateRecord: Codable, Sendable, Equatable {
     public let hostPid: Int32
     public let hostStartTime: Double?
@@ -42,7 +43,7 @@ public struct WriteHostStateRecord: Codable, Sendable, Equatable {
     }
 }
 
-/// Socket and state file locations for the on-demand warm write host.
+/// Socket and ownership journal locations for the Permission Host's Messages runtime.
 public struct WriteHostPaths: Sendable, Equatable {
     public let socketURL: URL
     public let stateURL: URL
@@ -55,12 +56,20 @@ public struct WriteHostPaths: Sendable, Equatable {
     public static func `default`(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> WriteHostPaths {
-        let dir = GrannyPaths.homeDirectoryURL(environment: environment)
-            .appendingPathComponent(".local/state/granny", isDirectory: true)
-        return WriteHostPaths(
-            socketURL: dir.appendingPathComponent("messages-write-host.sock", isDirectory: false),
-            stateURL: dir.appendingPathComponent("messages-write-host.json", isDirectory: false)
-        )
+        let host = PermissionHostPaths.default(environment: environment)
+        let journal = host.stateURL.deletingLastPathComponent()
+            .appendingPathComponent("permission-host-messages.json", isDirectory: false)
+        return WriteHostPaths(socketURL: host.socketURL, stateURL: journal)
+    }
+
+    /// Isolated ownership journal for `--direct` writes so they never interfere with a running Permission Host.
+    public static func directProcessDefault(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> WriteHostPaths {
+        let host = PermissionHostPaths.default(environment: environment)
+        let journal = host.stateURL.deletingLastPathComponent()
+            .appendingPathComponent("permission-host-messages-direct-\(getpid()).json", isDirectory: false)
+        return WriteHostPaths(socketURL: host.socketURL, stateURL: journal)
     }
 }
 
@@ -134,11 +143,17 @@ public final class FixtureWriteHostRuntime: WriteHostRuntime, @unchecked Sendabl
 
 extension WriteHostPaths {
     func readState() throws -> WriteHostStateRecord? {
-        do {
-            return try JSONDecoder().decode(WriteHostStateRecord.self, from: Data(contentsOf: stateURL))
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return nil
+        let descriptor = open(stateURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else {
+            if errno == ENOENT { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid() else {
+            throw POSIXError(.EPERM)
+        }
+        return try JSONDecoder().decode(WriteHostStateRecord.self, from: file.readToEnd() ?? Data())
     }
 
     func cleanSecondaries(

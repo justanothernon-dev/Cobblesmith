@@ -1,10 +1,10 @@
 import Foundation
 import GrannyCore
-import GrannyMessages
+@testable import GrannyMessages
 import SQLite3
 import Testing
 
-@Suite("Warm Messages writes")
+@Suite("Messages Writes and Ownership Recovery")
 struct MessagesWriteHostUnitTests {
     private func temporaryPaths() throws -> WriteHostPaths {
         let directory = FileManager.default.temporaryDirectory
@@ -14,27 +14,8 @@ struct MessagesWriteHostUnitTests {
                               stateURL: directory.appendingPathComponent("state"))
     }
 
-    @Test func idleExpiryDisposesOnceAndRemovesFiles() async throws {
-        let paths = try temporaryPaths()
-        defer { try? FileManager.default.removeItem(at: paths.socketURL.deletingLastPathComponent()) }
-        let engine = FixtureMessagesWriteEngine()
-        let server = MessagesWriteHostServer(
-            paths: paths, runtime: FixtureWriteHostRuntime(), idleTimeoutSeconds: 1,
-            onDispose: { try? await engine.dispose() }, handler: { _ in WriteHostWireResponse(exitCode: 0, stdout: "") }
-        )
-        try server.start()
-        let deadline = ContinuousClock.now + .seconds(4)
-        while FileManager.default.fileExists(atPath: paths.socketURL.path), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        #expect(!FileManager.default.fileExists(atPath: paths.stateURL.path))
-        #expect(try await !MessagesWriteHostClient(paths: paths).stopHostAsync().wasRunning)
-        await server.stop()
-        #expect(engine.disposeCount == 1)
-    }
-
     @Test(arguments: [false, true])
-    func protectsPrimaryAndRecycledPID(recycled: Bool) async throws {
+    func protectsPrimaryAndRecycledPID(recycled: Bool) throws {
         let paths = try temporaryPaths()
         defer { try? FileManager.default.removeItem(at: paths.socketURL.deletingLastPathComponent()) }
         let stale = WriteHostProcessIdentity(pid: 3100, startTimeEpochSeconds: 20, isSecondaryMessagesInstance: true)
@@ -44,11 +25,7 @@ struct MessagesWriteHostUnitTests {
         ])
         try JSONEncoder().encode(WriteHostStateRecord(hostPid: 1, secondaryMessages: stale, updatedAt: "old"))
             .write(to: paths.stateURL)
-        let server = MessagesWriteHostServer(paths: paths, runtime: runtime, onDispose: {}, handler: { _ in
-            WriteHostWireResponse(exitCode: 0, stdout: "")
-        })
-        try server.start()
-        await server.stop()
+        try paths.recoverState(runtime: runtime)
         #expect(runtime.terminatedPIDs.isEmpty)
     }
 
@@ -74,37 +51,6 @@ struct MessagesWriteHostUnitTests {
         #expect(sent.exitCode == .success && engine.readReceiptCalls.isEmpty)
         let cleanup = try await service.send(.init(target: target, texts: ["Next"], dryRun: false, markRead: true))
         #expect(cleanup.results.first?.markedRead == true && engine.readReceiptCalls == [target])
-    }
-
-    @Test func stopDrainsWriteAndSecondStarterLeavesSocketIntact() async throws {
-        let paths = try temporaryPaths()
-        defer { try? FileManager.default.removeItem(at: paths.socketURL.deletingLastPathComponent()) }
-        let gate = AsyncStream<Void>.makeStream()
-        let started = AsyncStream<Void>.makeStream()
-        let engine = FixtureMessagesWriteEngine()
-        let server = MessagesWriteHostServer(
-            paths: paths, runtime: FixtureWriteHostRuntime(),
-            onDispose: { try? await engine.dispose() },
-            handler: { _ in
-                started.continuation.finish()
-                for await _ in gate.stream {}
-                return .init(exitCode: 0, stdout: "sent")
-            }
-        )
-        try server.start()
-        let contender = MessagesWriteHostServer(paths: paths, runtime: FixtureWriteHostRuntime(), onDispose: {},
-                                               handler: { _ in .init(exitCode: 1, stdout: "unexpected") })
-        #expect(throws: POSIXError.self) { try contender.start() }
-        let client = MessagesWriteHostClient(paths: paths)
-        let write = Task { try await client.sendAsync(.init(action: "send")) }
-        for await _ in started.stream {}
-        let stop = Task { try await client.stopHostAsync() }
-        try await Task.sleep(for: .milliseconds(30))
-        #expect(engine.disposeCount == 0)
-        gate.continuation.finish()
-        #expect(try await write.value.stdout == "sent")
-        #expect(try await stop.value.wasRunning)
-        #expect(engine.disposeCount == 1)
     }
 
     @Test func changedLatestVerifiesExistingConversationAndCleansUnread() async throws {
