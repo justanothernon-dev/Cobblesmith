@@ -133,8 +133,12 @@ struct PhotoSQLRow {
     }
 
     func integer(_ name: String) -> Int? {
+        integer64(name).map(Int.init)
+    }
+
+    func integer64(_ name: String) -> Int64? {
         guard let index = columns[name], sqlite3_column_type(statement, index) == SQLITE_INTEGER else { return nil }
-        return Int(sqlite3_column_int64(statement, index))
+        return sqlite3_column_int64(statement, index)
     }
 
     func number(_ name: String) -> Double? {
@@ -182,6 +186,9 @@ struct PhotosCatalog {
                a.ZWIDTH, a.ZHEIGHT, a.ZORIENTATION, a.ZDURATION, a.ZDATECREATED, a.ZMODIFICATIONDATE,
                a.ZADDEDDATE, a.ZLATITUDE, a.ZLONGITUDE, a.ZFAVORITE, a.ZHIDDEN, a.ZADJUSTMENTSSTATE,
                a.ZAVALANCHEUUID, \(PhotosModelConstants.burstPick) AS isPick, a.ZSPATIALTYPE,
+               \(schema.bundleScopeProjection) AS ZBUNDLESCOPE, a.ZSAVEDASSETTYPE, a.ZCOLLECTIONSHARE,
+               \(PhotosModelConstants.assetScope(schema.bundleScopeProjection)) AS assetScope,
+               \(PhotosModelConstants.originalFileSize),
                x.ZORIGINALFILENAME, x.ZTITLE, x.ZCAMERACAPTUREDEVICE, x.ZTIMEZONENAME, x.ZTIMEZONEOFFSET,
                d.ZLONGDESCRIPTION, \(schema.ratingProjection) AS rating, a.Z_PK,
                (SELECT json_group_array(title) FROM (SELECT DISTINCT k.ZTITLE AS title \(keywords) ORDER BY title))

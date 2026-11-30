@@ -31,6 +31,7 @@ struct PhotosSchemaResolver {
     let utiProjection: String
     let modelVersion: Int
     let placeProjection: String
+    let bundleScopeProjection: String
     let hasPeople: Bool
     let collectionShareEntity: Int?
 
@@ -60,6 +61,7 @@ struct PhotosSchemaResolver {
         _ = try store.requireColumns("ZASSETDESCRIPTION", requiring: ["Z_PK", "ZLONGDESCRIPTION"])
         let asset = try store.requireColumns("ZASSET", requiring: Self.assetColumns)
         ratingProjection = asset.contains("ZRATING") ? "a.ZRATING" : "NULL"
+        bundleScopeProjection = asset.contains("ZBUNDLESCOPE") ? "a.ZBUNDLESCOPE" : "NULL"
         placeProjection = attributes.isSuperset(of: ["ZREVERSELOCATIONDATA", "ZREVERSELOCATIONDATAISVALID"])
             ? "CASE WHEN x.ZREVERSELOCATIONDATAISVALID = 1 THEN x.ZREVERSELOCATIONDATA END" : "NULL"
         hasPeople = tables.contains("ZPERSON") || tables.contains("ZDETECTEDFACE")
@@ -69,7 +71,6 @@ struct PhotosSchemaResolver {
         }
         if tables.contains("ZSHARE") {
             _ = try store.requireColumns("ZSHARE", requiring: ["Z_PK", "Z_ENT", "ZUUID", "ZTITLE", "ZTRASHEDSTATE"])
-            guard asset.contains("ZCOLLECTIONSHARE") else { throw Self.unsupported("Missing ZASSET.ZCOLLECTIONSHARE.") }
             collectionShareEntity = try store.entity("CollectionShare")
         } else {
             collectionShareEntity = nil
@@ -98,14 +99,14 @@ struct PhotosSchemaResolver {
 
     private static let attributeColumns: Set<String> = [
         "Z_PK", "ZORIGINALFILENAME", "ZTITLE", "ZASSETDESCRIPTION", "ZTIMEZONENAME", "ZTIMEZONEOFFSET",
-        "ZCAMERACAPTUREDEVICE"
+        "ZCAMERACAPTUREDEVICE", "ZORIGINALFILESIZE"
     ]
 
     private static let assetColumns: Set<String> = [
         "Z_PK", "ZUUID", "ZKIND", "ZKINDSUBTYPE", "ZFILENAME", "ZUNIFORMTYPEIDENTIFIER", "ZADDITIONALATTRIBUTES",
         "ZWIDTH", "ZHEIGHT", "ZORIENTATION", "ZDURATION", "ZDATECREATED", "ZMODIFICATIONDATE", "ZADDEDDATE",
         "ZFAVORITE", "ZHIDDEN", "ZTRASHEDSTATE", "ZADJUSTMENTSSTATE", "ZLATITUDE", "ZLONGITUDE", "ZSPATIALTYPE",
-        "ZAVALANCHEUUID", "ZAVALANCHEPICKTYPE"
+        "ZAVALANCHEUUID", "ZAVALANCHEPICKTYPE", "ZSAVEDASSETTYPE", "ZCOLLECTIONSHARE"
     ]
 
     static func modelVersion(_ store: PhotosSQLiteStore) throws -> Int {

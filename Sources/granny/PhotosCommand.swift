@@ -5,6 +5,8 @@ import GrannyPhotos
 
 extension PhotoMediaFilter: ExpressibleByArgument {}
 extension PhotoExportVariant: ExpressibleByArgument {}
+extension PhotoAssetScope: ExpressibleByArgument {}
+extension PhotoQuerySort: ExpressibleByArgument {}
 
 protocol PhotosHostCommand: WarmHostCommand {
     var requiresLocalValidation: Bool { get }
@@ -70,6 +72,12 @@ struct PhotosCLI: ParsableCommand {
         @Flag(inversion: .prefixedNo, help: "Filter by favorite status.") var favorite: Bool?
         @Flag(inversion: .prefixedNo, help: "Filter by edit status.") var edited: Bool?
         @Flag(inversion: .prefixedNo, help: "Filter by burst membership.") var burst: Bool?
+        @Option(help: "Asset scope (personal, shared_album, or syndicated).") var scope: PhotoAssetScope?
+        @Flag(inversion: .prefixedNo, help: "Match shared albums and syndicated assets, or only personal assets.")
+        var shared: Bool?
+        @Option(parsing: .unconditional, help: "Minimum original file size in bytes, inclusive.") var minBytes: Int64?
+        @Option(parsing: .unconditional, help: "Maximum original file size in bytes, inclusive.") var maxBytes: Int64?
+        @Option(help: "Sort descending by date (default) or original file size.") var sort: PhotoQuerySort = .date
         @Option(help: "GPS coordinate center as lat,lon.") var near: String?
         @Option(help: "Radius in kilometers around --near.") var radiusKm: Double?
         @Flag(help: "Include hidden assets.") var includeHidden = false
@@ -88,7 +96,8 @@ struct PhotosCLI: ParsableCommand {
                 person: person, keyword: keyword, label: label, place: place, media: media,
                 favorite: favorite, edited: edited, burst: burst, near: near, radiusKm: radiusKm,
                 includeHidden: includeHidden, includeBurstMembers: includeBurstMembers,
-                limit: limit, cursor: cursor, all: all
+                limit: limit, cursor: cursor, all: all,
+                scope: scope, shared: shared, minBytes: minBytes, maxBytes: maxBytes, sort: sort
             )))
         }
     }
