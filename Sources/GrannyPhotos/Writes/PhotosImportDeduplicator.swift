@@ -118,12 +118,7 @@ enum PhotosImportDeduplicator {
 
         func original(in root: URL, named name: String? = nil) throws -> URL? {
             guard let filename = name ?? filename, !filename.isEmpty, let directory else { return nil }
-            let path = root.appendingPathComponent(directory).appendingPathComponent(filename)
-            let url = path.standardizedFileURL.resolvingSymlinksInPath()
-            guard url.path.hasPrefix(root.path + "/") else {
-                throw GrannyError(code: "invalid_resource", message: "Original points outside the library.",
-                                  exitCode: .permissionOrGuardBlocked)
-            }
+            let url = try PhotosLocalOriginals.containedURL(directory: directory, filename: filename, in: root)
             do {
                 guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
                     throw GrannyError(code: "invalid_resource", message: "Original is not a regular file.")
@@ -196,10 +191,7 @@ enum PhotosImportDeduplicator {
         _ units: [PhotosImportUnit], library: URL, digests: Digests = Digests()
     ) throws -> [URL: Match] {
         let candidates = try candidates(for: Array(Set(units.map(\.primary.size))), library: library)
-        let root = library.appendingPathComponent("originals").standardizedFileURL
-        guard root.resolvingSymlinksInPath().path == root.path else {
-            throw GrannyError(code: "invalid_resource", message: "The originals directory is a symbolic link.")
-        }
+        let root = try PhotosLocalOriginals.root(in: library)
         var matches: [URL: Match] = [:]
         for unit in units {
             let input = unit.primary

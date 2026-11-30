@@ -240,7 +240,8 @@ public struct PhotosService: Sendable {
                 isSystemLibrary: library.path == system?.path,
                 total: page.total,
                 nextCursor: page.nextCursor,
-                warnings: page.warnings
+                warnings: page.warnings,
+                totalReclaimableBytes: page.totalReclaimableBytes
             ),
             results: page.items
         )
@@ -252,11 +253,16 @@ struct PhotoPage<Item> {
     let total: Int
     var nextCursor: String?
     var warnings: [String] = []
+    let totalReclaimableBytes: Int64?
 
-    init(items: [Item], total: Int, nextCursor: String? = nil, warnings: [String] = []) {
+    init(
+        items: [Item], total: Int, nextCursor: String? = nil, warnings: [String] = [],
+        totalReclaimableBytes: Int64? = nil
+    ) {
         self.items = items
         self.total = total
         self.nextCursor = nextCursor
         self.warnings = warnings
+        self.totalReclaimableBytes = totalReclaimableBytes
     }
 }

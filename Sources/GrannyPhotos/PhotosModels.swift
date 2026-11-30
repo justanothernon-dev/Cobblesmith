@@ -38,6 +38,7 @@ public struct PhotosMeta: Codable, Sendable, Equatable {
     public let nextCursor: String?
     public let warnings: [String]
     public let dryRun: Bool
+    public let totalReclaimableBytes: Int64?
 
     public init(
         command: String,
@@ -48,7 +49,8 @@ public struct PhotosMeta: Codable, Sendable, Equatable {
         total: Int? = nil,
         nextCursor: String? = nil,
         warnings: [String] = [],
-        dryRun: Bool = false
+        dryRun: Bool = false,
+        totalReclaimableBytes: Int64? = nil
     ) {
         self.command = command
         self.version = version
@@ -59,6 +61,7 @@ public struct PhotosMeta: Codable, Sendable, Equatable {
         self.nextCursor = nextCursor
         self.warnings = warnings
         self.dryRun = dryRun
+        self.totalReclaimableBytes = totalReclaimableBytes
     }
 }
 
