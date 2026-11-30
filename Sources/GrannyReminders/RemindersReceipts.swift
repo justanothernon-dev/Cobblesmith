@@ -276,6 +276,8 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable {
 
 /// Typed write output carrying `RemindersMeta`, `ReminderWriteReceipt` items, and CLI exit code.
 public struct RemindersWriteOutput: Sendable, Equatable {
+    public static let preservedFalseKeys: Set<String> = ["dryRun", "deleted", "retrySafe", "completed"]
+
     public let meta: RemindersMeta
     public let results: [ReminderWriteReceipt]
     public let exitCode: GrannyExitCode

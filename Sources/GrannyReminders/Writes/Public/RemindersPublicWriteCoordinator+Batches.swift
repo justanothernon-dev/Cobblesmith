@@ -17,9 +17,9 @@ extension RemindersPublicWriteCoordinator {
         try await batch(request, change: { item in
             ReminderFieldChange(field: "completed", before: String(item.completed), after: String(completed))
         }, perform: { store, writeId, item in
-            let saved = try store.setCompleted(id: writeId, completed: completed)
-            let updated = saved.merging(privateFields: saved, nativeId: item.id)
-            let changes = ReminderChanges.completion(completed, before: item, saved: updated)
+            let readback = try store.setCompletedWithReadback(id: writeId, completed: completed, previous: item)
+            let updated = readback.saved.merging(privateFields: readback.saved, nativeId: item.id)
+            let changes = ReminderChanges.completion(completed, before: readback.before, saved: updated)
             return Self.itemReceipt(request.action, updated, changes: changes)
         })
     }

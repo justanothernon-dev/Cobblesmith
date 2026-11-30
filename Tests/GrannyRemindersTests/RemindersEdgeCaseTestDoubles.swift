@@ -174,6 +174,12 @@ struct UnverifiedUpdatePublicStore: RemindersPublicStore, @unchecked Sendable {
             exitCode: .runtimeOrUncertainFailure, retrySafe: false, nextCommand: "granny reminders get \(id)"
         )
     }
+    func setCompletedWithReadback(id: String, completed: Bool, previous: ReminderRecord) throws
+        -> (before: ReminderRecord, saved: ReminderRecord) {
+        let before = base.items[id] ?? previous
+        return (before, try setCompleted(id: id, completed: completed))
+    }
+
     func setCompleted(id: String, completed: Bool) throws -> ReminderRecord {
         if let completionReadback, let original = base.items[id] {
             try LiveEventKitRemindersStore().verifyCompletion(completed, before: original, saved: completionReadback)

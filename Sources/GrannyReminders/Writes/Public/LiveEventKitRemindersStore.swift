@@ -119,6 +119,15 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
     }
 
     public func setCompleted(id: String, completed: Bool) throws -> ReminderRecord {
+        try saveCompletion(id: id, completed: completed).saved
+    }
+
+    public func setCompletedWithReadback(id: String, completed: Bool, previous: ReminderRecord) throws
+        -> (before: ReminderRecord, saved: ReminderRecord) {
+        try saveCompletion(id: id, completed: completed)
+    }
+
+    private func saveCompletion(id: String, completed: Bool) throws -> (before: ReminderRecord, saved: ReminderRecord) {
         try locked { store in
             let reminder = try find(store, id: id)
             let before = EventKitReminderMapping.record(from: reminder)
@@ -126,7 +135,7 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
             let persisted = try saveAndReload(store, reminder, moving: false)
             let record = EventKitReminderMapping.record(from: persisted)
             try verifyCompletion(completed, before: before, saved: record)
-            return record
+            return (before, record)
         }
     }
 
