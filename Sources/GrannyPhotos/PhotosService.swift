@@ -107,31 +107,33 @@ public struct PhotosQueryRequest: Sendable, Equatable {
 public struct PhotosService: Sendable {
     public let discoveryConfig: PhotosDiscoveryConfig
     public let operatingSystemVersion: OperatingSystemVersion
+    public let libraryEngine: any PhotosLibraryEngine
 
     public init(
         discoveryConfig: PhotosDiscoveryConfig = .liveDefault(),
-        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        libraryEngine: any PhotosLibraryEngine = LivePhotosLibraryEngine()
     ) {
         self.discoveryConfig = discoveryConfig
         self.operatingSystemVersion = operatingSystemVersion
+        self.libraryEngine = libraryEngine
     }
 
-public func libraries(searchRoots: [String] = []) throws -> PhotosOutput<PhotoLibraryInfo> {
+    public func libraries(searchRoots: [String] = []) throws -> PhotosOutput<PhotoLibraryInfo> {
         try requireSupportedOS()
         let found = try PhotosLibraryDiscovery(config: discoveryConfig).discover(searchRoots: searchRoots)
         return PhotosOutput(meta: PhotosMeta(command: "photos libraries", total: found.count), results: found)
     }
 
     public func query(_ request: PhotosQueryRequest = PhotosQueryRequest()) throws -> PhotosOutput<PhotoAssetSummary> {
-        try read(libraryPath: request.libraryPath, command: "photos query") { catalog in
-            try catalog.page(request)
+        try read(libraryPath: request.libraryPath, command: "photos query") { catalog, library in
+            try catalog.page(request, library: library)
         }
     }
 
     public func get(id: String, libraryPath: String? = nil) throws -> PhotosOutput<PhotoAssetDetail> {
-        try read(libraryPath: libraryPath, command: "photos get") { catalog in
-            let asset = try catalog.detail(uuid: PhotosLibraryIdentityBridge.assetUUID(id))
-            return PhotoPage(items: [asset], total: 1)
+        try read(libraryPath: libraryPath, command: "photos get") { catalog, library in
+            try catalog.detailPage(uuid: PhotosLibraryIdentityBridge.assetUUID(id), library: library)
         }
     }
 
@@ -139,21 +141,74 @@ public func libraries(searchRoots: [String] = []) throws -> PhotosOutput<PhotoLi
         libraryPath: String? = nil,
         includeHidden: Bool = false
     ) throws -> PhotosOutput<PhotoAlbumInfo> {
-        try read(libraryPath: libraryPath, command: "photos albums") { catalog in
+        try read(libraryPath: libraryPath, command: "photos albums") { catalog, _ in
             let albums = try catalog.albums(includeHidden: includeHidden)
             return PhotoPage(items: albums, total: albums.count)
         }
     }
 
-    private func requireSupportedOS() throws {
+    func requireSupportedOS() throws {
         guard operatingSystemVersion.majorVersion >= 26 else {
             throw GrannyError(code: "unsupported_macos_version", message: "Photos commands require macOS 26 or later.",
                               exitCode: .permissionOrGuardBlocked)
         }
     }
 
-    private func read<T>(libraryPath: String?, command: String, _ body: (PhotosCatalog) throws -> PhotoPage<T>)
-        throws -> PhotosOutput<T> {
+    func requirePhotoKitSystemLibrary(libraryPath: String?) throws -> URL {
+        try requireSupportedOS()
+        let status = libraryEngine.authorizationStatus()
+        guard status == .granted else {
+            throw GrannyError(
+                code: "photos_permission_required",
+                message: "Photos Read/Write access is required for exports and library changes.",
+                exitCode: .permissionOrGuardBlocked,
+                missingPermission: "photos",
+                status: status.rawValue,
+                remediation: "Run granny authorize in an interactive terminal or enable Full Access in "
+                    + "System Settings > Privacy & Security > Photos."
+            )
+        }
+        guard let system = PhotosLibraryDiscovery(config: discoveryConfig).systemLibrary else {
+            throw GrannyError(
+                code: "not_found",
+                message: "System Photo Library could not be resolved.",
+                exitCode: .notFound
+            )
+        }
+        let canonicalSystem = PhotosLibraryIdentityBridge.canonical(system)
+        if let libraryPath {
+            let requested = PhotosLibraryIdentityBridge.canonical(URL(fileURLWithPath: libraryPath))
+            guard requested.path == canonicalSystem.path else {
+                throw GrannyError(
+                    code: "non_system_library_unsupported",
+                    message: "PhotoKit exports and mutations operate exclusively on the System Photo Library.",
+                    exitCode: .permissionOrGuardBlocked,
+                    remediation: "Omit --library or designate the target library as the System Photo Library."
+                )
+            }
+        }
+        var sampledIDs: [String] = []
+        let sqlitePath = canonicalSystem.appendingPathComponent("database/Photos.sqlite").path
+        if FileManager.default.isReadableFile(atPath: sqlitePath) {
+            sampledIDs = (try? PhotosSQLiteStore.read(library: canonicalSystem) { store in
+                try store.rows(
+                    "SELECT ZUUID FROM ZASSET WHERE ZTRASHEDSTATE = 0 AND ZUUID IS NOT NULL "
+                    + "ORDER BY ZDATECREATED DESC LIMIT 5"
+                ) { $0.string("ZUUID").map(PhotosLibraryIdentityBridge.assetUUID) }.compactMap { $0 }
+            }) ?? []
+        }
+        try libraryEngine.verifySystemLibraryBridge(
+            systemLibraryURL: canonicalSystem,
+            sampledSQLiteAssetIDs: sampledIDs
+        )
+        return canonicalSystem
+    }
+
+    func read<T>(
+        libraryPath: String?,
+        command: String,
+        _ body: (PhotosCatalog, URL) throws -> PhotoPage<T>
+    ) throws -> PhotosOutput<T> {
         try requireSupportedOS()
         let system = PhotosLibraryDiscovery(config: discoveryConfig).systemLibrary
         guard let url = libraryPath.map({ URL(fileURLWithPath: $0) }) ?? system else {
@@ -162,22 +217,45 @@ public func libraries(searchRoots: [String] = []) throws -> PhotosOutput<PhotoLi
         }
         let library = PhotosLibraryIdentityBridge.canonical(url)
         let page = try PhotosSQLiteStore.read(library: library) { store in
-            try body(PhotosCatalog(store: store))
+            try body(PhotosCatalog(store: store), library)
         }
-        return PhotosOutput(meta: PhotosMeta(command: command, libraryPath: library.path,
-                                              isSystemLibrary: library.path == system?.path,
-                                              total: page.total, nextCursor: page.nextCursor), results: page.items)
+        return PhotosOutput(
+            meta: PhotosMeta(
+                command: command,
+                libraryPath: library.path,
+                isSystemLibrary: library.path == system?.path,
+                total: page.total,
+                nextCursor: page.nextCursor,
+                warnings: page.warnings
+            ),
+            results: page.items
+        )
     }
 }
 
-private struct PhotoPage<Item> {
+struct PhotoPage<Item> {
     let items: [Item]
     let total: Int
     var nextCursor: String?
+    var warnings: [String] = []
+
+    init(items: [Item], total: Int, nextCursor: String? = nil, warnings: [String] = []) {
+        self.items = items
+        self.total = total
+        self.nextCursor = nextCursor
+        self.warnings = warnings
+    }
 }
 
 private extension PhotosCatalog {
-    func page(_ request: PhotosQueryRequest) throws -> PhotoPage<PhotoAssetSummary> {
+    func detailPage(uuid: String, library: URL) throws -> PhotoPage<PhotoAssetDetail> {
+        _ = library
+        let asset = try detail(uuid: uuid)
+        return PhotoPage(items: [asset], total: 1)
+    }
+
+    func page(_ request: PhotosQueryRequest, library: URL) throws -> PhotoPage<PhotoAssetSummary> {
+        _ = library
         let limit = request.limit ?? 25
         guard limit > 0 else { throw invalidQuery("A page limit must be positive.") }
         let cursor = try request.cursor.map(PhotoPageCursor.init(token:))

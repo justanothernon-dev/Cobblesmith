@@ -1,0 +1,22 @@
+import ArgumentParser
+import GrannyCore
+import GrannyPhotos
+
+extension PhotosCLI {
+    struct People: WarmHostCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "List named Persons (humans and pets) with asset counts."
+        )
+        @OptionGroup var options: GrannyOptions
+        @OptionGroup var selection: LibraryOption
+        @Flag(help: "Count hidden assets.") var includeHidden = false
+
+        func rendered(
+            executionMode: DoctorExecutionMode,
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
+        ) throws -> PermissionHostOneShotResult {
+            try photosResponse(PhotosService().people(libraryPath: selection.path(host), includeHidden: includeHidden))
+        }
+    }
+}
