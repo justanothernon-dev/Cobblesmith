@@ -100,4 +100,9 @@ enum GrannyPhotosSuite {
     struct PhotosFaceCropExportAcceptanceTests {
         init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
     }
+
+    @Suite("Photos audit, Face Cluster skill, glossary, and CLI help acceptance")
+    struct PhotosAuditDocsAcceptanceTests {
+        init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
+    }
 }
