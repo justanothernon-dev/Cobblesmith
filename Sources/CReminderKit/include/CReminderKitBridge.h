@@ -161,6 +161,9 @@ NS_SWIFT_NAME(CRKDeletedReminder)
 NS_SWIFT_SENDABLE
 NS_SWIFT_NAME(CRKReminder)
 @interface CRKReminderDTO : NSObject
+@property (nonatomic, copy, readonly, nullable) NSArray<NSDictionary<NSString *, id> *> *subtaskRecords;
+@property (nonatomic, copy, readonly, nullable) NSArray<NSDictionary<NSString *, id> *> *imageRecords;
+@property (nonatomic, copy, readonly, nullable) NSString *sectionTitle;
 @property (nonatomic, copy, readonly) NSString *uuid;
 @property (nonatomic, copy, readonly, nullable) NSString *daCalendarItemUniqueIdentifier;
 @property (nonatomic, copy, readonly) NSString *listUUID;
@@ -252,6 +255,11 @@ NS_SWIFT_NAME(CRKListAppearance)
 
 NS_SWIFT_NAME(CRKReminderMutation)
 @interface CRKReminderMutationSpec : NSObject
+@property (nonatomic, copy, nullable) NSString *beforeUUID;
+@property (nonatomic, copy, nullable) NSString *afterUUID;
+@property (nonatomic) BOOL moveFirst;
+@property (nonatomic) BOOL moveLast;
+@property (nonatomic, copy, nullable) NSArray<NSDictionary<NSString *, id> *> *images;
 @property (nonatomic, copy) NSString *reminderUUID;
 @property (nonatomic, copy) NSString *listUUID;
 @property (nonatomic, strong, nullable) NSNumber *flaggedState;
@@ -306,6 +314,15 @@ NS_SWIFT_NAME(CRKReminderBridge)
 @end
 
 @interface CRKReminderBridge (REMPrivateOperations)
+- (BOOL)preflightWriteCapabilities:(CRKCapabilityMask)mask error:(NSError **)error;
+- (nullable NSArray<NSDictionary<NSString *, id> *> *)shareesInListUUID:(NSString *)listUUID error:(NSError **)error;
+- (nullable CRKListDTO *)updateListMetadata:(NSString *)uuid group:(nullable NSString *)group
+                                 clearGroup:(BOOL)clear appearance:(nullable CRKListAppearanceSpec *)appearance
+                                      error:(NSError **)error;
+- (nullable CRKGroupDTO *)updateGroupMetadata:(NSString *)uuid title:(nullable NSString *)title
+                                      ordered:(nullable NSArray<NSString *> *)ordered error:(NSError **)error;
+- (nullable NSArray<CRKSmartListDTO *> *)fetchSmartListsWithError:(NSError **)error;
+- (nullable NSArray<CRKTemplateDTO *> *)fetchTemplatesWithError:(NSError **)error;
 
 - (nullable CRKReminderDTO *)fetchReminderByUUID:(NSString *)reminderUUID
                                       inListUUID:(nullable NSString *)listUUID

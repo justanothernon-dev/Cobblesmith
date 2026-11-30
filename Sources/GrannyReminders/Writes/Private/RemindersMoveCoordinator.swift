@@ -1,0 +1,153 @@
+import CReminderKit
+import Foundation
+import GrannyCore
+
+extension RemindersPublicWriteCoordinator {
+    func move(_ request: ReminderMoveRequest) async throws -> RemindersWriteOutput {
+        try await requireAccess()
+        let target = try await resolveTarget(
+            .init(
+                targetId: request.targetId, matchTitle: request.matchTitle,
+                list: request.fromList))
+        let source = try await scopedList(target.listId)
+        let destination = try await scopedList(request.toList, account: request.toAccount)
+        guard let privateStore else { throw RemindersPhase0.privateWriteUnavailable(["move"]) }
+        return try await run { store in
+            try privateStore.preflightCapabilities(.coreStoreReads)
+            let item = try privateStore.reminderDetails(target)
+            let from = try privateStore.listDetails(source)
+            let dest = try privateStore.listDetails(destination)
+            guard let account = from.accountId ?? from.account, account == (dest.accountId ?? dest.account) else {
+                throw RemindersPhase0.usage("cross_account_move_unsupported", "Choose a list in the same account.")
+            }
+            let shared = from.shared || dest.shared || item.assignment != nil
+            guard !shared || request.allowCopy else {
+                throw RemindersPhase0.usage(
+                    "allow_copy_required", "Moving a shared or assigned item needs --allow-copy.")
+            }
+            let clone = shared || item.parentId != nil || !item.subtasks.isEmpty || item.openSubtaskCount > 0
+            try privateStore.preflightCapabilities(clone ? [.listReparent, .subtasks] : .listReparent)
+            let section = try request.toSection.map {
+                try privateStore.preflightCapabilities(.sectionMembership)
+                return try Self.match($0, in: privateStore.sections(listId: dest.id), id: \.id, title: \.title).id
+            }
+            let method = clone ? "clone_delete" : "in_place"
+            if request.dryRun {
+                return output(
+                    "move",
+                    [
+                        .init(
+                            action: "move", status: "dry_run", id: item.id, listId: dest.id,
+                            dryRun: true, moveMethod: method)
+                    ], dryRun: true)
+            }
+            if clone {
+                return try cloneAndDelete(
+                    item, to: dest, section: section, store: store, privateStore: privateStore)
+            }
+            return try moveInPlace(item, dest: dest, section: section, store: store, privateStore: privateStore)
+        }
+    }
+
+    private func moveInPlace(_ item: ReminderRecord, dest: ReminderListRecord, section: String?,
+                             store: any RemindersPublicStore, privateStore: any RemindersPrivateStore)
+        throws -> RemindersWriteOutput {
+        var moved = try store.moveReminderInPlace(id: item.id, toListId: dest.id)
+        do {
+            guard moved.id == item.id, moved.listId == dest.id else { throw Self.moveMismatch }
+            if let section {
+                let plan = PrivateReminderMutationPlan(reminderId: moved.id, listId: dest.id, sectionId: section)
+                let saved = try privateStore.applyReminderMutation(plan)
+                try plan.verify(saved)
+                moved = moved.merging(privateFields: saved)
+            }
+        } catch {
+            return uncertain(
+                action: "move", id: item.id, committed: ["move"], failed: ["readback"],
+                error: error)
+        }
+        return output(
+            "move",
+            [
+                .init(
+                    action: "move", id: moved.id, listId: dest.id, moveMethod: "in_place",
+                    reminder: moved)
+            ], dryRun: false)
+    }
+
+    private static var moveMismatch: GrannyError {
+        GrannyError(code: "verification_mismatch", message: "Could not verify the entire destination tree.")
+    }
+
+    private func cloneAndDelete(
+        _ item: ReminderRecord, to list: ReminderListRecord, section: String?,
+        store: any RemindersPublicStore, privateStore: any RemindersPrivateStore
+    )
+        throws -> RemindersWriteOutput {
+        let clone: (newId: String, subtaskMap: [String: String])
+        do {
+            clone = try privateStore.cloneReminderTree(id: item.id, fromListId: item.listId, toListId: list.id)
+        } catch let failure as NativeUncertainWrite {
+            return uncertain(action: "move", id: failure.id, committed: [], failed: ["clone"],
+                             error: failure.failure, previousId: item.id)
+        }
+        do {
+            guard clone.newId != item.id, UUID(uuidString: clone.newId) != nil,
+                Set(item.subtasks.map(\.id)).isSubset(of: Set(clone.subtaskMap.keys)),
+                Set(clone.subtaskMap.values).count == clone.subtaskMap.count
+            else { throw Self.moveMismatch }
+            if let section {
+                let plan = PrivateReminderMutationPlan(reminderId: clone.newId, listId: list.id, sectionId: section)
+                try plan.verify(privateStore.applyReminderMutation(plan))
+            }
+            try store.deleteReminder(id: item.id)
+        } catch {
+            return uncertain(
+                action: "move", id: clone.newId, committed: ["clone"], failed: ["source_cleanup"],
+                error: error, previousId: item.id)
+        }
+        return output(
+            "move",
+            [
+                .init(
+                    action: "move", id: clone.newId, previousId: item.id, listId: list.id,
+                    moveMethod: "clone_delete", subtaskIdMap: clone.subtaskMap)
+            ], dryRun: false)
+    }
+
+    func normalizedPlacement(_ placement: ReminderPlacementSpec, item: String?, parent: String?,
+                             listId: String, items: [ReminderRecord]) throws -> ReminderPlacementSpec {
+        guard let raw = placement.beforeId ?? placement.afterId else { return placement }
+        let sibling = try RemindersWriteTargets.reminder(id: raw, in: items.filter { $0.listId == listId })
+        guard sibling.id != item, let privateStore,
+              try privateStore.reminderDetails(sibling).parentId == parent else {
+            throw RemindersPhase0.usage("invalid_placement", "Choose a different sibling in the same list.")
+        }
+        return .init(beforeId: placement.beforeId != nil ? sibling.id : nil,
+                     afterId: placement.afterId != nil ? sibling.id : nil)
+    }
+
+    func reorder(_ request: ReminderReorderRequest) async throws -> RemindersWriteOutput {
+        try request.placement.validate()
+        try await requireAccess()
+        let target = try await resolveTarget(
+            .init(
+                targetId: request.targetId, matchTitle: request.matchTitle,
+                list: request.list))
+        let placement = try await run { store in
+            let parent = try privateStore?.reminderDetails(target).parentId
+            return try normalizedPlacement(request.placement, item: target.id, parent: parent, listId: target.listId,
+                                           items: store.reminders(includeCompleted: true))
+        }
+        return try await container("reorder", capability: .manualOrdering,
+                                          dryRun: request.dryRun) { store, result in
+            let order =
+                request.dryRun
+                ? nil
+                : try store.reorderReminder(
+                    id: target.id, listId: target.listId,
+                    placement: placement)
+            return result.receipt(id: target.id, title: target.title, order: order)
+        }
+    }
+}

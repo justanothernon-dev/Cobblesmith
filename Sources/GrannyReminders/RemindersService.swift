@@ -144,7 +144,7 @@ public struct RemindersWriteService: Sendable {
     public init(
         actor: RemindersSerialActor = RemindersSerialActor(),
         publicStore: (any RemindersPublicStore)? = nil,
-        privateStore: (any RemindersPrivateStore)? = nil,
+        privateStore: (any RemindersPrivateStore)? = LiveCRKRemindersPrivateStore(),
         geocoder: (any RemindersGeocoder)? = nil,
         contactResolver: ContactResolver? = nil,
         config: GrannyRemindersConfig? = nil,
@@ -176,7 +176,8 @@ public struct RemindersWriteService: Sendable {
         completed: Bool,
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        try await publicWrites.setCompleted(ReminderBatchRequest(
+        try await publicWrites.checkBatchScope(targets, title: matchTitle, list: list, completed: !completed)
+        return try await publicWrites.setCompleted(ReminderBatchRequest(
             action: completed ? "complete" : "uncomplete", targets: targets, matchTitle: matchTitle, list: list,
             dryRun: dryRun
         ), completed: completed)
@@ -188,17 +189,18 @@ public struct RemindersWriteService: Sendable {
         list: String? = nil,
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        try await publicWrites.delete(ReminderBatchRequest(
+        try await publicWrites.checkBatchScope(targets, title: matchTitle, list: list, completed: false)
+        return try await publicWrites.delete(ReminderBatchRequest(
             action: "delete", targets: targets, matchTitle: matchTitle, list: list, dryRun: dryRun
         ))
     }
 
     public func move(_ request: ReminderMoveRequest) async throws -> RemindersWriteOutput {
-        throw unimplemented("move")
+        try await publicWrites.move(request)
     }
 
     public func reorder(_ request: ReminderReorderRequest) async throws -> RemindersWriteOutput {
-        throw unimplemented("reorder")
+        try await publicWrites.reorder(request)
     }
 
     public func createList(
@@ -237,161 +239,12 @@ public struct RemindersWriteService: Sendable {
         try await publicWrites.deleteList(target: target, account: account, force: force, dryRun: dryRun)
     }
 
-    public func setListPinned(
-        target: String,
-        account: String? = nil,
-        pinned: Bool,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("setListPinned")
-    }
-
-    public func createSection(
-        title: String,
-        list: String,
-        account: String? = nil,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("createSection")
-    }
-
-    public func renameSection(
-        target: String,
-        list: String,
-        newTitle: String,
-        account: String? = nil,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("renameSection")
-    }
-
-    public func deleteSection(
-        target: String,
-        list: String,
-        account: String? = nil,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("deleteSection")
-    }
-
-    public func reorderSection(
-        target: String,
-        list: String,
-        placement: ReminderPlacementSpec,
-        account: String? = nil,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("reorderSection")
-    }
-
-    public func createGroup(
-        title: String,
-        account: String? = nil,
-        lists: [String] = [],
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("createGroup")
-    }
-
-    public func updateGroup(
-        target: String,
-        newTitle: String? = nil,
-        orderedLists: [String]? = nil,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("updateGroup")
-    }
-
-    public func reorderGroup(
-        target: String,
-        account: String? = nil,
-        placement: ReminderPlacementSpec,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("reorderGroup")
-    }
-
-    public func deleteGroup(
-        target: String,
-        deleteLists: Bool = false,
-        force: Bool = false,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("deleteGroup")
-    }
-
-    public func createSmartList(
-        title: String,
-        account: String? = nil,
-        filter: ReminderSmartListFilterInput,
-        appearance: ReminderListAppearanceInput? = nil,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("createSmartList")
-    }
-
-    public func updateSmartList(
-        target: String,
-        newTitle: String? = nil,
-        filter: ReminderSmartListFilterInput? = nil,
-        appearance: ReminderListAppearanceInput? = nil,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("updateSmartList")
-    }
-
-    public func deleteSmartList(target: String, dryRun: Bool = false) async throws -> RemindersWriteOutput {
-        throw unimplemented("deleteSmartList")
-    }
-
-    public func setSmartListPinned(
-        target: String,
-        pinned: Bool,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("setSmartListPinned")
-    }
-
-    public func createTemplate(
-        title: String,
-        fromList: String,
-        account: String? = nil,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("createTemplate")
-    }
-
-    public func applyTemplate(
-        target: String,
-        newListTitle: String,
-        account: String? = nil,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("applyTemplate")
-    }
-
-    public func deleteTemplate(target: String, dryRun: Bool = false) async throws -> RemindersWriteOutput {
-        throw unimplemented("deleteTemplate")
-    }
-
-    public func restore(
-        id: String,
-        toList: String,
-        account: String? = nil,
-        dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
-        throw unimplemented("restore")
-    }
-
     /// Public EventKit writes, defaulting to the live store and the 10-second `CLGeocoder` resolver.
-    private var publicWrites: RemindersPublicWriteCoordinator {
+    var publicWrites: RemindersPublicWriteCoordinator {
         RemindersPublicWriteCoordinator(
             actor: actor, store: publicStore ?? LiveEventKitRemindersStore(),
+            privateStore: privateStore, config: config, contactResolver: contactResolver,
             geocoder: geocoder ?? LiveLocationTriggerResolver(), timeZone: timeZone, now: now
         )
-    }
-
-    private func unimplemented(_ name: String) -> GrannyError {
-        GrannyError(code: "unimplemented", message: "RemindersWriteService.\(name) is not yet implemented.")
     }
 }

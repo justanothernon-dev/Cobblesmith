@@ -81,9 +81,9 @@ public struct ReminderSmartListFilterInput: Codable, Sendable, Equatable {
     public let timeOfDay: String?
     public let priority: String?
     public let flagged: Bool?
-    public let location: ReminderLocationInput?
+    public internal(set) var location: ReminderLocationInput?
     public let vehicle: String?
-    public let includeLists: [String]
+    public internal(set) var includeLists: [String]
     public let excludeLists: [String]
 
     public init(
@@ -157,6 +157,7 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable {
     public let deleted: Bool?
     public let retrySafe: Bool?
     public let moveMethod: String?
+    public let orderedIds: [String]?
     public let subtaskIdMap: [String: String]?
     public let due: String?
     public let dueWeekday: String?
@@ -198,6 +199,43 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable {
         nextCommand: String? = nil,
         error: ReminderInlineError? = nil
     ) {
+        self.init(action: action, status: status, id: id, previousId: previousId, title: title, listId: listId,
+                  listTitle: listTitle, account: account, dryRun: dryRun, deleted: deleted, retrySafe: retrySafe,
+                  moveMethod: moveMethod, orderedIds: nil, subtaskIdMap: subtaskIdMap, due: due, dueWeekday: dueWeekday,
+                  start: start, startWeekday: startWeekday, committedFields: committedFields,
+                  failedFields: failedFields,
+                  changes: changes, reminder: reminder, warning: warning, hint: hint, nextCommand: nextCommand,
+                  error: error)
+    }
+
+    public init(
+        action: String,
+        status: String = "verified",
+        id: String? = nil,
+        previousId: String? = nil,
+        title: String? = nil,
+        listId: String? = nil,
+        listTitle: String? = nil,
+        account: String? = nil,
+        dryRun: Bool = false,
+        deleted: Bool? = nil,
+        retrySafe: Bool? = nil,
+        moveMethod: String? = nil,
+        orderedIds: [String]? = nil,
+        subtaskIdMap: [String: String]? = nil,
+        due: String? = nil,
+        dueWeekday: String? = nil,
+        start: String? = nil,
+        startWeekday: String? = nil,
+        committedFields: [String] = [],
+        failedFields: [String] = [],
+        changes: [ReminderFieldChange] = [],
+        reminder: ReminderRecord? = nil,
+        warning: String? = nil,
+        hint: String? = nil,
+        nextCommand: String? = nil,
+        error: ReminderInlineError? = nil
+    ) {
         self.action = action
         self.status = status
         self.id = id
@@ -210,6 +248,7 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable {
         self.deleted = deleted
         self.retrySafe = retrySafe
         self.moveMethod = moveMethod
+        self.orderedIds = orderedIds
         self.subtaskIdMap = subtaskIdMap
         self.due = due
         self.dueWeekday = dueWeekday

@@ -61,26 +61,42 @@ extension RemindersCLI {
         @Option(help: "Rule combinator: all or any.") var match: String = "all"
         @Option(name: .customLong("tag"), help: "Required tag.") var tags: [String] = []
         @Flag(help: "Match untagged items.") var untagged = false
-        @Option(help: "Date preset such as today or any.") var date: String?
+        @Option(help: "Date preset: today.") var date: String?
         @Option(help: "Range start date YYYY-MM-DD.") var from: String?
         @Option(name: .customLong("to"), help: "Range end date YYYY-MM-DD.") var end: String?
         @Option(help: "Relative range expression.") var relative: String?
         @Option(help: "Time bucket: morning, afternoon, evening, night.") var time: String?
         @Option(help: "Priority: none, low, medium, high.") var priority: String?
         @Flag(inversion: .prefixedNo, help: "Flagged filter.") var flagged: Bool?
+        @Option(help: "Vehicle trigger: connected or disconnected.") var vehicle: String?
+        @Option(help: "Specific location name.") var locationTitle: String?
+        @Option(help: "Address of the specific location.") var locationAddress: String?
+        @Option(help: "Specific location latitude.") var latitude: Double?
+        @Option(help: "Specific location longitude.") var longitude: Double?
+        @Option(help: "Specific location radius in meters.") var radius: Double?
+        @Option(help: "Specific location trigger: arriving or leaving.") var proximity: String?
+
+        var location: ReminderLocationInput? {
+            guard locationTitle != nil || locationAddress != nil || latitude != nil || longitude != nil
+                    || radius != nil || proximity != nil else { return nil }
+            return .init(title: locationTitle, address: locationAddress, latitude: latitude, longitude: longitude,
+                         radiusMeters: radius, proximity: proximity)
+        }
+
         @Option(help: "Single included Reminder List.") var includeList: [String] = []
         @Option(help: "Excluded Reminder List.") var excludeList: [String] = []
 
         var hasAnyFilter: Bool {
             !tags.isEmpty || untagged || date != nil || from != nil || end != nil || relative != nil
                 || time != nil || priority != nil || flagged != nil || !includeList.isEmpty || !excludeList.isEmpty
+                || vehicle != nil || location != nil || match != "all"
         }
 
         var filterInput: ReminderSmartListFilterInput {
             ReminderSmartListFilterInput(
                 match: match, tags: tags, untagged: untagged, datePreset: date, dateFrom: from, dateTo: end,
                 relativeRange: relative, timeOfDay: time, priority: priority, flagged: flagged,
-                includeLists: includeList, excludeLists: excludeList
+                location: location, vehicle: vehicle, includeLists: includeList, excludeLists: excludeList
             )
         }
     }
