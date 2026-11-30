@@ -25,8 +25,8 @@ extension RemindersPublicWriteCoordinator {
             return try await scopedList(fallback.title, account: request.account ?? fallback.account)
         }
         if let parent = request.parentId {
-            let items = try await run { try $0.reminders(includeCompleted: true) }
-            return try await scopedList(RemindersWriteTargets.reminder(id: parent, in: items).listId)
+            let item = try await resolveTarget(.init(targetId: parent, account: request.account))
+            return try await scopedList(item.listId)
         }
         if let id = try await run({ try $0.defaultListId() }) {
             return try await scopedList(id, account: request.account)
@@ -52,7 +52,8 @@ extension RemindersPublicWriteCoordinator {
             } catch let error as GrannyError where Self.postDispatchUncertainCodes.contains(error.code) {
                 let rawSavedId = error.nextCommand?.split(separator: " ").last.map(String.init)
                     ?? preserveTriggersFrom?.id ?? ""
-                let canonicalId = (try? privateStore?.resolveCanonicalAndAliasIds(rawSavedId, listId: nil))?.nativeId
+                let canonicalId = priorDetails?.id
+                    ?? (try? privateStore?.resolveCanonicalAndAliasIds(rawSavedId, listId: nil))?.nativeId
                     ?? rawSavedId
                 let failed = draft.publicFields + fields
                     + unprovenTriggerFields(prior: priorDetails, canonicalId: canonicalId)

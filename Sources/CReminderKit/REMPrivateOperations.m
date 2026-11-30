@@ -1219,6 +1219,18 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
 }
 
 @implementation CRKReminderBridge (REMPrivateOperations)
++ (nullable NSArray<NSString *> *)orderedIDs:(NSArray<NSString *> *)ids moving:(NSString *)target
+                                     before:(nullable NSString *)before after:(nullable NSString *)after
+                                      first:(BOOL)first last:(BOOL)last error:(NSError **)outError {
+    return CRKExecuteWithExceptionFirewall(outError, ^id(CRKErrorOut error) {
+        @try {
+            return CRKOrder(ids, target, before, after, first, last);
+        } @catch (CRKOperationFailure *failure) {
+            *error = failure.userInfo[NSUnderlyingErrorKey];
+            return nil;
+        }
+    });
+}
 
 - (NSArray<NSDictionary<NSString *, id> *> *)shareesInListUUID:(NSString *)listUUID error:(NSError **)error {
     return CRKOperation(self, CRKCapabilityAssignments, error, ^id(id store) {
@@ -1279,16 +1291,21 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
     });
 }
 
-- (nullable NSDictionary<NSString *, NSString *> *)nativeUUIDsInListUUIDs:(NSArray<NSString *> *)listUUIDs
+- (nullable NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *)nativeUUIDsInListUUIDs:(NSArray<NSString *> *)listUUIDs
                                                                    error:(NSError * _Nullable * _Nullable)error {
     return CRKOperation(self, CRKCapabilityCoreStoreReads, error, ^id(id store) {
         NSMutableDictionary *natives = [NSMutableDictionary dictionary];
         for (NSString *listUUID in listUUIDs) {
             id list = CRKFetch(store, @"List", listUUID);
+            NSMutableDictionary *aliases = [NSMutableDictionary dictionary];
+            natives[listUUID] = aliases;
             for (id item in CRKQuery(list, @"fetchRemindersWithError:")) {
                 NSString *alias = CRKUUIDString(CRKGet([item storage], @"daCalendarItemUniqueIdentifier"));
                 NSString *native = CRKUUID(item);
-                if (alias && native) { natives[alias] = native; }
+                if (alias && native) {
+                    CRKExpect(!aliases[alias] || [aliases[alias] isEqual:native], @"unique alias within a list");
+                    aliases[alias] = native;
+                }
             }
         }
         return [natives copy];

@@ -79,10 +79,18 @@ extension LiveEventKitRemindersStore {
         expected.allSatisfy { wanted in actual.contains { ReminderReadbackMatching.alarm(wanted, actual: $0) } }
     }
 
-    private func matchesDate(_ expected: ParsedReminderDate?, actual: DateComponents?) -> Bool {
+    func matchesDate(_ expected: ParsedReminderDate?, actual: DateComponents?) -> Bool {
         guard let expected else { return actual == nil }
         guard let actual else { return false }
         let exp = expected.components
+        if !expected.isAllDay {
+            guard actual.hour != nil else { return false }
+            var components = actual
+            components.calendar = components.calendar ?? Calendar(identifier: .gregorian)
+            components.timeZone = actual.timeZone ?? .current
+            guard let persisted = components.date else { return false }
+            return floor(persisted.timeIntervalSince1970) == floor(expected.date.timeIntervalSince1970)
+        }
         return actual.year == exp.year && actual.month == exp.month && actual.day == exp.day
             && actual.hour == exp.hour && actual.minute == exp.minute
             && (actual.second ?? 0) == (exp.second ?? 0)

@@ -32,7 +32,7 @@ public struct LiveCRKRemindersPrivateStore: RemindersPrivateStore {
         }
     }
 
-    public func nativeIdentifiers(for items: [ReminderRecord]) throws -> [String: String] {
+    public func nativeIdentifiers(for items: [ReminderRecord]) throws -> [String: [String: String]] {
         let lists = Set(items.compactMap { RemindersIdentifier.normalizeUUID($0.listId) })
         guard !lists.isEmpty else { return [:] }
         return try bridge { try $0.nativeUUIDs(inListUUIDs: Array(lists)) }

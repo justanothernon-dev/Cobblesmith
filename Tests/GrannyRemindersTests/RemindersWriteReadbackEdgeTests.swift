@@ -49,12 +49,14 @@ struct RemindersWriteReadbackEdgeTests {
     @Test("A failed trigger inspection after an uncertain public update is reported, with empty committedFields kept")
     func failedTriggerInspectionIsReported() async throws {
         let privateStore = SplitIdentityPrivateStore()
+        let nativeId = "CCCCCCCC-0000-4000-8000-000000000010"
+        privateStore.nativeByAlias[Self.scheduled] = nativeId
         privateStore.detailsHook = { item, call in
             guard call == 1 else {
                 throw GrannyError(code: "reminderkit_read_failed", message: "Inspection failed.")
             }
             return ReminderRecord(
-                id: item.id, title: item.title, listId: item.listId, listTitle: item.listTitle,
+                id: nativeId, title: item.title, listId: item.listId, listTitle: item.listTitle,
                 dueDate: item.dueDate, earlyReminders: [ReminderEarlyAlertRecord(unit: "day", value: 1, label: "1d")]
             )
         }
@@ -64,14 +66,15 @@ struct RemindersWriteReadbackEdgeTests {
         let output = try await service.update(.init(targetId: Self.scheduled, newTitle: "Renamed"))
         let receipt = try #require(output.results.first)
         #expect(output.exitCode == .runtimeOrUncertainFailure && receipt.status == "uncertain")
+        #expect(receipt.id == nativeId)
         #expect(receipt.failedFields == ["title", "trigger_preservation"] && receipt.committedFields.isEmpty)
 
         let json = try GrannyJSON.encodeToString(
-            GrannyEnvelope(meta: output.meta, results: output.results),
+            GrannyEnvelope(meta: output.meta, results: output.results + [.init(action: "update")]),
             preservingFalseFor: ["dryRun", "deleted", "retrySafe"],
-            preservingEmptyArraysFor: output.preservedEmptyArrayKeys
+            preservingEmptyArraysFor: ["committedFields"]
         )
-        #expect(json.contains("\"committedFields\":[]"))
+        #expect(json.components(separatedBy: "\"committedFields\":[]").count == 2)
     }
 
     @Test("A Reminder without preserved triggers reports only the requested fields, and verified JSON stays compact")
@@ -89,10 +92,10 @@ struct RemindersWriteReadbackEdgeTests {
         let verified = try await RemindersWriteService(
             publicStore: FakePublicRemindersStore(), privateStore: SplitIdentityPrivateStore()
         ).update(.init(targetId: Self.scheduled, newTitle: "Renamed"))
-        #expect(verified.exitCode == .success && verified.preservedEmptyArrayKeys.isEmpty)
+        #expect(verified.exitCode == .success)
         let json = try GrannyJSON.encodeToString(
             GrannyEnvelope(meta: verified.meta, results: verified.results),
-            preservingEmptyArraysFor: verified.preservedEmptyArrayKeys
+            preservingEmptyArraysFor: ["committedFields"]
         )
         #expect(!json.contains("committedFields"))
     }

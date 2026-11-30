@@ -6,7 +6,7 @@ import GrannyCore
 struct RemindersSplitIdentityIndex {
     let items: [ReminderRecord]
     let privateStore: (any RemindersPrivateStore)?
-    private var natives: [String: String]?
+    private var natives: [String: [String: String]]?
 
     init(items: [ReminderRecord], privateStore: (any RemindersPrivateStore)?) {
         self.items = items
@@ -16,16 +16,12 @@ struct RemindersSplitIdentityIndex {
     /// Resolves a full identifier or a hex prefix. A prefix is matched against both namespaces of every item, so
     /// one that fits two different Reminders is ambiguous even when each match is in a different namespace.
     mutating func reminder(id raw: String) throws -> ReminderRecord {
-        let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard RemindersIdentifier.normalizeUUID(query) == nil, let privateStore else {
-            return try fullIdentifier(raw)
-        }
+        let query = try RemindersIdentifier.Query(raw)
+        guard query.exact == nil, let privateStore else { return try fullIdentifier(raw) }
         let natives = try natives ?? privateStore.nativeIdentifiers(for: items)
         self.natives = natives
-        let resolved = try RemindersIdentifier.resolveTarget(
-            query, candidates: items.map(RemindersWriteTargets.candidate), nativeIdentifiers: natives
-        )
-        return try RemindersWriteTargets.reminder(id: resolved, in: items)
+        return try query.resolve(in: items, id: \.id, nativeId: { natives[$0.listId]?[$0.id] },
+                                 candidate: RemindersWriteTargets.candidate)
     }
 
     /// A full identifier that is not a public one may be a native UUID, which the private store maps to its alias.

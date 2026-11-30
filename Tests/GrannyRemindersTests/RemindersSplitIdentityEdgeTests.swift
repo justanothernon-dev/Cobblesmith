@@ -40,6 +40,17 @@ struct RemindersSplitIdentityEdgeTests {
         #expect(publicStore.items[Self.scheduled]?.completed == true)
     }
 
+    @Test func nativePrefixUsesTheAliasWithinItsList() throws {
+        let alias = Self.scheduled
+        let one = ReminderRecord(id: alias, title: "First", listId: "L-1", listTitle: "First list")
+        let two = ReminderRecord(id: alias, title: "Second", listId: "L-2", listTitle: "Second list")
+        let aliases = ["L-1": [alias: Self.scheduledNative], "L-2": [alias: Self.duplicateNative]]
+        let query = try RemindersIdentifier.Query("FFFFFFFF")
+        let found = try query.resolve(in: [one, two], id: \.id, nativeId: { aliases[$0.listId]?[$0.id] },
+                                      candidate: RemindersWriteTargets.candidate)
+        #expect(found.listId == two.listId)
+    }
+
     @Test("A prefix matching one alias and another record's native identifier is ambiguous")
     func mixedNamespacePrefixIsAmbiguous() async throws {
         let fixture = Fixture()
@@ -67,7 +78,7 @@ struct RemindersSplitIdentityEdgeTests {
         let fixture = Fixture()
         let privateStore = fixture.privateStore
         let service = fixture.service
-        let subtask = try await service.create(.init(title: "Nested step", list: "Studio Ops", parentId: "EEEEEEEE"))
+        let subtask = try await service.create(.init(title: "Nested step", parentId: "EEEEEEEE"))
         #expect(subtask.exitCode == .success)
         #expect(privateStore.lastPlan?.parentId == Self.scheduledNative)
 

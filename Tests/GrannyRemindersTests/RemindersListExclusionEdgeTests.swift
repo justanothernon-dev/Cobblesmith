@@ -18,11 +18,12 @@ struct RemindersListExclusionEdgeTests {
     @Test("The smoke reaper leaves prefix-matching containers that the configured list scope excludes")
     func reaperHonorsExcludedLists() async throws {
         let publicStore = FakePublicRemindersStore()
-        _ = try publicStore.createList(title: "granny-ci-smoke-keep", account: "iCloud", color: nil)
+        let kept = try publicStore.createList(title: "granny-ci-smoke-keep", account: "iCloud", color: nil)
         _ = try publicStore.createList(title: "granny-ci-smoke-old-run", account: "iCloud", color: nil)
         let privateStore = SplitIdentityPrivateStore()
         privateStore.extraGroups = [
             ReminderGroupRecord(id: "GRP-KEEP", title: "granny-ci-smoke-keep", account: "iCloud"),
+            .init(id: "GRP-PARENT", title: "granny-ci-smoke-parent", childListIds: [kept.id]),
             ReminderGroupRecord(id: "GRP-OLD", title: "granny-ci-smoke-grp", account: "iCloud")
         ]
         let service = RemindersWriteService(

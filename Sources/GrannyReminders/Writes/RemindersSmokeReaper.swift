@@ -58,10 +58,12 @@ public enum RemindersSmokeReaper {
                     missingPermission: "reminders"
                 )
             }
-            let scope = Scope(prefix: normalized, policy: policy)
+            let lists = try publicStore.lists()
+            let allowed = policy.restrictsLists ? Set(lists.filter(policy.allows).map(\.id)) : nil
+            let scope = Scope(prefix: normalized, policy: policy, allowedListIds: allowed)
             let templatesRemoved = try Self.reapTemplates(scope, store: privateStore)
             let smartListsRemoved = try Self.reapSmartLists(scope, store: privateStore)
-            let listsRemoved = try Self.reapLists(scope, store: publicStore)
+            let listsRemoved = try Self.reapLists(scope, lists: lists, store: publicStore)
             let groupsRemoved = try Self.reapGroups(scope, store: privateStore)
             return RemindersSmokeReapReport(
                 prefix: normalized,
@@ -77,6 +79,7 @@ public enum RemindersSmokeReaper {
     private struct Scope {
         let prefix: String
         let policy: RemindersAccessPolicy
+        let allowedListIds: Set<String>?
 
         func reapsContainer(id: String, title: String) -> Bool {
             hasPrefix(title) && policy.allows(.init(id: id, title: title))
@@ -106,9 +109,10 @@ public enum RemindersSmokeReaper {
         return removed
     }
 
-    private static func reapLists(_ scope: Scope, store: any RemindersPublicStore) throws -> [String] {
+    private static func reapLists(_ scope: Scope, lists: [ReminderListRecord],
+                                  store: any RemindersPublicStore) throws -> [String] {
         var removed: [String] = []
-        for list in try store.lists() where scope.reapsContainer(id: list.id, title: list.title) {
+        for list in lists where scope.reapsContainer(id: list.id, title: list.title) {
             try store.deleteList(id: list.id)
             removed.append(list.title)
         }
@@ -118,6 +122,7 @@ public enum RemindersSmokeReaper {
     private static func reapGroups(_ scope: Scope, store: any RemindersPrivateStore) throws -> [String] {
         var removed: [String] = []
         for group in try store.groups() where scope.reapsContainer(id: group.id, title: group.title) {
+            if let allowed = scope.allowedListIds, !allowed.isSuperset(of: group.childListIds) { continue }
             try store.deleteGroup(id: group.id, deleteLists: false)
             removed.append(group.title)
         }

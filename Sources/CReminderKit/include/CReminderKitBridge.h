@@ -317,6 +317,10 @@ NS_SWIFT_NAME(CRKReminderBridge)
 @end
 
 @interface CRKReminderBridge (REMPrivateOperations)
+/// Pure order calculation shared by previews and writes.
++ (nullable NSArray<NSString *> *)orderedIDs:(NSArray<NSString *> *)ids moving:(NSString *)target
+                                     before:(nullable NSString *)before after:(nullable NSString *)after
+                                      first:(BOOL)first last:(BOOL)last error:(NSError **)error;
 - (nullable NSArray<NSDictionary<NSString *, id> *> *)shareesInListUUID:(NSString *)listUUID error:(NSError **)error;
 - (nullable CRKListDTO *)updateListMetadata:(NSString *)uuid group:(nullable NSString *)group
                                  clearGroup:(BOOL)clear appearance:(nullable CRKListAppearanceSpec *)appearance
@@ -329,9 +333,8 @@ NS_SWIFT_NAME(CRKReminderBridge)
 - (nullable CRKReminderDTO *)fetchReminderByUUID:(NSString *)reminderUUID
                                       inListUUID:(nullable NSString *)listUUID
                                            error:(NSError * _Nullable * _Nullable)error;
-/// Maps each given Reminder identifier (native or calendar-item alias) to its native UUID, pairing identifiers with
-/// their list UUIDs by index. Identifiers ReminderKit cannot find are left out of the result.
-- (nullable NSDictionary<NSString *, NSString *> *)nativeUUIDsInListUUIDs:(NSArray<NSString *> *)listUUIDs
+/// Maps calendar-item aliases to native Reminder UUIDs within each requested list.
+- (nullable NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *)nativeUUIDsInListUUIDs:(NSArray<NSString *> *)listUUIDs
                                                                    error:(NSError * _Nullable * _Nullable)error;
 - (nullable NSArray<CRKDeletedReminderDTO *> *)fetchDeletedRemindersWithError:(NSError * _Nullable * _Nullable)error;
 - (nullable NSArray<CRKSectionDTO *> *)fetchSectionsInListUUID:(NSString *)listUUID

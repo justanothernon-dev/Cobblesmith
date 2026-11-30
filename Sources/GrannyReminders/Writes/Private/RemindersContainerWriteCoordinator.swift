@@ -61,7 +61,10 @@ extension RemindersPublicWriteCoordinator {
                 let resolved = try placement.resolving(target: section.id, in: siblings, id: \.id, title: \.title)
                 if dryRun {
                     let before = siblings.map(\.id)
-                    let after = try resolved.order(moving: section.id, in: before)
+                    let after = try CRKReminderBridge.orderedIDs(
+                        before, moving: section.id, before: resolved.beforeId, after: resolved.afterId,
+                        first: resolved.first, last: resolved.last
+                    )
                     return result.receipt(id: section.id, title: section.title, order: after,
                                           changes: [.order("orderedIds", before: before, after: after)])
                 }
@@ -82,22 +85,5 @@ extension RemindersPublicWriteCoordinator {
 extension ReminderFieldChange {
     static func order(_ field: String, before: [String], after: [String]) -> Self {
         .init(field: field, before: before.joined(separator: ", "), after: after.joined(separator: ", "))
-    }
-}
-
-extension ReminderPlacementSpec {
-    func order(moving target: String, in siblings: [String]) throws -> [String] {
-        var order = siblings.filter { $0 != target }
-        let index: Int
-        if let anchor = beforeId ?? afterId {
-            guard let position = order.firstIndex(of: anchor) else {
-                throw RemindersPhase0.usage("invalid_placement", "Choose another sibling in the list.")
-            }
-            index = beforeId == nil ? position + 1 : position
-        } else {
-            index = first ? 0 : order.count
-        }
-        order.insert(target, at: index)
-        return order
     }
 }

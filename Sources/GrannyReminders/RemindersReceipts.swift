@@ -163,7 +163,16 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable {
     public let dueWeekday: String?
     public let start: String?
     public let startWeekday: String?
-    public let committedFields: [String]
+    // Only an uncertain write needs to distinguish an explicitly empty set of committed fields.
+    private let encodedCommittedFields: [String]?
+    public var committedFields: [String] { encodedCommittedFields ?? [] }
+
+    private enum CodingKeys: String, CodingKey {
+        case action, status, id, previousId, title, listId, listTitle, account, dryRun, deleted, retrySafe, moveMethod
+        case orderedIds, subtaskIdMap, due, dueWeekday, start, startWeekday, failedFields, changes, reminder
+        case warning, hint, nextCommand, error
+        case encodedCommittedFields = "committedFields"
+    }
     public let failedFields: [String]
     public let changes: [ReminderFieldChange]
     public let reminder: ReminderRecord?
@@ -254,7 +263,7 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable {
         self.dueWeekday = dueWeekday
         self.start = start
         self.startWeekday = startWeekday
-        self.committedFields = committedFields
+        encodedCommittedFields = status == "uncertain" || !committedFields.isEmpty ? committedFields : nil
         self.failedFields = failedFields
         self.changes = changes
         self.reminder = reminder
@@ -275,10 +284,5 @@ public struct RemindersWriteOutput: Sendable, Equatable {
         self.meta = meta
         self.results = results
         self.exitCode = exitCode
-    }
-
-    /// Empty arrays the CLI keeps in JSON: an Uncertain Write always states what it committed, even nothing.
-    public var preservedEmptyArrayKeys: Set<String> {
-        results.contains { $0.status == "uncertain" } ? ["committedFields"] : []
     }
 }

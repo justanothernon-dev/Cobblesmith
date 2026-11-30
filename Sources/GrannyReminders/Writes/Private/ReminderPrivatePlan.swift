@@ -174,7 +174,8 @@ extension RemindersPublicWriteCoordinator {
         let existing = try target.map(privateStore.reminderDetails)
         let items = try publicStore.reminders(includeCompleted: true)
         if let raw = plan.parentId {
-            var index = RemindersSplitIdentityIndex(items: items, privateStore: privateStore)
+            var index = RemindersSplitIdentityIndex(items: items.filter { $0.listId == plan.listId },
+                                                     privateStore: privateStore)
             let publicParent = try index.reminder(id: raw)
             let parent = try privateStore.reminderDetails(publicParent)
             guard parent.parentId == nil, publicParent.id != target?.id, parent.id != existing?.id,

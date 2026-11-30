@@ -13,6 +13,9 @@ struct RemindersReadAndPreviewEdgeTests {
         #expect(second.date.timeIntervalSince(first.date) == 3_600)
         #expect(second.formatted == "2026-11-01T01:30:00-05:00")
         #expect(second.components.date == second.date)
+        let store = LiveEventKitRemindersStore()
+        #expect(store.matchesDate(second, actual: second.components))
+        #expect(!store.matchesDate(second, actual: first.components))
     }
 
     @Test func legacyAttachmentsPassThroughDigestVerification() throws {
