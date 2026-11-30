@@ -4,11 +4,22 @@ import GrannyCore
 extension PhotosService {
     public func people(
         libraryPath: String? = nil,
-        includeHidden: Bool = false
+        includeHidden: Bool = false,
+        includeUnnamed: Bool = false,
+        minFaces: Int? = nil,
+        detectionKinds: [PhotoPersonDetectionKind] = [],
+        limit: Int? = nil,
+        samples: Int? = nil
     ) throws -> PhotosOutput<PhotoPersonInfo> {
-        try read(libraryPath: libraryPath, command: "photos people") { catalog, _ in
+        for (flag, value) in [("--min-faces", minFaces), ("--limit", limit), ("--samples", samples)] {
+            if let value, value < 1 { throw invalidQuery("\(flag) must be at least 1.") }
+        }
+        return try read(libraryPath: libraryPath, command: "photos people") { catalog, _ in
             let people = catalog.schema.hasPeople
-                ? try PhotosPeopleAndFacesDecoder(store: catalog.store).people(includeHidden: includeHidden) : []
+                ? try PhotosPeopleAndFacesDecoder(store: catalog.store).people(
+                    includeHidden: includeHidden, includeUnnamed: includeUnnamed, minFaces: minFaces,
+                    detectionKinds: detectionKinds, limit: limit, samples: samples
+                ) : []
             return PhotoPage(items: people, total: people.count)
         }
     }
@@ -286,6 +297,14 @@ extension PhotosCatalog {
 
     private func addPerson(_ value: String, to filter: inout PhotoFilter) {
         guard schema.hasPeople else { filter.add("0"); return }
+        if let uuid = UUID(uuidString: value) {
+            filter.add("""
+                EXISTS (SELECT 1 \(PhotosPeopleAndFacesDecoder.membershipJoin)
+                  WHERE f.ZASSETFORFACE = a.Z_PK AND \(PhotosPeopleAndFacesDecoder.visibleFace)
+                  AND p.ZPERSONUUID = ? COLLATE NOCASE)
+                """, [uuid.uuidString])
+            return
+        }
         filter.add("""
             EXISTS (SELECT 1 \(PhotosPeopleAndFacesDecoder.membershipJoin)
               WHERE f.ZASSETFORFACE = a.Z_PK AND \(PhotosPeopleAndFacesDecoder.visibleNamedFace)

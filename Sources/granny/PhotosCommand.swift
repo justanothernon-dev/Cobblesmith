@@ -60,7 +60,7 @@ struct PhotosCLI: ParsableCommand {
         @Option(help: "Search filenames, titles, captions, keywords, and places.") var text: String?
         @Option(help: "Match a keyword.") var keyword: String?
         @Option(help: "Album UUID, path, or title.") var album: String?
-        @Option(help: "Named Person UUID or display name.") var person: String?
+        @Option(help: "Named Person display name or Face Cluster UUID.") var person: String?
         @Option(help: "Search-index scene or landmark label.") var label: String?
         @Option(help: "Saved reverse-geocoded place substring.") var place: String?
         @Option(help: "Earliest capture time, as an ISO 8601 timestamp.") var from: String?
