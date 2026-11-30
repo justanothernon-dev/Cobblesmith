@@ -1,5 +1,6 @@
 import Foundation
 import GrannyCore
+import GrannyTestSupport
 import Testing
 
 @Suite("Core Foundation Acceptance")
@@ -179,26 +180,26 @@ struct CoreFoundationAcceptanceTests {
     }
 
     @Test("granny CLI exposes --version with commit metadata, --help, --direct, and omits --json/--human switches")
-    func cliExposesVersionHelpAndDirectFlags() throws {
-        let binaryURL = try Self.locateGrannyExecutable(repoRoot: repoRoot)
+    func cliExposesVersionHelpAndDirectFlags() async throws {
+        let binaryURL = try await Self.locateGrannyExecutable(repoRoot: repoRoot)
 
-        let helpRun = try Self.runProcess(executable: binaryURL, arguments: ["--help"])
+        let helpRun = try await TestProcess.run(executable: binaryURL, arguments: ["--help"])
         #expect(helpRun.exitCode == 0)
         #expect(helpRun.stdout.contains("--direct"))
         #expect(helpRun.stdout.contains("--version"))
         #expect(!helpRun.stdout.contains("--json"))
         #expect(!helpRun.stdout.contains("--human"))
 
-        let versionRun = try Self.runProcess(executable: binaryURL, arguments: ["--version"])
+        let versionRun = try await TestProcess.run(executable: binaryURL, arguments: ["--version"])
         #expect(versionRun.exitCode == 0)
         #expect(versionRun.stdout.contains(GrannyCore.version))
         #expect(versionRun.stdout.contains(GrannyCore.buildCommit))
 
-        let badFlagRun = try Self.runProcess(executable: binaryURL, arguments: ["--unknown-nonexistent-flag"])
+        let badFlagRun = try await TestProcess.run(executable: binaryURL, arguments: ["--unknown-nonexistent-flag"])
         #expect(badFlagRun.exitCode == GrannyExitCode.usageError.rawValue)
     }
 
-    private static func locateGrannyExecutable(repoRoot: URL) throws -> URL {
+    private static func locateGrannyExecutable(repoRoot: URL) async throws -> URL {
         let candidates = [
             repoRoot.appendingPathComponent(".build/debug/granny"),
             repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/granny")
@@ -206,12 +207,10 @@ struct CoreFoundationAcceptanceTests {
         for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
             return candidate
         }
-        let buildProc = Process()
-        buildProc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        buildProc.arguments = ["swift", "build", "--product", "granny"]
-        buildProc.currentDirectoryURL = repoRoot
-        try buildProc.run()
-        buildProc.waitUntilExit()
+        _ = try await TestProcess.run(
+            executable: URL(fileURLWithPath: "/usr/bin/env"),
+            arguments: ["swift", "build", "--product", "granny"], workingDirectory: repoRoot
+        )
         for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
             return candidate
         }
@@ -219,34 +218,6 @@ struct CoreFoundationAcceptanceTests {
             code: "binary_not_found",
             message: "Built granny binary not found under .build.",
             exitCode: .runtimeOrUncertainFailure
-        )
-    }
-
-    private struct ProcessRunResult {
-        let exitCode: Int32
-        let stdout: String
-        let stderr: String
-    }
-
-    private static func runProcess(
-        executable: URL,
-        arguments: [String]
-    ) throws -> ProcessRunResult {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        try process.run()
-        process.waitUntilExit()
-        let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-        return ProcessRunResult(
-            exitCode: process.terminationStatus,
-            stdout: String(data: outData, encoding: .utf8) ?? "",
-            stderr: String(data: errData, encoding: .utf8) ?? ""
         )
     }
 }

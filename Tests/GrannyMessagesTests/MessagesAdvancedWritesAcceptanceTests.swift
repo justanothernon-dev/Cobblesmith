@@ -1,6 +1,7 @@
 import Foundation
 import GrannyCore
 import GrannyMessages
+import GrannyTestSupport
 import Testing
 
 @Suite("Messages Advanced Writes Acceptance")
@@ -162,9 +163,9 @@ struct MessagesAdvancedWritesAcceptanceTests {
     }
 
     @Test("granny messages CLI exposes all 10 Wave C write verbs and enforces reply --file --text exit 2")
-    func cliExposesAllWaveCWriteVerbs() throws {
+    func cliExposesAllWaveCWriteVerbs() async throws {
         let binaryURL = try MessagesTestCLI.executable()
-        let help = try MessagesTestCLI.run(executable: binaryURL, arguments: ["messages", "--help"])
+        let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         for verb in [
             "reply", "react", "unreact", "edit", "undo-send",
@@ -173,7 +174,7 @@ struct MessagesAdvancedWritesAcceptanceTests {
             #expect(help.stdout.contains(verb))
         }
 
-        let badReply = try MessagesTestCLI.run(
+        let badReply = try await TestProcess.run(
             executable: binaryURL,
             arguments: [
                 "messages", "reply", "+14155550931",

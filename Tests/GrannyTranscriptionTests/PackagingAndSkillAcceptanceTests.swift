@@ -60,11 +60,11 @@ struct PackagingAndSkillAcceptanceTests {
     }
 
     @Test("Installer bundles transcribe skill with zero LuxTtsG2pResources or Rust xcframework artifacts")
-    func installerBundlesTranscribeSkillWithZeroCopyleftOrRustArtifacts() throws {
+    func installerBundlesTranscribeSkillWithZeroCopyleftOrRustArtifacts() async throws {
         let tempHome = try AudioFixtureBuilder.makeTempDirectory(prefix: "granny-w4-install")
         defer { try? FileManager.default.removeItem(at: tempHome) }
 
-        let binaryURL = try AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
+        let binaryURL = try await AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
         let binDir = binaryURL.deletingLastPathComponent()
 
         let scriptURL = repoRoot.appendingPathComponent("scripts/install-macos.sh")
@@ -75,7 +75,7 @@ struct PackagingAndSkillAcceptanceTests {
         let localBin = tempHome.appendingPathComponent(".local/bin").path
         env["PATH"] = "\(localBin):/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-        let run = try AudioFixtureBuilder.runProcess(
+        let run = try await AudioFixtureBuilder.runProcess(
             executable: URL(fileURLWithPath: "/bin/bash"),
             arguments: [scriptURL.path, "--sign-identity", "-"],
             environment: env

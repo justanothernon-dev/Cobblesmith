@@ -1,5 +1,6 @@
 import Foundation
 import GrannyCore
+import GrannyTestSupport
 @testable import GrannyTranscription
 import SQLite3
 import Testing
@@ -7,8 +8,8 @@ import Testing
 @Suite("Voice Memos")
 struct VoiceMemosUnitTests {
     @Test(arguments: ["2026-01-23", "2026-01-23T10:15:30Z", "2026-01-23T10:15:30.123+05:30"])
-    func acceptsSinceDate(_ date: String) throws {
-        let result = try runWithoutPermissionHost(["list", "--since", date, "--limit", "1", "--no-direct"])
+    func acceptsSinceDate(_ date: String) async throws {
+        let result = try await runWithoutPermissionHost(["list", "--since", date, "--limit", "1", "--no-direct"])
         #expect(result.exitCode == GrannyExitCode.permissionOrGuardBlocked.rawValue)
         #expect(try errorCode(from: result.stdout) == "permission_host_missing")
     }
@@ -21,8 +22,8 @@ struct VoiceMemosUnitTests {
         ["search", "draft", "--limit", "-1"],
         ["search", "draft", "--limit", "many"]
     ])
-    func rejectsInvalidFilters(_ arguments: [String]) throws {
-        let result = try runWithoutPermissionHost(arguments)
+    func rejectsInvalidFilters(_ arguments: [String]) async throws {
+        let result = try await runWithoutPermissionHost(arguments)
         #expect(result.exitCode == GrannyExitCode.usageError.rawValue)
         #expect(try errorCode(from: result.stdout) == "usage_error")
     }
@@ -152,17 +153,17 @@ struct VoiceMemosUnitTests {
         }
     }
 
-    private func runWithoutPermissionHost(_ arguments: [String]) throws -> AudioFixtureBuilder.ProcessRunResult {
+    private func runWithoutPermissionHost(_ arguments: [String]) async throws -> TestProcessOutput {
         let dir = try AudioFixtureBuilder.makeTempDirectory(prefix: "granny-memos-filters")
         defer { try? FileManager.default.removeItem(at: dir) }
         let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
-        let executable = try AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
+        let executable = try await AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
         var environment = ProcessInfo.processInfo.environment
         environment["HOME"] = dir.path
         environment["GRANNY_APP_BUNDLE"] = dir.appendingPathComponent("MissingGranny.app").path
         environment.removeValue(forKey: "GRANNY_IN_PERMISSION_HOST")
-        return try AudioFixtureBuilder.runProcess(
+        return try await AudioFixtureBuilder.runProcess(
             executable: executable, arguments: ["memos"] + arguments, environment: environment
         )
     }

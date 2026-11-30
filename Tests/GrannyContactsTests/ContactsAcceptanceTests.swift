@@ -1,6 +1,7 @@
 import Foundation
 import GrannyContacts
 import GrannyCore
+import GrannyTestSupport
 import Testing
 
 @Suite("Contacts Full Read, Duplicate, and Write Acceptance")
@@ -178,15 +179,15 @@ struct ContactsAcceptanceTests {
     }
 
     @Test("CLI routes granny contacts through Permission Host and exposes all six subcommands")
-    func cliRoutingAndSubcommandSurface() throws {
+    func cliRoutingAndSubcommandSurface() async throws {
         let binary = try ContactsFixtures.locateBinary()
-        let help = try ContactsFixtures.run(binary, arguments: ["contacts", "--help"])
+        let help = try await ContactsFixtures.run(binary, arguments: ["contacts", "--help"])
         #expect(help.exitCode == 0)
         for verb in ["find", "get", "duplicates", "create", "update", "delete"] {
             #expect(help.stdout.contains(verb), "Missing verb \(verb) in granny contacts --help")
         }
 
-        let missingHost = try ContactsFixtures.run(
+        let missingHost = try await ContactsFixtures.run(
             binary,
             arguments: ["contacts", "find", "Alex"],
             environment: ["GRANNY_APP_BUNDLE": "/tmp/missing-contacts-\(UUID().uuidString)/Granny.app"]
@@ -199,7 +200,6 @@ struct ContactsAcceptanceTests {
 }
 
 private enum ContactsFixtures {
-    struct Output { let exitCode: Int32; let stdout: String; let stderr: String }
 
     static func bulkPlusAlex() -> [ContactsFullCard] {
         var cards = (1...30).map { idx -> ContactsFullCard in
@@ -290,23 +290,12 @@ private enum ContactsFixtures {
         throw GrannyError(code: "binary_not_found", message: "Built granny binary not found.")
     }
 
-    static func run(_ executable: URL, arguments: [String], environment: [String: String] = [:]) throws -> Output {
-        let proc = Process()
-        proc.executableURL = executable
-        proc.arguments = arguments
-        var env = ProcessInfo.processInfo.environment
-        for (key, value) in environment { env[key] = value }
-        proc.environment = env
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        proc.standardOutput = outPipe
-        proc.standardError = errPipe
-        try proc.run()
-        proc.waitUntilExit()
-        return Output(
-            exitCode: proc.terminationStatus,
-            stdout: String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "",
-            stderr: String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    static func run(
+        _ executable: URL, arguments: [String], environment: [String: String] = [:]
+    ) async throws -> TestProcessOutput {
+        try await TestProcess.run(
+            executable: executable, arguments: arguments,
+            environment: ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
         )
     }
 }

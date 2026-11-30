@@ -171,9 +171,9 @@ struct VoiceMemosAcceptanceTests {
     }
 
     @Test("granny memos subcommands expose expected CLI interface and require Permission Host by default")
-    func cliMemosSubcommandsRouteThroughPermissionHost() throws {
-        let binaryURL = try AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
-        let helpRun = try AudioFixtureBuilder.runProcess(executable: binaryURL, arguments: ["memos", "--help"])
+    func cliMemosSubcommandsRouteThroughPermissionHost() async throws {
+        let binaryURL = try await AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
+        let helpRun = try await AudioFixtureBuilder.runProcess(executable: binaryURL, arguments: ["memos", "--help"])
         #expect(helpRun.exitCode == 0)
         for sub in ["list", "search", "transcript", "export"] {
             #expect(helpRun.stdout.contains(sub))
@@ -195,7 +195,7 @@ struct VoiceMemosAcceptanceTests {
             ["memos", "export", "1", "--out", tempDir.appendingPathComponent("out.m4a").path]
         ]
         for args in invocations {
-            let run = try AudioFixtureBuilder.runProcess(executable: binaryURL, arguments: args, environment: env)
+            let run = try await AudioFixtureBuilder.runProcess(executable: binaryURL, arguments: args, environment: env)
             #expect(run.exitCode == GrannyExitCode.permissionOrGuardBlocked.rawValue)
             let payload = try JSONSerialization.jsonObject(with: Data(run.stdout.utf8)) as? [String: Any]
             #expect((payload?["error"] as? [String: Any])?["code"] as? String == "permission_host_missing")

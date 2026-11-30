@@ -1,5 +1,6 @@
 import Foundation
 import GrannyCore
+import GrannyTestSupport
 import Testing
 
 @Suite("Wave 2 Shipped Skills, Docs, ADR 0001, and Packaging Acceptance")
@@ -73,7 +74,7 @@ struct Wave2SkillsAndDocsAcceptanceTests {
     }
 
     @Test("Installer bundles calendar and contacts Shipped Skills into Granny.app and links them")
-    func installerBundlesCalendarAndContactsSkills() throws {
+    func installerBundlesCalendarAndContactsSkills() async throws {
         let tempHome = FileManager.default.temporaryDirectory
             .appendingPathComponent("granny-w2-install-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempHome, withIntermediateDirectories: true)
@@ -89,24 +90,17 @@ struct Wave2SkillsAndDocsAcceptanceTests {
         }
 
         let scriptURL = repoRoot.appendingPathComponent("scripts/install-macos.sh")
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
-        proc.arguments = [scriptURL.path, "--sign-identity", "-"]
         var env = ProcessInfo.processInfo.environment
         env["HOME"] = tempHome.path
         env["GRANNY_PREBUILT_BIN_DIR"] = binary.deletingLastPathComponent().path
         env["GRANNY_SKIP_LAUNCHSERVICES_SMOKE"] = "1"
         let localBin = tempHome.appendingPathComponent(".local/bin").path
         env["PATH"] = "\(localBin):/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        proc.environment = env
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        proc.standardOutput = outPipe
-        proc.standardError = errPipe
-        try proc.run()
-        proc.waitUntilExit()
-        let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        #expect(proc.terminationStatus == 0, "Installer failed: \(errText)")
+        let result = try await TestProcess.run(
+            executable: URL(fileURLWithPath: "/bin/bash"), arguments: [scriptURL.path, "--sign-identity", "-"],
+            environment: env
+        )
+        #expect(result.exitCode == 0, "Installer failed: \(result.stderr)")
 
         for name in ["calendar", "contacts"] {
             let relSkill = "Applications/Granny.app/Contents/Resources/skills/\(name)/SKILL.md"

@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import GrannyCore
 @testable import GrannyMessages
+import GrannyTestSupport
 import SQLite3
 import Testing
 
@@ -254,7 +255,7 @@ extension MessagesReviewFixesUnitTests {
         #expect(window.lower == now.addingTimeInterval(-3600))
     }
 
-    @Test func cliRejectsStickerReactionAccountOnEditAndHidesThreadAlias() throws {
+    @Test func cliRejectsStickerReactionAccountOnEditAndHidesThreadAlias() async throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let binary = root.appendingPathComponent(".build/debug/granny")
@@ -263,13 +264,13 @@ extension MessagesReviewFixesUnitTests {
             ["messages", "edit", "sample", "--message", "m1", "--text", "hi", "--account", "alt", "--direct"],
             ["messages", "mark-read", "sample", "--account", "alt", "--direct"]
         ] {
-            let result = try runCLI(binary: binary, args: args)
-            #expect(result.exit == 2, "\(args)")
+            let result = try await TestProcess.run(executable: binary, arguments: args)
+            #expect(result.exitCode == 2, "\(args)")
             let err = try JSONDecoder().decode(GrannyErrorEnvelope.self, from: Data(result.stdout.utf8)).error
             #expect(err.code == "unsupported_sip_on" && !err.retrySafe)
         }
-        let help = try runCLI(binary: binary, args: ["messages", "--help"])
-        #expect(help.exit == 0 && !help.stdout.contains("messages-thread"))
+        let help = try await TestProcess.run(executable: binary, arguments: ["messages", "--help"])
+        #expect(help.exitCode == 0 && !help.stdout.contains("messages-thread"))
     }
 }
 
@@ -320,17 +321,4 @@ private func execSQL(_ url: URL, _ sql: String) throws {
     try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
     defer { sqlite3_close(database) }
     try #require(sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK)
-}
-
-private func runCLI(binary: URL, args: [String]) throws -> (exit: Int32, stdout: String) {
-    let process = Process()
-    process.executableURL = binary
-    process.arguments = args
-    let out = Pipe()
-    process.standardOutput = out
-    process.standardError = FileHandle.nullDevice
-    try process.run()
-    let data = out.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    return (process.terminationStatus, String(data: data, encoding: .utf8) ?? "")
 }

@@ -91,25 +91,26 @@ let targets: [Target] = [
         ],
         plugins: lint
     ),
-    .testTarget(name: "GrannyCoreTests", dependencies: ["GrannyCore"], plugins: lint),
+    .target(name: "GrannyTestSupport", path: "Tests/GrannyTestSupport", plugins: lint),
+    .testTarget(name: "GrannyCoreTests", dependencies: ["GrannyCore", "GrannyTestSupport"], plugins: lint),
     .testTarget(
         name: "GrannyMessagesTests",
-        dependencies: ["GrannyMessages", "GrannyCore"],
+        dependencies: ["GrannyMessages", "GrannyCore", "GrannyTestSupport"],
         plugins: lint
     ),
     .testTarget(
         name: "GrannyTranscriptionTests",
-        dependencies: ["GrannyCore", "GrannyTranscription"],
+        dependencies: ["GrannyCore", "GrannyTranscription", "GrannyTestSupport"],
         plugins: lint
     ),
     .testTarget(
         name: "GrannyCalendarTests",
-        dependencies: ["GrannyCore", "GrannyCalendar"],
+        dependencies: ["GrannyCore", "GrannyCalendar", "GrannyTestSupport"],
         plugins: lint
     ),
     .testTarget(
         name: "GrannyContactsTests",
-        dependencies: ["GrannyCore", "GrannyContacts"],
+        dependencies: ["GrannyCore", "GrannyContacts", "GrannyTestSupport"],
         plugins: lint
     ),
     .testTarget(

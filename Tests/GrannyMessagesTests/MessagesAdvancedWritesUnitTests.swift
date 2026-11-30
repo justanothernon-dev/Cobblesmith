@@ -1,6 +1,7 @@
 import Foundation
 import GrannyCore
 @testable import GrannyMessages
+import GrannyTestSupport
 import SQLite3
 import Testing
 
@@ -172,7 +173,7 @@ struct MessagesAdvancedWritesUnitTests {
         }
     }
 
-    @Test func unsupportedCLI() throws {
+    @Test func unsupportedCLI() async throws {
         let stubs = ["rename-group", "add-member", "remove-member", "leave-group", "group-photo",
                      "schedule", "delete-for-me"]
         let arguments = stubs.map { [$0, "sample", "--unused"] } + [
@@ -187,17 +188,12 @@ struct MessagesAdvancedWritesUnitTests {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         for args in arguments {
-            let process = Process()
-            process.executableURL = root.appendingPathComponent(".build/debug/granny")
-            process.arguments = ["messages"] + args + ["--direct"]
-            let output = Pipe()
-            process.standardOutput = output
-            process.standardError = FileHandle.nullDevice
-            try process.run()
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            #expect(process.terminationStatus == 2, "\(args)")
-            let error = try JSONDecoder().decode(GrannyErrorEnvelope.self, from: data).error
+            let result = try await TestProcess.run(
+                executable: root.appendingPathComponent(".build/debug/granny"),
+                arguments: ["messages"] + args + ["--direct"]
+            )
+            #expect(result.exitCode == 2, "\(args)")
+            let error = try JSONDecoder().decode(GrannyErrorEnvelope.self, from: Data(result.stdout.utf8)).error
             #expect(error.code == "unsupported_sip_on" && !error.retrySafe, "\(args)")
         }
     }

@@ -1,6 +1,7 @@
 import Foundation
 import GrannyCore
 import GrannyMessages
+import GrannyTestSupport
 import SQLite3
 import Testing
 
@@ -164,9 +165,9 @@ struct MessagesReadsContractAcceptanceTests {
     }
 
     @Test("granny messages CLI exposes unread, recent, owe with --direct and omits legacy aliases/flags")
-    func cliExposesWaveAMessagesVerbsWithoutLegacyAliases() throws {
-        let binaryURL = try Self.locateGrannyExecutable(repoRoot: repoRoot)
-        let help = try Self.runProcess(executable: binaryURL, arguments: ["messages", "--help"])
+    func cliExposesWaveAMessagesVerbsWithoutLegacyAliases() async throws {
+        let binaryURL = try await Self.locateGrannyExecutable(repoRoot: repoRoot)
+        let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("unread"))
         #expect(help.stdout.contains("recent"))
@@ -178,7 +179,7 @@ struct MessagesReadsContractAcceptanceTests {
         #expect(!help.stdout.contains("--json"))
         #expect(!help.stdout.contains("--human"))
 
-        let legacyToday = try Self.runProcess(executable: binaryURL, arguments: ["messages", "today"])
+        let legacyToday = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "today"])
         #expect(legacyToday.exitCode == GrannyExitCode.usageError.rawValue)
     }
 
@@ -199,7 +200,7 @@ struct MessagesReadsContractAcceptanceTests {
         }
     }
 
-    private static func locateGrannyExecutable(repoRoot: URL) throws -> URL {
+    private static func locateGrannyExecutable(repoRoot: URL) async throws -> URL {
         let candidates = [
             repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/granny"),
             repoRoot.appendingPathComponent(".build/debug/granny")
@@ -207,38 +208,13 @@ struct MessagesReadsContractAcceptanceTests {
         for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
             return candidate
         }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = ["swift", "build", "--product", "granny"]
-        proc.currentDirectoryURL = repoRoot
-        try proc.run()
-        proc.waitUntilExit()
+        _ = try await TestProcess.run(
+            executable: URL(fileURLWithPath: "/usr/bin/env"),
+            arguments: ["swift", "build", "--product", "granny"], workingDirectory: repoRoot
+        )
         for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
             return candidate
         }
         throw GrannyError(code: "binary_not_found", message: "Built granny executable not found.")
-    }
-
-    private struct ProcessRunResult {
-        let exitCode: Int32
-        let stdout: String
-        let stderr: String
-    }
-
-    private static func runProcess(executable: URL, arguments: [String]) throws -> ProcessRunResult {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
-        try process.run()
-        process.waitUntilExit()
-        return ProcessRunResult(
-            exitCode: process.terminationStatus,
-            stdout: String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "",
-            stderr: String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        )
     }
 }

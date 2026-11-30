@@ -1,6 +1,7 @@
 import Foundation
 import GrannyCore
 import GrannyMessages
+import GrannyTestSupport
 import SQLite3
 import Testing
 
@@ -102,9 +103,9 @@ struct MessagesWatchAcceptanceTests {
     }
 
     @Test("granny messages watch CLI exposes flags and streaming help without legacy flags")
-    func cliExposesWatchFlags() throws {
+    func cliExposesWatchFlags() async throws {
         let binaryURL = try MessagesTestCLI.executable()
-        let help = try MessagesTestCLI.run(executable: binaryURL, arguments: ["messages", "watch", "--help"])
+        let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "watch", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("--chat"))
         #expect(help.stdout.contains("--after-rowid"))

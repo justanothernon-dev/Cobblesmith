@@ -48,12 +48,14 @@ struct WarmHostSharedRoutingUnitTests {
                 ["memos", "export", "fixture-id", "--out", "audio.m4a"],
                 ["transcribe", "--memo", "fixture-id", "--out-dir", "transcripts"]
             ] {
-                let reply = try HostTestFixture.runCLI(executable: executable, arguments: args, home: home.path)
+                let reply = try await HostTestFixture.runCLI(executable: executable, arguments: args, home: home.path)
                 #expect(reply.exitCode == 0)
                 #expect(try JSONDecoder().decode([String].self, from: Data(reply.stdout.utf8)) == args)
             }
 
-            let denied = try HostTestFixture.runCLI(executable: executable, arguments: ["authorize"], home: home.path)
+            let denied = try await HostTestFixture.runCLI(
+                executable: executable, arguments: ["authorize"], home: home.path
+            )
             #expect(denied.exitCode == GrannyExitCode.permissionOrGuardBlocked.rawValue)
             #expect(denied.stdout.contains("interactive_tty_required"))
         } catch {

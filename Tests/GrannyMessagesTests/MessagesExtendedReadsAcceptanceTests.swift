@@ -1,6 +1,7 @@
 import Foundation
 import GrannyCore
 import GrannyMessages
+import GrannyTestSupport
 import SQLite3
 import Testing
 
@@ -116,15 +117,15 @@ struct MessagesExtendedReadsAcceptanceTests {
     }
 
     @Test("granny messages CLI exposes thread, search, and who with expected flags")
-    func cliExposesThreadSearchAndWho() throws {
+    func cliExposesThreadSearchAndWho() async throws {
         let binaryURL = try MessagesTestCLI.executable()
-        let help = try MessagesTestCLI.run(executable: binaryURL, arguments: ["messages", "--help"])
+        let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("thread"))
         #expect(help.stdout.contains("search"))
         #expect(help.stdout.contains("who"))
 
-        let searchHelp = try MessagesTestCLI.run(
+        let searchHelp = try await TestProcess.run(
             executable: binaryURL,
             arguments: ["messages", "search", "--help"]
         )

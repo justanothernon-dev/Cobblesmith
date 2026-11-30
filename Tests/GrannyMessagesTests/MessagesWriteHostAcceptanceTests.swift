@@ -1,6 +1,7 @@
 import Foundation
 import GrannyCore
 import GrannyMessages
+import GrannyTestSupport
 import Testing
 
 @Suite("Messages Send and New Acceptance")
@@ -101,18 +102,18 @@ struct MessagesWriteHostAcceptanceTests {
     }
 
     @Test("granny CLI exposes messages send/new, root stop-host, and rejects new --title with exit 2")
-    func cliExposesSendNewStopHostAndRejectsTitle() throws {
+    func cliExposesSendNewStopHostAndRejectsTitle() async throws {
         let binaryURL = try MessagesTestCLI.executable()
-        let help = try MessagesTestCLI.run(executable: binaryURL, arguments: ["messages", "--help"])
+        let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("send"))
         #expect(help.stdout.contains("new"))
 
-        let rootHelp = try MessagesTestCLI.run(executable: binaryURL, arguments: ["--help"])
+        let rootHelp = try await TestProcess.run(executable: binaryURL, arguments: ["--help"])
         #expect(rootHelp.exitCode == 0)
         #expect(rootHelp.stdout.contains("stop-host"))
 
-        let titleReject = try MessagesTestCLI.run(
+        let titleReject = try await TestProcess.run(
             executable: binaryURL,
             arguments: ["messages", "new", "--to", "+14155550921", "--text", "Hi", "--title", "Forbidden", "--direct"]
         )

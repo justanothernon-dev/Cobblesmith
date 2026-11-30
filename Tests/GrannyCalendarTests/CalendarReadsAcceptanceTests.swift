@@ -1,6 +1,7 @@
 import Foundation
 import GrannyCalendar
 import GrannyCore
+import GrannyTestSupport
 import Testing
 
 @Suite("Calendar Permissions, Config, and Reads Acceptance")
@@ -199,9 +200,9 @@ struct CalendarReadsAcceptanceTests {
     }
 
     @Test("CLI routes granny calendar through Permission Host, honors --direct, and omits legacy wrappers")
-    func cliPermissionHostRoutingAndSurfaceBoundary() throws {
+    func cliPermissionHostRoutingAndSurfaceBoundary() async throws {
         let binary = try CalendarReadsFixtures.locateBinary()
-        let help = try CalendarReadsFixtures.run(binary, arguments: ["calendar", "--help"])
+        let help = try await CalendarReadsFixtures.run(binary, arguments: ["calendar", "--help"])
         #expect(help.exitCode == 0)
         for sub in ["calendars", "events", "today", "tomorrow", "week", "next", "past", "search", "get"] {
             #expect(help.stdout.contains(sub), "Missing subcommand \(sub) in granny calendar --help")
@@ -209,7 +210,7 @@ struct CalendarReadsAcceptanceTests {
         #expect(!help.stdout.contains("agenda"))
         #expect(!help.stdout.contains("--human"))
 
-        let missingHost = try CalendarReadsFixtures.run(
+        let missingHost = try await CalendarReadsFixtures.run(
             binary,
             arguments: ["calendar", "calendars"],
             environment: ["GRANNY_APP_BUNDLE": "/tmp/missing-cal-\(UUID().uuidString)/Granny.app"]
@@ -222,7 +223,6 @@ struct CalendarReadsAcceptanceTests {
 }
 
 private enum CalendarReadsFixtures {
-    struct Output { let exitCode: Int32; let stdout: String; let stderr: String }
 
     static func iso(_ value: String) -> Date {
         ISO8601DateFormatter().date(from: value) ?? Date()
@@ -368,23 +368,12 @@ private enum CalendarReadsFixtures {
         throw GrannyError(code: "binary_not_found", message: "Built granny binary not found.")
     }
 
-    static func run(_ executable: URL, arguments: [String], environment: [String: String] = [:]) throws -> Output {
-        let proc = Process()
-        proc.executableURL = executable
-        proc.arguments = arguments
-        var env = ProcessInfo.processInfo.environment
-        for (key, value) in environment { env[key] = value }
-        proc.environment = env
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        proc.standardOutput = outPipe
-        proc.standardError = errPipe
-        try proc.run()
-        proc.waitUntilExit()
-        return Output(
-            exitCode: proc.terminationStatus,
-            stdout: String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "",
-            stderr: String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    static func run(
+        _ executable: URL, arguments: [String], environment: [String: String] = [:]
+    ) async throws -> TestProcessOutput {
+        try await TestProcess.run(
+            executable: executable, arguments: arguments,
+            environment: ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
         )
     }
 }

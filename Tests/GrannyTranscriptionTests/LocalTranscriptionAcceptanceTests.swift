@@ -210,9 +210,11 @@ struct LocalTranscriptionAcceptanceTests {
     }
 
     @Test("granny transcribe runs local files in-process with zero permissions and emits structured CLI errors")
-    func cliLocalTranscribeIsZeroPermissionAndStructured() throws {
-        let binaryURL = try AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
-        let helpRun = try AudioFixtureBuilder.runProcess(executable: binaryURL, arguments: ["transcribe", "--help"])
+    func cliLocalTranscribeIsZeroPermissionAndStructured() async throws {
+        let binaryURL = try await AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
+        let helpRun = try await AudioFixtureBuilder.runProcess(
+            executable: binaryURL, arguments: ["transcribe", "--help"]
+        )
         #expect(helpRun.exitCode == 0)
         #expect(helpRun.stdout.contains("--words"))
         #expect(helpRun.stdout.contains("--offline"))
@@ -228,7 +230,7 @@ struct LocalTranscriptionAcceptanceTests {
         var env = ProcessInfo.processInfo.environment
         env["GRANNY_APP_BUNDLE"] = tempDir.appendingPathComponent("NonexistentGranny.app").path
 
-        let mkvRun = try AudioFixtureBuilder.runProcess(
+        let mkvRun = try await AudioFixtureBuilder.runProcess(
             executable: binaryURL,
             arguments: ["transcribe", badMediaURL.path],
             environment: env
@@ -239,7 +241,7 @@ struct LocalTranscriptionAcceptanceTests {
         #expect((mkvJSON?["error"] as? [String: Any])?["code"] as? String == "unsupported_media")
 
         let missingURL = tempDir.appendingPathComponent("missing.wav")
-        let missingRun = try AudioFixtureBuilder.runProcess(
+        let missingRun = try await AudioFixtureBuilder.runProcess(
             executable: binaryURL,
             arguments: ["transcribe", missingURL.path],
             environment: env

@@ -155,9 +155,11 @@ struct MemoTranscriptionAcceptanceTests {
     }
 
     @Test("CLI dynamically routes transcribe --memo through Permission Host while local files stay zero-permission")
-    func cliRoutesTranscribeMemoThroughPermissionHostOnly() throws {
-        let binaryURL = try AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
-        let helpRun = try AudioFixtureBuilder.runProcess(executable: binaryURL, arguments: ["transcribe", "--help"])
+    func cliRoutesTranscribeMemoThroughPermissionHostOnly() async throws {
+        let binaryURL = try await AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
+        let helpRun = try await AudioFixtureBuilder.runProcess(
+            executable: binaryURL, arguments: ["transcribe", "--help"]
+        )
         #expect(helpRun.exitCode == 0)
         #expect(helpRun.stdout.contains("--memo"))
 
@@ -168,7 +170,7 @@ struct MemoTranscriptionAcceptanceTests {
         env["GRANNY_APP_BUNDLE"] = tempDir.appendingPathComponent("MissingGranny.app").path
         env["HOME"] = tempDir.path
 
-        let memoRun = try AudioFixtureBuilder.runProcess(
+        let memoRun = try await AudioFixtureBuilder.runProcess(
             executable: binaryURL,
             arguments: ["transcribe", "--memo", "Design Sync"],
             environment: env
@@ -179,7 +181,7 @@ struct MemoTranscriptionAcceptanceTests {
 
         let badMedia = tempDir.appendingPathComponent("local.mkv")
         try Data("non-apple".utf8).write(to: badMedia)
-        let localRun = try AudioFixtureBuilder.runProcess(
+        let localRun = try await AudioFixtureBuilder.runProcess(
             executable: binaryURL,
             arguments: ["transcribe", badMedia.path],
             environment: env
@@ -188,7 +190,7 @@ struct MemoTranscriptionAcceptanceTests {
         let localJSON = try JSONSerialization.jsonObject(with: Data(localRun.stdout.utf8)) as? [String: Any]
         #expect((localJSON?["error"] as? [String: Any])?["code"] as? String == "unsupported_media")
 
-        let conflictRun = try AudioFixtureBuilder.runProcess(
+        let conflictRun = try await AudioFixtureBuilder.runProcess(
             executable: binaryURL,
             arguments: ["transcribe", "--memo", "42", badMedia.path, "--direct"],
             environment: env
