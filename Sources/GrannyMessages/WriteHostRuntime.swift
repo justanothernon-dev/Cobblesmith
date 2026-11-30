@@ -61,6 +61,16 @@ public struct WriteHostPaths: Sendable, Equatable {
             .appendingPathComponent("permission-host-messages.json", isDirectory: false)
         return WriteHostPaths(socketURL: host.socketURL, stateURL: journal)
     }
+
+    /// Isolated ownership journal for `--direct` writes so they never interfere with a running Permission Host.
+    public static func directProcessDefault(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> WriteHostPaths {
+        let host = PermissionHostPaths.default(environment: environment)
+        let journal = host.stateURL.deletingLastPathComponent()
+            .appendingPathComponent("permission-host-messages-direct-\(getpid()).json", isDirectory: false)
+        return WriteHostPaths(socketURL: host.socketURL, stateURL: journal)
+    }
 }
 
 /// Seam isolating macOS screen-lock checks, process table queries, and monotonic sleep from write-host logic.

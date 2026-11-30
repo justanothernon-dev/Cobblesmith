@@ -49,6 +49,73 @@ struct PermissionHostUnitTests {
         try FileManager.default.createDirectory(at: homeApp, withIntermediateDirectories: true)
         #expect(resolved([:]) == homeApp.standardizedFileURL.path)
     }
+
+    @Test("ContactCard decodes legacy payloads missing labeledPhones and labeledEmails")
+    func contactCardDecodesLegacyPayload() throws {
+        let json = """
+        {"id":"c1","displayName":"Alex Rivera","givenName":"Alex","familyName":"Rivera",
+         "nickname":"","organizationName":"","phoneHandles":["+15550101"],"emailHandles":["alex@example.com"]}
+        """
+        let decoded = try JSONDecoder().decode(ContactCard.self, from: Data(json.utf8))
+        #expect(decoded.phoneHandles == ["+15550101"])
+        #expect(decoded.emailHandles == ["alex@example.com"])
+        #expect(decoded.labeledPhones.map(\.value) == ["+15550101"])
+        #expect(decoded.labeledEmails.map(\.value) == ["alex@example.com"])
+    }
+
+    @Test("Concurrent cold callers serialize host spawning so spawner runs once, and cross-commit stop succeeds")
+    func concurrentColdCallersSpawnOnceAndCrossCommitStopSucceeds() async throws {
+        let dir = try HostTestFixture.makeShortDir(prefix: "once")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let paths = HostTestFixture.paths(in: dir)
+        let box = ServerBox()
+        let spawner: PermissionHostClient.Spawner = { spawnPaths in
+            box.recordSpawn {
+                let server = PermissionHostServer(paths: spawnPaths, buildCommit: "v1") { _, _ in
+                    .init(exitCode: 0, stdout: Data("ok".utf8))
+                }
+                try server.start()
+                return server
+            }
+        }
+        let clientA = PermissionHostClient(paths: paths, buildCommit: "v1", spawner: spawner)
+        let clientB = PermissionHostClient(paths: paths, buildCommit: "v1", spawner: spawner)
+        async let resA = clientA.sendOneShot(HostTestFixture.readRequest(commit: "v1", cwd: dir.path))
+        async let resB = clientB.sendOneShot(HostTestFixture.readRequest(commit: "v1", cwd: dir.path))
+        let (outA, outB) = try await (resA, resB)
+        #expect(outA.exitCode == 0 && outB.exitCode == 0)
+        #expect(box.spawnCount == 1)
+
+        // A newer commit CLI calling stop-host still stops an older host cleanly via mismatch -> targeted stop.
+        let newerClient = PermissionHostClient(paths: paths, buildCommit: "v2")
+        let stopped = try await newerClient.stopHostAsync()
+        #expect(stopped.stopped && stopped.wasRunning)
+        await box.clear()
+    }
+}
+
+private final class ServerBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var server: PermissionHostServer?
+    private var spawns = 0
+
+    var spawnCount: Int { lock.withLock { spawns } }
+
+    func recordSpawn(_ start: () throws -> PermissionHostServer) {
+        let created = try? start()
+        lock.withLock {
+            spawns += 1
+            if let created { server = created }
+        }
+    }
+
+    func clear() async {
+        let active = lock.withLock { () -> PermissionHostServer? in
+            defer { server = nil }
+            return server
+        }
+        await active?.stop()
+    }
 }
 
 private enum Fixture {

@@ -105,8 +105,13 @@ public final class PermissionHostServer: @unchecked Sendable {
 
     private func receive(_ request: PermissionHostWireRequest, peer: PermissionHostSocket) {
         if request.kind == .stopHost {
-            if let target = request.expectedInstance, target != instance {
-                reply(.stopped(.init(stopped: false, wasRunning: true)), to: peer)
+            if let target = request.expectedInstance {
+                if target != instance {
+                    reply(.stopped(.init(stopped: false, wasRunning: true)), to: peer)
+                    return
+                }
+            } else if request.buildCommit != buildCommit {
+                reply(.mismatch(instance), to: peer)
                 return
             }
             // Keep the CLI process alive through delivery of its final stop response.
@@ -171,12 +176,15 @@ public final class PermissionHostServer: @unchecked Sendable {
     }
 
     private func finish(_ frame: PermissionHostFrame, peer: PermissionHostSocket, releaseWrite: Bool = false) {
+        // Release the write lane immediately once the handler finishes so a slow socket reader cannot stall writers.
+        if releaseWrite {
+            queue.async {
+                self.writing = false
+                if !self.waiting.isEmpty { self.execute(self.waiting.removeFirst()) }
+            }
+        }
         reply(frame, to: peer) {
             self.queue.async {
-                if releaseWrite {
-                    self.writing = false
-                    if !self.waiting.isEmpty { self.execute(self.waiting.removeFirst()) }
-                }
                 self.endWork()
             }
         }

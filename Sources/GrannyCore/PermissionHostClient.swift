@@ -45,6 +45,9 @@ public struct PermissionHostClient: Sendable {
 
     private func connectOrLaunch() throws -> PermissionHostSocket {
         if let peer = try connectIfRunning() { return peer }
+        let launchLock = try acquireLaunchLock()
+        defer { if launchLock >= 0 { close(launchLock) } }
+        if let peer = try connectIfRunning() { return peer }
         try spawner(paths)
         let deadline = ContinuousClock.now + .seconds(10)
         repeat {
@@ -53,6 +56,20 @@ public struct PermissionHostClient: Sendable {
         } while ContinuousClock.now < deadline
         throw GrannyError(code: "permission_host_start_timeout", message: "The Permission Host did not start.",
                           exitCode: .permissionOrGuardBlocked, retrySafe: true)
+    }
+
+    /// Serializes cold `open -n Granny.app` launches across concurrent callers in the same `$HOME`.
+    private func acquireLaunchLock() throws -> Int32 {
+        let dir = try paths.openOwnedDirectory(create: true)
+        defer { close(dir) }
+        let lockPath = paths.directory.appendingPathComponent(".permission-host-launch.lock").path
+        let descriptor = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else { return -1 }
+        if flock(descriptor, LOCK_EX) != 0 {
+            close(descriptor)
+            return -1
+        }
+        return descriptor
     }
 
     public func sendOneShot(_ request: PermissionHostWireRequest) async throws -> PermissionHostWireResponse {
@@ -136,17 +153,33 @@ public struct PermissionHostClient: Sendable {
         instance: UUID?,
         onForceCleanup: (@Sendable () throws -> Void)? = nil
     ) throws -> PermissionHostStopResult {
-        guard let peer = try connectIfRunning() else {
-            return try cleanOrSignal(force: false, onForceCleanup: onForceCleanup)
+        var targetInstance = instance
+        for attempt in 0...1 {
+            guard let peer = try connectIfRunning() else {
+                return try cleanOrSignal(force: false, onForceCleanup: onForceCleanup)
+            }
+            peer.setTimeouts(sendMilliseconds: 2_000, receiveMilliseconds: stopDrainMilliseconds + 2_000)
+            var request = PermissionHostWireRequest(kind: .stopHost, lane: .concurrent, buildCommit: buildCommit,
+                                                    callerCwd: "", callerInteractiveTTY: false, arguments: [])
+            request.expectedInstance = targetInstance
+            request.drainMilliseconds = stopDrainMilliseconds
+            let frame: PermissionHostFrame
+            do {
+                try peer.send(request)
+                frame = try peer.receive(PermissionHostFrame.self).checked()
+            } catch let error as POSIXError where [.EAGAIN, .EWOULDBLOCK, .ETIMEDOUT].contains(error.code) {
+                throw GrannyError.permissionHostBusy
+            }
+            switch frame {
+            case let .stopped(result):
+                return result
+            case let .mismatch(runningInstance) where targetInstance == nil && attempt == 0:
+                targetInstance = runningInstance
+            default:
+                throw POSIXError(.EPROTO)
+            }
         }
-        var request = PermissionHostWireRequest(kind: .stopHost, lane: .concurrent, buildCommit: buildCommit,
-                                                callerCwd: "", callerInteractiveTTY: false, arguments: [])
-        request.expectedInstance = instance
-        request.drainMilliseconds = stopDrainMilliseconds
-        try peer.send(request)
-        let frame = try peer.receive(PermissionHostFrame.self).checked()
-        guard case let .stopped(result) = frame else { throw POSIXError(.EPROTO) }
-        return result
+        throw POSIXError(.EPROTO)
     }
 
     // Exclude cold starters while removing stale state. Only an explicit force request takes the signal path.
@@ -170,7 +203,7 @@ public struct PermissionHostClient: Sendable {
                 throw GrannyError.permissionHostBusy
             }
             try record.signalVerifiedOwner(paths: paths, signal: SIGTERM)
-            let graceDeadline = ContinuousClock.now + .milliseconds(min(500, stopDrainMilliseconds))
+            let graceDeadline = ContinuousClock.now + .milliseconds(stopDrainMilliseconds)
             var acquired = false
             while ContinuousClock.now < graceDeadline {
                 if flock(lock, LOCK_EX | LOCK_NB) == 0 { acquired = true; break }

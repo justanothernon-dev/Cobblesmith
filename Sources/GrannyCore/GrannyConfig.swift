@@ -237,7 +237,7 @@ public enum GrannyConfigLoader {
             throw GrannyError(
                 code: "invalid_config",
                 message: "Unable to read configuration at \(targetURL.path): \(error.localizedDescription)",
-                exitCode: .usageError,
+                exitCode: .permissionOrGuardBlocked,
                 remediation: "Check file permissions on \(targetURL.path) or remove the file to use defaults."
             )
         }

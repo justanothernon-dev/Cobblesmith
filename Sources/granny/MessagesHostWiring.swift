@@ -30,7 +30,7 @@ extension HostedMessagesWriteCommand {
         -> PermissionHostOneShotResult {
         do {
             let write = try invocation(config: GrannyConfigLoader.load(), cwd: FileManager.default.currentDirectoryPath)
-            let wiring = MessagesHostWiring()
+            let wiring = MessagesHostWiring(runtime: LiveWriteHostRuntime(paths: .directProcessDefault()))
             let result = try await wiring.execute(write)
             if !write.dryRun {
                 try? await wiring.coordinator.shutdown()
@@ -48,8 +48,10 @@ struct MessagesHostWiring: Sendable {
     let extendedReads: MessagesExtendedReadService
     let watchService: MessagesWatchService
 
-    init(contactResolver: ContactResolver = ContactResolver()) {
-        let runtime = LiveWriteHostRuntime()
+    init(
+        contactResolver: ContactResolver = ContactResolver(),
+        runtime: LiveWriteHostRuntime = LiveWriteHostRuntime()
+    ) {
         let store = SQLiteChatStore()
         let reads = LiveBeeperMessagesEngine(chatStore: store)
         let writes = LiveBeeperMessagesWriteEngine(chatStore: store, runtime: runtime)

@@ -22,7 +22,7 @@ extension BeeperPlatformSession {
         func select(primary: Bool, runtime: LiveWriteHostRuntime) throws {
             // Beeper 0.26.2 retains its primary controller while the app runs. Changing only its mode flag
             // would send the next secondary operation to the user's primary window.
-            if !primary && lock.withLock({ usedPrimary }) && runtime.hasRunningMessages {
+            if !primary && lock.withLock({ usedPrimary }) && runtime.hasRunningPrimaryMessages {
                 throw GrannyError(code: "primary_controller_in_use",
                                  message: "Beeper may still hold the primary Messages controller.",
                                  exitCode: .permissionOrGuardBlocked, retrySafe: true,

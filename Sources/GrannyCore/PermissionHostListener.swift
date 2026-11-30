@@ -31,7 +31,9 @@ final class PermissionHostListener {
             source.setEventHandler {
                 let descriptor = Darwin.accept(listener.descriptor, nil, nil)
                 guard let peer = try? PermissionHostSocket(owning: descriptor),
-                      fcntl(descriptor, F_SETFL, 0) == 0 else { return }
+                      fcntl(descriptor, F_SETFL, 0) == 0,
+                      peer.peerEffectiveUID == geteuid() else { return }
+                peer.setTimeouts(sendMilliseconds: 10_000)
                 accept(peer)
             }
             source.resume()

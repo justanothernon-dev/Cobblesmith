@@ -47,6 +47,29 @@ final class PermissionHostSocket: Sendable {
         return pid
     }
 
+    var peerEffectiveUID: uid_t? {
+        var euid: uid_t = 0
+        var egid: gid_t = 0
+        guard getpeereid(descriptor, &euid, &egid) == 0 else { return nil }
+        return euid
+    }
+
+    func setTimeouts(sendMilliseconds: Int? = nil, receiveMilliseconds: Int? = nil) {
+        if let sendMilliseconds {
+            var timeout = Self.makeTimeval(milliseconds: sendMilliseconds)
+            _ = setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        }
+        if let receiveMilliseconds {
+            var timeout = Self.makeTimeval(milliseconds: receiveMilliseconds)
+            _ = setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        }
+    }
+
+    private static func makeTimeval(milliseconds: Int) -> timeval {
+        let clamped = max(1, milliseconds)
+        return timeval(tv_sec: clamped / 1000, tv_usec: __darwin_suseconds_t((clamped % 1000) * 1000))
+    }
+
     func disconnect() { shutdown(descriptor, SHUT_RDWR) }
 
     func send<T: Encodable>(_ value: T) throws {

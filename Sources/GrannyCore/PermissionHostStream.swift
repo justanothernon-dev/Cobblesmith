@@ -4,7 +4,7 @@ import Foundation
 final class PermissionHostStream: Sendable {
     private let peer: PermissionHostSocket
     private let output = DispatchQueue(label: "granny.permission-host.stream-output")
-    private let available = DispatchSemaphore(value: 64)
+    private let available = DispatchSemaphore(value: 512)
     private let monitor: DispatchSourceRead
     private let producer: Task<Int32, Error>
 
@@ -14,8 +14,8 @@ final class PermissionHostStream: Sendable {
         monitor = DispatchSource.makeReadSource(fileDescriptor: peer.descriptor, queue: .global())
         producer = Task { [output, available] in
             try await handler(request, context) { line in
-                // An indefinitely stalled consumer must disconnect rather than silently lose events.
-                guard available.wait(timeout: .now()) == .success else {
+                // Allow bounded catch-up replay bursts while disconnecting consumers stalled past 5 seconds.
+                guard available.wait(timeout: .now() + .seconds(5)) == .success else {
                     peer.disconnect()
                     return
                 }

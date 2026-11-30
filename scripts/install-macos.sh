@@ -259,10 +259,23 @@ restore() {
     fi
 }
 
+stop_existing_hosts() {
+    local status=0
+    "$launcher" stop-host >/dev/null 2>&1 || status=$?
+    if [[ $status -ne 0 && $status -ne 2 ]]; then
+        fail "Could not stop running Permission Host before upgrade (exit $status); retry after active work finishes or run granny stop-host --force."
+    fi
+    # When upgrading from an older binary that still supports the prior Messages subcommand, stop it cleanly too.
+    status=0
+    "$launcher" messages stop-host >/dev/null 2>&1 || status=$?
+    if [[ $status -ne 0 && $status -ne 2 ]]; then
+        fail "Could not stop existing legacy Messages host before upgrade (exit $status)."
+    fi
+}
+
 mkdir -p "$HOME/Applications" "$HOME/.local/bin"
-if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 && -x $launcher ]]; then
-    "$launcher" messages stop-host >/dev/null 2>&1 || true
-    "$launcher" stop-host >/dev/null 2>&1 || true
+if [[ -x $launcher ]]; then
+    stop_existing_hosts
 fi
 ln -s "$cli_dir/granny" "$staged_launcher"
 # On macOS, Bundle.main can use the launcher directory when the CLI is invoked through a symlink.

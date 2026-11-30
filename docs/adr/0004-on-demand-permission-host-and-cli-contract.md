@@ -21,7 +21,7 @@ The unified Permission Host stays warm across permissioned commands (`hostIdleTi
 - Permission grants bind once to `Granny.app` (signed locally with a persistent code-signing certificate by default, or with Developer ID + hardened-runtime entitlements for notarized releases) and work identically across terminals and AI coding agents (see [permission-host-flow.svg](../diagrams/permission-host-flow.svg)).
 - Reads, `watch` streams, and Messages writes share one warm Permission Host (~0.35 s warm Messages writes vs. ~15 s cold), while `messages.secondaryIdleTimeout` releases the hidden secondary `Messages.app` instance after 30 idle minutes without tearing down the rest of the host.
 - Commit-checked auto-rotation replaces an older host automatically after an upgrade while protecting active writes from interruption; `granny stop-host` provides explicit teardown.
-- Accepted upstream limitation (Beeper `platform-imessage` 0.26.2): because `disposeCachedMessagesController()` is internal, switching from a live `--primary-instance` write back to the hidden secondary `Messages.app` requires running `granny stop-host` first so a fresh Permission Host starts with a clean controller cache.
+- Accepted upstream limitation (Beeper `platform-imessage` 0.26.2): because `disposeCachedMessagesController()` is internal, switching from a live `--primary-instance` write back to the hidden secondary `Messages.app` while primary `Messages.app` is still running requires running `granny stop-host` first so a fresh Permission Host starts with a clean controller cache.
 - Unattended callers never hang on offscreen dialogs and parse one consistent `{meta, results}` / `{error}` shape across every subcommand.
 
 ## Changelog

@@ -9,49 +9,6 @@ public enum ContactsAccessStatus: String, Codable, Sendable, Equatable {
     case restricted
 }
 
-/// A saved person or organization record in Apple Contacts carrying display names and Handles.
-public struct ContactCard: Codable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public let displayName: String
-    public let givenName: String
-    public let familyName: String
-    public let nickname: String
-    public let organizationName: String
-    public let phoneHandles: [String]
-    public let emailHandles: [String]
-    public let labeledPhones: [ContactLabeledPhone]
-    public let labeledEmails: [ContactLabeledEmail]
-    public let note: String?
-
-    public init(
-        id: String,
-        displayName: String,
-        givenName: String = "",
-        familyName: String = "",
-        nickname: String = "",
-        organizationName: String = "",
-        phoneHandles: [String] = [],
-        emailHandles: [String] = [],
-        labeledPhones: [ContactLabeledPhone]? = nil,
-        labeledEmails: [ContactLabeledEmail]? = nil,
-        note: String? = nil
-    ) {
-        self.id = id
-        self.displayName = displayName
-        self.givenName = givenName
-        self.familyName = familyName
-        self.nickname = nickname
-        self.organizationName = organizationName
-        let resolvedPhones = labeledPhones ?? phoneHandles.map { ContactLabeledPhone(value: $0) }
-        let resolvedEmails = labeledEmails ?? emailHandles.map { ContactLabeledEmail(value: $0) }
-        self.labeledPhones = resolvedPhones
-        self.labeledEmails = resolvedEmails
-        self.phoneHandles = phoneHandles.isEmpty ? resolvedPhones.map(\.value) : phoneHandles
-        self.emailHandles = emailHandles.isEmpty ? resolvedEmails.map(\.value) : emailHandles
-        self.note = note
-    }
-}
-
 /// Seam abstracting Apple Contacts access for live macOS and deterministic fixture tests.
 public protocol ContactStore: Sendable {
     func authorizationStatus() -> ContactsAccessStatus

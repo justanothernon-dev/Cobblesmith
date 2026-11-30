@@ -91,7 +91,7 @@
 
   <!-- Direct In-Process Lane -->
   <path d="M 220 78 L 592 78" class="lane-direct" marker-end="url(#arrow-direct)" />
-  <text x="236" y="68" class="mono">--version, transcribe, stop-host, --direct</text>
+  <text x="236" y="68" class="mono">--version, --help, transcribe &lt;file&gt;, --direct</text>
   <text x="236" y="96" class="sub">Runs directly in-process (zero socket overhead)</text>
 
   <rect x="600" y="42" width="236" height="74" class="box" />

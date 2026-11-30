@@ -14,6 +14,11 @@ extension WriteHostPaths {
                                           hostApplicationSerialNumber: parent, primaryInstance: primaryInstance,
                                           secondaryProcesses: secondaries,
                                           hostStartTime: LiveWriteHostRuntime.startTime(getpid()))
+        try FileManager.default.createDirectory(
+            at: stateURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
         try JSONEncoder().encode(record).write(to: stateURL, options: .atomic)
     }
 }
@@ -30,6 +35,11 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
 
     public func cleanOwnershipJournal() throws {
         let state = try paths.readState()
+        if let state, state.hostPid != getpid(), let hostStart = state.hostStartTime,
+           Self.startTime(state.hostPid) == hostStart {
+            // Never terminate a secondary Messages instance owned by another still-live host process.
+            throw POSIXError(.EBUSY)
+        }
         let recorded = (state?.ownedProcesses ?? []) + ownedLock.withLock { ownedSecondaries }
         guard state != nil || !recorded.isEmpty else { return }
         // If the recorded process is still alive but its identity cannot be verified, keep the journal for retry.
@@ -93,7 +103,10 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
         }
     }
 
-    var hasRunningMessages: Bool { !messagesPIDs().isEmpty }
+    var hasRunningPrimaryMessages: Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MobileSMS")
+            .contains { $0.activationPolicy == .regular }
+    }
 
     private func messagesPIDs() -> Set<Int32> {
         let applications = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MobileSMS")
