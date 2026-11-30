@@ -20,6 +20,14 @@ _Avoid_: Wrapper app, daemon, Write host
 An agent skill that this repository distributes with `granny`, kept in `skills/` and installed beside the **Permission Host** so it always matches the installed binary. Opening this repository does not load it as a project skill.
 _Avoid_: Project skill, bundled skill
 
+**Write Receipt**:
+The structured evidence returned for each item in a `granny` write, reporting whether the change was proven, left as an **Uncertain Write**, previewed, or skipped.
+_Avoid_: Confirmation, ack
+
+**Uncertain Write**:
+A write that reached an Apple app or system store whose final state could not be proven cleanly (such as an unverified readback, a partially applied write, or a reply attached to the wrong **Thread Root**), which must be inspected before retrying.
+_Avoid_: Failed send, retryable error
+
 ## Messages
 
 **Conversation**:
@@ -45,14 +53,6 @@ _Avoid_: Tapback
 **Handle**:
 A raw phone number or email address used to address a person in Apple Messages before **Contact Resolution**.
 _Avoid_: Address, raw sender
-
-**Write Receipt**:
-The structured evidence returned after a Messages write attempt, reporting whether the outcome was proven, left uncertain, or not sent.
-_Avoid_: Confirmation, ack
-
-**Uncertain Write**:
-A write that reached Messages whose final state could not be proven cleanly (such as a timeout or a reply attached to the wrong **Thread Root**), which must be inspected before retrying.
-_Avoid_: Failed send, retryable error
 
 ## Calendar
 
@@ -93,3 +93,33 @@ _Avoid_: Folder, smart album, collection
 **Person**:
 A named human or pet recognized across **Media Assets** in a **Photo Library**, distinct from a **Contact Card** and excluding unnamed face detections.
 _Avoid_: Contact, face, tag
+
+## Reminders
+
+**Reminder List**:
+A named container in Apple Reminders within an account (such as iCloud or local Mac) that owns **Reminders** and optional **Sections**, and may sit inside a **List Group**.
+_Avoid_: Calendar, folder, queue, smart list
+
+**List Group**:
+A named sidebar container in Apple Reminders that groups **Reminder Lists** within the same account.
+_Avoid_: Folder, category, collection
+
+**Section**:
+A named heading inside a **Reminder List** (or custom **Smart List**) that groups **Reminders** by area without changing which **Reminder List** owns them.
+_Avoid_: Bucket, column, group, tag
+
+**Smart List**:
+A saved filter view in Apple Reminders (built-in or custom) that dynamically surfaces matching **Reminders** across **Reminder Lists** rather than owning them.
+_Avoid_: Saved search, dynamic list, view
+
+**Reminder**:
+An actionable task owned by a **Reminder List**, carrying completion state and optional dates, notes, priority, flag, urgent state, **Early Reminder**, alarms, recurrence, rich links, tags, or attachments.
+_Avoid_: Todo, item, row, event
+
+**Subtask**:
+A child **Reminder** indented one level beneath a parent **Reminder** in the same **Reminder List**.
+_Avoid_: Checklist item, step, nested thread
+
+**Early Reminder**:
+An advance-notice offset anchored to a **Reminder**'s due date in Apple Reminders, distinct from standalone time or location alarms.
+_Avoid_: Pre-alarm, snooze, lead time
