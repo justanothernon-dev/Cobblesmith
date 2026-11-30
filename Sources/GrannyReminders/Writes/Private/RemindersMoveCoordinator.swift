@@ -44,7 +44,7 @@ extension RemindersPublicWriteCoordinator {
                             dryRun: true, moveMethod: method)
                     ], dryRun: true)
             }
-            let subject = MoveSubject(item: item, publicId: target.id, writeId: try store.writeIdentifier(for: target))
+            let subject = MoveSubject(item: item, writeId: try store.writeIdentifier(for: target))
             if clone {
                 return try cloneAndDelete(
                     subject, to: dest, section: section, store: store, privateStore: privateStore)
@@ -57,7 +57,6 @@ extension RemindersPublicWriteCoordinator {
 
     private struct MoveSubject {
         let item: ReminderRecord
-        let publicId: String
         let writeId: String
     }
 
@@ -71,9 +70,13 @@ extension RemindersPublicWriteCoordinator {
         } catch where Self.isPostDispatchUncertain(error) {
             return uncertain(action: "move", id: item.id, committed: [], failed: ["move"], error: error)
         }
-        guard moved.id == subject.publicId || moved.id == item.id, moved.listId == dest.id else {
-            return uncertain(action: "move", id: item.id, committed: ["move"], failed: ["readback"],
-                             error: Self.moveMismatch)
+        do {
+            guard moved.listId == dest.id else { throw Self.moveMismatch }
+            let native = try privateStore.reminderDetails(moved)
+            guard native.id == item.id, native.listId == dest.id else { throw Self.moveMismatch }
+            moved = moved.merging(privateFields: native)
+        } catch {
+            return uncertain(action: "move", id: item.id, committed: ["move"], failed: ["readback"], error: error)
         }
         if let section {
             do {
@@ -83,16 +86,6 @@ extension RemindersPublicWriteCoordinator {
                 moved = moved.merging(privateFields: saved)
             } catch {
                 return uncertain(action: "move", id: item.id, committed: ["move"], failed: ["section"],
-                                 error: error)
-            }
-        } else {
-            // The public store answers with its own alias; read the destination back natively for the receipt.
-            do {
-                let native = try privateStore.reminderDetails(moved)
-                guard native.id == item.id, native.listId == dest.id else { throw Self.moveMismatch }
-                moved = moved.merging(privateFields: native)
-            } catch {
-                return uncertain(action: "move", id: item.id, committed: ["move"], failed: ["readback"],
                                  error: error)
             }
         }

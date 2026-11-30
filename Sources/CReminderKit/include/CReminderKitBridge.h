@@ -317,6 +317,11 @@ NS_SWIFT_NAME(CRKReminderBridge)
 @end
 
 @interface CRKReminderBridge (REMPrivateOperations)
+/// Returns all persisted Early Reminder intervals from the supplied Reminder and its store.
++ (nullable NSArray<NSDictionary<NSString *, NSNumber *> *> *)earlyReminderDeltasForReminder:(id)item
+                                                                                     inStore:(id)store
+                                                                                       error:(NSError **)error
+    NS_SWIFT_NAME(earlyReminderDeltas(for:in:));
 /// Pure order calculation shared by previews and writes.
 + (nullable NSArray<NSString *> *)orderedIDs:(NSArray<NSString *> *)ids moving:(NSString *)target
                                      before:(nullable NSString *)before after:(nullable NSString *)after

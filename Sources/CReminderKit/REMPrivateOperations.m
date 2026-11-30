@@ -603,6 +603,39 @@ static id CRKReminderInList(id store, NSString *uuid, NSString *listUUID) {
     return CRKFetch(store, @"Reminder", uuid);
 }
 
+static NSArray *CRKEarlyReminderDeltas(id item, id store) {
+    id storage = [item storage];
+    NSString *unfetched = @"hasUnfetchedDueDateDeltaAlerts";
+    if ([storage respondsToSelector:NSSelectorFromString(unfetched)] && [CRKSend(storage, unfetched, "B", @[]) boolValue]) {
+        // A normal object-ID fetch can leave the alert relationship unloaded even immediately after a save.
+        id objectID = [item remObjectID];
+        id options = CRKGet(NSClassFromString(@"REMReminderFetchOptions"), @"fetchOptionsIncludingDueDateDeltaAlerts");
+        CRKExpect(objectID && options, @"Early Reminder fetch options and identity");
+        item = CRKSend(store, @"fetchReminderWithObjectID:fetchOptions:error:", "@@@^", @[objectID, options]);
+        CRKExpect(item && [[item remObjectID] isEqual:objectID], @"Early Reminder readback identity");
+        storage = [item storage];
+        CRKExpect(![CRKSend(storage, unfetched, "B", @[]) boolValue], @"loaded Early Reminders");
+    }
+    id deltaContext = CRKGet(item, @"dueDateDeltaAlertContext");
+    NSArray *fetchedAlerts = CRKGet(deltaContext, @"dueDateDeltaAlerts");
+    if (!fetchedAlerts.count)
+        fetchedAlerts = CRKGet(storage, @"fetchedDueDateDeltaAlerts");
+    if (!fetchedAlerts.count) {
+        id singleAlert = CRKGet(deltaContext, @"fetchedCurrentDueDateDeltaAlert");
+        fetchedAlerts = singleAlert ? @[ singleAlert ] : @[];
+    }
+    NSMutableArray *deltas = [NSMutableArray array];
+    for (id early in fetchedAlerts) {
+        id delta = CRKGet(early, @"dueDateDelta");
+        NSInteger unit = [CRKSend(delta, @"unit", "q", @[]) integerValue];
+        NSInteger count = [CRKSend(delta, @"count", "q", @[]) integerValue];
+        if (unit >= 0 && unit <= 4 && count != 0) {
+            [deltas addObject:@{@"unit" : @(unit), @"count" : @(count)}];
+        }
+    }
+    return deltas;
+}
+
 static CRKReminderDTO *CRKReminderRecord(id store, NSString *uuid, NSString *listUUID) {
     id item = CRKReminderInList(store, uuid, listUUID), storage = [item storage];
     NSString *owner = CRKUUIDString([storage listID]);
@@ -626,28 +659,16 @@ static CRKReminderDTO *CRKReminderRecord(id store, NSString *uuid, NSString *lis
     NSString *sharee = assignment ? CRKUUIDString(CRKGet(assignment, @"assigneeID")) : nil;
     BOOL urgent = [storage respondsToSelector:NSSelectorFromString(@"isUrgentStateEnabledForCurrentUser")] &&
                   [CRKSend(storage, @"isUrgentStateEnabledForCurrentUser", "B", @[]) boolValue];
-    id deltaContext = CRKGet(item, @"dueDateDeltaAlertContext");
-    NSArray *fetchedAlerts = CRKGet(deltaContext, @"dueDateDeltaAlerts");
-    if (!fetchedAlerts.count)
-        fetchedAlerts = CRKGet(storage, @"fetchedDueDateDeltaAlerts");
-    if (!fetchedAlerts.count) {
-        id singleAlert = CRKGet(deltaContext, @"fetchedCurrentDueDateDeltaAlert");
-        fetchedAlerts = singleAlert ? @[ singleAlert ] : @[];
-    }
-    NSMutableArray *deltas = [NSMutableArray array];
+    NSError *alertError = nil;
+    NSArray *deltas = [CRKReminderBridge earlyReminderDeltasForReminder:item inStore:store error:&alertError];
+    if (!deltas) { CRKAbort((CRKErrorCode)alertError.code, alertError.localizedDescription); }
+    NSDictionary *firstDelta = deltas.firstObject;
     NSString *token = nil;
-    NSArray *units = @[ @"m", @"h", @"d", @"w", @"mo" ];
-    for (id early in fetchedAlerts) {
-        id delta = CRKGet(early, @"dueDateDelta");
-        NSInteger unit = [CRKSend(delta, @"unit", "q", @[]) integerValue];
-        NSInteger count = [CRKSend(delta, @"count", "q", @[]) integerValue];
-        if (unit >= 0 && unit < (NSInteger)units.count && count != 0) {
-            [deltas addObject:@{@"unit" : @(unit), @"count" : @(count)}];
-            if (!token) {
-                token = count < 0 ? [NSString stringWithFormat:@"%ld%@", labs(count), units[unit]]
-                                  : [NSString stringWithFormat:@"+%ld%@", (long)count, units[unit]];
-            }
-        }
+    if (firstDelta) {
+        NSArray *units = @[ @"m", @"h", @"d", @"w", @"mo" ];
+        NSInteger count = [firstDelta[@"count"] integerValue];
+        token = [NSString stringWithFormat:@"%@%ld%@", count > 0 ? @"+" : @"", labs(count),
+                                           units[[firstDelta[@"unit"] unsignedIntegerValue]]];
     }
     NSArray *children = CRKChildren(item);
     CRKReminderSnapshot *record = [[CRKReminderSnapshot alloc]
@@ -1219,6 +1240,19 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
 }
 
 @implementation CRKReminderBridge (REMPrivateOperations)
++ (nullable NSArray<NSDictionary<NSString *, NSNumber *> *> *)earlyReminderDeltasForReminder:(id)item
+                                                                                     inStore:(id)store
+                                                                                       error:(NSError **)outError {
+    return CRKExecuteWithExceptionFirewall(outError, ^id(CRKErrorOut error) {
+        @try {
+            return CRKEarlyReminderDeltas(item, store);
+        } @catch (CRKOperationFailure *failure) {
+            *error = failure.userInfo[NSUnderlyingErrorKey];
+            return nil;
+        }
+    });
+}
+
 + (nullable NSArray<NSString *> *)orderedIDs:(NSArray<NSString *> *)ids moving:(NSString *)target
                                      before:(nullable NSString *)before after:(nullable NSString *)after
                                       first:(BOOL)first last:(BOOL)last error:(NSError **)outError {

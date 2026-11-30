@@ -136,6 +136,27 @@ struct RemindersSplitIdentityEdgeTests {
         #expect(privateStore.detailsCalls > 0)
     }
 
+    @Test func moveCanChangeItsPublicAliasWhileKeepingItsNativeIdentity() async throws {
+        let fixture = Fixture()
+        let alias = "DDDDDDDD-0000-4000-8000-000000000012"
+        let publicStore = UnverifiedUpdatePublicStore(base: fixture.publicStore, movedAlias: alias)
+        fixture.privateStore.nativeByAlias[alias] = Self.duplicateNative
+        let service = RemindersWriteService(publicStore: publicStore, privateStore: fixture.privateStore)
+        let output = try await service.move(.init(targetId: Self.duplicate, toList: "Errands"))
+        #expect(output.results.first?.status == "verified" && output.results.first?.id == Self.duplicateNative)
+    }
+
+    @Test func uncertainDeleteReportsCanonicalInspectionTargetAndField() async throws {
+        let fixture = Fixture()
+        let publicStore = UnverifiedUpdatePublicStore(base: fixture.publicStore, uncertainDelete: true)
+        let service = RemindersWriteService(publicStore: publicStore, privateStore: fixture.privateStore)
+        let output = try await service.delete(targets: [Self.duplicateNative])
+        let receipt = try #require(output.results.first)
+        #expect(receipt.status == "uncertain" && receipt.retrySafe == false)
+        #expect(receipt.id == Self.duplicateNative && receipt.failedFields == ["deleted"])
+        #expect(receipt.nextCommand == "granny reminders get \(Self.duplicateNative)")
+    }
+
     @Test("A Section assignment preflights the Section selectors it calls in Phase 2")
     func sectionAssignmentPreflightsSectionSelectors() async throws {
         let plan = PrivateReminderMutationPlan(reminderId: "", listId: "", sectionId: "SEC-1")

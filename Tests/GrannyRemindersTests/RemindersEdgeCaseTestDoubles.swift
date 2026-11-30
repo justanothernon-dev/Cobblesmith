@@ -125,6 +125,8 @@ final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendabl
 /// Public store double whose update reports an unverified save after dispatch.
 struct UnverifiedUpdatePublicStore: RemindersPublicStore, @unchecked Sendable {
     let base: FakePublicRemindersStore
+    var uncertainDelete = false
+    var movedAlias: String?
     var records: [ReminderRecord]?
     var writeIdsByList: [String: String] = [:]
 
@@ -145,9 +147,17 @@ struct UnverifiedUpdatePublicStore: RemindersPublicStore, @unchecked Sendable {
     func setCompleted(id: String, completed: Bool) throws -> ReminderRecord {
         try base.setCompleted(id: id, completed: completed)
     }
-    func deleteReminder(id: String) throws { try base.deleteReminder(id: id) }
+    func deleteReminder(id: String) throws {
+        try base.deleteReminder(id: id)
+        if uncertainDelete {
+            throw GrannyError(code: "reminder_save_unverified", message: "Deletion readback was ambiguous.",
+                              exitCode: .runtimeOrUncertainFailure, nextCommand: "granny reminders get opaque-local-id")
+        }
+    }
     func moveReminderInPlace(id: String, toListId: String) throws -> ReminderRecord {
-        try base.moveReminderInPlace(id: id, toListId: toListId)
+        let moved = try base.moveReminderInPlace(id: id, toListId: toListId)
+        guard let movedAlias else { return moved }
+        return .init(id: movedAlias, title: moved.title, listId: moved.listId, listTitle: moved.listTitle)
     }
     func createList(title: String, account: String?, color: String?) throws -> ReminderListRecord {
         try base.createList(title: title, account: account, color: color)
