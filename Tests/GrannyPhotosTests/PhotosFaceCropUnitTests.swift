@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import GrannyCore
 @testable import GrannyPhotos
 import ImageIO
 import Testing
@@ -71,6 +72,36 @@ struct PhotosFaceCropUnitTests {
         #expect(warning.contains("CLUSTER"))
         #expect(warning.contains("2 of 3"))
         #expect(warning.contains("local"))
+    }
+
+    @Test("Crop export skips missing or timed-out candidates and rejects crop-only CLI flags without --export-crops")
+    func skipsMissingCandidateAndRejectsOrphanCropFlags() async throws {
+        let root = try PhotosCLITestHelper.makeTempDir(prefix: "granny-crop-skip-err")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let person = PhotoPersonInfo(id: "CLUSTER-ERR", displayName: "", assetCount: 2, isNamed: false)
+        let engine = try FixturePhotosLibraryEngine(previewResultByID: [
+            "GOOD": .init(jpegData: PhotosFaceCropImage.jpeg(gradient()), degraded: false)
+        ])
+        engine.simulatedErrorByAssetID["MISSING"] = GrannyError(
+            code: "not_found", message: "Not found in PhotoKit.", exitCode: .notFound
+        )
+        let candidates = ["MISSING", "GOOD"].map {
+            PhotosFaceCropCandidate(assetID: $0, faceBox: nil, bodyBox: nil, captureDate: nil, duplicateGroup: nil)
+        }
+        let request = PhotosPeopleCropExportRequest(samples: 1, outputPath: root.path, cropSize: 64)
+        let directory = try PhotosPathSafety.validatedOutputDirectory(
+            request.outputPath, homeDirectory: root, systemLibrary: root.appendingPathComponent("System.photoslibrary")
+        )
+        let result = try await PhotosFaceCropExporter(engine: engine, request: request)
+            .run([.init(person: person, candidates: candidates)], in: directory)
+        #expect(result.people.first?.exportedCrops?.map(\.assetId) == ["GOOD"])
+
+        for extra in [["--crop-size", "5000"], ["--include-context"], ["--download"]] {
+            let run = try PhotosCLITestHelper.run(["photos", "people", "--direct"] + extra)
+            #expect(run.exitCode == 2)
+            let err = try PhotosCLITestHelper.parseJSON(run.stdout)["error"] as? [String: Any]
+            #expect(err?["code"] as? String == "invalid_query")
+        }
     }
 
     private func gradient(reversed: Bool = false) throws -> CGImage {

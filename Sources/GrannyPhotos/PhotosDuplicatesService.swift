@@ -216,20 +216,19 @@ private struct DuplicateAudit {
     }
 
     private func perceptualMatches(coveredBy groups: [PhotoDuplicateGroup]) -> [PhotoDuplicateGroup] {
-        var groupByAsset: [String: String] = [:]
+        var coveredIDs: Set<String> = []
         for group in groups {
-            groupByAsset[group.keeper.id] = group.keeper.id
-            for extra in group.extras { groupByAsset[extra.id] = group.keeper.id }
+            coveredIDs.insert(group.keeper.id)
+            for extra in group.extras { coveredIDs.insert(extra.id) }
         }
         var albums: [Int64: [DuplicateCandidate]] = [:]
         for candidate in candidates {
             if let album = candidate.perceptualAlbum, album > 0 { albums[album, default: []].append(candidate) }
         }
         return albums.values.compactMap { members in
-            guard members.count > 1 else { return nil }
-            if let group = groupByAsset[members[0].asset.id],
-               members.allSatisfy({ groupByAsset[$0.asset.id] == group }) { return nil }
-            return PhotoDuplicateGroup(members: members, kind: .perceptual)
+            let uncovered = members.filter { !coveredIDs.contains($0.asset.id) }
+            guard uncovered.count > 1 else { return nil }
+            return PhotoDuplicateGroup(members: uncovered, kind: .perceptual)
         }
     }
 }

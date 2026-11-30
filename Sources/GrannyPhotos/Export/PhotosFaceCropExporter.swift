@@ -106,13 +106,17 @@ struct PhotosFaceCropExporter {
         return selection
     }
 
+    private static let skippablePreviewErrors: Set<String> = [
+        "icloud_download_required", "icloud_download_timed_out", "not_found", "export_failed"
+    ]
+
     private func preview(for assetID: String) async throws -> PhotoPreviewRenderResult? {
         do {
             return try await engine.renderPreviewJPEG(
                 assetID: assetID, allowNetwork: request.download,
                 timeoutSeconds: min(request.timeoutSeconds, Double(Int64.max).nextDown)
             )
-        } catch let error as GrannyError where !request.download && error.code == "icloud_download_required" {
+        } catch let error as GrannyError where Self.skippablePreviewErrors.contains(error.code) {
             return nil
         }
     }

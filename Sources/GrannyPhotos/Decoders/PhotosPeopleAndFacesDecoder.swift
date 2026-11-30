@@ -158,9 +158,11 @@ struct PhotosPeopleAndFacesDecoder {
         init(_ store: PhotosSQLiteStore) throws {
             let assets = try store.columns(in: "ZASSET")
             let faces = try store.columns(in: "ZDETECTEDFACE")
-            let bundle = assets.contains("ZBUNDLESCOPE") ? "coalesce(a.ZBUNDLESCOPE, 0) = 0" : "1"
-            let savedType = assets.contains("ZSAVEDASSETTYPE")
-                ? "coalesce(a.ZSAVEDASSETTYPE, 3) NOT IN (4, 12)" : "1"
+            let scope = PhotosModelConstants.assetScope(
+                bundleScope: assets.contains("ZBUNDLESCOPE") ? "a.ZBUNDLESCOPE" : "NULL",
+                savedAssetType: assets.contains("ZSAVEDASSETTYPE") ? "a.ZSAVEDASSETTYPE" : "NULL",
+                collectionShare: assets.contains("ZCOLLECTIONSHARE") ? "a.ZCOLLECTIONSHARE" : "NULL"
+            )
             let quality = faces.contains("ZQUALITY") ? "f.ZQUALITY" : "NULL"
             let duplicateGroup = assets.contains("ZDUPLICATEPERCEPTUALMATCHINGALBUM")
                 ? "a.ZDUPLICATEPERCEPTUALMATCHINGALBUM" : "NULL"
@@ -168,7 +170,8 @@ struct PhotosPeopleAndFacesDecoder {
                 .map { faces.contains($0) ? "f.\($0)" : "NULL AS \($0)" }
             geometry = (["f.ZSIZE", "f.ZCENTERX", "f.ZCENTERY"] + body).joined(separator: ", ")
             projection = """
-                a.ZUUID AS assetUUID, coalesce(a.ZHIDDEN, 0) AS hidden, (\(bundle) AND \(savedType)) AS personal,
+                a.ZUUID AS assetUUID, coalesce(a.ZHIDDEN, 0) AS hidden,
+                (\(scope) = '\(PhotoAssetScope.personal.rawValue)') AS personal,
                 \(quality) AS quality, f.ZSIZE AS size, f.Z_PK AS faceKey,
                 a.Z_PK AS assetKey, \(duplicateGroup) AS duplicateGroup
                 """

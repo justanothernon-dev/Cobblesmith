@@ -121,6 +121,28 @@ extension GrannyPhotosSuite {
             }
         }
 
+        @Test("Perceptual groups exclude assets already covered by exact matches without double-counting")
+        func perceptualExcludesCoveredExactAssets() throws {
+            try withLibrary { bundle, handle in
+                try PhotosSQLiteTestBuilder.exec(
+                    handle, "ALTER TABLE ZASSET ADD COLUMN ZDUPLICATEPERCEPTUALMATCHINGALBUM INTEGER;"
+                )
+                for key in 1...4 { try insertAsset(key, in: handle) }
+                try PhotosSQLiteTestBuilder.exec(handle, """
+                    UPDATE ZADDITIONALASSETATTRIBUTES SET ZORIGINALFILESIZE = 100 WHERE Z_PK IN (1, 2);
+                    UPDATE ZADDITIONALASSETATTRIBUTES SET ZORIGINALFILESIZE = 200 WHERE Z_PK = 3;
+                    UPDATE ZADDITIONALASSETATTRIBUTES SET ZORIGINALFILESIZE = 300 WHERE Z_PK = 4;
+                    UPDATE ZASSET SET ZDUPLICATEPERCEPTUALMATCHINGALBUM = 55 WHERE Z_PK IN (1, 2, 3, 4);
+                    """)
+                let out = try PhotosService().duplicates(.init(libraryPath: bundle.path, includePerceptual: true))
+                #expect(out.results.count == 2)
+                let perceptual = try #require(out.results.first { $0.matchKind == .perceptual })
+                let percepIDs = Set([perceptual.keeper.id] + perceptual.extras.map(\.id))
+                #expect(percepIDs == Set([assetID(3), assetID(4)]))
+                #expect(out.meta.totalReclaimableBytes == 400)
+            }
+        }
+
         private func withLibrary(_ body: (URL, OpaquePointer) throws -> Void) throws {
             let root = try PhotosCLITestHelper.makeTempDir(prefix: "granny-duplicates-unit")
             defer { try? FileManager.default.removeItem(at: root) }

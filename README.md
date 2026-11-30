@@ -97,7 +97,7 @@ Reads need Full Disk Access. Use `libraries --search-root` to discover Photo Lib
 
 `query` includes all asset scopes by default. Use `--scope` for one scope, `--shared` for Shared Album and syndicated assets, or `--no-shared` for personal assets. `--min-bytes` and `--max-bytes` are inclusive and skip assets of unknown size. `--sort size` lists the largest originals first. Pass `meta.nextCursor` to `--cursor` with the same options for the next page.
 
-`duplicates` groups visible personal Media Assets by matching original size, dimensions, media kind, and video duration. `--verify-hash` confirms byte equality by hashing local originals, and `--include-perceptual` adds the near-duplicate groups Apple Photos records. The byte total covers every matching group, including those beyond `--limit` (`--all` returns them), and overlapping groups can count the same bytes twice.
+`duplicates` groups visible personal Media Assets by matching original size, dimensions, media kind, and video duration. `--verify-hash` confirms byte equality by hashing local originals, and `--include-perceptual` adds uncovered near-duplicate groups Apple Photos records without double-counting exact matches. The byte total covers every matching group, including those beyond `--limit` (`--all` returns them).
 
 `granny photos people` lists named Persons by default. Add `--include-unnamed --min-faces 3 --samples 2` to list recurring unnamed Face Clusters with representative Media Asset IDs, then pass a cluster UUID to `query --person <uuid>`. Face detections in `get <id>` include `clusterId` when Photos has grouped the face.
 
