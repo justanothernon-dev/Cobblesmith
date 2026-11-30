@@ -40,15 +40,26 @@ struct RemindersSplitIdentityEdgeTests {
         #expect(publicStore.items[Self.scheduled]?.completed == true)
     }
 
-    @Test func nativePrefixUsesTheAliasWithinItsList() throws {
-        let alias = Self.scheduled
-        let one = ReminderRecord(id: alias, title: "First", listId: "L-1", listTitle: "First list")
-        let two = ReminderRecord(id: alias, title: "Second", listId: "L-2", listTitle: "Second list")
-        let aliases = ["L-1": [alias: Self.scheduledNative], "L-2": [alias: Self.duplicateNative]]
-        let query = try RemindersIdentifier.Query("FFFFFFFF")
-        let found = try query.resolve(in: [one, two], id: \.id, nativeId: { aliases[$0.listId]?[$0.id] },
-                                      candidate: RemindersWriteTargets.candidate)
-        #expect(found.listId == two.listId)
+    @Test func sharedPublicAliasKeepsBothListsAndDispatchTargets() async throws {
+        let base = FakePublicRemindersStore()
+        let ops = try #require(base.storedLists.first { $0.title == "Studio Ops" })
+        let shared = Self.scheduled
+        let one = ReminderRecord(id: shared, title: "First", listId: ops.id, listTitle: ops.title)
+        let two = ReminderRecord(id: shared, title: "Second", listId: Self.errands, listTitle: "Errands")
+        let publicStore = UnverifiedUpdatePublicStore(
+            base: base, records: [one, two], writeIdsByList: [ops.id: Self.scheduled, Self.errands: Self.duplicate]
+        )
+        let privateStore = SplitIdentityPrivateStore()
+        privateStore.nativesByList = [
+            ops.id: [shared: Self.scheduledNative], Self.errands: [shared: Self.duplicateNative]
+        ]
+        let service = RemindersWriteService(publicStore: publicStore, privateStore: privateStore)
+        await #expect {
+            _ = try await service.update(.init(targetId: Self.scheduledNative, list: "Errands", newTitle: "Wrong list"))
+        } throws: { ($0 as? GrannyError)?.code == "not_found" }
+        let result = try await service.setCompleted(targets: ["EEEEEEEE", "FFFFFFFF"], completed: true)
+        #expect(result.results.map(\.status) == ["verified", "verified"])
+        #expect(base.items[Self.scheduled]?.completed == true && base.items[Self.duplicate]?.completed == true)
     }
 
     @Test("A prefix matching one alias and another record's native identifier is ambiguous")

@@ -85,7 +85,7 @@ struct RemindersPublicWriteCoordinator: Sendable {
         let touchesPublic = !publicChanges.isEmpty || spec.schemeCompatibleURL != nil || spec.clearURL
         let preserve = (!request.clearAlarms && touchesPublic) ? target : nil
         return try await commit(draft: draft, plan: plan, fields: privateFields, preserveTriggersFrom: preserve) {
-            touchesPublic ? try $0.updateReminder(id: target.id, spec) : target
+            touchesPublic ? try $0.updateReminder(id: $0.writeIdentifier(for: target), spec) : target
         }
     }
 }

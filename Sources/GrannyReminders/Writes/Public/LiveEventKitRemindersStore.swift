@@ -234,10 +234,19 @@ extension LiveEventKitRemindersStore {
         return try outcome.get()
     }
 
-    private func find(_ store: EKEventStore, id: String) throws -> EKReminder {
-        if let reminder = store.calendarItem(withIdentifier: id) as? EKReminder { return reminder }
+    public func writeIdentifier(for item: ReminderRecord) throws -> String {
+        try locked { try find($0, id: item.id, listId: item.listId).calendarItemIdentifier }
+    }
+
+    private func find(_ store: EKEventStore, id: String, listId: String? = nil) throws -> EKReminder {
+        func inScope(_ reminder: EKReminder) -> Bool {
+            guard let listId else { return true }
+            guard let calendarId = reminder.calendar?.calendarIdentifier else { return false }
+            return calendarId.caseInsensitiveCompare(listId) == .orderedSame
+        }
+        if let reminder = store.calendarItem(withIdentifier: id) as? EKReminder, inScope(reminder) { return reminder }
         if let normalized = RemindersIdentifier.normalizeUUID(id),
-           let reminder = store.calendarItem(withIdentifier: normalized) as? EKReminder {
+           let reminder = store.calendarItem(withIdentifier: normalized) as? EKReminder, inScope(reminder) {
             return reminder
         }
         var seen = Set<String>()
@@ -245,7 +254,7 @@ extension LiveEventKitRemindersStore {
         let keys = [id] + (RemindersIdentifier.normalizeUUID(id).map { [$0, $0.lowercased()] } ?? [])
         for key in keys {
             for item in store.calendarItems(withExternalIdentifier: key).compactMap({ $0 as? EKReminder })
-            where seen.insert(item.calendarItemIdentifier).inserted {
+            where inScope(item) && seen.insert(item.calendarItemIdentifier).inserted {
                 externals.append(item)
             }
         }
@@ -330,7 +339,7 @@ extension LiveEventKitRemindersStore {
         let reloadedId = RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
             ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier)
             ?? reminder.calendarItemIdentifier
-        guard let reloaded = try? find(store, id: reloadedId), reloaded.calendar != nil else {
+        guard let reloaded = try? find(store, id: reminder.calendarItemIdentifier), reloaded.calendar != nil else {
             throw unverified(reloadedId, detail: "could not be reloaded with its list afterwards")
         }
         return reloaded

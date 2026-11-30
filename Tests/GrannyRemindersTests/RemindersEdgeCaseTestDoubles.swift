@@ -8,6 +8,7 @@ final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendabl
     typealias DetailsHook = (ReminderRecord, Int) throws -> ReminderRecord?
 
     let base = FakePrivateRemindersStore()
+    var nativesByList: [String: [String: String]] = [:]
     var nativeByAlias: [String: String] = [:]
     var detailsHook: DetailsHook?
     var detailsCalls = 0
@@ -32,6 +33,7 @@ final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendabl
     func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws
         -> (nativeId: String, aliasId: String?)? {
         guard let normalized = RemindersIdentifier.normalizeUUID(rawId) else { return nil }
+        if let listId, let native = nativesByList[listId]?[normalized] { return (native, normalized) }
         if let native = nativeByAlias[normalized] { return (native, normalized) }
         if let alias = nativeByAlias.first(where: { $0.value == normalized })?.key { return (normalized, alias) }
         return (normalized, nil)
@@ -123,11 +125,15 @@ final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendabl
 /// Public store double whose update reports an unverified save after dispatch.
 struct UnverifiedUpdatePublicStore: RemindersPublicStore, @unchecked Sendable {
     let base: FakePublicRemindersStore
+    var records: [ReminderRecord]?
+    var writeIdsByList: [String: String] = [:]
+
+    func writeIdentifier(for item: ReminderRecord) throws -> String { writeIdsByList[item.listId] ?? item.id }
 
     func authorizationStatus() -> RemindersAccessStatus { base.authorizationStatus() }
     func lists() throws -> [ReminderListRecord] { try base.lists() }
     func reminders(includeCompleted: Bool) throws -> [ReminderRecord] {
-        try base.reminders(includeCompleted: includeCompleted)
+        try records ?? base.reminders(includeCompleted: includeCompleted)
     }
     func createReminder(_ draft: PublicReminderWriteSpec) throws -> ReminderRecord { try base.createReminder(draft) }
     func updateReminder(id: String, _ mutation: PublicReminderUpdateSpec) throws -> ReminderRecord {

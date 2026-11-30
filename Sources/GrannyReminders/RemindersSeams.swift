@@ -66,8 +66,9 @@ public enum RemindersIdentifier {
         init(_ raw: String) throws {
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             exact = normalizeUUID(text)
-            prefix = text.replacingOccurrences(of: "-", with: "").uppercased()
-            guard exact != nil || (prefix.count >= 8 && prefix.allSatisfy { $0.isASCII && $0.isHexDigit }) else {
+            let compact = text.replacingOccurrences(of: "-", with: "")
+            prefix = compact.uppercased()
+            guard exact != nil || (compact.count >= 8 && compact.allSatisfy { $0.isASCII && $0.isHexDigit }) else {
                 throw GrannyError(code: "invalid_identifier", message: "Expected a UUID or at least eight hex digits.",
                                   exitCode: .usageError)
             }

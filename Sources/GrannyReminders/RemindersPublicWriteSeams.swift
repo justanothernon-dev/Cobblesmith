@@ -63,6 +63,7 @@ public enum SmartListFilterCodec {
 /// Public EventKit mutation store seam confined to `RemindersSerialActor`.
 public protocol RemindersPublicStore: Sendable {
     func defaultListId() throws -> String?
+    func writeIdentifier(for item: ReminderRecord) throws -> String
     func authorizationStatus() -> RemindersAccessStatus
     func lists() throws -> [ReminderListRecord]
     func reminders(includeCompleted: Bool) throws -> [ReminderRecord]
@@ -77,6 +78,7 @@ public protocol RemindersPublicStore: Sendable {
 }
 
 public extension RemindersPublicStore {
+    func writeIdentifier(for item: ReminderRecord) throws -> String { item.id }
     func defaultListId() throws -> String? { nil }
 }
 

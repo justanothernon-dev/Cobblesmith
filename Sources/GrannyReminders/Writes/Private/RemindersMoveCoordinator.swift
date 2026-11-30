@@ -44,7 +44,7 @@ extension RemindersPublicWriteCoordinator {
                             dryRun: true, moveMethod: method)
                     ], dryRun: true)
             }
-            let subject = MoveSubject(item: item, publicId: target.id)
+            let subject = MoveSubject(item: item, publicId: target.id, writeId: try store.writeIdentifier(for: target))
             if clone {
                 return try cloneAndDelete(
                     subject, to: dest, section: section, store: store, privateStore: privateStore)
@@ -58,6 +58,7 @@ extension RemindersPublicWriteCoordinator {
     private struct MoveSubject {
         let item: ReminderRecord
         let publicId: String
+        let writeId: String
     }
 
     private func moveInPlace(_ subject: MoveSubject, dest: ReminderListRecord, section: String?,
@@ -66,7 +67,7 @@ extension RemindersPublicWriteCoordinator {
         let item = subject.item
         var moved: ReminderRecord
         do {
-            moved = try store.moveReminderInPlace(id: subject.publicId, toListId: dest.id)
+            moved = try store.moveReminderInPlace(id: subject.writeId, toListId: dest.id)
         } catch where Self.isPostDispatchUncertain(error) {
             return uncertain(action: "move", id: item.id, committed: [], failed: ["move"], error: error)
         }
@@ -142,7 +143,7 @@ extension RemindersPublicWriteCoordinator {
             }
         }
         do {
-            try store.deleteReminder(id: subject.publicId)
+            try store.deleteReminder(id: subject.writeId)
         } catch {
             let committed = section == nil ? ["clone"] : ["clone", "section"]
             return uncertain(

@@ -17,7 +17,8 @@ extension RemindersPublicWriteCoordinator {
         try await batch(request, change: { item in
             ReminderFieldChange(field: "completed", before: String(item.completed), after: String(completed))
         }, perform: { store, item in
-            let updated = canonicalized(try store.setCompleted(id: item.id, completed: completed))
+            let writeId = try store.writeIdentifier(for: item)
+            let updated = canonicalized(try store.setCompleted(id: writeId, completed: completed))
             return Self.itemReceipt(request.action, updated, change: ReminderFieldChange(
                 field: "completed", before: String(item.completed), after: String(completed)
             ))
@@ -29,7 +30,7 @@ extension RemindersPublicWriteCoordinator {
             ReminderFieldChange(field: "deleted", before: "false", after: "true")
         }, perform: { store, item in
             let canonical = canonicalized(item)
-            try store.deleteReminder(id: item.id)
+            try store.deleteReminder(id: store.writeIdentifier(for: item))
             return Self.itemReceipt(request.action, canonical, deleted: true, change: ReminderFieldChange(
                 field: "deleted", before: "false", after: "true"
             ))
@@ -98,13 +99,13 @@ extension RemindersPublicWriteCoordinator {
             return [(title, .success(item))]
         }
         return try await run { _ in
-            var seen = Set<String>()
+            var seen: [String: Set<String>] = [:]
             var index = RemindersSplitIdentityIndex(items: items, privateStore: privateStore)
             return request.targets.compactMap { raw in
                 do {
                     let item = try index.reminder(id: raw)
                     try policy.requireAllowed(.init(id: item.listId, title: item.listTitle, account: item.account))
-                    return seen.insert(item.id).inserted ? (raw, .success(item)) : nil
+                    return seen[item.listId, default: []].insert(item.id).inserted ? (raw, .success(item)) : nil
                 } catch {
                     return (raw, .failure(RemindersRuntimeBridge.translateError(error)))
                 }
