@@ -164,6 +164,26 @@ struct RemindersSplitIdentityEdgeTests {
         #expect(receipt.nextCommand == "granny reminders get \(Self.duplicateNative)")
     }
 
+    @Test func failedIdentityLookupAfterCreateStopsBeforePrivateMutation() async throws {
+        let fixture = Fixture()
+        fixture.privateStore.failIdentityReadback = true
+        let output = try await fixture.service.create(.init(title: "Fixture", list: "Errands", flagged: true))
+        let receipt = try #require(output.results.first)
+        #expect(receipt.status == "uncertain" && receipt.failedFields.contains("flagged"))
+        #expect(fixture.publicStore.createdCount == 1 && fixture.privateStore.lastPlan == nil)
+    }
+
+    @Test func moveRefusesSubstitutedNativeSourceBeforeDispatch() async throws {
+        let fixture = Fixture()
+        fixture.privateStore.detailsHook = { item, _ in
+            .init(id: Self.scheduledNative, title: item.title, listId: item.listId, listTitle: item.listTitle)
+        }
+        await #expect {
+            _ = try await fixture.service.move(.init(targetId: Self.duplicateNative, toList: "Errands"))
+        } throws: { ($0 as? GrannyError)?.code == "verification_mismatch" }
+        #expect(fixture.publicStore.items[Self.duplicate]?.listId != Self.errands)
+    }
+
     @Test("A Section assignment preflights the Section selectors it calls in Phase 2")
     func sectionAssignmentPreflightsSectionSelectors() async throws {
         let plan = PrivateReminderMutationPlan(reminderId: "", listId: "", sectionId: "SEC-1")

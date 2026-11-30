@@ -171,13 +171,13 @@ extension RemindersPublicWriteCoordinator {
         publicStore: any RemindersPublicStore, privateStore: any RemindersPrivateStore
     ) throws {
         guard plan.parentId != nil || !plan.subtasks.isEmpty || plan.placement != nil else { return }
-        let existing = try target.map(privateStore.reminderDetails)
+        let existing = try target.map(privateStore.checkedDetails)
         let items = try publicStore.reminders(includeCompleted: true)
         if let raw = plan.parentId {
             var index = RemindersSplitIdentityIndex(items: items.filter { $0.listId == plan.listId },
                                                      privateStore: privateStore)
             let parentTarget = try index.reminder(id: raw)
-            let parent = try privateStore.reminderDetails(parentTarget.nativeRecord)
+            let parent = try privateStore.checkedDetails(parentTarget.nativeRecord)
             guard parent.parentId == nil, parent.id != existing?.id,
                 parent.listId == plan.listId,
                 plan.subtasks.isEmpty, existing?.subtasks.isEmpty != false, (existing?.openSubtaskCount ?? 0) == 0

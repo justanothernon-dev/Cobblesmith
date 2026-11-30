@@ -45,7 +45,7 @@ extension RemindersPublicWriteCoordinator {
         publicWrite: @escaping @Sendable (any RemindersPublicStore) throws -> ReminderRecord
     ) async throws -> RemindersWriteOutput {
         try await run { store in
-            let priorDetails = try preserveTriggersFrom.map { try privateStore?.reminderDetails($0) ?? $0 }
+            let priorDetails = try preserveTriggersFrom.map { try privateStore?.checkedDetails($0) ?? $0 }
             let record: ReminderRecord
             do {
                 record = try publicWrite(store)
@@ -85,7 +85,7 @@ extension RemindersPublicWriteCoordinator {
             id: canonicalId, title: prior.title, listId: prior.listId,
             listTitle: prior.listTitle, dueDate: prior.dueDate
         )
-        guard let privateStore, !canonicalId.isEmpty, let afterPublic = try? privateStore.reminderDetails(probe) else {
+        guard let privateStore, !canonicalId.isEmpty, let afterPublic = try? privateStore.checkedDetails(probe) else {
             return prior.earlyReminders.isEmpty && prior.messagingHandles.isEmpty ? [] : ["trigger_preservation"]
         }
         var recoveryPlan: PrivateReminderMutationPlan?
@@ -111,12 +111,13 @@ extension RemindersPublicWriteCoordinator {
         }
         var effectivePlan = plan
         var effectiveFields = fields
-        let nativeId = draft.nativeId
-            ?? (try? privateStore.resolveCanonicalAndAliasIds(record.id, listId: record.listId))?.nativeId
-        var full = record.merging(privateFields: record, nativeId: nativeId)
+        var full = record
         do {
+            let nativeId = try draft.nativeId
+                ?? privateStore.resolveCanonicalAndAliasIds(record.id, listId: record.listId)?.nativeId
+            full = record.merging(privateFields: record, nativeId: nativeId)
             if let prior = priorDetails {
-                let afterPublic = try privateStore.reminderDetails(full)
+                let afterPublic = try privateStore.checkedDetails(full)
                 full = record.merging(privateFields: afterPublic)
                 restoreDroppedTriggers(
                     into: &effectivePlan, fields: &effectiveFields, record: full,
@@ -133,7 +134,7 @@ extension RemindersPublicWriteCoordinator {
             return output(draft.action, [draft.receipt(record: full, dryRun: false)], dryRun: false)
         } catch {
             let nativeId = (error as? NativeUncertainWrite)?.id ?? full.id
-            let failed = effectiveFields.isEmpty ? ["trigger_preservation"] : effectiveFields
+            let failed = effectiveFields.isEmpty ? ["readback"] : effectiveFields
             return uncertain(
                 action: draft.action, id: nativeId, committed: draft.publicFields,
                 failed: failed, error: error

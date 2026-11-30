@@ -18,7 +18,7 @@ extension RemindersPublicWriteCoordinator {
         guard let privateStore else { throw RemindersPhase0.privateWriteUnavailable(["move"]) }
         return try await run { store in
             try privateStore.preflightCapabilities(.coreStoreReads)
-            let item = try privateStore.reminderDetails(resolved.nativeRecord)
+            let item = try privateStore.checkedDetails(resolved.nativeRecord)
             let from = try privateStore.listDetails(source)
             let dest = try privateStore.listDetails(destination)
             guard let account = from.accountId ?? from.account, account == (dest.accountId ?? dest.account) else {
@@ -73,7 +73,7 @@ extension RemindersPublicWriteCoordinator {
         }
         do {
             guard moved.listId == dest.id else { throw Self.moveMismatch }
-            let native = try privateStore.reminderDetails(moved.merging(privateFields: moved, nativeId: item.id))
+            let native = try privateStore.checkedDetails(moved.merging(privateFields: moved, nativeId: item.id))
             guard native.id == item.id, native.listId == dest.id else { throw Self.moveMismatch }
             moved = moved.merging(privateFields: native)
         } catch {
@@ -161,7 +161,7 @@ extension RemindersPublicWriteCoordinator {
         )
         let sibling = try index.reminder(id: raw).nativeRecord
         // Native ordering compares native sibling UUIDs, so the anchor leaves here as its native identifier.
-        guard sibling.id != item, let anchor = try privateStore?.reminderDetails(sibling),
+        guard sibling.id != item, let anchor = try privateStore?.checkedDetails(sibling),
               anchor.id != item, anchor.parentId == parent else {
             throw RemindersPhase0.usage("invalid_placement", "Choose a different sibling in the same list.")
         }
@@ -177,7 +177,7 @@ extension RemindersPublicWriteCoordinator {
                 targetId: request.targetId, matchTitle: request.matchTitle,
                 list: request.list)).nativeRecord
         let placement = try await run { store in
-            let parent = try privateStore?.reminderDetails(target).parentId
+            let parent = try privateStore?.checkedDetails(target).parentId
             return try normalizedPlacement(request.placement, item: target.id, parent: parent, listId: target.listId,
                                            items: store.reminders(includeCompleted: true))
         }

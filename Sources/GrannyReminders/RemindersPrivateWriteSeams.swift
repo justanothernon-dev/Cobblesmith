@@ -178,6 +178,15 @@ public extension RemindersPrivateStore {
     func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws
         -> (nativeId: String, aliasId: String?)? { nil }
     func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord { list }
+    /// A native subject is already resolved. Never adopt another record returned by a later read.
+    internal func checkedDetails(_ item: ReminderRecord) throws -> ReminderRecord {
+        let details = try reminderDetails(item)
+        guard details.id == item.id && details.listId == item.listId else {
+            throw GrannyError(code: "verification_mismatch", message: "The native Reminder or its list changed.")
+        }
+        return details
+    }
+
     func nativeIdentifiers(for items: [ReminderRecord], matching exact: String?) throws -> [String: [String: String]] {
         var natives: [String: [String: String]] = [:]
         for item in items {

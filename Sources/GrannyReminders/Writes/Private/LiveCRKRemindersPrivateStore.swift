@@ -26,9 +26,11 @@ public struct LiveCRKRemindersPrivateStore: RemindersPrivateStore {
         -> (nativeId: String, aliasId: String?)? {
         guard let normalized = RemindersIdentifier.normalizeUUID(rawId) else { return nil }
         return try bridge { bridge in
-            let fetched = try bridge.fetchReminder(byUUID: normalized, inListUUID: listId)
-            let alias = fetched.daCalendarItemUniqueIdentifier.flatMap(RemindersIdentifier.normalizeUUID)
-            return (nativeId: fetched.uuid, aliasId: alias)
+            let ids = try bridge.identity(forPublicReminderUUID: normalized, inListUUID: listId)
+            guard let native = ids["native"] else {
+                throw GrannyError(code: "verification_mismatch", message: "Missing native Reminder identity.")
+            }
+            return (nativeId: native, aliasId: ids["alias"])
         }
     }
 
@@ -60,8 +62,7 @@ public struct LiveCRKRemindersPrivateStore: RemindersPrivateStore {
     public func applyReminderMutation(_ plan: PrivateReminderMutationPlan) throws -> ReminderRecord {
         try bridge { bridge in
             let saved = try bridge.applyPrivateMutation(plan.crk)
-            let alias = saved.daCalendarItemUniqueIdentifier.flatMap(RemindersIdentifier.normalizeUUID)
-            guard saved.uuid == plan.reminderId || alias == plan.reminderId else {
+            guard saved.uuid == plan.reminderId else {
                 throw GrannyError(code: "verification_mismatch", message: "Unexpected ReminderKit readback identity.")
             }
             return saved.record(id: saved.uuid)

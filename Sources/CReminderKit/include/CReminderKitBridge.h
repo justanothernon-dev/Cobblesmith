@@ -335,6 +335,11 @@ NS_SWIFT_NAME(CRKReminderBridge)
 - (nullable NSArray<CRKSmartListDTO *> *)fetchSmartListsWithError:(NSError **)error;
 - (nullable NSArray<CRKTemplateDTO *> *)fetchTemplatesWithError:(NSError **)error;
 
+/// Resolve a newly saved public Reminder before constructing a native mutation plan.
+- (nullable NSDictionary<NSString *, NSString *> *)identityForPublicReminderUUID:(NSString *)uuid
+                                                                      inListUUID:(nullable NSString *)listUUID
+                                                                           error:(NSError **)error;
+/// Fetch a known native UUID without reinterpreting it as another Reminder's alias.
 - (nullable CRKReminderDTO *)fetchReminderByUUID:(NSString *)reminderUUID
                                       inListUUID:(nullable NSString *)listUUID
                                            error:(NSError * _Nullable * _Nullable)error;

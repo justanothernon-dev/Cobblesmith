@@ -159,7 +159,7 @@ extension RemindersPublicWriteCoordinator {
 
     private func enrichedBeforeState(_ target: ReminderRecord, needsPrivate: Bool) async throws -> ReminderRecord {
         guard needsPrivate, let privateStore else { return target }
-        return try await run { _ in (try? privateStore.reminderDetails(target)) ?? target }
+        return try await run { _ in (try? privateStore.checkedDetails(target)) ?? target }
     }
 
     private func validatePreAccessCreate(_ request: ReminderCreateRequest, hasDue: Bool) throws {
