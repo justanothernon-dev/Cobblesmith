@@ -1,5 +1,5 @@
 // Sources/CReminderKit/REMPrivateOperations.m
-// Unimplemented private ReminderKit operation stubs for Wave 4 scaffold.
+// List and section operations adapted from apple-pim, reminderkit-cli and remctl (MIT).
 
 #import "CReminderKitBridge.h"
 #import "REMPrivateDeclarations.h"
@@ -20,6 +20,135 @@ static BOOL CRKUnimplementedBool(NSError * _Nullable * _Nullable error, NSString
     return NO;
 }
 
+// These helpers run inside their public entry point's exception firewall.
+static REMObjectID *CRKListID(NSString *raw, CRKErrorOut error) {
+    NSString *uuid = [CRKReminderBridge normalizeBareUUID:raw];
+    if (!uuid) { return CRKFail(error, CRKErrorPreconditionFailed, @"Expected a valid list UUID."); }
+    NSURL *url = [NSURL URLWithString:[@"x-apple-reminderkit://REMCDList/" stringByAppendingString:uuid]];
+    return [NSClassFromString(@"REMObjectID") objectIDWithURL:url];
+}
+
+static id CRKFetchList(id store, REMObjectID *listID, CRKErrorOut error) {
+    id list = [store fetchListWithObjectID:listID error:error];
+    if (!list && !*error) { return CRKFail(error, CRKErrorObjectNotFound, @"Reminder list not found."); }
+    return *error ? nil : list;
+}
+
+static CRKSectionDTO *CRKSectionRecord(id section, NSString *listUUID, CRKErrorOut error) {
+    NSString *uuid = [[[section remObjectID] uuid] UUIDString];
+    id storage = [section storage];
+    NSString *displayName = [storage displayName];
+    if (!uuid || !displayName) {
+        return CRKFail(error, CRKErrorVerificationMismatch, @"ReminderKit returned an incomplete section.");
+    }
+    return [[CRKSectionDTO alloc] initWithUUID:uuid displayName:displayName listUUID:listUUID
+                                  creationDate:[storage creationDate]];
+}
+
+static NSArray *CRKSectionRecords(id store, REMObjectID *listID, CRKErrorOut error) {
+    NSArray *sections = [store fetchListSectionsWithListObjectID:listID error:error];
+    if (!sections || *error) { return nil; }
+    NSMutableArray *records = [NSMutableArray arrayWithCapacity:sections.count];
+    NSString *listUUID = [[listID uuid] UUIDString];
+    for (id section in sections) {
+        CRKSectionDTO *record = CRKSectionRecord(section, listUUID, error);
+        if (!record) { return nil; }
+        [records addObject:record];
+    }
+    return [records copy];
+}
+
+static CRKListDTO *CRKListRecord(id store, id list, id account, CRKErrorOut error) {
+    REMObjectID *listID = [list remObjectID];
+    NSString *uuid = [[listID uuid] UUIDString];
+    NSString *accountUUID = [[[account remObjectID] uuid] UUIDString];
+    NSString *accountName = [[account storage] name];
+    id storage = [list storage];
+    NSString *title = [storage name];
+    if (!uuid || !accountUUID || !accountName || !title) {
+        return CRKFail(error, CRKErrorVerificationMismatch, @"ReminderKit returned an incomplete list.");
+    }
+    NSArray *sections = CRKSectionRecords(store, listID, error);
+    if (!sections) { return nil; }
+    return [[CRKListDTO alloc] initWithUUID:uuid externalIdentifier:[storage externalIdentifier] title:title
+                              accountUUID:accountUUID accountName:accountName
+                          parentGroupUUID:[[[storage parentListID] uuid] UUIDString]
+                        colorSymbolicName:[[storage color] ckSymbolicColorName] badgeEmblem:[storage badgeEmblem]
+                                 isPinned:[list isPinned] isShared:[list isShared] isSharedToMe:[list isSharedToMe]
+             supportsMoveAcrossSharedLists:[[account capabilities] supportsMoveAcrossSharedLists] sections:sections];
+}
+
+typedef NS_ENUM(NSUInteger, CRKSectionOperation) {
+    CRKSectionCreate, CRKSectionRename, CRKSectionDelete
+};
+
+static id CRKFindSection(NSArray *sections, NSString *uuid) {
+    for (id section in sections) {
+        if ([[[[section remObjectID] uuid] UUIDString] isEqual:uuid]) { return section; }
+    }
+    return nil;
+}
+
+static id CRKChangeSection(CRKReminderBridge *bridge, CRKSectionOperation operation, NSString *rawList,
+                           NSString *rawSection, NSString *name, NSError **outError) {
+    return CRKExecuteWithExceptionFirewall(outError, ^id(CRKErrorOut error) {
+        if (operation != CRKSectionDelete &&
+            ![name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) {
+            return CRKFail(error, CRKErrorPreconditionFailed, @"A section name is required.");
+        }
+        NSString *uuid = rawSection ? [CRKReminderBridge normalizeBareUUID:rawSection] : nil;
+        if (operation != CRKSectionCreate && !uuid) {
+            return CRKFail(error, CRKErrorPreconditionFailed, @"Expected a valid section UUID.");
+        }
+        if (![bridge preflightCapabilities:CRKCapabilityCoreStoreReads | CRKCapabilitySections error:error]) { return nil; }
+        id store = bridge.remStore;
+        REMObjectID *listID = CRKListID(rawList, error);
+        if (!listID) { return nil; }
+        id list = CRKFetchList(store, listID, error);
+        if (!list) { return nil; }
+        id save = [[NSClassFromString(@"REMSaveRequest") alloc] initWithStore:store];
+        if (!save) { return nil; }
+        if (operation == CRKSectionCreate) {
+            id context = [[save updateList:list] sectionsContextChangeItem];
+            if (!context) { return nil; }
+            id change = [save addListSectionWithDisplayName:name toListSectionContextChangeItem:context];
+            uuid = [[[[change storage] remObjectID] uuid] UUIDString];
+            if (!uuid) { return CRKFail(error, CRKErrorSaveFailed, @"No identifier for new section."); }
+        } else {
+            // Resolve within this list so a UUID from another list can never be mutated.
+            NSArray *sections = [store fetchListSectionsWithListObjectID:listID error:error];
+            if (!sections || *error) { return nil; }
+            id section = CRKFindSection(sections, uuid);
+            if (!section) { return CRKFail(error, CRKErrorObjectNotFound, @"Section not found in this list."); }
+            id change = [save updateListSection:section];
+            if (!change) { return nil; }
+            if (operation == CRKSectionRename) {
+                if (!CRKVerifyForwardedSetter(change, @selector(setDisplayName:), error)) { return nil; }
+                [change setDisplayName:name];
+            } else {
+                [change removeFromList];
+            }
+        }
+        NSError *saveError = nil;
+        if (![save saveSynchronouslyWithError:&saveError]) {
+            return CRKFail(error, CRKErrorSaveFailed, saveError.localizedDescription ?: @"Section save failed.");
+        }
+        NSError *readError = nil;
+        NSArray *sections = [store fetchListSectionsWithListObjectID:listID error:&readError];
+        if (sections && !readError) {
+            id saved = CRKFindSection(sections, uuid);
+            if (operation == CRKSectionDelete) {
+                if (!saved) { return @YES; }
+            } else if (saved && [[[saved storage] displayName] isEqual:name]) {
+                return CRKSectionRecord(saved, [[listID uuid] UUIDString], error);
+            }
+        }
+        return CRKFail(error, CRKErrorVerificationMismatch,
+                       [NSString stringWithFormat:@"Could not verify saved section %@. %@", uuid,
+                        readError.localizedDescription ?: @"Inspect the list before retrying."]);
+    });
+}
+
 @implementation CRKReminderBridge (REMPrivateOperations)
 
 - (nullable CRKReminderDTO *)fetchReminderByUUID:(NSString *)reminderUUID
@@ -35,8 +164,12 @@ static BOOL CRKUnimplementedBool(NSError * _Nullable * _Nullable error, NSString
 
 - (nullable NSArray<CRKSectionDTO *> *)fetchSectionsInListUUID:(NSString *)listUUID
                                                          error:(NSError * _Nullable * _Nullable)error {
-    (void)listUUID;
-    return CRKUnimplementedNil(error, @"fetchSectionsInListUUID");
+    return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
+        if (![self preflightCapabilities:CRKCapabilityCoreStoreReads error:inner]) { return nil; }
+        REMObjectID *listID = CRKListID(listUUID, inner);
+        if (!listID || !CRKFetchList(self.remStore, listID, inner)) { return nil; }
+        return CRKSectionRecords(self.remStore, listID, inner);
+    });
 }
 
 - (nullable NSArray<CRKGroupDTO *> *)fetchGroupsWithError:(NSError * _Nullable * _Nullable)error {
@@ -44,7 +177,23 @@ static BOOL CRKUnimplementedBool(NSError * _Nullable * _Nullable error, NSString
 }
 
 - (nullable NSArray<CRKListDTO *> *)fetchListsWithError:(NSError * _Nullable * _Nullable)error {
-    return CRKUnimplementedNil(error, @"fetchListsWithError");
+    return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
+        if (![self preflightCapabilities:CRKCapabilityCoreStoreReads error:inner]) { return nil; }
+        NSArray *accounts = [self.remStore fetchAccountsWithError:inner];
+        if (!accounts || *inner) { return nil; }
+        NSMutableArray *records = [NSMutableArray array];
+        for (id account in accounts) {
+            NSArray *lists = [account fetchListsAndSublistsWithError:inner];
+            if (!lists || *inner) { return nil; }
+            for (id list in lists) {
+                if ([[list storage] isGroup]) { continue; }
+                CRKListDTO *record = CRKListRecord(self.remStore, list, account, inner);
+                if (!record) { return nil; }
+                [records addObject:record];
+            }
+        }
+        return [records copy];
+    });
 }
 
 - (nullable NSArray<NSString *> *)fetchReminderOrderInListUUID:(NSString *)listUUID
@@ -62,23 +211,20 @@ static BOOL CRKUnimplementedBool(NSError * _Nullable * _Nullable error, NSString
 - (nullable CRKSectionDTO *)createSectionNamed:(NSString *)displayName
                                     inListUUID:(NSString *)listUUID
                                          error:(NSError * _Nullable * _Nullable)error {
-    (void)displayName; (void)listUUID;
-    return CRKUnimplementedNil(error, @"createSectionNamed");
+    return CRKChangeSection(self, CRKSectionCreate, listUUID, nil, displayName, error);
 }
 
 - (nullable CRKSectionDTO *)renameSectionUUID:(NSString *)sectionUUID
                                    inListUUID:(NSString *)listUUID
                                   displayName:(NSString *)newDisplayName
                                         error:(NSError * _Nullable * _Nullable)error {
-    (void)sectionUUID; (void)listUUID; (void)newDisplayName;
-    return CRKUnimplementedNil(error, @"renameSectionUUID");
+    return CRKChangeSection(self, CRKSectionRename, listUUID, sectionUUID, newDisplayName, error);
 }
 
 - (BOOL)deleteSectionUUID:(NSString *)sectionUUID
                inListUUID:(NSString *)listUUID
                     error:(NSError * _Nullable * _Nullable)error {
-    (void)sectionUUID; (void)listUUID;
-    return CRKUnimplementedBool(error, @"deleteSectionUUID");
+    return CRKChangeSection(self, CRKSectionDelete, listUUID, sectionUUID, nil, error) != nil;
 }
 
 - (nullable NSArray<CRKSectionDTO *> *)reorderSectionUUID:(NSString *)sectionUUID

@@ -110,7 +110,9 @@ public protocol SystemEnvironment: Sendable {
 
 public extension SystemEnvironment {
     func requestRemindersAccess() throws -> RemindersAccessStatus {
-        throw GrannyError(code: "unimplemented", message: "requestRemindersAccess is not yet implemented.")
+        throw GrannyError(code: "reminders_authorization_unavailable",
+                          message: "This environment cannot request Reminders access.",
+                          exitCode: .permissionOrGuardBlocked)
     }
 }
 
@@ -205,7 +207,7 @@ public struct DoctorService: Sendable {
         var remediations = permissions.manualSteps(
             for: settingsTarget,
             includeOnDemandAutomation: false,
-            includeCalendarsStep: false
+            includeEventKitSteps: false
         )
 
         if snapshot.signatureKind == .unsigned || snapshot.signatureKind == .adhoc {
@@ -236,7 +238,17 @@ public struct DoctorService: Sendable {
             )
         }
 
-        return DoctorReport(snapshot: snapshot, healthy: remediations.isEmpty, remediations: remediations)
+        if let step = permissions.remindersStep(for: settingsTarget, executionMode: executionMode) {
+            remediations.append(step)
+        }
+        let health = remindersHealthProvider?() ?? snapshot.remindersRuntimeHealth
+        if let health, !health.frameworkLoaded || !health.missingRequired.isEmpty {
+            remediations.append("Check ReminderKit compatibility with this macOS version and update granny.")
+        }
+        return DoctorReport(
+            snapshot: snapshot, remindersRuntimeHealth: health,
+            healthy: remediations.isEmpty, remediations: remediations
+        )
     }
 }
 
@@ -271,6 +283,10 @@ public struct AuthorizeService: Sendable {
         if calendarsPrompted {
             _ = try environment.requestCalendarsAccess()
         }
+        let remindersPrompted = before.reminders == .notDetermined
+        if remindersPrompted {
+            _ = try environment.requestRemindersAccess()
+        }
         let accessibilityPrompted = before.accessibility != .granted
         if accessibilityPrompted {
             _ = environment.requestAccessibilityAccess()
@@ -282,6 +298,7 @@ public struct AuthorizeService: Sendable {
             after: after,
             contactsPrompted: contactsPrompted,
             calendarsPrompted: calendarsPrompted,
+            remindersPrompted: remindersPrompted,
             accessibilityPrompted: accessibilityPrompted,
             manualSteps: after.manualSteps(for: settingsTarget, includeOnDemandAutomation: true)
         )
@@ -289,15 +306,27 @@ public struct AuthorizeService: Sendable {
 }
 
 private extension PermissionSummary {
+    func remindersStep(for target: String, executionMode: DoctorExecutionMode? = nil) -> String? {
+        guard reminders != .granted else { return nil }
+        if reminders == .notDetermined, let executionMode {
+            let command = executionMode == .direct ? "granny authorize --direct" : "granny authorize"
+            return "Run \(command) in an interactive terminal to request Reminders full access."
+        }
+        return "Enable Full Access for \(target) in System Settings > Privacy & Security > Reminders."
+    }
+
     func manualSteps(
         for settingsTarget: String,
         includeOnDemandAutomation: Bool,
-        includeCalendarsStep: Bool = true
+        includeEventKitSteps: Bool = true
     ) -> [String] {
         let settings = "System Settings > Privacy & Security"
         var steps: [String] = []
-        if includeCalendarsStep && calendars != .granted {
+        if includeEventKitSteps && calendars != .granted {
             steps.append("Enable Full Access for \(settingsTarget) in \(settings) > Calendars.")
+        }
+        if includeEventKitSteps, let step = remindersStep(for: settingsTarget) {
+            steps.append(step)
         }
         if fullDiskAccess != .granted {
             steps.append("Add or enable \(settingsTarget) in \(settings) > Full Disk Access.")

@@ -296,6 +296,8 @@ NS_SWIFT_NAME(CRKReminderBridge)
                         reason:(NSString *)reason
                          error:(NSError * _Nullable * _Nullable)error;
 
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
 - (nullable instancetype)initAndReturnError:(NSError * _Nullable * _Nullable)error NS_SWIFT_NAME(init());
 
 - (BOOL)preflightCapabilities:(CRKCapabilityMask)requiredMask

@@ -1,8 +1,9 @@
 // Sources/CReminderKit/CReminderKitBridge.m
-// Scaffold DTO implementations and unimplemented bridge stubs for Wave 4 locked tests.
+// Loader and exception firewall adapted from apple-pim (MIT). Selector probes adapted from reminderkit-cli and remctl (MIT).
 
 #import "CReminderKitBridge.h"
 #import "REMPrivateDeclarations.h"
+#import <dlfcn.h>
 
 NSErrorDomain const CRKErrorDomain = @"dev.grannyswift.CReminderKit";
 
@@ -12,12 +13,188 @@ NSError *CRKMakeError(CRKErrorCode code, NSString *message) {
                            userInfo:@{NSLocalizedDescriptionKey: message ?: @"CReminderKit error"}];
 }
 
-static BOOL CRKSetUnimplemented(NSError * _Nullable * _Nullable error, NSString *name) {
-    if (error != NULL) {
-        *error = CRKMakeError(CRKErrorSelectorUnavailable,
-                              [NSString stringWithFormat:@"%@ is not yet implemented.", name]);
+id CRKFail(CRKErrorOut error, CRKErrorCode code, NSString *message) {
+    *error = CRKMakeError(code, message);
+    return nil;
+}
+
+id CRKExecuteWithExceptionFirewall(NSError **outError, id (^body)(CRKErrorOut)) {
+    NSError *error = nil;
+    id result = nil;
+    @autoreleasepool {
+        @try {
+            result = body(&error);
+        } @catch (NSException *exception) {
+            error = CRKMakeError(CRKErrorObjCException, [NSString stringWithFormat:@"%@: %@",
+                                 exception.name, exception.reason ?: @"Unknown reason"]);
+        }
     }
-    return NO;
+    if (!result && outError) {
+        *outError = error ?: CRKMakeError(CRKErrorSaveFailed, @"ReminderKit returned no result.");
+    }
+    return result;
+}
+
+static NSString *const frameworkPath = @"/System/Library/PrivateFrameworks/ReminderKit.framework/ReminderKit";
+
+static BOOL CRKLoadFramework(void) {
+    static dispatch_once_t once;
+    static BOOL loaded;
+    dispatch_once(&once, ^{
+        loaded = dlopen(frameworkPath.fileSystemRepresentation, RTLD_LAZY | RTLD_LOCAL) != NULL;
+    });
+    // Keep Objective-C bundle loading outside dispatch_once so an exception cannot strand the token.
+    return loaded || [[NSBundle bundleWithPath:frameworkPath.stringByDeletingLastPathComponent] load];
+}
+
+static BOOL CRKVerifySignature(NSString *className, NSString *name, BOOL classMethod,
+                               NSString *returnPrefix, NSInteger count, const char *arguments, CRKErrorOut error) {
+    Class cls = NSClassFromString(className);
+    if (!cls) {
+        CRKFail(error, CRKErrorClassUnavailable, [NSString stringWithFormat:@"Missing class %@.", className]);
+        return NO;
+    }
+    SEL sel = NSSelectorFromString(name);
+    NSMethodSignature *signature = nil;
+    if (classMethod ? [cls respondsToSelector:sel] : [cls instancesRespondToSelector:sel]) {
+        signature = classMethod ? [cls methodSignatureForSelector:sel] : [cls instanceMethodSignatureForSelector:sel];
+    }
+    if (!signature) {
+        CRKFail(error, CRKErrorSelectorUnavailable, [NSString stringWithFormat:@"Missing %@ on %@.", name, className]);
+        return NO;
+    }
+    BOOL valid = (count < 0 || signature.numberOfArguments == (NSUInteger)count)
+        && (!returnPrefix || [@(signature.methodReturnType) hasPrefix:returnPrefix]);
+    // Each table argument is an object, scalar, or an NSError ** (encoded as ^@).
+    for (NSUInteger i = 0; valid && arguments && arguments[i]; i++) {
+        const char *type = [signature getArgumentTypeAtIndex:i + 2];
+        valid = arguments[i] == '^' ? strcmp(type, "^@") == 0 : type[0] == arguments[i];
+    }
+    if (!valid) {
+        CRKFail(error, CRKErrorSignatureMismatch, [NSString stringWithFormat:@"Unexpected signature for %@ on %@.",
+                                                   name, className]);
+    }
+    return valid;
+}
+
+BOOL CRKVerifyForwardedSetter(id receiver, SEL selector, CRKErrorOut error) {
+    NSMethodSignature *signature = [receiver methodSignatureForSelector:selector];
+    if (!signature) {
+        CRKFail(error, CRKErrorSelectorUnavailable, NSStringFromSelector(selector));
+        return NO;
+    }
+    if (signature.numberOfArguments != 3 || signature.methodReturnType[0] != 'v'
+        || [signature getArgumentTypeAtIndex:2][0] != '@') {
+        CRKFail(error, CRKErrorSignatureMismatch, NSStringFromSelector(selector));
+        return NO;
+    }
+    return YES;
+}
+
+// The table describes metadata only. Each capability requires every listed signature.
+typedef struct {
+    CRKCapabilityMask mask;
+    NSString * __unsafe_unretained capability;
+    NSString * __unsafe_unretained className;
+    NSString * __unsafe_unretained selector;
+    const char *result;
+    const char *arguments;
+    BOOL classMethod;
+} CRKProbeEntry;
+
+static const CRKProbeEntry probes[] = {
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMStore", @"init", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMStore", @"fetchAccountsWithError:", "@", "^", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMStore", @"fetchListWithObjectID:error:", "@", "@^", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMStore", @"fetchReminderWithObjectID:error:", "@", "@^", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAccount", @"fetchListsAndSublistsWithError:", "@", "^", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAccount", @"remObjectID", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAccount", @"capabilities", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAccountCapabilities", @"supportsMoveAcrossSharedLists", @encode(BOOL), "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAccount", @"storage", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAccountStorage", @"name", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMObjectID", @"objectIDWithURL:", "@", "@", YES},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMObjectID", @"uuid", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMList", @"storage", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMList", @"remObjectID", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMList", @"isShared", @encode(BOOL), "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMList", @"isSharedToMe", @encode(BOOL), "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMList", @"isPinned", @encode(BOOL), "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListStorage", @"isGroup", @encode(BOOL), "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListStorage", @"name", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListStorage", @"externalIdentifier", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListStorage", @"parentListID", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListStorage", @"badgeEmblem", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListStorage", @"color", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMColor", @"ckSymbolicColorName", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMSaveRequest", @"initWithStore:", "@", "@", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMSaveRequest", @"saveSynchronouslyWithError:", @encode(BOOL), "^", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMStore", @"fetchListSectionsWithListObjectID:error:", "@", "@^", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListSection", @"remObjectID", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListSection", @"storage", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListSectionStorage", @"displayName", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListSectionStorage", @"creationDate", "@", "", NO},
+    {CRKCapabilitySections, @"sections", @"REMListSectionStorage", @"setDisplayName:", "v", "@", NO},
+    {CRKCapabilitySections, @"sections", @"REMListSectionChangeItem", @"storage", "@", "", NO},
+    {CRKCapabilitySections, @"sections", @"REMListSectionStorage", @"remObjectID", "@", "", NO},
+    {CRKCapabilitySections, @"sections", @"REMListSectionChangeItem", @"removeFromList", "v", "", NO},
+    {CRKCapabilitySections, @"sections", @"REMSaveRequest", @"updateList:", "@", "@", NO},
+    {CRKCapabilitySections, @"sections", @"REMListChangeItem", @"sectionsContextChangeItem", "@", "", NO},
+    {CRKCapabilitySections, @"sections", @"REMSaveRequest", @"addListSectionWithDisplayName:toListSectionContextChangeItem:", "@", "@@", NO},
+    {CRKCapabilitySections, @"sections", @"REMSaveRequest", @"updateListSection:", "@", "@", NO},
+    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMAccountChangeItem", @"groupContext", "@", "", NO},
+    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMAccountGroupContextChangeItem", @"accountChangeItem", "@", "", NO},
+    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMSaveRequest", @"addGroupWithName:toAccountGroupContextChangeItem:", "@", "@@", NO},
+    {CRKCapabilitySectionMembership, @"section_membership", @"REMListSectionContextChangeItem", @"setUnsavedMembershipsOfRemindersInSections:", "v", "@", NO},
+    {CRKCapabilitySubtasks, @"subtasks", @"REMReminderChangeItem", @"subtaskContext", "@", "", NO},
+    {CRKCapabilitySubtasks, @"subtasks", @"REMReminderSubtaskContextChangeItem", @"addReminderChangeItem:", "v", "@", NO},
+    {CRKCapabilitySubtasks, @"subtasks", @"REMSaveRequest", @"addReminderWithTitle:toReminderSubtaskContextChangeItem:", "@", "@@", NO},
+    {CRKCapabilityHashtags, @"hashtags", @"REMReminderChangeItem", @"hashtagContext", "@", "", NO},
+    {CRKCapabilityHashtags, @"hashtags", @"REMReminderHashtagContextChangeItem", @"addHashtagWithType:name:", "@", "q@", NO},
+    {CRKCapabilityHashtags, @"hashtags", @"REMReminderHashtagContextChangeItem", @"removeHashtag:", "v", "@", NO},
+    {CRKCapabilityFlagged, @"flagged", @"REMReminderChangeItem", @"flaggedContext", "@", "", NO},
+    {CRKCapabilityFlagged, @"flagged", @"REMReminderFlaggedContextChangeItem", @"setFlagged:", "v", "q", NO},
+    {CRKCapabilityRichURLs, @"rich_urls", @"REMReminderChangeItem", @"attachmentContext", "@", "", NO},
+    {CRKCapabilityRichURLs, @"rich_urls", @"REMReminderAttachmentContextChangeItem", @"addURLAttachmentWithURL:", "@", "@", NO},
+    {CRKCapabilityListReparent, @"list_reparent", @"REMListChangeItem", @"addReminderChangeItem:", "v", "@", NO},
+    {CRKCapabilityEarlyReminders, @"early_reminders", @"REMReminderChangeItem", @"dueDateDeltaAlertContext", "@", "", NO},
+    {CRKCapabilityAssignments, @"assignments", @"REMReminderChangeItem", @"assignmentContext", "@", "", NO},
+    {CRKCapabilityAssignments, @"assignments", @"REMReminderAssignmentContextChangeItem", @"addAssignmentWithAssigneeID:originatorID:status:", "@", "@@q", NO},
+    {CRKCapabilityUrgentAlarms, @"urgent_alarms", @"REMReminderChangeItem", @"urgentAlarmContext", "@", "", NO},
+    {CRKCapabilityUrgentAlarms, @"urgent_alarms", @"REMReminderUrgentAlarmContextChangeItem", @"setIsUrgentStateEnabledForCurrentUser:", "v", @encode(BOOL), NO},
+    {CRKCapabilitySmartLists, @"smart_lists", @"REMStore", @"fetchCustomSmartListWithObjectID:error:", "@", "@^", NO},
+    {CRKCapabilitySmartLists, @"smart_lists", @"REMSmartListChangeItem", @"updateManualOrdering:", "v", "@", NO},
+    {CRKCapabilityTemplates, @"templates", @"REMStore", @"fetchTemplateWithObjectID:error:", "@", "@^", NO},
+    {CRKCapabilityTemplates, @"templates", @"REMTemplate", @"remObjectID", "@", "", NO},
+    {CRKCapabilityTemplates, @"templates", @"REMSaveRequest", @"updateTemplate:", "@", "@", NO},
+    {CRKCapabilityRecentlyDeleted, @"recently_deleted", @"REMStore", @"resultFromPerformingSwiftInvocation:parametersData:storages:error:", "@", "@@@^", NO},
+    {CRKCapabilityMessagingTriggers, @"messaging_triggers", @"REMReminderStorage", @"setContactHandles:", "v", "@", NO},
+    {CRKCapabilityImageAttachments, @"image_attachments", @"REMReminderAttachmentContextChangeItem", @"addImageAttachmentWithData:uti:width:height:", "@", "@@QQ", NO},
+    {CRKCapabilityManualOrdering, @"manual_ordering", @"REMList", @"reminderIDsOrdering", "@", "", NO},
+    {CRKCapabilityManualOrdering, @"manual_ordering", @"REMListChangeItem", @"insertReminderChangeItem:beforeReminderChangeItem:", "v", "@@", NO},
+};
+
+static NSError *CRKProbeFailure(CRKProbeEntry entry) {
+    NSError *failure = nil;
+    CRKVerifySignature(entry.className, entry.selector, entry.classMethod, @(entry.result),
+                       2 + strlen(entry.arguments), entry.arguments, &failure);
+    return failure;
+}
+
+static CRKRuntimeHealthDTO *CRKHealth(BOOL loaded) {
+    NSMutableArray *results = [NSMutableArray array];
+    CRKCapabilityMask supported = CRKCapabilityNone, failed = CRKCapabilityNone;
+    for (size_t i = 0; i < sizeof(probes) / sizeof(*probes); i++) {
+        CRKProbeEntry entry = probes[i];
+        BOOL available = loaded && !CRKProbeFailure(entry);
+        supported |= entry.mask;
+        if (!available) { failed |= entry.mask; }
+        [results addObject:[[CRKSelectorProbeDTO alloc] initWithCapabilityName:entry.capability
+                            className:entry.className selectorName:entry.selector isClassMethod:entry.classMethod
+                            available:available optionalProbe:entry.mask == CRKCapabilityUrgentAlarms]];
+    }
+    return [[CRKRuntimeHealthDTO alloc] initWithFrameworkLoaded:loaded frameworkPath:loaded ? frameworkPath : nil
+                          supportedCapabilities:supported & ~failed remStoreInstantiated:NO saveCalled:NO probes:results];
 }
 
 @implementation CRKSelectorProbeDTO
@@ -259,17 +436,25 @@ daCalendarItemUniqueIdentifier:(nullable NSString *)daCalendarItemUniqueIdentifi
 @implementation CRKReminderBridge
 
 + (CRKRuntimeHealthDTO *)probeRuntimeHealth {
-    return [[CRKRuntimeHealthDTO alloc] initWithFrameworkLoaded:NO
-                                                  frameworkPath:nil
-                                          supportedCapabilities:CRKCapabilityNone
-                                           remStoreInstantiated:NO
-                                                     saveCalled:NO
-                                                         probes:@[]];
+    return CRKExecuteWithExceptionFirewall(NULL, ^id(CRKErrorOut error) {
+        return CRKHealth(CRKLoadFramework());
+    }) ?: CRKHealth(NO);
 }
 
 + (nullable NSString *)normalizeBareUUID:(NSString *)rawIdentifier {
-    (void)rawIdentifier;
-    return nil;
+    return CRKExecuteWithExceptionFirewall(NULL, ^id(CRKErrorOut error) {
+        NSString *value = [rawIdentifier stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if ([value.lowercaseString hasPrefix:@"x-apple-reminderkit://"]) {
+            NSURLComponents *uri = [NSURLComponents componentsWithString:value];
+            if (![uri.host.lowercaseString hasPrefix:@"remcd"] || uri.host.length <= 5
+                || uri.user || uri.password || uri.port || uri.query || uri.fragment
+                || ![uri.percentEncodedPath hasPrefix:@"/"]) { return nil; }
+            value = [uri.percentEncodedPath substringFromIndex:1];
+        }
+        if (value.length != 36) { return nil; }
+        NSString *uuid = [[NSUUID alloc] initWithUUIDString:value].UUIDString;
+        return uuid && [uuid caseInsensitiveCompare:value] == NSOrderedSame ? uuid : nil;
+    });
 }
 
 + (BOOL)verifySelectorNamed:(NSString *)selectorName
@@ -277,32 +462,47 @@ daCalendarItemUniqueIdentifier:(nullable NSString *)daCalendarItemUniqueIdentifi
               isClassMethod:(BOOL)isClassMethod
        expectedReturnPrefix:(nullable NSString *)expectedReturnPrefix
       expectedArgumentCount:(NSInteger)expectedArgumentCount
-                      error:(NSError * _Nullable * _Nullable)error {
-    (void)selectorName;
-    (void)className;
-    (void)isClassMethod;
-    (void)expectedReturnPrefix;
-    (void)expectedArgumentCount;
-    return CRKSetUnimplemented(error, @"verifySelectorNamed");
+                      error:(NSError **)error {
+    return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
+        return CRKVerifySignature(className, selectorName, isClassMethod, expectedReturnPrefix,
+                                  expectedArgumentCount, NULL, inner) ? @YES : nil;
+    }) != nil;
 }
 
-+ (BOOL)simulateExceptionNamed:(NSString *)exceptionName
-                        reason:(NSString *)reason
-                         error:(NSError * _Nullable * _Nullable)error {
-    (void)exceptionName;
-    (void)reason;
-    return CRKSetUnimplemented(error, @"simulateExceptionNamed");
++ (BOOL)simulateExceptionNamed:(NSString *)exceptionName reason:(NSString *)reason error:(NSError **)error {
+    return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
+        @throw [NSException exceptionWithName:exceptionName reason:reason userInfo:nil];
+    }) != nil;
 }
 
-- (nullable instancetype)initAndReturnError:(NSError * _Nullable * _Nullable)error {
-    CRKSetUnimplemented(error, @"initAndReturnError");
-    return nil;
+- (nullable instancetype)initAndReturnError:(NSError **)error {
+    self = [super init];
+    if (self) {
+        _remStore = CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
+            if (!CRKLoadFramework()) {
+                return CRKFail(inner, CRKErrorFrameworkLoadFailed, @"Could not load ReminderKit.framework.");
+            }
+            if (!CRKVerifySignature(@"REMStore", @"init", NO, @"@", 2, "", inner)) { return nil; }
+            return [[NSClassFromString(@"REMStore") alloc] init];
+        });
+        if (!_remStore) { return nil; }
+    }
+    return self;
 }
 
-- (BOOL)preflightCapabilities:(CRKCapabilityMask)requiredMask
-                        error:(NSError * _Nullable * _Nullable)error {
-    (void)requiredMask;
-    return CRKSetUnimplemented(error, @"preflightCapabilities");
+- (BOOL)preflightCapabilities:(CRKCapabilityMask)requiredMask error:(NSError **)error {
+    return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
+        CRKCapabilityMask checked = CRKCapabilityNone;
+        for (size_t i = 0; i < sizeof(probes) / sizeof(*probes); i++) {
+            CRKProbeEntry entry = probes[i];
+            if (entry.mask & requiredMask) {
+                NSError *failure = CRKProbeFailure(entry);
+                if (failure) { *inner = failure; return nil; }
+                checked |= entry.mask;
+            }
+        }
+        return checked == requiredMask ? @YES
+            : CRKFail(inner, CRKErrorSelectorUnavailable, @"Unknown ReminderKit capability.");
+    }) != nil;
 }
-
 @end

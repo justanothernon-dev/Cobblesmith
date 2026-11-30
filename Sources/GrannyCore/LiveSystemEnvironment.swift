@@ -43,6 +43,7 @@ public struct LiveSystemEnvironment: SystemEnvironment {
             permissions: PermissionSummary(
                 contacts: LiveContactStore().authorizationStatus(),
                 calendars: Self.calendarsAuthorizationStatus(),
+                reminders: Self.remindersAuthorizationStatus(),
                 fullDiskAccess: Self.fullDiskAccess(),
                 accessibility: AXIsProcessTrusted() ? .granted : .denied,
                 automation: Self.automationAccess()
@@ -88,18 +89,22 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         }
     }
 
-    public func requestCalendarsAccess() throws -> CalendarsAccessStatus {
-        let store = EKEventStore()
-        let completion = DispatchSemaphore(value: 0)
-        let failed = Mutex(false)
-        store.requestFullAccessToEvents { _, error in
-            failed.withLock { $0 = error != nil }
-            completion.signal()
+    // Reminders authorization mapping adapted from openclaw/remindctl (MIT).
+    package static func remindersAuthorizationStatus() -> RemindersAccessStatus {
+        switch EKEventStore.authorizationStatus(for: .reminder) {
+        case .fullAccess: .granted
+        case .writeOnly: .writeOnly
+        case .denied: .denied
+        case .restricted: .restricted
+        case .notDetermined: .notDetermined
+        @unknown default: .restricted
         }
-        withExtendedLifetime(store) { completion.wait() }
+    }
 
+    public func requestCalendarsAccess() throws -> CalendarsAccessStatus {
+        let failed = Self.requestEventKitAccess { $0.requestFullAccessToEvents(completion: $1) }
         let status = Self.calendarsAuthorizationStatus()
-        if status == .notDetermined, failed.withLock({ $0 }) {
+        if status == .notDetermined, failed {
             throw GrannyError(
                 code: "calendars_authorization_failed",
                 message: "Could not request Calendars full access.",
@@ -110,6 +115,33 @@ public struct LiveSystemEnvironment: SystemEnvironment {
             )
         }
         return status
+    }
+
+    public func requestRemindersAccess() throws -> RemindersAccessStatus {
+        let failed = Self.requestEventKitAccess { $0.requestFullAccessToReminders(completion: $1) }
+        let status = Self.remindersAuthorizationStatus()
+        if status == .notDetermined, failed {
+            throw GrannyError(
+                code: "reminders_authorization_failed", message: "Could not request Reminders full access.",
+                exitCode: .permissionOrGuardBlocked, missingPermission: "reminders", status: status.rawValue,
+                remediation: "Review Full Access in System Settings > Privacy & Security > Reminders."
+            )
+        }
+        return status
+    }
+
+    private static func requestEventKitAccess(
+        _ request: (EKEventStore, @escaping EKEventStoreRequestAccessCompletionHandler) -> Void
+    ) -> Bool {
+        let store = EKEventStore()
+        let completion = DispatchSemaphore(value: 0)
+        let failed = Mutex(false)
+        request(store) { _, error in
+            failed.withLock { $0 = error != nil }
+            completion.signal()
+        }
+        withExtendedLifetime(store) { completion.wait() }
+        return failed.withLock { $0 }
     }
 
     public func requestAccessibilityAccess() -> TCCGrantState {

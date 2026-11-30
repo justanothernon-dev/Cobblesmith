@@ -1,12 +1,57 @@
-// Sources/CReminderKit/Internal/REMPrivateDeclarations.h
-// Internal-only declarations for dynamically loaded ReminderKit.framework classes.
-// Never expose this header through Sources/CReminderKit/include/.
-
-#import <Foundation/Foundation.h>
+// Adapted from apple-pim and remctl (MIT). Private receivers are resolved by name at runtime.
 #import "CReminderKitBridge.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
 FOUNDATION_EXPORT NSError *CRKMakeError(CRKErrorCode code, NSString *message);
+typedef NSError * _Nullable __autoreleasing * _Nonnull CRKErrorOut;
+
+id _Nullable CRKFail(CRKErrorOut error, CRKErrorCode code, NSString *message);
+id _Nullable CRKExecuteWithExceptionFirewall(NSError ** _Nullable error,
+                                             id _Nullable (^NS_NOESCAPE body)(CRKErrorOut innerError));
+
+// Only the operations implementation sees the store. Swift receives immutable DTOs.
+@interface CRKReminderBridge ()
+@property (nonatomic, strong, readonly) id remStore;
+@end
+
+@interface REMObjectID : NSObject
++ (instancetype)objectIDWithURL:(NSURL *)url;
+@property (nonatomic, readonly) NSUUID *uuid;
+@end
+
+@interface NSObject (CRKPrivateSelectors)
+- (id)initWithStore:(id)store;
+- (REMObjectID *)remObjectID;
+- (id)storage;
+- (id)capabilities;
+- (BOOL)supportsMoveAcrossSharedLists;
+- (id)fetchListWithObjectID:(id)objectID error:(NSError **)error;
+- (NSArray *)fetchAccountsWithError:(NSError **)error;
+- (NSArray *)fetchListsAndSublistsWithError:(NSError **)error;
+- (NSArray *)fetchListSectionsWithListObjectID:(id)objectID error:(NSError **)error;
+- (id)updateList:(id)list;
+- (id)sectionsContextChangeItem;
+- (id)addListSectionWithDisplayName:(NSString *)name toListSectionContextChangeItem:(id)context;
+- (id)updateListSection:(id)section;
+- (void)removeFromList;
+- (BOOL)saveSynchronouslyWithError:(NSError **)error;
+- (void)setDisplayName:(NSString *)name;
+- (NSString *)displayName;
+- (NSDate *)creationDate;
+- (NSString *)name;
+- (BOOL)isGroup;
+- (BOOL)isShared;
+- (BOOL)isSharedToMe;
+- (BOOL)isPinned;
+- (REMObjectID *)parentListID;
+- (id)color;
+- (NSString *)ckSymbolicColorName;
+- (NSString *)externalIdentifier;
+- (NSString *)badgeEmblem;
+@end
+
+// Forwarded change-item setters must also be checked against the actual receiver.
+BOOL CRKVerifyForwardedSetter(id receiver, SEL selector, CRKErrorOut error);
 
 NS_ASSUME_NONNULL_END
