@@ -1,6 +1,7 @@
 import Foundation
 import GrannyCore
 @testable import GrannyMessages
+import GrannyTestSupport
 import Testing
 
 @Suite("Messages watch unit rules")
@@ -90,9 +91,9 @@ struct MessagesWatchUnitTests {
     }
 
     @Test("granny messages watch exits 2 with a usage error for an unknown --events type or negative debounce")
-    func cliRejectsInvalidFlags() throws {
+    func cliRejectsInvalidFlags() async throws {
         for arguments in [["--events", "message.typing"], ["--debounce-ms", "-1"]] {
-            let result = try Self.runCLI(["messages", "watch", "--direct"] + arguments)
+            let result = try await Self.runCLI(["messages", "watch", "--direct"] + arguments)
             #expect(result.exitCode == 2)
             let root = try JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
             #expect((root?["error"] as? [String: Any])?["code"] as? String == "usage_error")
@@ -229,22 +230,13 @@ struct MessagesWatchUnitTests {
         frames.filter { ($0["type"] as? String) == type }
     }
 
-    private static func runCLI(_ arguments: [String]) throws -> (exitCode: Int32, stdout: String) {
+    private static func runCLI(_ arguments: [String]) async throws -> TestProcessOutput {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let candidates = [".build/arm64-apple-macosx/debug/granny", ".build/debug/granny"]
             .map { root.appendingPathComponent($0) }
         let binary = try #require(candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) })
-        let process = Process()
-        process.executableURL = binary
-        process.arguments = arguments
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = Pipe()
-        try process.run()
-        process.waitUntilExit()
-        let text = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return (process.terminationStatus, text)
+        return try await TestProcess.run(executable: binary, arguments: arguments)
     }
 }
 

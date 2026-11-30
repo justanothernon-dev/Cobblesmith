@@ -8,10 +8,12 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
     private var contactsAfterPrompt: ContactsAccessStatus
     private var calendarsAfterPrompt: CalendarsAccessStatus
     private var remindersAfterPrompt: RemindersAccessStatus
+    private var photosAfterPrompt: PhotosAccessStatus
     private var accessibilityAfterPrompt: TCCGrantState
     public private(set) var requestContactsCallCount = 0
     public private(set) var requestCalendarsCallCount = 0
     public private(set) var requestRemindersCallCount = 0
+    public private(set) var requestPhotosCallCount = 0
     public private(set) var requestAccessibilityCallCount = 0
 
     public init(
@@ -20,6 +22,7 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
         contactsAfterPrompt: ContactsAccessStatus = .granted,
         calendarsAfterPrompt: CalendarsAccessStatus = .granted,
         remindersAfterPrompt: RemindersAccessStatus = .granted,
+        photosAfterPrompt: PhotosAccessStatus = .granted,
         accessibilityAfterPrompt: TCCGrantState = .granted
     ) {
         self.snapshotValue = snapshot
@@ -27,6 +30,7 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
         self.contactsAfterPrompt = contactsAfterPrompt
         self.calendarsAfterPrompt = calendarsAfterPrompt
         self.remindersAfterPrompt = remindersAfterPrompt
+        self.photosAfterPrompt = photosAfterPrompt
         self.accessibilityAfterPrompt = accessibilityAfterPrompt
     }
 
@@ -62,6 +66,7 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
             contacts: contactsAfterPrompt,
             calendars: permissions.calendars,
             reminders: permissions.reminders,
+            photos: permissions.photos,
             fullDiskAccess: permissions.fullDiskAccess,
             accessibility: permissions.accessibility,
             automation: permissions.automation
@@ -78,6 +83,7 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
             contacts: permissions.contacts,
             calendars: calendarsAfterPrompt,
             reminders: permissions.reminders,
+            photos: permissions.photos,
             fullDiskAccess: permissions.fullDiskAccess,
             accessibility: permissions.accessibility,
             automation: permissions.automation
@@ -94,11 +100,29 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
             contacts: permissions.contacts,
             calendars: permissions.calendars,
             reminders: remindersAfterPrompt,
+            photos: permissions.photos,
             fullDiskAccess: permissions.fullDiskAccess,
             accessibility: permissions.accessibility,
             automation: permissions.automation
         ))
         return remindersAfterPrompt
+    }
+
+    public func requestPhotosAccess() throws -> PhotosAccessStatus {
+        lock.lock()
+        defer { lock.unlock() }
+        requestPhotosCallCount += 1
+        let permissions = snapshotValue.permissions
+        replacePermissions(PermissionSummary(
+            contacts: permissions.contacts,
+            calendars: permissions.calendars,
+            reminders: permissions.reminders,
+            photos: photosAfterPrompt,
+            fullDiskAccess: permissions.fullDiskAccess,
+            accessibility: permissions.accessibility,
+            automation: permissions.automation
+        ))
+        return photosAfterPrompt
     }
 
     public func requestAccessibilityAccess() -> TCCGrantState {
@@ -110,6 +134,7 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
             contacts: permissions.contacts,
             calendars: permissions.calendars,
             reminders: permissions.reminders,
+            photos: permissions.photos,
             fullDiskAccess: permissions.fullDiskAccess,
             accessibility: accessibilityAfterPrompt,
             automation: permissions.automation

@@ -230,7 +230,7 @@ extension RemindersCLI {
             abstract: "Remove orphaned granny-ci-smoke-* disposable test containers.",
             shouldDisplay: false
         )
-        var usesSerializedWriteLane: Bool { true }
+        var executionLane: PermissionHostWireRequest.Lane { .serializedWrite }
         @OptionGroup var options: GrannyOptions
         @Option(help: "Disposable smoke prefix (must begin with granny-ci-smoke-).")
         var prefix: String = RemindersSmokeReaper.requiredPrefix

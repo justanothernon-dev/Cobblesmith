@@ -1,6 +1,7 @@
 import Foundation
 import GrannyCalendar
 import GrannyCore
+import GrannyTestSupport
 import Testing
 
 @Suite("Calendar Safe Create, Update, and Delete Acceptance")
@@ -225,7 +226,7 @@ struct CalendarWritesAcceptanceTests {
     }
 
     @Test("CLI exposes create, update, and delete subcommands under granny calendar")
-    func cliExposesWriteSubcommands() throws {
+    func cliExposesWriteSubcommands() async throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let candidates = [
@@ -236,18 +237,11 @@ struct CalendarWritesAcceptanceTests {
             Issue.record("Expected built granny binary")
             return
         }
-        let proc = Process()
-        proc.executableURL = binary
-        proc.arguments = ["calendar", "--help"]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        try proc.run()
-        proc.waitUntilExit()
-        let stdout = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        #expect(proc.terminationStatus == 0)
-        #expect(stdout.contains("create"))
-        #expect(stdout.contains("update"))
-        #expect(stdout.contains("delete"))
+        let result = try await TestProcess.run(executable: binary, arguments: ["calendar", "--help"])
+        #expect(result.exitCode == 0)
+        #expect(result.stdout.contains("create"))
+        #expect(result.stdout.contains("update"))
+        #expect(result.stdout.contains("delete"))
     }
 
     private static func makeUpdateFixtureStore() -> FixtureCalendarStore {

@@ -1,16 +1,11 @@
 import AVFoundation
 import Foundation
 import GrannyCore
+import GrannyTestSupport
 import GrannyTranscription
 
 /// Generates invented synthetic audio files and runs CLI subprocesses for acceptance tests.
 enum AudioFixtureBuilder {
-    struct ProcessRunResult: Sendable {
-        let exitCode: Int32
-        let stdout: String
-        let stderr: String
-    }
-
     static func makeTempDirectory(prefix: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
@@ -65,7 +60,7 @@ enum AudioFixtureBuilder {
         let wavURL = scratchDir.appendingPathComponent("source.wav")
         try writeSineWAV(to: wavURL, durationSeconds: durationSeconds)
 
-        let result = try await runProcessAsync(
+        let result = try await runProcess(
             executable: URL(fileURLWithPath: "/usr/bin/afconvert"),
             arguments: ["-f", "m4af", "-d", "aac", wavURL.path, url.path]
         )
@@ -78,7 +73,7 @@ enum AudioFixtureBuilder {
         }
     }
 
-    static func locateGrannyExecutable(repoRoot: URL) throws -> URL {
+    static func locateGrannyExecutable(repoRoot: URL) async throws -> URL {
         let candidates = [
             repoRoot.appendingPathComponent(".build/out/Products/Debug/granny"),
             repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/granny"),
@@ -87,12 +82,10 @@ enum AudioFixtureBuilder {
         if let newest = newestExecutable(among: candidates) {
             return newest
         }
-        let buildProc = Process()
-        buildProc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        buildProc.arguments = ["swift", "build", "--product", "granny"]
-        buildProc.currentDirectoryURL = repoRoot
-        try buildProc.run()
-        buildProc.waitUntilExit()
+        _ = try await TestProcess.run(
+            executable: URL(fileURLWithPath: "/usr/bin/env"),
+            arguments: ["swift", "build", "--product", "granny"], workingDirectory: repoRoot
+        )
         if let newest = newestExecutable(among: candidates) {
             return newest
         }
@@ -115,64 +108,11 @@ enum AudioFixtureBuilder {
     }
 
     static func runProcess(
-        executable: URL,
-        arguments: [String],
-        environment: [String: String]? = nil
-    ) throws -> ProcessRunResult {
-        let captureDir = try makeTempDirectory(prefix: "granny-proc-io")
-        defer { try? FileManager.default.removeItem(at: captureDir) }
-        let outURL = captureDir.appendingPathComponent("stdout")
-        let errURL = captureDir.appendingPathComponent("stderr")
-        FileManager.default.createFile(atPath: outURL.path, contents: nil)
-        FileManager.default.createFile(atPath: errURL.path, contents: nil)
-        let outHandle = try FileHandle(forWritingTo: outURL)
-        let errHandle = try FileHandle(forWritingTo: errURL)
-
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        if var environment {
-            environment.removeValue(forKey: "GRANNY_IN_PERMISSION_HOST")
-            process.environment = environment
-        }
-        process.standardOutput = outHandle
-        process.standardError = errHandle
-        do {
-            try process.run()
-        } catch {
-            try? outHandle.close()
-            try? errHandle.close()
-            throw error
-        }
-        process.waitUntilExit()
-        try? outHandle.close()
-        try? errHandle.close()
-
-        let outData = (try? Data(contentsOf: outURL)) ?? Data()
-        let errData = (try? Data(contentsOf: errURL)) ?? Data()
-        return ProcessRunResult(
-            exitCode: process.terminationStatus,
-            stdout: String(data: outData, encoding: .utf8) ?? "",
-            stderr: String(data: errData, encoding: .utf8) ?? ""
-        )
-    }
-
-    static func runProcessAsync(
-        executable: URL,
-        arguments: [String],
-        environment: [String: String]? = nil
-    ) async throws -> ProcessRunResult {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                do {
-                    continuation.resume(returning: try runProcess(
-                        executable: executable, arguments: arguments, environment: environment
-                    ))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        executable: URL, arguments: [String], environment: [String: String]? = nil
+    ) async throws -> TestProcessOutput {
+        var environment = environment
+        environment?.removeValue(forKey: "GRANNY_IN_PERMISSION_HOST")
+        return try await TestProcess.run(executable: executable, arguments: arguments, environment: environment)
     }
 }
 

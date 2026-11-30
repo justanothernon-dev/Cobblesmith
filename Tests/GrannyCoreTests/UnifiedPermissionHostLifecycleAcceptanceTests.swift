@@ -153,13 +153,15 @@ struct UnifiedHostLifecycleAcceptanceTests {
     @Test("Top-level granny stop-host and hidden granny serve-host manage the unified socket lifecycle")
     func cliServeHostAndTopLevelStopHostLifecycle() async throws {
         let binaryURL = try HostTestFixture.grannyExecutable()
-        let help = try HostTestFixture.runCLI(executable: binaryURL, arguments: ["--help"], home: nil)
+        let help = try await HostTestFixture.runCLI(executable: binaryURL, arguments: ["--help"], home: nil)
         #expect(help.exitCode == 0 && help.stdout.contains("stop-host") && !help.stdout.contains("serve-host"))
 
         let tempHome = try HostTestFixture.makeShortDir(prefix: "cli")
         defer { try? FileManager.default.removeItem(at: tempHome) }
 
-        let coldStop = try HostTestFixture.runCLI(executable: binaryURL, arguments: ["stop-host"], home: tempHome.path)
+        let coldStop = try await HostTestFixture.runCLI(
+            executable: binaryURL, arguments: ["stop-host"], home: tempHome.path
+        )
         #expect(coldStop.exitCode == 0)
         #expect(coldStop.stdout.contains(#""stopped":true"#) && coldStop.stdout.contains(#""wasRunning":false"#))
 
@@ -182,7 +184,9 @@ struct UnifiedHostLifecycleAcceptanceTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(host.isRunning)
 
-        let warmStop = try HostTestFixture.runCLI(executable: binaryURL, arguments: ["stop-host"], home: tempHome.path)
+        let warmStop = try await HostTestFixture.runCLI(
+            executable: binaryURL, arguments: ["stop-host"], home: tempHome.path
+        )
         #expect(warmStop.exitCode == 0)
         #expect(warmStop.stdout.contains(#""stopped":true"#) && warmStop.stdout.contains(#""wasRunning":true"#))
         #expect(try await HostTestFixture.waitUntil(timeout: .seconds(5)) { !host.isRunning })

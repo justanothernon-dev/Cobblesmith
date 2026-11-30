@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 340" width="880" height="340" role="img" aria-labelledby="photos-title photos-desc">
+  <title id="photos-title">GrannyPhotos split architecture: WAL-aware read-only SQLite reads and verified System-Library PhotoKit operations</title>
+  <desc id="photos-desc">granny photos routes libraries, query, get, albums, and people through WAL-aware read-only SQLite3 on any .photoslibrary bundle under Full Disk Access, while export, import, edit, and album verify the System Photo Library UUID bridge and execute through PhotoKit under Photos Read/Write consent with zero AppleScript.</desc>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+      --sql: #0284c7;
+      --sql-bg: #f0f9ff;
+      --sql-border: #7dd3fc;
+      --pk: #059669;
+      --pk-bg: #ecfdf5;
+      --pk-border: #6ee7b7;
+      --code-bg: #f1f5f9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --border: #334155;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --sql: #38bdf8;
+        --sql-bg: #0c4a6e;
+        --sql-border: #0284c7;
+        --pk: #34d399;
+        --pk-bg: #064e3b;
+        --pk-border: #059669;
+        --code-bg: #020617;
+      }
+    }
+    .canvas { fill: var(--bg); rx: 12px; }
+    .box { fill: var(--card); stroke: var(--border); stroke-width: 1.5; rx: 8px; }
+    .sql-box { fill: var(--sql-bg); stroke: var(--sql-border); stroke-width: 1.75; rx: 10px; }
+    .pk-box { fill: var(--pk-bg); stroke: var(--pk-border); stroke-width: 1.75; rx: 10px; }
+    .pill { fill: var(--code-bg); stroke: var(--border); stroke-width: 1; rx: 5px; }
+    .label { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--text); font-size: 13px; font-weight: 600; }
+    .sub { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--muted); font-size: 11.5px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: var(--text); font-size: 11px; }
+    .lane-sql { stroke: var(--sql); stroke-width: 2; fill: none; }
+    .lane-pk { stroke: var(--pk); stroke-width: 2; fill: none; }
+    .lane-bridge { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; fill: none; }
+    .packet-sql { fill: var(--sql); }
+    .packet-pk { fill: var(--pk); }
+    @keyframes flowSQL {
+      0%, 10% { transform: translate(234px, 96px); opacity: 0; }
+      20% { opacity: 1; }
+      80% { transform: translate(604px, 96px); opacity: 1; }
+      90%, 100% { transform: translate(604px, 96px); opacity: 0; }
+    }
+    @keyframes flowPK {
+      0%, 25% { transform: translate(234px, 244px); opacity: 0; }
+      35% { opacity: 1; }
+      85% { transform: translate(604px, 244px); opacity: 1; }
+      95%, 100% { transform: translate(604px, 244px); opacity: 0; }
+    }
+    .anim-sql { animation: flowSQL 5s ease-in-out infinite; }
+    .anim-pk { animation: flowPK 5s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .anim-sql, .anim-pk { animation: none; opacity: 0; }
+    }
+  </style>
+
+  <defs>
+    <marker id="arrow-sql" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--sql)" />
+    </marker>
+    <marker id="arrow-pk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--pk)" />
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="880" height="340" class="canvas" />
+
+  <!-- CLI & Permission Host Entry -->
+  <rect x="24" y="34" width="210" height="272" class="box" />
+  <text x="40" y="60" class="label">granny photos (macOS 26+)</text>
+  <text x="40" y="79" class="sub">Granny.app Host or --direct</text>
+
+  <rect x="40" y="96" width="178" height="72" class="pill" />
+  <text x="50" y="116" class="mono">libraries · query · get</text>
+  <text x="50" y="134" class="mono">albums · people</text>
+  <text x="50" y="153" class="sub">Any --library bundle</text>
+
+  <rect x="40" y="186" width="178" height="102" class="pill" />
+  <text x="50" y="206" class="mono">export (--variant)</text>
+  <text x="50" y="224" class="mono">import · edit · album</text>
+  <text x="50" y="244" class="sub">System Photo Library only</text>
+  <text x="50" y="262" class="sub">0 ms --title / 27+ preflight</text>
+  <text x="50" y="279" class="sub">Zero AppleScript / no delete</text>
+
+  <!-- Read-Only SQLite Engine -->
+  <rect x="292" y="34" width="268" height="126" class="sql-box" />
+  <text x="308" y="58" class="label">WAL-Aware Read-Only SQLite3</text>
+  <text x="308" y="77" class="sub">Full Disk Access · SQLITE_OPEN_READONLY</text>
+  <text x="308" y="96" class="mono">PRAGMA query_only = ON</text>
+  <text x="308" y="116" class="sub">Dynamic 26.0–27.3 schema band resolver</text>
+  <text x="308" y="134" class="sub">Secure NSKeyedUnarchiver places · EXIF boxes</text>
+  <text x="308" y="151" class="sub">psi.sqlite (26) &amp; leo.sqlite (27) labels</text>
+
+  <!-- PhotoKit Engine -->
+  <rect x="292" y="180" width="268" height="126" class="pk-box" />
+  <text x="308" y="204" class="label">System-Library PhotoKit Engine</text>
+  <text x="308" y="223" class="sub">Photos Read/Write · PHPhotoLibrary.shared()</text>
+  <text x="308" y="242" class="sub">Bridge check + 2-tier import dedup</text>
+  <text x="308" y="260" class="sub">preview / current / original + SHA-256</text>
+  <text x="308" y="278" class="sub">Live &amp; RAW+JPEG header pairing</text>
+  <text x="308" y="295" class="sub">26+ edits &amp; @available(macOS 27, *)</text>
+
+  <!-- Targets -->
+  <rect x="614" y="34" width="242" height="126" class="box" />
+  <text x="630" y="58" class="label">Any .photoslibrary Bundle</text>
+  <text x="630" y="79" class="mono">database/Photos.sqlite + -wal</text>
+  <text x="630" y="98" class="mono">database/search/{psi,leo}.sqlite</text>
+  <text x="630" y="119" class="sub">System, external, or offline backup</text>
+  <text x="630" y="138" class="sub">Uncheckpointed WAL visible in &lt;1 ms</text>
+
+  <rect x="614" y="180" width="242" height="126" class="box" />
+  <text x="630" y="204" class="label">Verified System Photo Library</text>
+  <text x="630" y="225" class="mono">photolibraryd + iCloud Photos</text>
+  <text x="630" y="245" class="sub">Atomic staging (0600) outside bundle</text>
+  <text x="630" y="264" class="sub">Post-commit readback or Uncertain Write</text>
+  <text x="630" y="283" class="sub">Review Albums instead of OS delete modal</text>
+
+  <!-- Lanes -->
+  <line x1="234" y1="96" x2="290" y2="96" class="lane-sql" marker-end="url(#arrow-sql)" />
+  <line x1="560" y1="96" x2="612" y2="96" class="lane-sql" marker-end="url(#arrow-sql)" />
+
+  <line x1="234" y1="244" x2="290" y2="244" class="lane-pk" marker-end="url(#arrow-pk)" />
+  <line x1="560" y1="244" x2="612" y2="244" class="lane-pk" marker-end="url(#arrow-pk)" />
+
+  <!-- UUID bridge & size-indexed dedup pre-check -->
+  <line x1="426" y1="180" x2="426" y2="160" class="lane-bridge" />
+
+  <!-- Animated flow packets -->
+  <circle cx="0" cy="0" r="4" class="packet-sql anim-sql" />
+  <circle cx="0" cy="0" r="4" class="packet-pk anim-pk" />
+</svg>

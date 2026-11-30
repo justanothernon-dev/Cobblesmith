@@ -1,5 +1,6 @@
 import Foundation
 import GrannyCore
+import GrannyTestSupport
 import Synchronization
 import Testing
 
@@ -87,7 +88,7 @@ struct ReviewFixesUnitTests {
     }
 
     @Test("CLI emits structured {error} JSON on validation errors and honors --no-direct over config.json")
-    func cliValidationErrorEnvelopeAndNoDirectOverride() throws {
+    func cliValidationErrorEnvelopeAndNoDirectOverride() async throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -100,13 +101,13 @@ struct ReviewFixesUnitTests {
         try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempHome) }
 
-        let badFlag = try Self.runCLI(binary: binaryURL, args: ["--unknown-flag"], home: tempHome)
+        let badFlag = try await Self.runCLI(binary: binaryURL, args: ["--unknown-flag"], home: tempHome)
         #expect(badFlag.exitCode == GrannyExitCode.usageError.rawValue)
         let badJSON = try JSONSerialization.jsonObject(with: Data(badFlag.stdout.utf8)) as? [String: Any]
         #expect((badJSON?["error"] as? [String: Any])?["code"] as? String == "usage_error")
 
         try Data(#"{"direct": true}"#.utf8).write(to: configDir.appendingPathComponent("config.json"))
-        let noDirectRun = try Self.runCLI(
+        let noDirectRun = try await Self.runCLI(
             binary: binaryURL,
             args: ["doctor", "--no-direct"],
             home: tempHome,
@@ -133,20 +134,10 @@ struct ReviewFixesUnitTests {
         args: [String],
         home: URL,
         extraEnv: [String: String] = [:]
-    ) throws -> (exitCode: Int32, stdout: String) {
-        let proc = Process()
-        proc.executableURL = binary
-        proc.arguments = args
+    ) async throws -> TestProcessOutput {
         var env = ProcessInfo.processInfo.environment
         env["HOME"] = home.path
-        for (key, val) in extraEnv { env[key] = val }
-        proc.environment = env
-        let out = Pipe()
-        proc.standardOutput = out
-        proc.standardError = Pipe()
-        try proc.run()
-        proc.waitUntilExit()
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        return (proc.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+        env.merge(extraEnv) { _, new in new }
+        return try await TestProcess.run(executable: binary, arguments: args, environment: env)
     }
 }

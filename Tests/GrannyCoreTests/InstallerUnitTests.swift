@@ -1,4 +1,5 @@
 import Foundation
+import GrannyTestSupport
 import Testing
 
 @Suite("Installer Unit Tests")
@@ -12,40 +13,48 @@ struct InstallerUnitTests {
         ["swift", "if [ \"$1\" = --version ]; then echo 'Apple Swift version 6.2'; else kill -ABRT $$; fi",
          "swift build --version"]
     ])
-    func preflight(failure: [String]) throws {
+    func preflight(failure: [String]) async throws {
         let fixture = try InstallerFixture()
         defer { try? FileManager.default.removeItem(at: fixture.home) }
         try fixture.stubPreflight()
         try fixture.stub(failure[0], failure[1])
-        let result = try fixture.install(["--sign-identity", "-"])
-        #expect(result.status != 0)
-        #expect(result.output.contains(failure[2]))
-        #expect(!result.output.contains("Abort trap"))
+        let result = try await fixture.install(["--sign-identity", "-"])
+        #expect(result.exitCode != 0)
+        #expect(result.stdout.contains(failure[2]))
+        #expect(!result.stdout.contains("Abort trap"))
     }
 
     @Test("First run imports an untrusted code signing identity into the selected keychain")
-    func firstRunCertificate() throws {
+    func firstRunCertificate() async throws {
         let fixture = try InstallerFixture()
         defer { try? FileManager.default.removeItem(at: fixture.home) }
         try fixture.stubPreflight()
         let keychain = fixture.home.appendingPathComponent("test.keychain-db").path
-        let created = try fixture.run("/usr/bin/security", ["create-keychain", "-p", "fixture-password", keychain])
-        try #require(created.status == 0, Comment(rawValue: created.output))
-        defer { _ = try? fixture.run("/usr/bin/security", ["delete-keychain", keychain]) }
+        let created = try await fixture.run(
+            "/usr/bin/security", ["create-keychain", "-p", "fixture-password", keychain]
+        )
+        try #require(created.exitCode == 0, Comment(rawValue: created.stdout))
+        do {
+            let result = try await fixture.install([])
+            #expect(result.exitCode != 0)
+            #expect(result.stdout.contains("Code Signing to Always Trust"))
+            #expect(result.stdout.contains("re-run scripts/install-macos.sh"))
 
-        let result = try fixture.install([])
-        #expect(result.status != 0)
-        #expect(result.output.contains("Code Signing to Always Trust"))
-        #expect(result.output.contains("re-run scripts/install-macos.sh"))
-
-        let identities = try fixture.run("/usr/bin/security", ["find-identity", "-p", "codesigning", keychain])
-        #expect(identities.status == 0)
-        #expect(identities.output.contains("GrannySwift Local Code Signing"))
-        #expect(identities.output.contains("0 valid identities found"))
+            let identities = try await fixture.run(
+                "/usr/bin/security", ["find-identity", "-p", "codesigning", keychain]
+            )
+            #expect(identities.exitCode == 0)
+            #expect(identities.stdout.contains("GrannySwift Local Code Signing"))
+            #expect(identities.stdout.contains("0 valid identities found"))
+        } catch {
+            _ = try? await fixture.run("/usr/bin/security", ["delete-keychain", keychain])
+            throw error
+        }
+        _ = try? await fixture.run("/usr/bin/security", ["delete-keychain", keychain])
     }
 
     @Test("Developer ID installs sign both executables with hardened runtime, timestamp, and entitlements")
-    func developerIDSigning() throws {
+    func developerIDSigning() async throws {
         let fixture = try InstallerFixture()
         defer { try? FileManager.default.removeItem(at: fixture.home) }
         try fixture.stubPreflight()
@@ -58,11 +67,11 @@ struct InstallerUnitTests {
             withIntermediateDirectories: true
         )
         let identity = "Developer ID Application: Example Signing"
-        let result = try fixture.install(
+        let result = try await fixture.install(
             ["--sign-identity", identity, "--no-link-skills"],
             extraEnvironment: ["GRANNY_PREBUILT_BIN_DIR": fixture.tools.path, "GRANNY_SIGN_IDENTITY": "-"]
         )
-        #expect(result.status == 0, Comment(rawValue: result.output))
+        #expect(result.exitCode == 0, Comment(rawValue: result.stdout))
         let signingLog = fixture.home.appendingPathComponent("signing-arguments")
         let calls = try String(contentsOf: signingLog, encoding: .utf8)
             .components(separatedBy: "<call>\n").dropFirst().map { $0.split(separator: "\n") }
@@ -82,14 +91,14 @@ struct InstallerUnitTests {
     }
 
     @Test("--help succeeds without checking for macOS tools")
-    func help() throws {
+    func help() async throws {
         let fixture = try InstallerFixture()
         defer { try? FileManager.default.removeItem(at: fixture.home) }
         try fixture.stub("uname", "exit 99")
-        let result = try fixture.install(["--help"])
-        #expect(result.status == 0)
-        #expect(result.output.contains("--no-link-skills"))
-        #expect(result.output.contains("--sign-identity"))
+        let result = try await fixture.install(["--help"])
+        #expect(result.exitCode == 0)
+        #expect(result.stdout.contains("--no-link-skills"))
+        #expect(result.stdout.contains("--sign-identity"))
     }
 }
 
@@ -118,34 +127,26 @@ private struct InstallerFixture {
     static let repoRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    func install(_ args: [String], extraEnvironment: [String: String] = [:]) throws -> RunOutput {
+    func install(_ args: [String], extraEnvironment: [String: String] = [:]) async throws -> TestProcessOutput {
         var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GRANNY_") }
         environment["HOME"] = home.path
         environment["TMPDIR"] = home.path
         environment["PATH"] = tools.path + ":/usr/bin:/bin:/usr/sbin:/sbin"
         environment["GRANNY_KEYCHAIN_PATH"] = home.appendingPathComponent("test.keychain-db").path
         environment["GRANNY_SKIP_LAUNCHSERVICES_SMOKE"] = "1"
-        return try run("/bin/bash", [Self.repoRoot.appendingPathComponent("scripts/install-macos.sh").path] + args,
-                       environment: environment.merging(extraEnvironment) { _, new in new })
+        let script = Self.repoRoot.appendingPathComponent("scripts/install-macos.sh")
+        return try await run(
+            "/bin/bash", [script.path] + args, environment: environment.merging(extraEnvironment) { _, new in new }
+        )
     }
 
-    func run(_ executable: String, _ args: [String], environment: [String: String]? = nil) throws -> RunOutput {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = args
-        process.environment = environment
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        try process.run()
-        let output = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return RunOutput(status: process.terminationStatus, output: String(bytes: output, encoding: .utf8) ?? "")
-    }
-
-    struct RunOutput {
-        let status: Int32
-        let output: String
+    func run(
+        _ executable: String, _ args: [String], environment: [String: String]? = nil
+    ) async throws -> TestProcessOutput {
+        try await TestProcess.run(
+            executable: URL(fileURLWithPath: executable), arguments: args,
+            environment: environment, mergeStandardError: true
+        )
     }
 }
 

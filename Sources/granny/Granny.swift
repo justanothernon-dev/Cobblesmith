@@ -25,7 +25,7 @@ protocol GrannyCommand: ParsableCommand {
 
 /// One-shot commands served by the unified warm Permission Host.
 protocol WarmHostCommand: GrannyCommand {
-    var usesSerializedWriteLane: Bool { get }
+    var executionLane: PermissionHostWireRequest.Lane { get }
     func rendered(
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment,
@@ -34,7 +34,7 @@ protocol WarmHostCommand: GrannyCommand {
 }
 
 extension WarmHostCommand {
-    var usesSerializedWriteLane: Bool { false }
+    var executionLane: PermissionHostWireRequest.Lane { .concurrent }
 
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -143,6 +143,7 @@ struct Granny: GrannyCommand {
             CalendarCLI.self,
             ContactsCLI.self,
             RemindersCLI.self,
+            PhotosCLI.self,
             StopPermissionHost.self,
             ServePermissionHost.self
         ]
@@ -198,15 +199,11 @@ struct Granny: GrannyCommand {
             return hosted
         }
         let isDirect = command.options.direct ?? config.direct
-        if let warmCommand = command as? any WarmHostCommand,
+        if let warm = command as? any WarmHostCommand,
            requirement != .zeroPermission,
            !isDirect,
            !context.isRunningInsidePermissionHost {
-            return try await sendWarmRequest(
-                lane: warmCommand.usesSerializedWriteLane ? .serializedWrite : .concurrent,
-                arguments: arguments,
-                environment: environment
-            )
+            return try await sendWarmRequest(warm, arguments: arguments, environment: environment)
         }
         let executionMode: DoctorExecutionMode = context.isRunningInsidePermissionHost && !isDirect
             ? .permissionHost : .direct
@@ -220,10 +217,11 @@ struct Granny: GrannyCommand {
     }
 
     private static func sendWarmRequest(
-        lane: PermissionHostWireRequest.Lane, arguments: [String], environment: any SystemEnvironment
+        _ warm: any WarmHostCommand,
+        arguments: [String], environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult {
         let request = PermissionHostWireRequest(
-            kind: .oneShot, lane: lane, buildCommit: GrannyCore.buildCommit,
+            kind: .oneShot, lane: warm.executionLane, buildCommit: GrannyCore.buildCommit,
             callerCwd: FileManager.default.currentDirectoryPath,
             callerInteractiveTTY: environment.isInteractiveTTY, arguments: arguments
         )
@@ -231,13 +229,17 @@ struct Granny: GrannyCommand {
     }
 
     fileprivate static func dispatchWarm(
-        command parsed: any ParsableCommand, invocation: WarmHostInvocation
+        command parsed: any ParsableCommand, lane: PermissionHostWireRequest.Lane, invocation: WarmHostInvocation
     ) async -> PermissionHostOneShotResult {
         do {
             guard let command = parsed as? any WarmHostCommand,
                   command.permissionRequirement != .zeroPermission, command.options.direct != true else {
                 throw GrannyError(code: "unsupported_command", message: "No handler registered for this host command.",
                                   exitCode: .usageError)
+            }
+            guard command.executionLane == lane else {
+                throw GrannyError(code: "write_lane_mismatch", message: "Write mode differs from the requested lane.",
+                                  exitCode: .permissionOrGuardBlocked, retrySafe: true)
             }
             let environment = LiveSystemEnvironment(
                 callerInteractiveTTYOverride: invocation.context.callerInteractiveTTY
@@ -286,9 +288,9 @@ struct ServePermissionHost: GrannyCommand {
         -> PermissionHostOneShotResult {
         let services = WarmHostServices()
         let messages = MessagesHostWiring(contactResolver: services.contactResolver)
-        let server = messages.makeServer { command, context in
+        let server = messages.makeServer { command, lane, context in
             await Granny.dispatchWarm(
-                command: command, invocation: .init(services: services, context: context)
+                command: command, lane: lane, invocation: .init(services: services, context: context)
             )
         }
         // A verified force-stop bypasses the socket but still drains receipts and runs disposal hooks.

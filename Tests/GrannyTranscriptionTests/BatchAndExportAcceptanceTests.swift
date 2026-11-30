@@ -179,9 +179,11 @@ struct BatchAndExportAcceptanceTests {
     }
 
     @Test("granny transcribe CLI exposes export/inline flags and reports partialFailure on multi-file batch failure")
-    func cliExposesBatchFlagsAndPartialFailureEnvelope() throws {
-        let binaryURL = try AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
-        let helpRun = try AudioFixtureBuilder.runProcess(executable: binaryURL, arguments: ["transcribe", "--help"])
+    func cliExposesBatchFlagsAndPartialFailureEnvelope() async throws {
+        let binaryURL = try await AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
+        let helpRun = try await AudioFixtureBuilder.runProcess(
+            executable: binaryURL, arguments: ["transcribe", "--help"]
+        )
         #expect(helpRun.exitCode == 0)
         #expect(helpRun.stdout.contains("--inline"))
         #expect(helpRun.stdout.contains("--format"))
@@ -199,7 +201,7 @@ struct BatchAndExportAcceptanceTests {
         var env = ProcessInfo.processInfo.environment
         env["GRANNY_APP_BUNDLE"] = tempDir.appendingPathComponent("MissingGranny.app").path
 
-        let batchRun = try AudioFixtureBuilder.runProcess(
+        let batchRun = try await AudioFixtureBuilder.runProcess(
             executable: binaryURL,
             arguments: ["transcribe", bad1.path, bad2.path],
             environment: env

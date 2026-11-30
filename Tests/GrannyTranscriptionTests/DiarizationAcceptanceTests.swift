@@ -129,9 +129,11 @@ struct DiarizationAcceptanceTests {
     }
 
     @Test("granny transcribe CLI exposes --diarize flag")
-    func cliExposesDiarizeFlag() throws {
-        let binaryURL = try AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
-        let helpRun = try AudioFixtureBuilder.runProcess(executable: binaryURL, arguments: ["transcribe", "--help"])
+    func cliExposesDiarizeFlag() async throws {
+        let binaryURL = try await AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
+        let helpRun = try await AudioFixtureBuilder.runProcess(
+            executable: binaryURL, arguments: ["transcribe", "--help"]
+        )
         #expect(helpRun.exitCode == 0)
         #expect(helpRun.stdout.contains("--diarize"))
     }

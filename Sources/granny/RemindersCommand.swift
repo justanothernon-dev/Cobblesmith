@@ -53,7 +53,7 @@ protocol RemindersWriteCommandProtocol: WarmHostCommand {
 }
 
 extension RemindersWriteCommandProtocol {
-    var usesSerializedWriteLane: Bool { !dryRun }
+    var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
 
     func rendered(
         executionMode: DoctorExecutionMode,

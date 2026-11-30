@@ -1,5 +1,6 @@
 import Foundation
 import GrannyCore
+import GrannyTestSupport
 import Testing
 
 @Suite("DoctorAuthorize Acceptance")
@@ -130,10 +131,10 @@ struct DoctorAuthorizeAcceptanceTests {
     }
 
     @Test("CLI wires doctor and authorize through Permission Host by default and honors --direct")
-    func cliDoctorAndAuthorizeEndToEnd() throws {
-        let binaryURL = try DoctorCLITestRunner.locateGrannyExecutable()
+    func cliDoctorAndAuthorizeEndToEnd() async throws {
+        let binaryURL = try await DoctorCLITestRunner.locateGrannyExecutable()
 
-        let directRun = try DoctorCLITestRunner.run(
+        let directRun = try await DoctorCLITestRunner.run(
             executable: binaryURL,
             arguments: ["doctor", "--direct"]
         )
@@ -149,7 +150,7 @@ struct DoctorAuthorizeAcceptanceTests {
         #expect(results?.first?["phoneNumberMetadataReady"] as? Bool == true)
 
         let missingHostEnv = ["GRANNY_APP_BUNDLE": "/tmp/nonexistent-\(UUID().uuidString)/Granny.app"]
-        let missingHostRun = try DoctorCLITestRunner.run(
+        let missingHostRun = try await DoctorCLITestRunner.run(
             executable: binaryURL,
             arguments: ["doctor"],
             environment: missingHostEnv
@@ -161,7 +162,7 @@ struct DoctorAuthorizeAcceptanceTests {
         let missingErr = missingHostJSON?["error"] as? [String: Any]
         #expect(missingErr?["code"] as? String == "permission_host_missing")
 
-        let nonTTYAuthorizeRun = try DoctorCLITestRunner.run(
+        let nonTTYAuthorizeRun = try await DoctorCLITestRunner.run(
             executable: binaryURL,
             arguments: ["authorize", "--direct"]
         )
@@ -175,12 +176,6 @@ struct DoctorAuthorizeAcceptanceTests {
 }
 
 private enum DoctorCLITestRunner {
-    struct Output {
-        let exitCode: Int32
-        let stdout: String
-        let stderr: String
-    }
-
     static var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -188,7 +183,7 @@ private enum DoctorCLITestRunner {
             .deletingLastPathComponent()
     }
 
-    static func locateGrannyExecutable() throws -> URL {
+    static func locateGrannyExecutable() async throws -> URL {
         let candidates = [
             repoRoot.appendingPathComponent(".build/debug/granny"),
             repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/granny")
@@ -196,12 +191,10 @@ private enum DoctorCLITestRunner {
         for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
             return candidate
         }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = ["swift", "build", "--product", "granny"]
-        proc.currentDirectoryURL = repoRoot
-        try proc.run()
-        proc.waitUntilExit()
+        _ = try await TestProcess.run(
+            executable: URL(fileURLWithPath: "/usr/bin/env"),
+            arguments: ["swift", "build", "--product", "granny"], workingDirectory: repoRoot
+        )
         for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
             return candidate
         }
@@ -212,33 +205,11 @@ private enum DoctorCLITestRunner {
         executable: URL,
         arguments: [String],
         environment: [String: String] = [:]
-    ) throws -> Output {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        var mergedEnv = ProcessInfo.processInfo.environment
-        for (key, value) in environment {
-            mergedEnv[key] = value
-        }
-        process.environment = mergedEnv
-
-        let stdinPipe = Pipe()
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardInput = stdinPipe
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        try stdinPipe.fileHandleForWriting.close()
-
-        try process.run()
-        process.waitUntilExit()
-
-        let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-        return Output(
-            exitCode: process.terminationStatus,
-            stdout: String(data: outData, encoding: .utf8) ?? "",
-            stderr: String(data: errData, encoding: .utf8) ?? ""
+    ) async throws -> TestProcessOutput {
+        try await TestProcess.run(
+            executable: executable, arguments: arguments,
+            environment: ProcessInfo.processInfo.environment.merging(environment) { _, new in new },
+            standardInput: .nullDevice
         )
     }
 }

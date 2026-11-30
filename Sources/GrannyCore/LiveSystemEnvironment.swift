@@ -5,6 +5,7 @@ import Darwin
 import EventKit
 import Foundation
 import PhoneNumberKit
+import Photos
 import Security
 import Synchronization
 
@@ -44,6 +45,7 @@ public struct LiveSystemEnvironment: SystemEnvironment {
                 contacts: LiveContactStore().authorizationStatus(),
                 calendars: Self.calendarsAuthorizationStatus(),
                 reminders: Self.remindersAuthorizationStatus(),
+                photos: Self.photosAuthorizationStatus(),
                 fullDiskAccess: Self.fullDiskAccess(),
                 accessibility: AXIsProcessTrusted() ? .granted : .denied,
                 automation: Self.automationAccess()
@@ -148,6 +150,26 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         // Literal value of kAXTrustedCheckOptionPrompt, which Swift 6 imports as a shared mutable global.
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         return AXIsProcessTrustedWithOptions(options) ? .granted : .denied
+    }
+
+    public func requestPhotosAccess() throws -> PhotosAccessStatus {
+        let completion = DispatchSemaphore(value: 0)
+        PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in completion.signal() }
+        completion.wait()
+        return Self.photosAuthorizationStatus()
+    }
+
+    private static func photosAuthorizationStatus() -> PhotosAccessStatus {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        switch status {
+        case .authorized: return .granted
+        case .limited: return .limited
+        case .restricted: return .restricted
+        case .denied, .notDetermined:
+            if PHPhotoLibrary.authorizationStatus(for: .addOnly) == .authorized { return .addOnly }
+            return status == .denied ? .denied : .notDetermined
+        @unknown default: return .restricted
+        }
     }
 
     private static func fullDiskAccess() -> TCCGrantState {

@@ -235,9 +235,9 @@ extension ReviewFixesUnitTests {
     }
 
     @Test("Built granny binary links zero NemoTextProcessing or Rust runtime symbols and installer ships notices")
-    func binaryHasZeroRustSymbolsAndInstallerBundlesNotices() throws {
-        let binaryURL = try AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
-        let nmRun = try AudioFixtureBuilder.runProcess(
+    func binaryHasZeroRustSymbolsAndInstallerBundlesNotices() async throws {
+        let binaryURL = try await AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
+        let nmRun = try await AudioFixtureBuilder.runProcess(
             executable: URL(fileURLWithPath: "/usr/bin/nm"),
             arguments: ["-a", binaryURL.path]
         )
@@ -254,7 +254,7 @@ extension ReviewFixesUnitTests {
         env["GRANNY_SKIP_LAUNCHSERVICES_SMOKE"] = "1"
         env["PATH"] = "\(tempHome.appendingPathComponent(".local/bin").path):/opt/homebrew/bin:/usr/bin:/bin"
 
-        let install = try AudioFixtureBuilder.runProcess(
+        let install = try await AudioFixtureBuilder.runProcess(
             executable: URL(fileURLWithPath: "/bin/bash"),
             arguments: [repoRoot.appendingPathComponent("scripts/install-macos.sh").path, "--sign-identity", "-"],
             environment: env
@@ -324,10 +324,10 @@ extension ReviewFixesUnitTests {
         let flac = dir.appendingPathComponent("source.flac")
         let aiff = dir.appendingPathComponent("source.aiff")
         let afconvert = URL(fileURLWithPath: "/usr/bin/afconvert")
-        let flacRun = try await AudioFixtureBuilder.runProcessAsync(
+        let flacRun = try await AudioFixtureBuilder.runProcess(
             executable: afconvert, arguments: ["-f", "flac", "-d", "flac", wav.path, flac.path]
         )
-        let aiffRun = try await AudioFixtureBuilder.runProcessAsync(
+        let aiffRun = try await AudioFixtureBuilder.runProcess(
             executable: afconvert, arguments: ["-f", "AIFF", "-d", "BEI16", wav.path, aiff.path]
         )
         #expect(flacRun.exitCode == 0)

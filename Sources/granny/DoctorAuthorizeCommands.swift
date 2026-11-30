@@ -32,7 +32,7 @@ struct Doctor: WarmHostCommand {
 struct Authorize: WarmHostCommand {
     static let configuration = CommandConfiguration(
         commandName: "authorize",
-        abstract: "Request Contacts, Calendars, Reminders, and Accessibility access interactively."
+        abstract: "Request Contacts, Calendars, Reminders, Photos, and Accessibility access interactively."
     )
 
     @OptionGroup var options: GrannyOptions
@@ -58,7 +58,9 @@ struct Authorize: WarmHostCommand {
         return try response(
             [report],
             contactsAccess: report.after.contacts,
-            preservingFalseFor: ["contactsPrompted", "calendarsPrompted", "remindersPrompted", "accessibilityPrompted"]
+            preservingFalseFor: [
+                "contactsPrompted", "calendarsPrompted", "remindersPrompted", "photosPrompted", "accessibilityPrompted"
+            ]
         )
     }
 }

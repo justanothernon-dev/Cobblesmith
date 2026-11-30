@@ -1,0 +1,139 @@
+import ArgumentParser
+import Foundation
+import GrannyCore
+import GrannyPhotos
+
+extension PhotoMediaFilter: ExpressibleByArgument {}
+extension PhotoExportVariant: ExpressibleByArgument {}
+
+protocol PhotosHostCommand: WarmHostCommand {
+    var requiresLocalValidation: Bool { get }
+}
+
+extension PhotosHostCommand {
+    var permissionRequirement: CommandPermissionRequirement {
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26 { return .zeroPermission }
+        return requiresLocalValidation ? .zeroPermission : Self.permissionRequirement
+    }
+
+    var requiresLocalValidation: Bool { false }
+}
+
+struct PhotosCLI: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "photos",
+        abstract: "Read and manage Apple Photos Libraries, Media Assets, Persons, and Albums as JSON.",
+        subcommands: [
+            Libraries.self, Query.self, Get.self, Albums.self, People.self,
+            Export.self, Import.self, Edit.self, Album.self
+        ]
+    )
+
+    struct LibraryOption: ParsableArguments {
+        @Option(help: "Photo Library bundle. Defaults to the System Photo Library.") var library: String?
+
+        func path(_ host: WarmHostInvocation?) -> String? {
+            library.map { WarmHostInvocation.resolvePath($0, host: host) }
+        }
+    }
+
+    struct Libraries: PhotosHostCommand {
+        static let configuration = CommandConfiguration(abstract: "Discover Photo Library bundles.")
+        @OptionGroup var options: GrannyOptions
+        @OptionGroup var selection: LibraryOption
+        @Option(help: "Additional directory to search. Repeat for multiple roots.") var searchRoot: [String] = []
+
+        func rendered(
+            executionMode: DoctorExecutionMode,
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
+        ) throws -> PermissionHostOneShotResult {
+            let roots = searchRoot.map { WarmHostInvocation.resolvePath($0, host: host) }
+            return try photosResponse(PhotosService().libraries(searchRoots: roots, libraryPath: selection.path(host)))
+        }
+    }
+
+    struct Query: PhotosHostCommand {
+        static let configuration = CommandConfiguration(abstract: "Find Media Assets in a Photo Library.")
+        @OptionGroup var options: GrannyOptions
+        @OptionGroup var selection: LibraryOption
+        @Option(help: "Search filenames, titles, captions, keywords, and places.") var text: String?
+        @Option(help: "Match a keyword.") var keyword: String?
+        @Option(help: "Album UUID, path, or title.") var album: String?
+        @Option(help: "Named Person UUID or display name.") var person: String?
+        @Option(help: "Search-index scene or landmark label.") var label: String?
+        @Option(help: "Saved reverse-geocoded place substring.") var place: String?
+        @Option(help: "Earliest capture time, as an ISO 8601 timestamp.") var from: String?
+        @Option(name: .customLong("to"), help: "Exclude captures at or after this ISO 8601 timestamp.")
+        var end: String?
+        @Option(help: "Media type or subtype. Repeat to match any selected type.") var media: [PhotoMediaFilter] = []
+        @Flag(inversion: .prefixedNo, help: "Filter by favorite status.") var favorite: Bool?
+        @Flag(inversion: .prefixedNo, help: "Filter by edit status.") var edited: Bool?
+        @Flag(inversion: .prefixedNo, help: "Filter by burst membership.") var burst: Bool?
+        @Option(help: "GPS coordinate center as lat,lon.") var near: String?
+        @Option(help: "Radius in kilometers around --near.") var radiusKm: Double?
+        @Flag(help: "Include hidden assets.") var includeHidden = false
+        @Flag(help: "Include every burst frame.") var includeBurstMembers = false
+        @Option(help: "Maximum number of results per page (default 25).") var limit: Int?
+        @Option(help: "Continue from the previous page's nextCursor.") var cursor: String?
+        @Flag(help: "Return all remaining matches.") var all = false
+
+        func rendered(
+            executionMode: DoctorExecutionMode,
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
+        ) throws -> PermissionHostOneShotResult {
+            try photosResponse(PhotosService().query(.init(
+                libraryPath: selection.path(host), from: from, end: end, text: text, album: album,
+                person: person, keyword: keyword, label: label, place: place, media: media,
+                favorite: favorite, edited: edited, burst: burst, near: near, radiusKm: radiusKm,
+                includeHidden: includeHidden, includeBurstMembers: includeBurstMembers,
+                limit: limit, cursor: cursor, all: all
+            )))
+        }
+    }
+
+    struct Get: PhotosHostCommand {
+        static let configuration = CommandConfiguration(abstract: "Read one Media Asset by identifier.")
+        @OptionGroup var options: GrannyOptions
+        @OptionGroup var selection: LibraryOption
+        @Argument(help: "Media Asset UUID or Photos local identifier.") var id: String
+
+        func rendered(
+            executionMode: DoctorExecutionMode,
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
+        ) throws -> PermissionHostOneShotResult {
+            try photosResponse(PhotosService().get(id: id, libraryPath: selection.path(host)))
+        }
+    }
+
+    struct Albums: PhotosHostCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "List user Albums and iCloud Shared Albums with paths and asset counts."
+        )
+        @OptionGroup var options: GrannyOptions
+        @OptionGroup var selection: LibraryOption
+        @Flag(help: "Count hidden assets.") var includeHidden = false
+
+        func rendered(
+            executionMode: DoctorExecutionMode,
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
+        ) throws -> PermissionHostOneShotResult {
+            try photosResponse(PhotosService().albums(libraryPath: selection.path(host), includeHidden: includeHidden))
+        }
+    }
+}
+
+extension PhotosHostCommand {
+    func photosResponse<T>(_ output: PhotosOutput<T>) throws -> PermissionHostOneShotResult {
+        try render(
+            meta: output.meta,
+            results: output.results,
+            exitCode: output.exitCode,
+            preservingFalseFor: output.preservedFalseKeys,
+            preservingEmptyArraysFor: ["results"]
+        )
+    }
+}

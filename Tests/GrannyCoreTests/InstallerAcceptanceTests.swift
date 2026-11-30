@@ -1,5 +1,6 @@
 import Foundation
 import GrannyCore
+import GrannyTestSupport
 import Testing
 
 @Suite("Installer Acceptance")
@@ -42,12 +43,12 @@ struct InstallerAcceptanceTests {
     }
 
     @Test("Installer stages Granny.app, resolves PhoneNumberKit bundle, links skills, and prints PATH hint")
-    func installerStagesBundleResolvesResourcesAndLinksSkills() throws {
+    func installerStagesBundleResolvesResourcesAndLinksSkills() async throws {
         let tempHome = try InstallerTestHarness.makeTempDirectory(prefix: "granny-install-home")
         defer { try? FileManager.default.removeItem(at: tempHome) }
 
-        let binDir = try InstallerTestHarness.locateBuiltBinDirectory()
-        let run = try InstallerTestHarness.runInstaller(
+        let binDir = try await InstallerTestHarness.locateBuiltBinDirectory()
+        let run = try await InstallerTestHarness.runInstaller(
             home: tempHome,
             prebuiltBinDir: binDir,
             arguments: ["--sign-identity", "-"],
@@ -79,7 +80,7 @@ struct InstallerAcceptanceTests {
         #expect(agentsTarget.contains("Granny.app/Contents/Resources/skills/photos"))
         #expect(claudeTarget.contains("Granny.app/Contents/Resources/skills/photos"))
 
-        let doctorDirect = try InstallerTestHarness.runProcess(
+        let doctorDirect = try await InstallerTestHarness.runProcess(
             executable: cliLauncher,
             arguments: ["doctor", "--direct"],
             home: tempHome
@@ -94,7 +95,7 @@ struct InstallerAcceptanceTests {
     }
 
     @Test("Installer preserves foreign symlinks and real folders and honors --no-link-skills")
-    func installerPreservesUnownedSkillPathsAndHonorsNoLinkSkills() throws {
+    func installerPreservesUnownedSkillPathsAndHonorsNoLinkSkills() async throws {
         let tempHome = try InstallerTestHarness.makeTempDirectory(prefix: "granny-safe-links")
         defer { try? FileManager.default.removeItem(at: tempHome) }
 
@@ -110,8 +111,8 @@ struct InstallerAcceptanceTests {
         let foreignLink = claudeSkillsParent.appendingPathComponent("photos")
         try FileManager.default.createSymbolicLink(atPath: foreignLink.path, withDestinationPath: foreignTarget.path)
 
-        let binDir = try InstallerTestHarness.locateBuiltBinDirectory()
-        let run = try InstallerTestHarness.runInstaller(
+        let binDir = try await InstallerTestHarness.locateBuiltBinDirectory()
+        let run = try await InstallerTestHarness.runInstaller(
             home: tempHome,
             prebuiltBinDir: binDir,
             arguments: ["--sign-identity", "-"],
@@ -126,7 +127,7 @@ struct InstallerAcceptanceTests {
         let noLinkHome = try InstallerTestHarness.makeTempDirectory(prefix: "granny-nolink-home")
         defer { try? FileManager.default.removeItem(at: noLinkHome) }
 
-        let noLinkRun = try InstallerTestHarness.runInstaller(
+        let noLinkRun = try await InstallerTestHarness.runInstaller(
             home: noLinkHome,
             prebuiltBinDir: binDir,
             arguments: ["--no-link-skills", "--sign-identity", "-"],
@@ -145,7 +146,7 @@ struct InstallerAcceptanceTests {
     }
 
     @Test("Installer refuses to silently downgrade an existing certificate-signed Granny.app to ad-hoc")
-    func installerRefusesAdHocDowngradeOnCertificateSignedApp() throws {
+    func installerRefusesAdHocDowngradeOnCertificateSignedApp() async throws {
         let tempHome = try InstallerTestHarness.makeTempDirectory(prefix: "granny-nodowngrade")
         defer { try? FileManager.default.removeItem(at: tempHome) }
 
@@ -164,8 +165,8 @@ struct InstallerAcceptanceTests {
         """
         try Data(minimalPlist.utf8).write(to: infoURL)
 
-        let binDir = try InstallerTestHarness.locateBuiltBinDirectory()
-        let downgradeRun = try InstallerTestHarness.runInstaller(
+        let binDir = try await InstallerTestHarness.locateBuiltBinDirectory()
+        let downgradeRun = try await InstallerTestHarness.runInstaller(
             home: tempHome,
             prebuiltBinDir: binDir,
             arguments: ["--sign-identity", "-"],
@@ -173,7 +174,7 @@ struct InstallerAcceptanceTests {
         )
 
         #expect(downgradeRun.exitCode != 0)
-        let codesignCheck = try InstallerTestHarness.runProcess(
+        let codesignCheck = try await InstallerTestHarness.runProcess(
             executable: URL(fileURLWithPath: "/usr/bin/codesign"),
             arguments: ["-dv", tempHome.appendingPathComponent("Applications/Granny.app").path],
             home: tempHome
@@ -184,12 +185,6 @@ struct InstallerAcceptanceTests {
 }
 
 private enum InstallerTestHarness {
-    struct RunOutput {
-        let exitCode: Int32
-        let stdout: String
-        let stderr: String
-    }
-
     static var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -204,7 +199,7 @@ private enum InstallerTestHarness {
         return dir
     }
 
-    static func locateBuiltBinDirectory() throws -> URL {
+    static func locateBuiltBinDirectory() async throws -> URL {
         let candidates = [
             repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug"),
             repoRoot.appendingPathComponent(".build/debug")
@@ -217,12 +212,10 @@ private enum InstallerTestHarness {
                 return candidate
             }
         }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = ["swift", "build", "--product", "granny"]
-        proc.currentDirectoryURL = repoRoot
-        try proc.run()
-        proc.waitUntilExit()
+        _ = try await TestProcess.run(
+            executable: URL(fileURLWithPath: "/usr/bin/env"),
+            arguments: ["swift", "build", "--product", "granny"], workingDirectory: repoRoot
+        )
         for candidate in candidates {
             let bin = candidate.appendingPathComponent("granny")
             let bundle = candidate.appendingPathComponent("PhoneNumberKit_PhoneNumberKit.bundle")
@@ -239,7 +232,7 @@ private enum InstallerTestHarness {
         prebuiltBinDir: URL,
         arguments: [String],
         includeLocalBinOnPath: Bool
-    ) throws -> RunOutput {
+    ) async throws -> TestProcessOutput {
         let scriptURL = repoRoot.appendingPathComponent("scripts/install-macos.sh")
         guard FileManager.default.fileExists(atPath: scriptURL.path) else {
             throw GrannyError(code: "installer_missing", message: "scripts/install-macos.sh does not exist")
@@ -254,7 +247,7 @@ private enum InstallerTestHarness {
         } else {
             env["PATH"] = basePath
         }
-        return try runProcess(
+        return try await runProcess(
             executable: URL(fileURLWithPath: "/bin/bash"),
             arguments: [scriptURL.path] + arguments,
             home: home,
@@ -267,27 +260,9 @@ private enum InstallerTestHarness {
         arguments: [String],
         home: URL,
         environmentOverride: [String: String]? = nil
-    ) throws -> RunOutput {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
+    ) async throws -> TestProcessOutput {
         var env = environmentOverride ?? ProcessInfo.processInfo.environment
         env["HOME"] = home.path
-        process.environment = env
-
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        try process.run()
-        process.waitUntilExit()
-
-        let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-        return RunOutput(
-            exitCode: process.terminationStatus,
-            stdout: String(data: outData, encoding: .utf8) ?? "",
-            stderr: String(data: errData, encoding: .utf8) ?? ""
-        )
+        return try await TestProcess.run(executable: executable, arguments: arguments, environment: env)
     }
 }

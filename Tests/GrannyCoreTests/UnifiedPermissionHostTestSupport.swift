@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import GrannyCore
+import GrannyTestSupport
 
 enum HostTestFixture {
     static func makeShortDir(prefix: String) throws -> URL {
@@ -65,22 +66,10 @@ enum HostTestFixture {
 
     static func runCLI(
         executable: URL, arguments: [String], home: String?
-    ) throws -> (exitCode: Int32, stdout: String) {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        if let home {
-            var env = ProcessInfo.processInfo.environment
-            env["HOME"] = home
-            process.environment = env
-        }
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+    ) async throws -> TestProcessOutput {
+        var env = ProcessInfo.processInfo.environment
+        if let home { env["HOME"] = home }
+        return try await TestProcess.run(executable: executable, arguments: arguments, environment: env)
     }
 }
 

@@ -115,8 +115,8 @@ struct MemoTranscriptionUnitTests {
     }
 
     @Test("CLI rejects --memo together with files, and neither, as usage errors before routing")
-    func cliMemoAndFilesAreMutuallyExclusive() throws {
-        let binaryURL = try AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
+    func cliMemoAndFilesAreMutuallyExclusive() async throws {
+        let binaryURL = try await AudioFixtureBuilder.locateGrannyExecutable(repoRoot: repoRoot)
         let tempDir = try AudioFixtureBuilder.makeTempDirectory(prefix: "granny-memo-unit-cli")
         defer { try? FileManager.default.removeItem(at: tempDir) }
         var env = ProcessInfo.processInfo.environment
@@ -126,13 +126,15 @@ struct MemoTranscriptionUnitTests {
         try Data("invented".utf8).write(to: media)
 
         for arguments in [["transcribe"], ["transcribe", "--memo", "Garden Notes", media.path]] {
-            let run = try AudioFixtureBuilder.runProcess(executable: binaryURL, arguments: arguments, environment: env)
+            let run = try await AudioFixtureBuilder.runProcess(
+                executable: binaryURL, arguments: arguments, environment: env
+            )
             #expect(run.exitCode == GrannyExitCode.usageError.rawValue)
             let json = try JSONSerialization.jsonObject(with: Data(run.stdout.utf8)) as? [String: Any]
             #expect((json?["error"] as? [String: Any])?["code"] as? String == "usage_error")
         }
 
-        let memoOnly = try AudioFixtureBuilder.runProcess(
+        let memoOnly = try await AudioFixtureBuilder.runProcess(
             executable: binaryURL, arguments: ["transcribe", "--memo", "Garden Notes"], environment: env
         )
         #expect(memoOnly.exitCode == GrannyExitCode.permissionOrGuardBlocked.rawValue)

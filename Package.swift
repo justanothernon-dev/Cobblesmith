@@ -70,6 +70,13 @@ let targets: [Target] = [
         ],
         plugins: lint
     ),
+    .target(
+        name: "GrannyPhotos",
+        dependencies: [
+            "GrannyCore"
+        ],
+        plugins: lint
+    ),
     .executableTarget(
         name: "granny",
         dependencies: [
@@ -79,34 +86,41 @@ let targets: [Target] = [
             "GrannyCalendar",
             "GrannyContacts",
             "GrannyReminders",
+            "GrannyPhotos",
             .product(name: "ArgumentParser", package: "swift-argument-parser")
         ],
         plugins: lint
     ),
-    .testTarget(name: "GrannyCoreTests", dependencies: ["GrannyCore"], plugins: lint),
+    .target(name: "GrannyTestSupport", path: "Tests/GrannyTestSupport", plugins: lint),
+    .testTarget(name: "GrannyCoreTests", dependencies: ["GrannyCore", "GrannyTestSupport"], plugins: lint),
     .testTarget(
         name: "GrannyMessagesTests",
-        dependencies: ["GrannyMessages", "GrannyCore"],
+        dependencies: ["GrannyMessages", "GrannyCore", "GrannyTestSupport"],
         plugins: lint
     ),
     .testTarget(
         name: "GrannyTranscriptionTests",
-        dependencies: ["GrannyCore", "GrannyTranscription"],
+        dependencies: ["GrannyCore", "GrannyTranscription", "GrannyTestSupport"],
         plugins: lint
     ),
     .testTarget(
         name: "GrannyCalendarTests",
-        dependencies: ["GrannyCore", "GrannyCalendar"],
+        dependencies: ["GrannyCore", "GrannyCalendar", "GrannyTestSupport"],
         plugins: lint
     ),
     .testTarget(
         name: "GrannyContactsTests",
-        dependencies: ["GrannyCore", "GrannyContacts"],
+        dependencies: ["GrannyCore", "GrannyContacts", "GrannyTestSupport"],
         plugins: lint
     ),
     .testTarget(
         name: "GrannyRemindersTests",
         dependencies: ["GrannyCore", "GrannyReminders", "CReminderKit"],
+        plugins: lint
+    ),
+    .testTarget(
+        name: "GrannyPhotosTests",
+        dependencies: ["GrannyCore", "GrannyPhotos"],
         plugins: lint
     )
 ]
@@ -121,6 +135,7 @@ let package = Package(
         .library(name: "GrannyCalendar", targets: ["GrannyCalendar"]),
         .library(name: "GrannyContacts", targets: ["GrannyContacts"]),
         .library(name: "GrannyReminders", targets: ["GrannyReminders"]),
+        .library(name: "GrannyPhotos", targets: ["GrannyPhotos"]),
         .executable(name: "granny", targets: ["granny"])
     ],
     dependencies: [

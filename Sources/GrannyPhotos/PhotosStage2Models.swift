@@ -1,0 +1,284 @@
+import Foundation
+import GrannyCore
+
+/// Export rendition variant for `granny photos export --variant`.
+public enum PhotoExportVariant: String, Codable, Sendable, Equatable, CaseIterable {
+    case current
+    case original
+    case preview
+}
+
+/// Request options for `granny photos export`.
+public struct PhotosExportRequest: Sendable, Equatable {
+    public let ids: [String]
+    public let outputPath: String
+    public let variant: PhotoExportVariant
+    public let download: Bool
+    public let timeoutSeconds: Double
+    public let overwrite: Bool
+    public let libraryPath: String?
+
+    public init(
+        ids: [String],
+        outputPath: String,
+        variant: PhotoExportVariant = .current,
+        download: Bool = false,
+        timeoutSeconds: Double = 60.0,
+        overwrite: Bool = false,
+        libraryPath: String? = nil
+    ) {
+        self.ids = ids
+        self.outputPath = outputPath
+        self.variant = variant
+        self.download = download
+        self.timeoutSeconds = timeoutSeconds
+        self.overwrite = overwrite
+        self.libraryPath = libraryPath
+    }
+}
+
+/// Single exported file verified on disk with size and SHA-256 digest.
+public struct PhotoExportedFile: Codable, Sendable, Equatable {
+    public let role: String
+    public let path: String
+    public let byteCount: Int64
+    public let sha256: String
+
+    public init(role: String, path: String, byteCount: Int64, sha256: String) {
+        self.role = role
+        self.path = path
+        self.byteCount = byteCount
+        self.sha256 = sha256
+    }
+}
+
+/// Per-asset Write/Export Receipt returned by `granny photos export`.
+public struct PhotoExportReceipt: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let variant: PhotoExportVariant
+    public let degraded: Bool?
+    public let downloadedFromCloud: Bool
+    public let files: [PhotoExportedFile]
+
+    public init(
+        id: String,
+        variant: PhotoExportVariant,
+        degraded: Bool? = nil,
+        downloadedFromCloud: Bool = false,
+        files: [PhotoExportedFile]
+    ) {
+        self.id = id
+        self.variant = variant
+        self.degraded = degraded
+        self.downloadedFromCloud = downloadedFromCloud
+        self.files = files
+    }
+}
+
+/// Duplicate match tier when `granny photos import` skips an existing Media Asset.
+public enum PhotoDuplicateMatchKind: String, Codable, Sendable, Equatable {
+    case sha256
+    case metadata
+}
+
+/// Outcome of a single logical capture unit during `granny photos import`.
+public enum PhotoImportStatus: String, Codable, Sendable, Equatable {
+    case imported
+    case skipped
+    case previewed
+}
+
+/// Request options for `granny photos import`.
+public struct PhotosImportRequest: Sendable, Equatable {
+    public let paths: [String]
+    public let album: String?
+    public let noPair: Bool
+    public let allowDuplicate: Bool
+    public let dryRun: Bool
+    public let libraryPath: String?
+
+    public init(
+        paths: [String],
+        album: String? = nil,
+        noPair: Bool = false,
+        allowDuplicate: Bool = false,
+        dryRun: Bool = false,
+        libraryPath: String? = nil
+    ) {
+        self.paths = paths
+        self.album = album
+        self.noPair = noPair
+        self.allowDuplicate = allowDuplicate
+        self.dryRun = dryRun
+        self.libraryPath = libraryPath
+    }
+}
+
+/// Write Receipt for one logical capture unit in `granny photos import`.
+public struct PhotoImportReceipt: Codable, Sendable, Equatable {
+    public let status: PhotoImportStatus
+    public let unitKind: String
+    public let sourcePaths: [String]
+    public let id: String?
+    public let albumId: String?
+    public let duplicateOf: String?
+    public let matchKind: PhotoDuplicateMatchKind?
+    public let dryRun: Bool
+
+    public init(
+        status: PhotoImportStatus,
+        unitKind: String,
+        sourcePaths: [String],
+        id: String? = nil,
+        albumId: String? = nil,
+        duplicateOf: String? = nil,
+        matchKind: PhotoDuplicateMatchKind? = nil,
+        dryRun: Bool = false
+    ) {
+        self.status = status
+        self.unitKind = unitKind
+        self.sourcePaths = sourcePaths
+        self.id = id
+        self.albumId = albumId
+        self.duplicateOf = duplicateOf
+        self.matchKind = matchKind
+        self.dryRun = dryRun
+    }
+}
+
+/// Snapshot of mutable Media Asset fields before and after `granny photos edit`.
+public struct PhotoEditableSnapshot: Codable, Sendable, Equatable {
+    public let isFavorite: Bool
+    public let isHidden: Bool
+    public let creationDate: Date?
+    public let location: PhotoCoordinate?
+    public let caption: String?
+    public let rating: Int?
+    public let keywords: [String]
+
+    public init(
+        isFavorite: Bool = false,
+        isHidden: Bool = false,
+        creationDate: Date? = nil,
+        location: PhotoCoordinate? = nil,
+        caption: String? = nil,
+        rating: Int? = nil,
+        keywords: [String] = []
+    ) {
+        self.isFavorite = isFavorite
+        self.isHidden = isHidden
+        self.creationDate = creationDate
+        self.location = location
+        self.caption = caption
+        self.rating = rating
+        self.keywords = keywords
+    }
+}
+
+/// Request options for `granny photos edit`.
+public struct PhotosEditRequest: Sendable, Equatable {
+    public let ids: [String]
+    public let title: String?
+    public let favorite: Bool?
+    public let hidden: Bool?
+    public let creationDate: String?
+    public let location: String?
+    public let clearLocation: Bool
+    public let caption: String?
+    public let clearCaption: Bool
+    public let rating: Int?
+    public let addKeywords: [String]
+    public let removeKeywords: [String]
+    public let clearKeywords: Bool
+    public let dryRun: Bool
+    public let libraryPath: String?
+
+    public init(
+        ids: [String],
+        title: String? = nil,
+        favorite: Bool? = nil,
+        hidden: Bool? = nil,
+        creationDate: String? = nil,
+        location: String? = nil,
+        clearLocation: Bool = false,
+        caption: String? = nil,
+        clearCaption: Bool = false,
+        rating: Int? = nil,
+        addKeywords: [String] = [],
+        removeKeywords: [String] = [],
+        clearKeywords: Bool = false,
+        dryRun: Bool = false,
+        libraryPath: String? = nil
+    ) {
+        self.ids = ids
+        self.title = title
+        self.favorite = favorite
+        self.hidden = hidden
+        self.creationDate = creationDate
+        self.location = location
+        self.clearLocation = clearLocation
+        self.caption = caption
+        self.clearCaption = clearCaption
+        self.rating = rating
+        self.addKeywords = addKeywords
+        self.removeKeywords = removeKeywords
+        self.clearKeywords = clearKeywords
+        self.dryRun = dryRun
+        self.libraryPath = libraryPath
+    }
+}
+
+/// Write Receipt for `granny photos edit`.
+public struct PhotoEditReceipt: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let dryRun: Bool
+    public let changedFields: [String]
+    public let before: PhotoEditableSnapshot
+    public let after: PhotoEditableSnapshot
+
+    public init(
+        id: String,
+        dryRun: Bool = false,
+        changedFields: [String],
+        before: PhotoEditableSnapshot,
+        after: PhotoEditableSnapshot
+    ) {
+        self.id = id
+        self.dryRun = dryRun
+        self.changedFields = changedFields
+        self.before = before
+        self.after = after
+    }
+}
+
+/// Write Receipt for `granny photos album <create|add|remove>`.
+public struct PhotoAlbumWriteReceipt: Codable, Sendable, Equatable, Identifiable {
+    public let action: String
+    public let id: String
+    public let title: String
+    public let addedIds: [String]
+    public let alreadyPresentIds: [String]
+    public let removedIds: [String]
+    public let notPresentIds: [String]
+    public let dryRun: Bool
+
+    public init(
+        action: String,
+        id: String,
+        title: String,
+        addedIds: [String] = [],
+        alreadyPresentIds: [String] = [],
+        removedIds: [String] = [],
+        notPresentIds: [String] = [],
+        dryRun: Bool = false
+    ) {
+        self.action = action
+        self.id = id
+        self.title = title
+        self.addedIds = addedIds
+        self.alreadyPresentIds = alreadyPresentIds
+        self.removedIds = removedIds
+        self.notPresentIds = notPresentIds
+        self.dryRun = dryRun
+    }
+}

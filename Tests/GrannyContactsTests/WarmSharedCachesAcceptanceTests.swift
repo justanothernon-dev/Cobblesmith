@@ -1,6 +1,7 @@
 import Foundation
 import GrannyContacts
 import GrannyCore
+import GrannyTestSupport
 import Testing
 
 @Suite("Warm Shared Contacts Cache Acceptance")
@@ -109,17 +110,17 @@ struct WarmSharedCachesAcceptanceTests {
 
         let socketURL = PermissionHostPaths.default(environment: ["HOME": tempHome.path]).socketURL
 
-        let auth = try WarmContactsCLI.run(binaryURL, args: ["authorize"], home: tempHome.path)
+        let auth = try await WarmContactsCLI.run(binaryURL, args: ["authorize"], home: tempHome.path)
         #expect(auth.exitCode == GrannyExitCode.permissionOrGuardBlocked.rawValue)
         #expect(auth.stdout.contains("interactive_tty_required"))
         #expect(!FileManager.default.fileExists(atPath: socketURL.path))
 
-        let directDoctor = try WarmContactsCLI.run(binaryURL, args: ["doctor", "--direct"], home: tempHome.path)
+        let directDoctor = try await WarmContactsCLI.run(binaryURL, args: ["doctor", "--direct"], home: tempHome.path)
         #expect(directDoctor.exitCode == 0)
         #expect(directDoctor.stdout.contains(#""executionMode":"direct""#))
         #expect(!FileManager.default.fileExists(atPath: socketURL.path))
 
-        let version = try WarmContactsCLI.run(binaryURL, args: ["--version"], home: tempHome.path)
+        let version = try await WarmContactsCLI.run(binaryURL, args: ["--version"], home: tempHome.path)
         #expect(version.exitCode == 0 && !FileManager.default.fileExists(atPath: socketURL.path))
 
         let host = Process()
@@ -162,17 +163,10 @@ private enum WarmContactsCLI {
         throw GrannyError(code: "binary_not_found", message: "Built granny executable not found.")
     }
 
-    static func run(_ executable: URL, args: [String], home: String) throws -> (exitCode: Int32, stdout: String) {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = args
-        process.environment = ProcessInfo.processInfo.environment.merging(["HOME": home]) { _, new in new }
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+    static func run(_ executable: URL, args: [String], home: String) async throws -> TestProcessOutput {
+        try await TestProcess.run(
+            executable: executable, arguments: args,
+            environment: ProcessInfo.processInfo.environment.merging(["HOME": home]) { _, new in new }
+        )
     }
 }

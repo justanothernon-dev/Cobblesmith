@@ -1,5 +1,6 @@
 import Foundation
 import GrannyCore
+import GrannyTestSupport
 import Testing
 
 @Suite("Unified Warm Host Cutover, Installer, and Docs Acceptance")
@@ -10,7 +11,7 @@ struct UnifiedHostCutoverAcceptanceTests {
     }
 
     @Test("Legacy trampoline and Messages-only socket host files and CLI subcommands are completely removed")
-    func legacyHostFilesAndSubcommandsRemoved() throws {
+    func legacyHostFilesAndSubcommandsRemoved() async throws {
         let deletedPaths = [
             "Sources/GrannyCore/PermissionHostTrampolineChild.swift",
             "Sources/GrannyCore/PermissionHostTransport.swift",
@@ -40,25 +41,25 @@ struct UnifiedHostCutoverAcceptanceTests {
         }
 
         let binaryURL = try HostTestFixture.grannyExecutable()
-        let rootHelp = try HostTestFixture.runCLI(executable: binaryURL, arguments: ["--help"], home: nil)
+        let rootHelp = try await HostTestFixture.runCLI(executable: binaryURL, arguments: ["--help"], home: nil)
         #expect(rootHelp.exitCode == 0 && rootHelp.stdout.contains("stop-host"))
         #expect(!rootHelp.stdout.contains("serve-host"))
 
-        let messagesHelp = try HostTestFixture.runCLI(
+        let messagesHelp = try await HostTestFixture.runCLI(
             executable: binaryURL, arguments: ["messages", "--help"], home: nil
         )
         #expect(messagesHelp.exitCode == 0)
         #expect(!messagesHelp.stdout.contains("stop-host"))
         #expect(!messagesHelp.stdout.contains("serve-write-host"))
 
-        let removedSubcommand = try HostTestFixture.runCLI(
+        let removedSubcommand = try await HostTestFixture.runCLI(
             executable: binaryURL, arguments: ["messages", "stop-host"], home: nil
         )
         #expect(removedSubcommand.exitCode == GrannyExitCode.usageError.rawValue)
     }
 
     @Test("Installer stops prior hosts cleanly and smoke-tests the unified Permission Host under isolated HOME")
-    func installerSmokeTestsUnifiedHost() throws {
+    func installerSmokeTestsUnifiedHost() async throws {
         let scriptURL = repoRoot.appendingPathComponent("scripts/install-macos.sh")
         let script = try String(contentsOf: scriptURL, encoding: .utf8)
 
@@ -68,12 +69,10 @@ struct UnifiedHostCutoverAcceptanceTests {
         #expect(!script.contains("serve-write-host"))
         #expect(!script.contains("messages-write-host.sock"))
 
-        let syntax = Process()
-        syntax.executableURL = URL(fileURLWithPath: "/bin/bash")
-        syntax.arguments = ["-n", scriptURL.path]
-        try syntax.run()
-        syntax.waitUntilExit()
-        #expect(syntax.terminationStatus == 0)
+        let syntax = try await TestProcess.run(
+            executable: URL(fileURLWithPath: "/bin/bash"), arguments: ["-n", scriptURL.path]
+        )
+        #expect(syntax.exitCode == 0)
     }
 
     @Test("Glossary, ADR 0004, README, and Shipped Skills match unified warm Permission Host with zero private data")
