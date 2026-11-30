@@ -15,7 +15,7 @@ struct RemindersCLI: ParsableCommand {
             ListCreate.self, ListUpdate.self, ListDelete.self, ListPin.self, ListUnpin.self,
             SectionCreate.self, SectionRename.self, SectionDelete.self, SectionReorder.self,
             GroupCreate.self, GroupUpdate.self, GroupReorder.self, GroupDelete.self,
-            SmartListCLI.self, TemplateCLI.self, Restore.self
+            SmartListCLI.self, TemplateCLI.self, Restore.self, ReapSmoke.self
         ]
     )
 }

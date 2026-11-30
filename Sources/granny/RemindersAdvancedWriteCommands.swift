@@ -223,4 +223,37 @@ extension RemindersCLI {
             try await service.restore(id: id, toList: toList, account: account, dryRun: dryRun)
         }
     }
+
+    struct ReapSmoke: WarmHostCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "reap-smoke",
+            abstract: "Remove orphaned granny-ci-smoke-* disposable test containers.",
+            shouldDisplay: false
+        )
+        var usesSerializedWriteLane: Bool { true }
+        @OptionGroup var options: GrannyOptions
+        @Option(help: "Disposable smoke prefix (must begin with granny-ci-smoke-).")
+        var prefix: String = RemindersSmokeReaper.requiredPrefix
+
+        func rendered(
+            executionMode: DoctorExecutionMode,
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
+        ) async throws -> PermissionHostOneShotResult {
+            let config = try host?.context.config ?? GrannyConfigLoader.load()
+            let service = RemindersWriteService(
+                actor: host?.services.remindersActor ?? RemindersSerialActor(),
+                contactResolver: host?.services.contactResolver,
+                config: config.reminders
+            )
+            let report = try await service.reapSmokeOrphans(prefix: prefix)
+            return try render(
+                meta: RemindersMeta(command: "reminders reap-smoke"),
+                results: [report],
+                exitCode: .success,
+                preservingFalseFor: [],
+                preservingEmptyArraysFor: ["templatesRemoved", "smartListsRemoved", "listsRemoved", "groupsRemoved"]
+            )
+        }
+    }
 }
