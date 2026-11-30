@@ -288,10 +288,11 @@ private enum Stage1CatalogSupport {
         process.arguments = arguments
         let outPipe = Pipe()
         process.standardOutput = outPipe
-        process.standardError = Pipe()
+        process.standardError = FileHandle.nullDevice
         try process.run()
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        let text = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let text = String(data: outData, encoding: .utf8) ?? ""
         return (process.terminationStatus, text)
     }
 

@@ -75,14 +75,16 @@ struct PhotosStage3SkillAndDocsAcceptanceTests {
     }
 
     @Test("Installer bundles native photos Shipped Skill into Granny.app and honors --no-link-skills")
-    func installerBundlesNativePhotosSkillAndRespectsNoLinkSkills() throws {
+    func installerBundlesNativePhotosSkillAndRespectsNoLinkSkills() async throws {
         guard let binDir = Stage3PackagingSupport.prebuiltBinDir(repoRoot: repoRoot) else {
             Issue.record("Expected built granny binary before Stage 3 installer check")
             return
         }
         let standaloneHome = try Stage3PackagingSupport.makeTempHome(prefix: "granny-s3-standalone")
         defer { try? FileManager.default.removeItem(at: standaloneHome) }
-        try Stage3PackagingSupport.runInstaller(repoRoot: repoRoot, binDir: binDir, home: standaloneHome, extraArgs: [])
+        try await Stage3PackagingSupport.runInstaller(
+            repoRoot: repoRoot, binDir: binDir, home: standaloneHome, extraArgs: []
+        )
 
         let bundledRel = "Applications/Granny.app/Contents/Resources/skills/photos/SKILL.md"
         let bundled = standaloneHome.appendingPathComponent(bundledRel)
@@ -98,7 +100,7 @@ struct PhotosStage3SkillAndDocsAcceptanceTests {
 
         let pluginHome = try Stage3PackagingSupport.makeTempHome(prefix: "granny-s3-plugin")
         defer { try? FileManager.default.removeItem(at: pluginHome) }
-        try Stage3PackagingSupport.runInstaller(
+        try await Stage3PackagingSupport.runInstaller(
             repoRoot: repoRoot, binDir: binDir, home: pluginHome, extraArgs: ["--no-link-skills"]
         )
         #expect(FileManager.default.fileExists(
@@ -127,24 +129,34 @@ private enum Stage3PackagingSupport {
         return url
     }
 
-    static func runInstaller(repoRoot: URL, binDir: URL, home: URL, extraArgs: [String]) throws {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
-        let scriptPath = repoRoot.appendingPathComponent("scripts/install-macos.sh").path
-        proc.arguments = [scriptPath, "--sign-identity", "-"] + extraArgs
-        var env = ProcessInfo.processInfo.environment
-        env["HOME"] = home.path
-        env["GRANNY_PREBUILT_BIN_DIR"] = binDir.path
-        env["GRANNY_SKIP_LAUNCHSERVICES_SMOKE"] = "1"
-        let localBin = home.appendingPathComponent(".local/bin").path
-        env["PATH"] = "\(localBin):/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        proc.environment = env
-        let errPipe = Pipe()
-        proc.standardOutput = Pipe()
-        proc.standardError = errPipe
-        try proc.run()
-        proc.waitUntilExit()
-        let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        #expect(proc.terminationStatus == 0, "Installer failed: \(errText)")
+    static func runInstaller(repoRoot: URL, binDir: URL, home: URL, extraArgs: [String]) async throws {
+        let result: (Int32, String) = try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let proc = Process()
+                    proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+                    let scriptPath = repoRoot.appendingPathComponent("scripts/install-macos.sh").path
+                    proc.arguments = [scriptPath, "--sign-identity", "-"] + extraArgs
+                    var env = ProcessInfo.processInfo.environment
+                    env["HOME"] = home.path
+                    env["GRANNY_PREBUILT_BIN_DIR"] = binDir.path
+                    env["GRANNY_SKIP_LAUNCHSERVICES_SMOKE"] = "1"
+                    let localBin = home.appendingPathComponent(".local/bin").path
+                    env["PATH"] = "\(localBin):/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+                    proc.environment = env
+                    let errPipe = Pipe()
+                    proc.standardOutput = FileHandle.nullDevice
+                    proc.standardError = errPipe
+                    try proc.run()
+                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    proc.waitUntilExit()
+                    let errString = String(data: errData, encoding: .utf8) ?? ""
+                    continuation.resume(returning: (proc.terminationStatus, errString))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        #expect(result.0 == 0, "Installer failed: \(result.1)")
     }
 }

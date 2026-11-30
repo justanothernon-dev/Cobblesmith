@@ -150,9 +150,11 @@ struct PhotosHardeningUnitTests {
 }
 
 extension PhotosHardeningUnitTests {
-    @Test(arguments: [["import", "frame.jpg"], ["edit", "asset", "--favorite"], ["album", "create", "Album"],
-                      ["album", "add", "album", "asset"], ["album", "remove", "album", "asset"]])
-    func hostedWriteLanes(arguments: [String]) async throws {
+    @Test func hostedWriteLanes() async throws {
+        let cases: [[String]] = [
+            ["import", "frame.jpg"], ["edit", "asset", "--favorite"], ["album", "create", "Album"],
+            ["album", "add", "album", "asset"], ["album", "remove", "album", "asset"]
+        ]
         let home = URL(fileURLWithPath: "/tmp/photos-\(UUID().uuidString.prefix(8))")
         let environment = ["HOME": home.path, "GRANNY_BUILD_COMMIT": "fixture",
                            "GRANNY_APP_BUNDLE": home.appendingPathComponent("absent.app").path]
@@ -164,10 +166,12 @@ extension PhotosHardeningUnitTests {
         defer { try? FileManager.default.removeItem(at: home) }
         try host.start()
         do {
-            for dryRun in [false, true] {
-                let args = ["photos"] + arguments + (dryRun ? ["--dry-run"] : [])
-                let lane = try Self.cli(args, environment: environment)
-                #expect(lane == (dryRun ? "concurrent" : PermissionHostWireRequest.Lane.serializedWrite.rawValue))
+            for arguments in cases {
+                for dryRun in [false, true] {
+                    let args = ["photos"] + arguments + (dryRun ? ["--dry-run"] : [])
+                    let lane = try await Self.cli(args, environment: environment)
+                    #expect(lane == (dryRun ? "concurrent" : PermissionHostWireRequest.Lane.serializedWrite.rawValue))
+                }
             }
         } catch {
             await host.stop()
@@ -176,20 +180,39 @@ extension PhotosHardeningUnitTests {
         await host.stop()
     }
 
-    private static func cli(_ args: [String], environment: [String: String]) throws -> String {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        let process = Process()
-        process.executableURL = root.appendingPathComponent(".build/debug/granny")
-        process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
-        process.arguments = args
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        try process.run()
-        let output = try pipe.fileHandleForReading.readToEnd() ?? Data()
-        process.waitUntilExit()
-        try #require(process.terminationStatus == 0)
-        return try #require(String(data: output, encoding: .utf8))
+    private static func cli(_ args: [String], environment: [String: String]) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                        .deletingLastPathComponent().deletingLastPathComponent()
+                    let candidates = [
+                        root.appendingPathComponent(".build/debug/granny"),
+                        root.appendingPathComponent(".build/arm64-apple-macosx/debug/granny")
+                    ]
+                    let bin = candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+                    guard let binary = bin else {
+                        throw GrannyError(code: "missing_binary", message: "granny debug binary not found")
+                    }
+                    let process = Process()
+                    process.executableURL = binary
+                    process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
+                    process.arguments = args
+                    let pipe = Pipe()
+                    process.standardOutput = pipe
+                    process.standardError = FileHandle.nullDevice
+                    try process.run()
+                    let output = pipe.fileHandleForReading.readDataToEndOfFile()
+                    process.waitUntilExit()
+                    guard process.terminationStatus == 0, let text = String(data: output, encoding: .utf8) else {
+                        throw GrannyError(code: "cli_failed", message: "Exit \(process.terminationStatus)")
+                    }
+                    continuation.resume(returning: text)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 }
 
