@@ -104,7 +104,7 @@ public enum RemindersSmokeReaper {
     private static func reapGroups(prefix: String, store: any RemindersPrivateStore) -> [String] {
         var removed: [String] = []
         for group in (try? store.groups()) ?? [] where hasPrefix(group.title, prefix: prefix) {
-            if (try? store.deleteGroup(id: group.id, deleteLists: true)) != nil {
+            if (try? store.deleteGroup(id: group.id, deleteLists: false)) != nil {
                 removed.append(group.title)
             }
         }

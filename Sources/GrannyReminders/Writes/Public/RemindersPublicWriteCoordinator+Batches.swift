@@ -45,6 +45,12 @@ extension RemindersPublicWriteCoordinator {
         }
         try await requireAccess()
         let resolved = try await resolveBatch(request)
+        if let guardFailure = resolved.compactMap({ entry -> GrannyError? in
+            if case let .failure(err) = entry.1, err.exitCode == .permissionOrGuardBlocked { return err }
+            return nil
+        }).first {
+            throw guardFailure
+        }
         if resolved.count == 1, case let .failure(error) = resolved[0].1 { throw error }
         var receipts: [ReminderWriteReceipt] = []
         for (raw, result) in resolved {
@@ -72,21 +78,26 @@ extension RemindersPublicWriteCoordinator {
         if let title = request.matchTitle {
             var listId: String?
             if let list = request.list {
-                listId = try RemindersWriteTargets.list(list, account: nil, in: try await run { try $0.lists() }).id
+                listId = try await scopedList(list).id
+            }
+            let visible = items.filter {
+                listId != nil || policy.allows(.init(id: $0.listId, title: $0.listTitle, account: $0.account))
             }
             let item = try RemindersWriteTargets.reminder(
                 id: nil,
                 title: title,
                 listId: listId,
                 completedState: request.action == "uncomplete",
-                in: items
+                in: visible
             )
+            try policy.requireAllowed(.init(id: item.listId, title: item.listTitle, account: item.account))
             return [(title, .success(item))]
         }
         var seen = Set<String>()
         return request.targets.compactMap { raw in
             do {
                 let item = try RemindersWriteTargets.reminder(id: raw, in: items)
+                try policy.requireAllowed(.init(id: item.listId, title: item.listTitle, account: item.account))
                 return seen.insert(item.id).inserted ? (raw, .success(item)) : nil
             } catch {
                 return (raw, .failure(RemindersRuntimeBridge.translateError(error)))

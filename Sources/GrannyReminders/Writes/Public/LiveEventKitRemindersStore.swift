@@ -217,8 +217,15 @@ extension LiveEventKitRemindersStore {
             throw writeError(error)
         }
         guard reminder.calendar != nil else {
-            throw GrannyError(code: "reminder_save_unverified", message: "The saved Reminder has no list afterwards.",
-                              exitCode: .runtimeOrUncertainFailure)
+            let liveId = RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
+                ?? reminder.calendarItemIdentifier
+            throw GrannyError(
+                code: "reminder_save_unverified",
+                message: "The saved Reminder (\(liveId)) has no list afterwards.",
+                exitCode: .runtimeOrUncertainFailure,
+                retrySafe: false,
+                nextCommand: "granny reminders get \(liveId)"
+            )
         }
     }
 

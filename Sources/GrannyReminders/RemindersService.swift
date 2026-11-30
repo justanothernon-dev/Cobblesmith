@@ -176,8 +176,7 @@ public struct RemindersWriteService: Sendable {
         completed: Bool,
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        try await publicWrites.checkBatchScope(targets, title: matchTitle, list: list, completed: !completed)
-        return try await publicWrites.setCompleted(ReminderBatchRequest(
+        try await publicWrites.setCompleted(ReminderBatchRequest(
             action: completed ? "complete" : "uncomplete", targets: targets, matchTitle: matchTitle, list: list,
             dryRun: dryRun
         ), completed: completed)
@@ -189,8 +188,7 @@ public struct RemindersWriteService: Sendable {
         list: String? = nil,
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        try await publicWrites.checkBatchScope(targets, title: matchTitle, list: list, completed: false)
-        return try await publicWrites.delete(ReminderBatchRequest(
+        try await publicWrites.delete(ReminderBatchRequest(
             action: "delete", targets: targets, matchTitle: matchTitle, list: list, dryRun: dryRun
         ))
     }

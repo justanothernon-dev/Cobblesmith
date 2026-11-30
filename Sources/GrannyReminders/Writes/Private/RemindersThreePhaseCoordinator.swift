@@ -32,7 +32,16 @@ extension RemindersPublicWriteCoordinator {
         publicWrite: @escaping @Sendable (any RemindersPublicStore) throws -> ReminderRecord
     ) async throws -> RemindersWriteOutput {
         try await run { store in
-            let record = try publicWrite(store)
+            let record: ReminderRecord
+            do {
+                record = try publicWrite(store)
+            } catch let error as GrannyError where error.code == "reminder_save_unverified" {
+                let savedId = error.nextCommand?.split(separator: " ").last.map(String.init) ?? ""
+                return uncertain(
+                    action: draft.action, id: savedId, committed: draft.changes.map(\.field),
+                    failed: ["readback"] + fields, error: error
+                )
+            }
             var full = record
             if var plan, let privateStore {
                 plan.reminderId = record.id

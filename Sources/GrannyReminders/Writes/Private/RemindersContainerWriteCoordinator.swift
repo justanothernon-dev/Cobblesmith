@@ -72,23 +72,4 @@ extension RemindersPublicWriteCoordinator {
             return result.receipt(id: section.id, title: section.title, deleted: true)
         }
     }
-
-    func checkBatchScope(_ ids: [String], title: String?, list: String?, completed: Bool) async throws {
-        guard config?.lists != nil || config?.excludeLists?.isEmpty == false else { return }
-        try await requireAccess()
-        let items = try await run { try $0.reminders(includeCompleted: true) }
-        let records: [ReminderRecord]
-        if let title {
-            var listId: String?
-            if let list { listId = try await scopedList(list).id }
-            records = [
-                try RemindersWriteTargets.reminder(
-                    id: nil, title: title, listId: listId,
-                    completedState: completed, in: items)
-            ]
-        } else {
-            records = ids.compactMap { try? RemindersWriteTargets.reminder(id: $0, in: items) }
-        }
-        for item in records { try policy.requireAllowed(.init(id: item.listId, title: item.listTitle)) }
-    }
 }
