@@ -35,12 +35,11 @@ enum PhotosPathSafety {
         }
         let lexical = URL(fileURLWithPath: rawPath).standardizedFileURL
         let resolved = resolvingExistingPrefix(lexical)
-        let home = homeDirectory.standardizedFileURL
-        let guarded = [
-            home.appendingPathComponent("Library/Messages"),
-            home.appendingPathComponent("Library/Group Containers"),
-            systemLibrary.standardizedFileURL
-        ]
+        let accountHome = FileManager.default.homeDirectoryForCurrentUser
+        let homes = Set([homeDirectory, GrannyPaths.homeDirectoryURL(), accountHome])
+        let guarded = homes.flatMap { home in
+            ["Messages", "Group Containers", "Containers"].map { home.appendingPathComponent("Library/" + $0) }
+        } + [systemLibrary.standardizedFileURL]
         let guardedPaths = Set(guarded.flatMap { [$0.path, resolvingExistingPrefix($0).path] })
         for candidate in [lexical.path, resolved.path] {
             if let root = guardedPaths.first(where: { isInside(candidate, root: $0) }) {
@@ -92,9 +91,40 @@ enum PhotosPathSafety {
             pending.insert(existing.lastPathComponent, at: 0)
             existing.deleteLastPathComponent()
         }
-        var resolved = existing.resolvingSymlinksInPath()
+        // Foundation normalizes /private/var back to /var. Keep the physical spelling for no-follow traversal.
+        guard let path = realpath(existing.path, nil) else { return url }
+        defer { free(path) }
+        var resolved = URL(fileURLWithPath: String(cString: path))
         for component in pending { resolved.appendPathComponent(component) }
-        return resolved.standardizedFileURL
+        return resolved
+    }
+
+    /// Opens every component relative to its verified parent so a later symlink cannot redirect publication.
+    static func openOutputDirectory(_ url: URL) throws -> Int32 {
+        let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        var parent = open("/", flags)
+        guard parent >= 0 else { throw POSIXError(.EIO) }
+        do {
+            for name in url.pathComponents.dropFirst() {
+                var next = openat(parent, name, flags)
+                if next < 0, errno == ENOENT {
+                    guard mkdirat(parent, name, 0o755) == 0 || errno == EEXIST else { throw directoryError() }
+                    next = openat(parent, name, flags)
+                }
+                guard next >= 0 else { throw directoryError() }
+                close(parent)
+                parent = next
+            }
+            return parent
+        } catch {
+            close(parent)
+            throw error
+        }
+    }
+
+    private static func directoryError() -> GrannyError {
+        GrannyError(code: "protected_output_path", message: "Cannot safely open the export directory.",
+                   exitCode: .permissionOrGuardBlocked)
     }
 
     private static func isInside(_ path: String, root: String) -> Bool {

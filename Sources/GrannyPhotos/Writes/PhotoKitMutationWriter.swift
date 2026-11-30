@@ -34,12 +34,10 @@ struct PhotoEditPlan {
             return date
         }
         coordinate = try request.location.map { value in
-            let parts = value.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-            guard parts.count == 2, let latitude = Double(parts[0]), let longitude = Double(parts[1]),
-                  (-90...90).contains(latitude), (-180...180).contains(longitude) else {
+            guard let coordinate = PhotoCoordinate.parse(value) else {
                 throw PhotosErrorTranslator.usage("Supply --location as latitude,longitude in degrees.")
             }
-            return PhotoCoordinate(latitude: latitude, longitude: longitude)
+            return coordinate
         }
         guard requiresExtendedEdits || request.favorite != nil || request.hidden != nil || date != nil
                 || coordinate != nil || request.clearLocation else {
@@ -95,7 +93,7 @@ extension PhotoKitWriteDriver {
         refetch: @Sendable ([String]) throws -> [PhotoEngineAssetRecord]
     ) async throws -> [PhotoEngineAssetRecord] {
         let ids = mutations.map(\.id)
-        let assets = try fetchAssets(ids)
+        let assets = try PhotoKitAssetLookup.require(ids)
         for asset in assets where !asset.canPerform(.properties) {
             throw PhotosErrorTranslator.lockedAsset(asset.localIdentifier)
         }

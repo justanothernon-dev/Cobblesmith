@@ -13,7 +13,7 @@ extension PhotoKitWriteDriver {
             if let album, placement == nil { throw PhotosErrorTranslator.lockedAlbum(album.localIdentifier) }
             let placeholders = captures.compactMap { $0.stage() }
             placement?.addAssets(placeholders as NSArray)
-            return placeholders.map { PhotosLibraryIdentityBridge.assetUUID($0.localIdentifier) }
+            return placeholders.map(\.localIdentifier)
         }
         guard ids.count == units.count else { throw PhotosErrorTranslator.uncertain("the imported Media Assets") }
         return ids

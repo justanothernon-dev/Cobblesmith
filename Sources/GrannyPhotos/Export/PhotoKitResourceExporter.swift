@@ -13,7 +13,7 @@ enum PhotoKitResourceExporter {
         allowNetwork: Bool,
         timeoutSeconds: Double
     ) async throws -> Bool {
-        let asset = try PhotoKitExportDriver.fetchAsset(assetID)
+        let asset = try PhotoKitAssetLookup.require([assetID])[0]
         let resources = PHAssetResource.assetResources(for: asset)
         // Must match the descriptor IDs built in `LivePhotosLibraryEngine.mapAsset`.
         guard let resource = resources.enumerated().first(where: { index, res in
@@ -25,6 +25,7 @@ enum PhotoKitResourceExporter {
                 exitCode: .notFound
             )
         }
+        try Task.checkCancellation()
         let sink = try ResourceFileSink(url: destinationURL)
         let downloading = PhotoKitFlag()
         let options = PHAssetResourceRequestOptions()
@@ -42,11 +43,10 @@ enum PhotoKitResourceExporter {
                 gate.finish(.success(downloading.value))
             }
         }
-        gate.armTimeout(seconds: timeoutSeconds) {
+        return try await gate.value(timeoutSeconds: timeoutSeconds) {
             PHAssetResourceManager.default().cancelDataRequest(requestID)
             _ = sink.close()
         }
-        return try await withCheckedThrowingContinuation { gate.install($0) }
     }
 }
 

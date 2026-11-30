@@ -66,13 +66,11 @@ struct PhotosLibraryDiscovery {
         }
         let spotlight = try config.spotlightLibraryPaths ?? (sources.isEmpty ? spotlightPaths() : [])
         for path in spotlight { add(URL(fileURLWithPath: path), from: "spotlight") }
-        return try sources.keys.sorted().map { path in
+        return sources.keys.sorted().map { path in
             let url = URL(fileURLWithPath: path)
             // Preserve inaccessible candidates so opening the database can report Full Disk Access accurately.
             let missing = access(path, F_OK) != 0 && (errno == ENOENT || errno == ENOTDIR)
-            let model = missing ? nil : try PhotosSQLiteStore.read(library: url) { store in
-                try PhotosSchemaResolver(store).modelVersion
-            }
+            let model = missing ? nil : try? PhotosSQLiteStore.read(library: url, PhotosSchemaResolver.modelVersion)
             return PhotoLibraryInfo(path: path, name: url.deletingPathExtension().lastPathComponent,
                                     isSystemLibrary: path == system?.path, exists: !missing, modelVersion: model,
                                     sources: sources[path, default: []].sorted())
@@ -89,18 +87,28 @@ struct PhotosLibraryDiscovery {
 
     private func spotlightPaths() throws -> [String] {
         let process = Process()
-        let pipe = Pipe()
+        // A temporary, unlinked stream lets mdfind finish even when its results exceed pipe capacity.
+        guard let output = tmpfile() else { throw POSIXError(.EIO) }
+        defer { fclose(output) }
+        let handle = FileHandle(fileDescriptor: fileno(output), closeOnDealloc: false)
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
         process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
         process.arguments = ["-0", "kMDItemFSName == '*.photoslibrary'cd"]
-        process.standardOutput = pipe
+        process.standardOutput = handle
         process.standardError = FileHandle.nullDevice
         try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        guard finished.wait(timeout: .now() + 5) == .success else {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            throw GrannyError(code: "spotlight_unavailable", message: "Spotlight search timed out.",
+                              exitCode: .runtimeOrUncertainFailure)
+        }
         guard process.terminationStatus == 0 else {
             throw GrannyError(code: "spotlight_unavailable", message: "Spotlight could not search for Photo Libraries.",
                               exitCode: .runtimeOrUncertainFailure)
         }
+        try handle.seek(toOffset: 0)
+        let data = try handle.readToEnd() ?? Data()
         return data.split(separator: 0).compactMap { String(bytes: $0, encoding: .utf8) }
     }
 }

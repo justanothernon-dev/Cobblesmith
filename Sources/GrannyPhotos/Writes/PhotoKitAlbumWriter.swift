@@ -60,7 +60,7 @@ extension PhotoKitWriteDriver {
 
     private static func changeMembers(_ ids: [String], albumID: String, adding: Bool) async throws {
         let album = try collection(albumID, operation: adding ? .addContent : .removeContent)
-        let assets = try fetchAssets(ids)
+        let assets = try PhotoKitAssetLookup.require(ids)
         try await changes { () throws(GrannyError) in
             guard let change = PHAssetCollectionChangeRequest(for: album) else {
                 throw PhotosErrorTranslator.lockedAlbum(albumID)

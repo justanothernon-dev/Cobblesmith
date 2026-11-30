@@ -17,10 +17,24 @@ enum PhotoKitPreviewExporter {
         allowNetwork: Bool,
         timeoutSeconds: Double
     ) async throws -> PhotoPreviewRenderResult {
-        let asset = try PhotoKitExportDriver.fetchAsset(assetID)
+        let asset = try PhotoKitAssetLookup.require([assetID])[0]
+        let deadline = ProcessInfo.processInfo.systemUptime + timeoutSeconds
+        do {
+            return try await request(asset, mode: .highQualityFormat, allowNetwork: allowNetwork, deadline: deadline)
+        } catch let error as GrannyError where !allowNetwork && error.code == "icloud_download_required" {
+            return try await request(asset, mode: .fastFormat, allowNetwork: false, deadline: deadline)
+        }
+    }
+
+    private static func request(
+        _ asset: PHAsset, mode: PHImageRequestOptionsDeliveryMode, allowNetwork: Bool, deadline: TimeInterval
+    ) async throws -> PhotoPreviewRenderResult {
+        try Task.checkCancellation()
+        let timeoutSeconds = deadline - ProcessInfo.processInfo.systemUptime
+        guard timeoutSeconds > 0 else { throw PhotoKitExportDriver.timedOut() }
         let downloading = PhotoKitFlag()
         let options = PHImageRequestOptions()
-        options.deliveryMode = .highQualityFormat
+        options.deliveryMode = mode
         options.resizeMode = .fast
         options.isSynchronous = false
         options.isNetworkAccessAllowed = allowNetwork
@@ -32,26 +46,31 @@ enum PhotoKitPreviewExporter {
             contentMode: .aspectFit,
             options: options
         ) { image, info in
-            gate.finish(result(image: image, info: info, allowNetwork: allowNetwork, downloaded: downloading.value))
+            if allowNetwork, image != nil, info?[PHImageResultIsDegradedKey] as? Bool == true,
+               info?[PHImageErrorKey] == nil { return }
+            gate.finish(result(image: image, info: info, allowNetwork: allowNetwork,
+                               fastPreview: mode == .fastFormat, downloaded: downloading.value))
         }
-        gate.armTimeout(seconds: timeoutSeconds) {
+        return try await gate.value(timeoutSeconds: timeoutSeconds) {
             PHImageManager.default().cancelImageRequest(requestID)
         }
-        return try await withCheckedThrowingContinuation { gate.install($0) }
     }
 
     private static func result(
         image: NSImage?,
         info: [AnyHashable: Any]?,
         allowNetwork: Bool,
+        fastPreview: Bool,
         downloaded: Bool
     ) -> Result<PhotoPreviewRenderResult, Error> {
         if let error = info?[PHImageErrorKey] as? Error {
             return .failure(PhotoKitExportDriver.classify(error))
         }
-        let inCloud = (info?[PHImageResultIsInCloudKey] as? Bool) == true
+        if info?[PHImageCancelledKey] as? Bool == true { return .failure(CancellationError()) }
         guard let image else {
-            if inCloud && !allowNetwork { return .failure(PhotoKitExportDriver.cloudDownloadRequired()) }
+            if !allowNetwork {
+                return .failure(PhotosErrorTranslator.downloadRequired(remediation: PhotoKitExportDriver.downloadHint))
+            }
             return .failure(GrannyError(
                 code: "export_failed",
                 message: "PhotoKit returned no preview image.",
@@ -65,18 +84,19 @@ enum PhotoKitPreviewExporter {
                 exitCode: .runtimeOrUncertainFailure
             ))
         }
-        let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) == true
+        let degraded = fastPreview || (info?[PHImageResultIsDegradedKey] as? Bool) == true
         return .success(PhotoPreviewRenderResult(jpegData: jpeg, degraded: degraded, downloadedFromCloud: downloaded))
     }
 
-    private static func jpegData(_ image: NSImage) -> Data? {
+    static func jpegData(_ image: NSImage) -> Data? {
         var rect = CGRect(origin: .zero, size: image.size)
         guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             data, UTType.jpeg.identifier as CFString, 1, nil
         ) else { return nil }
-        let properties = [kCGImageDestinationLossyCompressionQuality: jpegQuality] as CFDictionary
+        let properties = [kCGImageDestinationLossyCompressionQuality: jpegQuality,
+                          kCGImageDestinationImageMaxPixelSize: maxDimension] as CFDictionary
         CGImageDestinationAddImage(destination, cgImage, properties)
         return CGImageDestinationFinalize(destination) ? data as Data : nil
     }

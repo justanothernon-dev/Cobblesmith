@@ -6,8 +6,13 @@ extension PhotosService {
         try await write("import", libraryPath: request.libraryPath, dryRun: request.dryRun) { library in
             let album = try request.album.map { try resolveAlbum($0) }
             let groups = try await PhotosInputPairGrouper.units(paths: request.paths, noPair: request.noPair)
-            let matches = request.allowDuplicate ? [:] : try PhotosImportDeduplicator.matches(groups, library: library)
-            let pending = groups.filter { matches[$0.primary.url] == nil }
+            let digests = PhotosImportDeduplicator.Digests()
+            let matches = request.allowDuplicate ? [:]
+                : try PhotosImportDeduplicator.matches(groups, library: library, digests: digests)
+            let unmatched = groups.filter { matches[$0.primary.url] == nil }
+            let duplicates = request.allowDuplicate ? [:]
+                : try PhotosImportDeduplicator.batchDuplicates(unmatched, digests: digests)
+            let pending = unmatched.filter { duplicates[$0.primary.url] == nil }
             var created: [URL: String] = [:]
             if !request.dryRun, !pending.isEmpty {
                 let ids = try await libraryEngine.createAssets(units: pending.map(\.input), targetAlbumID: album?.id)
@@ -15,19 +20,22 @@ extension PhotosService {
                       let records = try? requireAssets(ids), records.count == ids.count else {
                     throw PhotosErrorTranslator.uncertain("the imported Media Assets")
                 }
+                let canonicalIDs = ids.map(PhotosLibraryIdentityBridge.assetUUID)
                 if let album {
-                    try verifyMembership(ids, albumID: album.id, adding: true)
+                    try verifyMembership(canonicalIDs, albumID: album.id, adding: true)
                 }
-                created = Dictionary(uniqueKeysWithValues: zip(pending.map(\.primary.url), ids))
+                created = Dictionary(uniqueKeysWithValues: zip(pending.map(\.primary.url), canonicalIDs))
             }
             return groups.map { group in
                 let unit = group.input
                 let match = matches[group.primary.url]
+                let duplicate = duplicates[group.primary.url]
                 return PhotoImportReceipt(
-                    status: match != nil ? .skipped : (request.dryRun ? .previewed : .imported),
+                    status: match != nil || duplicate != nil ? .skipped : (request.dryRun ? .previewed : .imported),
                     unitKind: unit.unitKind, sourcePaths: unit.resources.map(\.fileURL.path),
-                    id: created[group.primary.url], albumId: album?.id, duplicateOf: match?.id,
-                    matchKind: match?.kind, dryRun: request.dryRun
+                    id: created[group.primary.url], albumId: album?.id,
+                    duplicateOf: match?.id ?? duplicate.flatMap { created[$0] },
+                    matchKind: match?.kind ?? (duplicate == nil ? nil : .sha256), dryRun: request.dryRun
                 )
             }
         }
@@ -56,7 +64,9 @@ extension PhotosService {
             let previews = assets.map { edit.receipt($0) }
             let changes = previews.filter { !$0.changedFields.isEmpty }
             guard !request.dryRun, !changes.isEmpty else { return previews }
-            let updated = try await libraryEngine.applyAssetEdits(changes.map { edit.mutation($0.id) })
+            let changedIDs = Set(changes.map(\.id))
+            let mutations = assets.filter { changedIDs.contains($0.id) }.map { edit.mutation($0.localIdentifier) }
+            let updated = try await libraryEngine.applyAssetEdits(mutations)
             let snapshots = Dictionary(updated.map { ($0.id, $0.snapshot) }, uniquingKeysWith: { first, _ in first })
             guard updated.count == changes.count, changes.allSatisfy({ change in
                 snapshots[change.id].map { edit.verified($0, expected: change.after) } == true
@@ -107,16 +117,19 @@ extension PhotosService {
         let action = adding ? "add" : "remove"
         return try await write("album \(action)", libraryPath: libraryPath, dryRun: dryRun) { _ in
             let album = try resolveAlbum(query)
-            let wanted = try requireAssets(ids).map(\.id)
+            let assets = try requireAssets(ids)
+            let wanted = assets.map(\.id)
             let members = Set(album.memberAssetIds)
             let present = wanted.filter { members.contains($0) }
             let absent = wanted.filter { !members.contains($0) }
             let changes = adding ? absent : present
             if !dryRun, !changes.isEmpty {
+                let changedIDs = Set(changes)
+                let localIDs = assets.filter { changedIDs.contains($0.id) }.map(\.localIdentifier)
                 if adding {
-                    try await libraryEngine.addAssets(changes, toAlbumID: album.id)
+                    try await libraryEngine.addAssets(localIDs, toAlbumID: album.id)
                 } else {
-                    try await libraryEngine.removeAssets(changes, fromAlbumID: album.id)
+                    try await libraryEngine.removeAssets(localIDs, fromAlbumID: album.id)
                 }
                 try verifyMembership(wanted, albumID: album.id, adding: adding)
             }
@@ -164,8 +177,7 @@ extension PhotosService {
 
     private func requireAssets(_ ids: [String]) throws -> [PhotoEngineAssetRecord] {
         guard !ids.isEmpty else { throw PhotosErrorTranslator.usage("Supply at least one Media Asset ID.") }
-        var seen: Set<String> = []
-        let distinct = ids.filter { seen.insert(PhotosLibraryIdentityBridge.assetUUID($0)).inserted }
+        let distinct = PhotosLibraryIdentityBridge.preferredAssetIDs(ids)
         let records = try libraryEngine.fetchAssets(ids: distinct)
         let byID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return try distinct.map {

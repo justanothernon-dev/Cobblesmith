@@ -65,6 +65,11 @@ public struct PhotosMeta: Codable, Sendable, Equatable {
 /// Typed output returned by `PhotosService` operations.
 public struct PhotosOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable {
     public let meta: PhotosMeta
+    package var preservedFalseKeys: Set<String> {
+        ["isSystemLibrary", "isBurstPick", "exists", "degraded", "dryRun", "retrySafe",
+         "flashFired", "downloadedFromCloud"]
+    }
+
     public let results: [Item]
     public let exitCode: GrannyExitCode
 
@@ -98,6 +103,20 @@ public struct PhotoCoordinate: Codable, Sendable, Equatable {
     public init(latitude: Double, longitude: Double) {
         self.latitude = latitude
         self.longitude = longitude
+    }
+}
+
+extension PhotoCoordinate {
+    static func parse(_ text: String) -> Self? {
+        let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 2, let lat = Double(parts[0].trimmingCharacters(in: .whitespacesAndNewlines)),
+              let lon = Double(parts[1].trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        return validated(latitude: lat, longitude: lon)
+    }
+
+    static func validated(latitude: Double, longitude: Double) -> Self? {
+        guard (-90...90).contains(latitude), (-180...180).contains(longitude) else { return nil }
+        return Self(latitude: latitude, longitude: longitude)
     }
 }
 

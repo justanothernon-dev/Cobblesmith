@@ -27,6 +27,7 @@ public struct PhotoEngineResourceDescriptor: Sendable, Equatable {
 /// Asset record surfaced by `PhotosLibraryEngine` for `export`, `edit`, and `album`.
 public struct PhotoEngineAssetRecord: Sendable, Equatable {
     public let id: String
+    var localIdentifier: String
     public let isEdited: Bool
     public let isLivePhoto: Bool
     public let isRawPair: Bool
@@ -46,6 +47,7 @@ public struct PhotoEngineAssetRecord: Sendable, Equatable {
         resources: [PhotoEngineResourceDescriptor] = []
     ) {
         self.id = id
+        self.localIdentifier = id
         self.isEdited = isEdited
         self.isLivePhoto = isLivePhoto
         self.isRawPair = isRawPair

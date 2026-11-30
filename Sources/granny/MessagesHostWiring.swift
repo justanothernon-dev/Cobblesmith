@@ -78,10 +78,11 @@ struct MessagesHostWiring: Sendable {
         try LiveWriteHostRuntime().cleanOwnershipJournal()
     }
 
-    typealias OtherCommandHandler = @Sendable (any ParsableCommand, PermissionHostRequestContext)
-        async -> PermissionHostOneShotResult
+    typealias OtherCommandHandler = @Sendable (
+        any ParsableCommand, PermissionHostWireRequest.Lane, PermissionHostRequestContext
+    ) async -> PermissionHostOneShotResult
 
-    func makeServer(otherCommands: @escaping OtherCommandHandler = { _, _ in
+    func makeServer(otherCommands: @escaping OtherCommandHandler = { _, _, _ in
         PermissionHostOneShotResult(error: GrannyError(
             code: "unsupported_command", message: "Unknown host command.", exitCode: .usageError
         ))
@@ -92,7 +93,7 @@ struct MessagesHostWiring: Sendable {
         }, onConfigReload: coordinator.configDidReload, oneShotHandler: { request, context in
             let command = try Granny.parseAsRoot(request.arguments)
             if let result = try await handle(command, lane: request.lane, context: context) { return result }
-            return await otherCommands(command, context)
+            return await otherCommands(command, request.lane, context)
         }, streamHandler: stream)
     }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Adapted from LadderKit's PhotoExporter.swift and Hasher.swift.
 // Modified for GrannySwift: CryptoKit streaming SHA-256, owner-only
-// temp files staged beside the destination, collision checks and atomic commit; no AppleScript fallback.
+// temp files staged on the destination volume, collision checks and atomic commit; no AppleScript fallback.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -41,6 +41,7 @@ struct PhotosExportCoordinator {
 
     private struct PlannedAsset {
         let id: String
+        let localIdentifier: String
         let files: [PlannedFile]
     }
 
@@ -52,49 +53,81 @@ struct PhotosExportCoordinator {
         let sha256: String
     }
 
-    func run(assets: [PhotoEngineAssetRecord]) async throws -> [PhotoExportReceipt] {
+    func run(assets: [PhotoEngineAssetRecord]) async throws -> (receipts: [PhotoExportReceipt], warnings: [String]) {
         let plan = try makePlan(assets)
         try preflight(plan)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let output = try PhotosPathSafety.openOutputDirectory(directory)
+        defer { close(output) }
+        let scratch = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                  appropriateFor: directory, create: true)
+        // rmdir only removes an empty directory. A backup needed for manual recovery must survive.
+        defer { rmdir(scratch.path) }
         var staged: [URL] = []
+        defer { for temp in staged { unlink(temp.path) } }
         var receipts: [PhotoExportReceipt] = []
         var commits: [StagedFile] = []
+        for asset in plan {
+            try Task.checkCancellation()
+            let (receipt, files) = try await stage(asset, in: scratch) { staged.append($0) }
+            receipts.append(receipt)
+            commits += files
+        }
+        let warnings = try publish(commits, in: output, scratch: scratch)
+        return (receipts, warnings)
+    }
+
+    private func publish(_ commits: [StagedFile], in output: Int32, scratch: URL) throws -> [String] {
+        var published: [PhotosPublishedFile] = []
         do {
-            for asset in plan {
-                let (receipt, files) = try await stage(asset) { staged.append($0) }
-                receipts.append(receipt)
-                commits += files
-            }
             for file in commits {
-                try commit(file)
-                staged.removeAll { $0 == file.temp }
+                try Task.checkCancellation()
+                var pinned = stat()
+                var current = stat()
+                guard fstat(output, &pinned) == 0, lstat(directory.path, &current) == 0,
+                      pinned.st_dev == current.st_dev, pinned.st_ino == current.st_ino else {
+                    throw GrannyError(code: "protected_output_path",
+                                     message: "Export directory changed during staging.",
+                                      exitCode: .permissionOrGuardBlocked)
+                }
+                published.append(try PhotosPublishedFile.publish(temp: file.temp, to: file.destination,
+                                                                 in: output, overwrite: request.overwrite))
             }
         } catch {
-            for temp in staged { try? FileManager.default.removeItem(at: temp) }
+            var rollbackFailed = false
+            for file in published.reversed() where !file.rollback() { rollbackFailed = true }
+            if rollbackFailed {
+                throw GrannyError(code: "export_rollback_failed",
+                                     message: "Inspect the export and backups in \(scratch.path).",
+                                  exitCode: .runtimeOrUncertainFailure, retrySafe: false)
+            }
             throw error
         }
-        return receipts
+        return published.compactMap { file in
+            guard let backup = file.backup, unlink(backup.path) != 0 else { return nil }
+            return "Export committed. Could not remove backup at \(backup.path)."
+        }
     }
 
     /// Stages every file of one asset; `track` records each temp file so the caller can clean up on failure.
     private func stage(
-        _ asset: PlannedAsset,
+        _ asset: PlannedAsset, in scratch: URL,
         track: (URL) -> Void
     ) async throws -> (PhotoExportReceipt, [StagedFile]) {
         var degraded: Bool?
         var downloaded = false
         var files: [StagedFile] = []
         for file in asset.files {
-            let temp = try Self.makeTempFile(in: directory)
+            let temp = try Self.makeTempFile(in: scratch)
             track(temp)
             if let resourceID = file.resourceID {
                 downloaded = try await engine.streamResource(
-                    assetID: asset.id, resourceID: resourceID, destinationURL: temp,
+                    assetID: asset.localIdentifier, resourceID: resourceID, destinationURL: temp,
                     allowNetwork: request.download, timeoutSeconds: request.timeoutSeconds
                 ) || downloaded
             } else {
                 let preview = try await engine.renderPreviewJPEG(
-                    assetID: asset.id, allowNetwork: request.download, timeoutSeconds: request.timeoutSeconds
+                    assetID: asset.localIdentifier, allowNetwork: request.download,
+                    timeoutSeconds: request.timeoutSeconds
                 )
                 try preview.jpegData.write(to: temp)
                 degraded = preview.degraded
@@ -121,15 +154,21 @@ struct PhotosExportCoordinator {
         return try assets.map { asset in
             let picks = try Self.selectFiles(asset, variant: request.variant)
             let files = try picks.map { pick -> PlannedFile in
-                var name = PhotosPathSafety.sanitizeFilename(pick.filename)
-                if usedNames.contains(name.lowercased()) { name = "\(asset.id)_\(name)" }
+                let original = PhotosPathSafety.sanitizeFilename(pick.filename)
+                let prefix = PhotosPathSafety.sanitizeFilename(asset.id)
+                var name = original
+                var attempt = 0
+                while usedNames.contains(name.lowercased()) {
+                    attempt += 1
+                    name = attempt == 1 ? "\(prefix)_\(original)" : "\(prefix)_\(attempt)_\(original)"
+                }
                 usedNames.insert(name.lowercased())
                 return PlannedFile(
                     role: pick.role, resourceID: pick.resourceID,
                     destination: try PhotosPathSafety.childURL(in: directory, filename: name)
                 )
             }
-            return PlannedAsset(id: asset.id, files: files)
+            return PlannedAsset(id: asset.id, localIdentifier: asset.localIdentifier, files: files)
         }
     }
 
@@ -140,6 +179,11 @@ struct PhotosExportCoordinator {
         func first(_ role: String) -> PhotoEngineResourceDescriptor? {
             asset.resources.first { $0.role == role }
         }
+        func unavailable() -> GrannyError {
+            GrannyError(code: "no_exportable_resource",
+                       message: "Media Asset \(asset.id) lacks a required \(variant.rawValue) resource.",
+                       exitCode: .notFound)
+        }
         let primary = first("photo") ?? first("video")
         var chosen: [PhotoEngineResourceDescriptor]
         switch variant {
@@ -147,10 +191,15 @@ struct PhotosExportCoordinator {
             let stem = primary.map { ($0.filename as NSString).deletingPathExtension } ?? asset.id
             return [ResourcePick(role: "preview", resourceID: nil, filename: "\(stem)_preview.jpg")]
         case .original:
+            if asset.isLivePhoto && (first("photo") == nil || first("paired_video") == nil)
+                || asset.isRawPair && (first("photo") == nil || first("raw_alternate") == nil) {
+                throw unavailable()
+            }
             chosen = [primary, first("paired_video"), first("raw_alternate")].compactMap { $0 }
         case .current:
             let edited = first("full_size_photo") ?? first("full_size_video")
-            if asset.isEdited, let edited {
+            if asset.isEdited {
+                guard let edited else { throw unavailable() }
                 let pairedVideo = asset.isLivePhoto
                     ? first("full_size_paired_video") ?? first("paired_video")
                     : nil
@@ -159,13 +208,7 @@ struct PhotosExportCoordinator {
                 chosen = [primary, first("paired_video")].compactMap { $0 }
             }
         }
-        guard !chosen.isEmpty else {
-            throw GrannyError(
-                code: "no_exportable_resource",
-                message: "Media Asset \(asset.id) has no \(variant.rawValue) resource to export.",
-                exitCode: .notFound
-            )
-        }
+        guard !chosen.isEmpty else { throw unavailable() }
         return chosen.map { ResourcePick(role: $0.role, resourceID: $0.resourceId, filename: $0.filename) }
     }
 
@@ -185,27 +228,7 @@ struct PhotosExportCoordinator {
         }
     }
 
-    private func commit(_ file: StagedFile) throws {
-        if let type = Self.itemType(file.destination), type != .typeRegular {
-            throw GrannyError(
-                code: "protected_output_path",
-                message: "Destination \(file.destination.lastPathComponent) exists and is not a regular file.",
-                exitCode: .permissionOrGuardBlocked
-            )
-        }
-        let flags = request.overwrite ? 0 : UInt32(RENAME_EXCL)
-        guard renamex_np(file.temp.path, file.destination.path, flags) == 0 else {
-            let code = errno
-            if code == EEXIST { throw Self.destinationExists(file.destination) }
-            throw GrannyError(
-                code: "export_failed",
-                message: "Could not move staged export into place: \(String(cString: strerror(code))).",
-                exitCode: .runtimeOrUncertainFailure
-            )
-        }
-    }
-
-    private static func destinationExists(_ url: URL) -> GrannyError {
+    static func destinationExists(_ url: URL) -> GrannyError {
         GrannyError(
             code: "destination_exists",
             message: "Destination \(url.lastPathComponent) already exists.",

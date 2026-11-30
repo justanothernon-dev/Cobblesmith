@@ -17,6 +17,8 @@ extension PhotosCLI {
         @Flag(help: "Import even when a matching Media Asset already exists.") var allowDuplicate = false
         @Flag(help: "Preview grouping and duplicate matches without writing.") var dryRun = false
 
+        var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
+
         func rendered(
             executionMode: DoctorExecutionMode,
             environment: any SystemEnvironment,
@@ -56,6 +58,8 @@ extension PhotosCLI {
         var removeKeywords: [String] = []
         @Flag(help: "Clear all keywords (macOS 27+).") var clearKeywords = false
         @Flag(help: "Preview before/after metadata changes without writing.") var dryRun = false
+
+        var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
 
         /// In-process 0 ms validation for `--title` and macOS 27+ flags runs before spawning the Permission Host!
         var permissionRequirement: CommandPermissionRequirement {
@@ -116,6 +120,8 @@ struct PhotosAlbumCreate: WarmHostCommand {
     @Argument(help: "Title of the new user Album.") var title: String
     @Flag(help: "Preview creation without writing.") var dryRun = false
 
+    var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
+
     func rendered(
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment,
@@ -134,6 +140,8 @@ struct PhotosAlbumAdd: WarmHostCommand {
     @Argument(help: "Target user Album UUID, path, or title.") var album: String
     @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var assetIDs: [String]
     @Flag(help: "Preview membership additions without writing.") var dryRun = false
+
+    var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
 
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -156,6 +164,8 @@ struct PhotosAlbumRemove: WarmHostCommand {
     @Argument(help: "Target user Album UUID, path, or title.") var album: String
     @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var assetIDs: [String]
     @Flag(help: "Preview membership removals without writing.") var dryRun = false
+
+    var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
 
     func rendered(
         executionMode: DoctorExecutionMode,

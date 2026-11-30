@@ -25,15 +25,6 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
     }
 
     public func verifySystemLibraryBridge(systemLibraryURL: URL, sampledSQLiteAssetIDs: [String]) throws {
-        guard FileManager.default.fileExists(
-            atPath: systemLibraryURL.appendingPathComponent("database/Photos.sqlite").path
-        ) else {
-            throw GrannyError(
-                code: "library_identity_unverified",
-                message: "Resolved System Photo Library bundle is missing database/Photos.sqlite.",
-                exitCode: .permissionOrGuardBlocked
-            )
-        }
         if let unavailError = PHPhotoLibrary.shared().unavailabilityReason {
             throw GrannyError(
                 code: "library_identity_unverified",
@@ -42,21 +33,38 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
                 exitCode: .permissionOrGuardBlocked
             )
         }
-        guard !sampledSQLiteAssetIDs.isEmpty else { return }
-        let localIDs = sampledSQLiteAssetIDs.map { "\($0)/L0/001" }
-        let options = PHFetchOptions()
-        options.includeHiddenAssets = true
-        options.includeAllBurstAssets = true
-        options.includeAssetSourceTypes = [.typeUserLibrary, .typeCloudShared, .typeiTunesSynced]
-        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: localIDs, options: options)
-        if fetched.count == 0 {
-            throw GrannyError(
-                code: "library_identity_unverified",
-                message: "Resolved SQLite bundle asset IDs did not match PHPhotoLibrary.shared().",
-                exitCode: .permissionOrGuardBlocked,
-                remediation: "Open Apple Photos > Settings > General and confirm Use as System Photo Library."
-            )
+        let options = PhotoKitAssetLookup.fetchOptions()
+        if !sampledSQLiteAssetIDs.isEmpty {
+            let localIDs = sampledSQLiteAssetIDs.map(PhotoKitAssetLookup.localIdentifier)
+            let fetched = PHAsset.fetchAssets(withLocalIdentifiers: localIDs, options: options)
+            guard fetched.count == localIDs.count else { throw Self.identityMismatch }
         }
+        let path = systemLibraryURL.appendingPathComponent("database/Photos.sqlite").path
+        if access(path, R_OK) != 0, errno == EACCES || errno == EPERM { return }
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.fetchLimit = 5
+        let recent = PHAsset.fetchAssets(with: options)
+        if sampledSQLiteAssetIDs.isEmpty {
+            guard recent.count == 0, access(path, R_OK) == 0 else { throw Self.identityMismatch }
+            return
+        }
+        guard recent.count > 0 else { throw Self.identityMismatch }
+        let ids = (0..<recent.count).map {
+            PhotosLibraryIdentityBridge.assetUUID(recent.object(at: $0).localIdentifier)
+        }
+        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        let matches = try PhotosSQLiteStore.read(library: systemLibraryURL) {
+            try $0.rows("""
+                SELECT ZUUID FROM ZASSET WHERE ZTRASHEDSTATE = 0 AND ZUUID COLLATE NOCASE IN (\(placeholders))
+                """, ids) { $0.string("ZUUID")?.uppercased() }
+        }
+        guard Set(matches.compactMap { $0 }) == Set(ids) else { throw Self.identityMismatch }
+    }
+
+    private static var identityMismatch: GrannyError {
+        GrannyError(code: "library_identity_unverified", message: "The SQLite and PhotoKit Media Assets differ.",
+                    exitCode: .permissionOrGuardBlocked,
+                    remediation: "Confirm the System Photo Library in Apple Photos settings.")
     }
 
     public func supportsMacOS27ExtendedEdits(operatingSystemVersion: OperatingSystemVersion) -> Bool {
@@ -72,27 +80,7 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
     }
 
     public func fetchAssets(ids: [String]) throws -> [PhotoEngineAssetRecord] {
-        let options = PHFetchOptions()
-        options.includeHiddenAssets = true
-        options.includeAllBurstAssets = true
-        options.includeAssetSourceTypes = [.typeUserLibrary, .typeCloudShared, .typeiTunesSynced]
-        #if compiler(>=6.4)
-        if #available(macOS 27, *) {
-            options.prefetchAssetExtendedMetadata = true
-        }
-        #endif
-        let normalizedMap = ids.map { raw -> (String, String) in
-            let uuid = PhotosLibraryIdentityBridge.assetUUID(raw)
-            let localID = raw.contains("/L0/") ? raw : "\(uuid)/L0/001"
-            return (uuid, localID)
-        }
-        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: normalizedMap.map(\.1), options: options)
-        var recordsByUUID: [String: PhotoEngineAssetRecord] = [:]
-        fetched.enumerateObjects { asset, _, _ in
-            let record = Self.mapAsset(asset)
-            recordsByUUID[record.id] = record
-        }
-        return normalizedMap.compactMap { recordsByUUID[$0.0] }
+        PhotoKitAssetLookup.find(ids, prefetchMetadata: true).compactMap { $0.map(Self.mapAsset) }
     }
 
     public func streamResource(
@@ -150,21 +138,35 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
     private static func mapAsset(_ asset: PHAsset) -> PhotoEngineAssetRecord {
         let uuid = PhotosLibraryIdentityBridge.assetUUID(asset.localIdentifier)
         let resources = PHAssetResource.assetResources(for: asset)
-        let hasAdjustment = resources.contains {
+        let hasAdjustment = asset.hasAdjustments || resources.contains {
             $0.type == .adjustmentData || $0.type == .fullSizePhoto || $0.type == .fullSizeVideo
         }
-        let hasRawAlt = resources.contains {
-            $0.type == .alternatePhoto || UTType($0.uniformTypeIdentifier)?.conforms(to: .rawImage) == true
-        }
+
         let mappedResources = resources.enumerated().map { idx, res in
             PhotoEngineResourceDescriptor(
                 resourceId: "\(idx):\(res.type.rawValue):\(res.originalFilename)",
-                role: Self.roleName(for: res.type),
+                role: Self.roleName(for: res),
                 filename: res.originalFilename,
                 uti: res.uniformTypeIdentifier,
                 isLocallyAvailable: true
             )
         }
+        var record = PhotoEngineAssetRecord(
+            id: uuid,
+            isEdited: hasAdjustment,
+            isLivePhoto: asset.mediaSubtypes.contains(.photoLive),
+            isRawPair: resources.contains { $0.type == .photo }
+                && mappedResources.contains { $0.role == "raw_alternate" },
+            canEditProperties: asset.canPerform(.properties),
+            isCloudShared: asset.sourceType.contains(.typeCloudShared),
+            snapshot: snapshot(asset),
+            resources: mappedResources
+        )
+        record.localIdentifier = asset.localIdentifier
+        return record
+    }
+
+    private static func snapshot(_ asset: PHAsset) -> PhotoEditableSnapshot {
         let coord = asset.location.map {
             PhotoCoordinate(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude)
         }
@@ -179,7 +181,7 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
             rating = Self.starRating(from: asset.rating)
         }
         #endif
-        let snap = PhotoEditableSnapshot(
+        return PhotoEditableSnapshot(
             isFavorite: asset.isFavorite,
             isHidden: asset.isHidden,
             creationDate: asset.creationDate,
@@ -188,24 +190,15 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
             rating: rating,
             keywords: keywords
         )
-        return PhotoEngineAssetRecord(
-            id: uuid,
-            isEdited: hasAdjustment,
-            isLivePhoto: asset.mediaSubtypes.contains(.photoLive),
-            isRawPair: hasRawAlt,
-            canEditProperties: asset.canPerform(.properties),
-            isCloudShared: asset.sourceType.contains(.typeCloudShared),
-            snapshot: snap,
-            resources: mappedResources
-        )
     }
 
-    private static func roleName(for type: PHAssetResourceType) -> String {
-        switch type {
+    private static func roleName(for resource: PHAssetResource) -> String {
+        switch resource.type {
         case .photo: "photo"
         case .video: "video"
         case .pairedVideo: "paired_video"
-        case .alternatePhoto: "raw_alternate"
+        case .alternatePhoto:
+            UTType(resource.uniformTypeIdentifier)?.conforms(to: .rawImage) == true ? "raw_alternate" : "other"
         case .fullSizePhoto: "full_size_photo"
         case .fullSizeVideo: "full_size_video"
         case .fullSizePairedVideo: "full_size_paired_video"

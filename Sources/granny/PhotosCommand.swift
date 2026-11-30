@@ -117,9 +117,7 @@ extension WarmHostCommand {
             meta: output.meta,
             results: output.results,
             exitCode: output.exitCode,
-            preservingFalseFor: [
-                "isSystemLibrary", "isBurstPick", "exists", "degraded", "dryRun", "retrySafe"
-            ],
+            preservingFalseFor: output.preservedFalseKeys,
             preservingEmptyArraysFor: ["results"]
         )
     }

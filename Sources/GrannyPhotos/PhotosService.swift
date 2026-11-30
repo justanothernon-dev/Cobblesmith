@@ -177,13 +177,13 @@ public struct PhotosService: Sendable {
         }
         var sampledIDs: [String] = []
         let sqlitePath = canonicalSystem.appendingPathComponent("database/Photos.sqlite").path
-        if FileManager.default.isReadableFile(atPath: sqlitePath) {
-            sampledIDs = (try? PhotosSQLiteStore.read(library: canonicalSystem) { store in
+        if access(sqlitePath, R_OK) == 0 || (errno != EACCES && errno != EPERM) {
+            sampledIDs = try PhotosSQLiteStore.read(library: canonicalSystem) { store in
                 try store.rows(
                     "SELECT ZUUID FROM ZASSET WHERE ZTRASHEDSTATE = 0 AND ZUUID IS NOT NULL "
                     + "ORDER BY ZDATECREATED DESC LIMIT 5"
                 ) { $0.string("ZUUID").map(PhotosLibraryIdentityBridge.assetUUID) }.compactMap { $0 }
-            }) ?? []
+            }
         }
         try libraryEngine.verifySystemLibraryBridge(
             systemLibraryURL: canonicalSystem,

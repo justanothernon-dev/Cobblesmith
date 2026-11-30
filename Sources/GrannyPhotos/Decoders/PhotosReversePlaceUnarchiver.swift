@@ -18,12 +18,10 @@ enum PhotosReversePlaceUnarchiver {
         return location?.place
     }
 
-    private static var archiveClasses: [(String, AnyClass)] {
-        [
-            ("PLRevGeoLocationInfo", ReverseLocation.self), ("PLRevGeoMapItem", ReverseMapItem.self),
-            ("PLRevGeoMapItemAdditionalPlaceInfo", ReversePlace.self), ("CNPostalAddress", ReversePostalAddress.self)
-        ]
-    }
+    private static let archiveClasses: [(String, AnyClass)] = [
+        ("PLRevGeoLocationInfo", ReverseLocation.self), ("PLRevGeoMapItem", ReverseMapItem.self),
+        ("PLRevGeoMapItemAdditionalPlaceInfo", ReversePlace.self), ("CNPostalAddress", ReversePostalAddress.self)
+    ]
 
     private static func isAllowedClassRecord(_ object: Any) -> Bool {
         guard let name = (object as? [String: Any])?["$classname"] as? String else { return true }

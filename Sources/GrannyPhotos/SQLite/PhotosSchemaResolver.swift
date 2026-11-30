@@ -42,6 +42,9 @@ struct PhotosSchemaResolver {
         }
         _ = try columns("Z_METADATA", requiring: ["Z_VERSION", "Z_PLIST"])
         modelVersion = try Self.modelVersion(store)
+        guard (19_063...19_999).contains(modelVersion) || (270_000_000...270_999_999).contains(modelVersion) else {
+            throw Self.unsupported("Expected a macOS 26 or 27 Photos model in the latest metadata.")
+        }
         _ = try columns("Z_PRIMARYKEY", requiring: ["Z_ENT", "Z_NAME"])
         func entity(_ name: String) throws -> Int {
             let ids = try store.rows("SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = ?", [name]) { $0.integer("Z_ENT") }
@@ -93,13 +96,12 @@ struct PhotosSchemaResolver {
         "ZAVALANCHEUUID", "ZAVALANCHEPICKTYPE"
     ]
 
-    private static func modelVersion(_ store: PhotosSQLiteStore) throws -> Int {
+    static func modelVersion(_ store: PhotosSQLiteStore) throws -> Int {
         let sql = "SELECT Z_PLIST FROM Z_METADATA ORDER BY Z_VERSION DESC LIMIT 1"
         guard let blob = try store.rows(sql, map: { $0.blob("Z_PLIST") }).first ?? nil,
               let plist = try? PropertyListSerialization.propertyList(from: blob, format: nil) as? [String: Any],
               let raw = plist["PLModelVersion"],
-              let version = versionNumber(raw),
-              (19_063...19_999).contains(version) || (270_000_000...270_999_999).contains(version) else {
+              let version = versionNumber(raw) else {
             throw unsupported("Expected a macOS 26 or 27 Photos model in the latest metadata.")
         }
         return version

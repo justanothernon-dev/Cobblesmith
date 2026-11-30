@@ -32,41 +32,11 @@ enum PhotoKitExportDriver {
         )
     }
 
-    static func fetchAsset(_ assetID: String) throws -> PHAsset {
-        let localID = assetID.contains("/L0/") ? assetID : "\(PhotosLibraryIdentityBridge.assetUUID(assetID))/L0/001"
-        let options = PHFetchOptions()
-        options.includeHiddenAssets = true
-        options.includeAllBurstAssets = true
-        options.includeAssetSourceTypes = [.typeUserLibrary, .typeCloudShared, .typeiTunesSynced]
-        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: options).firstObject else {
-            throw GrannyError(
-                code: "not_found",
-                message: "Media Asset \(assetID) is not in the System Photo Library.",
-                exitCode: .notFound
-            )
-        }
-        return asset
-    }
-
     /// Classifies PhotoKit failures into typed export errors at the adapter boundary.
     static func classify(_ error: Error) -> GrannyError {
         if let granny = error as? GrannyError { return granny }
         let nsError = error as NSError
-        if nsError.domain == PHPhotosErrorDomain {
-            switch nsError.code {
-            case PHPhotosError.Code.networkAccessRequired.rawValue:
-                return cloudDownloadRequired()
-            case PHPhotosError.Code.networkError.rawValue:
-                return GrannyError(
-                    code: "icloud_network_failed",
-                    message: "iCloud download failed because of a network error.",
-                    exitCode: .runtimeOrUncertainFailure,
-                    retrySafe: true
-                )
-            default:
-                break
-            }
-        }
+        if let cloud = PhotosErrorTranslator.cloudError(nsError, remediation: downloadHint) { return cloud }
         return GrannyError(
             code: "export_failed",
             message: "PhotoKit export failed: \(nsError.domain) \(nsError.code).",
@@ -74,14 +44,7 @@ enum PhotoKitExportDriver {
         )
     }
 
-    static func cloudDownloadRequired() -> GrannyError {
-        GrannyError(
-            code: "icloud_download_required",
-            message: "The requested media is stored in iCloud and is not available on this Mac.",
-            exitCode: .permissionOrGuardBlocked,
-            remediation: "Re-run with --download to fetch original media from iCloud."
-        )
-    }
+    static let downloadHint = "Re-run with --download to fetch media from iCloud."
 
     static func timedOut() -> GrannyError {
         GrannyError(
@@ -102,7 +65,7 @@ final class PhotoKitRequestGate<Value: Sendable>: @unchecked Sendable {
     private var finished = false
     private var timer: Task<Void, Never>?
 
-    func install(_ continuation: CheckedContinuation<Value, Error>) {
+    private func install(_ continuation: CheckedContinuation<Value, Error>) {
         let early: Result<Value, Error>? = lock.withLock {
             if let pending { return pending }
             self.continuation = continuation
@@ -128,8 +91,17 @@ final class PhotoKitRequestGate<Value: Sendable>: @unchecked Sendable {
         return true
     }
 
+    func value(timeoutSeconds: Double, cancel: @escaping @Sendable () -> Void) async throws -> Value {
+        armTimeout(seconds: timeoutSeconds, cancel: cancel)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { install($0) }
+        } onCancel: {
+            if self.finish(.failure(CancellationError())) { cancel() }
+        }
+    }
+
     /// Fails the request with `icloud_download_timed_out` after `seconds` and runs `cancel` to stop PhotoKit.
-    func armTimeout(seconds: Double, cancel: @escaping @Sendable () -> Void) {
+    private func armTimeout(seconds: Double, cancel: @escaping @Sendable () -> Void) {
         let task = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled, let self else { return }

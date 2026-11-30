@@ -10,16 +10,13 @@ struct PhotosGeoFilter {
 
     init?(near: String?, radiusKm: Double?) throws {
         if near == nil, radiusKm == nil { return nil }
-        let components = near?.split(separator: ",", omittingEmptySubsequences: false)
-            .compactMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        guard let components, components.count == 2,
-              (-90...90).contains(components[0]), (-180...180).contains(components[1]),
+        guard let near, let coordinate = PhotoCoordinate.parse(near),
               let radiusKm, radiusKm.isFinite, radiusKm > 0 else {
             throw GrannyError(code: "invalid_query", message: "Use --near lat,lon with a positive --radius-km.",
                               exitCode: .usageError)
         }
-        latitude = components[0]
-        longitude = components[1]
+        latitude = coordinate.latitude
+        longitude = coordinate.longitude
         radius = radiusKm / Self.earthRadiusKm
     }
 
@@ -27,7 +24,7 @@ struct PhotosGeoFilter {
         let latitudeDelta = radius * 180 / .pi
         let south = max(-90, latitude - latitudeDelta)
         let north = min(90, latitude + latitudeDelta)
-        var sql = "(a.ZLATITUDE BETWEEN ? AND ? AND a.ZLONGITUDE > -180 AND a.ZLONGITUDE <= 180"
+        var sql = "(a.ZLATITUDE BETWEEN ? AND ? AND a.ZLONGITUDE >= -180 AND a.ZLONGITUDE <= 180"
         var values = [String(south), String(north)]
         if south > -90, north < 90 {
             let longitudeDelta = asin(min(1, sin(radius) / cos(latitude * .pi / 180))) * 180 / .pi

@@ -10,7 +10,7 @@ extension PhotosCLI {
         @OptionGroup var options: GrannyOptions
         @OptionGroup var selection: LibraryOption
         @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var ids: [String]
-        @Option(name: .customLong("out"), help: "Destination directory or file path.") var outputPath: String
+        @Option(name: .customLong("out"), help: "Destination directory path.") var outputPath: String
         @Option(help: "Export rendition variant (current, original, preview).")
         var variant: PhotoExportVariant = .current
         @Flag(help: "Allow downloading evicted media from iCloud.") var download = false

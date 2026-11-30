@@ -13,9 +13,9 @@ extension PhotosService {
             homeDirectory: discoveryConfig.homeDirectory,
             systemLibrary: system
         )
-        var seen: Set<String> = []
-        let wanted = request.ids.map(PhotosLibraryIdentityBridge.assetUUID).filter { seen.insert($0).inserted }
-        let records = try libraryEngine.fetchAssets(ids: request.ids)
+        let distinct = PhotosLibraryIdentityBridge.preferredAssetIDs(request.ids)
+        let wanted = distinct.map(PhotosLibraryIdentityBridge.assetUUID)
+        let records = try libraryEngine.fetchAssets(ids: distinct)
         let byID = Dictionary(records.map { ($0.id.uppercased(), $0) }, uniquingKeysWith: { first, _ in first })
         let missing = wanted.filter { byID[$0] == nil }
         guard missing.isEmpty else {
@@ -25,14 +25,14 @@ extension PhotosService {
                 exitCode: .notFound
             )
         }
-        let receipts = try await PhotosExportCoordinator(engine: libraryEngine, request: request, directory: directory)
-            .run(assets: wanted.compactMap { byID[$0] })
+        let coordinator = PhotosExportCoordinator(engine: libraryEngine, request: request, directory: directory)
+        let (receipts, warnings) = try await coordinator.run(assets: wanted.compactMap { byID[$0] })
         return PhotosOutput(
             meta: PhotosMeta(
                 command: "photos export",
                 libraryPath: system.path,
                 isSystemLibrary: true,
-                total: receipts.count
+                total: receipts.count, warnings: warnings
             ),
             results: receipts
         )

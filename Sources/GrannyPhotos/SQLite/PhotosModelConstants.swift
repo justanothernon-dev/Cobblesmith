@@ -18,9 +18,8 @@ enum PhotosModelConstants {
     }
 
     static func coordinate(_ row: PhotoSQLRow) -> PhotoCoordinate? {
-        guard let lat = row.number("ZLATITUDE"), lat > -180,
-              let lon = row.number("ZLONGITUDE"), lon > -180 else { return nil }
-        return PhotoCoordinate(latitude: lat, longitude: lon)
+        guard let lat = row.number("ZLATITUDE"), let lon = row.number("ZLONGITUDE") else { return nil }
+        return PhotoCoordinate.validated(latitude: lat, longitude: lon)
     }
 }
 
