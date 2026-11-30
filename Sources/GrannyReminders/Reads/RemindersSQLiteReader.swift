@@ -66,8 +66,7 @@ struct RemindersSQLiteReader {
             fields += RemindersSQLiteMetadata.objectFields
         }
         if content == .reminders {
-            let columns = try database.columns("ZREMCDOBJECT")
-            fields += Self.relationshipColumns.filter(columns.contains)
+            fields += Self.relationshipColumns
         }
         return try database.rows("ZREMCDOBJECT", fields: fields)
     }

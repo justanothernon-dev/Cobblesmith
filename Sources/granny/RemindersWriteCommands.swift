@@ -15,6 +15,25 @@ extension RemindersCLI {
         }
     }
 
+    struct LocationFlags: ParsableArguments {
+        @Option(help: "Location title.") var locationTitle: String?
+        @Option(help: "Street address for geofence.") var locationAddress: String?
+        @Option(help: "Geofence latitude.") var latitude: Double?
+        @Option(help: "Geofence longitude.") var longitude: Double?
+        @Option(help: "Geofence radius in meters.") var radius: Double?
+        @Option(help: "Geofence proximity: arriving or leaving.") var proximity: String?
+
+        var input: ReminderLocationInput? {
+            guard locationTitle != nil || locationAddress != nil || latitude != nil || longitude != nil else {
+                return nil
+            }
+            return ReminderLocationInput(
+                title: locationTitle, address: locationAddress, latitude: latitude,
+                longitude: longitude, radiusMeters: radius, proximity: proximity
+            )
+        }
+    }
+
     struct AppearanceFlags: ParsableArguments {
         @Option(help: "Symbolic color name or #RRGGBB hex.") var color: String?
         @Option(help: "Official Apple Reminders emblem identifier.") var emblem: String?
@@ -45,12 +64,7 @@ extension RemindersCLI {
         @Option(name: .customLong("repeat"), help: "Recurrence expression.") var recurrence: String?
         @Option(help: "Recurrence end date.") var repeatUntil: String?
         @Option(help: "Recurrence count.") var repeatCount: Int?
-        @Option(help: "Location title.") var locationTitle: String?
-        @Option(help: "Street address for geofence.") var locationAddress: String?
-        @Option(help: "Geofence latitude.") var latitude: Double?
-        @Option(help: "Geofence longitude.") var longitude: Double?
-        @Option(help: "Geofence radius in meters.") var radius: Double?
-        @Option(help: "Geofence proximity: arriving or leaving.") var proximity: String?
+        @OptionGroup var location: LocationFlags
         @Option(name: .customLong("url"), help: "Rich link URL.") var urls: [String] = []
         @Option(name: .customLong("tag"), help: "Synced tag.") var tags: [String] = []
         @Option(name: .customLong("subtask"), help: "Child Subtask title or JSON.") var subtasks: [String] = []
@@ -62,17 +76,14 @@ extension RemindersCLI {
 
         func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
             let resolvedImages = images.map { WarmHostInvocation.resolvePath($0, host: host) }
-            let location = (locationTitle != nil || locationAddress != nil || latitude != nil || longitude != nil)
-                ? ReminderLocationInput(title: locationTitle, address: locationAddress, latitude: latitude,
-                                        longitude: longitude, radiusMeters: radius, proximity: proximity)
-                : nil
             let parsedSubtasks = try subtasks.map(ReminderSubtaskDraft.parse)
             return try await service.create(ReminderCreateRequest(
                 title: title, list: list, account: account, section: section, parentId: parentId, notes: notes,
                 due: due, start: start, priority: priority, flagged: flagged, urgent: urgent,
                 earlyReminder: earlyReminder, alarms: alarms, recurrence: recurrence, recurrenceUntil: repeatUntil,
-                recurrenceCount: repeatCount, location: location, urls: urls, tags: tags, subtasks: parsedSubtasks,
-                imagePaths: resolvedImages, assign: assign, messagingContact: messagingContact,
+                recurrenceCount: repeatCount, location: location.input, urls: urls, tags: tags,
+                subtasks: parsedSubtasks, imagePaths: resolvedImages,
+                assign: assign, messagingContact: messagingContact,
                 placement: placement.spec.isSpecified ? placement.spec : nil, dryRun: dryRun
             ))
         }
@@ -102,12 +113,7 @@ extension RemindersCLI {
         @Option(help: "Recurrence end date.") var repeatUntil: String?
         @Option(help: "Recurrence count.") var repeatCount: Int?
         @Flag(help: "Clear recurrence.") var clearRepeat = false
-        @Option(help: "Location title.") var locationTitle: String?
-        @Option(help: "Street address for geofence.") var locationAddress: String?
-        @Option(help: "Geofence latitude.") var latitude: Double?
-        @Option(help: "Geofence longitude.") var longitude: Double?
-        @Option(help: "Geofence radius in meters.") var radius: Double?
-        @Option(help: "Geofence proximity: arriving or leaving.") var proximity: String?
+        @OptionGroup var location: LocationFlags
         @Flag(help: "Clear location trigger.") var clearLocation = false
         @Option(help: "Assign to Section title or UUID.") var section: String?
         @Flag(help: "Remove from current Section.") var noSection = false
@@ -131,16 +137,12 @@ extension RemindersCLI {
 
         func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
             let resolvedImages = images.map { WarmHostInvocation.resolvePath($0, host: host) }
-            let location = (locationTitle != nil || locationAddress != nil || latitude != nil || longitude != nil)
-                ? ReminderLocationInput(title: locationTitle, address: locationAddress, latitude: latitude,
-                                        longitude: longitude, radiusMeters: radius, proximity: proximity)
-                : nil
             return try await service.update(ReminderUpdateRequest(
                 targetId: id, matchTitle: title, list: list, account: account, newTitle: newTitle, notes: notes,
                 clearNotes: clearNotes, due: due, clearDue: clearDue, start: start, clearStart: clearStart,
                 priority: priority, flagged: flagged, urgent: urgent, earlyReminder: earlyReminder, alarms: alarms,
                 clearAlarms: clearAlarms, recurrence: recurrence, recurrenceUntil: repeatUntil,
-                recurrenceCount: repeatCount, clearRecurrence: clearRepeat, location: location,
+                recurrenceCount: repeatCount, clearRecurrence: clearRepeat, location: location.input,
                 clearLocation: clearLocation, section: section, clearSection: noSection, parentId: parentId,
                 promoteToTopLevel: topLevel, addURLs: urls, replaceURLs: setURLs.isEmpty ? nil : setURLs,
                 clearURLs: clearUrls, addTags: tags, replaceTags: setTags.isEmpty ? nil : setTags,

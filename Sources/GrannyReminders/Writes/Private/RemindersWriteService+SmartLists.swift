@@ -38,9 +38,7 @@ extension RemindersWriteService {
         }
         try ReminderAppearanceCatalog.validate(appearance)
         let writes = publicWrites
-        var encoded: Data?
-        if let filter { encoded = try await writes.filterData(filter) }
-        let data = encoded
+        let data: Data? = if let filter { try await writes.filterData(filter) } else { nil }
         return try await writes.container("smart-list update", capability: .smartLists,
                                           dryRun: dryRun) { store, result in
             let row = try writes.smartList(target, store: store)

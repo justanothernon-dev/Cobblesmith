@@ -49,14 +49,11 @@ struct RemindersSQLiteContainers {
     }
 
     func groups() -> [ReminderGroupRecord] {
-        let children = Dictionary(grouping: lists(), by: \.groupId)
-        return listRows.compactMap { row in
+        listRows.compactMap { row in
             guard let key = row.key, groupRows[key] != nil, let uuid = row.uuid else { return nil }
             let account = row.integer("ZACCOUNT").flatMap { accounts[$0] }
-            let lists = children[uuid] ?? []
             return .init(id: uuid, title: row.text("ZNAME") ?? "", account: account?.text("ZNAME"),
-                         accountId: account?.uuid, childListIds: lists.map(\.id), childListTitles: lists.map(\.title),
-                         openCount: lists.reduce(0) { $0 + $1.openCount })
+                         accountId: account?.uuid)
         }
     }
 

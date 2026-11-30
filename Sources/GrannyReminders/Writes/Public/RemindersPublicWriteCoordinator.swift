@@ -137,7 +137,7 @@ extension RemindersPublicWriteCoordinator {
         dryRun: Bool,
         exitCode: GrannyExitCode = .success
     ) -> RemindersWriteOutput {
-        let failed = receipts.filter { $0.status == "failed" }.count
+        let failed = receipts.count { $0.status == "failed" }
         let meta = RemindersMeta(
             command: "reminders \(command)", partialFailure: failed > 0 && failed < receipts.count, dryRun: dryRun
         )
