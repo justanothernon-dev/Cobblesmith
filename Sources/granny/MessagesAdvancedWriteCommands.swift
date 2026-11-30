@@ -29,23 +29,7 @@ private struct ConversationArgument: ParsableArguments {
     }
 }
 
-protocol AdvancedWriteCommand: GrannyCommand {
-    var flags: MessagesWriteFlags { get }
-    func action() throws -> WriteAction
-}
-
-extension AdvancedWriteCommand {
-    static var permissionRequirement: CommandPermissionRequirement { .zeroPermission }
-
-    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
-        -> PermissionHostOneShotResult {
-        try WriteInvocation.render {
-            try WriteInvocation(action(), flags: flags, direct: options.direct).run()
-        }
-    }
-}
-
-struct Reply: AdvancedWriteCommand {
+struct Reply: HostedMessagesWriteCommand {
     static let configuration = CommandConfiguration(abstract: "Reply to a Message in its thread.")
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
@@ -56,10 +40,10 @@ struct Reply: AdvancedWriteCommand {
     @Option(help: "Attachment path.") var file: String?
     @Option(help: "Block if newer incoming Messages arrived.") var expectLatest: String?
 
-    func action() throws -> WriteAction {
+    func action(callerCwd: String) throws -> WriteAction {
         try guards.check()
         let target = try recipient.resolve()
-        let path = file.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        let path = file.map { GrannyPaths.resolvePath($0, relativeTo: callerCwd) }
         try MessagesAdvancedWriteService.validateReply(.init(target: target, messageId: message, text: text,
                                                             filePath: path))
         return .reply(target: target, message: message, text: text, file: path, anchor: expectLatest)
@@ -92,23 +76,23 @@ struct ReactionArguments: ParsableArguments {
     }
 }
 
-struct React: AdvancedWriteCommand {
+struct React: HostedMessagesWriteCommand {
     static let configuration = CommandConfiguration(abstract: "Add a reaction to a Message.")
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var arguments: ReactionArguments
-    func action() throws -> WriteAction { try arguments.action(adding: true) }
+    func action(callerCwd: String) throws -> WriteAction { try arguments.action(adding: true) }
 }
 
-struct Unreact: AdvancedWriteCommand {
+struct Unreact: HostedMessagesWriteCommand {
     static let configuration = CommandConfiguration(abstract: "Remove a reaction from a Message.")
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var arguments: ReactionArguments
-    func action() throws -> WriteAction { try arguments.action(adding: false) }
+    func action(callerCwd: String) throws -> WriteAction { try arguments.action(adding: false) }
 }
 
-struct Edit: AdvancedWriteCommand {
+struct Edit: HostedMessagesWriteCommand {
     static let configuration = CommandConfiguration(abstract: "Edit a sent Message.")
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
@@ -119,7 +103,7 @@ struct Edit: AdvancedWriteCommand {
     @Flag(help: .hidden) var richFormat = false
     @Option(help: .hidden) var effect: String?
 
-    func action() throws -> WriteAction {
+    func action(callerCwd: String) throws -> WriteAction {
         try accountGuard.check()
         if richFormat { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Rich formatting") }
         if effect != nil { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Message effects") }
@@ -127,7 +111,7 @@ struct Edit: AdvancedWriteCommand {
     }
 }
 
-struct UndoSend: AdvancedWriteCommand {
+struct UndoSend: HostedMessagesWriteCommand {
     static let configuration = CommandConfiguration(abstract: "Undo a sent Message.")
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
@@ -136,21 +120,21 @@ struct UndoSend: AdvancedWriteCommand {
     @Option(help: "Target Message ID.") var message: String
     @Flag(help: .hidden) var forMe = false
 
-    func action() throws -> WriteAction {
+    func action(callerCwd: String) throws -> WriteAction {
         try accountGuard.check()
         if forMe { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Delete for me") }
         return .undoSend(target: try recipient.resolve(), message: message)
     }
 }
 
-struct NotifyAnyway: AdvancedWriteCommand {
+struct NotifyAnyway: HostedMessagesWriteCommand {
     static let configuration = CommandConfiguration(abstract: "Request notification delivery through Focus.")
     @OptionGroup var options: GrannyOptions
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup private var recipient: ConversationArgument
     @OptionGroup private var accountGuard: AccountSelectionGuard
 
-    func action() throws -> WriteAction {
+    func action(callerCwd: String) throws -> WriteAction {
         try accountGuard.check()
         return .notifyAnyway(target: try recipient.resolve())
     }
@@ -173,14 +157,14 @@ enum BatchWriteVerb: String, Codable {
     }
 }
 
-protocol BatchWriteCommand: AdvancedWriteCommand {
+protocol BatchWriteCommand: HostedMessagesWriteCommand {
     static var verb: BatchWriteVerb { get }
     var accountGuard: AccountSelectionGuard { get }
     var targets: [String] { get }
 }
 
 extension BatchWriteCommand {
-    func action() throws -> WriteAction {
+    func action(callerCwd: String) throws -> WriteAction {
         try accountGuard.check()
         guard !targets.isEmpty else {
             throw GrannyError(code: "usage_error", message: "Specify at least one target.", exitCode: .usageError)

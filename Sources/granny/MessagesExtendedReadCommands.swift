@@ -3,30 +3,14 @@ import Foundation
 import GrannyCore
 import GrannyMessages
 
-protocol MessagesExtendedReadCommand: GrannyCommand {
+protocol MessagesExtendedReadCommand: HostedMessagesReadCommand {
     associatedtype Item: Codable & Sendable & Equatable
     var read: @Sendable (MessagesExtendedReadService) async throws -> MessagesReadOutput<Item> { get }
 }
 
 extension MessagesExtendedReadCommand {
-    func rendered(
-        executionMode: DoctorExecutionMode,
-        environment: any SystemEnvironment
-    ) throws -> PermissionHostOneShotResult {
-        let read = read
-        let output = try MessagesAsyncBridge.run {
-            let store = SQLiteChatStore()
-            let engine = LiveBeeperMessagesEngine(chatStore: store, extendedHistory: true)
-            let service = MessagesExtendedReadService(engine: engine, indexStore: store)
-            do {
-                let result = try await read(service)
-                await LiveBeeperMessagesEngine.shutdown()
-                return result
-            } catch {
-                await LiveBeeperMessagesEngine.shutdown()
-                throw error
-            }
-        }
+    func read(using host: MessagesHostWiring) async throws -> PermissionHostOneShotResult {
+        let output = try await read(host.extendedReads)
         let meta = GrannyMeta(
             command: output.meta.command, version: GrannyCore.version, commit: GrannyCore.buildCommit,
             contactsAccess: output.meta.contactsAccess, partial: output.meta.partial,
@@ -55,7 +39,6 @@ struct MessagesExtendedWindowOptions: ParsableArguments {
     var cursor: String?
 }
 
-// Capture only parsed Sendable values before handing the read to the async bridge.
 struct MessagesThread: MessagesExtendedReadCommand {
     static let configuration = CommandConfiguration(abstract: "Read Turns in a Conversation.")
 

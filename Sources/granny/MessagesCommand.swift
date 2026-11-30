@@ -72,29 +72,15 @@ enum MessagesReadVerb: String, Sendable {
     }
 }
 
-protocol MessagesReadCommand: GrannyCommand {
+protocol MessagesReadCommand: HostedMessagesReadCommand {
     static var verb: MessagesReadVerb { get }
     var readOptions: MessagesReadOptions { get }
 }
 
 extension MessagesReadCommand {
-    func rendered(
-        executionMode: DoctorExecutionMode,
-        environment: any SystemEnvironment
-    ) throws -> PermissionHostOneShotResult {
-        let verb = Self.verb
-        let readOptions = readOptions
-        let output = try MessagesAsyncBridge.run {
-            let service = MessagesReadService(engine: LiveBeeperMessagesEngine())
-            do {
-                let output = try await verb.read(service, options: readOptions)
-                await LiveBeeperMessagesEngine.shutdown()
-                return output
-            } catch {
-                await LiveBeeperMessagesEngine.shutdown()
-                throw error
-            }
-        }
+    func read(using host: MessagesHostWiring) async throws -> PermissionHostOneShotResult {
+        let options = readOptions
+        let output = try await host.coordinator.performRead { try await Self.verb.read($0, options: options) }
         let meta = GrannyMeta(
             command: "messages \(Self.verb.rawValue)",
             version: GrannyCore.version,

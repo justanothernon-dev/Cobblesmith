@@ -40,7 +40,7 @@ struct Watch: GrannyStreamingCommand {
         }
     }
 
-    private func watchOptions() throws -> MessagesWatchOptions {
+    func watchOptions() throws -> MessagesWatchOptions {
         guard debounceMs >= 0 else {
             throw GrannyError(code: "usage_error", message: "--debounce-ms must be 0 or more.", exitCode: .usageError)
         }
@@ -61,19 +61,7 @@ struct Watch: GrannyStreamingCommand {
         let interrupt = WatchInterrupt()
         defer { interrupt.restore() }
         let exitCode = try MessagesAsyncBridge.run {
-            let service = MessagesWatchService(
-                watchEngine: LiveBeeperMessagesWatchEngine(),
-                watchStore: SQLiteChatStore(),
-                readEngine: LiveBeeperMessagesEngine()
-            )
-            do {
-                let exitCode = try await service.run(watchOptions, emit: emit) { await interrupt.wait() }
-                await LiveBeeperMessagesEngine.shutdown()
-                return exitCode
-            } catch {
-                await LiveBeeperMessagesEngine.shutdown()
-                throw error
-            }
+            try await MessagesHostWiring().watchService.run(watchOptions, emit: emit) { await interrupt.wait() }
         }
         return exitCode.rawValue
     }

@@ -170,16 +170,14 @@ struct Granny: GrannyCommand {
             }
             if isTrampolined {
                 if let streaming = command as? any GrannyStreamingCommand, let streamEmit {
-                    let exitCode = try streaming.runStreaming(
-                        executionMode: .permissionHost,
-                        environment: environment,
-                        emit: streamEmit
-                    )
-                    return PermissionHostOneShotResult(exitCode: exitCode, stdout: Data(), stderr: Data())
+                    let code = try streaming.runStreaming(executionMode: .permissionHost, environment: environment,
+                                                          emit: streamEmit)
+                    return .init(exitCode: code)
                 }
                 return try await command.rendered(executionMode: .permissionHost, environment: environment)
             }
 
+            if let hosted = try await MessagesHostWiring.route(command, arguments, environment) { return hosted }
             let requirement = command.permissionRequirement
             let config = requirement == .zeroPermission ? GrannyConfig.default : try GrannyConfigLoader.load()
             let hostArguments = command.argumentsForPermissionHost ?? arguments
@@ -244,10 +242,7 @@ struct ServePermissionHost: GrannyCommand {
 
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
         -> PermissionHostOneShotResult {
-        let server = PermissionHostServer { _, _ in
-            throw GrannyError(code: "unsupported_command", message: "No handler registered for this host command.",
-                              exitCode: .usageError)
-        }
+        let server = MessagesHostWiring().makeServer()
         // A verified force-stop bypasses the socket but still drains receipts and runs disposal hooks.
         let previous = signal(SIGTERM, SIG_IGN)
         let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
@@ -272,7 +267,9 @@ struct StopPermissionHost: GrannyCommand {
 
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
         -> PermissionHostOneShotResult {
-        let result = try await PermissionHostClient().stopHostAsync(force: force)
+        let result = try await PermissionHostClient().stopHostAsync(
+            force: force, onForceCleanup: MessagesHostWiring.cleanSecondaries
+        )
         if restartMessages { try await Self.restartPrimaryMessages() }
         return try response([result], preservingFalseFor: ["wasRunning"])
     }

@@ -14,7 +14,7 @@ struct MessagesWriteFlags: ParsableArguments {
     var primaryInstance = false
 }
 
-struct Send: GrannyCommand {
+struct Send: HostedMessagesWriteCommand {
     static let configuration = CommandConfiguration(commandName: "send", abstract: "Send text or a file.")
     static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
     @OptionGroup var options: GrannyOptions
@@ -26,22 +26,18 @@ struct Send: GrannyCommand {
     @Option(help: "File to send before the texts.") var file: String?
     @Option(help: "Block if incoming Messages arrived after this Message ID.") var expectLatest: String?
 
-    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
-        -> PermissionHostOneShotResult {
-        try WriteInvocation.render {
-            try guards.check()
-            guard (target == nil) != (namedTarget == nil), let recipient = target ?? namedTarget else {
-                throw GrannyError(code: "usage_error", message: "Specify one target.", exitCode: .usageError)
-            }
-            let path = file.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
-            try MessagesWriteService.validateSend(.init(target: recipient, texts: texts, filePath: path))
-            let action = WriteAction.send(target: recipient, texts: texts, file: path, anchor: expectLatest)
-            return try WriteInvocation(action, flags: flags, direct: options.direct).run()
+    func action(callerCwd: String) throws -> WriteAction {
+        try guards.check()
+        guard (target == nil) != (namedTarget == nil), let recipient = target ?? namedTarget else {
+            throw GrannyError(code: "usage_error", message: "Specify one target.", exitCode: .usageError)
         }
+        let path = file.map { GrannyPaths.resolvePath($0, relativeTo: callerCwd) }
+        try MessagesWriteService.validateSend(.init(target: recipient, texts: texts, filePath: path))
+        return .send(target: recipient, texts: texts, file: path, anchor: expectLatest)
     }
 }
 
-struct New: GrannyCommand {
+struct New: HostedMessagesWriteCommand {
     static let configuration = CommandConfiguration(commandName: "new", abstract: "Start a Conversation.")
     static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
     @OptionGroup var options: GrannyOptions
@@ -53,15 +49,11 @@ struct New: GrannyCommand {
     @Option(help: .hidden) var title: String?
     @Option(help: .hidden) var name: String?
 
-    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
-        -> PermissionHostOneShotResult {
-        try WriteInvocation.render {
-            try guards.check()
-            let creation = MessagesNewOptions(recipients: recipients, text: text, title: title, name: name)
-            try MessagesWriteService.validateCreation(creation)
-            let action = WriteAction.new(recipients: recipients, text: text)
-            return try WriteInvocation(action, flags: flags, direct: options.direct).run()
-        }
+    func action(callerCwd: String) throws -> WriteAction {
+        try guards.check()
+        let creation = MessagesNewOptions(recipients: recipients, text: text, title: title, name: name)
+        try MessagesWriteService.validateCreation(creation)
+        return .new(recipients: recipients, text: text)
     }
 }
 
@@ -110,34 +102,6 @@ enum WriteAction: Codable {
         case .notifyAnyway: "notify-anyway"
         }
     }
-
-    var previewArguments: [String] {
-        var arguments = ["messages", name, "--dry-run"]
-        switch self {
-        case let .send(target, texts, file, anchor):
-            arguments += ["--to=\(target)"] + texts.map { "--text=\($0)" }
-            if let file { arguments.append("--file=\(file)") }
-            if let anchor { arguments.append("--expect-latest=\(anchor)") }
-        case let .new(recipients, text):
-            arguments += recipients.flatMap { ["--to", $0] } + ["--text=\(text)"]
-        case let .reply(target, message, text, file, anchor):
-            arguments += ["--to=\(target)", "--message=\(message)"]
-            if let text { arguments.append("--text=\(text)") }
-            if let file { arguments.append("--file=\(file)") }
-            if let anchor { arguments.append("--expect-latest=\(anchor)") }
-        case let .reaction(target, message, key, _):
-            arguments += ["--to=\(target)", "--message=\(message)", "--reaction=\(key)"]
-        case let .edit(target, message, text):
-            arguments += ["--to=\(target)", "--message=\(message)", "--text=\(text)"]
-        case let .undoSend(target, message):
-            arguments += ["--to=\(target)", "--message=\(message)"]
-        case let .batch(_, targets):
-            arguments += ["--"] + targets
-        case let .notifyAnyway(target):
-            arguments.append("--to=\(target)")
-        }
-        return arguments
-    }
 }
 
 struct WriteInvocation: Codable, Sendable {
@@ -147,11 +111,10 @@ struct WriteInvocation: Codable, Sendable {
     let dryRun: Bool
     let markRead: Bool
 
-    init(_ action: WriteAction, flags: MessagesWriteFlags, direct: Bool?) throws {
-        let config = try GrannyConfigLoader.load()
+    init(_ action: WriteAction, flags: MessagesWriteFlags, direct: Bool?, config: GrannyConfig) {
         self.action = action
-        let environment = ProcessInfo.processInfo.environment
-        primary = flags.primaryInstance || environment["GRANNY_MESSAGES_PRIMARY_INSTANCE"] == "1"
+        let envPrimary = ProcessInfo.processInfo.environment["GRANNY_MESSAGES_PRIMARY_INSTANCE"] == "1"
+        primary = flags.primaryInstance || config.messages.primaryInstance || envPrimary
         self.direct = direct ?? config.direct
         dryRun = flags.dryRun ?? config.messages.defaultDryRun
         markRead = flags.markRead ?? config.messages.autoMarkRead
@@ -161,29 +124,7 @@ struct WriteInvocation: Codable, Sendable {
         do { return try body() } catch { return WriteHostWireResponse(error: error).cliResult }
     }
 
-    func run() throws -> PermissionHostOneShotResult {
-        if dryRun {
-            let request = PermissionHostRequest(requirement: .requiresPermissionHost(.oneShot), directFlag: direct,
-                                                context: .current(), arguments: action.previewArguments)
-            return try PermissionHostDispatcher().dispatchOneShot(request: request) {
-                let runtime = LiveWriteHostRuntime()
-                // Previews only query the database. Use a single primary read-only session in this process.
-                let engine = LiveBeeperMessagesWriteEngine(primaryInstance: true, runtime: runtime)
-                let service = MessagesWriteService(writeEngine: engine, readEngine: LiveBeeperMessagesEngine(),
-                                                   runtime: runtime)
-                let advanced = MessagesAdvancedWriteService(writeEngine: engine, readEngine: engine, runtime: runtime)
-                return try MessagesAsyncBridge.run {
-                    do {
-                        let result = try await execute(service, advanced: advanced)
-                        await LiveBeeperMessagesEngine.shutdown()
-                        return result.cliResult
-                    } catch {
-                        await LiveBeeperMessagesEngine.shutdown()
-                        throw error
-                    }
-                }
-            }
-        }
+    func runDirectWrite() throws -> PermissionHostOneShotResult {
         let client = MessagesWriteHostClient(paths: .default())
         let request = WriteHostWireRequest(action: action.name, payload: try JSONEncoder().encode(self))
         try startIfNeeded(client)
@@ -196,18 +137,16 @@ struct WriteInvocation: Codable, Sendable {
             do {
                 return try client.send(request).cliResult
             } catch let disconnect as WriteHostPostDispatchDisconnectError {
-                return try postDispatchDisconnectResult(disconnect)
+                return try postDispatchDisconnectResult(disconnect.detail)
             }
         } catch let disconnect as WriteHostPostDispatchDisconnectError {
-            return try postDispatchDisconnectResult(disconnect)
+            return try postDispatchDisconnectResult(disconnect.detail)
         }
     }
 
-    private func postDispatchDisconnectResult(
-        _ error: WriteHostPostDispatchDisconnectError
-    ) throws -> PermissionHostOneShotResult {
+    func postDispatchDisconnectResult(_ detail: String) throws -> PermissionHostOneShotResult {
         let meta = GrannyMeta(command: "messages \(action.name)", dryRun: false)
-        let hint = "The write host disconnected after receiving this request (\(error.detail)). "
+        let hint = "The write host disconnected after receiving this request (\(detail)). "
             + "Inspect Messages before retrying."
         let receipts = disconnectedReceipts(hint: hint)
         let envelope = GrannyResponseEnvelope(meta: meta, results: receipts)
@@ -258,22 +197,8 @@ struct WriteInvocation: Codable, Sendable {
         let process = Process()
         var arguments = ["messages", "serve-write-host"]
         if primary { arguments.append("--primary-instance") }
-        if direct {
-            arguments.append("--direct")
-            process.executableURL = Bundle.main.executableURL
-        } else {
-            let context = PermissionHostContext.current()
-            let bundle = Bundle.main.bundleURL
-            let app = bundle.pathExtension == "app" ? bundle : context.installedAppBundleURL
-            guard let app, FileManager.default.fileExists(atPath: app.path) else {
-                throw GrannyError(code: "permission_host_missing", message: "Install Granny.app or use --direct.",
-                                 exitCode: .permissionOrGuardBlocked, retrySafe: true)
-            }
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            let home = GrannyPaths.homeDirectoryURL().path
-            let primarySetting = "GRANNY_MESSAGES_PRIMARY_INSTANCE=\(primary ? 1 : 0)"
-            arguments = ["-n", app.path, "--env", "HOME=\(home)", "--env", primarySetting, "--args"] + arguments
-        }
+        arguments.append("--direct")
+        process.executableURL = Bundle.main.executableURL
         process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
@@ -321,7 +246,7 @@ struct WriteInvocation: Codable, Sendable {
     }
 }
 
-private extension WriteHostWireResponse {
+extension WriteHostWireResponse {
     var cliResult: PermissionHostOneShotResult {
         .init(exitCode: exitCode, stdout: Data((stdout + "\n").utf8), stderr: Data())
     }
