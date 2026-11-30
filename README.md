@@ -4,14 +4,15 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 
 ## Where it stands
 
-One `granny` executable uses `GrannyCore` for shared Contact Resolution, JSON envelopes, and one unified, auto-expiring warm `Granny.app` Permission Host over `$HOME/.local/state/granny/permission-host.sock`. The Permission Host starts on demand, shares Contacts, Calendar, and Messages read/watch state across calls, expires after two idle hours (`hostIdleTimeout`, default `"2h"`), and releases any spawned secondary `Messages.app` instance after 30 idle minutes (`messages.secondaryIdleTimeout`, default `"30m"`).
+One `granny` executable uses `GrannyCore` for shared Contact Resolution, JSON envelopes, and one unified, auto-expiring warm `Granny.app` Permission Host over `$HOME/.local/state/granny/permission-host.sock`. The Permission Host starts on demand, shares Contacts, Calendar, Reminders, and Messages read/watch state across calls, expires after two idle hours (`hostIdleTimeout`, default `"2h"`), and releases any spawned secondary `Messages.app` instance after 30 idle minutes (`messages.secondaryIdleTimeout`, default `"30m"`).
 
 - `GrannyMessages` provides passive reads and watches and verified SIP-on writes through `granny messages`. See the [texting Shipped Skill](skills/texting/SKILL.md).
 - `GrannyTranscription` provides on-device transcription and diarization through `granny transcribe`, plus read-only Voice Memos browsing, embedded transcripts, and export through `granny memos`. See the [transcribe Shipped Skill](skills/transcribe/SKILL.md).
 - `GrannyCalendar` provides Apple Calendar inventory, agenda and search reads, and previewable Event writes through `granny calendar`. See the [calendar Shipped Skill](skills/calendar/SKILL.md).
 - `GrannyContacts` provides Apple Contacts search, duplicate detection, and previewable card writes through `granny contacts`. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
+- `GrannyReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and previewable two-phase `EventKit` + `ReminderKit` writes through `granny reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
 
-Both install routes deliver the Shipped Skills `calendar`, `contacts`, `texting`, `transcribe`, `photos`, and `granny-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
+Both install routes deliver the Shipped Skills `calendar`, `contacts`, `photos`, `reminders`, `texting`, `transcribe`, and `granny-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
 
 `granny messages unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Pass `--include-automated` to include all senders. `recent` includes them by default and accepts `--no-automated`. The response includes `meta.automatedHidden` when at least one Conversation was hidden.
 
@@ -48,7 +49,18 @@ For the plugin route, install the `granny` plugin from this repository's Claude 
 
 The installer signs `Granny.app` with a persistent local certificate named `GrannySwift Local Code Signing`. Trust it for Code Signing when Keychain Access asks, so macOS privacy grants survive rebuilds.
 
-Then run `granny authorize` in an interactive terminal. It requests Contacts access and Calendars Full Access when macOS has yet to record a decision, requests Accessibility access when needed, and lists remaining System Settings steps. Run `granny doctor` to check the install and privacy grants without prompting. Calendar commands need Full Access. If `doctor` reports `write_only` or `denied` for Calendars, check its remediation for System Settings. Compare the reported `version` with the checkout and the reported `commit` with `git rev-parse --short=12 HEAD`.
+Then run `granny authorize` in an interactive terminal. It requests Contacts access, Calendars Full Access, and Reminders Full Access when macOS has yet to record a decision, requests Accessibility access when needed, and lists remaining System Settings steps. Run `granny doctor` to check the install, privacy grants, and Reminders runtime selector health without prompting. Calendar and Reminders write commands need Full Access; Reminders SQLite reads use Full Disk Access and fall back explicitly to `EventKit` when Full Disk Access is absent. If `doctor` reports `write_only` or `denied` for Calendars or Reminders, check its remediation for System Settings. Compare the reported `version` with the checkout and the reported `commit` with `git rev-parse --short=12 HEAD`.
+
+## Read and manage Reminders
+
+```bash
+granny reminders today
+granny reminders now
+granny reminders lists
+granny reminders create --title "Review stage plot" --list "Projects" --due tomorrow --tag ops --url "https://example.com/plot" --dry-run
+```
+
+Reads return canonical 36-character uppercase UUIDs, inline `notes` up to 500 characters, and inline open `subtasks`. Pass `--dry-run` on `create`, `update`, `move`, or container commands to inspect resolved containers and `changes` before saving.
 
 ## Read Calendar and Contacts
 
