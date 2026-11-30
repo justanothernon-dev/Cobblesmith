@@ -1,7 +1,7 @@
 import CReminderKit
 import Foundation
 import GrannyCore
-import GrannyReminders
+@testable import GrannyReminders
 
 /// Private store double whose records carry a native identifier distinct from their public alias.
 final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendable {
@@ -136,6 +136,7 @@ final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendabl
 struct UnverifiedUpdatePublicStore: RemindersPublicStore, @unchecked Sendable {
     let base: FakePublicRemindersStore
     var createdNativeId: String?
+    var missingBacking = false
     var uncertainCreate = false
     var uncertainDelete = false
     var movedAlias: String?
@@ -151,7 +152,11 @@ struct UnverifiedUpdatePublicStore: RemindersPublicStore, @unchecked Sendable {
     }
     func createReminderWithIdentity(_ draft: PublicReminderWriteSpec) throws
         -> (record: ReminderRecord, nativeId: String?) {
-        (try createReminder(draft), createdNativeId)
+        let saved = try createReminder(draft)
+        if missingBacking {
+            throw SavedReminderWithoutIdentity(failure: .init(code: "verification_mismatch", message: "No backing ID."))
+        }
+        return (saved, createdNativeId)
     }
 
     func createReminder(_ draft: PublicReminderWriteSpec) throws -> ReminderRecord {

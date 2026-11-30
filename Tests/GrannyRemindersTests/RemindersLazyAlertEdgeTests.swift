@@ -37,6 +37,17 @@ struct RemindersLazyAlertEdgeTests {
         #expect(privateStore.lastPlan?.reminderId == native)
     }
 
+    @Test func verifiedCreateWithoutBackingRetainsPublicEvidence() async throws {
+        let privateStore = SplitIdentityPrivateStore()
+        let publicStore = UnverifiedUpdatePublicStore(base: FakePublicRemindersStore(), missingBacking: true)
+        let service = RemindersWriteService(publicStore: publicStore, privateStore: privateStore)
+        let output = try await service.create(.init(title: "Created", list: "Errands", flagged: true))
+        let receipt = try #require(output.results.first)
+        #expect(receipt.status == "uncertain" && receipt.retrySafe == false && receipt.id == nil)
+        #expect(receipt.committedFields.contains("title") && receipt.failedFields == ["flagged"])
+        #expect(receipt.nextCommand == "granny reminders lists" && privateStore.lastPlan == nil)
+    }
+
     @Test func unreadableOrStillUnfetchedAlertsCannotVerifyAnEmptySet() {
         _ = RemindersRuntimeBridge.probeHealth()
         let store = AlertStoreFixture()
