@@ -328,16 +328,17 @@ public final class ContactResolver: Sendable {
             return nil
         }
 
-        if case .pending = state.observation {
-            state.observation = .registered(store.observeChanges { [weak self] in
-                self?.invalidate()
-            })
-        }
-
         drainStaleCatalog(state: &state)
         if state.catalog == nil {
             let cards = try store.enumerateAllCards(includeNotes: store.hasNotesEntitlement())
             state.catalog = ContactCatalog(cards: cards, normalizer: state.normalizer)
+        }
+        if case .pending = state.observation {
+            // Register after the first enumeration so CNContactStore's initial XPC handshake notification
+            // does not mark the freshly built catalog stale before the second command runs.
+            state.observation = .registered(store.observeChanges { [weak self] in
+                self?.invalidate()
+            })
         }
         return state.catalog
     }

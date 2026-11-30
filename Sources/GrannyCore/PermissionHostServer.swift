@@ -7,7 +7,7 @@ public final class PermissionHostServer: @unchecked Sendable {
         async throws -> PermissionHostWireResponse
     public typealias StreamHandler = @Sendable (PermissionHostWireRequest, PermissionHostRequestContext,
                                                 @escaping @Sendable (String) -> Void) async throws -> Int32
-    private typealias StopCompletion = @Sendable (PermissionHostFrame) -> Void
+    fileprivate typealias StopCompletion = @Sendable (PermissionHostFrame) -> Void
 
     private struct Work: Sendable {
         let request: PermissionHostWireRequest
@@ -164,15 +164,28 @@ public final class PermissionHostServer: @unchecked Sendable {
     private func execute(_ work: Work) {
         let isWrite = work.request.lane == .serializedWrite
         if isWrite { writing = true }
-        Task {
+        let peer = work.peer
+        let monitor = DispatchSource.makeReadSource(fileDescriptor: peer.descriptor, queue: .global())
+        let task = Task {
+            defer { monitor.cancel() }
             let frame: PermissionHostFrame
             do {
                 frame = .result(try await oneShotHandler(work.request, work.context))
             } catch {
                 frame = .failure(error)
             }
-            finish(frame, peer: work.peer, releaseWrite: isWrite)
+            finish(frame, peer: peer, releaseWrite: isWrite)
         }
+        // Cancel in-flight one-shot work (such as multi-target batches) if the caller disconnects early.
+        monitor.setEventHandler {
+            var peek: UInt8 = 0
+            let count = recv(peer.descriptor, &peek, 1, MSG_PEEK | MSG_DONTWAIT)
+            if count == 0 || (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+                monitor.cancel()
+                task.cancel()
+            }
+        }
+        monitor.resume()
     }
 
     private func finish(_ frame: PermissionHostFrame, peer: PermissionHostSocket, releaseWrite: Bool = false) {
@@ -214,14 +227,16 @@ public final class PermissionHostServer: @unchecked Sendable {
             then()
         }
     }
+}
 
-    private func endWork() {
+private extension PermissionHostServer {
+    func endWork() {
         active -= 1
         guard active == 0 else { return }
         if phase == .draining { dispose() } else { armIdle() }
     }
 
-    private func armIdle() {
+    func armIdle() {
         guard phase == .serving, let seconds = cache.config.resolvedHostIdleSeconds else { return }
         guard seconds > 0 else { return dispose() }
         let token = generation
@@ -233,7 +248,7 @@ public final class PermissionHostServer: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + Double(seconds), execute: timer)
     }
 
-    private func drain(milliseconds: Int, completion: @escaping StopCompletion) {
+    func drain(milliseconds: Int, completion: @escaping StopCompletion) {
         guard phase != .cold, phase != .stopped else {
             completion(.stopped(.init(stopped: true, wasRunning: false)))
             return
@@ -252,7 +267,7 @@ public final class PermissionHostServer: @unchecked Sendable {
         if active == 0 { dispose() }
     }
 
-    private func dispose() {
+    func dispose() {
         phase = .disposing
         Task {
             let result: PermissionHostFrame
