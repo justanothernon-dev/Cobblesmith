@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Chris Hall
+// PhotoKit change-request result handling adapted from swift-photos-automation (MIT).
 import Foundation
 import GrannyCore
 import os

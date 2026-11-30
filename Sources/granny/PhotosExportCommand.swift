@@ -3,7 +3,7 @@ import GrannyCore
 import GrannyPhotos
 
 extension PhotosCLI {
-    struct Export: WarmHostCommand {
+    struct Export: PhotosHostCommand {
         static let configuration = CommandConfiguration(
             abstract: "Export Media Assets from the System Photo Library."
         )

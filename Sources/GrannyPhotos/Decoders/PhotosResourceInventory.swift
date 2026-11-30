@@ -1,3 +1,4 @@
+// Copyright (c) 2021 Andreas Bentele
 // EXIF and resource projection follows the PhotosExporter metadata inventory (MIT).
 struct PhotosResourceInventory {
     let store: PhotosSQLiteStore
@@ -15,6 +16,13 @@ struct PhotosResourceInventory {
                     focalLength: row.number("ZFOCALLENGTH"), focalLength35mm: row.integer("ZFOCALLENGTHIN35MM"),
                     flashFired: row.integer("ZFLASHFIRED").map { $0 != 0 }, codec: row.string("ZCODEC"),
                     fps: row.number("ZFPS"), bitrate: row.integer("ZBITRATE").map(Int64.init)
+                        ?? row.number("ZBITRATE").flatMap { Int64(exactly: $0.rounded()) },
+                    exposureBias: row.number("ZEXPOSUREBIAS"), meteringMode: row.integer("ZMETERINGMODE"),
+                    whiteBalance: row.integer("ZWHITEBALANCE"), digitalZoomRatio: row.number("ZDIGITALZOOMRATIO"),
+                    orientation: row.integer("ZORIENTATION"), creationDate: row.date("ZDATECREATED"),
+                    timezoneOffsetSeconds: row.integer("ZTIMEZONEOFFSET"), timezoneName: row.string("ZTIMEZONENAME"),
+                    location: PhotosModelConstants.coordinate(row), duration: row.number("ZDURATION"),
+                    sampleRate: row.integer("ZSAMPLERATE"), trackFormat: row.integer("ZTRACKFORMAT")
                 )
             }.first
     }

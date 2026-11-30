@@ -1,3 +1,4 @@
+// Copyright (c) 2019-2026 Rhet Turnbull
 // PSI UUIDs, LEO lexeme packing and search categories adapted from osxphotos (MIT).
 import Foundation
 import GrannyCore

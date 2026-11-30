@@ -118,7 +118,7 @@ private extension PhotosCatalog {
                 ? try PhotosPeopleAndFacesDecoder(store: store).detections(assetKey: key, asset: row) : []
             let inventory = PhotosResourceInventory(store: store)
             return try PhotoDetailSnapshot(
-                asset: PhotoAssetDetail(row: row, albumPaths: albums.map(\.path), burstMembers: members),
+                asset: PhotoAssetDetail(row: row, albumPaths: albums.map(\.album.path), burstMembers: members),
                 placeArchive: row.blob("placeArchive"), modelVersion: schema.modelVersion, persons: persons,
                 sharedComments: PhotosSharedAlbumReader(store: store, schema: schema).comments(assetKey: key),
                 resources: inventory.resources(assetKey: key), exif: inventory.exif(assetKey: key)
@@ -137,7 +137,7 @@ private struct PhotoDetailSnapshot {
     let placeArchive: Data?
     let modelVersion: Int
     let persons: [PhotoDetectedPerson]
-    let sharedComments: [PhotoSharedComment]
+    let sharedComments: PhotoSharedCommentsSnapshot
     let resources: [PhotoResourceItem]
     let exif: PhotoEXIFInfo?
 
@@ -160,7 +160,7 @@ private struct PhotoDetailSnapshot {
             keywords: asset.keywords, rating: asset.rating, isFavorite: asset.isFavorite, isHidden: asset.isHidden,
             isEdited: asset.isEdited, location: asset.location,
             place: PhotosReversePlaceUnarchiver.decode(placeArchive),
-            albums: asset.albums, persons: persons, searchLabels: labels, sharedComments: sharedComments,
+            albums: asset.albums, persons: persons, searchLabels: labels, sharedComments: sharedComments.decoded(),
             resources: resources, exif: exif, burstId: asset.burstId, isBurstPick: asset.isBurstPick,
             burstMemberIds: asset.burstMemberIds
         )
@@ -257,12 +257,12 @@ extension PhotosCatalog {
             let bounds = geo.bounds
             filter.add(bounds.sql, bounds.values)
         }
-        try filter.addMediaAndDates(request, uti: schema.utiProjection)
+        try filter.addMediaAndDates(request, schema: schema)
         return filter
     }
 
     private func addAlbum(_ value: String, to filter: inout PhotoFilter) throws {
-        let albums = try albums(includeHidden: true)
+        let albums = try albums(includeHidden: true).map(\.album)
         let matches = albums.filter { album in
             [album.id, album.path, album.title].contains { $0.caseInsensitiveCompare(value) == .orderedSame }
         }
@@ -317,7 +317,7 @@ private struct PhotoFilter {
         }
     }
 
-    mutating func addMediaAndDates(_ request: PhotosQueryRequest, uti: String) throws {
+    mutating func addMediaAndDates(_ request: PhotosQueryRequest, schema: PhotosSchemaResolver) throws {
         for (value, comparison) in [(request.from, ">="), (request.end, "<")] {
             guard let value else { continue }
             guard let date = try? Date(value, strategy: .iso8601) else {
@@ -332,7 +332,9 @@ private struct PhotoFilter {
                 case .video: return "a.ZKIND = 1"
                 case .selfie: return "x.ZCAMERACAPTUREDEVICE = 1"
                 case .spatial: return "a.ZSPATIALTYPE > 0"
-                case .raw: return "(\(uti) LIKE '%raw-image%' OR \(uti) IN (\(CompactUTITable.rawCodesSQL)))"
+                case .raw:
+                    let primary = CompactUTITable.rawPredicate(schema.utiProjection)
+                    return "(\(primary) OR \(schema.rawAlternatePredicate))"
                 default:
                     let code = PhotosModelConstants.mediaSubtypes.first { $0.value == type }?.key
                     return "a.ZKINDSUBTYPE = \(code ?? -1)"

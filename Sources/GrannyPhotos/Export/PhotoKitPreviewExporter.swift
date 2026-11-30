@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Maksym Bilan
+// Copyright (c) 2026 snapsift contributors
 // Request gating adapted from snapsift PhotoKitImageProvider.swift and photos-macos-mcp ImageExport.swift (MIT).
 // Modified for GrannySwift: typed iCloud errors, degraded/in-cloud tracking and ImageIO JPEG encoding.
 import AppKit
@@ -17,8 +19,8 @@ enum PhotoKitPreviewExporter {
         allowNetwork: Bool,
         timeoutSeconds: Double
     ) async throws -> PhotoPreviewRenderResult {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(timeoutSeconds))
         let asset = try PhotoKitAssetLookup.require([assetID])[0]
-        let deadline = ProcessInfo.processInfo.systemUptime + timeoutSeconds
         do {
             return try await request(asset, mode: .highQualityFormat, allowNetwork: allowNetwork, deadline: deadline)
         } catch let error as GrannyError where !allowNetwork && error.code == "icloud_download_required" {
@@ -27,11 +29,12 @@ enum PhotoKitPreviewExporter {
     }
 
     private static func request(
-        _ asset: PHAsset, mode: PHImageRequestOptionsDeliveryMode, allowNetwork: Bool, deadline: TimeInterval
+        _ asset: PHAsset, mode: PHImageRequestOptionsDeliveryMode, allowNetwork: Bool, deadline: ContinuousClock.Instant
     ) async throws -> PhotoPreviewRenderResult {
         try Task.checkCancellation()
-        let timeoutSeconds = deadline - ProcessInfo.processInfo.systemUptime
-        guard timeoutSeconds > 0 else { throw PhotoKitExportDriver.timedOut() }
+        guard ContinuousClock.now < deadline else { throw PhotoKitExportDriver.timedOut() }
+        let id = PhotosLibraryIdentityBridge.assetUUID(asset.localIdentifier)
+        let coverage = "Resource preview for Media Asset \(id)"
         let downloading = PhotoKitFlag()
         let options = PHImageRequestOptions()
         options.deliveryMode = mode
@@ -48,28 +51,30 @@ enum PhotoKitPreviewExporter {
         ) { image, info in
             if allowNetwork, image != nil, info?[PHImageResultIsDegradedKey] as? Bool == true,
                info?[PHImageErrorKey] == nil { return }
-            gate.finish(result(image: image, info: info, allowNetwork: allowNetwork,
-                               fastPreview: mode == .fastFormat, downloaded: downloading.value))
+            gate.finish(result(image: image, info: info, resource: coverage, allowNetwork: allowNetwork,
+                               downloaded: downloading.value))
         }
-        return try await gate.value(timeoutSeconds: timeoutSeconds) {
+        return try await gate.value(deadline: deadline) {
             PHImageManager.default().cancelImageRequest(requestID)
         }
     }
 
-    private static func result(
+    static func result(
         image: NSImage?,
         info: [AnyHashable: Any]?,
+        resource: String,
         allowNetwork: Bool,
-        fastPreview: Bool,
         downloaded: Bool
     ) -> Result<PhotoPreviewRenderResult, Error> {
         if let error = info?[PHImageErrorKey] as? Error {
-            return .failure(PhotoKitExportDriver.classify(error))
+            return .failure(PhotoKitExportDriver.classify(error, resource: resource))
         }
         if info?[PHImageCancelledKey] as? Bool == true { return .failure(CancellationError()) }
         guard let image else {
-            if !allowNetwork {
-                return .failure(PhotosErrorTranslator.downloadRequired(remediation: PhotoKitExportDriver.downloadHint))
+            if !allowNetwork, (info?[PHImageResultIsInCloudKey] as? Bool) == true {
+                return .failure(PhotosErrorTranslator.downloadRequired(
+                    subject: resource, remediation: PhotoKitExportDriver.downloadHint
+                ))
             }
             return .failure(GrannyError(
                 code: "export_failed",
@@ -84,7 +89,7 @@ enum PhotoKitPreviewExporter {
                 exitCode: .runtimeOrUncertainFailure
             ))
         }
-        let degraded = fastPreview || (info?[PHImageResultIsDegradedKey] as? Bool) == true
+        let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
         return .success(PhotoPreviewRenderResult(jpegData: jpeg, degraded: degraded, downloadedFromCloud: downloaded))
     }
 

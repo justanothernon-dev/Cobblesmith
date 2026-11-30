@@ -21,7 +21,21 @@ enum PhotoKitAssetLookup {
             let asset = assets.object(at: index)
             indexed[asset.localIdentifier] = asset
         }
-        return localIDs.map { indexed[$0] }
+        var missing = Set(zip(ids, localIDs).compactMap { id, localID in
+            !id.contains("/") && indexed[localID] == nil ? PhotosLibraryIdentityBridge.assetUUID(id) : nil
+        })
+        if !missing.isEmpty {
+            let all = PHAsset.fetchAssets(with: options)
+            for index in 0..<all.count {
+                let asset = all.object(at: index)
+                let uuid = PhotosLibraryIdentityBridge.assetUUID(asset.localIdentifier)
+                if missing.remove(uuid) != nil { indexed[uuid] = asset }
+                if missing.isEmpty { break }
+            }
+        }
+        return zip(ids, localIDs).map { id, localID in
+            indexed[localID] ?? (id.contains("/") ? nil : indexed[PhotosLibraryIdentityBridge.assetUUID(id)])
+        }
     }
 
     static func require(_ ids: [String]) throws -> [PHAsset] {

@@ -1,3 +1,4 @@
+// Copyright (c) 2019-2026 Rhet Turnbull
 // Saved place field names and display-name priority adapted from osxphotos (MIT).
 import Foundation
 

@@ -1,3 +1,5 @@
+// Copyright (c) 2019-2026 Rhet Turnbull
+// Asset subtype and burst pick codes follow osxphotos (MIT).
 import Foundation
 import GrannyCore
 
@@ -13,7 +15,9 @@ enum PhotosModelConstants {
         var types = row.integer("ZKINDSUBTYPE").flatMap { mediaSubtypes[$0] }.map { [$0.rawValue] } ?? []
         if row.integer("ZCAMERACAPTUREDEVICE") == 1 { types.append(PhotoMediaFilter.selfie.rawValue) }
         if (row.integer("ZSPATIALTYPE") ?? 0) > 0 { types.append(PhotoMediaFilter.spatial.rawValue) }
-        if uti?.contains("raw-image") == true { types.append(PhotoMediaFilter.raw.rawValue) }
+        if uti?.contains("raw-image") == true || row.integer("hasRawAlternate") == 1 {
+            types.append(PhotoMediaFilter.raw.rawValue)
+        }
         return types
     }
 

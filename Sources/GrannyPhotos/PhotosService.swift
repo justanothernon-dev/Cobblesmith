@@ -119,10 +119,21 @@ public struct PhotosService: Sendable {
         self.libraryEngine = libraryEngine
     }
 
-    public func libraries(searchRoots: [String] = []) throws -> PhotosOutput<PhotoLibraryInfo> {
+    public func libraries(
+        searchRoots: [String] = [], libraryPath: String? = nil
+    ) throws -> PhotosOutput<PhotoLibraryInfo> {
         try requireSupportedOS()
-        let found = try PhotosLibraryDiscovery(config: discoveryConfig).discover(searchRoots: searchRoots)
-        return PhotosOutput(meta: PhotosMeta(command: "photos libraries", total: found.count), results: found)
+        let library = libraryPath.map { PhotosLibraryIdentityBridge.canonical(URL(fileURLWithPath: $0)) }
+        if let library, library.pathExtension.lowercased() != "photoslibrary" {
+            throw GrannyError(code: "invalid_library_path", message: "Specify a .photoslibrary bundle.",
+                              exitCode: .usageError)
+        }
+        let discovery = PhotosLibraryDiscovery(config: discoveryConfig)
+        let found = try discovery.discover(searchRoots: searchRoots, library: library)
+        let selected = found.first { $0.path == library?.path }
+        let meta = PhotosMeta(command: "photos libraries", libraryPath: selected?.path,
+                              isSystemLibrary: selected?.isSystemLibrary, total: found.count)
+        return PhotosOutput(meta: meta, results: found)
     }
 
     public func albums(
@@ -130,8 +141,9 @@ public struct PhotosService: Sendable {
         includeHidden: Bool = false
     ) throws -> PhotosOutput<PhotoAlbumInfo> {
         try read(libraryPath: libraryPath, command: "photos albums") { catalog, _ in
-            let albums = try catalog.albums(includeHidden: includeHidden)
-            return PhotoPage(items: albums, total: albums.count)
+            try catalog.albums(includeHidden: includeHidden, includeParticipants: true)
+        } finish: { albums, _ in
+            PhotoPage(items: albums.map { $0.decoded() }, total: albums.count)
         }
     }
 
@@ -158,9 +170,9 @@ public struct PhotosService: Sendable {
         }
         guard let system = PhotosLibraryDiscovery(config: discoveryConfig).systemLibrary else {
             throw GrannyError(
-                code: "not_found",
-                message: "System Photo Library could not be resolved.",
-                exitCode: .notFound
+                code: "library_identity_unverified",
+                message: "The System Photo Library could not be identified.",
+                exitCode: .permissionOrGuardBlocked
             )
         }
         let canonicalSystem = PhotosLibraryIdentityBridge.canonical(system)
@@ -175,19 +187,9 @@ public struct PhotosService: Sendable {
                 )
             }
         }
-        var sampledIDs: [String] = []
-        let sqlitePath = canonicalSystem.appendingPathComponent("database/Photos.sqlite").path
-        if access(sqlitePath, R_OK) == 0 || (errno != EACCES && errno != EPERM) {
-            sampledIDs = try PhotosSQLiteStore.read(library: canonicalSystem) { store in
-                try store.rows(
-                    "SELECT ZUUID FROM ZASSET WHERE ZTRASHEDSTATE = 0 AND ZUUID IS NOT NULL "
-                    + "ORDER BY ZDATECREATED DESC LIMIT 5"
-                ) { $0.string("ZUUID").map(PhotosLibraryIdentityBridge.assetUUID) }.compactMap { $0 }
-            }
-        }
         try libraryEngine.verifySystemLibraryBridge(
             systemLibraryURL: canonicalSystem,
-            sampledSQLiteAssetIDs: sampledIDs
+            sampledSQLiteAssetIDs: try PhotosLibraryIdentityBridge.sampledAssetIDs(in: canonicalSystem)
         )
         return canonicalSystem
     }

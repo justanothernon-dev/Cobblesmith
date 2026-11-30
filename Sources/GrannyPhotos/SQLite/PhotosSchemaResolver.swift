@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Evgeny Abramovich
+// Copyright 2025 Tijs Teulings
+// Copyright (c) 2021 Andreas Bentele
 // SPDX-License-Identifier: Apache-2.0
 // Adapted from LadderKit's PhotosDatabase.swift.
 // Modified for GrannySwift: resolve entity IDs, validate join columns and reject unsupported model versions.
@@ -24,6 +27,7 @@ struct PhotosSchemaResolver {
     let albumColumn: String
     let keywordColumn: String
     let ratingProjection: String
+    let rawAlternatePredicate: String
     let utiProjection: String
     let modelVersion: Int
     let placeProjection: String
@@ -32,62 +36,70 @@ struct PhotosSchemaResolver {
 
     init(_ store: PhotosSQLiteStore) throws {
         let tables = Set(try store.rows("SELECT name FROM sqlite_schema WHERE type = 'table'") { $0.string("name") })
-        func columns(_ table: String, requiring required: Set<String>) throws -> Set<String> {
-            guard tables.contains(table) else { throw Self.unsupported("Missing table \(table).") }
-            let names = try store.columns(in: table)
-            guard names.isSuperset(of: required) else {
-                throw Self.unsupported("Missing columns in \(table): \(required.subtracting(names).sorted()).")
-            }
-            return names
-        }
-        _ = try columns("Z_METADATA", requiring: ["Z_VERSION", "Z_PLIST"])
+        _ = try store.requireColumns("Z_METADATA", requiring: ["Z_VERSION", "Z_PLIST"])
         modelVersion = try Self.modelVersion(store)
         guard (19_063...19_999).contains(modelVersion) || (270_000_000...270_999_999).contains(modelVersion) else {
             throw Self.unsupported("Expected a macOS 26 or 27 Photos model in the latest metadata.")
         }
-        _ = try columns("Z_PRIMARYKEY", requiring: ["Z_ENT", "Z_NAME"])
-        func entity(_ name: String) throws -> Int {
-            let ids = try store.rows("SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = ?", [name]) { $0.integer("Z_ENT") }
-            guard ids.count == 1, let id = ids[0], id > 0 else { throw Self.unsupported("Invalid entity \(name).") }
-            return id
-        }
-        let album = try entity("Album")
+        _ = try store.requireColumns("Z_PRIMARYKEY", requiring: ["Z_ENT", "Z_NAME"])
+        let album = try store.entity("Album")
         albumTable = "Z_\(album)ASSETS"
         albumColumn = "Z_\(album)ALBUMS"
-        keywordColumn = "Z_\(try entity("Keyword"))KEYWORDS"
-        guard try entity("AdditionalAssetAttributes") == 1, try entity("Asset") == 3 else {
+        keywordColumn = "Z_\(try store.entity("Keyword"))KEYWORDS"
+        guard try store.entity("AdditionalAssetAttributes") == 1, try store.entity("Asset") == 3 else {
             throw Self.unsupported("Unexpected asset or attributes entity number.")
         }
-        _ = try columns(albumTable, requiring: [albumColumn, "Z_3ASSETS", "Z_FOK_3ASSETS"])
-        let keywordColumns = try columns("Z_1KEYWORDS", requiring: ["Z_1ASSETATTRIBUTES", keywordColumn])
+        _ = try store.requireColumns(albumTable, requiring: [albumColumn, "Z_3ASSETS", "Z_FOK_3ASSETS"])
+        let keywordColumns = try store.requireColumns("Z_1KEYWORDS", requiring: ["Z_1ASSETATTRIBUTES", keywordColumn])
         let relationships = keywordColumns.filter { $0.wholeMatch(of: /Z_[0-9]+KEYWORDS/) != nil }
         guard relationships == [keywordColumn] else { throw Self.unsupported("Ambiguous keyword relationship.") }
-        _ = try columns("ZKEYWORD", requiring: ["Z_PK", "ZTITLE"])
-        _ = try columns("ZGENERICALBUM", requiring: ["Z_PK", "ZUUID", "ZTITLE", "ZKIND", "ZPARENTFOLDER",
+        _ = try store.requireColumns("ZKEYWORD", requiring: ["Z_PK", "ZTITLE"])
+        _ = try store.requireColumns("ZGENERICALBUM", requiring: ["Z_PK", "ZUUID", "ZTITLE", "ZKIND", "ZPARENTFOLDER",
                                                       "ZTRASHEDSTATE", "ZSTARTDATE", "ZENDDATE"])
-        let attributes = try columns("ZADDITIONALASSETATTRIBUTES", requiring: ["Z_PK", "ZORIGINALFILENAME", "ZTITLE",
-                            "ZASSETDESCRIPTION", "ZTIMEZONENAME", "ZTIMEZONEOFFSET", "ZCAMERACAPTUREDEVICE"])
-        _ = try columns("ZASSETDESCRIPTION", requiring: ["Z_PK", "ZLONGDESCRIPTION"])
-        let asset = try columns("ZASSET", requiring: Self.assetColumns)
+        let attributes = try store.requireColumns("ZADDITIONALASSETATTRIBUTES", requiring: Self.attributeColumns)
+        _ = try store.requireColumns("ZASSETDESCRIPTION", requiring: ["Z_PK", "ZLONGDESCRIPTION"])
+        let asset = try store.requireColumns("ZASSET", requiring: Self.assetColumns)
         ratingProjection = asset.contains("ZRATING") ? "a.ZRATING" : "NULL"
         placeProjection = attributes.isSuperset(of: ["ZREVERSELOCATIONDATA", "ZREVERSELOCATIONDATAISVALID"])
             ? "CASE WHEN x.ZREVERSELOCATIONDATAISVALID = 1 THEN x.ZREVERSELOCATIONDATA END" : "NULL"
-        hasPeople = tables.contains("ZPERSON") && tables.contains("ZDETECTEDFACE")
-        collectionShareEntity = tables.contains("ZSHARE") && asset.contains("ZCOLLECTIONSHARE")
-            ? try? entity("CollectionShare") : nil
+        hasPeople = tables.contains("ZPERSON") || tables.contains("ZDETECTEDFACE")
+        if hasPeople {
+            _ = try store.requireColumns("ZPERSON", requiring: PhotosPeopleAndFacesDecoder.personColumns)
+            _ = try store.requireColumns("ZDETECTEDFACE", requiring: PhotosPeopleAndFacesDecoder.faceColumns)
+        }
+        if tables.contains("ZSHARE") {
+            _ = try store.requireColumns("ZSHARE", requiring: ["Z_PK", "Z_ENT", "ZUUID", "ZTITLE", "ZTRASHEDSTATE"])
+            guard asset.contains("ZCOLLECTIONSHARE") else { throw Self.unsupported("Missing ZASSET.ZCOLLECTIONSHARE.") }
+            collectionShareEntity = try store.entity("CollectionShare")
+        } else {
+            collectionShareEntity = nil
+        }
         if tables.contains("ZINTERNALRESOURCE") {
-            _ = try columns("ZINTERNALRESOURCE", requiring: ["Z_PK", "ZASSET", "ZCOMPACTUTI", "ZDATASTORESUBTYPE"])
+            let resourceColumns: Set<String> = ["Z_PK", "ZASSET", "ZCOMPACTUTI", "ZDATASTORESUBTYPE"]
+            _ = try store.requireColumns("ZINTERNALRESOURCE", requiring: resourceColumns)
+            rawAlternatePredicate = Self.rawAlternate
             utiProjection = Self.resourceUTI
         } else {
+            rawAlternatePredicate = "0"
             utiProjection = "a.ZUNIFORMTYPEIDENTIFIER"
         }
     }
+
+    private static let rawAlternate = """
+        EXISTS (SELECT 1 FROM ZINTERNALRESOURCE r WHERE r.ZASSET = a.Z_PK AND r.ZDATASTORESUBTYPE = 17
+            AND \(CompactUTITable.rawPredicate("r.ZCOMPACTUTI")))
+        """
 
     private static let resourceUTI = """
         coalesce(nullif(a.ZUNIFORMTYPEIDENTIFIER, ''), (
           SELECT r.ZCOMPACTUTI FROM ZINTERNALRESOURCE r WHERE r.ZASSET = a.Z_PK
           AND r.ZDATASTORESUBTYPE = 1 AND r.ZCOMPACTUTI IS NOT NULL ORDER BY r.Z_PK LIMIT 1))
         """
+
+    private static let attributeColumns: Set<String> = [
+        "Z_PK", "ZORIGINALFILENAME", "ZTITLE", "ZASSETDESCRIPTION", "ZTIMEZONENAME", "ZTIMEZONEOFFSET",
+        "ZCAMERACAPTUREDEVICE"
+    ]
 
     private static let assetColumns: Set<String> = [
         "Z_PK", "ZUUID", "ZKIND", "ZKINDSUBTYPE", "ZFILENAME", "ZUNIFORMTYPEIDENTIFIER", "ZADDITIONALATTRIBUTES",
@@ -117,5 +129,25 @@ struct PhotosSchemaResolver {
 
     static func unsupported(_ reason: String) -> GrannyError {
         GrannyError(code: "unsupported_photos_schema", message: reason, exitCode: .permissionOrGuardBlocked)
+    }
+}
+
+private extension PhotosSQLiteStore {
+    func requireColumns(_ table: String, requiring required: Set<String>) throws -> Set<String> {
+        let names = try columns(in: table)
+        guard !names.isEmpty else { throw PhotosSchemaResolver.unsupported("Missing table \(table).") }
+        guard names.isSuperset(of: required) else {
+            let missing = required.subtracting(names).sorted()
+            throw PhotosSchemaResolver.unsupported("Missing columns in \(table): \(missing).")
+        }
+        return names
+    }
+
+    func entity(_ name: String) throws -> Int {
+        let ids = try rows("SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = ?", [name]) { $0.integer("Z_ENT") }
+        guard ids.count == 1, let id = ids[0], id > 0 else {
+            throw PhotosSchemaResolver.unsupported("Invalid entity \(name).")
+        }
+        return id
     }
 }

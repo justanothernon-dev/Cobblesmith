@@ -77,6 +77,12 @@ struct PhotosHardeningUnitTests {
             path: library.appendingPathComponent("database/Photos.sqlite").path
         )
         defer { sqlite3_close(database) }
+        try PhotosSQLiteTestBuilder.exec(database, """
+            ALTER TABLE ZINTERNALRESOURCE ADD COLUMN ZUNORIENTEDWIDTH INTEGER DEFAULT 0;
+            ALTER TABLE ZINTERNALRESOURCE ADD COLUMN ZUNORIENTEDHEIGHT INTEGER DEFAULT 0;
+            ALTER TABLE ZASSET ADD COLUMN ZVIDEOCPDURATIONVALUE INTEGER DEFAULT 0;
+            ALTER TABLE ZADDITIONALASSETATTRIBUTES ADD COLUMN ZVIDEOCPDURATIONTIMESCALE INTEGER DEFAULT 0;
+            """)
         for (index, pair) in pairs.enumerated() {
             let primary = pair.primary
             let filename = "primary-\(index).jpg"
@@ -87,18 +93,59 @@ struct PhotosHardeningUnitTests {
                 originalFilename: filename, originalFileSize: Int64(primary.size)
             ))
         }
-        #expect(try PhotosImportDeduplicator.matches(pairs, library: library).isEmpty)
         for (index, pair) in pairs.enumerated() {
-            let key = 10 + index
-            if pair.alternate?.kind == .movie {
-                try PhotosSQLiteTestBuilder.exec(database, "UPDATE ZASSET SET ZKINDSUBTYPE = 2 WHERE Z_PK = \(key)")
-            } else {
-                try PhotosSQLiteTestBuilder.exec(database, """
-                    INSERT INTO ZINTERNALRESOURCE (ZASSET, ZDATASTORESUBTYPE, ZCOMPACTUTI) VALUES (\(key), 17, '9')
-                    """)
-            }
+            let alternate = try #require(pair.alternate)
+            let stray = library.appendingPathComponent("originals/0/primary-\(index)." + alternate.url.pathExtension)
+            try FileManager.default.copyItem(at: alternate.url, to: stray)
+            #expect(try PhotosImportDeduplicator.matches([pair], library: library).isEmpty)
+            try FileManager.default.removeItem(at: stray)
+            try checkCompanion(pair, index: index, library: library, database: database)
         }
-        #expect(try PhotosImportDeduplicator.matches(pairs, library: library).count == pairs.count)
+    }
+
+    private func checkCompanion(_ pair: PhotosImportUnit, index: Int, library: URL, database: OpaquePointer) throws {
+        let alternate = try #require(pair.alternate)
+        let motion = alternate.kind == .movie
+        let key = 10 + index
+        let subtype = motion ? 18 : 17
+        let uti = motion ? 23 : 9
+        try PhotosSQLiteTestBuilder.exec(database, """
+            INSERT INTO ZINTERNALRESOURCE (ZASSET, ZDATASTORESUBTYPE, ZCOMPACTUTI, ZDATALENGTH, ZLOCALAVAILABILITY)
+            VALUES (\(key), \(subtype), '\(uti)', \(alternate.size), 1)
+            """)
+        if motion {
+            try PhotosSQLiteTestBuilder.exec(database, "UPDATE ZASSET SET ZKINDSUBTYPE = 2 WHERE Z_PK = \(key)")
+        }
+        func match() throws -> PhotoDuplicateMatchKind? {
+            try PhotosImportDeduplicator.matches([pair], library: library)[pair.primary.url]?.kind
+        }
+        #expect(try match() == nil)
+        let suffix = motion ? "_3.mov" : "_4." + alternate.url.pathExtension
+        let stored = library.appendingPathComponent("originals/0/primary-\(index)" + suffix)
+        var bytes = try Data(contentsOf: alternate.url)
+        try bytes.write(to: stored)
+        #expect(try match() == .sha256)
+        bytes[0] ^= 1
+        try bytes.write(to: stored)
+        #expect(try match() == nil)
+        try FileManager.default.removeItem(at: stored)
+        try PhotosSQLiteTestBuilder.exec(database, "UPDATE ZINTERNALRESOURCE SET ZLOCALAVAILABILITY = 0")
+        #expect(try match() == .metadata)
+        try PhotosSQLiteTestBuilder.exec(database, "UPDATE ZINTERNALRESOURCE SET ZUNORIENTEDWIDTH = 1")
+        #expect(try match() == nil)
+        try PhotosSQLiteTestBuilder.exec(database, """
+            UPDATE ZINTERNALRESOURCE SET ZUNORIENTEDWIDTH = \(alternate.width), ZUNORIENTEDHEIGHT = \(alternate.height)
+            """)
+        #expect(try match() == .metadata)
+        if motion {
+            try PhotosSQLiteTestBuilder.exec(database, """
+                UPDATE ZASSET SET ZVIDEOCPDURATIONVALUE = 2000 WHERE Z_PK = \(key);
+                UPDATE ZADDITIONALASSETATTRIBUTES SET ZVIDEOCPDURATIONTIMESCALE = 1000 WHERE ZASSET = \(key);
+                """)
+            #expect(try match() == nil)
+        }
+        try PhotosSQLiteTestBuilder.exec(database, "UPDATE ZINTERNALRESOURCE SET ZDATALENGTH = 1")
+        #expect(try match() == nil)
     }
 }
 
@@ -182,7 +229,7 @@ extension PhotosHardeningUnitTests {
     @Test func cancellationReachesPhotoKitGate() async throws {
         let gate = PhotoKitRequestGate<Bool>()
         let cancelled = PhotoKitFlag()
-        let task = Task { try await gate.value(timeoutSeconds: 5) { cancelled.raise() } }
+        let task = Task { try await gate.value(deadline: .now + .seconds(5)) { cancelled.raise() } }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(cancelled.value)
@@ -243,5 +290,52 @@ extension PhotosHardeningUnitTests {
                                                               systemLibrary: home.appendingPathComponent("System"))
             }
         }
+    }
+}
+
+extension PhotosHardeningUnitTests {
+    @Test func localResourceContradictsMissingPrimary() async throws {
+        let root = try Stage2WritesSupport.makeTempDir(prefix: "eviction")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (library, _) = try Stage2WritesSupport.makeSystemLibrary(in: root)
+        let inputs = try await Stage2WritesSupport.seedIncomingAndExistingDuplicates(root: root, sysLib: library)
+        let groups = try await PhotosInputPairGrouper.units(paths: inputs.passedPaths, noPair: false)
+        let cloud = try #require(groups.first { $0.primary.url.lastPathComponent == "CLOUD_MATCH.JPG" })
+        let database = try PhotosSQLiteTestBuilder.openReadWrite(
+            path: library.appendingPathComponent("database/Photos.sqlite").path
+        )
+        defer { sqlite3_close(database) }
+        #expect(try PhotosImportDeduplicator.matches([cloud], library: library)[cloud.primary.url]?.kind == .metadata)
+        try PhotosSQLiteTestBuilder.exec(database, """
+            INSERT INTO ZINTERNALRESOURCE (ZASSET, ZDATASTORESUBTYPE, ZLOCALAVAILABILITY) VALUES (2, 1, 1)
+            """)
+        #expect(try PhotosImportDeduplicator.matches([cloud], library: library).isEmpty)
+        try PhotosSQLiteTestBuilder.exec(database, """
+            UPDATE ZINTERNALRESOURCE SET ZDATASTORESUBTYPE = 3 WHERE ZASSET = 2
+            """)
+        #expect(try PhotosImportDeduplicator.matches([cloud], library: library).isEmpty)
+    }
+
+    @Test func rawPairHeaderAndCaptureEvidence() async throws {
+        let root = try Stage2WritesSupport.makeTempDir(prefix: "raw-headers")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let raw = root.appendingPathComponent("example.dng")
+        let jpeg = root.appendingPathComponent("example.jpg")
+        func paired() async throws -> Bool {
+            try await PhotosInputPairGrouper.units(paths: [raw.path, jpeg.path], noPair: false).count == 1
+        }
+        try SyntheticMediaGenerator.writeStillImage(to: jpeg, cameraModel: nil)
+        try SyntheticMediaGenerator.writeStillImage(to: raw, type: .jpeg, cameraModel: nil)
+        #expect(try await !paired())
+        try SyntheticMediaGenerator.writeStillImage(to: raw, type: .tiff, width: 32, cameraModel: nil)
+        #expect(try await !paired())
+        try SyntheticMediaGenerator.writeStillImage(to: raw, type: .tiff, cameraModel: nil)
+        #expect(try await paired())
+        try SyntheticMediaGenerator.writeStillImage(to: raw, type: .tiff, cameraModel: "Camera A")
+        #expect(try await !paired())
+        try SyntheticMediaGenerator.writeStillImage(to: jpeg, width: 32, cameraModel: "Camera A")
+        #expect(try await paired())
+        try SyntheticMediaGenerator.writeStillImage(to: raw, type: .tiff, exifTimestamp: nil, cameraModel: "Camera A")
+        #expect(try await !paired())
     }
 }

@@ -7,7 +7,7 @@ enum PhotosErrorTranslator {
         if let granny = error as? GrannyError { return granny }
         let underlying = error as NSError
         guard underlying.domain == PHPhotosErrorDomain else { return error }
-        if let cloud = cloudError(underlying) { return cloud }
+        if let access = accessError(underlying) { return access }
         switch underlying.code {
         case 3072:
             return GrannyError(code: "photos_cancelled", message: "Photos cancelled the change.",
@@ -21,30 +21,33 @@ enum PhotosErrorTranslator {
         case 3302, 3303:
             return GrannyError(code: "invalid_resource", message: "Photos could not use the supplied resource.",
                               exitCode: .usageError)
-        case 3310, 3311:
-            return GrannyError(code: "photos_permission_required", message: "Photos Read/Write access is required.",
-                              exitCode: .permissionOrGuardBlocked, missingPermission: "photos")
         default:
             return GrannyError(code: "photos_write_failed", message: "PhotoKit returned error \(underlying.code).",
                               exitCode: .runtimeOrUncertainFailure)
         }
     }
 
-    static func cloudError(_ error: NSError, remediation: String? = nil) -> GrannyError? {
+    static func accessError(
+        _ error: NSError, subject: String = "Photos", downloadHint: String? = nil
+    ) -> GrannyError? {
         guard error.domain == PHPhotosErrorDomain else { return nil }
         switch error.code {
         case PHPhotosError.Code.networkError.rawValue:
             return GrannyError(code: "icloud_network_failed", message: "Photos could not reach iCloud.",
                               exitCode: .runtimeOrUncertainFailure, retrySafe: true)
         case PHPhotosError.Code.networkAccessRequired.rawValue:
-            return downloadRequired(remediation: remediation)
+            return downloadRequired(subject: subject, remediation: downloadHint)
+        case 3310, 3311:
+            return GrannyError(code: "photos_permission_required", message: "Photos Read/Write access is required.",
+                              exitCode: .permissionOrGuardBlocked, missingPermission: "photos",
+                              remediation: "Run granny authorize or enable Full Access in Photos privacy settings.")
         default:
             return nil
         }
     }
 
-    static func downloadRequired(remediation: String?) -> GrannyError {
-        GrannyError(code: "icloud_download_required", message: "Photos requires iCloud network access.",
+    static func downloadRequired(subject: String, remediation: String?) -> GrannyError {
+        GrannyError(code: "icloud_download_required", message: "\(subject) requires iCloud network access.",
                    exitCode: .permissionOrGuardBlocked, remediation: remediation)
     }
 

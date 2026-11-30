@@ -224,50 +224,6 @@ public struct PhotoResourceItem: Codable, Sendable, Equatable {
     }
 }
 
-/// Camera, lens, and video stream EXIF metadata from `ZEXTENDEDATTRIBUTES`.
-public struct PhotoEXIFInfo: Codable, Sendable, Equatable {
-    public let cameraMake: String?
-    public let cameraModel: String?
-    public let lensModel: String?
-    public let iso: Int?
-    public let aperture: Double?
-    public let shutterSpeed: Double?
-    public let focalLength: Double?
-    public let focalLength35mm: Int?
-    public let flashFired: Bool?
-    public let codec: String?
-    public let fps: Double?
-    public let bitrate: Int64?
-
-    public init(
-        cameraMake: String? = nil,
-        cameraModel: String? = nil,
-        lensModel: String? = nil,
-        iso: Int? = nil,
-        aperture: Double? = nil,
-        shutterSpeed: Double? = nil,
-        focalLength: Double? = nil,
-        focalLength35mm: Int? = nil,
-        flashFired: Bool? = nil,
-        codec: String? = nil,
-        fps: Double? = nil,
-        bitrate: Int64? = nil
-    ) {
-        self.cameraMake = cameraMake
-        self.cameraModel = cameraModel
-        self.lensModel = lensModel
-        self.iso = iso
-        self.aperture = aperture
-        self.shutterSpeed = shutterSpeed
-        self.focalLength = focalLength
-        self.focalLength35mm = focalLength35mm
-        self.flashFired = flashFired
-        self.codec = codec
-        self.fps = fps
-        self.bitrate = bitrate
-    }
-}
-
 /// Full Media Asset record returned by `granny photos get <id>`.
 public struct PhotoAssetDetail: Codable, Sendable, Equatable, Identifiable {
     public let id: String

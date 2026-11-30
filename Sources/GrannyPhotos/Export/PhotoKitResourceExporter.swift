@@ -1,3 +1,4 @@
+// Copyright (c) 2026 PhotosIndex contributors
 // Streaming pattern adapted from photosindex-macos PhotoKitAssetMaterializer.swift (MIT).
 // Modified for GrannySwift: async once-gated continuation, local-only by default, typed iCloud errors.
 import Foundation
@@ -13,6 +14,7 @@ enum PhotoKitResourceExporter {
         allowNetwork: Bool,
         timeoutSeconds: Double
     ) async throws -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(timeoutSeconds))
         let asset = try PhotoKitAssetLookup.require([assetID])[0]
         let resources = PHAssetResource.assetResources(for: asset)
         // Must match the descriptor IDs built in `LivePhotosLibraryEngine.mapAsset`.
@@ -26,6 +28,9 @@ enum PhotoKitResourceExporter {
             )
         }
         try Task.checkCancellation()
+        guard ContinuousClock.now < deadline else { throw PhotoKitExportDriver.timedOut() }
+        let id = PhotosLibraryIdentityBridge.assetUUID(assetID)
+        let coverage = "Resource \(LivePhotosLibraryEngine.roleName(for: resource)) for Media Asset \(id)"
         let sink = try ResourceFileSink(url: destinationURL)
         let downloading = PhotoKitFlag()
         let options = PHAssetResourceRequestOptions()
@@ -38,12 +43,12 @@ enum PhotoKitResourceExporter {
         } completionHandler: { error in
             let writeError = sink.close()
             if let failure = error ?? writeError {
-                gate.finish(.failure(PhotoKitExportDriver.classify(failure)))
+                gate.finish(.failure(PhotoKitExportDriver.classify(failure, resource: coverage)))
             } else {
                 gate.finish(.success(downloading.value))
             }
         }
-        return try await gate.value(timeoutSeconds: timeoutSeconds) {
+        return try await gate.value(deadline: deadline) {
             PHAssetResourceManager.default().cancelDataRequest(requestID)
             _ = sink.close()
         }

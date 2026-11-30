@@ -1,3 +1,5 @@
+// Copyright (c) 2019-2026 Rhet Turnbull
+// Copyright (c) 2026 snapsift contributors
 import Darwin
 import Foundation
 import GrannyCore
@@ -6,25 +8,18 @@ import GrannyCore
 struct PhotosLibraryDiscovery {
     let config: PhotosDiscoveryConfig
 
-    /// Resolves the System Photo Library across macOS 26 and 27:
-    /// 1. `SystemLibraryPath` in photolibraryd's group (macOS 27+) or container plist when present.
-    /// 2. Photos.app's `IPXDefaultLibraryURLBookmark` (macOS 26 dropped photolibraryd's `SystemLibraryPath`),
-    ///    provided the resolved bundle exists on disk (PhotoKit callers still verify UUID identity).
-    /// 3. Conventional `~/Pictures/Photos Library.photoslibrary` when present on disk.
     var systemLibrary: URL? {
         for url in [config.photolibrarydGroupPlistURL, config.photolibrarydContainerPlistURL] {
             if let path = preference("SystemLibraryPath", at: url) as? String, path.hasPrefix("/") {
                 return PhotosLibraryIdentityBridge.canonical(URL(fileURLWithPath: path))
             }
         }
-        if let lastOpened, FileManager.default.fileExists(atPath: lastOpened.path) {
-            return PhotosLibraryIdentityBridge.canonical(lastOpened)
-        }
         let conventional = config.homeDirectory.appendingPathComponent("Pictures/Photos Library.photoslibrary")
-        if FileManager.default.fileExists(atPath: conventional.path) {
-            return PhotosLibraryIdentityBridge.canonical(conventional)
-        }
-        return nil
+        let candidates = [lastOpened, conventional].compactMap { $0 }.filter {
+            FileManager.default.fileExists(atPath: $0.path)
+        }.map(PhotosLibraryIdentityBridge.canonical)
+        guard let first = candidates.first, candidates.allSatisfy({ $0.path == first.path }) else { return nil }
+        return first
     }
 
     private var lastOpened: URL? {
@@ -36,13 +31,14 @@ struct PhotosLibraryDiscovery {
                         relativeTo: nil, bookmarkDataIsStale: &stale)
     }
 
-    func discover(searchRoots: [String]) throws -> [PhotoLibraryInfo] {
+    func discover(searchRoots: [String], library: URL? = nil) throws -> [PhotoLibraryInfo] {
         let system = systemLibrary
         var sources: [String: Set<String>] = [:]
         func add(_ url: URL?, from source: String) {
             guard let url, url.isFileURL, url.pathExtension.lowercased() == "photoslibrary" else { return }
             sources[PhotosLibraryIdentityBridge.canonical(url).path, default: []].insert(source)
         }
+        add(library, from: "explicit")
         add(system, from: "system")
         add(lastOpened, from: "bookmark")
         let pictures = config.homeDirectory.appendingPathComponent("Pictures")

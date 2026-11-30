@@ -4,7 +4,7 @@ import GrannyCore
 import GrannyPhotos
 
 extension PhotosCLI {
-    struct Import: WarmHostCommand {
+    struct Import: PhotosHostCommand {
         static let configuration = CommandConfiguration(
             commandName: "import",
             abstract: "Import Media Assets into the System Photo Library with automatic pairing and duplicate checks."
@@ -37,7 +37,7 @@ extension PhotosCLI {
         }
     }
 
-    struct Edit: WarmHostCommand {
+    struct Edit: PhotosHostCommand {
         static let configuration = CommandConfiguration(
             abstract: "Update Media Asset metadata in the System Photo Library."
         )
@@ -61,17 +61,12 @@ extension PhotosCLI {
 
         var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
 
-        /// In-process 0 ms validation for `--title` and macOS 27+ flags runs before spawning the Permission Host!
-        var permissionRequirement: CommandPermissionRequirement {
+        var requiresLocalValidation: Bool {
             let uses27Flag = caption != nil || clearCaption || rating != nil
                 || !addKeywords.isEmpty || !removeKeywords.isEmpty || clearKeywords
-            if title != nil { return .zeroPermission }
-            if uses27Flag, !LivePhotosLibraryEngine().supportsMacOS27ExtendedEdits(
+            return title != nil || (uses27Flag && !LivePhotosLibraryEngine().supportsMacOS27ExtendedEdits(
                 operatingSystemVersion: ProcessInfo.processInfo.operatingSystemVersion
-            ) {
-                return .zeroPermission
-            }
-            return Self.permissionRequirement
+            ))
         }
 
         func rendered(
@@ -113,7 +108,7 @@ extension PhotosCLI {
     }
 }
 
-struct PhotosAlbumCreate: WarmHostCommand {
+struct PhotosAlbumCreate: PhotosHostCommand {
     static let configuration = CommandConfiguration(commandName: "create", abstract: "Create a user Album.")
     @OptionGroup var options: GrannyOptions
     @OptionGroup var selection: PhotosCLI.LibraryOption
@@ -133,7 +128,7 @@ struct PhotosAlbumCreate: WarmHostCommand {
     }
 }
 
-struct PhotosAlbumAdd: WarmHostCommand {
+struct PhotosAlbumAdd: PhotosHostCommand {
     static let configuration = CommandConfiguration(commandName: "add", abstract: "Add Media Assets to a user Album.")
     @OptionGroup var options: GrannyOptions
     @OptionGroup var selection: PhotosCLI.LibraryOption
@@ -154,7 +149,7 @@ struct PhotosAlbumAdd: WarmHostCommand {
     }
 }
 
-struct PhotosAlbumRemove: WarmHostCommand {
+struct PhotosAlbumRemove: PhotosHostCommand {
     static let configuration = CommandConfiguration(
         commandName: "remove",
         abstract: "Remove Media Asset links from a user Album without deleting them from the library."

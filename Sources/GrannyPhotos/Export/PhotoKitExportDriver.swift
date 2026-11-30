@@ -33,10 +33,12 @@ enum PhotoKitExportDriver {
     }
 
     /// Classifies PhotoKit failures into typed export errors at the adapter boundary.
-    static func classify(_ error: Error) -> GrannyError {
+    static func classify(_ error: Error, resource: String) -> GrannyError {
         if let granny = error as? GrannyError { return granny }
         let nsError = error as NSError
-        if let cloud = PhotosErrorTranslator.cloudError(nsError, remediation: downloadHint) { return cloud }
+        if let access = PhotosErrorTranslator.accessError(nsError, subject: resource, downloadHint: downloadHint) {
+            return access
+        }
         return GrannyError(
             code: "export_failed",
             message: "PhotoKit export failed: \(nsError.domain) \(nsError.code).",
@@ -91,8 +93,8 @@ final class PhotoKitRequestGate<Value: Sendable>: @unchecked Sendable {
         return true
     }
 
-    func value(timeoutSeconds: Double, cancel: @escaping @Sendable () -> Void) async throws -> Value {
-        armTimeout(seconds: timeoutSeconds, cancel: cancel)
+    func value(deadline: ContinuousClock.Instant, cancel: @escaping @Sendable () -> Void) async throws -> Value {
+        armTimeout(deadline: deadline, cancel: cancel)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { install($0) }
         } onCancel: {
@@ -100,10 +102,10 @@ final class PhotoKitRequestGate<Value: Sendable>: @unchecked Sendable {
         }
     }
 
-    /// Fails the request with `icloud_download_timed_out` after `seconds` and runs `cancel` to stop PhotoKit.
-    private func armTimeout(seconds: Double, cancel: @escaping @Sendable () -> Void) {
+    /// Fails the request with `icloud_download_timed_out` at the asset deadline and runs `cancel` to stop PhotoKit.
+    private func armTimeout(deadline: ContinuousClock.Instant, cancel: @escaping @Sendable () -> Void) {
         let task = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
+            try? await Task.sleep(until: deadline, clock: .continuous)
             guard !Task.isCancelled, let self else { return }
             if self.finish(.failure(PhotoKitExportDriver.timedOut())) { cancel() }
         }

@@ -1,3 +1,4 @@
+// Copyright 2025 Tijs Teulings
 // SPDX-License-Identifier: Apache-2.0
 // Adapted from LadderKit's PhotosDatabase.swift.
 // Modified for GrannySwift: read-only transactions, typed errors and schema-validated relationships.
@@ -177,6 +178,7 @@ struct PhotosCatalog {
     var assetProjection: String {
         """
         SELECT a.ZUUID, a.ZFILENAME, a.ZKIND, a.ZKINDSUBTYPE, \(schema.utiProjection) AS uti,
+               \(schema.rawAlternatePredicate) AS hasRawAlternate,
                a.ZWIDTH, a.ZHEIGHT, a.ZORIENTATION, a.ZDURATION, a.ZDATECREATED, a.ZMODIFICATIONDATE,
                a.ZADDEDDATE, a.ZLATITUDE, a.ZLONGITUDE, a.ZFAVORITE, a.ZHIDDEN, a.ZADJUSTMENTSSTATE,
                a.ZAVALANCHEUUID, \(PhotosModelConstants.burstPick) AS isPick, a.ZSPATIALTYPE,
@@ -191,7 +193,9 @@ struct PhotosCatalog {
     }
 
     /// Include every user folder in the parent map, even when selecting the albums of just one asset.
-    func albums(includeHidden: Bool, containing assetKey: Int? = nil) throws -> [PhotoAlbumInfo] {
+    func albums(
+        includeHidden: Bool, containing assetKey: Int? = nil, includeParticipants: Bool = false
+    ) throws -> [PhotoAlbumSnapshot] {
         let membership = "\(schema.albumTable) j JOIN ZASSET a ON a.Z_PK = j.Z_3ASSETS"
         let visible = includeHidden ? "" : "AND a.ZHIDDEN = 0"
         let count = """
@@ -215,10 +219,10 @@ struct PhotosCatalog {
                 throw PhotosSchemaResolver.unsupported("Duplicate folder key.")
             }
         }
-        let userAlbums = rows.filter { !$0.isFolder }.map { $0.album(in: folders) }
+        let userAlbums = rows.filter { !$0.isFolder }.map { PhotoAlbumSnapshot(album: $0.album(in: folders)) }
         let sharedAlbums = try PhotosSharedAlbumReader(store: store, schema: schema)
-            .albums(includeHidden: includeHidden, containing: assetKey)
-        return (userAlbums + sharedAlbums).sorted { ($0.path, $0.id) < ($1.path, $1.id) }
+            .albums(includeHidden: includeHidden, containing: assetKey, includeParticipants: includeParticipants)
+        return (userAlbums + sharedAlbums).sorted { ($0.album.path, $0.album.id) < ($1.album.path, $1.album.id) }
     }
 }
 

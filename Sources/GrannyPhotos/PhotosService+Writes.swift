@@ -15,7 +15,9 @@ extension PhotosService {
             let pending = unmatched.filter { duplicates[$0.primary.url] == nil }
             var created: [URL: String] = [:]
             if !request.dryRun, !pending.isEmpty {
-                let ids = try await libraryEngine.createAssets(units: pending.map(\.input), targetAlbumID: album?.id)
+                let ids = try await libraryEngine.createAssets(
+                    units: pending.map(\.input), targetAlbumID: album?.localIdentifier
+                )
                 guard ids.count == pending.count, Set(ids).count == ids.count,
                       let records = try? requireAssets(ids), records.count == ids.count else {
                     throw PhotosErrorTranslator.uncertain("the imported Media Assets")
@@ -53,7 +55,7 @@ extension PhotosService {
         if edit.requiresExtendedEdits,
            !libraryEngine.supportsMacOS27ExtendedEdits(operatingSystemVersion: operatingSystemVersion) {
             throw GrannyError(code: "macos_27_required",
-                              message: "Editing captions, ratings, or keywords requires macOS 27 or later.",
+                              message: "These edits need macOS 27+ and a build with the macOS 27 SDK and Swift 6.4+.",
                               exitCode: .permissionOrGuardBlocked)
         }
         return try await write("edit", libraryPath: request.libraryPath, dryRun: request.dryRun) { _ in
@@ -81,6 +83,7 @@ extension PhotosService {
     public func createAlbum(
         title: String, dryRun: Bool = false, libraryPath: String? = nil
     ) async throws -> PhotosOutput<PhotoAlbumWriteReceipt> {
+        try requireSupportedOS()
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw PhotosErrorTranslator.usage("Supply a nonempty Album title.")
         }
@@ -127,9 +130,9 @@ extension PhotosService {
                 let changedIDs = Set(changes)
                 let localIDs = assets.filter { changedIDs.contains($0.id) }.map(\.localIdentifier)
                 if adding {
-                    try await libraryEngine.addAssets(localIDs, toAlbumID: album.id)
+                    try await libraryEngine.addAssets(localIDs, toAlbumID: album.localIdentifier)
                 } else {
-                    try await libraryEngine.removeAssets(localIDs, fromAlbumID: album.id)
+                    try await libraryEngine.removeAssets(localIDs, fromAlbumID: album.localIdentifier)
                 }
                 try verifyMembership(wanted, albumID: album.id, adding: adding)
             }
@@ -152,7 +155,7 @@ extension PhotosService {
 
     private func resolveAlbum(_ query: String) throws -> PhotoEngineAlbumRecord {
         let albums = try libraryEngine.fetchAlbums()
-        let ids = albums.filter { $0.id.caseInsensitiveCompare(query) == .orderedSame ||
+        let ids = albums.filter { $0.localIdentifier.caseInsensitiveCompare(query) == .orderedSame ||
             PhotosLibraryIdentityBridge.assetUUID($0.id) == query.uppercased() }
         let matches = ids.isEmpty ? albums.filter {
             let path = [$0.folderPath, $0.title].compactMap { $0 }.joined(separator: "/")

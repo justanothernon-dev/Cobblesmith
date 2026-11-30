@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Maksym Bilan
 // Haversine distance adapted from photos-macos-mcp's GeoUtils (MIT).
 import Foundation
 import GrannyCore

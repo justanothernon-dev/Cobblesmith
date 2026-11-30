@@ -1,9 +1,23 @@
 import ArgumentParser
+import Foundation
 import GrannyCore
 import GrannyPhotos
 
 extension PhotoMediaFilter: ExpressibleByArgument {}
 extension PhotoExportVariant: ExpressibleByArgument {}
+
+protocol PhotosHostCommand: WarmHostCommand {
+    var requiresLocalValidation: Bool { get }
+}
+
+extension PhotosHostCommand {
+    var permissionRequirement: CommandPermissionRequirement {
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26 { return .zeroPermission }
+        return requiresLocalValidation ? .zeroPermission : Self.permissionRequirement
+    }
+
+    var requiresLocalValidation: Bool { false }
+}
 
 struct PhotosCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -23,9 +37,10 @@ struct PhotosCLI: ParsableCommand {
         }
     }
 
-    struct Libraries: WarmHostCommand {
+    struct Libraries: PhotosHostCommand {
         static let configuration = CommandConfiguration(abstract: "Discover Photo Library bundles.")
         @OptionGroup var options: GrannyOptions
+        @OptionGroup var selection: LibraryOption
         @Option(help: "Additional directory to search. Repeat for multiple roots.") var searchRoot: [String] = []
 
         func rendered(
@@ -34,11 +49,11 @@ struct PhotosCLI: ParsableCommand {
             host: WarmHostInvocation?
         ) throws -> PermissionHostOneShotResult {
             let roots = searchRoot.map { WarmHostInvocation.resolvePath($0, host: host) }
-            return try photosResponse(PhotosService().libraries(searchRoots: roots))
+            return try photosResponse(PhotosService().libraries(searchRoots: roots, libraryPath: selection.path(host)))
         }
     }
 
-    struct Query: WarmHostCommand {
+    struct Query: PhotosHostCommand {
         static let configuration = CommandConfiguration(abstract: "Find Media Assets in a Photo Library.")
         @OptionGroup var options: GrannyOptions
         @OptionGroup var selection: LibraryOption
@@ -78,7 +93,7 @@ struct PhotosCLI: ParsableCommand {
         }
     }
 
-    struct Get: WarmHostCommand {
+    struct Get: PhotosHostCommand {
         static let configuration = CommandConfiguration(abstract: "Read one Media Asset by identifier.")
         @OptionGroup var options: GrannyOptions
         @OptionGroup var selection: LibraryOption
@@ -93,7 +108,7 @@ struct PhotosCLI: ParsableCommand {
         }
     }
 
-    struct Albums: WarmHostCommand {
+    struct Albums: PhotosHostCommand {
         static let configuration = CommandConfiguration(
             abstract: "List user Albums and iCloud Shared Albums with paths and asset counts."
         )
@@ -111,7 +126,7 @@ struct PhotosCLI: ParsableCommand {
     }
 }
 
-extension WarmHostCommand {
+extension PhotosHostCommand {
     func photosResponse<T>(_ output: PhotosOutput<T>) throws -> PermissionHostOneShotResult {
         try render(
             meta: output.meta,

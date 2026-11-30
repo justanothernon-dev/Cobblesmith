@@ -15,6 +15,7 @@ struct PhotosInputHeader {
     var camera: String?
     var identifier: String?
     var duration: Double?
+    var encodedMovieSize: CGSize?
 
     private static let rawExtensions: Set<String> = ["dng", "cr2", "cr3", "nef", "nrw", "arw", "raf", "orf", "rw2",
                                                      "pef", "srw", "raw"]
@@ -40,7 +41,7 @@ struct PhotosInputHeader {
             throw invalid(url)
         }
         let kind: Kind
-        if rawExtensions.contains(ext) || type.conforms(to: .rawImage) {
+        if type.conforms(to: .rawImage) || (type == .tiff && ext == "dng") {
             kind = .raw
         } else if type.conforms(to: .jpeg) || type.conforms(to: .heic) || type.conforms(to: .heif) {
             kind = .compressed
@@ -65,7 +66,7 @@ struct PhotosInputHeader {
         let id = AVMetadataItem.metadataItems(from: items, filteredByIdentifier: .quickTimeMetadataContentIdentifier)
         return try await Self(url: url, kind: .movie, size: size, width: Int(abs(dimensions.width).rounded()),
                               height: Int(abs(dimensions.height).rounded()), identifier: id.first?.load(.stringValue),
-                              duration: asset.load(.duration).seconds)
+                              duration: asset.load(.duration).seconds, encodedMovieSize: naturalSize)
     }
 
     static func invalid(_ url: URL) -> GrannyError {
@@ -133,6 +134,8 @@ enum PhotosInputPairGrouper {
         let stem: String
         let timestamp: String
         let camera: String?
+        let width: Int?
+        let height: Int?
     }
 
     private static func pair(_ files: [PhotosInputHeader]) -> [PhotosImportUnit] {
@@ -160,7 +163,8 @@ enum PhotosInputPairGrouper {
         }
         let groups = Dictionary(grouping: rawCandidates) {
             RawKey(stem: $0.url.deletingPathExtension().lastPathComponent.lowercased(),
-                   timestamp: $0.timestamp ?? "", camera: $0.camera)
+                   timestamp: $0.timestamp ?? "", camera: $0.camera,
+                   width: $0.camera == nil ? $0.width : nil, height: $0.camera == nil ? $0.height : nil)
         }
         for group in groups.values { match(group, alternate: .raw) }
         return files.compactMap { file in

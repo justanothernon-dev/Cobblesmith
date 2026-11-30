@@ -3,7 +3,7 @@ import GrannyCore
 import GrannyPhotos
 
 extension PhotosCLI {
-    struct People: WarmHostCommand {
+    struct People: PhotosHostCommand {
         static let configuration = CommandConfiguration(
             abstract: "List named Persons (humans and pets) with asset counts."
         )

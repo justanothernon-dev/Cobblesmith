@@ -1,3 +1,4 @@
+// Copyright 2025 Tijs Teulings
 // SPDX-License-Identifier: Apache-2.0
 // Adapted from LadderKit's PathSafety.swift.
 // Modified for GrannySwift: typed errors, protected Apple containers,

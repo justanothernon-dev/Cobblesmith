@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Evgeny Abramovich
+// Copyright (c) 2019-2026 Rhet Turnbull
 import Foundation
 import GrannyCore
 
@@ -6,6 +8,39 @@ enum PhotosImportDeduplicator {
     struct Match {
         let id: String
         let kind: PhotoDuplicateMatchKind
+    }
+
+    private struct Resource {
+        let subtype: Int?
+        let uti: String?
+        let localAvailability: Int?
+        let size: Int?
+        let width: Int
+        let height: Int
+
+        init(_ row: PhotoSQLRow) {
+            subtype = row.integer("ZDATASTORESUBTYPE")
+            uti = CompactUTITable.identifier(row.string("ZCOMPACTUTI"))
+            localAvailability = row.integer("ZLOCALAVAILABILITY")
+            size = row.integer("ZDATALENGTH")
+            width = row.integer("ZUNORIENTEDWIDTH") ?? 0
+            height = row.integer("ZUNORIENTEDHEIGHT") ?? 0
+        }
+
+        var isLocalPrimary: Bool {
+            localAvailability == 1 && (subtype == 1 || subtype == 3)
+        }
+
+        func matches(_ header: PhotosInputHeader, liveDuration: Double?) -> Bool {
+            let dimensions = header.encodedMovieSize ?? CGSize(width: header.width, height: header.height)
+            guard size == header.size, width == 0 || width == Int(dimensions.width.rounded()),
+                  height == 0 || height == Int(dimensions.height.rounded()) else { return false }
+            if header.kind == .raw { return uti?.contains("raw-image") == true }
+            if let liveDuration {
+                guard let seconds = header.duration, abs(seconds - liveDuration) <= 0.001 else { return false }
+            }
+            return true
+        }
     }
 
     private struct Candidate {
@@ -17,12 +52,12 @@ enum PhotosImportDeduplicator {
         let height: Int?
         let timestamp: String?
         let duration: Double?
-        let isLive: Bool
-        let hasRaw: Bool
+        let liveDuration: Double?
+        let resources: [Resource]
         let size: Int
         let video: Bool
 
-        init(_ row: PhotoSQLRow) throws {
+        init(_ row: PhotoSQLRow, resources: [Resource]) throws {
             guard let id = row.string("ZUUID") else { throw PhotosSchemaResolver.unsupported("Missing asset UUID.") }
             self.id = id
             directory = row.string("ZDIRECTORY")
@@ -32,13 +67,15 @@ enum PhotosImportDeduplicator {
             height = row.integer("height")
             timestamp = row.string("ZEXIFTIMESTAMPSTRING")
             duration = row.number("ZDURATION")
-            isLive = row.integer("ZKINDSUBTYPE") == 2
-            hasRaw = row.integer("hasRaw") == 1
+            liveDuration = row.number("liveDuration")
+            self.resources = resources
             size = row.integer("ZORIGINALFILESIZE") ?? 0
             video = row.integer("ZKIND") == 1
         }
 
         func matches(_ input: PhotosInputHeader) -> Bool {
+            guard directory != nil, filename?.isEmpty == false,
+                  !resources.contains(where: \.isLocalPrimary) else { return false }
             guard width == input.width, height == input.height, video == (input.kind == .movie) else { return false }
             if video {
                 guard let duration, let seconds = input.duration else { return false }
@@ -50,21 +87,33 @@ enum PhotosImportDeduplicator {
             return originalName?.caseInsensitiveCompare(input.url.lastPathComponent) == .orderedSame
         }
 
-        func companionMatches(_ alternate: PhotosInputHeader?, root: URL, digests: Digests) throws -> Bool {
-            guard let alternate else { return true }
-            let motion = alternate.kind == .movie
-            if let filename {
-                let stem = (filename as NSString).deletingPathExtension
-                let ext = motion ? "mov" : alternate.url.pathExtension
-                for suffix in motion ? ["_3", ""] : ["_4", ""] {
-                    let name = stem + suffix + "." + ext
-                    guard name.caseInsensitiveCompare(filename) != .orderedSame else { continue }
-                    if let file = try original(in: root, named: name) {
-                        return try digests.hash(file) == digests.hash(alternate.url)
-                    }
-                }
+        func match(_ unit: PhotosImportUnit, root: URL, digests: Digests) throws -> PhotoDuplicateMatchKind? {
+            let primary: PhotoDuplicateMatchKind
+            if let file = try original(in: root) {
+                guard try digests.hash(file) == digests.hash(unit.primary.url) else { return nil }
+                primary = .sha256
+            } else {
+                guard matches(unit.primary) else { return nil }
+                primary = .metadata
             }
-            return motion ? isLive : hasRaw
+            guard let alternate = unit.alternate else { return primary }
+            if let file = try companionFile(for: alternate, root: root) {
+                return try digests.hash(file) == digests.hash(alternate.url) ? primary : nil
+            }
+            let companions = resources.filter { $0.subtype == (alternate.kind == .movie ? 18 : 17) }
+            guard companions.count == 1, let resource = companions.first, resource.localAvailability != 1,
+                  resource.localAvailability != nil || primary == .metadata,
+                  resource.matches(alternate, liveDuration: liveDuration) else {
+                return nil
+            }
+            return .metadata
+        }
+
+        private func companionFile(for alternate: PhotosInputHeader, root: URL) throws -> URL? {
+            guard let filename else { return nil }
+            let stem = (filename as NSString).deletingPathExtension
+            let suffix = alternate.kind == .movie ? "_3.mov" : "_4." + alternate.url.pathExtension
+            return try original(in: root, named: stem + suffix)
         }
 
         func original(in root: URL, named name: String? = nil) throws -> URL? {
@@ -100,24 +149,42 @@ enum PhotosImportDeduplicator {
     private static func candidates(for sizes: [Int], library: URL) throws -> [Int: [Candidate]] {
         try PhotosSQLiteStore.read(library: library) { store in
             let columns = try store.columns(in: "ZINTERNALRESOURCE")
-            let raw = columns.isSuperset(of: ["ZASSET", "ZDATASTORESUBTYPE", "ZCOMPACTUTI"]) ? """
-                EXISTS (SELECT 1 FROM ZINTERNALRESOURCE r WHERE r.ZASSET = a.Z_PK AND r.ZDATASTORESUBTYPE = 17
-                AND (r.ZCOMPACTUTI LIKE '%raw-image%'
-                     OR CAST(r.ZCOMPACTUTI AS TEXT) IN (\(CompactUTITable.rawCodesSQL))))
-                """ : "0"
+            let projection = ["ZASSET", "ZDATASTORESUBTYPE", "ZCOMPACTUTI", "ZLOCALAVAILABILITY",
+                              "ZDATALENGTH", "ZUNORIENTEDWIDTH", "ZUNORIENTEDHEIGHT"].filter(columns.contains)
+                .joined(separator: ", ")
+            let hasLiveDuration = try store.columns(in: "ZASSET").contains("ZVIDEOCPDURATIONVALUE") &&
+                store.columns(in: "ZADDITIONALASSETATTRIBUTES").contains("ZVIDEOCPDURATIONTIMESCALE")
+            let liveDuration = hasLiveDuration ? """
+                CAST(NULLIF(a.ZVIDEOCPDURATIONVALUE, 0) AS REAL) / NULLIF(x.ZVIDEOCPDURATIONTIMESCALE, 0)
+                """ : "NULL"
             var candidates: [Int: [Candidate]] = [:]
             for start in stride(from: 0, to: sizes.count, by: 200) {
                 let batch = sizes[start..<min(start + 200, sizes.count)]
                 let params = Array(repeating: "?", count: batch.count).joined(separator: ",")
+                let bindings = batch.map(String.init)
+                let selection = """
+                    FROM ZADDITIONALASSETATTRIBUTES x JOIN ZASSET a ON a.Z_PK = x.ZASSET
+                    WHERE x.ZORIGINALFILESIZE IN (\(params)) AND a.ZTRASHEDSTATE = 0
+                    """
+                var resources: [Int: [Resource]] = [:]
+                if columns.isSuperset(of: ["ZASSET", "ZDATASTORESUBTYPE"]) {
+                    try store.forEachRow("""
+                        SELECT \(projection) FROM ZINTERNALRESOURCE WHERE ZASSET IN (SELECT a.Z_PK \(selection))
+                        AND ZDATASTORESUBTYPE IN (1, 3, 17, 18)
+                        """, bindings) { row in
+                            if let key = row.integer("ZASSET") { resources[key, default: []].append(Resource(row)) }
+                        }
+                }
                 try store.forEachRow("""
-                    SELECT a.ZUUID, a.ZDIRECTORY, a.ZFILENAME, a.ZKIND, a.ZDURATION, a.ZKINDSUBTYPE,
+                    SELECT a.Z_PK, a.ZUUID, a.ZDIRECTORY, a.ZFILENAME, a.ZKIND, a.ZDURATION,
                            COALESCE(NULLIF(x.ZORIGINALWIDTH, 0), a.ZWIDTH) AS width,
                            COALESCE(NULLIF(x.ZORIGINALHEIGHT, 0), a.ZHEIGHT) AS height,
-                           x.ZEXIFTIMESTAMPSTRING, x.ZORIGINALFILENAME, x.ZORIGINALFILESIZE, \(raw) AS hasRaw
-                    FROM ZADDITIONALASSETATTRIBUTES x JOIN ZASSET a ON a.Z_PK = x.ZASSET
-                    WHERE x.ZORIGINALFILESIZE IN (\(params)) AND a.ZTRASHEDSTATE = 0 ORDER BY a.ZUUID
-                    """, batch.map(String.init)) { row in
-                        let candidate = try Candidate(row)
+                           x.ZEXIFTIMESTAMPSTRING, x.ZORIGINALFILENAME, x.ZORIGINALFILESIZE,
+                           \(liveDuration) AS liveDuration
+                    \(selection) ORDER BY a.ZUUID
+                    """, bindings) { row in
+                        let assetResources = row.integer("Z_PK").flatMap { resources[$0] } ?? []
+                        let candidate = try Candidate(row, resources: assetResources)
                         candidates[candidate.size, default: []].append(candidate)
                     }
             }
@@ -137,15 +204,8 @@ enum PhotosImportDeduplicator {
         for unit in units {
             let input = unit.primary
             for candidate in candidates[input.size] ?? [] {
-                let tier: PhotoDuplicateMatchKind
-                if let original = try candidate.original(in: root) {
-                    guard try digests.hash(original) == digests.hash(input.url) else { continue }
-                    tier = .sha256
-                } else {
-                    guard matches[input.url] == nil, candidate.matches(input) else { continue }
-                    tier = .metadata
-                }
-                guard try candidate.companionMatches(unit.alternate, root: root, digests: digests) else { continue }
+                guard let tier = try candidate.match(unit, root: root, digests: digests),
+                      tier == .sha256 || matches[input.url] == nil else { continue }
                 matches[input.url] = Match(id: candidate.id, kind: tier)
                 if tier == .sha256 { break }
             }

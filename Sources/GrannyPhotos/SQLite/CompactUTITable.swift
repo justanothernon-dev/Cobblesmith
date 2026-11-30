@@ -1,3 +1,4 @@
+// Copyright (c) 2019-2026 Rhet Turnbull
 // Compact resource codes documented by osxphotos (MIT).
 // Upstream copyright and license: https://github.com/RhetTbull/osxphotos/blob/v0.78.1/LICENSE
 
@@ -21,6 +22,10 @@ enum CompactUTITable {
         if let code = Int(value) { return identifiers[code] }
         if value.first == "_" { return value.count > 1 ? String(value.dropFirst()) : nil }
         return value.contains(".") ? value : nil
+    }
+
+    static func rawPredicate(_ value: String) -> String {
+        "(\(value) LIKE '%raw-image%' OR \(value) IN (\(rawCodesSQL)))"
     }
 
     static let rawCodesSQL = identifiers.filter { $0.value.contains("raw-image") }

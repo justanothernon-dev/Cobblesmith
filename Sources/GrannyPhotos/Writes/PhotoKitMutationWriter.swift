@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Chris Hall
 import CoreLocation
 import Foundation
 import GrannyCore

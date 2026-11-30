@@ -61,6 +61,7 @@ public struct PhotoEngineAssetRecord: Sendable, Equatable {
 /// Album record surfaced by `PhotosLibraryEngine` for `import --album` and `album`.
 public struct PhotoEngineAlbumRecord: Sendable, Equatable {
     public let id: String
+    let localIdentifier: String
     public let title: String
     public let folderPath: String?
     public let isEditableUserAlbum: Bool
@@ -71,9 +72,11 @@ public struct PhotoEngineAlbumRecord: Sendable, Equatable {
         title: String,
         folderPath: String? = nil,
         isEditableUserAlbum: Bool = true,
-        memberAssetIds: [String] = []
+        memberAssetIds: [String] = [],
+        localIdentifier: String? = nil
     ) {
         self.id = id
+        self.localIdentifier = localIdentifier ?? id
         self.title = title
         self.folderPath = folderPath
         self.isEditableUserAlbum = isEditableUserAlbum

@@ -34,37 +34,17 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
             )
         }
         let options = PhotoKitAssetLookup.fetchOptions()
-        if !sampledSQLiteAssetIDs.isEmpty {
-            let localIDs = sampledSQLiteAssetIDs.map(PhotoKitAssetLookup.localIdentifier)
-            let fetched = PHAsset.fetchAssets(withLocalIdentifiers: localIDs, options: options)
-            guard fetched.count == localIDs.count else { throw Self.identityMismatch }
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+        let assets = PHAsset.fetchAssets(with: options)
+        let sqliteSample = Set(sampledSQLiteAssetIDs)
+        let fetched = PhotoKitAssetLookup.find(Array(sqliteSample)).compactMap { $0 }
+        guard Set(fetched.map { PhotosLibraryIdentityBridge.assetUUID($0.localIdentifier) }) == sqliteSample else {
+            throw PhotosLibraryIdentityBridge.unverified
         }
-        let path = systemLibraryURL.appendingPathComponent("database/Photos.sqlite").path
-        if access(path, R_OK) != 0, errno == EACCES || errno == EPERM { return }
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        options.fetchLimit = 5
-        let recent = PHAsset.fetchAssets(with: options)
-        if sampledSQLiteAssetIDs.isEmpty {
-            guard recent.count == 0, access(path, R_OK) == 0 else { throw Self.identityMismatch }
-            return
-        }
-        guard recent.count > 0 else { throw Self.identityMismatch }
-        let ids = (0..<recent.count).map {
-            PhotosLibraryIdentityBridge.assetUUID(recent.object(at: $0).localIdentifier)
-        }
-        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
-        let matches = try PhotosSQLiteStore.read(library: systemLibraryURL) {
-            try $0.rows("""
-                SELECT ZUUID FROM ZASSET WHERE ZTRASHEDSTATE = 0 AND ZUUID COLLATE NOCASE IN (\(placeholders))
-                """, ids) { $0.string("ZUUID")?.uppercased() }
-        }
-        guard Set(matches.compactMap { $0 }) == Set(ids) else { throw Self.identityMismatch }
-    }
-
-    private static var identityMismatch: GrannyError {
-        GrannyError(code: "library_identity_unverified", message: "The SQLite and PhotoKit Media Assets differ.",
-                    exitCode: .permissionOrGuardBlocked,
-                    remediation: "Confirm the System Photo Library in Apple Photos settings.")
+        let sampleSize = min(25, assets.count)
+        let indices = Set(0..<sampleSize).union((assets.count - sampleSize)..<assets.count)
+        let ids = Set(indices.map { PhotosLibraryIdentityBridge.assetUUID(assets.object(at: $0).localIdentifier) })
+        try PhotosLibraryIdentityBridge.verifySQLite(in: systemLibraryURL, photoKitCount: assets.count, ids: ids)
     }
 
     public func supportsMacOS27ExtendedEdits(operatingSystemVersion: OperatingSystemVersion) -> Bool {
@@ -192,7 +172,7 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
         )
     }
 
-    private static func roleName(for resource: PHAssetResource) -> String {
+    static func roleName(for resource: PHAssetResource) -> String {
         switch resource.type {
         case .photo: "photo"
         case .video: "video"

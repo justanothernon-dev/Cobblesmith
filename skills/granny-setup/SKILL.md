@@ -5,7 +5,7 @@ description: Installs and checks GrannySwift on macOS from the repository or plu
 
 # Granny setup
 
-Resolve the repository root first (`${CLAUDE_PLUGIN_ROOT}` when loaded from the Claude Code plugin, or `cd "$(dirname "<path-to-this-SKILL.md>")/../.."` from a standalone install). `bash scripts/install-macos.sh --help` lists every flag; this file holds which steps the agent runs directly and which steps require the user at an interactive Mac screen.
+For a plugin install, run `cd "${CLAUDE_PLUGIN_ROOT}"`. For a standalone install, change directory to the local GrannySwift git checkout that contains `scripts/install-macos.sh`. `bash scripts/install-macos.sh --help` lists every flag; this file holds which steps the agent runs directly and which steps require the user at an interactive Mac screen.
 
 1. **Build and install (agent-run).**
    - **Plugin-managed install:** run `bash scripts/install-macos.sh --no-link-skills` from the repository root so `~/Applications/Granny.app` and `~/.local/bin/granny` install without duplicating the plugin's Shipped Skills into `~/.claude/skills` or `~/.agents/skills`.

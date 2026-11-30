@@ -1,3 +1,4 @@
+// Copyright 2025 Tijs Teulings
 // SPDX-License-Identifier: Apache-2.0
 // Adapted from LadderKit's PhotoExporter.swift and Hasher.swift.
 // Modified for GrannySwift: CryptoKit streaming SHA-256, owner-only
@@ -25,6 +26,7 @@ struct PhotosExportCoordinator {
     let engine: any PhotosLibraryEngine
     let request: PhotosExportRequest
     let directory: URL
+    var now: @Sendable () -> ContinuousClock.Instant = { .now }
 
     /// Resource (or preview, when `resourceID` is nil) chosen for one export variant.
     struct ResourcePick: Equatable {
@@ -116,18 +118,22 @@ struct PhotosExportCoordinator {
         var degraded: Bool?
         var downloaded = false
         var files: [StagedFile] = []
+        // Very large finite CLI values can exceed Duration's range.
+        let deadline = now().advanced(by: .seconds(min(request.timeoutSeconds, Double(Int64.max))))
         for file in asset.files {
             let temp = try Self.makeTempFile(in: scratch)
             track(temp)
+            let remaining = now().duration(to: deadline) / .seconds(1)
+            guard remaining > 0 else { throw PhotoKitExportDriver.timedOut() }
             if let resourceID = file.resourceID {
                 downloaded = try await engine.streamResource(
                     assetID: asset.localIdentifier, resourceID: resourceID, destinationURL: temp,
-                    allowNetwork: request.download, timeoutSeconds: request.timeoutSeconds
+                    allowNetwork: request.download, timeoutSeconds: remaining
                 ) || downloaded
             } else {
                 let preview = try await engine.renderPreviewJPEG(
                     assetID: asset.localIdentifier, allowNetwork: request.download,
-                    timeoutSeconds: request.timeoutSeconds
+                    timeoutSeconds: remaining
                 )
                 try preview.jpegData.write(to: temp)
                 degraded = preview.degraded
@@ -138,6 +144,7 @@ struct PhotosExportCoordinator {
             files.append(StagedFile(role: file.role, temp: temp, destination: file.destination,
                                     byteCount: digest.bytes, sha256: digest.hex))
         }
+        guard now() < deadline else { throw PhotoKitExportDriver.timedOut() }
         let receipt = PhotoExportReceipt(
             id: asset.id, variant: request.variant, degraded: degraded, downloadedFromCloud: downloaded,
             files: files.map {
@@ -190,25 +197,21 @@ struct PhotosExportCoordinator {
         case .preview:
             let stem = primary.map { ($0.filename as NSString).deletingPathExtension } ?? asset.id
             return [ResourcePick(role: "preview", resourceID: nil, filename: "\(stem)_preview.jpg")]
-        case .original:
-            if asset.isLivePhoto && (first("photo") == nil || first("paired_video") == nil)
-                || asset.isRawPair && (first("photo") == nil || first("raw_alternate") == nil) {
-                throw unavailable()
+        case .current where asset.isEdited:
+            guard let edited = first("full_size_photo") ?? first("full_size_video") else { throw unavailable() }
+            chosen = [edited]
+            if asset.isLivePhoto {
+                guard let motion = first("full_size_paired_video") else { throw unavailable() }
+                chosen.append(motion)
             }
-            chosen = [primary, first("paired_video"), first("raw_alternate")].compactMap { $0 }
-        case .current:
-            let edited = first("full_size_photo") ?? first("full_size_video")
-            if asset.isEdited {
-                guard let edited else { throw unavailable() }
-                let pairedVideo = asset.isLivePhoto
-                    ? first("full_size_paired_video") ?? first("paired_video")
-                    : nil
-                chosen = [edited, pairedVideo].compactMap { $0 }
-            } else {
-                chosen = [primary, first("paired_video")].compactMap { $0 }
-            }
+        case .original, .current:
+            guard let primary else { throw unavailable() }
+            let motion = first("paired_video")
+            let raw = asset.isRawPair ? first("raw_alternate") : nil
+            guard !asset.isLivePhoto || (primary.role == "photo" && motion != nil),
+                  !asset.isRawPair || (primary.role == "photo" && raw != nil) else { throw unavailable() }
+            chosen = [primary, motion, raw].compactMap { $0 }
         }
-        guard !chosen.isEmpty else { throw unavailable() }
         return chosen.map { ResourcePick(role: $0.role, resourceID: $0.resourceId, filename: $0.filename) }
     }
 

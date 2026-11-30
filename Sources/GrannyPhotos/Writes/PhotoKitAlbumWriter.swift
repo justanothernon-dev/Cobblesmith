@@ -1,3 +1,5 @@
+// Copyright (c) 2026 snapsift contributors
+// Copyright (c) 2026 Chris Hall
 import Foundation
 import GrannyCore
 import Photos
@@ -24,11 +26,12 @@ extension PhotoKitWriteDriver {
             path.append(title)
             child = folder
         }
-        return PhotoEngineAlbumRecord(id: album.localIdentifier, title: album.localizedTitle ?? "",
+        return PhotoEngineAlbumRecord(id: PhotosLibraryIdentityBridge.assetUUID(album.localIdentifier),
+                                      title: album.localizedTitle ?? "",
                                       folderPath: path.isEmpty ? nil : path.reversed().joined(separator: "/"),
                                       isEditableUserAlbum: album.assetCollectionSubtype == .albumRegular
                                         && album.canPerform(.addContent) && album.canPerform(.removeContent),
-                                      memberAssetIds: ids)
+                                      memberAssetIds: ids, localIdentifier: album.localIdentifier)
     }
 
     static func collection(_ id: String, operation: PHCollectionEditOperation) throws -> PHAssetCollection {

@@ -1,9 +1,17 @@
+// Copyright (c) 2019-2026 Rhet Turnbull
 // Face relationships and orientation geometry adapted from osxphotos (MIT).
 import Foundation
 
 struct PhotosPeopleAndFacesDecoder {
     let store: PhotosSQLiteStore
 
+    static let personColumns: Set<String> = [
+        "Z_PK", "ZPERSONUUID", "ZDISPLAYNAME", "ZFULLNAME", "ZTYPE", "ZMANUALORDER", "ZDETECTIONTYPE"
+    ]
+    static let faceColumns: Set<String> = [
+        "Z_PK", "ZPERSONFORFACE", "ZASSETFORFACE", "ZISINTRASH", "ZHIDDEN", "ZDETECTIONTYPE",
+        "ZCENTERX", "ZCENTERY", "ZSIZE"
+    ]
     static let membershipJoin = "FROM ZDETECTEDFACE f JOIN ZPERSON p ON p.Z_PK = f.ZPERSONFORFACE"
     private static let visibleFace = "coalesce(f.ZISINTRASH, 0) = 0 AND coalesce(f.ZHIDDEN, 0) = 0"
     private static let whitespace = "char(9, 10, 11, 12, 13, 32)"

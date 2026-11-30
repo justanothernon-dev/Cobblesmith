@@ -75,7 +75,7 @@ granny photos export <asset-id> --variant preview --out ./previews
 granny photos import ./incoming --album "Review" --dry-run
 ```
 
-Reads need Full Disk Access. Use `libraries --search-root` to discover Photo Libraries and `--library` with `query`, `get`, `albums`, or `people` to read one. `export`, `import`, `edit`, and `album` need Photos Read/Write access and act only on the System Photo Library. There is no `delete`; gather candidates in a user Album and delete them in Apple Photos. See `granny photos --help` for subcommands.
+Reads need Full Disk Access. Use `libraries --search-root` to discover Photo Libraries and `libraries --library <path>` to inspect a specific bundle. `query`, `get`, `albums`, and `people` also accept `--library`. `export`, `import`, `edit`, and `album` need Photos Read/Write access and Full Disk Access to verify the System Photo Library. There is no `delete`; gather candidates in a user Album and delete them in Apple Photos. See `granny photos --help` for subcommands.
 
 ## Transcribe audio and video
 
