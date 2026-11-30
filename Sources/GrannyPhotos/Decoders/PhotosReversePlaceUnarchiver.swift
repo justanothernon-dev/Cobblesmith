@@ -11,7 +11,7 @@ enum PhotosReversePlaceUnarchiver {
               let decoder = try? NSKeyedUnarchiver(forReadingFrom: data) else { return nil }
         decoder.requiresSecureCoding = true
         decoder.decodingFailurePolicy = .setErrorAndReturn
-        for (name, type) in archiveClasses { decoder.setClass(type, forClassName: name) }
+        for (name, type): (String, AnyClass) in archiveClasses { decoder.setClass(type, forClassName: name) }
         let location = decoder.decodeObject(of: ReverseLocation.self, forKey: NSKeyedArchiveRootObjectKey)
         decoder.finishDecoding()
         guard decoder.error == nil else { return nil }
