@@ -25,7 +25,7 @@ struct PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(!text.lowercased().contains("osxphotos"))
         #expect(!text.lowercased().contains("uv tool"))
         #expect(!text.lowercased().contains("/users/"))
-        #expect(!text.lowercased().contains("tss-"))
+        #expect(!text.lowercased().contains("linear.app"))
 
         let requiredTokens = [
             "libraries", "query", "get", "albums", "people", "export", "import", "edit", "album",
@@ -46,7 +46,7 @@ struct PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(readme.contains("granny photos"))
         #expect(readme.contains("skills/photos/SKILL.md"))
         #expect(!readme.lowercased().contains("/users/"))
-        #expect(!readme.lowercased().contains("tss-"))
+        #expect(!readme.lowercased().contains("linear.app"))
 
         let setupSkill = try String(
             contentsOf: repoRoot.appendingPathComponent("skills/granny-setup/SKILL.md"),
@@ -71,7 +71,7 @@ struct PhotosStage3SkillAndDocsAcceptanceTests {
             #expect(notices.contains(token), "Missing \(token) in THIRD_PARTY_NOTICES.md")
         }
         #expect(!notices.lowercased().contains("/users/"))
-        #expect(!notices.lowercased().contains("tss-"))
+        #expect(!notices.lowercased().contains("linear.app"))
     }
 
     @Test("Installer bundles native photos Shipped Skill into Granny.app and honors --no-link-skills")
