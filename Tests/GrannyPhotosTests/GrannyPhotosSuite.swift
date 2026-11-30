@@ -80,4 +80,14 @@ enum GrannyPhotosSuite {
     struct PhotosRichReadReviewTests {
         init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
     }
+
+    @Suite("Photos query scope, file-size filters, and size sorting acceptance")
+    struct PhotosQueryScopeSizeAcceptanceTests {
+        init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
+    }
+
+    @Suite("Photos unnamed Face Clusters in people, query, and get acceptance")
+    struct PhotosUnnamedClustersAcceptanceTests {
+        init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
+    }
 }
