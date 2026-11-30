@@ -53,21 +53,8 @@ public struct WriteReceiptItem: Codable, Sendable, Equatable {
     private static func parkedWindowHint(_ detail: String?) -> String? {
         guard detail?.localizedCaseInsensitiveContains("Timed out verifying parked Messages AX main window") == true
         else { return nil }
-        return "Messages could not park its window. Leave full-screen Spaces, run granny messages stop-host " +
+        return "Messages could not park its window. Leave full-screen Spaces, run granny stop-host " +
             "--restart-messages, or use --primary-instance."
-    }
-}
-
-/// Result returned by `granny messages stop-host`.
-public struct WriteHostStopResult: Codable, Sendable, Equatable {
-    public let stopped: Bool
-    public let wasRunning: Bool
-    public let hint: String?
-
-    public init(stopped: Bool, wasRunning: Bool, hint: String? = nil) {
-        self.stopped = stopped
-        self.wasRunning = wasRunning
-        self.hint = hint
     }
 }
 

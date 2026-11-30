@@ -66,63 +66,6 @@ struct MessagesReviewFixesUnitTests {
         #expect(snapshots == [.init(conversationId: "iMessage;-;peer@example.invalid", latestMessageId: "out-1")])
     }
 
-    @Test func failedDisposePreservesStateFileAndReturnsErrorOnStopHost() async throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("wh-disp-\(UUID().uuidString.prefix(8))")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let paths = WriteHostPaths(
-            socketURL: dir.appendingPathComponent("s"),
-            stateURL: dir.appendingPathComponent("state.json")
-        )
-        let server = MessagesWriteHostServer(
-            paths: paths, runtime: FixtureWriteHostRuntime(),
-            onDisposeThrowing: { throw POSIXError(.EBUSY) },
-            handler: { _ in .init(exitCode: 0, stdout: "{}") }
-        )
-        try server.start()
-        let client = MessagesWriteHostClient(paths: paths)
-        let error = await #expect(throws: GrannyError.self) { _ = try await client.stopHostAsync() }
-        #expect(error?.code == "write_host_dispose_failed")
-        #expect(error?.exitCode == .runtimeOrUncertainFailure)
-        #expect(FileManager.default.fileExists(atPath: paths.stateURL.path))
-    }
-
-    @Test func postDispatchSocketEOFThrowsDisconnectError() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wh-eof-\(UUID().uuidString.prefix(8))")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let sockURL = dir.appendingPathComponent("s")
-        let paths = WriteHostPaths(socketURL: sockURL, stateURL: dir.appendingPathComponent("state.json"))
-        let sock = socket(AF_UNIX, SOCK_STREAM, 0)
-        try #require(sock >= 0)
-        defer { close(sock) }
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-        let pathBytes = sockURL.path.utf8CString
-        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: pathBytes.map { UInt8(bitPattern: $0) }) }
-        let bound = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(sock, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        try #require(bound == 0 && listen(sock, 1) == 0)
-        let accepted = DispatchQueue(label: "test.eof")
-        accepted.async {
-            let client = Darwin.accept(sock, nil, nil)
-            if client >= 0 {
-                var buf = [UInt8](repeating: 0, count: 512)
-                _ = Darwin.read(client, &buf, buf.count)
-                close(client)
-            }
-        }
-        let client = MessagesWriteHostClient(paths: paths)
-        await #expect(throws: WriteHostPostDispatchDisconnectError.self) {
-            _ = try await client.sendAsync(WriteHostWireRequest(action: "send", payload: Data("{}".utf8)))
-        }
-    }
-
     @Test func watchMultipartRowIdNonTapbackReplayAndCheckpointPreservation() async throws {
         let dbURL = try tempSQLiteURL()
         defer { try? FileManager.default.removeItem(at: dbURL) }

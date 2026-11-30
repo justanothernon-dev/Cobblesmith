@@ -35,7 +35,6 @@ public struct PermissionHostContext: Sendable, Equatable {
         let isInside = bundleURL.pathExtension == "app"
             || arguments.first?.contains(".app/Contents/MacOS/") == true
             || environment["GRANNY_IN_PERMISSION_HOST"] == "1"
-            || arguments.contains { $0.hasPrefix(PermissionHostTrampolineFlag.prefix) }
         return PermissionHostContext(
             isRunningInsidePermissionHost: isInside,
             installedAppBundleURL: installedAppBundleURL(
@@ -116,51 +115,35 @@ public protocol PermissionHostLauncher: Sendable {
 
 /// Live LaunchServices Permission Host launcher.
 ///
-/// LaunchServices forwards neither the caller's pipes nor the child's exit status, so each run hands the child
-/// hidden trailing `--_granny-trampoline-*` arguments naming files (one-shot) or a FIFO (streaming) inside
-/// a private temporary directory that is removed when the run ends.
+/// The unified warm Permission Host is spawned via `spawnWarmHost(paths:)` and reached over
+/// `$HOME/.local/state/granny/permission-host.sock` by `PermissionHostClient`.
 public struct LivePermissionHostLauncher: PermissionHostLauncher, Sendable {
-    public typealias HostProcessSpawner = @Sendable (URL, [String]) throws -> Process
-
-    private let spawner: HostProcessSpawner
-
-    public init(spawner: HostProcessSpawner? = nil) {
-        self.spawner = spawner ?? Self.launchServicesSpawner
-    }
+    public init() {}
 
     public func runOneShot(
         appBundleURL: URL,
         arguments: [String]
     ) throws -> PermissionHostOneShotResult {
-        try PermissionHostOneShotTransport.run(spawner: spawner, appBundleURL: appBundleURL, arguments: arguments)
+        throw GrannyError(
+            code: "permission_host_unavailable",
+            message: "Direct LaunchServices one-shot delegation is no longer used; route through PermissionHostClient.",
+            exitCode: .permissionOrGuardBlocked,
+            retrySafe: true
+        )
     }
 
-    /// Returns the launched process's exit status, or 0 when `shouldTerminate` stopped the stream.
     public func runStreaming(
         appBundleURL: URL,
         arguments: [String],
         onLine: @escaping @Sendable (String) -> Void,
         shouldTerminate: (@Sendable () -> Bool)? = nil
     ) throws -> Int32 {
-        try PermissionHostStreamTransport.run(
-            spawner: spawner,
-            appBundleURL: appBundleURL,
-            arguments: arguments,
-            onLine: onLine,
-            shouldTerminate: shouldTerminate
+        throw GrannyError(
+            code: "permission_host_unavailable",
+            message: "Direct LaunchServices stream delegation is no longer used; route through PermissionHostClient.",
+            exitCode: .permissionOrGuardBlocked,
+            retrySafe: true
         )
-    }
-
-    private static let launchServicesSpawner: HostProcessSpawner = { appBundleURL, arguments in
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        process.arguments = ["-n", "-W", appBundleURL.path, "--args"] + arguments
-        // `open` reports its own trouble (such as a child that exits before it can wait on it) on the
-        // caller's streams; the command's real output and exit status arrive through the transport files.
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        return process
     }
 }
 
@@ -281,35 +264,6 @@ public struct PermissionHostDispatcher: Sendable {
             )
         }
         return appBundleURL
-    }
-}
-
-/// Executes the child side of a trampolined invocation inside Granny.app when trampoline args are present.
-public enum PermissionHostTrampolineChild {
-    /// Returns nil when `arguments` (without the executable path) carry no trailing trampoline flags.
-    /// Otherwise runs `execute` with the flags stripped, writes its output to the transport paths, and
-    /// returns the exit code the process should end with.
-    public static func handleIfTrampolined(
-        arguments: [String],
-        execute: ([String], @escaping @Sendable (String) -> Void) throws -> PermissionHostOneShotResult
-    ) -> Int32? {
-        guard let invocation = PermissionHostTrampolineInvocation(arguments: arguments) else {
-            return nil
-        }
-        return PermissionHostTrampolineWriter.run(invocation: invocation, execute: execute)
-    }
-
-    /// Async command variant with the same child-side transport behavior.
-    public static func handleIfTrampolined(
-        arguments: [String],
-        execute: @Sendable (
-            [String], @escaping @Sendable (String) -> Void
-        ) async throws -> PermissionHostOneShotResult
-    ) async -> Int32? {
-        guard let invocation = PermissionHostTrampolineInvocation(arguments: arguments) else {
-            return nil
-        }
-        return await PermissionHostTrampolineWriter.run(invocation: invocation, execute: execute)
     }
 }
 

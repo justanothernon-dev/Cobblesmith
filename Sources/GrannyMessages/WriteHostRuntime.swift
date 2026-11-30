@@ -15,7 +15,7 @@ public struct WriteHostProcessIdentity: Codable, Sendable, Equatable {
     }
 }
 
-/// Persisted warm write host metadata stored in `~/.local/state/granny/messages-write-host.json`.
+/// Persisted Permission Host Messages ownership journal (`permission-host-messages.json`).
 public struct WriteHostStateRecord: Codable, Sendable, Equatable {
     public let hostPid: Int32
     public let hostStartTime: Double?
@@ -43,7 +43,7 @@ public struct WriteHostStateRecord: Codable, Sendable, Equatable {
     }
 }
 
-/// Socket and state file locations for the on-demand warm write host.
+/// Socket and ownership journal locations for the Permission Host's Messages runtime.
 public struct WriteHostPaths: Sendable, Equatable {
     public let socketURL: URL
     public let stateURL: URL
@@ -56,12 +56,10 @@ public struct WriteHostPaths: Sendable, Equatable {
     public static func `default`(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> WriteHostPaths {
-        let dir = GrannyPaths.homeDirectoryURL(environment: environment)
-            .appendingPathComponent(".local/state/granny", isDirectory: true)
-        return WriteHostPaths(
-            socketURL: dir.appendingPathComponent("messages-write-host.sock", isDirectory: false),
-            stateURL: dir.appendingPathComponent("messages-write-host.json", isDirectory: false)
-        )
+        let host = PermissionHostPaths.default(environment: environment)
+        let journal = host.stateURL.deletingLastPathComponent()
+            .appendingPathComponent("permission-host-messages.json", isDirectory: false)
+        return WriteHostPaths(socketURL: host.socketURL, stateURL: journal)
     }
 }
 

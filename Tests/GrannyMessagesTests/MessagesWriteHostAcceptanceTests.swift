@@ -3,62 +3,8 @@ import GrannyCore
 import GrannyMessages
 import Testing
 
-@Suite("Messages Warm Write Host, Send, and New Acceptance")
+@Suite("Messages Send and New Acceptance")
 struct MessagesWriteHostAcceptanceTests {
-    @Test("Real AF_UNIX host serializes writes, enforces write_busy, cleans stale secondary PID, and stops cleanly")
-    func unixSocketSerializationBusyStopHostAndStaleSecondaryPIDCleanup() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("granny-wh-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let paths = WriteHostPaths(
-            socketURL: tempDir.appendingPathComponent("host.sock"),
-            stateURL: tempDir.appendingPathComponent("host.json")
-        )
-        let primary = WriteHostProcessIdentity(
-            pid: 4001, startTimeEpochSeconds: 1000, isSecondaryMessagesInstance: false
-        )
-        let stale = WriteHostProcessIdentity(pid: 4002, startTimeEpochSeconds: 1050, isSecondaryMessagesInstance: true)
-        let other = WriteHostProcessIdentity(pid: 4003, startTimeEpochSeconds: 9999, isSecondaryMessagesInstance: true)
-        let runtime = FixtureWriteHostRuntime(processes: [primary, stale, other])
-
-        let priorState = WriteHostStateRecord(
-            hostPid: 99999, secondaryMessages: stale, updatedAt: "2026-11-29T00:00:00Z"
-        )
-        try JSONEncoder().encode(priorState).write(to: paths.stateURL)
-
-        let disposeCounter = WriteCounter()
-        let server = MessagesWriteHostServer(
-            paths: paths, runtime: runtime, idleTimeoutSeconds: 60, busyWaitMilliseconds: 80,
-            onDispose: { disposeCounter.increment() },
-            handler: { req in
-                if req.action == "slow" { try? await Task.sleep(for: .milliseconds(250)) }
-                return WriteHostWireResponse(exitCode: 0, stdout: "{\"ok\":true}\n")
-            }
-        )
-        try server.start()
-        #expect(runtime.terminatedPIDs == [4002])
-
-        let client = MessagesWriteHostClient(paths: paths)
-        async let firstCall: WriteHostWireResponse = client.sendAsync(WriteHostWireRequest(action: "slow"))
-        try await Task.sleep(for: .milliseconds(25))
-        do {
-            _ = try await client.sendAsync(WriteHostWireRequest(action: "second"))
-            Issue.record("Expected write_busy pre-dispatch error")
-        } catch let error as GrannyError {
-            #expect(error.exitCode == .permissionOrGuardBlocked)
-            #expect(error.code == "write_busy")
-            #expect(error.retrySafe == true)
-        }
-        #expect((try await firstCall).exitCode == 0)
-
-        let stopRes = try await client.stopHostAsync()
-        #expect(stopRes.stopped == true)
-        #expect(stopRes.wasRunning == true)
-        #expect(disposeCounter.count == 1)
-    }
-
     @Test("send separates file before text, stops on uncertain, and honors screen_locked, dry-run, and expect-latest")
     func sendOrderingDryRunFreshnessGuardScreenLockAndCleanup() async throws {
         let tempFile = FileManager.default.temporaryDirectory
@@ -154,14 +100,17 @@ struct MessagesWriteHostAcceptanceTests {
         #expect(created.results.first?.created == true && created.results.first?.sentMessageId == "m-grp-1")
     }
 
-    @Test("granny messages CLI exposes send, new, stop-host and rejects new --title with exit 2")
+    @Test("granny CLI exposes messages send/new, root stop-host, and rejects new --title with exit 2")
     func cliExposesSendNewStopHostAndRejectsTitle() throws {
         let binaryURL = try MessagesTestCLI.executable()
         let help = try MessagesTestCLI.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("send"))
         #expect(help.stdout.contains("new"))
-        #expect(help.stdout.contains("stop-host"))
+
+        let rootHelp = try MessagesTestCLI.run(executable: binaryURL, arguments: ["--help"])
+        #expect(rootHelp.exitCode == 0)
+        #expect(rootHelp.stdout.contains("stop-host"))
 
         let titleReject = try MessagesTestCLI.run(
             executable: binaryURL,
@@ -170,69 +119,6 @@ struct MessagesWriteHostAcceptanceTests {
         #expect(titleReject.exitCode == GrannyExitCode.usageError.rawValue)
         #expect(titleReject.stdout.contains("unsupported_sip_on"))
     }
-
-    @Test("serve-write-host CLI process stays alive under async main until stop-host is sent")
-    func serveWriteHostCLIStaysAliveUntilStopHost() async throws {
-        let tempHome = URL(fileURLWithPath: "/tmp", isDirectory: true)
-            .appendingPathComponent("gwh-\(UUID().uuidString.prefix(6))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempHome, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempHome) }
-
-        let stateDir = tempHome.appendingPathComponent(".local/state/granny", isDirectory: true)
-        let paths = WriteHostPaths(
-            socketURL: stateDir.appendingPathComponent("messages-write-host.sock", isDirectory: false),
-            stateURL: stateDir.appendingPathComponent("messages-write-host.json", isDirectory: false)
-        )
-        let binaryURL = try MessagesTestCLI.executable()
-
-        let host = Process()
-        host.executableURL = binaryURL
-        host.arguments = ["messages", "serve-write-host", "--direct"]
-        var env = ProcessInfo.processInfo.environment
-        env["HOME"] = tempHome.path
-        host.environment = env
-        host.standardOutput = FileHandle.nullDevice
-        host.standardError = FileHandle.nullDevice
-        try host.run()
-        defer {
-            if host.isRunning { host.terminate() }
-        }
-
-        let client = MessagesWriteHostClient(paths: paths)
-        let deadline = ContinuousClock.now + .seconds(15)
-        var listening = false
-        while ContinuousClock.now < deadline {
-            if (try? client.isListening()) == true {
-                listening = true
-                break
-            }
-            if !host.isRunning { break }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        #expect(listening, "serve-write-host exited before becoming ready (running=\(host.isRunning))")
-
-        // Stay alive across a brief idle window instead of exiting immediately after binding.
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(host.isRunning, "serve-write-host exited prematurely while idle")
-
-        let stopResult = try await client.stopHostAsync()
-        #expect(stopResult.stopped == true)
-        #expect(stopResult.wasRunning == true)
-
-        let exitDeadline = ContinuousClock.now + .seconds(5)
-        while host.isRunning && ContinuousClock.now < exitDeadline {
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        #expect(!host.isRunning)
-        #expect(host.terminationStatus == 0)
-    }
-}
-
-private final class WriteCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
-    var count: Int { lock.withLock { value } }
-    func increment() { lock.withLock { value += 1 } }
 }
 
 private enum WriteTestHelpers {

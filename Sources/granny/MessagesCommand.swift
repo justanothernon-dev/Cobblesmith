@@ -20,9 +20,7 @@ struct Messages: ParsableCommand {
             New.self,
             Reply.self, React.self, Unreact.self, Edit.self, UndoSend.self,
             MarkRead.self, MarkUnread.self, Mute.self, Unmute.self, NotifyAnyway.self,
-            UnsupportedMessagesWrite.self,
-            StopHost.self,
-            ServeWriteHost.self
+            UnsupportedMessagesWrite.self
         ]
     )
 

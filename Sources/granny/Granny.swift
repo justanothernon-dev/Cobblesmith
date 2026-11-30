@@ -149,7 +149,6 @@ struct Granny: GrannyCommand {
     @OptionGroup var options: GrannyOptions
 
     static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
-    private static let callerTTYArgument = "--_granny-caller-tty"
 
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -160,37 +159,13 @@ struct Granny: GrannyCommand {
 
     static func main() async {
         let arguments = Array(CommandLine.arguments.dropFirst())
-        let trampolined = await PermissionHostTrampolineChild.handleIfTrampolined(
-            arguments: arguments,
-            execute: dispatchTrampolined
-        )
-        if let trampolined {
-            Foundation.exit(trampolined)
-        }
         let result = await dispatch(arguments: arguments)
         FileHandle.standardOutput.write(result.stdout)
         FileHandle.standardError.write(result.stderr)
         Foundation.exit(result.exitCode)
     }
 
-    private static func dispatchTrampolined(
-        arguments: [String],
-        emit: @escaping @Sendable (String) -> Void
-    ) async -> PermissionHostOneShotResult {
-        // LaunchServices does not forward the caller's terminal descriptors.
-        let callerTTY = arguments.last == callerTTYArgument && Bundle.main.bundleURL.pathExtension == "app"
-        let commandArguments = callerTTY ? Array(arguments.dropLast()) : arguments
-        return await dispatch(
-            arguments: commandArguments, isTrampolined: true, callerTTY: callerTTY, streamEmit: emit
-        )
-    }
-
-    private static func dispatch(
-        arguments: [String],
-        isTrampolined: Bool = false,
-        callerTTY: Bool = false,
-        streamEmit: (@Sendable (String) -> Void)? = nil
-    ) async -> PermissionHostOneShotResult {
+    private static func dispatch(arguments: [String]) async -> PermissionHostOneShotResult {
         do {
             var parsed = try parseAsRoot(arguments)
             guard let command = parsed as? any GrannyCommand else {
@@ -198,19 +173,10 @@ struct Granny: GrannyCommand {
                 try parsed.run()
                 return PermissionHostOneShotResult(exitCode: 0, stdout: Data(), stderr: Data())
             }
-            let environment = LiveSystemEnvironment(callerInteractiveTTYOverride: callerTTY ? true : nil)
+            let environment = LiveSystemEnvironment()
             if command is Authorize {
                 try AuthorizeService(environment: environment).requireInteractiveTTY()
             }
-            if isTrampolined {
-                if let streaming = command as? any GrannyStreamingCommand, let streamEmit {
-                    let code = try streaming.runStreaming(executionMode: .permissionHost, environment: environment,
-                                                          emit: streamEmit)
-                    return .init(exitCode: code)
-                }
-                return try await command.rendered(executionMode: .permissionHost, environment: environment)
-            }
-
             return try await dispatchFromCaller(command, arguments: arguments, environment: environment)
         } catch {
             return result(for: error)

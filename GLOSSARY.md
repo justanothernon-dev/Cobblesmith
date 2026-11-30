@@ -14,7 +14,7 @@ _Avoid_: Enrichment, fuzzy match
 
 **Permission Host**:
 The signed macOS application bundle that owns privacy approvals on behalf of `granny` so behavior does not depend on which terminal or agent launched the command.
-_Avoid_: Wrapper app, daemon
+_Avoid_: Wrapper app, daemon, Write host
 
 **Shipped Skill**:
 An agent skill that this repository distributes with `granny`, kept in `skills/` and installed beside the **Permission Host** so it always matches the installed binary. Opening this repository does not load it as a project skill.

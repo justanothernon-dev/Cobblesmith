@@ -220,6 +220,6 @@ struct UnsupportedMessagesWrite: GrannyCommand {
 
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
         -> PermissionHostOneShotResult {
-        try WriteInvocation.render { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "This action") }
+        WriteInvocation.errorResult(for: MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "This action"))
     }
 }

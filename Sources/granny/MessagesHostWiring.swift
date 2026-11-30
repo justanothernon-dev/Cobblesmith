@@ -29,10 +29,15 @@ extension HostedMessagesWriteCommand {
         -> PermissionHostOneShotResult {
         do {
             let write = try invocation(config: GrannyConfigLoader.load(), cwd: FileManager.default.currentDirectoryPath)
-            if write.dryRun { return try await MessagesHostWiring().execute(write) }
-            return try write.runDirectWrite()
+            let wiring = MessagesHostWiring()
+            let result = try await wiring.execute(write)
+            if !write.dryRun {
+                try? await wiring.coordinator.shutdown()
+                await LiveBeeperMessagesEngine.shutdown()
+            }
+            return result
         } catch {
-            return WriteHostWireResponse(error: error).cliResult
+            return WriteInvocation.errorResult(for: error)
         }
     }
 }
@@ -62,7 +67,7 @@ struct MessagesHostWiring: Sendable {
 
     func execute(_ write: WriteInvocation) async throws -> PermissionHostOneShotResult {
         try await coordinator.performWrite(primaryInstance: write.primary, dryRun: write.dryRun) { service, advanced in
-            try await write.execute(service, advanced: advanced).cliResult
+            try await write.execute(service, advanced: advanced)
         }
     }
 
@@ -123,7 +128,7 @@ struct MessagesHostWiring: Sendable {
         do {
             write = try writer?.invocation(config: config, cwd: cwd)
         } catch {
-            return WriteHostWireResponse(error: error).cliResult
+            return WriteInvocation.errorResult(for: error)
         }
         // The long-lived host does not inherit environment overrides from subsequent callers.
         var forwarded = arguments
@@ -157,7 +162,7 @@ struct MessagesHostWiring: Sendable {
             guard let write else { throw error }
             return try write.postDispatchDisconnectResult("Invalid Permission Host receipt")
         } catch where write != nil {
-            return WriteHostWireResponse(error: error).cliResult
+            return WriteInvocation.errorResult(for: error)
         }
     }
 }
