@@ -28,6 +28,7 @@ extension ContactsService {
             return output("create", card, dryRun: true)
         }
         let id = try repository.createContact(card)
+        invalidateAfterWrite()
         return output("create", try readback("create", id: id))
     }
 
@@ -44,6 +45,7 @@ extension ContactsService {
         var after = expected
         if !request.dryRun, !requestedFields.isEmpty {
             try repository.updateContact(expected, replacing: before)
+            invalidateAfterWrite()
             after = try readback("update", id: before.id)
             let mismatches = Set(after.changedFields(from: expected))
             if requestedFields.contains(where: { mismatches.contains($0) }) {
@@ -62,6 +64,7 @@ extension ContactsService {
         let card = try existingCard(id: id)
         if !dryRun {
             try repository.deleteContact(id: card.id)
+            invalidateAfterWrite()
             guard (try? repository.contactExists(id: card.id)) == false else {
                 throw ContactsErrors.unverifiedWrite("delete", id: card.id)
             }

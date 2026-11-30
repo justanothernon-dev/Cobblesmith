@@ -57,7 +57,7 @@ struct Memos: ParsableCommand {
         }
     }
 
-    struct List: GrannyCommand {
+    struct List: WarmHostCommand {
         static let configuration = CommandConfiguration(abstract: "List Voice Memos.")
 
         @OptionGroup var filters: Filters
@@ -65,14 +65,15 @@ struct Memos: ParsableCommand {
 
         func rendered(
             executionMode: DoctorExecutionMode,
-            environment: any SystemEnvironment
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             let items = try await VoiceMemosService(store: LiveTSRPVoiceMemosStore()).list(filter: filters.filter())
             return try response(items, commandName: "memos.list", preservingFalseFor: ["local"])
         }
     }
 
-    struct Search: GrannyCommand {
+    struct Search: WarmHostCommand {
         static let configuration = CommandConfiguration(abstract: "Search Voice Memos by title.")
 
         @Argument(help: "Text to find in recording titles.")
@@ -83,7 +84,8 @@ struct Memos: ParsableCommand {
 
         func rendered(
             executionMode: DoctorExecutionMode,
-            environment: any SystemEnvironment
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore())
             let items = try await service.search(query: query, filter: filters.filter())
@@ -91,7 +93,7 @@ struct Memos: ParsableCommand {
         }
     }
 
-    struct Transcript: GrannyCommand {
+    struct Transcript: WarmHostCommand {
         static let configuration = CommandConfiguration(abstract: "Read an embedded Apple transcript.")
 
         @Argument(help: "Recording ID or UUID.")
@@ -101,7 +103,8 @@ struct Memos: ParsableCommand {
 
         func rendered(
             executionMode: DoctorExecutionMode,
-            environment: any SystemEnvironment
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore())
             return try await response(
@@ -112,7 +115,7 @@ struct Memos: ParsableCommand {
         }
     }
 
-    struct Export: GrannyCommand {
+    struct Export: WarmHostCommand {
         static let configuration = CommandConfiguration(abstract: "Copy a recording's original audio file.")
 
         @Argument(help: "Recording ID or UUID.")
@@ -123,18 +126,13 @@ struct Memos: ParsableCommand {
 
         @OptionGroup var options: GrannyOptions
 
-        private var destination: URL { URL(fileURLWithPath: out).standardizedFileURL }
-
-        // LaunchServices can start Granny.app in a different working directory.
-        var argumentsForPermissionHost: [String]? {
-            ["memos", "export", "--out=\(destination.path)", "--", id]
-        }
-
         func rendered(
             executionMode: DoctorExecutionMode,
-            environment: any SystemEnvironment
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore())
+            let destination = URL(fileURLWithPath: WarmHostInvocation.resolvePath(out, host: host))
             return try await response([service.exportAudio(for: id, to: destination)], commandName: "memos.export")
         }
     }

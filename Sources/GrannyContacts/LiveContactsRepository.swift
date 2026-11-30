@@ -15,7 +15,7 @@ public struct LiveContactsRepository: ContactsRepository {
     }
 
     public func authorizationStatus() -> ContactsAccessStatus {
-        LiveContactStore().authorizationStatus()
+        contactResolver.authorizationStatus()
     }
 
     public func hasNotesEntitlement() -> Bool {
@@ -23,13 +23,8 @@ public struct LiveContactsRepository: ContactsRepository {
     }
 
     public func fetchHandleCards() throws -> [ContactsCompactCard] {
-        try withStore { store in
-            let request = CNContactFetchRequest(keysToFetch: Self.handleKeys)
-            var cards: [ContactsCompactCard] = []
-            try store.enumerateContacts(with: request) { contact, _ in
-                cards.append(compactCard(contact))
-            }
-            return cards
+        try translatingStoreErrors {
+            try contactResolver.allCards().map(ContactsCompactCard.init)
         }
     }
 
@@ -84,6 +79,7 @@ public struct LiveContactsRepository: ContactsRepository {
             let request = CNSaveRequest()
             request.add(contact, toContainerWithIdentifier: nil)
             try store.execute(request)
+            contactResolver.invalidate()
             return contact.identifier
         }
     }
@@ -104,6 +100,7 @@ public struct LiveContactsRepository: ContactsRepository {
             let request = CNSaveRequest()
             request.delete(try mutableCopy(contact))
             try store.execute(request)
+            contactResolver.invalidate()
         }
     }
 
@@ -162,6 +159,7 @@ public struct LiveContactsRepository: ContactsRepository {
             let request = CNSaveRequest()
             request.update(mutable)
             try store.execute(request)
+            contactResolver.invalidate()
         }
     }
 
@@ -181,8 +179,12 @@ public struct LiveContactsRepository: ContactsRepository {
     private func withStore<Value>(id: String? = nil, _ operation: (CNContactStore) throws -> Value) throws -> Value {
         let status = authorizationStatus()
         guard status == .granted else { throw ContactsErrors.permissionRequired(status) }
+        return try translatingStoreErrors(id: id) { try operation(CNContactStore()) }
+    }
+
+    private func translatingStoreErrors<Value>(id: String? = nil, _ operation: () throws -> Value) throws -> Value {
         do {
-            return try operation(CNContactStore())
+            return try operation()
         } catch let error as CNError {
             if Self.isMissing(error.code), let id {
                 throw ContactsErrors.notFound(id)

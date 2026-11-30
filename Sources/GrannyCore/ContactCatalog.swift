@@ -204,12 +204,13 @@ struct ContactCatalog {
         let handles: [IndexedContactHandle]
     }
 
+    private(set) var cards: [ContactCard] = []
     private var byName: [String: [ContactCard]] = [:]
     private var byHandle: [ContactHandleKey: [ContactCard]] = [:]
 
     static func normalized(_ card: ContactCard, normalizer: ContactHandleNormalizer) -> NormalizedCard {
-        let phones = card.phoneHandles.map(normalizer.phone)
-        let emails = card.emailHandles.map(normalizer.email)
+        let phones = card.labeledPhones.map { normalizer.phone($0.value) }
+        let emails = card.labeledEmails.map { normalizer.email($0.value) }
         let normalized = ContactCard(
             id: card.id,
             displayName: card.displayName,
@@ -219,6 +220,10 @@ struct ContactCatalog {
             organizationName: card.organizationName,
             phoneHandles: phones.map(\.normalized),
             emailHandles: emails.map(\.normalized),
+            labeledPhones: zip(card.labeledPhones, phones).map { phone, indexed in
+                ContactLabeledPhone(label: phone.label, value: phone.value, normalized: indexed.normalized)
+            },
+            labeledEmails: card.labeledEmails,
             note: card.note
         )
         return NormalizedCard(card: normalized, handles: phones + emails)
@@ -227,6 +232,7 @@ struct ContactCatalog {
     init(cards: [ContactCard], normalizer: ContactHandleNormalizer) {
         for card in GrannyDeduplication.deduplicate(cards) {
             let entry = Self.normalized(card, normalizer: normalizer)
+            self.cards.append(entry.card)
             let keys = Set(entry.handles.filter { !$0.normalized.isEmpty }.flatMap(\.indexKeys))
             for key in keys {
                 byHandle[key, default: []].append(entry.card)

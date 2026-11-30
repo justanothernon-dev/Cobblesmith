@@ -47,21 +47,6 @@ public struct LiveContactStore: ContactStore {
             keys.append(CNContactNoteKey as NSString)
         }
 
-        func card(_ contact: CNContact) -> ContactCard {
-            let displayName = CNContactFormatter.string(from: contact, style: .fullName)
-            let names = [displayName ?? "", contact.nickname, contact.organizationName]
-            return ContactCard(
-                id: contact.identifier,
-                displayName: names.first { !$0.isEmpty } ?? "",
-                givenName: contact.givenName,
-                familyName: contact.familyName,
-                nickname: contact.nickname,
-                organizationName: contact.organizationName,
-                phoneHandles: contact.phoneNumbers.map { $0.value.stringValue },
-                emailHandles: contact.emailAddresses.map { $0.value as String },
-                note: fetchNotes ? contact.note : nil
-            )
-        }
         let store = CNContactStore()
         if let emails {
             var seen: Set<String> = []
@@ -72,15 +57,41 @@ public struct LiveContactStore: ContactStore {
                     keysToFetch: keys
                 )
                 for contact in matches where seen.insert(contact.identifier).inserted {
-                    cards.append(card(contact))
+                    cards.append(Self.card(contact, includeNotes: fetchNotes))
                 }
             }
             return cards
         }
         let request = CNContactFetchRequest(keysToFetch: keys)
         var cards: [ContactCard] = []
-        try store.enumerateContacts(with: request) { contact, _ in cards.append(card(contact)) }
+        try store.enumerateContacts(with: request) { contact, _ in
+            cards.append(Self.card(contact, includeNotes: fetchNotes))
+        }
         return cards
+    }
+
+    private static func card(_ contact: CNContact, includeNotes: Bool) -> ContactCard {
+        let displayName = CNContactFormatter.string(from: contact, style: .fullName)
+        let names = [displayName ?? "", contact.nickname, contact.organizationName]
+        return ContactCard(
+            id: contact.identifier,
+            displayName: names.first { !$0.isEmpty } ?? "",
+            givenName: contact.givenName,
+            familyName: contact.familyName,
+            nickname: contact.nickname,
+            organizationName: contact.organizationName,
+            labeledPhones: contact.phoneNumbers.map {
+                ContactLabeledPhone(label: Self.displayLabel($0.label), value: $0.value.stringValue)
+            },
+            labeledEmails: contact.emailAddresses.map {
+                ContactLabeledEmail(label: Self.displayLabel($0.label), value: $0.value as String)
+            },
+            note: includeNotes ? contact.note : nil
+        )
+    }
+
+    package static func displayLabel(_ label: String?) -> String? {
+        label.map { CNLabeledValue<NSString>.localizedString(forLabel: $0) }
     }
 
     public func observeChanges(_ handler: @escaping @Sendable () -> Void) -> AnyObject? {

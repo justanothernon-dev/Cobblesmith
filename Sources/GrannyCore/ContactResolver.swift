@@ -78,7 +78,7 @@ private extension ContactCard {
     var withoutNote: ContactCard {
         ContactCard(id: id, displayName: displayName, givenName: givenName, familyName: familyName,
                     nickname: nickname, organizationName: organizationName, phoneHandles: phoneHandles,
-                    emailHandles: emailHandles, note: nil)
+                    emailHandles: emailHandles, labeledPhones: labeledPhones, labeledEmails: labeledEmails)
     }
 }
 
@@ -221,11 +221,17 @@ public final class ContactResolver: Sendable {
 
     private let store: any ContactStore
     private let state: Mutex<State>
+    private let preferTargetedEmailLookups: Bool
     // Notifications can arrive synchronously while the store is enumerating.
     private let catalogIsStale = Mutex(false)
 
-    public init(store: any ContactStore = LiveContactStore(), defaultRegion: String = "US") {
+    public init(
+        store: any ContactStore = LiveContactStore(),
+        defaultRegion: String = "US",
+        preferTargetedEmailLookups: Bool = true
+    ) {
         self.store = store
+        self.preferTargetedEmailLookups = preferTargetedEmailLookups
         state = Mutex(State(normalizer: ContactHandleNormalizer(defaultRegion: defaultRegion)))
     }
 
@@ -235,11 +241,15 @@ public final class ContactResolver: Sendable {
 
     /// Returns all cached labeled Contact Cards from the shared warm catalog.
     public func allCards() throws -> [ContactCard] {
-        []
+        try state.withLock {
+            try requiredCatalog(state: &$0, purpose: "list Contact Cards").cards
+        }
     }
 
     /// Marks the warm Contact Card catalog stale so the next read re-enumerates immediately.
-    public func invalidate() {}
+    public func invalidate() {
+        catalogIsStale.withLock { $0 = true }
+    }
 
     /// Normalizes a Handle without enumerating Contacts or requiring permission.
     public func normalizeHandle(_ handle: String) -> String {
@@ -257,7 +267,8 @@ public final class ContactResolver: Sendable {
         return try state.withLock { state in
             let status = store.authorizationStatus()
             drainStaleCatalog(state: &state)
-            if status == .granted, state.catalog == nil, handles.allSatisfy({ $0.contains("@") }),
+            if preferTargetedEmailLookups, status == .granted, state.catalog == nil,
+               handles.allSatisfy({ $0.contains("@") }),
                ContactHandleNormalizer.emailKeys(handles).count <= Self.maxTargetedEmailBatch {
                 return try resolveEmails(handles, normalizer: state.normalizer)
             }
@@ -311,20 +322,24 @@ public final class ContactResolver: Sendable {
     }
 
     public func searchByName(_ query: String) throws -> [ContactCard] {
-        try state.withLock { state in
-            let status = store.authorizationStatus()
-            guard let catalog = try catalog(for: status, state: &state) else {
-                throw GrannyError(
-                    code: "contacts_permission_required",
-                    message: "Contacts access is required to search by name.",
-                    exitCode: .permissionOrGuardBlocked,
-                    missingPermission: "contacts",
-                    status: status.rawValue,
-                    remediation: "Run granny authorize in an interactive terminal to grant Contacts access."
-                )
-            }
-            return catalog.contacts(named: query)
+        try state.withLock {
+            try requiredCatalog(state: &$0, purpose: "search by name").contacts(named: query)
         }
+    }
+
+    private func requiredCatalog(state: inout State, purpose: String) throws -> ContactCatalog {
+        let status = store.authorizationStatus()
+        guard let catalog = try catalog(for: status, state: &state) else {
+            throw GrannyError(
+                code: "contacts_permission_required",
+                message: "Contacts access is required to \(purpose).",
+                exitCode: .permissionOrGuardBlocked,
+                missingPermission: "contacts",
+                status: status.rawValue,
+                remediation: "Run granny authorize in an interactive terminal to grant Contacts access."
+            )
+        }
+        return catalog
     }
 
     public func resolveByName(_ query: String) throws -> ContactCard {
@@ -358,7 +373,7 @@ public final class ContactResolver: Sendable {
 
         if case .pending = state.observation {
             state.observation = .registered(store.observeChanges { [weak self] in
-                self?.catalogIsStale.withLock { $0 = true }
+                self?.invalidate()
             })
         }
 

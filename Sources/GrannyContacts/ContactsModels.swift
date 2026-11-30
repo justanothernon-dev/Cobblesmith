@@ -306,3 +306,16 @@ public struct ContactsDeleteReceipt: Codable, Sendable, Equatable {
         self.deleted = deleted
     }
 }
+
+extension ContactsCompactCard {
+    init(_ card: ContactCard) {
+        self.init(
+            id: card.id, displayName: card.displayName, givenName: card.givenName, familyName: card.familyName,
+            nickname: card.nickname, organizationName: card.organizationName,
+            phones: card.labeledPhones.map {
+                ContactsLabeledPhone(label: $0.label, value: $0.value, normalized: $0.normalized)
+            },
+            emails: card.labeledEmails.map { ContactsLabeledValue(label: $0.label, value: $0.value) }
+        )
+    }
+}

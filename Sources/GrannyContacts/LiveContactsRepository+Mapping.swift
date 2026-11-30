@@ -1,5 +1,6 @@
 import Contacts
 import Foundation
+import GrannyCore
 
 extension LiveContactsRepository {
     static var handleKeys: [any CNKeyDescriptor] {
@@ -143,7 +144,7 @@ extension LiveContactsRepository {
     }
 
     private static func displayLabel(_ label: String?) -> String? {
-        label.map { CNLabeledValue<NSString>.localizedString(forLabel: $0) }
+        LiveContactStore.displayLabel(label)
     }
 
     private static func nativeLabel(_ label: String?) -> String? {
