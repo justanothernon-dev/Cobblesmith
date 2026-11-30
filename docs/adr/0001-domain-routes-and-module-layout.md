@@ -4,7 +4,7 @@ status: accepted
 
 # Split domain engines into sibling modules above a slim `GrannyCore`
 
-GrannySwift integrates macOS capabilities with System Integrity Protection enabled across three routes: direct Apple frameworks (`Contacts`, `EventKit`, `AVFoundation`, read-only `SQLite3`), linked open-source Swift packages where Apple has no public framework or heavy ML internals exist (`beeper/platform-imessage`, `FluidInference/FluidAudio`, `mattt/TSRP`), and standalone external tools with zero pass-through Swift wrapper where upstream tools already cover rich workflows (`sweetrb/apple-notes-mcp`, `viticci/remctl`, `osxphotos`). Within the Swift package (`swift-tools-version: 6.2`, macOS 15.1+), one `granny` executable links slim `GrannyCore` alongside isolated domain modules (`GrannyMessages`, `GrannyTranscription`, `GrannyCalendar`, and `GrannyContacts`).
+GrannySwift integrates macOS capabilities with System Integrity Protection enabled across three routes: direct Apple frameworks (`Contacts`, `EventKit`, `PhotoKit`, `AVFoundation`, `ImageIO`, `CryptoKit`, read-only `SQLite3`), linked open-source Swift packages where Apple has no public framework or heavy ML internals exist (`beeper/platform-imessage`, `FluidInference/FluidAudio`, `mattt/TSRP`), and standalone external tools with zero pass-through Swift wrapper where upstream tools already cover rich workflows (`sweetrb/apple-notes-mcp`, `viticci/remctl`). Within the Swift package (`swift-tools-version: 6.2`, macOS 15.1+), one `granny` executable links slim `GrannyCore` alongside isolated domain modules (`GrannyMessages`, `GrannyTranscription`, `GrannyCalendar`, `GrannyContacts`, and `GrannyPhotos`).
 
 ## Considered Options
 
@@ -20,3 +20,4 @@ GrannySwift integrates macOS capabilities with System Integrity Protection enabl
 ## Changelog
 
 - Added the `GrannyCalendar` and `GrannyContacts` sibling modules for `granny calendar` and `granny contacts`. They own their EventKit and Apple Contacts operations, respectively, and reuse shared Contact Resolution and Permission Host routing from `GrannyCore`.
+- Moved Apple Photos from standalone external `osxphotos` into a native `GrannyPhotos` sibling module (`granny photos`) combining read-only `SQLite3` reads with `PhotoKit` exports and mutations through the `Granny.app` Permission Host (see [ADR 0007](./0007-split-photos-between-sqlite-reads-and-photokit-writes.md)).
