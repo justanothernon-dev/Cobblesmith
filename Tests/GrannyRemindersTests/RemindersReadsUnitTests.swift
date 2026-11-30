@@ -1,0 +1,146 @@
+import Foundation
+import GrannyCore
+import GrannyReminders
+import SQLite3
+import Testing
+
+struct RemindersReadsUnitTests {
+    @Test func allDayUTCStoragePreservesTheWesternCalendarDay() throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        let date = try #require(ISO8601DateFormatter().date(from: "2026-12-01T17:00:00Z"))
+        let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let service = RemindersReadService(
+            storesDirectory: fixture.storesDir, timeZone: zone, now: { date },
+            permissions: { (.granted, .denied) }
+        )
+        #expect(try service.today().results.first { $0.title == "Review lighting plot" }?.dueDate == "2026-12-01")
+        #expect(try service.overdue().results.allSatisfy { $0.title != "Review lighting plot" })
+    }
+
+    @Test func explicitBlockedListStaysBlockedWithAllLists() throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        let service = RemindersReadService(
+            storesDirectory: fixture.storesDir,
+            config: .init(excludeLists: ["dddddddd-dddd-4ddd-8ddd-dddddddddddd"]),
+            permissions: { (.granted, .denied) }
+        )
+        #expect(try service.lists(includeAll: true).results.contains { $0.title == "Archive" })
+        #expect(throws: GrannyError.self) {
+            try service.list(options: .init(list: "Archive", allLists: true))
+        }
+    }
+
+    @Test func groupsAndStoredSectionOrderingUseCanonicalIDs() throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        try seed(fixture, """
+        INSERT INTO ZREMCDBASELIST (Z_PK, Z_ENT, ZNAME, ZCKIDENTIFIER, ZISGROUP)
+        VALUES (10, 103, 'Work', '22222222-2222-4222-8222-222222222222', 1);
+        ALTER TABLE ZREMCDBASELIST ADD COLUMN ZSECTIONIDSORDERINGASDATA BLOB;
+        UPDATE ZREMCDBASELIST SET ZSECTIONIDSORDERINGASDATA =
+            '{"orderedIdentifiers":["44444444-4444-4444-8444-444444444444"]}' WHERE Z_PK = 11;
+        INSERT INTO ZREMCDBASESECTION (Z_PK, ZLIST, ZCKIDENTIFIER, ZDISPLAYNAME, ZCREATIONDATE) VALUES
+            (21, 11, '33333333-3333-4333-8333-333333333333', 'Morning', 10),
+            (22, 11, '44444444-4444-4444-8444-444444444444', 'Deep Work', 20);
+        """)
+        let service = reader(fixture)
+        let group = try #require(try service.groups().results.first)
+        #expect(group.childListIds == ["11111111-1111-4111-8111-111111111111"])
+        #expect(try service.sections(list: "Studio Ops").results.map(\.title) == ["Deep Work", "Morning"])
+        let draft = try #require(try service.get(id: "AAAAAAAA-0000-4000-8000-000000000003").results.first)
+        #expect(draft.section?.title == "Morning")
+    }
+
+    @Test func WALObjectsUseTheDiscoveredRelationshipColumns() throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        try seed(fixture, """
+        ALTER TABLE ZREMCDOBJECT ADD COLUMN ZREMINDER9 INTEGER;
+        INSERT INTO ZREMCDOBJECT (Z_PK, Z_ENT, ZREMINDER9, ZHASHTAGLABEL) VALUES
+            (201, 128, 103, 1), (202, 128, 101, 2);
+        INSERT INTO ZREMCDOBJECT (Z_PK, Z_ENT, ZREMINDER2, ZURL)
+        VALUES (210, 141, 103, 'https://example.com/spec');
+        """)
+        let service = reader(fixture)
+        let draft = try #require(try service.get(id: "AAAAAAAA-0000-4000-8000-000000000003").results.first)
+        #expect(draft.tags == ["launch"])
+        #expect(draft.richLinks == ["https://example.com/spec"])
+        #expect(draft.urgent)
+        #expect(draft.earlyReminders.first?.label == "1 hour before")
+        #expect(try service.tags().results.map(\.name) == ["finance", "launch"])
+    }
+
+    @Test func onlyMatchingAttachmentBytesWithinTheLimitAreVerified() throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        let validURL = URL(fileURLWithPath: fixture.validAttachmentPath)
+        let validDigest = validURL.deletingPathExtension().lastPathComponent
+        let other = try FileManager.default.contentsOfDirectory(at: validURL.deletingLastPathComponent(),
+                                                              includingPropertiesForKeys: [.fileSizeKey])
+        let oversized = try #require(try other.first { try $0.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            > 16 * 1_024 * 1_024 })
+        let hugeDigest = oversized.deletingPathExtension().lastPathComponent
+        try seed(fixture, """
+        INSERT INTO ZREMCDOBJECT (Z_PK, Z_ENT, ZREMINDER2, ZFILENAME, ZUTI, ZSHA512SUM) VALUES
+            (220, 142, 107, 'stage-diagram.png', 'public.png', '\(validDigest)'),
+            (221, 142, 107, 'tampered.png', 'public.png', '\(String(repeating: "ab", count: 64))'),
+            (222, 142, 107, 'huge.png', 'public.png', '\(hugeDigest)');
+        """)
+        let rehearsal = try #require(try reader(fixture).get(id: "AAAAAAAA-0000-4000-8000-000000000007").results.first)
+        #expect(rehearsal.attachments.count == 3)
+        let verified = rehearsal.attachments.filter(\.verified)
+        #expect(verified.map(\.path) == [fixture.validAttachmentPath])
+        #expect(rehearsal.attachments.filter { !$0.verified }.allSatisfy { $0.path == nil })
+    }
+
+    @Test func templateSummariesCountSavedItemsAndSections() throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        try seed(fixture, """
+        INSERT INTO ZREMCDTEMPLATE (Z_PK, ZNAME, ZCKIDENTIFIER)
+        VALUES (1, 'Release Checklist', '77777777-7777-4777-8777-777777777777');
+        INSERT INTO ZREMCDBASESECTION (Z_PK, ZTEMPLATE, ZCKIDENTIFIER, ZDISPLAYNAME) VALUES
+            (41, 1, '77777777-7777-4777-8777-000000000001', 'Preflight'),
+            (42, 1, '77777777-7777-4777-8777-000000000002', 'Rollout');
+        INSERT INTO ZREMCDSAVEDREMINDER (Z_PK, ZTEMPLATE, ZTITLE) VALUES
+            (1, 1, 'Tag release'), (2, 1, 'Publish notes');
+        """)
+        let template = try #require(try reader(fixture).templates().results.first)
+        #expect(template.sectionCount == 2)
+        #expect(template.itemCount == 2)
+    }
+
+    @Test func bothSmartListFilterFormatsAreDecoded() throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        let lists = try reader(fixture).smartLists().results
+        #expect(lists.first { $0.title == "Launch Radar" }?.filterEncoding == "json")
+        #expect(lists.first { $0.title == "High Priority" }?.filterEncoding == "keyed_archive_json")
+        #expect(lists.first { $0.title == "High Priority" }?.filterSummary?.contains("high") == true)
+    }
+
+    @Test func unreadableSiblingStoreReportsPartialSQLiteCoverage() throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        let badStore = "Data-unreadable.sqlite"
+        try Data("This is not a SQLite database.".utf8).write(to: fixture.storesDir.appendingPathComponent(badStore))
+        let meta = try reader(fixture).lists().meta
+        #expect(meta.fidelity == .sqliteFull && meta.partial)
+        #expect(meta.storesRead.count == 1 && meta.storesSkipped == [badStore])
+    }
+
+    private func seed(_ fixture: RemindersSQLiteFixtureBuilder.FixturePaths, _ sql: String) throws {
+        var connection: OpaquePointer?
+        let store = fixture.storesDir.appendingPathComponent("Data-account1.sqlite")
+        let status = sqlite3_open_v2(store.path, &connection, SQLITE_OPEN_READWRITE, nil)
+        defer { sqlite3_close(connection) }
+        #expect(status == SQLITE_OK)
+        RemindersSQLiteFixtureBuilder.exec(try #require(connection), sql)
+    }
+
+    private func reader(_ fixture: RemindersSQLiteFixtureBuilder.FixturePaths) -> RemindersReadService {
+        RemindersReadService(storesDirectory: fixture.storesDir, permissions: { (.granted, .denied) })
+    }
+}

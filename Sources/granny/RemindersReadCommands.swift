@@ -210,15 +210,23 @@ extension RemindersCLI {
             let output = try RemindersReadService(config: config.reminders)
                 .export(format: format, options: flags.readOptions())
             if output.format.lowercased() == "csv", let csv = output.csvText {
-                return .init(exitCode: 0, stdout: Data(csv.utf8), stderr: Data())
+                let warnings = output.meta.warnings.map { "warning: \($0)\n" }.joined()
+                return .init(exitCode: 0, stdout: Data(csv.utf8), stderr: Data(warnings.utf8))
             }
             return try render(
                 meta: output.meta,
                 results: output.records,
                 exitCode: .success,
-                preservingFalseFor: ["partial", "completed", "flagged", "urgent"],
-                preservingEmptyArraysFor: []
+                preservingFalseFor: RemindersCLI.readFalseKeys,
+                preservingEmptyArraysFor: ["subtasks"]
             )
         }
+    }
+}
+
+extension RemindersCLI {
+    static var readFalseKeys: Set<String> {
+        ["partial", "completed", "flagged", "urgent", "notesTruncated", "verified", "allDay", "pinned", "shared",
+         "currentUser"]
     }
 }

@@ -38,8 +38,8 @@ extension RemindersReadCommandProtocol {
             meta: result.meta,
             results: result.results,
             exitCode: result.exitCode,
-            preservingFalseFor: ["partial", "completed", "flagged", "urgent", "notesTruncated", "verified"],
-            preservingEmptyArraysFor: []
+            preservingFalseFor: RemindersCLI.readFalseKeys,
+            preservingEmptyArraysFor: ["subtasks"]
         )
     }
 }

@@ -7,9 +7,8 @@ public struct RemindersReadService: Sendable {
     public let config: GrannyRemindersConfig?
     public let timeZone: TimeZone
     public let now: @Sendable () -> Date
-    private let permissions: @Sendable () -> (fullDiskAccess: TCCGrantState, reminders: RemindersAccessStatus)
-    private let fallbackReader: (any RemindersEventKitFallbackReading)?
-    private let deletedReader: (any RemindersDeletedReading)?
+    private let executor: RemindersReadExecutor
+    private let dates: RemindersReadDates
 
     public init(
         storesDirectory: URL? = nil,
@@ -24,36 +23,41 @@ public struct RemindersReadService: Sendable {
         self.config = config
         self.timeZone = timeZone
         self.now = now
-        self.permissions = permissions ?? { (.denied, .notDetermined) }
-        self.fallbackReader = fallbackReader
-        self.deletedReader = deletedReader
+        dates = RemindersReadDates(timeZone: timeZone)
+        let directory = storesDirectory ?? GrannyPaths.homeDirectoryURL().appendingPathComponent(
+            "Library/Group Containers/group.com.apple.reminders/Container_v1/Stores", isDirectory: true
+        )
+        executor = RemindersReadExecutor(
+            directory: directory, dates: dates, policy: .init(config: config), permissions: permissions,
+            fallbackReader: fallbackReader, deletedReader: deletedReader
+        )
     }
 
     public func today(options: RemindersReadOptions = .init()) throws -> RemindersReadOutput<ReminderRecord> {
-        throw unimplemented("today")
+        try window(.days(kind: "today", offset: 0, count: 1), options: options)
     }
 
     public func tomorrow(options: RemindersReadOptions = .init()) throws -> RemindersReadOutput<ReminderRecord> {
-        throw unimplemented("tomorrow")
+        try window(.days(kind: "tomorrow", offset: 1, count: 1), options: options)
     }
 
     public func week(options: RemindersReadOptions = .init()) throws -> RemindersReadOutput<ReminderRecord> {
-        throw unimplemented("week")
+        try window(.days(kind: "week", offset: 0, count: 7), options: options)
     }
 
     public func upcoming(
         days: Int,
         options: RemindersReadOptions = .init()
     ) throws -> RemindersReadOutput<ReminderRecord> {
-        throw unimplemented("upcoming")
+        try window(.days(kind: "upcoming", offset: 0, count: days), options: options)
     }
 
     public func overdue(options: RemindersReadOptions = .init()) throws -> RemindersReadOutput<ReminderRecord> {
-        throw unimplemented("overdue")
+        try window(.overdue(beforeTodayOnly: options.beforeTodayOnly), options: options)
     }
 
     public func nowWindow(options: RemindersReadOptions = .init()) throws -> RemindersReadOutput<ReminderRecord> {
-        throw unimplemented("now")
+        try window(.now, options: options)
     }
 
     public func due(
@@ -61,65 +65,68 @@ public struct RemindersReadService: Sendable {
         to endBound: String,
         options: RemindersReadOptions = .init()
     ) throws -> RemindersReadOutput<ReminderRecord> {
-        throw unimplemented("due")
+        try window(.due(from: from, end: endBound), options: options)
     }
 
     public func list(options: RemindersReadOptions = .init()) throws -> RemindersReadOutput<ReminderRecord> {
-        throw unimplemented("list")
+        try executor.reminders("list", options: options)
     }
 
-    public func get(id: String) throws -> RemindersReadOutput<ReminderRecord> {
-        throw unimplemented("get")
+    public func get(id identifier: String) throws -> RemindersReadOutput<ReminderRecord> {
+        try executor.reminders("get", options: .init(includeCompleted: true, fullNotes: true), identifier: identifier)
     }
 
     public func search(
         query: String,
         options: RemindersReadOptions = .init()
     ) throws -> RemindersReadOutput<ReminderRecord> {
-        throw unimplemented("search")
+        try executor.reminders("search", options: options, query: query)
     }
 
     public func lists(includeAll: Bool = false) throws -> RemindersReadOutput<ReminderListRecord> {
-        throw unimplemented("lists")
+        try executor.lists(includeAll: includeAll)
     }
 
     public func groups() throws -> RemindersReadOutput<ReminderGroupRecord> {
-        throw unimplemented("groups")
+        try executor.groups()
     }
 
     public func sections(list: String, account: String? = nil) throws -> RemindersReadOutput<ReminderSectionSummary> {
-        throw unimplemented("sections")
+        try executor.sections(list: list, account: account)
     }
 
     public func tags() throws -> RemindersReadOutput<ReminderTagRecord> {
-        throw unimplemented("tags")
+        try executor.tags()
     }
 
     public func smartLists() throws -> RemindersReadOutput<ReminderSmartListRecord> {
-        throw unimplemented("smart-lists")
+        try executor.smartLists()
     }
 
     public func templates() throws -> RemindersReadOutput<ReminderTemplateRecord> {
-        throw unimplemented("templates")
+        try executor.templates()
     }
 
     public func deleted() throws -> RemindersReadOutput<DeletedReminderRecord> {
-        throw unimplemented("deleted")
+        try executor.deleted()
     }
 
     public func sharees(list: String, account: String? = nil) throws -> RemindersReadOutput<ReminderShareeRecord> {
-        throw unimplemented("sharees")
+        try executor.sharees(list: list, account: account)
     }
 
     public func export(
         format: String = "json",
         options: RemindersReadOptions = .init()
     ) throws -> RemindersExportOutput {
-        throw unimplemented("export")
+        try executor.export(format: format, options: options)
     }
 
-    private func unimplemented(_ name: String) -> GrannyError {
-        GrannyError(code: "unimplemented", message: "RemindersReadService.\(name) is not yet implemented.")
+    private func window(
+        _ request: RemindersWindowEvaluator.Request, options: RemindersReadOptions
+    ) throws -> RemindersReadOutput<ReminderRecord> {
+        let window = try RemindersWindowEvaluator(request, now: now(), dates: dates)
+        return try executor.reminders(window.bounds.kind, options: options, window: window)
     }
 }
 
