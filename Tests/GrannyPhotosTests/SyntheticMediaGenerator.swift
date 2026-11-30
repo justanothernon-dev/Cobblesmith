@@ -3,9 +3,11 @@ import CoreGraphics
 import Foundation
 import GrannyCore
 import ImageIO
+import Synchronization
 import UniformTypeIdentifiers
 
 enum SyntheticMediaGenerator {
+    private static let movieCache = Mutex<[String: Data]>([:])
     static func writeStillImage(
         to url: URL,
         type: UTType = .jpeg,
@@ -57,6 +59,22 @@ enum SyntheticMediaGenerator {
         width: Int = 64,
         height: Int = 48,
         liveContentIdentifier: String? = nil
+    ) async throws {
+        let cacheKey = "\(width)x\(height):\(liveContentIdentifier ?? "")"
+        if let cached = movieCache.withLock({ $0[cacheKey] }) {
+            try cached.write(to: url, options: .atomic)
+            return
+        }
+        try await encodeQuickTimeMovie(
+            to: url, width: width, height: height, liveContentIdentifier: liveContentIdentifier
+        )
+        if let bytes = try? Data(contentsOf: url) {
+            movieCache.withLock { $0[cacheKey] = bytes }
+        }
+    }
+
+    private static func encodeQuickTimeMovie(
+        to url: URL, width: Int, height: Int, liveContentIdentifier: String?
     ) async throws {
         if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)

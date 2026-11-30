@@ -182,7 +182,7 @@ extension GrannyPhotosSuite.PhotosHardeningUnitTests {
 
     private static func cli(_ args: [String], environment: [String: String]) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: .utility).async {
                 do {
                     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
                         .deletingLastPathComponent().deletingLastPathComponent()

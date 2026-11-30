@@ -130,7 +130,7 @@ private enum Stage3PackagingSupport {
 
     static func runInstaller(repoRoot: URL, binDir: URL, home: URL, extraArgs: [String]) async throws {
         let result: (Int32, String) = try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: .utility).async {
                 do {
                     let proc = Process()
                     proc.executableURL = URL(fileURLWithPath: "/bin/bash")
