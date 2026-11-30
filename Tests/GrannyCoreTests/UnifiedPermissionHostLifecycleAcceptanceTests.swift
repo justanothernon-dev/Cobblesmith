@@ -106,7 +106,7 @@ struct UnifiedHostLifecycleAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let zeroPaths = HostTestFixture.paths(in: dir, prefix: "zero")
-        let zeroCfg = dir.appendingPathComponent("zero.json")
+        let zeroCfg = dir.appendingPathComponent("zero-config.json")
         try Data(#"{"hostIdleTimeout": "0s"}"#.utf8).write(to: zeroCfg)
         let state = RotationTracker()
         let zeroServer = PermissionHostServer(
@@ -122,7 +122,7 @@ struct UnifiedHostLifecycleAcceptanceTests {
         #expect(state.disposeCount == 1)
 
         let reloadPaths = HostTestFixture.paths(in: dir, prefix: "reload")
-        let reloadCfg = dir.appendingPathComponent("reload.json")
+        let reloadCfg = dir.appendingPathComponent("reload-config.json")
         try Data(#"{"hostIdleTimeout": "never"}"#.utf8).write(to: reloadCfg)
         let observedSeconds = ReloadObserver()
         let reloadServer = PermissionHostServer(
