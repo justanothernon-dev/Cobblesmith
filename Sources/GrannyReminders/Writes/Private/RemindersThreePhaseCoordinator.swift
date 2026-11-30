@@ -45,7 +45,7 @@ extension RemindersPublicWriteCoordinator {
         publicWrite: @escaping @Sendable (any RemindersPublicStore) throws -> ReminderRecord
     ) async throws -> RemindersWriteOutput {
         try await run { store in
-            let priorDetails = try preserveTriggersFrom.flatMap { try privateStore?.reminderDetails($0) }
+            let priorDetails = try preserveTriggersFrom.map { try privateStore?.reminderDetails($0) ?? $0 }
             let record: ReminderRecord
             do {
                 record = try publicWrite(store)
@@ -79,12 +79,12 @@ extension RemindersPublicWriteCoordinator {
     /// `trigger_preservation` when restoring fails, or when a Reminder that carried Early Reminders or messaging
     /// handles cannot be inspected at all, so the receipt never implies those triggers survived.
     private func unprovenTriggerFields(prior: ReminderRecord?, canonicalId: String) -> [String] {
-        guard let prior, let privateStore else { return [] }
+        guard let prior else { return [] }
         let probe = ReminderRecord(
             id: canonicalId, title: prior.title, listId: prior.listId,
             listTitle: prior.listTitle, dueDate: prior.dueDate
         )
-        guard !canonicalId.isEmpty, let afterPublic = try? privateStore.reminderDetails(probe) else {
+        guard let privateStore, !canonicalId.isEmpty, let afterPublic = try? privateStore.reminderDetails(probe) else {
             return prior.earlyReminders.isEmpty && prior.messagingHandles.isEmpty ? [] : ["trigger_preservation"]
         }
         var recoveryPlan: PrivateReminderMutationPlan?

@@ -19,7 +19,7 @@ struct RemindersWriteReadbackEdgeTests {
     func geofenceReadbackChecksRadiusAndTitle() {
         let wanted = Self.geofence()
         #expect(ReminderReadbackMatching.alarm(wanted, actual: Self.geofence()))
-        #expect(ReminderReadbackMatching.alarm(wanted, actual: Self.geofence(radius: 150.4)))
+        #expect(!ReminderReadbackMatching.alarm(wanted, actual: Self.geofence(radius: 150.4)))
         #expect(!ReminderReadbackMatching.alarm(wanted, actual: Self.geofence(radius: 100)))
         #expect(!ReminderReadbackMatching.alarm(wanted, actual: Self.geofence(title: "Location")))
         #expect(!ReminderReadbackMatching.alarm(wanted, actual: Self.geofence(radius: nil)))
@@ -31,7 +31,7 @@ struct RemindersWriteReadbackEdgeTests {
     func listColorReadbackChecksRequestedColor() {
         #expect(ReminderReadbackMatching.listColor(requested: nil, savedHex: "#007AFF"))
         #expect(ReminderReadbackMatching.listColor(requested: "red", savedHex: "#FF3B30"))
-        #expect(ReminderReadbackMatching.listColor(requested: "#FF3B30", savedHex: "#FE3B31"))
+        #expect(!ReminderReadbackMatching.listColor(requested: "#FF3B30", savedHex: "#FE3B31"))
         #expect(!ReminderReadbackMatching.listColor(requested: "red", savedHex: "#007AFF"))
         #expect(!ReminderReadbackMatching.listColor(requested: "red", savedHex: nil))
     }

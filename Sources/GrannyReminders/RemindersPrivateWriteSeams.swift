@@ -181,7 +181,7 @@ public extension RemindersPrivateStore {
     func nativeIdentifiers(for items: [ReminderRecord]) throws -> [String: String] {
         var natives: [String: String] = [:]
         for item in items {
-            natives[item.id] = (try? resolveCanonicalAndAliasIds(item.id, listId: item.listId))?.nativeId
+            natives[item.id] = try resolveCanonicalAndAliasIds(item.id, listId: item.listId)?.nativeId
         }
         return natives
     }

@@ -41,12 +41,15 @@ struct RemindersListExclusionEdgeTests {
         let publicStore = FakePublicRemindersStore()
         _ = try publicStore.createList(title: "granny-ci-smoke-old-run", account: "iCloud", color: nil)
         _ = try publicStore.createList(title: "granny-ci-smoke-scoped", account: "iCloud", color: nil)
+        let privateStore = SplitIdentityPrivateStore()
+        privateStore.extraGroups = [.init(id: "G-2", title: "granny-ci-smoke-other")]
         let service = RemindersWriteService(
-            publicStore: publicStore, privateStore: SplitIdentityPrivateStore(),
+            publicStore: publicStore, privateStore: privateStore,
             config: .init(lists: ["Studio Ops", "granny-ci-smoke-scoped"])
         )
         let report = try await service.reapSmokeOrphans()
         #expect(report.listsRemoved == ["granny-ci-smoke-scoped"])
+        #expect(report.groupsRemoved.isEmpty && privateStore.deletedGroupIds.isEmpty)
         #expect(publicStore.storedLists.map(\.title).contains("granny-ci-smoke-old-run"))
     }
 

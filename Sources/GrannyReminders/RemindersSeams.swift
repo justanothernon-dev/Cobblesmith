@@ -54,6 +54,12 @@ public enum RemindersIdentifier {
         _ raw: String,
         candidates: [GrannyCandidate]
     ) throws -> String {
+        try resolveTarget(raw, candidates: candidates, nativeIdentifiers: [:])
+    }
+
+    static func resolveTarget(
+        _ raw: String, candidates: [GrannyCandidate], nativeIdentifiers: [String: String]
+    ) throws -> String {
         let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let exact = normalizeUUID(query)
         let prefix = query.replacingOccurrences(of: "-", with: "")
@@ -65,9 +71,12 @@ public enum RemindersIdentifier {
         let uppercasePrefix = prefix.uppercased()
         let matches = candidates.compactMap { candidate -> (GrannyCandidate, String)? in
             guard let uuid = normalizeUUID(candidate.id) else { return nil }
-            if let exact { return uuid == exact ? (candidate, uuid) : nil }
-            let compact = uuid.replacingOccurrences(of: "-", with: "")
-            return compact.hasPrefix(uppercasePrefix) ? (candidate, uuid) : nil
+            func matches(_ id: String) -> Bool {
+                if let exact { return id == exact }
+                return id.replacingOccurrences(of: "-", with: "").hasPrefix(uppercasePrefix)
+            }
+            let native = nativeIdentifiers[candidate.id].flatMap(normalizeUUID)
+            return matches(uuid) || native.map(matches) == true ? (candidate, uuid) : nil
         }
         guard let first = matches.first else {
             throw GrannyError(code: "not_found", message: "No matching Reminders identifier.", exitCode: .notFound)

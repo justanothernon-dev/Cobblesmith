@@ -33,13 +33,9 @@ public struct LiveCRKRemindersPrivateStore: RemindersPrivateStore {
     }
 
     public func nativeIdentifiers(for items: [ReminderRecord]) throws -> [String: String] {
-        let known = items.filter {
-            RemindersIdentifier.normalizeUUID($0.id) != nil && RemindersIdentifier.normalizeUUID($0.listId) != nil
-        }
-        guard !known.isEmpty else { return [:] }
-        return try bridge {
-            try $0.nativeUUIDs(forReminderUUIDs: known.map(\.id), inListUUIDs: known.map(\.listId))
-        }
+        let lists = Set(items.compactMap { RemindersIdentifier.normalizeUUID($0.listId) })
+        guard !lists.isEmpty else { return [:] }
+        return try bridge { try $0.nativeUUIDs(inListUUIDs: Array(lists)) }
     }
 
     public func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord {

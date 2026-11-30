@@ -87,9 +87,7 @@ extension RemindersPublicWriteCoordinator {
         } else {
             // The public store answers with its own alias; read the destination back natively for the receipt.
             do {
-                let native = try privateStore.reminderDetails(ReminderRecord(
-                    id: item.id, title: moved.title, listId: dest.id, listTitle: dest.title
-                ))
+                let native = try privateStore.reminderDetails(moved)
                 guard native.id == item.id, native.listId == dest.id else { throw Self.moveMismatch }
                 moved = moved.merging(privateFields: native)
             } catch {

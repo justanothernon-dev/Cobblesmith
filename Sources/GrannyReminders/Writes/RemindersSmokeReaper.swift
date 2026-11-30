@@ -73,18 +73,13 @@ public enum RemindersSmokeReaper {
         }
     }
 
-    /// The disposable prefix plus the configured list scope. Reminder Lists must be inside the scope;
-    /// other containers only need to be outside `excludeLists`, since an allowlist names lists alone.
+    /// Both the disposable prefix and the configured list scope must permit a deletion.
     private struct Scope {
         let prefix: String
         let policy: RemindersAccessPolicy
 
-        func reapsList(_ list: ReminderListRecord) -> Bool {
-            hasPrefix(list.title) && policy.allows(list)
-        }
-
         func reapsContainer(id: String, title: String) -> Bool {
-            hasPrefix(title) && !policy.isExcluded(.init(id: id, title: title))
+            hasPrefix(title) && policy.allows(.init(id: id, title: title))
         }
 
         private func hasPrefix(_ title: String) -> Bool {
@@ -113,7 +108,7 @@ public enum RemindersSmokeReaper {
 
     private static func reapLists(_ scope: Scope, store: any RemindersPublicStore) throws -> [String] {
         var removed: [String] = []
-        for list in try store.lists() where scope.reapsList(list) {
+        for list in try store.lists() where scope.reapsContainer(id: list.id, title: list.title) {
             try store.deleteList(id: list.id)
             removed.append(list.title)
         }

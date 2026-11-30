@@ -48,24 +48,27 @@ struct RemindersReadAndPreviewEdgeTests {
     }
 
     @Test func sectionPreviewIncludesSiblingOrder() async throws {
-        let service = RemindersWriteService(publicStore: FakePublicRemindersStore(),
-                                           privateStore: FakePrivateRemindersStore())
+        let privateStore = SplitIdentityPrivateStore()
+        privateStore.extraSections = [.init(id: "SEC-2", title: "Afternoon")]
+        let service = RemindersWriteService(publicStore: FakePublicRemindersStore(), privateStore: privateStore)
         let preview = try await service.reorderSection(target: "Morning", list: "Errands",
                                                        placement: .init(last: true), dryRun: true)
         let receipt = try #require(preview.results.first)
-        #expect(receipt.orderedIds == ["SEC-1"])
-        #expect(receipt.changes == [.init(field: "orderedIds", before: "SEC-1", after: "SEC-1")])
+        #expect(receipt.orderedIds == ["SEC-2", "SEC-1"])
+        #expect(receipt.changes == [.init(field: "orderedIds", before: "SEC-1, SEC-2", after: "SEC-2, SEC-1")])
     }
 
     @Test func groupPreviewIncludesRequestedOrderAndTitle() async throws {
         let store = FakePublicRemindersStore()
-        store.storedLists = [.init(id: "L-1", title: "Tasks")]
-        let service = RemindersWriteService(publicStore: store, privateStore: FakePrivateRemindersStore())
-        let preview = try await service.updateGroup(target: "Work", newTitle: "Queue",
-                                                    orderedLists: ["Tasks"], dryRun: true)
+        store.storedLists = [.init(id: "L-1", title: "Tasks"), .init(id: "L-2", title: "Ideas")]
+        let privateStore = SplitIdentityPrivateStore()
+        privateStore.extraGroups = [.init(id: "G-2", title: "Projects", childListIds: ["L-1", "L-2"])]
+        let service = RemindersWriteService(publicStore: store, privateStore: privateStore)
+        let preview = try await service.updateGroup(target: "Projects", newTitle: "Queue",
+                                                    orderedLists: ["Ideas", "Tasks"], dryRun: true)
         let receipt = try #require(preview.results.first)
-        #expect(receipt.changes.contains(.init(field: "childListIds", before: "L-1", after: "L-1")))
-        #expect(receipt.changes.contains(.init(field: "title", before: "Work", after: "Queue")))
-        #expect(receipt.orderedIds == ["L-1"])
+        #expect(receipt.changes.contains(.init(field: "childListIds", before: "L-1, L-2", after: "L-2, L-1")))
+        #expect(receipt.changes.contains(.init(field: "title", before: "Projects", after: "Queue")))
+        #expect(receipt.orderedIds == ["L-2", "L-1"])
     }
 }

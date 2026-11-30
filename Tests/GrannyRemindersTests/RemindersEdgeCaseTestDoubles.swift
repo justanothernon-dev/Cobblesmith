@@ -15,6 +15,7 @@ final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendabl
     var lastPlan: PrivateReminderMutationPlan?
     var lastReorderPlacement: ReminderPlacementSpec?
     var trash: [DeletedReminderRecord] = []
+    var extraSections: [ReminderSectionSummary] = []
     var extraGroups: [ReminderGroupRecord] = []
     var deletedGroupIds: [String] = []
 
@@ -56,7 +57,9 @@ final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendabl
         try base.cloneReminderTree(id: id, fromListId: fromListId, toListId: toListId)
     }
     func sharees(listId: String) throws -> [ReminderShareeRecord] { try base.sharees(listId: listId) }
-    func sections(listId: String) throws -> [ReminderSectionSummary] { try base.sections(listId: listId) }
+    func sections(listId: String) throws -> [ReminderSectionSummary] {
+        try base.sections(listId: listId) + extraSections
+    }
     func createSection(title: String, listId: String) throws -> ReminderSectionSummary {
         try base.createSection(title: title, listId: listId)
     }

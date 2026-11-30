@@ -20,27 +20,15 @@ enum ReminderReadbackMatching {
 
     /// A requested radius or title must come back; an unrequested one is left to the store's default.
     private static func geofenceDetailsMatch(_ expected: ReminderAlarmRecord, actual: ReminderAlarmRecord) -> Bool {
-        if let radius = expected.radiusMeters {
-            guard let saved = actual.radiusMeters, abs(saved - radius) < 1 else { return false }
-        }
-        if let title = expected.locationTitle, actual.locationTitle != title { return false }
-        return true
+        (expected.radiusMeters == nil || expected.radiusMeters == actual.radiusMeters)
+            && (expected.locationTitle == nil || expected.locationTitle == actual.locationTitle)
     }
 
-    /// Compares a requested list color with the saved one, allowing color-space rounding of two steps per channel.
     static func listColor(requested: String?, savedHex: String?) -> Bool {
-        guard let requested,
-              let wanted = channels(EventKitReminderMapping.colorHex(EventKitReminderMapping.color(named: requested)))
-        else { return true }
-        guard let saved = channels(savedHex) else { return false }
-        return zip(wanted, saved).allSatisfy { abs($0 - $1) <= 2 }
-    }
-
-    private static func channels(_ hex: String?) -> [Int]? {
-        guard let hex, hex.hasPrefix("#"), hex.count == 7, let value = Int(hex.dropFirst(), radix: 16) else {
-            return nil
-        }
-        return [16, 8, 0].map { (value >> $0) & 0xFF }
+        guard let requested else { return true }
+        let wanted = EventKitReminderMapping.colorHex(EventKitReminderMapping.color(named: requested))
+        guard let wanted, let savedHex else { return false }
+        return wanted.caseInsensitiveCompare(savedHex) == .orderedSame
     }
 
     /// Returns why a deletion is still in doubt, or nil when the post-delete lookup proves the target is gone.
