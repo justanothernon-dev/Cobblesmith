@@ -30,6 +30,10 @@
     <string>Granny uses Calendars to read and manage events when you ask it to.</string>
     <key>NSCalendarsUsageDescription</key>
     <string>Granny uses Calendars to read and manage events when you ask it to.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Granny uses Reminders to read and manage reminders when you ask it to.</string>
+    <key>NSRemindersUsageDescription</key>
+    <string>Granny uses Reminders to read and manage reminders when you ask it to.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Granny communicates with Apple apps to carry out commands you run.</string>
     <key>NSSystemAdministrationUsageDescription</key>

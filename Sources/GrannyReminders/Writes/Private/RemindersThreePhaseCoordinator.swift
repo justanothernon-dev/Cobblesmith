@@ -1,0 +1,230 @@
+import CReminderKit
+import Foundation
+import GrannyCore
+
+extension RemindersPublicWriteCoordinator {
+    static let postDispatchUncertainCodes: Set<String> = [
+        "reminders_write_uncertain", "reminder_save_unverified", "uncertain_write"
+    ]
+
+    static func isPostDispatchUncertain(_ error: any Error) -> Bool {
+        if error is NativeUncertainWrite { return true }
+        guard let grannyError = error as? GrannyError else { return false }
+        return postDispatchUncertainCodes.contains(grannyError.code)
+    }
+
+    var policy: RemindersAccessPolicy { .init(config: config) }
+
+    func scopedList(_ name: String, account: String? = nil) async throws -> ReminderListRecord {
+        try policy.resolve(name, account: account, in: try await run { try $0.lists() })
+    }
+
+    func destination(_ request: ReminderCreateRequest) async throws -> ReminderListRecord? {
+        if let raw = request.list { return try await scopedList(raw, account: request.account) }
+        if let fallback = config?.defaultList {
+            return try await scopedList(fallback.title, account: request.account ?? fallback.account)
+        }
+        if let parent = request.parentId {
+            let items = try await run { try $0.reminders(includeCompleted: true) }
+            return try await scopedList(RemindersWriteTargets.reminder(id: parent, in: items).listId)
+        }
+        if let id = try await run({ try $0.defaultListId() }) {
+            return try await scopedList(id, account: request.account)
+        }
+        guard config?.lists == nil, config?.excludeLists?.isEmpty != false, request.account == nil else {
+            throw RemindersPhase0.usage("list_required", "Specify a destination Reminder List.")
+        }
+        return nil
+    }
+
+    func commit(
+        draft: ReminderReceiptDraft,
+        plan: PrivateReminderMutationPlan?,
+        fields: [String],
+        preserveTriggersFrom: ReminderRecord? = nil,
+        publicWrite: @escaping @Sendable (any RemindersPublicStore) throws -> ReminderRecord
+    ) async throws -> RemindersWriteOutput {
+        try await run { store in
+            let priorDetails = try preserveTriggersFrom.flatMap { try privateStore?.reminderDetails($0) }
+            let record: ReminderRecord
+            do {
+                record = try publicWrite(store)
+            } catch let error as GrannyError where Self.postDispatchUncertainCodes.contains(error.code) {
+                let rawSavedId = error.nextCommand?.split(separator: " ").last.map(String.init)
+                    ?? preserveTriggersFrom?.id ?? ""
+                let canonicalId = (try? privateStore?.resolveCanonicalAndAliasIds(rawSavedId, listId: nil))?.nativeId
+                    ?? rawSavedId
+                var failed = draft.publicFields + fields
+                if let prior = priorDetails, let privateStore, !canonicalId.isEmpty {
+                    let probe = ReminderRecord(
+                        id: canonicalId, title: prior.title, listId: prior.listId,
+                        listTitle: prior.listTitle, dueDate: prior.dueDate
+                    )
+                    if let afterPublic = try? privateStore.reminderDetails(probe) {
+                        var recoveryPlan: PrivateReminderMutationPlan?
+                        var recoveryFields: [String] = []
+                        restoreDroppedTriggers(
+                            into: &recoveryPlan, fields: &recoveryFields, record: probe,
+                            prior: prior, afterPublic: afterPublic
+                        )
+                        if let toRestore = recoveryPlan {
+                            if (try? privateStore.applyReminderMutation(toRestore)) == nil {
+                                failed.append("trigger_preservation")
+                            }
+                        }
+                    }
+                }
+                return uncertain(
+                    action: draft.action,
+                    id: canonicalId,
+                    committed: [],
+                    failed: failed.isEmpty ? ["readback"] : failed,
+                    error: error
+                )
+            } catch let error as NativeUncertainWrite {
+                return uncertain(
+                    action: draft.action, id: error.id, committed: [],
+                    failed: draft.publicFields + fields, error: error
+                )
+            }
+            return completePhase2(
+                record: record, draft: draft, plan: plan, fields: fields, priorDetails: priorDetails
+            )
+        }
+    }
+
+    private func completePhase2(
+        record: ReminderRecord,
+        draft: ReminderReceiptDraft,
+        plan: PrivateReminderMutationPlan?,
+        fields: [String],
+        priorDetails: ReminderRecord?
+    ) -> RemindersWriteOutput {
+        guard let privateStore else {
+            return output(draft.action, [draft.receipt(record: record, dryRun: false)], dryRun: false)
+        }
+        var effectivePlan = plan
+        var effectiveFields = fields
+        var full = record
+        if let resolved = try? privateStore.resolveCanonicalAndAliasIds(record.id, listId: record.listId) {
+            full = ReminderRecord(
+                id: resolved.nativeId, title: record.title, listId: record.listId,
+                listTitle: record.listTitle, account: record.account, completed: record.completed,
+                completionDate: record.completionDate, dueDate: record.dueDate, startDate: record.startDate,
+                allDay: record.allDay, priority: record.priority, notes: record.notes, url: record.url,
+                alarms: record.alarms, recurrence: record.recurrence,
+                deepLink: RemindersIdentifier.reminderDeepLink(for: resolved.nativeId)
+            )
+        }
+        do {
+            if let prior = priorDetails {
+                let afterPublic = try privateStore.reminderDetails(record)
+                full = record.merging(privateFields: afterPublic)
+                restoreDroppedTriggers(
+                    into: &effectivePlan, fields: &effectiveFields, record: record,
+                    prior: prior, afterPublic: afterPublic
+                )
+            }
+            if var toApply = effectivePlan {
+                toApply.reminderId = record.id
+                toApply.listId = record.listId
+                let saved = try privateStore.applyReminderMutation(toApply)
+                try toApply.verify(saved)
+                full = record.merging(privateFields: saved)
+            }
+            return output(draft.action, [draft.receipt(record: full, dryRun: false)], dryRun: false)
+        } catch {
+            let nativeId = (error as? NativeUncertainWrite)?.id ?? full.id
+            let failed = effectiveFields.isEmpty ? ["trigger_preservation"] : effectiveFields
+            return uncertain(
+                action: draft.action, id: nativeId, committed: draft.publicFields,
+                failed: failed, error: error
+            )
+        }
+    }
+
+    private func restoreDroppedTriggers(
+        into plan: inout PrivateReminderMutationPlan?,
+        fields: inout [String],
+        record: ReminderRecord,
+        prior: ReminderRecord,
+        afterPublic: ReminderRecord
+    ) {
+        if !prior.earlyReminders.isEmpty,
+           record.dueDate != nil,
+           plan?.earlyReminder == nil,
+           plan?.clearEarlyReminder != true,
+           afterPublic.earlyReminders != prior.earlyReminders {
+            if plan == nil { plan = .init(reminderId: record.id, listId: record.listId) }
+            plan?.restoreEarlyReminders = prior.earlyReminders
+            if !fields.contains("early reminder") { fields.append("early reminder") }
+        }
+        if !prior.messagingHandles.isEmpty,
+           plan?.clearMessagingContact != true,
+           (plan?.messagingPhones.isEmpty ?? true) && (plan?.messagingEmails.isEmpty ?? true),
+           Set(afterPublic.messagingHandles) != Set(prior.messagingHandles) {
+            if plan == nil { plan = .init(reminderId: record.id, listId: record.listId) }
+            plan?.messagingPhones = prior.messagingHandles.filter { !$0.contains("@") }
+            plan?.messagingEmails = prior.messagingHandles.filter { $0.contains("@") }
+            if !fields.contains("messaging contact") { fields.append("messaging contact") }
+        }
+    }
+
+    func uncertain(
+        action: String, id: String, committed: [String], failed: [String], error: any Error,
+        previousId: String? = nil
+    ) -> RemindersWriteOutput {
+        let failure = (error as? NativeUncertainWrite)?.failure ?? RemindersRuntimeBridge.translateError(error)
+        let nextCommand: String?
+        if action == "create" || action == "update" {
+            nextCommand = id.isEmpty ? nil : "granny reminders update \(id) ..."
+        } else if action == "move", failed == ["source_cleanup"], let previousId {
+            nextCommand = "granny reminders delete \(previousId)"
+        } else if action == "move" {
+            let targetId = id.isEmpty ? (previousId ?? "") : id
+            nextCommand = targetId.isEmpty ? nil : "granny reminders get \(targetId)"
+        } else {
+            nextCommand = failure.nextCommand
+        }
+        let receipt = ReminderWriteReceipt(
+            action: action, status: "uncertain", id: id, previousId: previousId, retrySafe: false,
+            moveMethod: previousId == nil ? nil : "clone_delete", committedFields: committed, failedFields: failed,
+            nextCommand: nextCommand,
+            error: .init(code: failure.code, message: failure.message)
+        )
+        return output(action, [receipt], dryRun: false, exitCode: .runtimeOrUncertainFailure)
+    }
+}
+
+extension ReminderRecord {
+    func merging(privateFields value: Self) -> Self {
+        let canonicalId = value.id.isEmpty ? id : value.id
+        return Self(
+            id: canonicalId, title: title, listId: listId, listTitle: listTitle, account: account,
+            section: value.section, parentId: value.parentId, parentTitle: value.parentTitle,
+            completed: completed, completionDate: completionDate, dueDate: dueDate, startDate: startDate,
+            allDay: allDay, priority: priority, flagged: value.flagged, urgent: value.urgent, notes: notes,
+            notesTruncated: notesTruncated, url: url, richLinks: value.richLinks, tags: value.tags,
+            subtasks: value.subtasks, openSubtaskCount: value.openSubtaskCount,
+            earlyReminders: value.earlyReminders,
+            alarms: alarms, recurrence: recurrence, messagingHandles: value.messagingHandles,
+            assignment: value.assignment, attachments: value.attachments,
+            deepLink: RemindersIdentifier.reminderDeepLink(for: canonicalId))
+    }
+}
+
+extension ReminderPlacementSpec {
+    func resolving<T>(target: String, in records: [T], id: KeyPath<T, String>, title: KeyPath<T, String>)
+        throws -> ReminderPlacementSpec {
+        guard let raw = beforeId ?? afterId else { return self }
+        let anchor = try RemindersPublicWriteCoordinator.match(raw, in: records, id: id, title: title)[keyPath: id]
+        guard anchor != target else { throw RemindersPhase0.usage("invalid_placement", "Choose a different sibling.") }
+        return .init(beforeId: beforeId == nil ? nil : anchor, afterId: afterId == nil ? nil : anchor)
+    }
+
+    func validate() throws {
+        guard [first, last, beforeId != nil, afterId != nil].filter({ $0 }).count == 1 else {
+            throw RemindersPhase0.usage("invalid_placement", "Select exactly one of first, last, before or after.")
+        }
+    }
+}

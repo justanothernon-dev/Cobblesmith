@@ -47,6 +47,7 @@ public enum PhotosAccessStatus: String, Codable, Sendable, Equatable {
 public struct PermissionSummary: Codable, Sendable, Equatable {
     public let contacts: ContactsAccessStatus
     public let calendars: CalendarsAccessStatus
+    public let reminders: RemindersAccessStatus
     public let photos: PhotosAccessStatus
     public let fullDiskAccess: TCCGrantState
     public let accessibility: TCCGrantState
@@ -55,6 +56,7 @@ public struct PermissionSummary: Codable, Sendable, Equatable {
     public init(
         contacts: ContactsAccessStatus,
         calendars: CalendarsAccessStatus = .granted,
+        reminders: RemindersAccessStatus = .granted,
         photos: PhotosAccessStatus = .granted,
         fullDiskAccess: TCCGrantState,
         accessibility: TCCGrantState,
@@ -62,6 +64,7 @@ public struct PermissionSummary: Codable, Sendable, Equatable {
     ) {
         self.contacts = contacts
         self.calendars = calendars
+        self.reminders = reminders
         self.photos = photos
         self.fullDiskAccess = fullDiskAccess
         self.accessibility = accessibility
@@ -80,6 +83,7 @@ public struct SystemSnapshot: Codable, Sendable, Equatable {
     public let permissions: PermissionSummary
     public let phoneNumberMetadataReady: Bool
     public let bundledSkills: [String]
+    public let remindersRuntimeHealth: RemindersRuntimeHealth?
 
     public init(
         bundleIdentifier: String?,
@@ -90,7 +94,8 @@ public struct SystemSnapshot: Codable, Sendable, Equatable {
         entitlements: [String],
         permissions: PermissionSummary,
         phoneNumberMetadataReady: Bool,
-        bundledSkills: [String]
+        bundledSkills: [String],
+        remindersRuntimeHealth: RemindersRuntimeHealth? = nil
     ) {
         self.bundleIdentifier = bundleIdentifier
         self.appBundlePath = appBundlePath
@@ -101,6 +106,7 @@ public struct SystemSnapshot: Codable, Sendable, Equatable {
         self.permissions = permissions
         self.phoneNumberMetadataReady = phoneNumberMetadataReady
         self.bundledSkills = bundledSkills
+        self.remindersRuntimeHealth = remindersRuntimeHealth
     }
 }
 
@@ -110,139 +116,17 @@ public protocol SystemEnvironment: Sendable {
     func inspectSnapshot(executionMode: DoctorExecutionMode) -> SystemSnapshot
     func requestContactsAccess() throws -> ContactsAccessStatus
     func requestCalendarsAccess() throws -> CalendarsAccessStatus
+    func requestRemindersAccess() throws -> RemindersAccessStatus
     func requestPhotosAccess() throws -> PhotosAccessStatus
     /// Shows the system Accessibility prompt; only `granny authorize` may call this.
     func requestAccessibilityAccess() -> TCCGrantState
 }
 
-/// Deterministic fixture SystemEnvironment for testing `doctor` and `authorize`.
-public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Sendable {
-    private let lock = NSLock()
-    private var snapshotValue: SystemSnapshot
-    private var interactiveValue: Bool
-    private var contactsAfterPrompt: ContactsAccessStatus
-    private var calendarsAfterPrompt: CalendarsAccessStatus
-    private var photosAfterPrompt: PhotosAccessStatus
-    private var accessibilityAfterPrompt: TCCGrantState
-    public private(set) var requestContactsCallCount = 0
-    public private(set) var requestCalendarsCallCount = 0
-    public private(set) var requestPhotosCallCount = 0
-    public private(set) var requestAccessibilityCallCount = 0
-
-    public init(
-        snapshot: SystemSnapshot,
-        isInteractiveTTY: Bool = false,
-        contactsAfterPrompt: ContactsAccessStatus = .granted,
-        calendarsAfterPrompt: CalendarsAccessStatus = .granted,
-        photosAfterPrompt: PhotosAccessStatus = .granted,
-        accessibilityAfterPrompt: TCCGrantState = .granted
-    ) {
-        self.snapshotValue = snapshot
-        self.interactiveValue = isInteractiveTTY
-        self.contactsAfterPrompt = contactsAfterPrompt
-        self.calendarsAfterPrompt = calendarsAfterPrompt
-        self.photosAfterPrompt = photosAfterPrompt
-        self.accessibilityAfterPrompt = accessibilityAfterPrompt
-    }
-
-    public var isInteractiveTTY: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return interactiveValue
-    }
-
-    public func inspectSnapshot(executionMode: DoctorExecutionMode) -> SystemSnapshot {
-        lock.lock()
-        defer { lock.unlock() }
-        return SystemSnapshot(
-            bundleIdentifier: snapshotValue.bundleIdentifier,
-            appBundlePath: snapshotValue.appBundlePath,
-            executionMode: executionMode,
-            signatureKind: snapshotValue.signatureKind,
-            signingIdentity: snapshotValue.signingIdentity,
-            entitlements: snapshotValue.entitlements,
-            permissions: snapshotValue.permissions,
-            phoneNumberMetadataReady: snapshotValue.phoneNumberMetadataReady,
-            bundledSkills: snapshotValue.bundledSkills
-        )
-    }
-
-    public func requestContactsAccess() throws -> ContactsAccessStatus {
-        lock.lock()
-        defer { lock.unlock() }
-        requestContactsCallCount += 1
-        let permissions = snapshotValue.permissions
-        replacePermissions(PermissionSummary(
-            contacts: contactsAfterPrompt,
-            calendars: permissions.calendars,
-            photos: permissions.photos,
-            fullDiskAccess: permissions.fullDiskAccess,
-            accessibility: permissions.accessibility,
-            automation: permissions.automation
-        ))
-        return contactsAfterPrompt
-    }
-
-    public func requestCalendarsAccess() throws -> CalendarsAccessStatus {
-        lock.lock()
-        defer { lock.unlock() }
-        requestCalendarsCallCount += 1
-        let permissions = snapshotValue.permissions
-        replacePermissions(PermissionSummary(
-            contacts: permissions.contacts,
-            calendars: calendarsAfterPrompt,
-            photos: permissions.photos,
-            fullDiskAccess: permissions.fullDiskAccess,
-            accessibility: permissions.accessibility,
-            automation: permissions.automation
-        ))
-        return calendarsAfterPrompt
-    }
-
-    public func requestPhotosAccess() throws -> PhotosAccessStatus {
-        lock.lock()
-        defer { lock.unlock() }
-        requestPhotosCallCount += 1
-        let permissions = snapshotValue.permissions
-        replacePermissions(PermissionSummary(
-            contacts: permissions.contacts,
-            calendars: permissions.calendars,
-            photos: photosAfterPrompt,
-            fullDiskAccess: permissions.fullDiskAccess,
-            accessibility: permissions.accessibility,
-            automation: permissions.automation
-        ))
-        return photosAfterPrompt
-    }
-
-    public func requestAccessibilityAccess() -> TCCGrantState {
-        lock.lock()
-        defer { lock.unlock() }
-        requestAccessibilityCallCount += 1
-        let permissions = snapshotValue.permissions
-        replacePermissions(PermissionSummary(
-            contacts: permissions.contacts,
-            calendars: permissions.calendars,
-            photos: permissions.photos,
-            fullDiskAccess: permissions.fullDiskAccess,
-            accessibility: accessibilityAfterPrompt,
-            automation: permissions.automation
-        ))
-        return accessibilityAfterPrompt
-    }
-
-    private func replacePermissions(_ updatedPermissions: PermissionSummary) {
-        snapshotValue = SystemSnapshot(
-            bundleIdentifier: snapshotValue.bundleIdentifier,
-            appBundlePath: snapshotValue.appBundlePath,
-            executionMode: snapshotValue.executionMode,
-            signatureKind: snapshotValue.signatureKind,
-            signingIdentity: snapshotValue.signingIdentity,
-            entitlements: snapshotValue.entitlements,
-            permissions: updatedPermissions,
-            phoneNumberMetadataReady: snapshotValue.phoneNumberMetadataReady,
-            bundledSkills: snapshotValue.bundledSkills
-        )
+public extension SystemEnvironment {
+    func requestRemindersAccess() throws -> RemindersAccessStatus {
+        throw GrannyError(code: "reminders_authorization_unavailable",
+                          message: "This environment cannot request Reminders access.",
+                          exitCode: .permissionOrGuardBlocked)
     }
 }
 
@@ -257,6 +141,7 @@ public struct DoctorReport: Codable, Sendable, Equatable {
     public let permissions: PermissionSummary
     public let phoneNumberMetadataReady: Bool
     public let bundledSkills: [String]
+    public let remindersRuntimeHealth: RemindersRuntimeHealth?
     public let version: String
     public let commit: String
     public let healthy: Bool
@@ -264,6 +149,7 @@ public struct DoctorReport: Codable, Sendable, Equatable {
 
     public init(
         snapshot: SystemSnapshot,
+        remindersRuntimeHealth: RemindersRuntimeHealth? = nil,
         version: String = GrannyCore.version,
         commit: String = GrannyCore.buildCommit,
         healthy: Bool,
@@ -278,6 +164,7 @@ public struct DoctorReport: Codable, Sendable, Equatable {
         self.permissions = snapshot.permissions
         self.phoneNumberMetadataReady = snapshot.phoneNumberMetadataReady
         self.bundledSkills = snapshot.bundledSkills
+        self.remindersRuntimeHealth = remindersRuntimeHealth ?? snapshot.remindersRuntimeHealth
         self.version = version
         self.commit = commit
         self.healthy = healthy
@@ -291,6 +178,7 @@ public struct AuthorizeReport: Codable, Sendable, Equatable {
     public let after: PermissionSummary
     public let contactsPrompted: Bool
     public let calendarsPrompted: Bool
+    public let remindersPrompted: Bool
     public let photosPrompted: Bool
     public let accessibilityPrompted: Bool
     public let manualSteps: [String]
@@ -300,6 +188,7 @@ public struct AuthorizeReport: Codable, Sendable, Equatable {
         after: PermissionSummary,
         contactsPrompted: Bool,
         calendarsPrompted: Bool = false,
+        remindersPrompted: Bool = false,
         photosPrompted: Bool = false,
         accessibilityPrompted: Bool,
         manualSteps: [String]
@@ -308,6 +197,7 @@ public struct AuthorizeReport: Codable, Sendable, Equatable {
         self.after = after
         self.contactsPrompted = contactsPrompted
         self.calendarsPrompted = calendarsPrompted
+        self.remindersPrompted = remindersPrompted
         self.photosPrompted = photosPrompted
         self.accessibilityPrompted = accessibilityPrompted
         self.manualSteps = manualSteps

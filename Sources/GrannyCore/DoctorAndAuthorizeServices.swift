@@ -3,9 +3,14 @@ import Foundation
 /// Read-only diagnostic service backing `granny doctor`.
 public struct DoctorService: Sendable {
     private let environment: any SystemEnvironment
+    private let remindersHealthProvider: (@Sendable () -> RemindersRuntimeHealth?)?
 
-    public init(environment: any SystemEnvironment = LiveSystemEnvironment()) {
+    public init(
+        environment: any SystemEnvironment = LiveSystemEnvironment(),
+        remindersHealthProvider: (@Sendable () -> RemindersRuntimeHealth?)? = nil
+    ) {
         self.environment = environment
+        self.remindersHealthProvider = remindersHealthProvider
     }
 
     public func evaluate(executionMode: DoctorExecutionMode) throws -> DoctorReport {
@@ -15,7 +20,7 @@ public struct DoctorService: Sendable {
         var remediations = permissions.manualSteps(
             for: settingsTarget,
             includeOnDemandAutomation: false,
-            includeCalendarsStep: false,
+            includeEventKitSteps: false,
             photosAuthorizeCommand: executionMode == .direct ? "granny authorize --direct" : "granny authorize"
         )
 
@@ -47,7 +52,17 @@ public struct DoctorService: Sendable {
             )
         }
 
-        return DoctorReport(snapshot: snapshot, healthy: remediations.isEmpty, remediations: remediations)
+        if let step = permissions.remindersStep(for: settingsTarget, executionMode: executionMode) {
+            remediations.append(step)
+        }
+        let health = remindersHealthProvider?() ?? snapshot.remindersRuntimeHealth
+        if let health, !health.frameworkLoaded || !health.missingRequired.isEmpty {
+            remediations.append("Check ReminderKit compatibility with this macOS version and update granny.")
+        }
+        return DoctorReport(
+            snapshot: snapshot, remindersRuntimeHealth: health,
+            healthy: remediations.isEmpty, remediations: remediations
+        )
     }
 }
 
@@ -82,6 +97,10 @@ public struct AuthorizeService: Sendable {
         if calendarsPrompted {
             _ = try environment.requestCalendarsAccess()
         }
+        let remindersPrompted = before.reminders == .notDetermined
+        if remindersPrompted {
+            _ = try environment.requestRemindersAccess()
+        }
         let photosPrompted = before.photos == .notDetermined
         if photosPrompted {
             _ = try environment.requestPhotosAccess()
@@ -97,6 +116,7 @@ public struct AuthorizeService: Sendable {
             after: after,
             contactsPrompted: contactsPrompted,
             calendarsPrompted: calendarsPrompted,
+            remindersPrompted: remindersPrompted,
             photosPrompted: photosPrompted,
             accessibilityPrompted: accessibilityPrompted,
             manualSteps: after.manualSteps(for: settingsTarget, includeOnDemandAutomation: true)
@@ -104,17 +124,29 @@ public struct AuthorizeService: Sendable {
     }
 }
 
-extension PermissionSummary {
+private extension PermissionSummary {
+    func remindersStep(for target: String, executionMode: DoctorExecutionMode? = nil) -> String? {
+        guard reminders != .granted else { return nil }
+        if reminders == .notDetermined, let executionMode {
+            let command = executionMode == .direct ? "granny authorize --direct" : "granny authorize"
+            return "Run \(command) in an interactive terminal to request Reminders full access."
+        }
+        return "Enable Full Access for \(target) in System Settings > Privacy & Security > Reminders."
+    }
+
     func manualSteps(
         for settingsTarget: String,
         includeOnDemandAutomation: Bool,
-        includeCalendarsStep: Bool = true,
+        includeEventKitSteps: Bool = true,
         photosAuthorizeCommand: String? = nil
     ) -> [String] {
         let settings = "System Settings > Privacy & Security"
         var steps: [String] = []
-        if includeCalendarsStep && calendars != .granted {
+        if includeEventKitSteps && calendars != .granted {
             steps.append("Enable Full Access for \(settingsTarget) in \(settings) > Calendars.")
+        }
+        if includeEventKitSteps, let step = remindersStep(for: settingsTarget) {
+            steps.append(step)
         }
         if photos == .notDetermined, let command = photosAuthorizeCommand {
             steps.append("Run \(command) in an interactive terminal to request Photos Read/Write access.")

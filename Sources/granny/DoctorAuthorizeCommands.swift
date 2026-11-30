@@ -1,5 +1,6 @@
 import ArgumentParser
 import GrannyCore
+import GrannyReminders
 
 struct Doctor: WarmHostCommand {
     static let configuration = CommandConfiguration(
@@ -14,11 +15,16 @@ struct Doctor: WarmHostCommand {
         environment: any SystemEnvironment,
         host: WarmHostInvocation?
     ) throws -> PermissionHostOneShotResult {
-        let report = try DoctorService(environment: environment).evaluate(executionMode: executionMode)
+        let report = try DoctorService(
+            environment: environment, remindersHealthProvider: { RemindersRuntimeBridge.probeHealth() }
+        ).evaluate(executionMode: executionMode)
         return try response(
             [report],
             contactsAccess: report.permissions.contacts,
-            preservingFalseFor: ["healthy", "phoneNumberMetadataReady"]
+            preservingFalseFor: [
+                "healthy", "phoneNumberMetadataReady", "frameworkLoaded",
+                "remStoreInstantiated", "saveCalled", "available"
+            ]
         )
     }
 }
@@ -26,7 +32,7 @@ struct Doctor: WarmHostCommand {
 struct Authorize: WarmHostCommand {
     static let configuration = CommandConfiguration(
         commandName: "authorize",
-        abstract: "Request Contacts, Calendars, Photos, and Accessibility access interactively."
+        abstract: "Request Contacts, Calendars, Reminders, Photos, and Accessibility access interactively."
     )
 
     @OptionGroup var options: GrannyOptions
@@ -52,7 +58,9 @@ struct Authorize: WarmHostCommand {
         return try response(
             [report],
             contactsAccess: report.after.contacts,
-            preservingFalseFor: ["contactsPrompted", "calendarsPrompted", "photosPrompted", "accessibilityPrompted"]
+            preservingFalseFor: [
+                "contactsPrompted", "calendarsPrompted", "remindersPrompted", "photosPrompted", "accessibilityPrompted"
+            ]
         )
     }
 }

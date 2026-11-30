@@ -135,19 +135,22 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
     public let writeHostIdleSeconds: Int
     public let messages: GrannyMessagesConfig
     public let calendar: GrannyCalendarConfig?
+    public let reminders: GrannyRemindersConfig?
 
     public init(
         direct: Bool = false,
         hostIdleTimeout: String? = nil,
         writeHostIdleSeconds: Int = 7200,
         messages: GrannyMessagesConfig = .default,
-        calendar: GrannyCalendarConfig? = nil
+        calendar: GrannyCalendarConfig? = nil,
+        reminders: GrannyRemindersConfig? = nil
     ) {
         self.hostIdleTimeout = hostIdleTimeout
         self.direct = direct
         self.writeHostIdleSeconds = writeHostIdleSeconds
         self.messages = messages
         self.calendar = calendar
+        self.reminders = reminders
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -156,6 +159,7 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
         case writeHostIdleSeconds
         case messages
         case calendar
+        case reminders
     }
 
     public init(from decoder: Decoder) throws {
@@ -174,6 +178,10 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
         self.calendar = try container.decodeIfPresent(
             GrannyCalendarConfig.self,
             forKey: .calendar
+        )
+        self.reminders = try container.decodeIfPresent(
+            GrannyRemindersConfig.self,
+            forKey: .reminders
         )
     }
 
@@ -206,7 +214,8 @@ public struct GrannyConfig: Codable, Sendable, Equatable {
                 secondaryIdleTimeout: messages.secondaryIdleTimeout,
                 primaryInstance: messages.primaryInstance
             ),
-            calendar: self.calendar
+            calendar: self.calendar,
+            reminders: self.reminders
         )
     }
 }
@@ -272,19 +281,37 @@ public enum GrannyConfigLoader {
         if let calendar = config.calendar {
             try validateCalendar(calendar)
         }
+        try validateReminders(config.reminders)
         return config
+    }
+
+    private static func validateReminders(_ reminders: GrannyRemindersConfig?) throws {
+        guard let reminders else { return }
+        let target = reminders.defaultList
+        let targetFields = [("title", target?.title), ("account", target?.account)]
+        for (field, value) in targetFields
+        where value?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
+            throw invalidField("reminders.defaultList.\(field)", expected: "non-blank")
+        }
+        for (field, entries) in [("lists", reminders.lists), ("excludeLists", reminders.excludeLists)] {
+            guard let entries else { continue }
+            let hasBlank = entries.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if entries.isEmpty || hasBlank {
+                throw invalidField("reminders.\(field)", expected: "a non-empty list of non-blank entries")
+            }
+        }
     }
 
     private static func validateCalendar(_ calendar: GrannyCalendarConfig) throws {
         if let rules = calendar.calendars {
             if rules.isEmpty {
-                throw invalidCalendarField("calendar.calendars", expected: "a non-empty list of Calendar rules")
+                throw invalidField("calendar.calendars", expected: "a non-empty list of Calendar rules")
             }
             for (index, rule) in rules.enumerated() {
                 let key = "calendar.calendars[\(index)]"
                 try validateCalendarTarget(title: rule.title, source: rule.source, key: key)
                 if rule.days?.isEmpty == true {
-                    throw invalidCalendarField(
+                    throw invalidField(
                         "\(key).days",
                         expected: "a non-empty list of weekdays (mon through sun)"
                     )
@@ -298,14 +325,14 @@ public enum GrannyConfigLoader {
 
     private static func validateCalendarTarget(title: String, source: String?, key: String) throws {
         if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw invalidCalendarField("\(key).title", expected: "a non-blank Calendar title")
+            throw invalidField("\(key).title", expected: "a non-blank Calendar title")
         }
         if source?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
-            throw invalidCalendarField("\(key).source", expected: "a non-blank Calendar Source")
+            throw invalidField("\(key).source", expected: "a non-blank Calendar Source")
         }
     }
 
-    private static func invalidCalendarField(_ key: String, expected: String) -> GrannyError {
+    private static func invalidField(_ key: String, expected: String) -> GrannyError {
         GrannyError(code: "invalid_config", message: "\(key) must be \(expected).", exitCode: .usageError)
     }
 }
