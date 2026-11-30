@@ -23,13 +23,33 @@ struct RemindersReadsUnitTests {
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         let service = RemindersReadService(
             storesDirectory: fixture.storesDir,
-            config: .init(excludeLists: ["dddddddd-dddd-4ddd-8ddd-dddddddddddd"]),
+            config: .init(lists: ["Studio Ops"], excludeLists: ["dddddddd-dddd-4ddd-8ddd-dddddddddddd"]),
             permissions: { (.granted, .denied) }
         )
-        #expect(try service.lists(includeAll: true).results.contains { $0.title == "Archive" })
+        #expect(try service.lists().results.map(\.title) == ["Studio Ops"])
+        #expect(try service.lists(includeAll: true).results.map(\.title).contains("Backlog"))
+        #expect(!(try service.lists(includeAll: true).results.contains { $0.title == "Archive" }))
+        #expect(try service.list(options: .init(allLists: true)).results.allSatisfy { $0.listTitle != "Archive" })
         #expect(throws: GrannyError.self) {
             try service.list(options: .init(list: "Archive", allLists: true))
         }
+    }
+
+    @Test func clearedSectionMembershipNullGroupIDPreservesSiblingSections() throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        try seed(fixture, """
+        UPDATE ZREMCDBASELIST SET ZMEMBERSHIPSOFREMINDERSINSECTIONSASDATA =
+            '{"memberships":[{"memberID":"AAAAAAAA-0000-4000-8000-000000000003",'
+            || '"groupID":"33333333-3333-4333-8333-333333333333","modifiedOn":20},'
+            || '{"memberID":"AAAAAAAA-0000-4000-8000-000000000001","groupID":null,"modifiedOn":30}]}'
+        WHERE Z_PK = 11;
+        """)
+        let service = reader(fixture)
+        let kept = try #require(try service.get(id: "AAAAAAAA-0000-4000-8000-000000000003").results.first)
+        let cleared = try #require(try service.get(id: "AAAAAAAA-0000-4000-8000-000000000001").results.first)
+        #expect(kept.section?.title == "Morning")
+        #expect(cleared.section == nil)
     }
 
     @Test func groupsAndStoredSectionOrderingUseCanonicalIDs() throws {

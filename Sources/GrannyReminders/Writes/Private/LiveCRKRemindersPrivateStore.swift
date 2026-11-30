@@ -33,7 +33,7 @@ public struct LiveCRKRemindersPrivateStore: RemindersPrivateStore {
     }
 
     public func preflightCapabilities(_ required: ReminderKitCapabilities) throws {
-        try bridge { try $0.preflightWriteCapabilities(required) }
+        try bridge { try $0.preflightCapabilities(required) }
     }
 
     public func applyReminderMutation(_ plan: PrivateReminderMutationPlan) throws -> ReminderRecord {
@@ -214,6 +214,10 @@ public struct LiveCRKRemindersPrivateStore: RemindersPrivateStore {
 
     public func deleteTemplate(id: String) throws {
         try bridge { try $0.deleteTemplateUUID(id) }
+    }
+
+    public func deletedReminders() throws -> [DeletedReminderRecord] {
+        try LiveDeletedRemindersReader().fetchDeletedReminders()
     }
 
     public func restoreDeletedReminder(id: String, toListId: String) throws -> ReminderRecord {

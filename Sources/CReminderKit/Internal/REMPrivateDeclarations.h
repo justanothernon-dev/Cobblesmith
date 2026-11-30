@@ -52,6 +52,9 @@ id _Nullable CRKExecuteWithExceptionFirewall(NSError ** _Nullable error,
 @end
 
 // Forwarded change-item setters must also be checked against the actual receiver.
+BOOL CRKVerifySignature(NSString *className, NSString *name, BOOL classMethod,
+                        NSString * _Nullable returnPrefix, NSInteger count,
+                        const char * _Nullable arguments, CRKErrorOut error);
 BOOL CRKVerifyForwardedSetter(id receiver, SEL selector, CRKErrorOut error);
 
 @interface NSObject (CRKPrivateInitializers)

@@ -92,7 +92,9 @@ struct RemindersSQLiteContainers {
                 latest[member] = entry
             }
             for (member, entry) in latest where entry.isObsolete != true {
-                if let uuid = RemindersIdentifier.normalizeUUID(entry.groupID) { result[member] = sections[uuid] }
+                if let uuid = entry.groupID.flatMap(RemindersIdentifier.normalizeUUID) {
+                    result[member] = sections[uuid]
+                }
             }
         }
         return result
@@ -104,7 +106,7 @@ struct RemindersSQLiteContainers {
 
     private struct MembershipEntry: Decodable {
         let memberID: String
-        let groupID: String
+        let groupID: String?
         let isObsolete: Bool?
         let modifiedOn: Double?
     }

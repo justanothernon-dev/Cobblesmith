@@ -32,7 +32,10 @@ extension RemindersReadCommandProtocol {
         host: WarmHostInvocation?
     ) throws -> PermissionHostOneShotResult {
         let config = try host?.context.config ?? GrannyConfigLoader.load()
-        let service = RemindersReadService(config: config.reminders)
+        let service = RemindersReadService(
+            actor: host?.services.remindersActor ?? RemindersSerialActor(),
+            config: config.reminders
+        )
         let result = try execute(service)
         return try render(
             meta: result.meta,
@@ -57,7 +60,7 @@ extension RemindersWriteCommandProtocol {
         let config = try host?.context.config ?? GrannyConfigLoader.load()
         let service = RemindersWriteService(
             actor: host?.services.remindersActor ?? RemindersSerialActor(),
-            contactResolver: host?.services.contactResolver,
+            contactResolver: host?.services.contactResolver ?? ContactResolver(preferTargetedEmailLookups: false),
             config: config.reminders
         )
         let result = try await execute(service, host: host)

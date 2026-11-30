@@ -10,7 +10,9 @@ struct ReminderScheduleInput: Sendable {
     var recurrence: String?
     var recurrenceUntil: String?
     var recurrenceCount: Int?
+    var clearRecurrence = false
     var targetHasDue = false
+    var targetHasRecurrence = false
 }
 
 /// Parsed, validated schedule ready for a Phase 1 EventKit payload.
@@ -40,6 +42,13 @@ enum RemindersPhase0 {
             }
         } else if input.recurrenceUntil != nil || input.recurrenceCount != nil {
             throw usage("repeat_rule_required", "A repeat end date or count needs --repeat.")
+        } else if !hasDue && input.targetHasRecurrence && !input.clearRecurrence {
+            throw GrannyError(
+                code: "due_date_required_for_repeat",
+                message: "Cannot clear the due date while a repeat rule remains active.",
+                exitCode: .usageError,
+                hint: "Pass --clear-repeat together with --clear-due."
+            )
         }
         let alarms = try input.alarms.map { try alarm($0, now: now, timeZone: timeZone) }
         if !hasDue, alarms.contains(where: { $0.kind == "relative" }) {
@@ -54,7 +63,12 @@ enum RemindersPhase0 {
         if text.hasPrefix("-"), let unit = text.last, let amount = Int(text.dropFirst().dropLast()), amount > 0 {
             let scale = ["m": 60, "h": 3_600, "d": 86_400][String(unit)]
             guard let scale else { throw usage("invalid_alarm", "Alarm offsets end in m, h, or d, as in -15m.") }
-            return ReminderAlarmRecord(kind: "relative", relativeOffsetSeconds: -amount * scale)
+            let (seconds, overflow) = amount.multipliedReportingOverflow(by: scale)
+            let (negated, negOverflow) = (0).subtractingReportingOverflow(seconds)
+            guard !overflow && !negOverflow else {
+                throw usage("invalid_alarm", "Alarm offset is out of range.")
+            }
+            return ReminderAlarmRecord(kind: "relative", relativeOffsetSeconds: negated)
         }
         let parsed = try RemindersDateParser.parse(raw, now: now, timeZone: timeZone)
         guard !parsed.isAllDay else {

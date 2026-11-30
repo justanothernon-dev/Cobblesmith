@@ -14,9 +14,14 @@ import GrannyCore
 enum EventKitReminderMapping {
     static func record(from reminder: EKReminder) -> ReminderRecord {
         let calendar = reminder.calendar
-        let id = RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier) ?? reminder.calendarItemIdentifier
+        let id = RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier)
+            ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
+            ?? reminder.calendarItemIdentifier
+        let listId = calendar.map {
+            RemindersIdentifier.normalizeUUID($0.calendarIdentifier) ?? $0.calendarIdentifier
+        } ?? ""
         return ReminderRecord(
-            id: id, title: reminder.title ?? "", listId: calendar?.calendarIdentifier ?? "",
+            id: id, title: reminder.title ?? "", listId: listId,
             listTitle: calendar?.title ?? "", account: calendar?.source?.title,
             completed: reminder.isCompleted, completionDate: reminder.completionDate.map(iso),
             dueDate: format(reminder.dueDateComponents), startDate: format(reminder.startDateComponents),
@@ -28,11 +33,15 @@ enum EventKitReminderMapping {
         )
     }
 
-    static func listRecord(from calendar: EKCalendar, openCount: Int) -> ReminderListRecord {
-        ReminderListRecord(
-            id: calendar.calendarIdentifier, title: calendar.title, account: calendar.source?.title,
-            accountId: calendar.source?.sourceIdentifier, color: colorHex(calendar.cgColor),
-            openCount: openCount
+    static func listRecord(from calendar: EKCalendar, openCount: Int, completedCount: Int = 0) -> ReminderListRecord {
+        let id = RemindersIdentifier.normalizeUUID(calendar.calendarIdentifier) ?? calendar.calendarIdentifier
+        let accountId = calendar.source.map {
+            RemindersIdentifier.normalizeUUID($0.sourceIdentifier) ?? $0.sourceIdentifier
+        }
+        return ReminderListRecord(
+            id: id, title: calendar.title, account: calendar.source?.title,
+            accountId: accountId, color: colorHex(calendar.cgColor),
+            openCount: openCount, completedCount: completedCount
         )
     }
 

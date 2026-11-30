@@ -26,10 +26,14 @@ extension PrivateReminderMutationPlan {
         }
     }
 
-    private func matchesTags(_ tags: Set<String>) -> Bool {
+    private func matchesTags(_ rawTags: Set<String>) -> Bool {
+        let tags = Set(rawTags.map { $0.lowercased() })
+        let added = Set(addTags.map { $0.lowercased() })
+        let removed = Set(removeTags.map { $0.lowercased() })
         if clearTags || replaceTags != nil {
-            return tags == Set(replaceTags ?? []).subtracting(removeTags).union(addTags)
+            let replaced = Set((replaceTags ?? []).map { $0.lowercased() })
+            return tags == replaced.subtracting(removed).union(added)
         }
-        return tags.isSuperset(of: addTags) && tags.isDisjoint(with: Set(removeTags).subtracting(addTags))
+        return tags.isSuperset(of: added) && tags.isDisjoint(with: removed.subtracting(added))
     }
 }

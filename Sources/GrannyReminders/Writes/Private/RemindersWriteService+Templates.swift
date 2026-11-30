@@ -53,16 +53,22 @@ extension RemindersWriteService {
         account: String? = nil,
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        let writes = publicWrites
-        try await writes.requireAccess()
-        let list = try await writes.scopedList(toList, account: account)
         guard let uuid = RemindersIdentifier.normalizeUUID(id) else {
             throw RemindersPhase0.usage("invalid_identifier", "Supply the deleted Reminder UUID.")
         }
+        let writes = publicWrites
+        try await writes.requireAccess()
+        let list = try await writes.scopedList(toList, account: account)
         return try await writes.container("restore", capability: .recentlyDeleted,
                                           dryRun: dryRun) { store, result in
-            let saved = dryRun ? nil : try store.restoreDeletedReminder(id: uuid, toListId: list.id)
-            return result.receipt(id: uuid, title: saved?.title)
+            if dryRun {
+                let trashed = try RemindersPublicWriteCoordinator.match(
+                    uuid, in: store.deletedReminders(), id: \.id, title: \.title
+                )
+                return result.receipt(id: trashed.id, title: trashed.title)
+            }
+            let saved = try store.restoreDeletedReminder(id: uuid, toListId: list.id)
+            return result.receipt(id: uuid, title: saved.title)
         }
     }
 }

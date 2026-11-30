@@ -9,10 +9,13 @@ public struct RemindersAccessPolicy: Sendable {
         self.config = config
     }
 
+    public func isExcluded(_ list: ReminderListRecord) -> Bool {
+        config?.excludeLists?.contains { Self.matches($0, title: list.title, id: list.id) } ?? false
+    }
+
     public func allows(_ list: ReminderListRecord) -> Bool {
         let allowed = config?.lists?.contains { Self.matches($0, title: list.title, id: list.id) } ?? true
-        let excluded = config?.excludeLists?.contains { Self.matches($0, title: list.title, id: list.id) } ?? false
-        return allowed && !excluded
+        return allowed && !isExcluded(list)
     }
 
     public func requireAllowed(_ list: ReminderListRecord) throws {

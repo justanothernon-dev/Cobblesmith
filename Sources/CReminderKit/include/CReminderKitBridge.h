@@ -314,7 +314,6 @@ NS_SWIFT_NAME(CRKReminderBridge)
 @end
 
 @interface CRKReminderBridge (REMPrivateOperations)
-- (BOOL)preflightWriteCapabilities:(CRKCapabilityMask)mask error:(NSError **)error;
 - (nullable NSArray<NSDictionary<NSString *, id> *> *)shareesInListUUID:(NSString *)listUUID error:(NSError **)error;
 - (nullable CRKListDTO *)updateListMetadata:(NSString *)uuid group:(nullable NSString *)group
                                  clearGroup:(BOOL)clear appearance:(nullable CRKListAppearanceSpec *)appearance

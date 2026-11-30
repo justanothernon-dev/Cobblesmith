@@ -56,10 +56,10 @@ public enum RemindersSmokeReaper {
                     missingPermission: "reminders"
                 )
             }
-            let templatesRemoved = Self.reapTemplates(prefix: normalized, store: privateStore)
-            let smartListsRemoved = Self.reapSmartLists(prefix: normalized, store: privateStore)
-            let listsRemoved = Self.reapLists(prefix: normalized, store: publicStore)
-            let groupsRemoved = Self.reapGroups(prefix: normalized, store: privateStore)
+            let templatesRemoved = try Self.reapTemplates(prefix: normalized, store: privateStore)
+            let smartListsRemoved = try Self.reapSmartLists(prefix: normalized, store: privateStore)
+            let listsRemoved = try Self.reapLists(prefix: normalized, store: publicStore)
+            let groupsRemoved = try Self.reapGroups(prefix: normalized, store: privateStore)
             return RemindersSmokeReapReport(
                 prefix: normalized,
                 templatesRemoved: templatesRemoved,
@@ -70,43 +70,39 @@ public enum RemindersSmokeReaper {
         }
     }
 
-    private static func reapTemplates(prefix: String, store: any RemindersPrivateStore) -> [String] {
+    private static func reapTemplates(prefix: String, store: any RemindersPrivateStore) throws -> [String] {
         var removed: [String] = []
-        for template in (try? store.templates()) ?? [] where hasPrefix(template.title, prefix: prefix) {
-            if (try? store.deleteTemplate(id: template.id)) != nil {
-                removed.append(template.title)
-            }
+        for template in try store.templates() where hasPrefix(template.title, prefix: prefix) {
+            try store.deleteTemplate(id: template.id)
+            removed.append(template.title)
         }
         return removed
     }
 
-    private static func reapSmartLists(prefix: String, store: any RemindersPrivateStore) -> [String] {
+    private static func reapSmartLists(prefix: String, store: any RemindersPrivateStore) throws -> [String] {
         var removed: [String] = []
-        for entry in (try? store.smartLists()) ?? []
+        for entry in try store.smartLists()
         where entry.record.kind == "custom" && hasPrefix(entry.record.title, prefix: prefix) {
-            if (try? store.deleteSmartList(id: entry.record.id)) != nil {
-                removed.append(entry.record.title)
-            }
+            try store.deleteSmartList(id: entry.record.id)
+            removed.append(entry.record.title)
         }
         return removed
     }
 
-    private static func reapLists(prefix: String, store: any RemindersPublicStore) -> [String] {
+    private static func reapLists(prefix: String, store: any RemindersPublicStore) throws -> [String] {
         var removed: [String] = []
-        for list in (try? store.lists()) ?? [] where hasPrefix(list.title, prefix: prefix) {
-            if (try? store.deleteList(id: list.id)) != nil {
-                removed.append(list.title)
-            }
+        for list in try store.lists() where hasPrefix(list.title, prefix: prefix) {
+            try store.deleteList(id: list.id)
+            removed.append(list.title)
         }
         return removed
     }
 
-    private static func reapGroups(prefix: String, store: any RemindersPrivateStore) -> [String] {
+    private static func reapGroups(prefix: String, store: any RemindersPrivateStore) throws -> [String] {
         var removed: [String] = []
-        for group in (try? store.groups()) ?? [] where hasPrefix(group.title, prefix: prefix) {
-            if (try? store.deleteGroup(id: group.id, deleteLists: false)) != nil {
-                removed.append(group.title)
-            }
+        for group in try store.groups() where hasPrefix(group.title, prefix: prefix) {
+            try store.deleteGroup(id: group.id, deleteLists: false)
+            removed.append(group.title)
         }
         return removed
     }

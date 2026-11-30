@@ -223,36 +223,39 @@ static CRKDeletedReminderDTO *CRKDeletedRecord(id row, id store, id account, NSM
 }
 
 static BOOL CRKVerifyDeletedSelectors(CRKErrorOut error) {
-    NSArray<NSArray *> *selectors = @[
-        @[@"REMRemindersListDataView_RecentlyDeletedInvocation", @"initWithFetchResultTokenToDiffAgainst:", @3],
-        @[@"REMObjectID", @"entityName", @2],
-        @[@"REMObjectID", @"uuid", @2],
-        @[@"REMStore", @"fetchAccountsWithError:", @3],
-        @[@"REMAccount", @"remObjectID", @2],
-        @[@"REMAccount", @"capabilities", @2],
-        @[@"REMAccount", @"storage", @2],
-        @[@"REMAccountStorage", @"name", @2],
-        @[@"REMList", @"storage", @2],
-        @[@"REMListStorage", @"name", @2],
-        @[@"REMStore", @"fetchReminderIncludingMarkedForDeleteWithObjectID:error:", @4],
-        @[@"REMStore", @"fetchListIncludingMarkedForDeleteWithObjectID:error:", @4],
-        @[@"REMReminder", @"titleAsString", @2],
-        @[@"REMReminder", @"storage", @2],
-        @[@"REMReminderStorage", @"listID", @2],
-    ];
-    for (NSArray *selector in selectors) {
-        if (![CRKReminderBridge verifySelectorNamed:selector[1] onClassNamed:selector[0] isClassMethod:NO
-                              expectedReturnPrefix:@"@" expectedArgumentCount:[selector[2] integerValue] error:error]) {
+    static const struct {
+        __unsafe_unretained NSString *className;
+        __unsafe_unretained NSString *selector;
+        const char *result;
+        const char *arguments;
+        BOOL classMethod;
+    } checks[] = {
+        {@"REMRemindersListDataView_RecentlyDeletedInvocation", @"initWithFetchResultTokenToDiffAgainst:", "@", "@", NO},
+        {@"REMObjectID", @"entityName", "@", "", NO},
+        {@"REMObjectID", @"uuid", "@", "", NO},
+        {@"REMObjectID", @"objectIDWithURL:", "@", "@", YES},
+        {@"REMStore", @"fetchAccountsWithError:", "@", "^", NO},
+        {@"REMAccount", @"remObjectID", "@", "", NO},
+        {@"REMAccount", @"capabilities", "@", "", NO},
+        {@"REMAccountCapabilities", @"supportsRecentlyDeletedList", @encode(BOOL), "", NO},
+        {@"REMAccount", @"storage", "@", "", NO},
+        {@"REMAccountStorage", @"name", "@", "", NO},
+        {@"REMList", @"storage", "@", "", NO},
+        {@"REMListStorage", @"name", "@", "", NO},
+        {@"REMStore", @"fetchReminderIncludingMarkedForDeleteWithObjectID:error:", "@", "@^", NO},
+        {@"REMStore", @"fetchListIncludingMarkedForDeleteWithObjectID:error:", "@", "@^", NO},
+        {@"REMReminder", @"titleAsString", "@", "", NO},
+        {@"REMReminder", @"storage", "@", "", NO},
+        {@"REMReminderStorage", @"listID", "@", "", NO},
+    };
+    for (size_t i = 0; i < sizeof(checks) / sizeof(*checks); i++) {
+        if (!CRKVerifySignature(checks[i].className, checks[i].selector, checks[i].classMethod,
+                                @(checks[i].result), 2 + strlen(checks[i].arguments),
+                                checks[i].arguments, error)) {
             return NO;
         }
     }
-    if (![CRKReminderBridge verifySelectorNamed:@"objectIDWithURL:" onClassNamed:@"REMObjectID" isClassMethod:YES
-                          expectedReturnPrefix:@"@" expectedArgumentCount:3 error:error]) {
-        return NO;
-    }
-    return [CRKReminderBridge verifySelectorNamed:@"supportsRecentlyDeletedList" onClassNamed:@"REMAccountCapabilities"
-                                     isClassMethod:NO expectedReturnPrefix:@(@encode(BOOL))
-                             expectedArgumentCount:2 error:error];
+    return YES;
 }
 
 // Each private invocation checks the actual receiver, including forwarded change-item methods.
@@ -797,21 +800,42 @@ static NSArray *CRKAttach(id change, CRKReminderMutationSpec *spec, CRKReminderD
     }
     return urls.array;
 }
+static NSSet<NSString *> *CRKLowerSet(NSArray<NSString *> *values) {
+    NSMutableSet<NSString *> *lower = [NSMutableSet set];
+    for (NSString *value in values ?: @[]) {
+        [lower addObject:value.lowercaseString];
+    }
+    return lower;
+}
+
 static NSArray *CRKMutateTags(id change, CRKReminderMutationSpec *spec, CRKReminderDTO *old) {
-    NSMutableOrderedSet *tags = [NSMutableOrderedSet orderedSetWithArray:spec.replaceAllTags ?: old.hashtags];
-    if (spec.clearAllTags)
-        [tags removeAllObjects];
-    [tags removeObjectsInArray:spec.tagsToRemove ?: @[]];
-    [tags addObjectsFromArray:spec.tagsToAdd ?: @[]];
+    NSArray<NSString *> *seed = spec.clearAllTags ? @[] : (spec.replaceAllTags ?: old.hashtags);
+    NSSet<NSString *> *removedLower = CRKLowerSet(spec.tagsToRemove);
+    NSMutableSet<NSString *> *seenLower = [NSMutableSet set];
+    NSMutableArray<NSString *> *tags = [NSMutableArray array];
+    for (NSString *tag in seed) {
+        NSString *key = tag.lowercaseString;
+        if (![removedLower containsObject:key] && ![seenLower containsObject:key]) {
+            [seenLower addObject:key];
+            [tags addObject:tag];
+        }
+    }
+    NSMutableArray<NSString *> *added = [NSMutableArray array];
+    for (NSString *tag in spec.tagsToAdd ?: @[]) {
+        NSString *key = tag.lowercaseString;
+        if (![seenLower containsObject:key]) {
+            [seenLower addObject:key];
+            [tags addObject:tag];
+            [added addObject:tag];
+        }
+    }
     if (spec.replaceAllTags || spec.clearAllTags || spec.tagsToRemove.count) {
         CRKSend(CRKGet(change, @"hashtagContext"), @"removeAllHashtags", "v", @[]);
-        CRKTags(change, tags.array);
-    } else if (spec.tagsToAdd.count) {
-        NSMutableOrderedSet *added = [tags mutableCopy];
-        [added removeObjectsInArray:old.hashtags];
-        CRKTags(change, added.array);
+        CRKTags(change, tags);
+    } else if (added.count) {
+        CRKTags(change, added);
     }
-    return tags.array;
+    return tags;
 }
 
 static NSDictionary *CRKSubtasks(id item, id save, id change, NSArray *drafts) {
@@ -897,7 +921,7 @@ static CRKReminderDTO *CRKApply(id store, CRKReminderMutationSpec *spec) {
         if (handles.count || spec.clearMessagingContact)
             CRKExpect([[NSSet setWithArray:saved.messagingHandles] isEqual:[NSSet setWithArray:handles]],
                       @"messaging handles");
-        CRKExpect([[NSSet setWithArray:saved.hashtags] isEqual:[NSSet setWithArray:tags]], @"tags");
+        CRKExpect([CRKLowerSet(saved.hashtags) isEqual:CRKLowerSet(tags)], @"tags");
         CRKExpect([[NSSet setWithArray:saved.richURLStrings] isEqual:[NSSet setWithArray:urls]], @"link cards");
         CRKExpect(saved.attachmentCount == old.attachmentCount + (NSInteger)spec.images.count, @"image count");
         CRKExpect([[NSSet setWithArray:children.allKeys] isSubsetOfSet:[NSSet setWithArray:saved.subtaskUUIDs]],
@@ -916,7 +940,7 @@ static CRKReminderDTO *CRKApply(id store, CRKReminderMutationSpec *spec) {
                               actual.hour == expected.hour && actual.minute == expected.minute,
                           @"Subtask due date");
             }
-            CRKExpect([[NSSet setWithArray:row[@"tags"]] isEqual:[NSSet setWithArray:draft[@"tags"]]], @"Subtask tags");
+            CRKExpect([CRKLowerSet(row[@"tags"]) isEqual:CRKLowerSet(draft[@"tags"])], @"Subtask tags");
         }
         if (order) {
             id freshList = CRKFetch(store, @"List", old.listUUID);
@@ -1104,94 +1128,7 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
     });
 }
 
-// Class metadata for operations whose receiver does not exist until after EventKit saves a new reminder.
-static const struct {
-    CRKCapabilityMask capability;
-    __unsafe_unretained NSString *className;
-    __unsafe_unretained NSString *selectorName;
-    const char *types;
-} CRKWriteMethods[] = {
-    {CRKCapabilityCoreStoreReads, @"REMListSectionsDataView", @"initWithStore:", "@@"},
-    {CRKCapabilityCoreStoreReads, @"REMListSectionsDataView", @"fetchListSectionWithReminderID:error:", "@@^"},
-    {CRKCapabilityCoreStoreReads, @"REMSaveRequest", @"updateReminder:", "@@"},
-    {CRKCapabilityCoreStoreReads, @"REMStore",
-     @"fetchReminderWithDACalendarItemUniqueIdentifier:inList:error:", "@@@^"},
-    {CRKCapabilityCoreStoreReads, @"REMReminder", @"titleAsString", "@"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderStorage", @"notesAsString", "@"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderStorage", @"completionDate", "@"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderStorage", @"isCompleted", "B"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderStorage", @"priority", "Q"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderStorage", @"flagged", "q"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderStorage", @"daCalendarItemUniqueIdentifier", "@"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderStorage", @"listID", "@"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderStorage", @"parentReminderID", "@"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderStorage", @"contactHandles", "@"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderStorage", @"currentAssignment", "@"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderAttachmentContext", @"imageAttachments", "@"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderAttachmentContext", @"urlAttachments", "@"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderSubtaskContext", @"fetchRemindersForMovingWithError:", "@^"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderDueDateDeltaAlertContext", @"fetchedCurrentDueDateDeltaAlert", "@"},
-    {CRKCapabilityCoreStoreReads, @"REMReminderHashtagContext", @"hashtags", "@"},
-    {CRKCapabilitySections, @"REMListSectionContextChangeItem", @"setShouldUpdateSectionsOrdering:", "vB"},
-    {CRKCapabilitySections, @"REMListSectionContextChangeItem", @"setUnsavedSectionIDsOrdering:", "v@"},
-    {CRKCapabilitySectionMembership, @"REMMembership",
-     @"initWithMemberIdentifier:groupIdentifier:isObsolete:modifiedOn:", "@@@B@"},
-    {CRKCapabilitySectionMembership, @"REMMemberships", @"initWithMemberships:", "@@"},
-    {CRKCapabilitySubtasks, @"REMReminderSubtaskContextChangeItem",
-     @"insertReminderChangeItem:afterReminderChangeItem:", "v@@"},
-    {CRKCapabilitySubtasks, @"REMReminderChangeItem", @"removeFromParentReminder", "v"},
-    {CRKCapabilitySubtasks, @"REMReminderChangeItem", @"setNotesAsString:", "v@"},
-    {CRKCapabilitySubtasks, @"REMReminderChangeItem", @"setDueDateComponents:", "v@"},
-    {CRKCapabilitySubtasks, @"REMReminderStorage", @"setPriority:", "vQ"},
-    {CRKCapabilityHashtags, @"REMReminderHashtagContextChangeItem", @"removeAllHashtags", "v"},
-    {CRKCapabilityRichURLs, @"REMReminderAttachmentContextChangeItem", @"removeURLAttachments", "v"},
-    {CRKCapabilityEarlyReminders, @"REMDueDateDeltaInterval", @"initWithUnit:count:", "@qq"},
-    {CRKCapabilityEarlyReminders, @"REMReminderDueDateDeltaAlertContextChangeItem",
-     @"addDueDateDeltaAlertWithDueDateDelta:", "@@"},
-    {CRKCapabilityEarlyReminders, @"REMReminderDueDateDeltaAlertContextChangeItem",
-     @"removeAllFetchedDueDateDeltaAlerts", "v"},
-    {CRKCapabilityAssignments, @"REMReminderAssignmentContextChangeItem", @"removeAllAssignments", "v"},
-    {CRKCapabilityAssignments, @"REMListShareeContext", @"sharees", "@"},
-    {CRKCapabilityMessagingTriggers, @"REMContactRepresentation", @"initWithPhones:emails:", "@@@"},
-    {CRKCapabilityManualOrdering, @"REMListChangeItem", @"insertReminderChangeItem:afterReminderChangeItem:", "v@@"},
-    {CRKCapabilityListReparent, @"REMSaveRequest", @"_copyReminder:toListChangeItem:", "@@@"},
-    {CRKCapabilityListReparent, @"REMSaveRequest", @"_copyReminder:toReminderSubtaskContextChangeItem:", "@@@"},
-    {CRKCapabilityListsAndGroups, @"REMListAppearanceContextChangeItem", @"setBadge:", "v@"},
-    {CRKCapabilityListsAndGroups, @"REMListBadge", @"initWithEmoji:", "@@"},
-    {CRKCapabilityListsAndGroups, @"REMListBadge", @"initWithEmblem:", "@@"},
-    {CRKCapabilityListsAndGroups, @"REMColor", @"initWithDASymbolicColorName:daHexString:ckSymbolicColorName:", "@@@@"},
-    {CRKCapabilityListsAndGroups, @"REMListChangeItem", @"setIsPinned:", "vB"},
-    {CRKCapabilityListsAndGroups, @"REMListChangeItem", @"sublistContext", "@"},
-    {CRKCapabilityListsAndGroups, @"REMListChangeItem", @"setParentSubContainerID:", "v@"},
-    {CRKCapabilityListsAndGroups, @"REMListSublistContext", @"fetchListsWithError:", "@^"},
-    {CRKCapabilityListsAndGroups, @"REMStore", @"fetchDefaultAccountWithError:", "@^"},
-    {CRKCapabilityListsAndGroups, @"REMAccountGroupContext", @"fetchGroupsWithError:", "@^"},
-    {CRKCapabilitySmartLists, @"REMStore", @"fetchCustomSmartListsWithError:", "@^"},
-    {CRKCapabilitySmartLists, @"REMSaveRequest",
-     @"addCustomSmartListWithName:toAccountChangeItem:smartListObjectID:", "@@@@"},
-    {CRKCapabilitySmartLists, @"REMSaveRequest", @"updateSmartList:", "@@"},
-    {CRKCapabilitySmartLists, @"REMSmartListStorage", @"setFilterData:", "v@"},
-    {CRKCapabilitySmartLists, @"REMSmartListChangeItem", @"setIsPinned:", "vB"},
-    {CRKCapabilityTemplates, @"REMAccountTemplatesContext", @"fetchTemplatesWithError:", "@^"},
-    {CRKCapabilityTemplates, @"REMTemplateConfiguration", @"initWithSourceListID:shouldSaveCompleted:", "@@B"},
-    {CRKCapabilityTemplates, @"REMSaveRequest", @"addTemplateWithName:configuration:toAccountChangeItem:", "@@@@"},
-    {CRKCapabilityTemplates, @"REMSaveRequest", @"addListUsingTemplate:toAccountChangeItem:", "@@@"},
-    {CRKCapabilityTemplates, @"REMTemplateChangeItem", @"removeFromParentAccount", "v"},
-};
-
 @implementation CRKReminderBridge (REMPrivateOperations)
-
-- (BOOL)preflightWriteCapabilities:(CRKCapabilityMask)mask error:(NSError **)error {
-    return CRKOperation(self, mask, error, ^id(id store) {
-               for (NSUInteger i = 0; i < sizeof(CRKWriteMethods) / sizeof(*CRKWriteMethods); i++) {
-                   if (mask & CRKWriteMethods[i].capability) {
-                       CRKSignature(NSClassFromString(CRKWriteMethods[i].className), CRKWriteMethods[i].selectorName,
-                                    CRKWriteMethods[i].types, YES);
-                   }
-               }
-               return @YES;
-           }) != nil;
-}
 
 - (NSArray<NSDictionary<NSString *, id> *> *)shareesInListUUID:(NSString *)listUUID error:(NSError **)error {
     return CRKOperation(self, CRKCapabilityAssignments, error, ^id(id store) {

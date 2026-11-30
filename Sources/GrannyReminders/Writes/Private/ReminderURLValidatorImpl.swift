@@ -7,6 +7,13 @@ enum RichLinkValidator {
         "ssh", "telnet", "vbscript", "vnc", "ws", "wss"
     ]
 
+    private static let safeAppSchemes: Set<String> = [
+        "applenotes", "bear", "calshow", "craftdocs", "cursor", "devonthink", "drafts", "facetime",
+        "facetime-audio", "fantastical", "figma", "goodnotes", "linear", "mailto", "maps", "message",
+        "messages", "notes", "notion", "obsidian", "omnifocus", "raycast", "shortcuts", "slack", "sms",
+        "tel", "things", "vscode", "x-apple-reminderkit", "x-devonthink-item", "zoommtg"
+    ]
+
     static func validate(_ value: String) throws -> String {
         let error = RemindersPhase0.usage("invalid_url", "Use a public web URL or an app link.")
         guard value.rangeOfCharacter(from: .controlCharacters) == nil,
@@ -14,7 +21,10 @@ enum RichLinkValidator {
             let url = URL(string: value), let scheme = url.scheme?.lowercased(),
             !blocked.contains(scheme), value.count > scheme.count + 1
         else { throw error }
-        guard ["http", "https"].contains(scheme) else { return value }
+        guard ["http", "https"].contains(scheme) else {
+            guard safeAppSchemes.contains(scheme) else { throw error }
+            return value
+        }
         guard let parts = URLComponents(string: value), url.user == nil, url.password == nil,
             parts.port.map({ (1...65535).contains($0) }) ?? true,
             var host = parts.host?.lowercased()

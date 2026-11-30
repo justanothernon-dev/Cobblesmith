@@ -67,22 +67,27 @@ extension RemindersPublicWriteCoordinator {
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
         try await requireAccess()
-        let list = try await scopedList(target, account: account)
-        guard list.openCount == 0 || force else {
-            throw GrannyError(
-                code: "list_not_empty",
-                message: "'\(list.title)' still has \(list.openCount) open Reminders.",
-                exitCode: .permissionOrGuardBlocked,
-                hint: "Pass --force to delete the list together with its Reminders."
-            )
-        }
+        let policy = policy
         let changes = [ReminderFieldChange(field: "deleted", before: "false", after: "true")]
-        guard !dryRun else {
-            return output("list-delete", [ReminderChanges.listReceipt("list-delete", list, dryRun: true,
-                                                                       changes: changes)], dryRun: true)
+        let deletedList = try await run { store in
+            let list = try policy.resolve(target, account: account, in: try store.lists())
+            let totalItems = list.openCount + list.completedCount
+            guard totalItems == 0 || force else {
+                throw GrannyError(
+                    code: "list_not_empty",
+                    message: "'\(list.title)' still has \(totalItems) Reminders (\(list.openCount) open, "
+                        + "\(list.completedCount) completed).",
+                    exitCode: .permissionOrGuardBlocked,
+                    hint: "Pass --force to delete the list together with its Reminders."
+                )
+            }
+            if !dryRun { try store.deleteList(id: list.id) }
+            return list
         }
-        try await run { try $0.deleteList(id: list.id) }
-        return output("list-delete", [ReminderChanges.listReceipt("list-delete", list, dryRun: false,
-                                                                   changes: changes)], dryRun: false)
+        return output(
+            "list-delete",
+            [ReminderChanges.listReceipt("list-delete", deletedList, dryRun: dryRun, changes: changes)],
+            dryRun: dryRun
+        )
     }
 }

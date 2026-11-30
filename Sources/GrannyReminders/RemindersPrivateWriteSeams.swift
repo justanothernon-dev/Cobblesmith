@@ -10,7 +10,7 @@ public struct PrivateReminderMutationPlan: Sendable, Equatable {
     public internal(set) var listId: String
     public let flagged: Bool?
     public let urgent: Bool?
-    public let earlyReminder: String?
+    public internal(set) var earlyReminder: String?
     public let clearEarlyReminder: Bool
     public internal(set) var sectionId: String?
     public let clearSection: Bool
@@ -150,10 +150,12 @@ public protocol RemindersPrivateStore: Sendable {
     func applyTemplate(id: String, newListTitle: String, account: String?) throws -> ReminderListRecord
     func deleteTemplate(id: String) throws
 
+    func deletedReminders() throws -> [DeletedReminderRecord]
     func restoreDeletedReminder(id: String, toListId: String) throws -> ReminderRecord
 }
 
 public extension RemindersPrivateStore {
+    func deletedReminders() throws -> [DeletedReminderRecord] { [] }
     func updateListMetadata(_ list: ReminderListRecord, groupId: String?, clearGroup: Bool,
                             appearance: ReminderListAppearanceInput?) throws -> ReminderListRecord {
         if groupId != nil || clearGroup { try setListGroup(listId: list.id, groupId: groupId) }

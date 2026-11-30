@@ -7,6 +7,30 @@ enum SmartListFilterEncoder {
         RemindersPhase0.usage("invalid_smart_list_filter", "Unsupported or conflicting Smart List filter.")
     }
 
+    static func validatePreAccess(_ spec: ReminderSmartListFilterInput) throws {
+        guard ["all", "any"].contains(spec.match), spec.includeLists.count <= 1, spec.excludeLists.isEmpty,
+            !spec.untagged, spec.relativeRange == nil, spec.flagged != false
+        else { throw invalid }
+        _ = try RemindersPhase0.priority(spec.priority)
+        for tag in spec.tags {
+            _ = try RemindersPhase0.title(tag.trimmingCharacters(in: .init(charactersIn: "#")))
+        }
+        _ = try dateFilter(spec)
+        if let time = spec.timeOfDay {
+            let key = time == "no-time" ? "noTime" : time
+            guard ["morning", "afternoon", "evening", "night", "noTime"].contains(key) else { throw invalid }
+        }
+        if let vehicle = spec.vehicle {
+            guard spec.location == nil, ["connected", "disconnected"].contains(vehicle) else { throw invalid }
+        } else if let location = spec.location {
+            try LocationInputGuard.validate(location)
+        }
+        let hasRule = spec.flagged != nil || spec.priority != nil || !spec.tags.isEmpty
+            || !spec.includeLists.isEmpty || spec.datePreset != nil || spec.dateFrom != nil
+            || spec.dateTo != nil || spec.timeOfDay != nil || spec.vehicle != nil || spec.location != nil
+        guard hasRule else { throw invalid }
+    }
+
     static func encode(_ spec: ReminderSmartListFilterInput) throws -> Data {
         guard ["all", "any"].contains(spec.match), spec.includeLists.count <= 1, spec.excludeLists.isEmpty,
             !spec.untagged, spec.relativeRange == nil, spec.flagged != false

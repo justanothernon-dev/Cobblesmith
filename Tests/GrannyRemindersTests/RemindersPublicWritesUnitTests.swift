@@ -159,4 +159,39 @@ struct RemindersPublicWritesUnitTests {
         )
         #expect(reopened.results.first?.id == Self.target && reopened.results.first?.reminder?.completed == false)
     }
+
+    @Test("Completed-only list-delete requires --force, and --clear-due rejects active repeat rules")
+    func completedOnlyListGuardAndExistingRepeatClearDue() async throws {
+        let store = FakePublicRemindersStore()
+        store.storedLists = [
+            ReminderListRecord(
+                id: "99999999-9999-4999-8999-999999999999",
+                title: "Done Archive",
+                account: "iCloud",
+                openCount: 0,
+                completedCount: 2
+            )
+        ]
+        await #expect {
+            _ = try await Self.service(store).deleteList(target: "Done Archive", force: false)
+        } throws: { ($0 as? GrannyError)?.code == "list_not_empty" }
+        #expect(store.storedLists.count == 1)
+
+        store.items[Self.target] = ReminderRecord(
+            id: Self.target,
+            title: "Weekly standup",
+            listId: "99999999-9999-4999-8999-999999999999",
+            listTitle: "Done Archive",
+            account: "iCloud",
+            dueDate: "2026-12-05",
+            recurrence: ReminderRecurrenceRecord(frequency: "weekly", interval: 1)
+        )
+        await #expect {
+            _ = try await Self.service(store).update(.init(targetId: Self.target, clearDue: true))
+        } throws: { ($0 as? GrannyError)?.code == "due_date_required_for_repeat" }
+        let clearedBoth = try await Self.service(store).update(
+            .init(targetId: Self.target, clearDue: true, clearRecurrence: true)
+        )
+        #expect(clearedBoth.exitCode == .success)
+    }
 }

@@ -5,14 +5,26 @@ import GrannyCore
 
 /// Dedicated serial-queue-backed actor confining non-Sendable `EKEventStore` and `CRKReminderBridge`.
 public actor RemindersSerialActor {
+    private static let specificKey = DispatchSpecificKey<UUID>()
     private let queue: DispatchSerialQueue
+    private let queueToken = UUID()
 
     public init(label: String = "dev.grannyswift.reminders.serial") {
-        self.queue = DispatchSerialQueue(label: label)
+        let serial = DispatchSerialQueue(label: label)
+        serial.setSpecific(key: Self.specificKey, value: queueToken)
+        self.queue = serial
     }
 
     public nonisolated var unownedExecutor: UnownedSerialExecutor {
         queue.asUnownedSerialExecutor()
+    }
+
+    /// Synchronously confines non-Sendable `EKEventStore` / `CRKReminderBridge` read paths onto this serial queue.
+    public nonisolated func performBlocking<T: Sendable>(_ body: @Sendable () throws -> T) rethrows -> T {
+        if DispatchQueue.getSpecific(key: Self.specificKey) == queueToken {
+            return try body()
+        }
+        return try queue.sync(execute: body)
     }
 
     /// Verifies that the caller is executing strictly on the dedicated `DispatchSerialQueue`.

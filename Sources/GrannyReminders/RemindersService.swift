@@ -11,6 +11,7 @@ public struct RemindersReadService: Sendable {
     private let dates: RemindersReadDates
 
     public init(
+        actor: RemindersSerialActor = RemindersSerialActor(),
         storesDirectory: URL? = nil,
         config: GrannyRemindersConfig? = nil,
         timeZone: TimeZone = .current,
@@ -28,7 +29,7 @@ public struct RemindersReadService: Sendable {
             "Library/Group Containers/group.com.apple.reminders/Container_v1/Stores", isDirectory: true
         )
         executor = RemindersReadExecutor(
-            directory: directory, dates: dates, policy: .init(config: config), permissions: permissions,
+            actor: actor, directory: directory, dates: dates, policy: .init(config: config), permissions: permissions,
             fallbackReader: fallbackReader, deletedReader: deletedReader
         )
     }
@@ -144,7 +145,7 @@ public struct RemindersWriteService: Sendable {
     public init(
         actor: RemindersSerialActor = RemindersSerialActor(),
         publicStore: (any RemindersPublicStore)? = nil,
-        privateStore: (any RemindersPrivateStore)? = LiveCRKRemindersPrivateStore(),
+        privateStore: (any RemindersPrivateStore)? = nil,
         geocoder: (any RemindersGeocoder)? = nil,
         contactResolver: ContactResolver? = nil,
         config: GrannyRemindersConfig? = nil,
@@ -153,7 +154,7 @@ public struct RemindersWriteService: Sendable {
     ) {
         self.actor = actor
         self.publicStore = publicStore
-        self.privateStore = privateStore
+        self.privateStore = privateStore ?? (publicStore == nil ? LiveCRKRemindersPrivateStore() : nil)
         self.geocoder = geocoder
         self.contactResolver = contactResolver
         self.config = config

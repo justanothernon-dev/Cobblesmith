@@ -207,8 +207,10 @@ extension RemindersCLI {
             host: WarmHostInvocation?
         ) throws -> PermissionHostOneShotResult {
             let config = try host?.context.config ?? GrannyConfigLoader.load()
-            let output = try RemindersReadService(config: config.reminders)
-                .export(format: format, options: flags.readOptions())
+            let output = try RemindersReadService(
+                actor: host?.services.remindersActor ?? RemindersSerialActor(),
+                config: config.reminders
+            ).export(format: format, options: flags.readOptions())
             if output.format.lowercased() == "csv", let csv = output.csvText {
                 let warnings = output.meta.warnings.map { "warning: \($0)\n" }.joined()
                 return .init(exitCode: 0, stdout: Data(csv.utf8), stderr: Data(warnings.utf8))

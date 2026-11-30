@@ -23,6 +23,7 @@ struct RemindersPublicWriteCoordinator: Sendable {
             due: request.due, start: request.start, alarms: request.alarms, recurrence: request.recurrence,
             recurrenceUntil: request.recurrenceUntil, recurrenceCount: request.recurrenceCount
         ), now: now(), timeZone: timeZone)
+        try validatePreAccessCreate(request, hasDue: schedule.due != nil)
         try await requireAccess()
         let location = try await resolveLocation(request.location)
         let list = try await destination(request)
@@ -33,9 +34,10 @@ struct RemindersPublicWriteCoordinator: Sendable {
             priority: priority, alarms: schedule.alarms + [location].compactMap { $0 },
             recurrence: schedule.recurrence, schemeCompatibleURL: plan?.webURL
         )
+        let changes = ReminderChanges.create(spec, listTitle: list?.title)
+            + ReminderChanges.privateCreate(plan, contact: request.messagingContact)
         let draft = ReminderReceiptDraft(
-            action: "create", title: title, list: list, schedule: schedule,
-            changes: ReminderChanges.create(spec, listTitle: list?.title)
+            action: "create", title: title, list: list, schedule: schedule, changes: changes
         )
         guard !request.dryRun else { return output("create", [draft.receipt(record: nil, dryRun: true)], dryRun: true) }
         return try await commit(draft: draft, plan: plan, fields: privateFields) { try $0.createReminder(spec) }
@@ -46,34 +48,28 @@ struct RemindersPublicWriteCoordinator: Sendable {
         guard privateFields.isEmpty || privateStore != nil else {
             throw RemindersPhase0.privateWriteUnavailable(privateFields)
         }
-        try RemindersPhase0.conflict([
-            (request.due != nil, request.clearDue), (request.start != nil, request.clearStart),
-            (request.notes != nil, request.clearNotes), (request.recurrence != nil, request.clearRecurrence),
-            (request.location != nil, request.clearLocation), (!request.alarms.isEmpty, request.clearAlarms)
-        ], "update")
         let priority = try RemindersPhase0.priority(request.priority)
         let newTitle = try request.newTitle.map(RemindersPhase0.title)
+        try validatePreAccessUpdate(request)
         try await requireAccess()
         let target = try await resolveTarget(request)
         let schedule = try RemindersPhase0.schedule(ReminderScheduleInput(
             due: request.due, clearDue: request.clearDue, start: request.start, alarms: request.alarms,
             recurrence: request.recurrence, recurrenceUntil: request.recurrenceUntil,
-            recurrenceCount: request.recurrenceCount, targetHasDue: target.dueDate != nil
+            recurrenceCount: request.recurrenceCount, clearRecurrence: request.clearRecurrence,
+            targetHasDue: target.dueDate != nil, targetHasRecurrence: target.recurrence != nil
         ), now: now(), timeZone: timeZone)
         let location = try await resolveLocation(request.location)
         let plan = try await prepare(request.privatePlan(target: target), fields: privateFields,
                                      contact: request.messagingContact, hasDue: !request.clearDue
                                         && (schedule.due != nil || target.dueDate != nil), target: target)
-        let spec = PublicReminderUpdateSpec(
-            title: newTitle, notes: request.notes, clearNotes: request.clearNotes, due: schedule.due,
-            clearDue: request.clearDue, start: schedule.start, clearStart: request.clearStart, priority: priority,
-            replaceDateAlarms: schedule.alarms.isEmpty ? nil : schedule.alarms, replaceLocationAlarm: location,
-            clearAlarms: request.clearAlarms, clearLocation: request.clearLocation,
-            preserveNonPublicTriggers: !request.clearAlarms, recurrence: schedule.recurrence,
-            clearRecurrence: request.clearRecurrence, schemeCompatibleURL: plan?.webURL,
-            clearURL: request.clearURLs || (request.replaceURLs != nil && plan?.webURL == nil)
+        let spec = makeUpdateSpec(
+            request, newTitle: newTitle, priority: priority, schedule: schedule,
+            extras: (location, plan)
         )
-        let changes = ReminderChanges.update(spec, before: target)
+        let publicChanges = ReminderChanges.update(spec, before: target)
+        let changes = publicChanges + ReminderChanges.privateUpdate(plan, contact: request.messagingContact,
+                                                                    before: target)
         guard !changes.isEmpty || plan != nil else {
             throw RemindersPhase0.usage("no_changes", "Pass at least one field to change.")
         }
@@ -83,9 +79,10 @@ struct RemindersPublicWriteCoordinator: Sendable {
         guard !request.dryRun else {
             return output("update", [draft.receipt(record: target, dryRun: true)], dryRun: true)
         }
-        return try await commit(draft: draft, plan: plan, fields: privateFields) {
-            if changes.isEmpty && spec.schemeCompatibleURL == nil && !spec.clearURL { return target }
-            return try $0.updateReminder(id: target.id, spec)
+        let touchesPublic = !publicChanges.isEmpty || spec.schemeCompatibleURL != nil || spec.clearURL
+        let preserve = (!request.clearAlarms && touchesPublic) ? target : nil
+        return try await commit(draft: draft, plan: plan, fields: privateFields, preserveTriggersFrom: preserve) {
+            touchesPublic ? try $0.updateReminder(id: target.id, spec) : target
         }
     }
 }
@@ -137,10 +134,59 @@ extension RemindersPublicWriteCoordinator {
         dryRun: Bool,
         exitCode: GrannyExitCode = .success
     ) -> RemindersWriteOutput {
-        let failed = receipts.count { $0.status == "failed" }
+        let uncertainCount = receipts.count { $0.status == "uncertain" }
+        let failed = receipts.count { $0.status == "failed" } + uncertainCount
         let meta = RemindersMeta(
             command: "reminders \(command)", partialFailure: failed > 0 && failed < receipts.count, dryRun: dryRun
         )
-        return RemindersWriteOutput(meta: meta, results: receipts, exitCode: failed > 0 ? .genericFailure : exitCode)
+        let resolvedExit: GrannyExitCode = uncertainCount > 0
+            ? .runtimeOrUncertainFailure
+            : (failed > 0 ? .genericFailure : exitCode)
+        return RemindersWriteOutput(meta: meta, results: receipts, exitCode: resolvedExit)
+    }
+
+    private func validatePreAccessCreate(_ request: ReminderCreateRequest, hasDue: Bool) throws {
+        if let location = request.location { try LocationInputGuard.validate(location) }
+        guard !request.privateFields.isEmpty else { return }
+        var prePlan = request.privatePlan(listId: "")
+        try prePlan.validate(hasDue: hasDue, now: now(), zone: timeZone)
+    }
+
+    private func validatePreAccessUpdate(_ request: ReminderUpdateRequest) throws {
+        try RemindersPhase0.conflict([
+            (request.due != nil, request.clearDue), (request.start != nil, request.clearStart),
+            (request.notes != nil, request.clearNotes), (request.recurrence != nil, request.clearRecurrence),
+            (request.location != nil, request.clearLocation), (!request.alarms.isEmpty, request.clearAlarms)
+        ], "update")
+        if let location = request.location { try LocationInputGuard.validate(location) }
+        if let due = request.due { _ = try RemindersDateParser.parse(due, now: now(), timeZone: timeZone) }
+        if let start = request.start { _ = try RemindersDateParser.parse(start, now: now(), timeZone: timeZone) }
+        for alarm in request.alarms { _ = try RemindersPhase0.alarm(alarm, now: now(), timeZone: timeZone) }
+        if let recurrence = request.recurrence {
+            _ = try RecurrenceBuilder.parse(
+                recurrence, until: request.recurrenceUntil, count: request.recurrenceCount, timeZone: timeZone
+            )
+        }
+        guard !request.privateFields.isEmpty else { return }
+        var prePlan = request.privatePlan(target: .init(id: "", title: "", listId: "", listTitle: ""))
+        try prePlan.validate(hasDue: !request.clearDue, now: now(), zone: timeZone)
+    }
+
+    private func makeUpdateSpec(
+        _ request: ReminderUpdateRequest,
+        newTitle: String?,
+        priority: String?,
+        schedule: ReminderSchedule,
+        extras: (location: ReminderAlarmRecord?, plan: PrivateReminderMutationPlan?)
+    ) -> PublicReminderUpdateSpec {
+        PublicReminderUpdateSpec(
+            title: newTitle, notes: request.notes, clearNotes: request.clearNotes, due: schedule.due,
+            clearDue: request.clearDue, start: schedule.start, clearStart: request.clearStart, priority: priority,
+            replaceDateAlarms: schedule.alarms.isEmpty ? nil : schedule.alarms, replaceLocationAlarm: extras.location,
+            clearAlarms: request.clearAlarms, clearLocation: request.clearLocation,
+            preserveNonPublicTriggers: !request.clearAlarms, recurrence: schedule.recurrence,
+            clearRecurrence: request.clearRecurrence, schemeCompatibleURL: extras.plan?.webURL,
+            clearURL: request.clearURLs || (request.replaceURLs != nil && extras.plan?.webURL == nil)
+        )
     }
 }

@@ -85,9 +85,8 @@ extension RemindersPublicWriteCoordinator {
     }
 
     func filterData(_ filter: ReminderSmartListFilterInput) async throws -> Data {
+        try SmartListFilterEncoder.validatePreAccess(filter)
         try await requireAccess()
-        guard filter.includeLists.count <= 1, filter.excludeLists.isEmpty, filter.relativeRange == nil,
-              !filter.untagged else { throw SmartListFilterEncoder.invalid }
         var spec = filter
         spec.includeLists = try await listIds(filter.includeLists, account: nil)
         if let input = spec.location, input.latitude == nil {

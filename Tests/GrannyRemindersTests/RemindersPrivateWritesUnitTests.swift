@@ -1,3 +1,4 @@
+import CReminderKit
 import Foundation
 import GrannyCore
 import GrannyReminders
@@ -111,9 +112,136 @@ struct RemindersPrivateWritesUnitTests {
 
     @Test(arguments: [
         "https://[::ffff:127.0.0.1]/", "http://x.localhost./", "https://198.51.100.3/",
-        "http://0x7f000001/", "http://100.64.1.2/", "https://user@public.example/"
+        "http://0x7f000001/", "http://100.64.1.2/", "https://user@public.example/",
+        "custombad://payload", "gopher://legacy.example/"
     ])
     func privateURLsAreRejected(_ raw: String) {
         #expect(throws: GrannyError.self) { _ = try ReminderURLValidator.validate(raw) }
+    }
+
+    @Test func phase0RejectsInvalidURLAndSmartListFilterBeforePermissionCheck() async throws {
+        let publicStore = FakePublicRemindersStore()
+        publicStore.status = .notDetermined
+        let service = RemindersWriteService(publicStore: publicStore, privateStore: FakePrivateRemindersStore())
+        await #expect {
+            _ = try await service.create(.init(title: "Test", urls: ["file:///etc/passwd"]))
+        } throws: { ($0 as? GrannyError)?.exitCode == .usageError }
+        await #expect {
+            _ = try await service.createSmartList(
+                title: "Test", filter: .init(includeLists: ["A", "B"])
+            )
+        } throws: { ($0 as? GrannyError)?.exitCode == .usageError }
+        let richChild = try ReminderSubtaskDraft.parse(#"{"title":"Child","priority":"high"}"#)
+        #expect(richChild.priority == "high")
+    }
+
+    @Test func privateDryRunChangesCaseInsensitiveTagsAndTriggerPreservation() async throws {
+        let publicStore = FakePublicRemindersStore()
+        let spy = TriggerPreservingPrivateSpy()
+        let service = RemindersWriteService(publicStore: publicStore, privateStore: spy)
+
+        let preview = try await service.update(.init(targetId: item, addTags: ["ops"], dryRun: true))
+        #expect(preview.results.first?.changes.contains { $0.field == "tags" } == true)
+
+        await #expect {
+            _ = try await service.restore(
+                id: "99999999-9999-4999-8999-000000000000", toList: "Studio Ops", dryRun: true
+            )
+        } throws: { ($0 as? GrannyError)?.exitCode == .notFound }
+
+        let removeLower = try await service.update(.init(targetId: item, removeTags: ["work"]))
+        #expect(removeLower.exitCode == .success && removeLower.results.first?.reminder?.tags.isEmpty == true)
+
+        spy.dropTriggersOnPublicSave = true
+        let rescheduled = try await service.update(.init(targetId: item, due: "2026-12-06 10:00"))
+        #expect(rescheduled.exitCode == .success)
+        #expect(spy.appliedPlan?.earlyReminder == "1d")
+        #expect(spy.appliedPlan?.messagingPhones == ["+14155550199"])
+    }
+}
+
+private final class TriggerPreservingPrivateSpy: RemindersPrivateStore, @unchecked Sendable {
+    var dropTriggersOnPublicSave = false
+    var appliedPlan: PrivateReminderMutationPlan?
+    private var detailsReadCount = 0
+
+    func preflightCapabilities(_ required: ReminderKitCapabilities) throws {}
+
+    func reminderDetails(_ item: ReminderRecord) throws -> ReminderRecord {
+        detailsReadCount += 1
+        if dropTriggersOnPublicSave && detailsReadCount > 1 { return item }
+        return ReminderRecord(
+            id: item.id, title: item.title, listId: item.listId, listTitle: item.listTitle,
+            dueDate: item.dueDate, tags: ["Work"],
+            earlyReminders: [ReminderEarlyAlertRecord(unit: "day", value: 1, label: "1d")],
+            messagingHandles: ["+14155550199"]
+        )
+    }
+
+    func applyReminderMutation(_ plan: PrivateReminderMutationPlan) throws -> ReminderRecord {
+        appliedPlan = plan
+        let keptTags = ["Work"].filter { existing in
+            !plan.removeTags.contains { $0.caseInsensitiveCompare(existing) == .orderedSame }
+        } + plan.addTags
+        return ReminderRecord(
+            id: plan.reminderId, title: "Updated", listId: plan.listId, listTitle: "Studio Ops",
+            dueDate: "2026-12-06T10:00:00Z", tags: keptTags,
+            earlyReminders: plan.earlyReminder.map {
+                [ReminderEarlyAlertRecord(unit: "day", value: 1, label: $0)]
+            } ?? [],
+            messagingHandles: plan.messagingPhones + plan.messagingEmails
+        )
+    }
+
+    func reorderReminder(id: String, listId: String, placement: ReminderPlacementSpec) throws -> [String] { [id] }
+    func cloneReminderTree(id: String, fromListId: String, toListId: String) throws
+        -> (newId: String, subtaskMap: [String: String]) { (id, [:]) }
+    func sharees(listId: String) throws -> [ReminderShareeRecord] { [] }
+    func sections(listId: String) throws -> [ReminderSectionSummary] { [] }
+    func createSection(title: String, listId: String) throws -> ReminderSectionSummary {
+        .init(id: "S1", title: title, listId: listId)
+    }
+    func renameSection(id: String, listId: String, title: String) throws -> ReminderSectionSummary {
+        .init(id: id, title: title, listId: listId)
+    }
+    func deleteSection(id: String, listId: String) throws {}
+    func reorderSection(id: String, listId: String, placement: ReminderPlacementSpec) throws
+        -> [ReminderSectionSummary] { [] }
+    func updateListAppearance(id: String, title: String?, appearance: ReminderListAppearanceInput) throws
+        -> ReminderListRecord { .init(id: id, title: title ?? "Ops") }
+    func setListPinned(id: String, pinned: Bool) throws {}
+    func groups() throws -> [ReminderGroupRecord] { [] }
+    func createGroup(title: String, account: String?, listIds: [String]) throws -> ReminderGroupRecord {
+        .init(id: "G1", title: title)
+    }
+    func renameGroup(id: String, title: String) throws -> ReminderGroupRecord { .init(id: id, title: title) }
+    func setListGroup(listId: String, groupId: String?) throws {}
+    func reorderGroupChildLists(groupId: String, orderedListIds: [String]) throws -> ReminderGroupRecord {
+        .init(id: groupId, title: "G", childListIds: orderedListIds)
+    }
+    func reorderGroup(id: String, account: String?, placement: ReminderPlacementSpec) throws
+        -> [ReminderGroupRecord] { [] }
+    func deleteGroup(id: String, deleteLists: Bool) throws {}
+    func smartLists() throws -> [(record: ReminderSmartListRecord, rawFilterData: Data?)] { [] }
+    func createSmartList(title: String, account: String?, filterData: Data,
+                         appearance: ReminderListAppearanceInput?) throws -> ReminderSmartListRecord {
+        .init(id: "SL1", title: title, kind: "custom", smartListType: "custom")
+    }
+    func updateSmartList(id: String, title: String?, filterData: Data?,
+                         appearance: ReminderListAppearanceInput?) throws -> ReminderSmartListRecord {
+        .init(id: id, title: title ?? "SL", kind: "custom", smartListType: "custom")
+    }
+    func deleteSmartList(id: String) throws {}
+    func setSmartListPinned(id: String, pinned: Bool) throws {}
+    func templates() throws -> [ReminderTemplateRecord] { [] }
+    func createTemplate(title: String, fromListId: String) throws -> ReminderTemplateRecord {
+        .init(id: "T1", title: title)
+    }
+    func applyTemplate(id: String, newListTitle: String, account: String?) throws -> ReminderListRecord {
+        .init(id: "L1", title: newListTitle)
+    }
+    func deleteTemplate(id: String) throws {}
+    func restoreDeletedReminder(id: String, toListId: String) throws -> ReminderRecord {
+        .init(id: id, title: "Restored", listId: toListId, listTitle: "Studio Ops")
     }
 }

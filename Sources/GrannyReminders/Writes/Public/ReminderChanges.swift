@@ -53,6 +53,78 @@ enum ReminderChanges {
         return changes
     }
 
+    static func privateCreate(_ plan: PrivateReminderMutationPlan?, contact: String?) -> [ReminderFieldChange] {
+        guard let plan else { return [] }
+        let fields: [(String, String?)] = [
+            ("flagged", plan.flagged.map(String.init)),
+            ("urgent", plan.urgent.map(String.init)),
+            ("earlyReminder", plan.earlyReminder),
+            ("section", plan.sectionId),
+            ("parent", plan.parentId),
+            ("tags", plan.addTags.isEmpty ? nil : plan.addTags.joined(separator: ", ")),
+            ("urls", plan.addURLs.isEmpty ? nil : plan.addURLs.joined(separator: ", ")),
+            ("images", plan.imagePaths.isEmpty ? nil : "\(plan.imagePaths.count) image(s)"),
+            ("subtasks", plan.subtasks.isEmpty ? nil : "\(plan.subtasks.count) subtask(s)"),
+            ("assign", plan.assignShareeId),
+            ("messagingContact", contact)
+        ]
+        return fields.compactMap { entry in entry.1.map { ReminderFieldChange(field: entry.0, after: $0) } }
+    }
+
+    static func privateUpdate(
+        _ plan: PrivateReminderMutationPlan?,
+        contact: String?,
+        before: ReminderRecord
+    ) -> [ReminderFieldChange] {
+        guard let plan else { return [] }
+        let entries: [ReminderFieldChange?] = [
+            diff("flagged", String(before.flagged), plan.flagged.map(String.init), when: plan.flagged != nil),
+            diff("urgent", String(before.urgent), plan.urgent.map(String.init), when: plan.urgent != nil),
+            diff("earlyReminder", before.earlyReminders.first?.label, plan.earlyReminder,
+                 when: plan.earlyReminder != nil || plan.clearEarlyReminder),
+            diff("section", before.section?.title ?? before.section?.id, plan.sectionId,
+                 when: plan.sectionId != nil || plan.clearSection),
+            diff("parent", before.parentId, plan.parentId, when: plan.parentId != nil || plan.promoteToTopLevel),
+            diff("tags", joined(before.tags), previewTags(plan, before: before.tags), when: hasTagEdit(plan)),
+            diff("urls", joined(before.richLinks), previewURLs(plan, before: before.richLinks), when: hasURLEdit(plan)),
+            diff("images", nil, "\(plan.imagePaths.count) image(s)", when: !plan.imagePaths.isEmpty),
+            diff("subtasks", nil, "\(plan.subtasks.count) subtask(s)", when: !plan.subtasks.isEmpty),
+            diff("assign", before.assignment?.assigneeId, plan.assignShareeId,
+                 when: plan.assignShareeId != nil || plan.clearAssignment),
+            diff("messagingContact", joined(before.messagingHandles), contact,
+                 when: contact != nil || plan.clearMessagingContact)
+        ]
+        return entries.compactMap { $0 }
+    }
+
+    private static func diff(_ field: String, _ old: String?, _ new: String?, when condition: Bool)
+        -> ReminderFieldChange? {
+        condition ? ReminderFieldChange(field: field, before: old, after: new) : nil
+    }
+
+    private static func joined(_ values: [String]) -> String? {
+        values.isEmpty ? nil : values.joined(separator: ", ")
+    }
+
+    private static func hasTagEdit(_ plan: PrivateReminderMutationPlan) -> Bool {
+        plan.clearTags || plan.replaceTags != nil || !plan.addTags.isEmpty || !plan.removeTags.isEmpty
+    }
+
+    private static func hasURLEdit(_ plan: PrivateReminderMutationPlan) -> Bool {
+        plan.clearURLs || plan.replaceURLs != nil || !plan.addURLs.isEmpty
+    }
+
+    private static func previewTags(_ plan: PrivateReminderMutationPlan, before: [String]) -> String? {
+        guard !plan.clearTags else { return nil }
+        let base = plan.replaceTags ?? (before + plan.addTags)
+        let kept = base.filter { tag in !plan.removeTags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }
+        return joined(kept)
+    }
+
+    private static func previewURLs(_ plan: PrivateReminderMutationPlan, before: [String]) -> String? {
+        plan.clearURLs ? nil : joined((plan.replaceURLs ?? before) + plan.addURLs)
+    }
+
     static func describe(_ alarm: ReminderAlarmRecord) -> String {
         switch alarm.kind {
         case "relative":

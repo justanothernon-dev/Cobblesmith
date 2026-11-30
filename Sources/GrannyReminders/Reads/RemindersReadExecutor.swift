@@ -2,6 +2,7 @@ import Foundation
 import GrannyCore
 
 struct RemindersReadExecutor {
+    let actor: RemindersSerialActor
     let directory: URL
     let dates: RemindersReadDates
     let policy: RemindersAccessPolicy
@@ -50,7 +51,9 @@ struct RemindersReadExecutor {
 
     func lists(includeAll: Bool) throws -> RemindersReadOutput<ReminderListRecord> {
         let source = try read(.lists)
-        let lists = source.snapshot.lists.unique(by: \.id).filter { includeAll || policy.allows($0) }
+        let lists = source.snapshot.lists.unique(by: \.id).filter {
+            !policy.isExcluded($0) && (includeAll || policy.allows($0))
+        }
         return source.output(lists, command: "lists")
     }
 
@@ -111,7 +114,10 @@ struct RemindersReadExecutor {
         guard (permissions?().reminders ?? LiveSystemEnvironment.remindersAuthorizationStatus()) == .granted else {
             throw Self.remindersRequired()
         }
-        let records = try (deletedReader ?? LiveDeletedRemindersReader()).fetchDeletedReminders()
+        let reader = deletedReader
+        let records = try actor.performBlocking {
+            try (reader ?? LiveDeletedRemindersReader()).fetchDeletedReminders()
+        }
         let visible = records.filter {
             policy.allows(.init(id: $0.listId ?? "", title: $0.listTitle ?? "", account: $0.account))
         }
@@ -146,13 +152,15 @@ struct RemindersReadExecutor {
                 exitCode: .permissionOrGuardBlocked, missingPermission: "full_disk_access", remediation: remediation
             )
         }
-        let snapshot: RemindersReadSnapshot
-        if let reader = fallbackReader {
-            let lists = try reader.fetchLists()
-            let records = content == .reminders ? try reader.fetchReminders(includeCompleted: includeCompleted) : []
-            snapshot = .init(lists: lists, reminders: records)
-        } else {
-            snapshot = try LimitedEventKitReader(dates: dates).snapshot(
+        let dates = dates
+        let fallback = fallbackReader
+        let snapshot: RemindersReadSnapshot = try actor.performBlocking {
+            if let reader = fallback {
+                let lists = try reader.fetchLists()
+                let records = content == .reminders ? try reader.fetchReminders(includeCompleted: includeCompleted) : []
+                return .init(lists: lists, reminders: records)
+            }
+            return try LimitedEventKitReader(dates: dates).snapshot(
                 includeCompleted: includeCompleted || content == .lists
             )
         }
@@ -198,7 +206,8 @@ extension RemindersReadExecutor {
         let lists = lists.unique(by: \.id)
         if let target = options.list { return [try policy.resolve(target, account: options.account, in: lists)] }
         return lists.filter {
-            (options.allLists || policy.allows($0))
+            !policy.isExcluded($0)
+                && (options.allLists || policy.allows($0))
                 && RemindersAccessPolicy.matchesAccount(options.account, name: $0.account)
         }
     }

@@ -52,19 +52,26 @@ extension RemindersPublicWriteCoordinator {
     private func moveInPlace(_ item: ReminderRecord, dest: ReminderListRecord, section: String?,
                              store: any RemindersPublicStore, privateStore: any RemindersPrivateStore)
         throws -> RemindersWriteOutput {
-        var moved = try store.moveReminderInPlace(id: item.id, toListId: dest.id)
+        var moved: ReminderRecord
         do {
-            guard moved.id == item.id, moved.listId == dest.id else { throw Self.moveMismatch }
-            if let section {
+            moved = try store.moveReminderInPlace(id: item.id, toListId: dest.id)
+        } catch let error as GrannyError where !error.retrySafe {
+            return uncertain(action: "move", id: item.id, committed: [], failed: ["move"], error: error)
+        }
+        guard moved.id == item.id, moved.listId == dest.id else {
+            return uncertain(action: "move", id: item.id, committed: ["move"], failed: ["readback"],
+                             error: Self.moveMismatch)
+        }
+        if let section {
+            do {
                 let plan = PrivateReminderMutationPlan(reminderId: moved.id, listId: dest.id, sectionId: section)
                 let saved = try privateStore.applyReminderMutation(plan)
                 try plan.verify(saved)
                 moved = moved.merging(privateFields: saved)
+            } catch {
+                return uncertain(action: "move", id: moved.id, committed: ["move"], failed: ["section"],
+                                 error: error)
             }
-        } catch {
-            return uncertain(
-                action: "move", id: item.id, committed: ["move"], failed: ["readback"],
-                error: error)
         }
         return output(
             "move",
@@ -91,19 +98,32 @@ extension RemindersPublicWriteCoordinator {
             return uncertain(action: "move", id: failure.id, committed: [], failed: ["clone"],
                              error: failure.failure, previousId: item.id)
         }
-        do {
-            guard clone.newId != item.id, UUID(uuidString: clone.newId) != nil,
-                Set(item.subtasks.map(\.id)).isSubset(of: Set(clone.subtaskMap.keys)),
-                Set(clone.subtaskMap.values).count == clone.subtaskMap.count
-            else { throw Self.moveMismatch }
-            if let section {
+        guard clone.newId != item.id, UUID(uuidString: clone.newId) != nil,
+            Set(item.subtasks.map(\.id)).isSubset(of: Set(clone.subtaskMap.keys)),
+            Set(clone.subtaskMap.values).count == clone.subtaskMap.count
+        else {
+            return uncertain(
+                action: "move", id: clone.newId, committed: ["clone"], failed: ["clone_verification"],
+                error: Self.moveMismatch, previousId: item.id
+            )
+        }
+        if let section {
+            do {
                 let plan = PrivateReminderMutationPlan(reminderId: clone.newId, listId: list.id, sectionId: section)
                 try plan.verify(privateStore.applyReminderMutation(plan))
+            } catch {
+                return uncertain(
+                    action: "move", id: clone.newId, committed: ["clone"],
+                    failed: ["section", "source_cleanup"], error: error, previousId: item.id
+                )
             }
+        }
+        do {
             try store.deleteReminder(id: item.id)
         } catch {
+            let committed = section == nil ? ["clone"] : ["clone", "section"]
             return uncertain(
-                action: "move", id: clone.newId, committed: ["clone"], failed: ["source_cleanup"],
+                action: "move", id: clone.newId, committed: committed, failed: ["source_cleanup"],
                 error: error, previousId: item.id)
         }
         return output(

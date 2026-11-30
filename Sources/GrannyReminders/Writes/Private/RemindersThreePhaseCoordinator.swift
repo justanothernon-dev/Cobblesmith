@@ -28,35 +28,99 @@ extension RemindersPublicWriteCoordinator {
     }
 
     func commit(
-        draft: ReminderReceiptDraft, plan: PrivateReminderMutationPlan?, fields: [String],
+        draft: ReminderReceiptDraft,
+        plan: PrivateReminderMutationPlan?,
+        fields: [String],
+        preserveTriggersFrom: ReminderRecord? = nil,
         publicWrite: @escaping @Sendable (any RemindersPublicStore) throws -> ReminderRecord
     ) async throws -> RemindersWriteOutput {
         try await run { store in
+            let priorDetails = try preserveTriggersFrom.flatMap { try privateStore?.reminderDetails($0) }
             let record: ReminderRecord
             do {
                 record = try publicWrite(store)
-            } catch let error as GrannyError where error.code == "reminder_save_unverified" {
-                let savedId = error.nextCommand?.split(separator: " ").last.map(String.init) ?? ""
+            } catch let error as GrannyError where !error.retrySafe {
+                let savedId = error.nextCommand?.split(separator: " ").last.map(String.init)
+                    ?? preserveTriggersFrom?.id ?? ""
                 return uncertain(
                     action: draft.action, id: savedId, committed: draft.changes.map(\.field),
                     failed: ["readback"] + fields, error: error
                 )
+            } catch let error as NativeUncertainWrite {
+                return uncertain(
+                    action: draft.action, id: error.id, committed: draft.changes.map(\.field),
+                    failed: ["readback"] + fields, error: error
+                )
             }
-            var full = record
-            if var plan, let privateStore {
-                plan.reminderId = record.id
-                plan.listId = record.listId
-                do {
-                    let saved = try privateStore.applyReminderMutation(plan)
-                    try plan.verify(saved)
-                    full = record.merging(privateFields: saved)
-                } catch {
-                    return uncertain(
-                        action: draft.action, id: record.id, committed: draft.changes.map(\.field),
-                        failed: fields, error: error)
-                }
+            return completePhase2(
+                record: record, draft: draft, plan: plan, fields: fields, priorDetails: priorDetails
+            )
+        }
+    }
+
+    private func completePhase2(
+        record: ReminderRecord,
+        draft: ReminderReceiptDraft,
+        plan: PrivateReminderMutationPlan?,
+        fields: [String],
+        priorDetails: ReminderRecord?
+    ) -> RemindersWriteOutput {
+        guard let privateStore else {
+            return output(draft.action, [draft.receipt(record: record, dryRun: false)], dryRun: false)
+        }
+        var effectivePlan = plan
+        var effectiveFields = fields
+        var full = record
+        do {
+            if let prior = priorDetails {
+                let afterPublic = try privateStore.reminderDetails(record)
+                full = record.merging(privateFields: afterPublic)
+                restoreDroppedTriggers(
+                    into: &effectivePlan, fields: &effectiveFields, record: record,
+                    prior: prior, afterPublic: afterPublic
+                )
+            }
+            if var toApply = effectivePlan {
+                toApply.reminderId = record.id
+                toApply.listId = record.listId
+                let saved = try privateStore.applyReminderMutation(toApply)
+                try toApply.verify(saved)
+                full = record.merging(privateFields: saved)
             }
             return output(draft.action, [draft.receipt(record: full, dryRun: false)], dryRun: false)
+        } catch {
+            let failed = effectiveFields.isEmpty ? ["trigger_preservation"] : effectiveFields
+            return uncertain(
+                action: draft.action, id: record.id, committed: draft.changes.map(\.field),
+                failed: failed, error: error
+            )
+        }
+    }
+
+    private func restoreDroppedTriggers(
+        into plan: inout PrivateReminderMutationPlan?,
+        fields: inout [String],
+        record: ReminderRecord,
+        prior: ReminderRecord,
+        afterPublic: ReminderRecord
+    ) {
+        if let priorEarly = prior.earlyReminders.first?.label,
+           record.dueDate != nil,
+           plan?.earlyReminder == nil,
+           plan?.clearEarlyReminder != true,
+           afterPublic.earlyReminders.isEmpty {
+            if plan == nil { plan = .init(reminderId: record.id, listId: record.listId) }
+            plan?.earlyReminder = priorEarly
+            if !fields.contains("early reminder") { fields.append("early reminder") }
+        }
+        if !prior.messagingHandles.isEmpty,
+           plan?.clearMessagingContact != true,
+           (plan?.messagingPhones.isEmpty ?? true) && (plan?.messagingEmails.isEmpty ?? true),
+           afterPublic.messagingHandles.isEmpty {
+            if plan == nil { plan = .init(reminderId: record.id, listId: record.listId) }
+            plan?.messagingPhones = prior.messagingHandles.filter { !$0.contains("@") }
+            plan?.messagingEmails = prior.messagingHandles.filter { $0.contains("@") }
+            if !fields.contains("messaging contact") { fields.append("messaging contact") }
         }
     }
 
@@ -65,10 +129,21 @@ extension RemindersPublicWriteCoordinator {
         previousId: String? = nil
     ) -> RemindersWriteOutput {
         let failure = (error as? NativeUncertainWrite)?.failure ?? RemindersRuntimeBridge.translateError(error)
+        let nextCommand: String?
+        if action == "create" || action == "update" {
+            nextCommand = id.isEmpty ? nil : "granny reminders update \(id) ..."
+        } else if action == "move", failed == ["source_cleanup"], let previousId {
+            nextCommand = "granny reminders delete \(previousId)"
+        } else if action == "move" {
+            let targetId = id.isEmpty ? (previousId ?? "") : id
+            nextCommand = targetId.isEmpty ? nil : "granny reminders get \(targetId)"
+        } else {
+            nextCommand = failure.nextCommand
+        }
         let receipt = ReminderWriteReceipt(
             action: action, status: "uncertain", id: id, previousId: previousId, retrySafe: false,
             moveMethod: previousId == nil ? nil : "clone_delete", committedFields: committed, failedFields: failed,
-            nextCommand: action == "create" || action == "update" ? "granny reminders update \(id) ..." : nil,
+            nextCommand: nextCommand,
             error: .init(code: failure.code, message: failure.message)
         )
         return output(action, [receipt], dryRun: false, exitCode: .runtimeOrUncertainFailure)
