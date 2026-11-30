@@ -14,11 +14,15 @@ extension PhotosService {
     }
 
     public func query(_ request: PhotosQueryRequest = PhotosQueryRequest()) throws -> PhotosOutput<PhotoAssetSummary> {
-        try read(libraryPath: request.libraryPath, command: "photos query") { catalog, _ in
-            let geo = try PhotosGeoFilter(near: request.near, radiusKm: request.radiusKm)
-            return try (catalog.captureQuery(request, geo: geo), geo)
+        let limit = request.limit ?? 25
+        guard limit > 0 else { throw invalidQuery("A page limit must be positive.") }
+        try request.validateScopeAndSize()
+        let cursor = try request.cursor.map { try PhotoPageCursor(token: $0, sort: request.sort) }
+        let geo = try PhotosGeoFilter(near: request.near, radiusKm: request.radiusKm)
+        return try read(libraryPath: request.libraryPath, command: "photos query") { catalog, _ in
+            try catalog.captureQuery(request, geo: geo, cursor: cursor, limit: limit)
         } finish: { captured, library in
-            try captured.0.page(request: request, geo: captured.1, library: library)
+            try captured.page(request: request, geo: geo, library: library)
         }
     }
 
@@ -169,10 +173,9 @@ private struct PhotoDetailSnapshot {
 }
 
 extension PhotosCatalog {
-    func captureQuery(_ request: PhotosQueryRequest, geo: PhotosGeoFilter?) throws -> PhotoQuerySnapshot {
-        let limit = request.limit ?? 25
-        guard limit > 0 else { throw invalidQuery("A page limit must be positive.") }
-        let cursor = try request.cursor.map(PhotoPageCursor.init(token:))
+    func captureQuery(
+        _ request: PhotosQueryRequest, geo: PhotosGeoFilter?, cursor: PhotoPageCursor?, limit: Int
+    ) throws -> PhotoQuerySnapshot {
         let text = request.text.map(textPredicate)
         var filter = try filter(for: request, geo: geo)
         if let place = request.place, !place.isEmpty { filter.add("\(schema.placeProjection) IS NOT NULL") }
@@ -183,7 +186,7 @@ extension PhotosCatalog {
         }
         if matchSavedText || request.label != nil || request.place != nil || geo != nil {
             let matchPlace = matchSavedText || request.place != nil
-            let candidates = try captureCandidates(filter, text: text, matchPlace: matchPlace)
+            let candidates = try captureCandidates(filter, text: text, matchPlace: matchPlace, sort: request.sort)
             return .rich(candidates, cursor, limit)
         }
         let countSQL = "SELECT count(*) AS total \(assetJoins) WHERE \(filter.sql)"
@@ -192,10 +195,10 @@ extension PhotosCatalog {
         let pageLimit = request.all || limit == Int.max ? "" : "LIMIT \(limit + 1)"
         let sql = """
             \(assetProjection) \(assetJoins) WHERE \(filter.sql)
-            ORDER BY \(PhotosModelConstants.sort) \(pageLimit)
+            ORDER BY \(request.sort.orderBy) \(pageLimit)
             """
         let entries = try store.rows(sql, filter.arguments) { row in
-            try (PhotoAssetSummary(row: row), PhotoPageCursor(row: row))
+            try (PhotoAssetSummary(row: row), PhotoPageCursor(row: row, sort: request.sort))
         }
         let more = !request.all && entries.count > limit
         let page = more ? entries.dropLast() : entries[...]
@@ -204,16 +207,16 @@ extension PhotosCatalog {
     }
 
     private func captureCandidates(
-        _ filter: PhotoFilter, text: PhotoFilter?, matchPlace: Bool
+        _ filter: PhotoFilter, text: PhotoFilter?, matchPlace: Bool, sort: PhotoQuerySort
     ) throws -> PhotoQueryCandidates {
         let archive = matchPlace ? schema.placeProjection : "NULL"
         let sql = """
             \(assetProjection), \(archive) AS placeArchive, \(text?.sql ?? "1") AS matchesText
-            \(assetJoins) WHERE \(filter.sql) ORDER BY \(PhotosModelConstants.sort)
+            \(assetJoins) WHERE \(filter.sql) ORDER BY \(sort.orderBy)
             """
         let entries = try store.rows(sql, (text?.arguments ?? []) + filter.arguments) { row in
             try PhotoQueryCandidate(
-                asset: PhotoAssetSummary(row: row), cursor: PhotoPageCursor(row: row),
+                asset: PhotoAssetSummary(row: row), cursor: PhotoPageCursor(row: row, sort: sort),
                 placeArchive: row.blob("placeArchive"), matchesText: row.integer("matchesText") == 1
             )
         }
@@ -258,6 +261,7 @@ extension PhotosCatalog {
             filter.add(bounds.sql, bounds.values)
         }
         try filter.addMediaAndDates(request, schema: schema)
+        filter.addScopeAndSize(request, schema: schema)
         return filter
     }
 
@@ -299,6 +303,20 @@ private func invalidQuery(_ message: String) -> GrannyError {
     GrannyError(code: "invalid_query", message: message, exitCode: .usageError)
 }
 
+private extension PhotosQueryRequest {
+    func validateScopeAndSize() throws {
+        if let scope, let shared, scope.isShared != shared {
+            throw invalidQuery("The selected scope conflicts with the shared filter.")
+        }
+        guard (minBytes ?? 0) >= 0, (maxBytes ?? 0) >= 0 else {
+            throw invalidQuery("File size bounds must be nonnegative.")
+        }
+        if let minBytes, let maxBytes, minBytes > maxBytes {
+            throw invalidQuery("The minimum file size must be at most the maximum file size.")
+        }
+    }
+}
+
 private struct PhotoFilter {
     var sql = "a.ZTRASHEDSTATE = 0"
     var arguments: [String] = []
@@ -309,12 +327,35 @@ private struct PhotoFilter {
     }
 
     mutating func continueAfter(_ cursor: PhotoPageCursor) {
-        if let date = cursor.date {
-            add("(a.ZDATECREATED < ? OR (a.ZDATECREATED = ? AND a.ZUUID > ?) OR a.ZDATECREATED IS NULL)",
-                [String(date), String(date), cursor.uuid])
+        let date = dateContinuation(cursor)
+        guard cursor.sort == .size else { add(date.sql, date.arguments); return }
+        let column = PhotosModelConstants.originalFileSize
+        if let size = cursor.size {
+            add("(\(column) < CAST(? AS INTEGER) OR \(column) IS NULL "
+                + "OR (\(column) = CAST(? AS INTEGER) AND \(date.sql)))", [String(size), String(size)] + date.arguments)
         } else {
-            add("(a.ZDATECREATED IS NULL AND a.ZUUID > ?)", [cursor.uuid])
+            add("(\(column) IS NULL AND \(date.sql))", date.arguments)
         }
+    }
+
+    private func dateContinuation(_ cursor: PhotoPageCursor) -> (sql: String, arguments: [String]) {
+        if let date = cursor.date {
+            return ("(a.ZDATECREATED < ? OR (a.ZDATECREATED = ? AND a.ZUUID > ?) OR a.ZDATECREATED IS NULL)",
+                    [String(date), String(date), cursor.uuid])
+        }
+        return ("(a.ZDATECREATED IS NULL AND a.ZUUID > ?)", [cursor.uuid])
+    }
+
+    mutating func addScopeAndSize(_ request: PhotosQueryRequest, schema: PhotosSchemaResolver) {
+        let scope = PhotosModelConstants.assetScope(schema.bundleScopeProjection)
+        if let requestedScope = request.scope {
+            add("\(scope) = ?", [requestedScope.rawValue])
+        } else if let shared = request.shared {
+            add("\(scope) \(shared ? "!=" : "=") ?", [PhotoAssetScope.personal.rawValue])
+        }
+        let size = PhotosModelConstants.originalFileSize
+        if let minimum = request.minBytes { add("\(size) >= CAST(? AS INTEGER)", [String(minimum)]) }
+        if let maximum = request.maxBytes { add("\(size) <= CAST(? AS INTEGER)", [String(maximum)]) }
     }
 
     mutating func addMediaAndDates(_ request: PhotosQueryRequest, schema: PhotosSchemaResolver) throws {

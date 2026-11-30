@@ -67,7 +67,7 @@ public struct PhotosOutput<Item: Codable & Sendable & Equatable>: Sendable, Equa
     public let meta: PhotosMeta
     package var preservedFalseKeys: Set<String> {
         ["isSystemLibrary", "isBurstPick", "exists", "degraded", "dryRun", "retrySafe",
-         "flashFired", "downloadedFromCloud"]
+         "flashFired", "downloadedFromCloud", "isShared"]
     }
 
     public let results: [Item]
@@ -176,6 +176,21 @@ public struct PhotoAlbumInfo: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Where a Media Asset came from in the Photo Library.
+public enum PhotoAssetScope: String, Codable, Sendable, Equatable {
+    case personal
+    case sharedAlbum = "shared_album"
+    case syndicated
+
+    var isShared: Bool { self != .personal }
+}
+
+/// Ordering of Media Assets returned by `granny photos query`.
+public enum PhotoQuerySort: String, Codable, Sendable, Equatable {
+    case date
+    case size
+}
+
 /// Compact Media Asset summary returned by `granny photos query`.
 public struct PhotoAssetSummary: Codable, Sendable, Equatable, Identifiable {
     public let id: String
@@ -198,6 +213,9 @@ public struct PhotoAssetSummary: Codable, Sendable, Equatable, Identifiable {
     public let isBurst: Bool
     public let burstCount: Int?
     public let location: PhotoCoordinate?
+    public let scope: PhotoAssetScope
+    public let isShared: Bool
+    public let originalFileSize: Int64?
 
     public init(
         id: String,
@@ -219,7 +237,10 @@ public struct PhotoAssetSummary: Codable, Sendable, Equatable, Identifiable {
         isEdited: Bool = false,
         isBurst: Bool = false,
         burstCount: Int? = nil,
-        location: PhotoCoordinate? = nil
+        location: PhotoCoordinate? = nil,
+        scope: PhotoAssetScope = .personal,
+        isShared: Bool = false,
+        originalFileSize: Int64? = nil
     ) {
         self.id = id
         self.filename = filename
@@ -241,11 +262,42 @@ public struct PhotoAssetSummary: Codable, Sendable, Equatable, Identifiable {
         self.isBurst = isBurst
         self.burstCount = burstCount
         self.location = location
+        self.scope = scope
+        self.isShared = isShared
+        self.originalFileSize = originalFileSize
     }
 }
 extension PhotoAssetSummary {
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        id = try fields.decode(String.self, forKey: .id)
+        filename = try fields.decode(String.self, forKey: .filename)
+        originalFilename = try fields.decodeIfPresent(String.self, forKey: .originalFilename)
+        mediaKind = try fields.decode(String.self, forKey: .mediaKind)
+        uti = try fields.decodeIfPresent(String.self, forKey: .uti)
+        subtypes = try fields.decode([String].self, forKey: .subtypes)
+        creationDate = try fields.decodeIfPresent(Date.self, forKey: .creationDate)
+        width = try fields.decodeIfPresent(Int.self, forKey: .width)
+        height = try fields.decodeIfPresent(Int.self, forKey: .height)
+        duration = try fields.decodeIfPresent(Double.self, forKey: .duration)
+        title = try fields.decodeIfPresent(String.self, forKey: .title)
+        caption = try fields.decodeIfPresent(String.self, forKey: .caption)
+        keywords = try fields.decode([String].self, forKey: .keywords)
+        rating = try fields.decodeIfPresent(Int.self, forKey: .rating)
+        isFavorite = try fields.decode(Bool.self, forKey: .isFavorite)
+        isHidden = try fields.decode(Bool.self, forKey: .isHidden)
+        isEdited = try fields.decode(Bool.self, forKey: .isEdited)
+        isBurst = try fields.decode(Bool.self, forKey: .isBurst)
+        burstCount = try fields.decodeIfPresent(Int.self, forKey: .burstCount)
+        location = try fields.decodeIfPresent(PhotoCoordinate.self, forKey: .location)
+        scope = try fields.decodeIfPresent(PhotoAssetScope.self, forKey: .scope) ?? .personal
+        isShared = try fields.decodeIfPresent(Bool.self, forKey: .isShared) ?? scope.isShared
+        originalFileSize = try fields.decodeIfPresent(Int64.self, forKey: .originalFileSize)
+    }
+
     init(row: PhotoSQLRow) throws {
         guard let uuid = row.string("ZUUID"), let filename = row.string("ZFILENAME"),
+              let scope = row.string("assetScope").flatMap(PhotoAssetScope.init(rawValue:)),
               let json = row.string("keywords"),
               let keywords = try? JSONDecoder().decode([String].self, from: Data(json.utf8)) else {
             throw PhotosSchemaResolver.unsupported("Could not decode Media Asset metadata.")
@@ -264,7 +316,8 @@ extension PhotoAssetSummary {
             keywords: keywords, rating: row.integer("rating"), isFavorite: row.integer("ZFAVORITE") == 1,
             isHidden: (row.integer("ZHIDDEN") ?? 0) != 0, isEdited: (row.integer("ZADJUSTMENTSSTATE") ?? 0) != 0,
             isBurst: row.string("ZAVALANCHEUUID") != nil, burstCount: row.integer("burstCount"),
-            location: PhotosModelConstants.coordinate(row)
+            location: PhotosModelConstants.coordinate(row), scope: scope, isShared: scope.isShared,
+            originalFileSize: row.integer64("ZORIGINALFILESIZE")
         )
     }
 }

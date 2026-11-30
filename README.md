@@ -86,12 +86,15 @@ Give `get` an ID copied from the corresponding results. For an Event in a recurr
 ```bash
 granny photos libraries
 granny photos query --text "harbor" --favorite --limit 10
+granny photos query --scope personal --min-bytes 1000000 --sort size --limit 10
 granny photos get <asset-id>
 granny photos export <asset-id> --variant preview --out ./previews
 granny photos import ./incoming --album "Review" --dry-run
 ```
 
 Reads need Full Disk Access. Use `libraries --search-root` to discover Photo Libraries and `libraries --library <path>` to inspect a specific bundle. `query`, `get`, `albums`, and `people` also accept `--library`. `export`, `import`, `edit`, and `album` need Photos Read/Write access and Full Disk Access to verify the System Photo Library. There is no `delete`; gather candidates in a user Album and delete them in Apple Photos. See `granny photos --help` for subcommands.
+
+`query` includes all asset scopes by default. Use `--scope` for one scope, `--shared` for Shared Album and syndicated assets, or `--no-shared` for personal assets. `--min-bytes` and `--max-bytes` include their endpoints and require a known original file size. `--sort size` lists the largest originals first and assets with unknown size last. Pass `meta.nextCursor` to `--cursor` with the same query options to fetch the next page.
 
 ## Transcribe audio and video
 
