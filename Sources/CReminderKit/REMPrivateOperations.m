@@ -239,9 +239,11 @@ static CRKDeletedReminderDTO *CRKDeletedRecord(id row, id store, id account, NSM
             ? listID
             : [NSClassFromString(@"REMObjectID")
                 objectIDWithURL:[NSURL URLWithString:[@"x-apple-reminderkit://REMCDList/" stringByAppendingString:listUUID]]];
-        id list = [store fetchListIncludingMarkedForDeleteWithObjectID:listObjID error:NULL];
-        listName = [[list storage] name] ?: @"";
-        listNames[listUUID] = listName;
+        // A failed source-list read leaves the name unknown, never an empty title that list exclusions would allow.
+        NSError *listError = nil;
+        id list = [store fetchListIncludingMarkedForDeleteWithObjectID:listObjID error:&listError];
+        listName = (list && !listError) ? [[list storage] name] : nil;
+        if (listName) { listNames[listUUID] = listName; }
     }
     NSString *parentUUID = CRKDeletedUUID(CRKDeletedValue(row, @"parentReminderID", NSDictionary.class));
     NSArray *children = CRKDeletedValue(row, @"subtasks", NSArray.class);
@@ -1274,6 +1276,25 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
                                            error:(NSError * _Nullable * _Nullable)error {
     return CRKOperation(self, CRKCapabilityCoreStoreReads, error, ^id(id store) {
         return CRKReminderRecord(store, reminderUUID, listUUID);
+    });
+}
+
+- (nullable NSDictionary<NSString *, NSString *> *)nativeUUIDsForReminderUUIDs:(NSArray<NSString *> *)reminderUUIDs
+                                                                   inListUUIDs:(NSArray<NSString *> *)listUUIDs
+                                                                         error:(NSError * _Nullable * _Nullable)error {
+    return CRKOperation(self, CRKCapabilityCoreStoreReads, error, ^id(id store) {
+        CRKExpect(reminderUUIDs.count == listUUIDs.count, @"paired Reminder and list identifiers");
+        NSMutableDictionary *natives = [NSMutableDictionary dictionary];
+        for (NSUInteger index = 0; index < reminderUUIDs.count; index++) {
+            @try {
+                NSString *native = CRKUUID(CRKReminderInList(store, reminderUUIDs[index], listUUIDs[index]));
+                if (native) { natives[reminderUUIDs[index]] = native; }
+            } @catch (CRKOperationFailure *failure) {
+                NSError *cause = failure.userInfo[NSUnderlyingErrorKey];
+                if (cause.code != CRKErrorObjectNotFound) { @throw; }
+            }
+        }
+        return [natives copy];
     });
 }
 

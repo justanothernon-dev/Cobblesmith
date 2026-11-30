@@ -121,9 +121,7 @@ struct RemindersReadExecutor {
         let records = try actor.performBlocking {
             try (reader ?? LiveDeletedRemindersReader()).fetchDeletedReminders()
         }
-        let visible = records.filter {
-            policy.allows(.init(id: $0.listId ?? "", title: $0.listTitle ?? "", account: $0.account))
-        }
+        let visible = records.filter(policy.allowsDeleted)
         return .init(meta: .init(command: "deleted", fidelity: .reminderKitDeleted), results: visible)
     }
 

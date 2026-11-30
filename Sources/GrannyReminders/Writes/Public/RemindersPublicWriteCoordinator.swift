@@ -125,22 +125,18 @@ extension RemindersPublicWriteCoordinator {
                 && (request.targetId != nil || policy.allows(.init(id: item.listId, title: item.listTitle)))
         }
         let target: ReminderRecord
-        do {
+        if let rawId = request.targetId, request.matchTitle == nil {
+            target = try await run { _ in
+                var index = RemindersSplitIdentityIndex(items: scoped, privateStore: privateStore)
+                return try index.reminder(id: rawId)
+            }
+        } else {
             target = try RemindersWriteTargets.reminder(
                 id: request.targetId, title: request.matchTitle, listId: listId, in: scoped
             )
-        } catch let error as GrannyError where error.code == "not_found" && request.targetId != nil {
-            guard let rawId = request.targetId, let resolved = try await resolveSplitId(rawId, listId: listId),
-                  let alias = resolved.aliasId else { throw error }
-            target = try RemindersWriteTargets.reminder(id: alias, in: scoped)
         }
         try policy.requireAllowed(.init(id: target.listId, title: target.listTitle, account: target.account))
         return target
-    }
-
-    func resolveSplitId(_ rawId: String, listId: String?) async throws -> (nativeId: String, aliasId: String?)? {
-        guard let privateStore else { return nil }
-        return try await run { _ in try? privateStore.resolveCanonicalAndAliasIds(rawId, listId: listId) }
     }
 
     func output(

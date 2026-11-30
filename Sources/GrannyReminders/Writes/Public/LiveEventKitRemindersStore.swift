@@ -120,9 +120,10 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
             } catch {
                 throw uncertainOp(id, detail: "removing Reminder", error: error)
             }
-            if (try? find(store, id: id)) != nil {
-                throw unverified(id, detail: "remained present after deletion")
+            let doubt = ReminderReadbackMatching.deletionDoubt(notFoundCode: "reminder_not_found") {
+                _ = try find(store, id: id)
             }
+            if let doubt { throw unverified(id, detail: doubt) }
         }
     }
 
@@ -155,7 +156,8 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
                 throw uncertainOp(candidateId, detail: "saving Reminder List", error: error)
             }
             let savedId = RemindersIdentifier.normalizeUUID(list.calendarIdentifier) ?? list.calendarIdentifier
-            guard let reloaded = try? calendar(store, id: savedId), reloaded.title == title else {
+            guard let reloaded = try? calendar(store, id: savedId), reloaded.title == title,
+                  listColorPersisted(color, on: reloaded) else {
                 throw unverified(savedId, detail: "created list differed on readback")
             }
             return EventKitReminderMapping.listRecord(from: reloaded, openCount: 0)
@@ -172,7 +174,8 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
             } catch {
                 throw uncertainOp(id, detail: "updating Reminder List", error: error)
             }
-            guard let reloaded = try? calendar(store, id: id), title == nil || reloaded.title == title else {
+            guard let reloaded = try? calendar(store, id: id), title == nil || reloaded.title == title,
+                  listColorPersisted(color, on: reloaded) else {
                 throw unverified(id, detail: "updated list differed on readback")
             }
             return EventKitReminderMapping.listRecord(from: reloaded, openCount: 0)
@@ -187,9 +190,10 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
             } catch {
                 throw uncertainOp(id, detail: "removing Reminder List", error: error)
             }
-            if (try? calendar(store, id: id)) != nil {
-                throw unverified(id, detail: "list remained present after deletion")
+            let doubt = ReminderReadbackMatching.deletionDoubt(notFoundCode: "list_not_found") {
+                _ = try calendar(store, id: id)
             }
+            if let doubt { throw unverified(id, detail: "list " + doubt) }
         }
     }
 }
@@ -270,6 +274,12 @@ extension LiveEventKitRemindersStore {
         }
         throw GrannyError(code: "list_not_found", message: "No Reminder List has identifier \(id).",
                           exitCode: .notFound)
+    }
+
+    private func listColorPersisted(_ requested: String?, on list: EKCalendar) -> Bool {
+        ReminderReadbackMatching.listColor(
+            requested: requested, savedHex: EventKitReminderMapping.colorHex(list.cgColor)
+        )
     }
 
     private func source(_ store: EKEventStore, account: String?) throws -> EKSource {

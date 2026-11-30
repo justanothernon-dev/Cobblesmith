@@ -54,26 +54,8 @@ extension RemindersPublicWriteCoordinator {
                     ?? preserveTriggersFrom?.id ?? ""
                 let canonicalId = (try? privateStore?.resolveCanonicalAndAliasIds(rawSavedId, listId: nil))?.nativeId
                     ?? rawSavedId
-                var failed = draft.publicFields + fields
-                if let prior = priorDetails, let privateStore, !canonicalId.isEmpty {
-                    let probe = ReminderRecord(
-                        id: canonicalId, title: prior.title, listId: prior.listId,
-                        listTitle: prior.listTitle, dueDate: prior.dueDate
-                    )
-                    if let afterPublic = try? privateStore.reminderDetails(probe) {
-                        var recoveryPlan: PrivateReminderMutationPlan?
-                        var recoveryFields: [String] = []
-                        restoreDroppedTriggers(
-                            into: &recoveryPlan, fields: &recoveryFields, record: probe,
-                            prior: prior, afterPublic: afterPublic
-                        )
-                        if let toRestore = recoveryPlan {
-                            if (try? privateStore.applyReminderMutation(toRestore)) == nil {
-                                failed.append("trigger_preservation")
-                            }
-                        }
-                    }
-                }
+                let failed = draft.publicFields + fields
+                    + unprovenTriggerFields(prior: priorDetails, canonicalId: canonicalId)
                 return uncertain(
                     action: draft.action,
                     id: canonicalId,
@@ -91,6 +73,29 @@ extension RemindersPublicWriteCoordinator {
                 record: record, draft: draft, plan: plan, fields: fields, priorDetails: priorDetails
             )
         }
+    }
+
+    /// After an uncertain public save, inspects the Reminder and restores triggers the save dropped. Returns
+    /// `trigger_preservation` when restoring fails, or when a Reminder that carried Early Reminders or messaging
+    /// handles cannot be inspected at all, so the receipt never implies those triggers survived.
+    private func unprovenTriggerFields(prior: ReminderRecord?, canonicalId: String) -> [String] {
+        guard let prior, let privateStore else { return [] }
+        let probe = ReminderRecord(
+            id: canonicalId, title: prior.title, listId: prior.listId,
+            listTitle: prior.listTitle, dueDate: prior.dueDate
+        )
+        guard !canonicalId.isEmpty, let afterPublic = try? privateStore.reminderDetails(probe) else {
+            return prior.earlyReminders.isEmpty && prior.messagingHandles.isEmpty ? [] : ["trigger_preservation"]
+        }
+        var recoveryPlan: PrivateReminderMutationPlan?
+        var recoveryFields: [String] = []
+        restoreDroppedTriggers(
+            into: &recoveryPlan, fields: &recoveryFields, record: probe, prior: prior, afterPublic: afterPublic
+        )
+        if let toRestore = recoveryPlan, (try? privateStore.applyReminderMutation(toRestore)) == nil {
+            return ["trigger_preservation"]
+        }
+        return []
     }
 
     private func completePhase2(

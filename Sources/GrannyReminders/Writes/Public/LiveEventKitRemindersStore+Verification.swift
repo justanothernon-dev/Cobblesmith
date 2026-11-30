@@ -76,21 +76,7 @@ extension LiveEventKitRemindersStore {
     }
 
     private func containsAlarms(_ expected: [ReminderAlarmRecord], in actual: [ReminderAlarmRecord]) -> Bool {
-        expected.allSatisfy { wanted in actual.contains { alarmMatches(wanted, actual: $0) } }
-    }
-
-    private func alarmMatches(_ expected: ReminderAlarmRecord, actual: ReminderAlarmRecord) -> Bool {
-        guard expected.kind == actual.kind else { return false }
-        switch expected.kind {
-        case "relative":
-            return expected.relativeOffsetSeconds == actual.relativeOffsetSeconds
-        case "location":
-            return expected.proximity == actual.proximity
-                && abs((expected.latitude ?? 0) - (actual.latitude ?? 0)) < 0.0001
-                && abs((expected.longitude ?? 0) - (actual.longitude ?? 0)) < 0.0001
-        default:
-            return expected.absoluteDate == actual.absoluteDate
-        }
+        expected.allSatisfy { wanted in actual.contains { ReminderReadbackMatching.alarm(wanted, actual: $0) } }
     }
 
     private func matchesDate(_ expected: ParsedReminderDate?, actual: DateComponents?) -> Bool {

@@ -276,4 +276,9 @@ public struct RemindersWriteOutput: Sendable, Equatable {
         self.results = results
         self.exitCode = exitCode
     }
+
+    /// Empty arrays the CLI keeps in JSON: an Uncertain Write always states what it committed, even nothing.
+    public var preservedEmptyArrayKeys: Set<String> {
+        results.contains { $0.status == "uncertain" } ? ["committedFields"] : []
+    }
 }

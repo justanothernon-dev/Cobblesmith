@@ -95,6 +95,8 @@ public struct PrivateReminderMutationPlan: Sendable, Equatable {
 public protocol RemindersPrivateStore: Sendable {
     func reminderDetails(_ item: ReminderRecord) throws -> ReminderRecord
     func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws -> (nativeId: String, aliasId: String?)?
+    /// Maps each item's public identifier to its native `ReminderKit` UUID, leaving out items it cannot find.
+    func nativeIdentifiers(for items: [ReminderRecord]) throws -> [String: String]
     func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord
     func preflightCapabilities(_ required: ReminderKitCapabilities) throws
     func applyReminderMutation(_ plan: PrivateReminderMutationPlan) throws -> ReminderRecord
@@ -176,4 +178,11 @@ public extension RemindersPrivateStore {
     func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws
         -> (nativeId: String, aliasId: String?)? { nil }
     func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord { list }
+    func nativeIdentifiers(for items: [ReminderRecord]) throws -> [String: String] {
+        var natives: [String: String] = [:]
+        for item in items {
+            natives[item.id] = (try? resolveCanonicalAndAliasIds(item.id, listId: item.listId))?.nativeId
+        }
+        return natives
+    }
 }

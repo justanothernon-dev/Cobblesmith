@@ -99,16 +99,10 @@ extension RemindersPublicWriteCoordinator {
         }
         return try await run { _ in
             var seen = Set<String>()
+            var index = RemindersSplitIdentityIndex(items: items, privateStore: privateStore)
             return request.targets.compactMap { raw in
                 do {
-                    let item: ReminderRecord
-                    do {
-                        item = try RemindersWriteTargets.reminder(id: raw, in: items)
-                    } catch let error as GrannyError where error.code == "not_found" {
-                        guard let resolved = try? privateStore?.resolveCanonicalAndAliasIds(raw, listId: nil),
-                              let alias = resolved.aliasId else { throw error }
-                        item = try RemindersWriteTargets.reminder(id: alias, in: items)
-                    }
+                    let item = try index.reminder(id: raw)
                     try policy.requireAllowed(.init(id: item.listId, title: item.listTitle, account: item.account))
                     return seen.insert(item.id).inserted ? (raw, .success(item)) : nil
                 } catch {

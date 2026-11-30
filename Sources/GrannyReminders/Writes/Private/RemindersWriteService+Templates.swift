@@ -64,9 +64,7 @@ extension RemindersWriteService {
             let trashed = try RemindersPublicWriteCoordinator.match(
                 uuid, in: store.deletedReminders(), id: \.id, title: \.title
             )
-            try writes.policy.requireAllowed(
-                .init(id: trashed.listId ?? "", title: trashed.listTitle ?? "", account: trashed.account)
-            )
+            try writes.policy.requireAllowedDeleted(trashed)
             if dryRun {
                 return result.receipt(id: trashed.id, title: trashed.title)
             }

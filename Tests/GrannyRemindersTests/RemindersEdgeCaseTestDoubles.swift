@@ -1,0 +1,155 @@
+import CReminderKit
+import Foundation
+import GrannyCore
+import GrannyReminders
+
+/// Private store double whose records carry a native identifier distinct from their public alias.
+final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendable {
+    typealias DetailsHook = (ReminderRecord, Int) throws -> ReminderRecord?
+
+    let base = FakePrivateRemindersStore()
+    var nativeByAlias: [String: String] = [:]
+    var detailsHook: DetailsHook?
+    var detailsCalls = 0
+    var preflights: [ReminderKitCapabilities] = []
+    var lastPlan: PrivateReminderMutationPlan?
+    var lastReorderPlacement: ReminderPlacementSpec?
+    var trash: [DeletedReminderRecord] = []
+    var extraGroups: [ReminderGroupRecord] = []
+    var deletedGroupIds: [String] = []
+
+    func reminderDetails(_ item: ReminderRecord) throws -> ReminderRecord {
+        detailsCalls += 1
+        if let hooked = try detailsHook?(item, detailsCalls) { return hooked }
+        return ReminderRecord(
+            id: nativeByAlias[item.id] ?? item.id, title: item.title, listId: item.listId,
+            listTitle: item.listTitle, parentId: item.parentId, dueDate: item.dueDate,
+            subtasks: item.subtasks, openSubtaskCount: item.openSubtaskCount
+        )
+    }
+
+    func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws
+        -> (nativeId: String, aliasId: String?)? {
+        guard let normalized = RemindersIdentifier.normalizeUUID(rawId) else { return nil }
+        if let native = nativeByAlias[normalized] { return (native, normalized) }
+        if let alias = nativeByAlias.first(where: { $0.value == normalized })?.key { return (normalized, alias) }
+        return (normalized, nil)
+    }
+
+    func preflightCapabilities(_ required: ReminderKitCapabilities) throws { preflights.append(required) }
+
+    func applyReminderMutation(_ plan: PrivateReminderMutationPlan) throws -> ReminderRecord {
+        lastPlan = plan
+        return ReminderRecord(
+            id: nativeByAlias[plan.reminderId] ?? plan.reminderId, title: "Saved", listId: plan.listId,
+            listTitle: "Studio Ops"
+        )
+    }
+
+    func reorderReminder(id: String, listId: String, placement: ReminderPlacementSpec) throws -> [String] {
+        lastReorderPlacement = placement
+        return [id]
+    }
+
+    func cloneReminderTree(id: String, fromListId: String, toListId: String) throws
+        -> (newId: String, subtaskMap: [String: String]) {
+        try base.cloneReminderTree(id: id, fromListId: fromListId, toListId: toListId)
+    }
+    func sharees(listId: String) throws -> [ReminderShareeRecord] { try base.sharees(listId: listId) }
+    func sections(listId: String) throws -> [ReminderSectionSummary] { try base.sections(listId: listId) }
+    func createSection(title: String, listId: String) throws -> ReminderSectionSummary {
+        try base.createSection(title: title, listId: listId)
+    }
+    func renameSection(id: String, listId: String, title: String) throws -> ReminderSectionSummary {
+        try base.renameSection(id: id, listId: listId, title: title)
+    }
+    func deleteSection(id: String, listId: String) throws {}
+    func reorderSection(id: String, listId: String, placement: ReminderPlacementSpec) throws
+        -> [ReminderSectionSummary] {
+        try base.reorderSection(id: id, listId: listId, placement: placement)
+    }
+    func updateListAppearance(id: String, title: String?, appearance: ReminderListAppearanceInput) throws
+        -> ReminderListRecord {
+        try base.updateListAppearance(id: id, title: title, appearance: appearance)
+    }
+    func setListPinned(id: String, pinned: Bool) throws {}
+    func groups() throws -> [ReminderGroupRecord] {
+        try base.groups() + extraGroups.filter { !deletedGroupIds.contains($0.id) }
+    }
+    func createGroup(title: String, account: String?, listIds: [String]) throws -> ReminderGroupRecord {
+        try base.createGroup(title: title, account: account, listIds: listIds)
+    }
+    func renameGroup(id: String, title: String) throws -> ReminderGroupRecord {
+        try base.renameGroup(id: id, title: title)
+    }
+    func setListGroup(listId: String, groupId: String?) throws {}
+    func reorderGroupChildLists(groupId: String, orderedListIds: [String]) throws -> ReminderGroupRecord {
+        try base.reorderGroupChildLists(groupId: groupId, orderedListIds: orderedListIds)
+    }
+    func reorderGroup(id: String, account: String?, placement: ReminderPlacementSpec) throws -> [ReminderGroupRecord] {
+        try base.reorderGroup(id: id, account: account, placement: placement)
+    }
+    func deleteGroup(id: String, deleteLists: Bool) throws { deletedGroupIds.append(id) }
+    func smartLists() throws -> [(record: ReminderSmartListRecord, rawFilterData: Data?)] { try base.smartLists() }
+    func createSmartList(
+        title: String, account: String?, filterData: Data, appearance: ReminderListAppearanceInput?
+    ) throws -> ReminderSmartListRecord {
+        try base.createSmartList(title: title, account: account, filterData: filterData, appearance: appearance)
+    }
+    func updateSmartList(
+        id: String, title: String?, filterData: Data?, appearance: ReminderListAppearanceInput?
+    ) throws -> ReminderSmartListRecord {
+        try base.updateSmartList(id: id, title: title, filterData: filterData, appearance: appearance)
+    }
+    func deleteSmartList(id: String) throws {}
+    func setSmartListPinned(id: String, pinned: Bool) throws {}
+    func templates() throws -> [ReminderTemplateRecord] { try base.templates() }
+    func createTemplate(title: String, fromListId: String) throws -> ReminderTemplateRecord {
+        try base.createTemplate(title: title, fromListId: fromListId)
+    }
+    func applyTemplate(id: String, newListTitle: String, account: String?) throws -> ReminderListRecord {
+        try base.applyTemplate(id: id, newListTitle: newListTitle, account: account)
+    }
+    func deleteTemplate(id: String) throws {}
+    func deletedReminders() throws -> [DeletedReminderRecord] { trash }
+    func restoreDeletedReminder(id: String, toListId: String) throws -> ReminderRecord {
+        try base.restoreDeletedReminder(id: id, toListId: toListId)
+    }
+}
+
+/// Public store double whose update reports an unverified save after dispatch.
+struct UnverifiedUpdatePublicStore: RemindersPublicStore, @unchecked Sendable {
+    let base: FakePublicRemindersStore
+
+    func authorizationStatus() -> RemindersAccessStatus { base.authorizationStatus() }
+    func lists() throws -> [ReminderListRecord] { try base.lists() }
+    func reminders(includeCompleted: Bool) throws -> [ReminderRecord] {
+        try base.reminders(includeCompleted: includeCompleted)
+    }
+    func createReminder(_ draft: PublicReminderWriteSpec) throws -> ReminderRecord { try base.createReminder(draft) }
+    func updateReminder(id: String, _ mutation: PublicReminderUpdateSpec) throws -> ReminderRecord {
+        throw GrannyError(
+            code: "reminder_save_unverified", message: "The saved Reminder differed on readback.",
+            exitCode: .runtimeOrUncertainFailure, retrySafe: false, nextCommand: "granny reminders get \(id)"
+        )
+    }
+    func setCompleted(id: String, completed: Bool) throws -> ReminderRecord {
+        try base.setCompleted(id: id, completed: completed)
+    }
+    func deleteReminder(id: String) throws { try base.deleteReminder(id: id) }
+    func moveReminderInPlace(id: String, toListId: String) throws -> ReminderRecord {
+        try base.moveReminderInPlace(id: id, toListId: toListId)
+    }
+    func createList(title: String, account: String?, color: String?) throws -> ReminderListRecord {
+        try base.createList(title: title, account: account, color: color)
+    }
+    func updateList(id: String, title: String?, color: String?) throws -> ReminderListRecord {
+        try base.updateList(id: id, title: title, color: color)
+    }
+    func deleteList(id: String) throws { try base.deleteList(id: id) }
+}
+
+struct StubDeletedRemindersReader: RemindersDeletedReading {
+    let records: [DeletedReminderRecord]
+    func fetchDeletedReminders() throws -> [DeletedReminderRecord] { records }
+}

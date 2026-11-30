@@ -72,7 +72,7 @@ extension RemindersWriteCommandProtocol {
             results: result.results,
             exitCode: result.exitCode,
             preservingFalseFor: ["dryRun", "deleted", "retrySafe"],
-            preservingEmptyArraysFor: []
+            preservingEmptyArraysFor: result.preservedEmptyArrayKeys
         )
     }
 }

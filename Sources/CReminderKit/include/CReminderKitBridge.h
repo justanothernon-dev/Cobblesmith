@@ -329,6 +329,11 @@ NS_SWIFT_NAME(CRKReminderBridge)
 - (nullable CRKReminderDTO *)fetchReminderByUUID:(NSString *)reminderUUID
                                       inListUUID:(nullable NSString *)listUUID
                                            error:(NSError * _Nullable * _Nullable)error;
+/// Maps each given Reminder identifier (native or calendar-item alias) to its native UUID, pairing identifiers with
+/// their list UUIDs by index. Identifiers ReminderKit cannot find are left out of the result.
+- (nullable NSDictionary<NSString *, NSString *> *)nativeUUIDsForReminderUUIDs:(NSArray<NSString *> *)reminderUUIDs
+                                                                   inListUUIDs:(NSArray<NSString *> *)listUUIDs
+                                                                         error:(NSError * _Nullable * _Nullable)error;
 - (nullable NSArray<CRKDeletedReminderDTO *> *)fetchDeletedRemindersWithError:(NSError * _Nullable * _Nullable)error;
 - (nullable NSArray<CRKSectionDTO *> *)fetchSectionsInListUUID:(NSString *)listUUID
                                                          error:(NSError * _Nullable * _Nullable)error;
