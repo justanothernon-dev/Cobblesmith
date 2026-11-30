@@ -3,6 +3,7 @@ import Foundation
 import GrannyCalendar
 import GrannyCore
 import GrannyMessages
+import GrannyReminders
 
 struct GrannyOptions: ParsableArguments {
     @Flag(
@@ -24,6 +25,7 @@ protocol GrannyCommand: ParsableCommand {
 
 /// One-shot commands served by the unified warm Permission Host.
 protocol WarmHostCommand: GrannyCommand {
+    var usesSerializedWriteLane: Bool { get }
     func rendered(
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment,
@@ -32,6 +34,8 @@ protocol WarmHostCommand: GrannyCommand {
 }
 
 extension WarmHostCommand {
+    var usesSerializedWriteLane: Bool { false }
+
     func rendered(
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment
@@ -43,6 +47,7 @@ extension WarmHostCommand {
 struct WarmHostServices: Sendable {
     let contactResolver = ContactResolver(preferTargetedEmailLookups: false)
     let calendarStore = LiveEventKitCalendarStore()
+    let remindersActor = RemindersSerialActor()
 }
 
 struct WarmHostInvocation: Sendable {
@@ -137,6 +142,7 @@ struct Granny: GrannyCommand {
             Memos.self,
             CalendarCLI.self,
             ContactsCLI.self,
+            RemindersCLI.self,
             StopPermissionHost.self,
             ServePermissionHost.self
         ]
@@ -192,11 +198,15 @@ struct Granny: GrannyCommand {
             return hosted
         }
         let isDirect = command.options.direct ?? config.direct
-        if command is any WarmHostCommand,
+        if let warmCommand = command as? any WarmHostCommand,
            requirement != .zeroPermission,
            !isDirect,
            !context.isRunningInsidePermissionHost {
-            return try await sendWarmRequest(arguments: arguments, environment: environment)
+            return try await sendWarmRequest(
+                lane: warmCommand.usesSerializedWriteLane ? .serializedWrite : .concurrent,
+                arguments: arguments,
+                environment: environment
+            )
         }
         let executionMode: DoctorExecutionMode = context.isRunningInsidePermissionHost && !isDirect
             ? .permissionHost : .direct
@@ -210,10 +220,10 @@ struct Granny: GrannyCommand {
     }
 
     private static func sendWarmRequest(
-        arguments: [String], environment: any SystemEnvironment
+        lane: PermissionHostWireRequest.Lane, arguments: [String], environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult {
         let request = PermissionHostWireRequest(
-            kind: .oneShot, lane: .concurrent, buildCommit: GrannyCore.buildCommit,
+            kind: .oneShot, lane: lane, buildCommit: GrannyCore.buildCommit,
             callerCwd: FileManager.default.currentDirectoryPath,
             callerInteractiveTTY: environment.isInteractiveTTY, arguments: arguments
         )
