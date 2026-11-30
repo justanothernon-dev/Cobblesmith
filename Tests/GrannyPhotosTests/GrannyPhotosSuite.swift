@@ -90,4 +90,14 @@ enum GrannyPhotosSuite {
     struct PhotosUnnamedClustersAcceptanceTests {
         init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
     }
+
+    @Suite("Photos duplicates audit, hash verification, and perceptual groups acceptance")
+    struct PhotosDuplicatesAcceptanceTests {
+        init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
+    }
+
+    @Suite("Photos deduplicated face crop export acceptance")
+    struct PhotosFaceCropExportAcceptanceTests {
+        init() async throws { try await GrannyPhotosSuite.awaitCIHeadroom() }
+    }
 }
