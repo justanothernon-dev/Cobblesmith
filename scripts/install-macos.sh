@@ -298,7 +298,9 @@ if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
     )
 fi
 publishing=0
-"$launcher" messages stop-host >/dev/null 2>&1 || true
+if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
+    "$launcher" messages stop-host >/dev/null 2>&1 || true
+fi
 
 link_skill() {
     local link=$1 target=$2 source=$3 canonical_target=$4 existing resolved parent

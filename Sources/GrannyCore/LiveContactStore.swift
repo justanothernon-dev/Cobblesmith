@@ -27,7 +27,7 @@ public struct LiveContactStore: ContactStore {
     }
 
     public func cards(matchingEmails emails: Set<String>, includeNotes: Bool) throws -> [ContactCard] {
-        let targets = Set(emails.map(ContactHandleNormalizer.emailKey)).filter { !$0.isEmpty }
+        let targets = ContactHandleNormalizer.emailKeys(emails)
         guard !targets.isEmpty else { return [] }
         return try fetchCards(includeNotes: includeNotes, emails: targets)
     }
@@ -64,10 +64,18 @@ public struct LiveContactStore: ContactStore {
         }
         let store = CNContactStore()
         if let emails {
-            return try emails.flatMap { email in
-                try store.unifiedContacts(matching: CNContact.predicateForContacts(matchingEmailAddress: email),
-                                          keysToFetch: keys).map(card)
+            var seen: Set<String> = []
+            var cards: [ContactCard] = []
+            for email in emails {
+                let matches = try store.unifiedContacts(
+                    matching: CNContact.predicateForContacts(matchingEmailAddress: email),
+                    keysToFetch: keys
+                )
+                for contact in matches where seen.insert(contact.identifier).inserted {
+                    cards.append(card(contact))
+                }
             }
+            return cards
         }
         let request = CNContactFetchRequest(keysToFetch: keys)
         var cards: [ContactCard] = []

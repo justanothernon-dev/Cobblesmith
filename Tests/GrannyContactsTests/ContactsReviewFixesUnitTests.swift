@@ -59,6 +59,11 @@ struct ContactsReviewFixesUnitTests {
 
     @Test func deleteVerifiesExistenceAfterSaving() throws {
         let card = ContactsFullCard(id: "fixture", displayName: "Fixture")
+        let dryRunRepo = StaleUpdateRepository(card: card, exists: true)
+        let dryRun = try ContactsService(repository: dryRunRepo).delete(id: card.id, dryRun: true)
+        #expect(dryRun.results.first?.deleted == false)
+        #expect(dryRunRepo.operations.isEmpty)
+
         for exists in [false, true, nil] {
             let repository = StaleUpdateRepository(card: card, exists: exists)
             let service = ContactsService(repository: repository)
@@ -69,7 +74,7 @@ struct ContactsReviewFixesUnitTests {
                 #expect(error?.code == "contact_write_unverified")
                 #expect(error?.retrySafe == false)
             }
-            #expect(repository.checkedIDs == [card.id])
+            #expect(repository.operations == ["delete:\(card.id)", "exists:\(card.id)"])
         }
     }
 
@@ -88,7 +93,7 @@ struct ContactsReviewFixesUnitTests {
 private final class StaleUpdateRepository: ContactsRepository, @unchecked Sendable {
     private let card: ContactsFullCard
     private let exists: Bool?
-    private(set) var checkedIDs: [String] = []
+    private(set) var operations: [String] = []
 
     init(card: ContactsFullCard, exists: Bool? = true) {
         self.card = card
@@ -96,7 +101,7 @@ private final class StaleUpdateRepository: ContactsRepository, @unchecked Sendab
     }
 
     func contactExists(id: String) throws -> Bool {
-        checkedIDs.append(id)
+        operations.append("exists:\(id)")
         guard let exists else { throw CocoaError(.fileReadUnknown) }
         return exists
     }
@@ -106,5 +111,7 @@ private final class StaleUpdateRepository: ContactsRepository, @unchecked Sendab
     func fetchContact(id: String, includeNotes: Bool) throws -> ContactsFullCard? { id == card.id ? card : nil }
     func createContact(_ card: ContactsFullCard) throws -> String { card.id }
     func updateContact(_ card: ContactsFullCard) throws {}
-    func deleteContact(id: String) throws {}
+    func deleteContact(id: String) throws {
+        operations.append("delete:\(id)")
+    }
 }

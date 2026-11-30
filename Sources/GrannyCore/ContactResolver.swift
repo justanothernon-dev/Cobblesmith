@@ -56,7 +56,7 @@ public protocol ContactStore: Sendable {
 
 public extension ContactStore {
     func cards(matchingEmails emails: Set<String>, includeNotes: Bool = false) throws -> [ContactCard] {
-        let targets = Set(emails.map(ContactHandleNormalizer.emailKey)).filter { !$0.isEmpty }
+        let targets = ContactHandleNormalizer.emailKeys(emails)
         guard !targets.isEmpty else { return [] }
         return try enumerateAllCards(includeNotes: includeNotes).filter { $0.matchesEmail(in: targets) }
     }
@@ -87,7 +87,7 @@ public final class FixtureContactStore: ContactStore, @unchecked Sendable {
     }
 
     public func cards(matchingEmails emails: Set<String>, includeNotes: Bool = false) throws -> [ContactCard] {
-        let targets = Set(emails.map(ContactHandleNormalizer.emailKey)).filter { !$0.isEmpty }
+        let targets = ContactHandleNormalizer.emailKeys(emails)
         guard !targets.isEmpty else { return [] }
         return lock.withLock {
             emailLookupRequests.append(targets)
@@ -234,12 +234,15 @@ public final class ContactResolver: Sendable {
         try resolveHandles([handle])[0]
     }
 
+    private static let maxTargetedEmailBatch = 8
+
     public func resolveHandles(_ handles: [String]) throws -> [HandleResolution] {
         guard !handles.isEmpty else { return [] }
         return try state.withLock { state in
             let status = store.authorizationStatus()
             drainStaleCatalog(state: &state)
-            if status == .granted, state.catalog == nil, handles.allSatisfy({ $0.contains("@") }) {
+            if status == .granted, state.catalog == nil, handles.allSatisfy({ $0.contains("@") }),
+               ContactHandleNormalizer.emailKeys(handles).count <= Self.maxTargetedEmailBatch {
                 return try resolveEmails(handles, normalizer: state.normalizer)
             }
             let catalog = try catalog(for: status, state: &state)
@@ -260,7 +263,7 @@ public final class ContactResolver: Sendable {
         normalizer: ContactHandleNormalizer
     ) throws -> [HandleResolution] {
         let keys = handles.map(ContactHandleNormalizer.emailKey)
-        let wanted = Set(keys).filter { !$0.isEmpty }
+        let wanted = ContactHandleNormalizer.emailKeys(keys)
         let cards = try store.cards(matchingEmails: wanted, includeNotes: store.hasNotesEntitlement())
         var byEmail: [String: [ContactCard]] = [:]
         for card in GrannyDeduplication.deduplicate(cards) {

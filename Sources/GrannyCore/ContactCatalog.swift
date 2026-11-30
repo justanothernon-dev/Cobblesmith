@@ -44,6 +44,10 @@ final class ContactHandleNormalizer {
         value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    static func emailKeys<S: Sequence>(_ values: S) -> Set<String> where S.Element == String {
+        Set(values.map(emailKey)).filter { !$0.isEmpty }
+    }
+
     func email(_ value: String) -> IndexedContactHandle {
         let normalized = Self.emailKey(value)
         return IndexedContactHandle(normalized: normalized, exactKey: .email(normalized))
