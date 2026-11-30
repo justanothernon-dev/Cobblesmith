@@ -89,33 +89,85 @@ struct PhotosPeopleAndFacesDecoder {
     }
 
     private func sampleQuery(visible: String) throws -> String {
-        let assets = try store.columns(in: "ZASSET")
-        let faces = try store.columns(in: "ZDETECTEDFACE")
-        var personal = ["1"]
-        if assets.contains("ZBUNDLESCOPE") { personal.append("coalesce(a.ZBUNDLESCOPE, 0) = 0") }
-        if assets.contains("ZSAVEDASSETTYPE") { personal.append("coalesce(a.ZSAVEDASSETTYPE, 3) NOT IN (4, 12)") }
-        let quality = faces.contains("ZQUALITY") ? "f.ZQUALITY" : "NULL"
+        let ranking = try SampleRanking(store)
         // Always pick one face per asset, and one asset per non-null perceptual match group.
-        let duplicateGroup = assets.contains("ZDUPLICATEPERCEPTUALMATCHINGALBUM")
-            ? "a.ZDUPLICATEPERCEPTUALMATCHINGALBUM" : "NULL"
-        let rank = "hidden ASC, personal DESC, quality DESC, size DESC, upper(ZUUID), faceKey"
         return """
             WITH candidates AS (
-                SELECT a.ZUUID, coalesce(a.ZHIDDEN, 0) AS hidden,
-                       (\(personal.joined(separator: " AND "))) AS personal,
-                       \(quality) AS quality, f.ZSIZE AS size, f.Z_PK AS faceKey,
-                       a.Z_PK AS assetKey, \(duplicateGroup) AS duplicateGroup
+                SELECT \(ranking.projection)
                 FROM ZDETECTEDFACE f JOIN ZASSET a ON a.Z_PK = f.ZASSETFORFACE
                 WHERE f.ZPERSONFORFACE = ? AND \(Self.visibleFace) AND \(visible)
                   AND length(trim(a.ZUUID)) > 0
             ), ranked AS (
                 SELECT *, row_number() OVER (
                     PARTITION BY duplicateGroup, CASE WHEN duplicateGroup IS NULL THEN assetKey END
-                    ORDER BY \(rank)
+                    ORDER BY \(SampleRanking.order)
                 ) AS sampleRank FROM candidates
             )
-            SELECT ZUUID FROM ranked WHERE sampleRank = 1 ORDER BY \(rank) LIMIT ?
+            SELECT assetUUID AS ZUUID FROM ranked WHERE sampleRank = 1 ORDER BY \(SampleRanking.order) LIMIT ?
             """
+    }
+
+    func cropClusters(_ request: PhotosPeopleCropExportRequest) throws -> [PhotosFaceCropExporter.Cluster] {
+        let people = try people(
+            includeHidden: request.includeHidden, includeUnnamed: request.includeUnnamed,
+            minFaces: request.minFaces, detectionKinds: request.detectionKinds, limit: request.limit
+        )
+        guard !people.isEmpty else { return [] }
+        let sql = try cropCandidateQuery(visible: Self.visibleAssets(includeHidden: request.includeHidden))
+        return try people.map { person in
+            let candidates = try store.rows(sql, [person.id]) { row in
+                let geometry = PhotoDetectionGeometry(
+                    orientation: row.integer("assetOrientation") ?? 1,
+                    width: row.integer("assetWidth") ?? 0, height: row.integer("assetHeight") ?? 0
+                )
+                return PhotosFaceCropCandidate(
+                    assetID: row.string("assetUUID")?.uppercased() ?? "",
+                    faceBox: geometry.face(row), bodyBox: geometry.body(row),
+                    captureDate: row.date("captureDate"), duplicateGroup: row.integer64("duplicateGroup")
+                )
+            }
+            return PhotosFaceCropExporter.Cluster(person: person, candidates: candidates)
+        }
+    }
+
+    private func cropCandidateQuery(visible: String) throws -> String {
+        let ranking = try SampleRanking(store)
+        // Take the best face from each asset. Keep all members of a perceptual group so a local
+        // member can fill in for a higher-ranked iCloud-only member.
+        return """
+            WITH candidates AS (
+                SELECT f.*, \(ranking.projection), a.ZWIDTH AS assetWidth, a.ZHEIGHT AS assetHeight,
+                       a.ZORIENTATION AS assetOrientation, a.ZDATECREATED AS captureDate
+                \(Self.membershipJoin) JOIN ZASSET a ON a.Z_PK = f.ZASSETFORFACE
+                WHERE p.ZPERSONUUID = ? COLLATE NOCASE AND \(Self.visibleFace) AND \(visible)
+                  AND length(trim(a.ZUUID)) > 0
+            ), ranked AS (
+                SELECT *, row_number() OVER (PARTITION BY assetKey ORDER BY \(SampleRanking.order)) AS sampleRank
+                FROM candidates
+            )
+            SELECT * FROM ranked WHERE sampleRank = 1 ORDER BY \(SampleRanking.order)
+            """
+    }
+
+    private struct SampleRanking {
+        static let order = "hidden ASC, personal DESC, quality DESC, size DESC, upper(assetUUID), faceKey"
+        let projection: String
+
+        init(_ store: PhotosSQLiteStore) throws {
+            let assets = try store.columns(in: "ZASSET")
+            let faces = try store.columns(in: "ZDETECTEDFACE")
+            let bundle = assets.contains("ZBUNDLESCOPE") ? "coalesce(a.ZBUNDLESCOPE, 0) = 0" : "1"
+            let savedType = assets.contains("ZSAVEDASSETTYPE")
+                ? "coalesce(a.ZSAVEDASSETTYPE, 3) NOT IN (4, 12)" : "1"
+            let quality = faces.contains("ZQUALITY") ? "f.ZQUALITY" : "NULL"
+            let duplicateGroup = assets.contains("ZDUPLICATEPERCEPTUALMATCHINGALBUM")
+                ? "a.ZDUPLICATEPERCEPTUALMATCHINGALBUM" : "NULL"
+            projection = """
+                a.ZUUID AS assetUUID, coalesce(a.ZHIDDEN, 0) AS hidden, (\(bundle) AND \(savedType)) AS personal,
+                \(quality) AS quality, f.ZSIZE AS size, f.Z_PK AS faceKey,
+                a.Z_PK AS assetKey, \(duplicateGroup) AS duplicateGroup
+                """
+        }
     }
 
     func detections(assetKey: Int, asset: PhotoSQLRow) throws -> [PhotoDetectedPerson] {
