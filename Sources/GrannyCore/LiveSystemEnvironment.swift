@@ -118,6 +118,10 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         return AXIsProcessTrustedWithOptions(options) ? .granted : .denied
     }
 
+    public func requestPhotosAccess() throws -> PhotosAccessStatus {
+        throw GrannyError(code: "not_implemented", message: "Photos authorization not yet implemented.")
+    }
+
     private static func fullDiskAccess() -> TCCGrantState {
         let home = GrannyPaths.homeDirectoryURL()
         let probes = ["Library/Messages/chat.db", "Library/Application Support/com.apple.TCC/TCC.db"]
