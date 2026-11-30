@@ -143,7 +143,10 @@ struct RemindersSplitIdentityEdgeTests {
         let fixture = Fixture()
         let alias = "DDDDDDDD-0000-4000-8000-000000000012"
         let publicStore = UnverifiedUpdatePublicStore(base: fixture.publicStore, movedAlias: alias)
-        fixture.privateStore.nativeByAlias[alias] = Self.duplicateNative
+        fixture.privateStore.detailsHook = { record, _ in
+            guard record.id == alias else { return nil }
+            return .init(id: alias, title: "Alias collision", listId: record.listId, listTitle: record.listTitle)
+        }
         let service = RemindersWriteService(publicStore: publicStore, privateStore: fixture.privateStore)
         let output = try await service.move(.init(targetId: Self.duplicate, toList: "Errands"))
         #expect(output.results.first?.status == "verified" && output.results.first?.id == Self.duplicateNative)

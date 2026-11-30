@@ -597,10 +597,20 @@ static id CRKReminderInList(id store, NSString *uuid, NSString *listUUID) {
         id list = CRKFetch(store, @"List", listUUID);
         NSError *daError = nil;
         id match = [store fetchReminderWithDACalendarItemUniqueIdentifier:uuid inList:list error:&daError];
-        if (match && !daError)
-            return match;
+        if (daError) { CRKAbort(CRKErrorVerificationMismatch, daError.localizedDescription); }
+        if (match && [CRKUUIDString([[match storage] listID]) isEqual:listUUID]) { return match; }
+        CRKAbort(CRKErrorObjectNotFound, @"Reminder not found in the requested list.");
     }
     return CRKFetch(store, @"Reminder", uuid);
+}
+
+// Mutation plans already carry a native UUID. A relocated or deleted target must not resolve to an alias.
+static id CRKNativeReminderInList(id store, NSString *uuid, NSString *listUUID) {
+    id item = CRKFetch(store, @"Reminder", uuid);
+    if (![CRKUUIDString([[item storage] listID]) isEqual:listUUID]) {
+        CRKAbort(CRKErrorPreconditionFailed, @"Reminder is in another list.");
+    }
+    return item;
 }
 
 static NSArray *CRKEarlyReminderDeltas(id item, id store) {
@@ -980,7 +990,7 @@ static CRKReminderDTO *CRKApply(id store, CRKReminderMutationSpec *spec) {
         CRKSend(change, @"removeFromParentReminder", "v", @[]);
     NSString *expectedParent = spec.promoteToTopLevel ? nil : old.parentReminderUUID;
     if (spec.targetParentReminderUUID) {
-        id parent = CRKReminderInList(store, spec.targetParentReminderUUID, old.listUUID);
+        id parent = CRKNativeReminderInList(store, spec.targetParentReminderUUID, old.listUUID);
         expectedParent = CRKUUID(parent);
         if (![[[[parent storage] listID] uuid] isEqual:[[list remObjectID] uuid]] ||
             CRKGet([parent storage], @"parentReminderID") || old.subtaskUUIDs.count ||
@@ -1193,7 +1203,7 @@ static void CRKVerifyCopy(id original, CRKReminderDTO *source, id copy, CRKRemin
 }
 
 static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *destinationUUID) {
-    id item = CRKReminderInList(store, uuid, sourceUUID);
+    id item = CRKNativeReminderInList(store, uuid, sourceUUID);
     id destination = CRKFetch(store, @"List", destinationUUID);
     id source = CRKGet(item, @"list");
     if (![CRKUUID(source) isEqual:sourceUUID] || [sourceUUID isEqual:destinationUUID])
@@ -1237,6 +1247,18 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
         }
         return [[CRKCloneResultDTO alloc] initWithSourceUUID:uuid destinationUUID:newId subtaskIDMap:map];
     });
+}
+
+static void CRKIndexNativeReminder(id item, NSMutableDictionary *natives) {
+    id storage = [item storage];
+    NSString *listID = CRKUUIDString([storage listID]);
+    NSString *alias = CRKUUIDString(CRKGet(storage, @"daCalendarItemUniqueIdentifier"));
+    NSString *native = CRKUUID(item);
+    if (!listID || !alias || !native) { return; }
+    NSMutableDictionary *aliases = natives[listID];
+    if (!aliases) { natives[listID] = aliases = [NSMutableDictionary dictionary]; }
+    CRKExpect(!aliases[alias] || [aliases[alias] isEqual:native], @"unique alias within a list");
+    aliases[alias] = native;
 }
 
 @implementation CRKReminderBridge (REMPrivateOperations)
@@ -1326,20 +1348,26 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
 }
 
 - (nullable NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *)nativeUUIDsInListUUIDs:(NSArray<NSString *> *)listUUIDs
-                                                                   error:(NSError * _Nullable * _Nullable)error {
+                                                                                             exactUUID:(nullable NSString *)exact
+                                                                                  publicMatchListUUIDs:(NSArray<NSString *> *)publicLists
+                                                                                                 error:(NSError **)error {
     return CRKOperation(self, CRKCapabilityCoreStoreReads, error, ^id(id store) {
         NSMutableDictionary *natives = [NSMutableDictionary dictionary];
-        for (NSString *listUUID in listUUIDs) {
+        NSArray *listsToRead = listUUIDs;
+        if (exact) {
+            // A direct object-ID lookup rules in or out the native side of an exact-ID collision.
+            // Only the lists containing public matches need an alias lookup when that read succeeds.
+            NSError *lookupError = nil;
+            id item = [store fetchReminderWithObjectID:CRKID(@"Reminder", exact) error:&lookupError];
+            if (!lookupError) {
+                listsToRead = publicLists;
+                if (item) { CRKIndexNativeReminder(item, natives); }
+            }
+        }
+        for (NSString *listUUID in listsToRead) {
             id list = CRKFetch(store, @"List", listUUID);
-            NSMutableDictionary *aliases = [NSMutableDictionary dictionary];
-            natives[listUUID] = aliases;
             for (id item in CRKQuery(list, @"fetchRemindersWithError:")) {
-                NSString *alias = CRKUUIDString(CRKGet([item storage], @"daCalendarItemUniqueIdentifier"));
-                NSString *native = CRKUUID(item);
-                if (alias && native) {
-                    CRKExpect(!aliases[alias] || [aliases[alias] isEqual:native], @"unique alias within a list");
-                    aliases[alias] = native;
-                }
+                CRKIndexNativeReminder(item, natives);
             }
         }
         return [natives copy];
@@ -1485,7 +1513,7 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
                                                 error:(NSError * _Nullable * _Nullable)error {
     return CRKOperation(self, CRKCapabilityManualOrdering, error, ^id(id store) {
         id list = CRKFetch(store, @"List", listUUID);
-        id item = CRKReminderInList(store, reminderUUID, listUUID);
+        id item = CRKNativeReminderInList(store, reminderUUID, listUUID);
         id parent = CRKGet(item, @"parentReminder");
         NSString *uuid = CRKUUID(item);
         NSArray *order = CRKOrder(CRKSiblingOrder(list, parent), uuid, beforeUUID, afterUUID, moveFirst, moveLast);

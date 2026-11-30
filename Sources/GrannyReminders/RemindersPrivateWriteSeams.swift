@@ -96,7 +96,7 @@ public protocol RemindersPrivateStore: Sendable {
     func reminderDetails(_ item: ReminderRecord) throws -> ReminderRecord
     func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws -> (nativeId: String, aliasId: String?)?
     /// Maps each item's public identifier to its native `ReminderKit` UUID, leaving out items it cannot find.
-    func nativeIdentifiers(for items: [ReminderRecord]) throws -> [String: [String: String]]
+    func nativeIdentifiers(for items: [ReminderRecord], matching exact: String?) throws -> [String: [String: String]]
     func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord
     func preflightCapabilities(_ required: ReminderKitCapabilities) throws
     func applyReminderMutation(_ plan: PrivateReminderMutationPlan) throws -> ReminderRecord
@@ -178,7 +178,7 @@ public extension RemindersPrivateStore {
     func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws
         -> (nativeId: String, aliasId: String?)? { nil }
     func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord { list }
-    func nativeIdentifiers(for items: [ReminderRecord]) throws -> [String: [String: String]] {
+    func nativeIdentifiers(for items: [ReminderRecord], matching exact: String?) throws -> [String: [String: String]] {
         var natives: [String: [String: String]] = [:]
         for item in items {
             let pair = try resolveCanonicalAndAliasIds(item.id, listId: item.listId)

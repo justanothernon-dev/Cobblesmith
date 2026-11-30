@@ -73,7 +73,7 @@ extension RemindersPublicWriteCoordinator {
         }
         do {
             guard moved.listId == dest.id else { throw Self.moveMismatch }
-            let native = try privateStore.reminderDetails(moved)
+            let native = try privateStore.reminderDetails(moved.merging(privateFields: moved, nativeId: item.id))
             guard native.id == item.id, native.listId == dest.id else { throw Self.moveMismatch }
             moved = moved.merging(privateFields: native)
         } catch {

@@ -25,21 +25,22 @@ struct RemindersSplitIdentityIndex {
     /// Match both namespaces even for full UUIDs. An exact alias can be another Reminder's native ID.
     mutating func reminder(id raw: String) throws -> ResolvedReminderTarget {
         let query = try RemindersIdentifier.Query(raw)
-        let ids = try nativeIdentifiers()
+        let ids = try nativeIdentifiers(matching: query.exact)
         let result = try query.resolve(in: items, id: \.id, nativeId: { ids[$0.listId]?[$0.id] },
                                        candidate: RemindersWriteTargets.candidate)
         return .init(publicRecord: result, nativeId: ids[result.listId]?[result.id] ?? result.id)
     }
 
-    mutating func target(for record: ReminderRecord) throws -> ResolvedReminderTarget {
-        let id = try nativeIdentifiers()[record.listId]?[record.id] ?? record.id
+    func target(for record: ReminderRecord) throws -> ResolvedReminderTarget {
+        let ids = try privateStore?.nativeIdentifiers(for: [record], matching: nil)
+        let id = ids?[record.listId]?[record.id] ?? record.id
         return .init(publicRecord: record, nativeId: id)
     }
 
-    private mutating func nativeIdentifiers() throws -> [String: [String: String]] {
+    private mutating func nativeIdentifiers(matching exact: String?) throws -> [String: [String: String]] {
         if let natives { return natives }
-        let ids = try privateStore?.nativeIdentifiers(for: items) ?? [:]
-        natives = ids
+        let ids = try privateStore?.nativeIdentifiers(for: items, matching: exact) ?? [:]
+        if exact == nil { natives = ids }
         return ids
     }
 }

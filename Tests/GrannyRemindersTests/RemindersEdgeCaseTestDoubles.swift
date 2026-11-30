@@ -41,7 +41,7 @@ final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendabl
         return (normalized, nil)
     }
 
-    func nativeIdentifiers(for items: [ReminderRecord]) throws -> [String: [String: String]] {
+    func nativeIdentifiers(for items: [ReminderRecord], matching exact: String?) throws -> [String: [String: String]] {
         var result = nativesByList
         for item in items where result[item.listId]?[item.id] == nil {
             result[item.listId, default: [:]][item.id] = nativeByAlias[item.id]

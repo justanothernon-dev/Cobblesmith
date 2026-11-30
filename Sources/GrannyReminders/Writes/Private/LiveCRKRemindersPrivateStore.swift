@@ -32,10 +32,15 @@ public struct LiveCRKRemindersPrivateStore: RemindersPrivateStore {
         }
     }
 
-    public func nativeIdentifiers(for items: [ReminderRecord]) throws -> [String: [String: String]] {
+    public func nativeIdentifiers(for items: [ReminderRecord], matching exact: String?) throws
+        -> [String: [String: String]] {
         let lists = Set(items.compactMap { RemindersIdentifier.normalizeUUID($0.listId) })
         guard !lists.isEmpty else { return [:] }
-        return try bridge { try $0.nativeUUIDs(inListUUIDs: Array(lists)) }
+        let publicLists = exact.map { id in
+            Set(items.filter { $0.id.caseInsensitiveCompare(id) == .orderedSame }.map(\.listId))
+        } ?? []
+        return try bridge { try $0.nativeUUIDs(inListUUIDs: Array(lists), exactUUID: exact,
+                                               publicMatchListUUIDs: Array(publicLists)) }
     }
 
     public func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord {
