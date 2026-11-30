@@ -34,7 +34,7 @@ public struct PhotoBoundingBox: Codable, Sendable, Equatable {
 }
 
 /// Recognized subject classification from `ZPERSON` / `ZDETECTEDFACE`.
-public enum PhotoPersonDetectionKind: String, Codable, Sendable, Equatable {
+public enum PhotoPersonDetectionKind: String, Codable, Sendable, Equatable, CaseIterable {
     case human
     case dog
     case cat
@@ -42,7 +42,7 @@ public enum PhotoPersonDetectionKind: String, Codable, Sendable, Equatable {
     case unknown
 }
 
-/// Named Person (human or pet) returned by `granny photos people`.
+/// Named Person or unnamed Face Cluster returned by `granny photos people`.
 public struct PhotoPersonInfo: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let displayName: String
@@ -51,6 +51,9 @@ public struct PhotoPersonInfo: Codable, Sendable, Equatable, Identifiable {
     public let isFavorite: Bool
     public let favoriteOrder: Int?
     public let assetCount: Int
+    public let isNamed: Bool
+    public let verifiedType: String?
+    public let sampleAssetIds: [String]?
 
     public init(
         id: String,
@@ -59,7 +62,10 @@ public struct PhotoPersonInfo: Codable, Sendable, Equatable, Identifiable {
         detectionKind: PhotoPersonDetectionKind = .human,
         isFavorite: Bool = false,
         favoriteOrder: Int? = nil,
-        assetCount: Int
+        assetCount: Int,
+        isNamed: Bool = true,
+        verifiedType: String? = nil,
+        sampleAssetIds: [String]? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -68,6 +74,9 @@ public struct PhotoPersonInfo: Codable, Sendable, Equatable, Identifiable {
         self.isFavorite = isFavorite
         self.favoriteOrder = favoriteOrder
         self.assetCount = assetCount
+        self.isNamed = isNamed
+        self.verifiedType = verifiedType
+        self.sampleAssetIds = sampleAssetIds
     }
 }
 
@@ -78,19 +87,22 @@ public struct PhotoDetectedPerson: Codable, Sendable, Equatable {
     public let detectionKind: PhotoPersonDetectionKind
     public let faceBox: PhotoBoundingBox?
     public let bodyBox: PhotoBoundingBox?
+    public let clusterId: String?
 
     public init(
         personId: String? = nil,
         displayName: String? = nil,
         detectionKind: PhotoPersonDetectionKind = .human,
         faceBox: PhotoBoundingBox? = nil,
-        bodyBox: PhotoBoundingBox? = nil
+        bodyBox: PhotoBoundingBox? = nil,
+        clusterId: String? = nil
     ) {
         self.personId = personId
         self.displayName = displayName
         self.detectionKind = detectionKind
         self.faceBox = faceBox
         self.bodyBox = bodyBox
+        self.clusterId = clusterId
     }
 }
 
