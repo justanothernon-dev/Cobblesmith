@@ -1,0 +1,176 @@
+import Darwin
+import Foundation
+
+public struct PermissionHostClient: Sendable {
+    public typealias Spawner = @Sendable (PermissionHostPaths) throws -> Void
+
+    private let paths: PermissionHostPaths
+    private let buildCommit: String
+    private let stopDrainMilliseconds: Int
+    private let spawner: Spawner
+
+    public init(paths: PermissionHostPaths = .default(), buildCommit: String = GrannyCore.buildCommit,
+                stopDrainMilliseconds: Int = 15_000, spawner: Spawner? = nil) {
+        self.paths = paths
+        self.buildCommit = buildCommit
+        self.stopDrainMilliseconds = max(0, stopDrainMilliseconds)
+        self.spawner = spawner ?? LivePermissionHostLauncher.spawnWarmHost
+    }
+
+    private func connectIfRunning(nonblocking: Bool = false) throws -> PermissionHostSocket? {
+        do {
+            return try PermissionHostSocket.connected(to: paths.socketURL, nonblocking: nonblocking)
+        } catch let error as POSIXError where [.ENOENT, .ECONNREFUSED].contains(error.code) {
+            return nil
+        }
+    }
+
+    public func isListening() throws -> Bool { try connectIfRunning(nonblocking: true) != nil }
+
+    private func connectOrLaunch() throws -> PermissionHostSocket {
+        if let peer = try connectIfRunning() { return peer }
+        try spawner(paths)
+        let deadline = ContinuousClock.now + .seconds(10)
+        repeat {
+            if let peer = try connectIfRunning() { return peer }
+            Thread.sleep(forTimeInterval: 0.025)
+        } while ContinuousClock.now < deadline
+        throw GrannyError(code: "permission_host_start_timeout", message: "The Permission Host did not start.",
+                          exitCode: .permissionOrGuardBlocked, retrySafe: true)
+    }
+
+    public func sendOneShot(_ request: PermissionHostWireRequest) async throws -> PermissionHostWireResponse {
+        guard request.kind == .oneShot else { throw POSIXError(.EINVAL) }
+        return try await permissionHostIO {
+            try exchange(request) { try $0.receive(PermissionHostFrame.self) }
+        }
+    }
+
+    public func sendStreaming(_ request: PermissionHostWireRequest, onLine: @escaping @Sendable (String) -> Void,
+                              shouldTerminate: (@Sendable () -> Bool)? = nil) async throws -> Int32 {
+        guard request.kind == .streaming else { throw POSIXError(.EINVAL) }
+        let cancellation = StreamCancellation()
+        return try await withTaskCancellationHandler {
+            try await permissionHostIO {
+                try exchange(request) { peer in
+                    cancellation.attach(peer)
+                    let monitor = shouldTerminate.map { shouldTerminate in
+                        let timer = DispatchSource.makeTimerSource(queue: .global())
+                        timer.schedule(deadline: .now(), repeating: .milliseconds(25))
+                        timer.setEventHandler { if shouldTerminate() { cancellation.cancel() } }
+                        timer.resume()
+                        return timer
+                    }
+                    defer { monitor?.cancel() }
+                    do {
+                        while true {
+                            let frame = try peer.receive(PermissionHostFrame.self)
+                            if case let .line(line) = frame { onLine(line) } else { return frame }
+                        }
+                    } catch {
+                        if cancellation.isCancelled { return .result(.init(exitCode: 0)) }
+                        throw error
+                    }
+                }.exitCode
+            }
+        } onCancel: {
+            cancellation.cancel()
+        }
+    }
+
+    private func exchange(_ request: PermissionHostWireRequest,
+                          receive: (PermissionHostSocket) throws -> PermissionHostFrame)
+        throws -> PermissionHostWireResponse {
+        guard request.buildCommit == buildCommit else { throw POSIXError(.EINVAL) }
+        for attempt in 0...1 {
+            let peer = try connectOrLaunch()
+            let frame: PermissionHostFrame
+            do {
+                try peer.send(request)
+                frame = try receive(peer)
+            } catch where request.lane == .serializedWrite {
+                throw GrannyError(code: "uncertain_write", message: "Lost the Permission Host Write Receipt.",
+                                  exitCode: .runtimeOrUncertainFailure, retrySafe: false)
+            }
+            switch try frame.checked() {
+            case let .result(result): return result
+            case let .mismatch(instance) where attempt == 0:
+                _ = try stopRunning(instance: instance)
+            case .mismatch:
+                throw GrannyError(code: "permission_host_version_mismatch", message: "Install the matching Granny.app.",
+                                  exitCode: .permissionOrGuardBlocked, retrySafe: true)
+            default: throw POSIXError(.EPROTO)
+            }
+        }
+        throw POSIXError(.EPROTO)
+    }
+
+    public func stopHostAsync(force: Bool = false) async throws -> PermissionHostStopResult {
+        try await permissionHostIO {
+            try force ? cleanOrSignal(force: true) : stopRunning(instance: nil)
+        }
+    }
+
+    private func stopRunning(instance: UUID?) throws -> PermissionHostStopResult {
+        guard let peer = try connectIfRunning() else { return try cleanOrSignal(force: false) }
+        var request = PermissionHostWireRequest(kind: .stopHost, lane: .concurrent, buildCommit: buildCommit,
+                                               callerCwd: "", callerInteractiveTTY: false, arguments: [])
+        request.expectedInstance = instance
+        request.drainMilliseconds = stopDrainMilliseconds
+        try peer.send(request)
+        let frame = try peer.receive(PermissionHostFrame.self).checked()
+        guard case let .stopped(result) = frame else { throw POSIXError(.EPROTO) }
+        return result
+    }
+
+    // Exclude cold starters while removing stale state. Only an explicit force request takes the signal path.
+    private func cleanOrSignal(force: Bool) throws -> PermissionHostStopResult {
+        let lock: Int32
+        do {
+            lock = try paths.openOwnedDirectory(create: false)
+        } catch let error as POSIXError where error.code == .ENOENT {
+            return .init(stopped: true, wasRunning: false)
+        }
+        defer { close(lock) }
+        let running = flock(lock, LOCK_EX | LOCK_NB) != 0
+        if running {
+            guard errno == EWOULDBLOCK, force else { throw GrannyError.permissionHostBusy }
+            guard let data = try? Data(contentsOf: paths.stateURL),
+                  let record = try? JSONDecoder().decode(PermissionHostStateRecord.self, from: data) else {
+                throw GrannyError.permissionHostBusy
+            }
+            try record.signalVerifiedOwner(paths: paths)
+            let deadline = ContinuousClock.now + .milliseconds(stopDrainMilliseconds)
+            while flock(lock, LOCK_EX | LOCK_NB) != 0 {
+                guard errno == EWOULDBLOCK, ContinuousClock.now < deadline else { throw GrannyError.permissionHostBusy }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+        try paths.remove(paths.socketURL, type: S_IFSOCK)
+        try paths.remove(paths.stateURL, type: S_IFREG)
+        return .init(stopped: true, wasRunning: running)
+    }
+}
+
+private final class StreamCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private weak var peer: PermissionHostSocket?
+    var isCancelled: Bool { lock.withLock { cancelled } }
+
+    func attach(_ peer: PermissionHostSocket) {
+        let shouldDisconnect = lock.withLock {
+            self.peer = peer
+            return cancelled
+        }
+        if shouldDisconnect { peer.disconnect() }
+    }
+
+    func cancel() {
+        let connected = lock.withLock {
+            cancelled = true
+            return peer
+        }
+        connected?.disconnect()
+    }
+}

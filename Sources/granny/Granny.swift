@@ -1,3 +1,4 @@
+import AppKit
 import ArgumentParser
 import Foundation
 import GrannyCore
@@ -104,7 +105,9 @@ struct Granny: GrannyCommand {
             Transcribe.self,
             Memos.self,
             CalendarCLI.self,
-            ContactsCLI.self
+            ContactsCLI.self,
+            StopPermissionHost.self,
+            ServePermissionHost.self
         ]
     )
 
@@ -231,5 +234,70 @@ struct Granny: GrannyCommand {
             )
         }
         return PermissionHostOneShotResult(error: error)
+    }
+}
+
+struct ServePermissionHost: GrannyCommand {
+    static let configuration = CommandConfiguration(commandName: "serve-host", shouldDisplay: false)
+    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
+    @OptionGroup var options: GrannyOptions
+
+    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
+        -> PermissionHostOneShotResult {
+        let server = PermissionHostServer { _, _ in
+            throw GrannyError(code: "unsupported_command", message: "No handler registered for this host command.",
+                              exitCode: .usageError)
+        }
+        // A verified force-stop bypasses the socket but still drains receipts and runs disposal hooks.
+        let previous = signal(SIGTERM, SIG_IGN)
+        let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+        termination.setEventHandler { Task { await server.stop() } }
+        termination.resume()
+        defer {
+            termination.cancel()
+            signal(SIGTERM, previous)
+        }
+        try server.start()
+        await server.waitUntilStopped()
+        return .init(exitCode: 0, stdout: Data(), stderr: Data())
+    }
+}
+
+struct StopPermissionHost: GrannyCommand {
+    static let configuration = CommandConfiguration(commandName: "stop-host", abstract: "Stop the Permission Host.")
+    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
+    @OptionGroup var options: GrannyOptions
+    @Flag(help: "Signal the verified host directly to drain and stop.") var force = false
+    @Flag(help: "Quit and reopen Messages after stopping the host.") var restartMessages = false
+
+    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
+        -> PermissionHostOneShotResult {
+        let result = try await PermissionHostClient().stopHostAsync(force: force)
+        if restartMessages { try await Self.restartPrimaryMessages() }
+        return try response([result], preservingFalseFor: ["wasRunning"])
+    }
+
+    @MainActor
+    private static func restartPrimaryMessages() async throws {
+        let identifier = "com.apple.MobileSMS"
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) else {
+            throw GrannyError(code: "messages_missing", message: "Could not locate Messages.app.")
+        }
+        let primary = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+            .filter { $0.activationPolicy == .regular }
+        for app in primary {
+            guard app.terminate() || app.isTerminated else { throw POSIXError(.EBUSY) }
+        }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while primary.contains(where: { !$0.isTerminated }) {
+            guard ContinuousClock.now < deadline else {
+                throw GrannyError(code: "messages_quit_timeout", message: "Messages did not finish quitting.")
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        configuration.allowsRunningApplicationSubstitution = false
+        _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
 }

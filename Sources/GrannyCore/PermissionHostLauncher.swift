@@ -63,12 +63,12 @@ public struct PermissionHostContext: Sendable, Equatable {
 }
 
 /// Captured output and exit status from a one-shot Permission Host invocation.
-public struct PermissionHostOneShotResult: Sendable, Equatable {
+public struct PermissionHostOneShotResult: Codable, Sendable, Equatable {
     public let exitCode: Int32
     public let stdout: Data
     public let stderr: Data
 
-    public init(exitCode: Int32, stdout: Data, stderr: Data) {
+    public init(exitCode: Int32, stdout: Data = Data(), stderr: Data = Data()) {
         self.exitCode = exitCode
         self.stdout = stdout
         self.stderr = stderr
@@ -310,5 +310,30 @@ public enum PermissionHostTrampolineChild {
             return nil
         }
         return await PermissionHostTrampolineWriter.run(invocation: invocation, execute: execute)
+    }
+}
+
+extension LivePermissionHostLauncher {
+    static func spawnWarmHost(paths: PermissionHostPaths) throws {
+        let environment = ProcessInfo.processInfo.environment
+        let home = paths.homeURL ?? GrannyPaths.homeDirectoryURL(environment: environment)
+        guard let bundle = PermissionHostContext.current(environment: environment,
+                                                         homeDirectoryURL: home).installedAppBundleURL,
+              FileManager.default.fileExists(atPath: bundle.path) else {
+            throw GrannyError(code: "permission_host_missing", message: "Install Granny.app first.",
+                              exitCode: .permissionOrGuardBlocked, retrySafe: true)
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        var arguments = ["-n", bundle.path, "--env", "HOME=\(home.path)"]
+        if let commit = environment["GRANNY_BUILD_COMMIT"] { arguments += ["--env", "GRANNY_BUILD_COMMIT=\(commit)"] }
+        process.arguments = arguments + ["--args", "serve-host"]
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw GrannyError(code: "permission_host_launch_failed", message: "Could not open Granny.app.",
+                              exitCode: .permissionOrGuardBlocked, retrySafe: true)
+        }
     }
 }
