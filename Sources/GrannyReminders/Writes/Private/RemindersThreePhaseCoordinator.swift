@@ -3,6 +3,16 @@ import Foundation
 import GrannyCore
 
 extension RemindersPublicWriteCoordinator {
+    static let postDispatchUncertainCodes: Set<String> = [
+        "reminders_write_uncertain", "reminder_save_unverified", "uncertain_write"
+    ]
+
+    static func isPostDispatchUncertain(_ error: any Error) -> Bool {
+        if error is NativeUncertainWrite { return true }
+        guard let grannyError = error as? GrannyError else { return false }
+        return postDispatchUncertainCodes.contains(grannyError.code)
+    }
+
     var policy: RemindersAccessPolicy { .init(config: config) }
 
     func scopedList(_ name: String, account: String? = nil) async throws -> ReminderListRecord {
@@ -39,17 +49,21 @@ extension RemindersPublicWriteCoordinator {
             let record: ReminderRecord
             do {
                 record = try publicWrite(store)
-            } catch let error as GrannyError where !error.retrySafe {
+            } catch let error as GrannyError where Self.postDispatchUncertainCodes.contains(error.code) {
                 let savedId = error.nextCommand?.split(separator: " ").last.map(String.init)
                     ?? preserveTriggersFrom?.id ?? ""
+                let saveUnacknowledged = error.code == "reminders_write_uncertain"
                 return uncertain(
-                    action: draft.action, id: savedId, committed: draft.changes.map(\.field),
-                    failed: ["readback"] + fields, error: error
+                    action: draft.action,
+                    id: savedId,
+                    committed: saveUnacknowledged ? [] : draft.publicFields,
+                    failed: (saveUnacknowledged ? draft.publicFields : ["readback"]) + fields,
+                    error: error
                 )
             } catch let error as NativeUncertainWrite {
                 return uncertain(
-                    action: draft.action, id: error.id, committed: draft.changes.map(\.field),
-                    failed: ["readback"] + fields, error: error
+                    action: draft.action, id: error.id, committed: [],
+                    failed: draft.publicFields + fields, error: error
                 )
             }
             return completePhase2(
@@ -89,9 +103,10 @@ extension RemindersPublicWriteCoordinator {
             }
             return output(draft.action, [draft.receipt(record: full, dryRun: false)], dryRun: false)
         } catch {
+            let nativeId = (error as? NativeUncertainWrite)?.id ?? full.id
             let failed = effectiveFields.isEmpty ? ["trigger_preservation"] : effectiveFields
             return uncertain(
-                action: draft.action, id: record.id, committed: draft.changes.map(\.field),
+                action: draft.action, id: nativeId, committed: draft.publicFields,
                 failed: failed, error: error
             )
         }
@@ -108,7 +123,7 @@ extension RemindersPublicWriteCoordinator {
            record.dueDate != nil,
            plan?.earlyReminder == nil,
            plan?.clearEarlyReminder != true,
-           afterPublic.earlyReminders.isEmpty {
+           afterPublic.earlyReminders != prior.earlyReminders {
             if plan == nil { plan = .init(reminderId: record.id, listId: record.listId) }
             plan?.earlyReminder = priorEarly
             if !fields.contains("early reminder") { fields.append("early reminder") }
@@ -116,7 +131,7 @@ extension RemindersPublicWriteCoordinator {
         if !prior.messagingHandles.isEmpty,
            plan?.clearMessagingContact != true,
            (plan?.messagingPhones.isEmpty ?? true) && (plan?.messagingEmails.isEmpty ?? true),
-           afterPublic.messagingHandles.isEmpty {
+           Set(afterPublic.messagingHandles) != Set(prior.messagingHandles) {
             if plan == nil { plan = .init(reminderId: record.id, listId: record.listId) }
             plan?.messagingPhones = prior.messagingHandles.filter { !$0.contains("@") }
             plan?.messagingEmails = prior.messagingHandles.filter { $0.contains("@") }
@@ -152,8 +167,9 @@ extension RemindersPublicWriteCoordinator {
 
 extension ReminderRecord {
     func merging(privateFields value: Self) -> Self {
-        Self(
-            id: id, title: title, listId: listId, listTitle: listTitle, account: account,
+        let canonicalId = value.id.isEmpty ? id : value.id
+        return Self(
+            id: canonicalId, title: title, listId: listId, listTitle: listTitle, account: account,
             section: value.section, parentId: value.parentId, parentTitle: value.parentTitle,
             completed: completed, completionDate: completionDate, dueDate: dueDate, startDate: startDate,
             allDay: allDay, priority: priority, flagged: value.flagged, urgent: value.urgent, notes: notes,
@@ -161,7 +177,8 @@ extension ReminderRecord {
             subtasks: value.subtasks, openSubtaskCount: value.openSubtaskCount,
             earlyReminders: value.earlyReminders,
             alarms: alarms, recurrence: recurrence, messagingHandles: value.messagingHandles,
-            assignment: value.assignment, attachments: value.attachments, deepLink: deepLink)
+            assignment: value.assignment, attachments: value.attachments,
+            deepLink: RemindersIdentifier.reminderDeepLink(for: canonicalId))
     }
 }
 

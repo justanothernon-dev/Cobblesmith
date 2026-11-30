@@ -138,10 +138,27 @@ struct RemindersPrivateWritesUnitTests {
     @Test func privateDryRunChangesCaseInsensitiveTagsAndTriggerPreservation() async throws {
         let publicStore = FakePublicRemindersStore()
         let spy = TriggerPreservingPrivateSpy()
-        let service = RemindersWriteService(publicStore: publicStore, privateStore: spy)
+        let service = RemindersWriteService(
+            publicStore: publicStore,
+            privateStore: spy,
+            config: .init(excludeLists: ["Hidden Vault"])
+        )
 
         let preview = try await service.update(.init(targetId: item, addTags: ["ops"], dryRun: true))
-        #expect(preview.results.first?.changes.contains { $0.field == "tags" } == true)
+        let tagDiff = try #require(preview.results.first?.changes.first { $0.field == "tags" })
+        #expect(tagDiff.before == "Work" && tagDiff.after == "Work, ops")
+
+        let failingPrivate = FakePrivateRemindersStore()
+        failingPrivate.failMutationError = GrannyError(
+            code: "save_failed", message: "Simulated Phase 2 error", exitCode: .runtimeOrUncertainFailure
+        )
+        let compoundUncertain = try await RemindersWriteService(
+            publicStore: FakePublicRemindersStore(), privateStore: failingPrivate
+        ).create(.init(title: "Disjoint check", list: "Studio Ops", tags: ["launch"]))
+        let uncertainReceipt = try #require(compoundUncertain.results.first)
+        #expect(uncertainReceipt.committedFields.contains("title"))
+        #expect(!uncertainReceipt.committedFields.contains("tags"))
+        #expect(uncertainReceipt.failedFields == ["tags"])
 
         await #expect {
             _ = try await service.restore(
@@ -149,32 +166,56 @@ struct RemindersPrivateWritesUnitTests {
             )
         } throws: { ($0 as? GrannyError)?.exitCode == .notFound }
 
+        await #expect {
+            _ = try await service.restore(
+                id: "88888888-8888-4888-8888-888888888888", toList: "Studio Ops", dryRun: false
+            )
+        } throws: { ($0 as? GrannyError)?.exitCode == .permissionOrGuardBlocked }
+
+        await #expect {
+            _ = try await service.move(.init(targetId: item, toList: "Studio Ops", dryRun: true))
+        } throws: { ($0 as? GrannyError)?.code == "same_list_move" }
+
         let removeLower = try await service.update(.init(targetId: item, removeTags: ["work"]))
         #expect(removeLower.exitCode == .success && removeLower.results.first?.reminder?.tags.isEmpty == true)
 
-        spy.dropTriggersOnPublicSave = true
+        spy.degradeTriggersOnPublicSave = true
         let rescheduled = try await service.update(.init(targetId: item, due: "2026-12-06 10:00"))
         #expect(rescheduled.exitCode == .success)
         #expect(spy.appliedPlan?.earlyReminder == "1d")
         #expect(spy.appliedPlan?.messagingPhones == ["+14155550199"])
+        #expect(spy.appliedPlan?.messagingEmails == ["alex@example.com"])
     }
 }
 
 private final class TriggerPreservingPrivateSpy: RemindersPrivateStore, @unchecked Sendable {
-    var dropTriggersOnPublicSave = false
+    var degradeTriggersOnPublicSave = false { didSet { detailsReadCount = 0 } }
     var appliedPlan: PrivateReminderMutationPlan?
     private var detailsReadCount = 0
 
     func preflightCapabilities(_ required: ReminderKitCapabilities) throws {}
 
+    func deletedReminders() throws -> [DeletedReminderRecord] {
+        [DeletedReminderRecord(
+            id: "88888888-8888-4888-8888-888888888888", title: "Blocked Trash", listTitle: "Hidden Vault"
+        )]
+    }
+
     func reminderDetails(_ item: ReminderRecord) throws -> ReminderRecord {
         detailsReadCount += 1
-        if dropTriggersOnPublicSave && detailsReadCount > 1 { return item }
+        if degradeTriggersOnPublicSave && detailsReadCount > 1 {
+            return ReminderRecord(
+                id: item.id, title: item.title, listId: item.listId, listTitle: item.listTitle,
+                dueDate: item.dueDate, tags: ["Work"],
+                earlyReminders: [ReminderEarlyAlertRecord(unit: "hour", value: 1, label: "1h")],
+                messagingHandles: ["alex@example.com"]
+            )
+        }
         return ReminderRecord(
             id: item.id, title: item.title, listId: item.listId, listTitle: item.listTitle,
             dueDate: item.dueDate, tags: ["Work"],
             earlyReminders: [ReminderEarlyAlertRecord(unit: "day", value: 1, label: "1d")],
-            messagingHandles: ["+14155550199"]
+            messagingHandles: ["+14155550199", "alex@example.com"]
         )
     }
 

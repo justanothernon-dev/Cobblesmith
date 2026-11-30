@@ -82,11 +82,24 @@ public struct GrannyRemindersDefaultTarget: Codable, Sendable, Equatable {
         case account
     }
 
+    private struct AnyKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
     public init(from decoder: Decoder) throws {
         if let single = try? decoder.singleValueContainer(), let title = try? single.decode(String.self) {
             self.title = title
             self.account = nil
             return
+        }
+        let raw = try decoder.container(keyedBy: AnyKey.self)
+        for key in raw.allKeys where CodingKeys(rawValue: key.stringValue) == nil {
+            throw DecodingError.dataCorruptedError(
+                forKey: key, in: raw, debugDescription: "Unknown key '\(key.stringValue)' in reminders.defaultList."
+            )
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.title = try container.decode(String.self, forKey: .title)
@@ -108,5 +121,31 @@ public struct GrannyRemindersConfig: Codable, Sendable, Equatable {
         self.defaultList = defaultList
         self.lists = lists
         self.excludeLists = excludeLists
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case defaultList
+        case lists
+        case excludeLists
+    }
+
+    private struct AnyKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.container(keyedBy: AnyKey.self)
+        for key in raw.allKeys where CodingKeys(rawValue: key.stringValue) == nil {
+            throw DecodingError.dataCorruptedError(
+                forKey: key, in: raw, debugDescription: "Unknown key '\(key.stringValue)' in reminders config."
+            )
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.defaultList = try container.decodeIfPresent(GrannyRemindersDefaultTarget.self, forKey: .defaultList)
+        self.lists = try container.decodeIfPresent([String].self, forKey: .lists)
+        self.excludeLists = try container.decodeIfPresent([String].self, forKey: .excludeLists)
     }
 }

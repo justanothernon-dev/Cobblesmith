@@ -61,10 +61,15 @@ extension RemindersWriteService {
         let list = try await writes.scopedList(toList, account: account)
         return try await writes.container("restore", capability: .recentlyDeleted,
                                           dryRun: dryRun) { store, result in
-            if dryRun {
-                let trashed = try RemindersPublicWriteCoordinator.match(
-                    uuid, in: store.deletedReminders(), id: \.id, title: \.title
+            let trashed = try RemindersPublicWriteCoordinator.match(
+                uuid, in: store.deletedReminders(), id: \.id, title: \.title
+            )
+            if trashed.listId != nil || trashed.listTitle != nil {
+                try writes.policy.requireAllowed(
+                    .init(id: trashed.listId ?? "", title: trashed.listTitle ?? "", account: trashed.account)
                 )
+            }
+            if dryRun {
                 return result.receipt(id: trashed.id, title: trashed.title)
             }
             let saved = try store.restoreDeletedReminder(id: uuid, toListId: list.id)

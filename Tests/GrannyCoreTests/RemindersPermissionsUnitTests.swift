@@ -1,3 +1,4 @@
+import Foundation
 import GrannyCore
 import Testing
 
@@ -36,5 +37,15 @@ struct RemindersPermissionsUnitTests {
         #expect(report.after.reminders == .denied)
         #expect(report.manualSteps.count == 1)
         #expect(report.manualSteps.first?.contains("Privacy & Security > Reminders") == true)
+    }
+
+    @Test func unknownRemindersConfigKeyFailsClosedWithInvalidConfig() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("granny-unknown-rem-key-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(#"{"reminders":{"excludeList":["Archive"]}}"#.utf8).write(to: url)
+        #expect {
+            _ = try GrannyConfigLoader.load(from: url)
+        } throws: { ($0 as? GrannyError)?.code == "invalid_config" }
     }
 }

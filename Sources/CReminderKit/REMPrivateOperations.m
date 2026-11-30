@@ -181,7 +181,14 @@ static NSArray *CRKDeletedRows(id store, id account, CRKErrorOut error) {
     }
     id result = [store resultFromPerformingSwiftInvocation:invocation parametersData:data storages:nil error:error];
     if (*error) { return nil; }
-    NSData *payload = [result respondsToSelector:@selector(resultData)] ? [result resultData] : nil;
+    if (!result) {
+        return CRKFail(error, CRKErrorVerificationMismatch, @"Recently Deleted returned no result.");
+    }
+    NSMethodSignature *resultSig = [result methodSignatureForSelector:@selector(resultData)];
+    if (!resultSig || resultSig.numberOfArguments != 2 || resultSig.methodReturnType[0] != '@') {
+        return CRKFail(error, CRKErrorSignatureMismatch, @"Unexpected signature for resultData on Recently Deleted result.");
+    }
+    NSData *payload = [result resultData];
     if (![payload isKindOfClass:NSData.class]) {
         return CRKFail(error, CRKErrorVerificationMismatch, @"Recently Deleted returned no result.");
     }
@@ -1096,6 +1103,7 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
     id root = [save _copyReminder:item toListChangeItem:dest];
     id context = CRKGet(root, @"subtaskContext"), previous = nil;
     NSMutableDictionary *map = [NSMutableDictionary dictionary], *titles = [NSMutableDictionary dictionary];
+    NSMutableArray *expectedChildOrder = [NSMutableArray array];
     for (id child in CRKChildren(item)) {
         if (CRKChildren(child).count)
             CRKAbort(CRKErrorPreconditionFailed, @"Cannot copy a tree deeper than one level.");
@@ -1103,8 +1111,10 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
         id copy = [save _copyReminder:child toReminderSubtaskContextChangeItem:context];
         if (previous)
             CRKSend(context, @"insertReminderChangeItem:afterReminderChangeItem:", "v@@", @[ copy, previous ]);
-        map[CRKUUID(child)] = CRKUUID(copy);
-        titles[CRKUUID(copy)] = [child titleAsString];
+        NSString *copyUUID = CRKUUID(copy);
+        map[CRKUUID(child)] = copyUUID;
+        titles[copyUUID] = [child titleAsString];
+        [expectedChildOrder addObject:copyUUID];
         previous = copy;
     }
     CRKReminderDTO *original = CRKReminderRecord(store, uuid, sourceUUID);
@@ -1113,7 +1123,7 @@ static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *des
     return CRKCommitVerified(save, newId, ^id {
         CRKReminderDTO *saved = CRKReminderRecord(store, newId, destinationUUID);
         CRKExpect([saved.title isEqual:[item titleAsString]] && !saved.parentReminderUUID &&
-                      [[NSSet setWithArray:saved.subtaskUUIDs] isEqual:[NSSet setWithArray:map.allValues]],
+                      [saved.subtaskUUIDs isEqualToArray:expectedChildOrder],
                   @"cloned tree");
         CRKVerifyCopy(item, original, CRKFetch(store, @"Reminder", newId), saved);
         for (NSString *oldId in map) {

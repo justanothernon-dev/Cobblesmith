@@ -10,9 +10,12 @@ final class RemindersSQLiteDatabase {
     init(url: URL) throws {
         var handle: OpaquePointer?
         let status = sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil)
+        let posixErr = errno
         guard status == SQLITE_OK, let handle else {
             if let handle { sqlite3_close(handle) }
-            throw Self.failure(status)
+            let accessDenied = status == SQLITE_PERM
+                || (status == SQLITE_CANTOPEN && (posixErr == EPERM || posixErr == EACCES))
+            throw Self.failure(status, accessDenied: accessDenied)
         }
         connection = handle
         sqlite3_busy_timeout(handle, 1_000)
@@ -89,11 +92,11 @@ final class RemindersSQLiteDatabase {
         return entities
     }
 
-    private static func failure(_ status: Int32) -> GrannyError {
+    private static func failure(_ status: Int32, accessDenied: Bool = false) -> GrannyError {
         GrannyError(
-            code: "reminders_store_unreadable",
+            code: accessDenied ? "reminders_store_access_denied" : "reminders_store_unreadable",
             message: "Could not read a Reminders store (SQLite status \(status)).",
-            exitCode: .runtimeOrUncertainFailure
+            exitCode: accessDenied ? .permissionOrGuardBlocked : .runtimeOrUncertainFailure
         )
     }
 }

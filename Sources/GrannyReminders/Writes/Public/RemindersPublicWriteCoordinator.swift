@@ -34,10 +34,11 @@ struct RemindersPublicWriteCoordinator: Sendable {
             priority: priority, alarms: schedule.alarms + [location].compactMap { $0 },
             recurrence: schedule.recurrence, schemeCompatibleURL: plan?.webURL
         )
-        let changes = ReminderChanges.create(spec, listTitle: list?.title)
-            + ReminderChanges.privateCreate(plan, contact: request.messagingContact)
+        let publicChanges = ReminderChanges.create(spec, listTitle: list?.title)
+        let changes = publicChanges + ReminderChanges.privateCreate(plan, contact: request.messagingContact)
         let draft = ReminderReceiptDraft(
-            action: "create", title: title, list: list, schedule: schedule, changes: changes
+            action: "create", title: title, list: list, schedule: schedule,
+            changes: changes, publicFields: publicChanges.map(\.field)
         )
         guard !request.dryRun else { return output("create", [draft.receipt(record: nil, dryRun: true)], dryRun: true) }
         return try await commit(draft: draft, plan: plan, fields: privateFields) { try $0.createReminder(spec) }
@@ -67,14 +68,16 @@ struct RemindersPublicWriteCoordinator: Sendable {
             request, newTitle: newTitle, priority: priority, schedule: schedule,
             extras: (location, plan)
         )
-        let publicChanges = ReminderChanges.update(spec, before: target)
+        let beforeState = try await enrichedBeforeState(target, needsPrivate: !privateFields.isEmpty)
+        let publicChanges = ReminderChanges.update(spec, before: beforeState)
         let changes = publicChanges + ReminderChanges.privateUpdate(plan, contact: request.messagingContact,
-                                                                    before: target)
+                                                                    before: beforeState)
         guard !changes.isEmpty || plan != nil else {
             throw RemindersPhase0.usage("no_changes", "Pass at least one field to change.")
         }
         let draft = ReminderReceiptDraft(
-            action: "update", title: newTitle ?? target.title, list: nil, schedule: schedule, changes: changes
+            action: "update", title: newTitle ?? target.title, list: nil, schedule: schedule,
+            changes: changes, publicFields: publicChanges.map(\.field)
         )
         guard !request.dryRun else {
             return output("update", [draft.receipt(record: target, dryRun: true)], dryRun: true)
@@ -143,6 +146,11 @@ extension RemindersPublicWriteCoordinator {
             ? .runtimeOrUncertainFailure
             : (failed > 0 ? .genericFailure : exitCode)
         return RemindersWriteOutput(meta: meta, results: receipts, exitCode: resolvedExit)
+    }
+
+    private func enrichedBeforeState(_ target: ReminderRecord, needsPrivate: Bool) async throws -> ReminderRecord {
+        guard needsPrivate, let privateStore else { return target }
+        return try await run { _ in (try? privateStore.reminderDetails(target)) ?? target }
     }
 
     private func validatePreAccessCreate(_ request: ReminderCreateRequest, hasDue: Bool) throws {

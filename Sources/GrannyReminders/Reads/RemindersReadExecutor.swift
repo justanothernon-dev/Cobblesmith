@@ -60,9 +60,12 @@ struct RemindersReadExecutor {
     func groups() throws -> RemindersReadOutput<ReminderGroupRecord> {
         let source = try read(.lists, sqliteOnly: true)
         let lists = source.snapshot.lists.unique(by: \.id).filter(policy.allows)
-        let children = Dictionary(grouping: lists, by: \.groupId)
+        let byId = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0) })
+        let byGroup = Dictionary(grouping: lists, by: \.groupId)
         let groups = source.snapshot.groups.unique(by: \.id).map { group in
-            let members = children[group.id] ?? []
+            let ordered = group.childListIds.compactMap { byId[$0] }
+            let orderedSet = Set(ordered.map(\.id))
+            let members = ordered + (byGroup[group.id] ?? []).filter { !orderedSet.contains($0.id) }
             return ReminderGroupRecord(
                 id: group.id, title: group.title, account: group.account, accountId: group.accountId,
                 childListIds: members.map(\.id), childListTitles: members.map(\.title),
@@ -142,6 +145,10 @@ struct RemindersReadExecutor {
         let grants = permissions?()
         let attempted = (grants?.fullDiskAccess ?? .granted) == .granted ? sqlite(content, window: window) : nil
         if let attempted, !attempted.storesRead.isEmpty { return attempted }
+        if let nonAccessError = attempted?.firstError,
+           (nonAccessError as? GrannyError)?.code != "reminders_store_access_denied" {
+            throw nonAccessError
+        }
         guard (grants?.reminders ?? LiveSystemEnvironment.remindersAuthorizationStatus()) == .granted else {
             throw Self.remindersRequired()
         }
@@ -183,6 +190,7 @@ struct RemindersReadExecutor {
                 source.snapshot.merge(try reader.read(content, window: window))
                 source.storesRead.append(store)
             } catch {
+                if source.firstError == nil { source.firstError = error }
                 source.storesSkipped.append(store)
                 source.warnings.append("Could not read Reminders store \(store).")
             }
@@ -317,6 +325,7 @@ private struct RemindersReadSource {
     var storesRead: [String] = []
     var storesSkipped: [String] = []
     var warnings: [String] = []
+    var firstError: (any Error)?
 
     func output<Item: Codable & Sendable & Equatable>(
         _ results: [Item], command: String, cursor: String? = nil, query: String? = nil,

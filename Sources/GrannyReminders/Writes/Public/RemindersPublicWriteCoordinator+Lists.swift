@@ -15,10 +15,13 @@ extension RemindersPublicWriteCoordinator {
         try policy.requireAllowed(.init(id: "", title: title, account: account))
         let color = try RemindersPhase0.color(appearance?.color)
         try await requireAccess()
+        let badge = appearance?.emoji ?? appearance?.emblem
         let changes = [ReminderFieldChange(field: "title", after: title)]
             + [color].compactMap { $0.map { ReminderFieldChange(field: "color", after: $0) } }
+            + [badge].compactMap { $0.map { ReminderFieldChange(field: "emblem", after: $0) } }
+            + [group].compactMap { $0.map { ReminderFieldChange(field: "group", after: $0) } }
         guard !dryRun else {
-            let preview = ReminderListRecord(id: "", title: title, account: account, color: color)
+            let preview = ReminderListRecord(id: "", title: title, account: account, color: color, emblem: badge)
             return output("list-create", [ReminderChanges.listReceipt("list-create", preview, dryRun: true,
                                                                        changes: changes)], dryRun: true)
         }
@@ -46,16 +49,24 @@ extension RemindersPublicWriteCoordinator {
             throw RemindersPhase0.usage("no_changes", "Pass a new title or color.")
         }
         if let title { try policy.requireAllowed(.init(id: list.id, title: title, account: list.account)) }
-        let changes = [
+        let publicChanges = [
             title.map { ReminderFieldChange(field: "title", before: list.title, after: $0) },
             color.map { ReminderFieldChange(field: "color", before: list.color, after: $0) }
         ].compactMap { $0 }
+        let badge = appearance?.emoji ?? appearance?.emblem
+        let extraChanges = [
+            badge.map { ReminderFieldChange(field: "emblem", before: list.emblem, after: $0) },
+            (group != nil || clearGroup)
+                ? ReminderFieldChange(field: "group", before: list.groupTitle ?? list.groupId, after: group)
+                : nil
+        ].compactMap { $0 }
+        let changes = publicChanges + extraChanges
         guard !dryRun else {
             return output("list-update", [ReminderChanges.listReceipt("list-update", list, dryRun: true,
                                                                        changes: changes)], dryRun: true)
         }
-        return try await commitList("list-update", changes: changes, extras: extras) {
-            if changes.isEmpty { return list }
+        return try await commitList("list-update", changes: publicChanges, extras: extras) {
+            if publicChanges.isEmpty { return list }
             return try $0.updateList(id: list.id, title: title, color: color)
         }
     }

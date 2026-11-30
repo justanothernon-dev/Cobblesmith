@@ -193,5 +193,16 @@ struct RemindersPublicWritesUnitTests {
             .init(targetId: Self.target, clearDue: true, clearRecurrence: true)
         )
         #expect(clearedBoth.exitCode == .success)
+
+        let isoSec = try Self.parse("2026-12-05T09:30:45Z")
+        #expect(isoSec.components.second == 45 && isoSec.formatted == "2026-12-05T09:30:45Z")
+        let dayAlarm = try RemindersPhase0.alarm("tomorrow", now: Self.fixedNow, timeZone: Self.utc)
+        #expect(dayAlarm.kind == "absolute" && dayAlarm.absoluteDate == "2026-12-02T09:00:00Z")
+
+        let partialBatch = try await Self.service(store).setCompleted(
+            targets: [Self.target, "FFFFFFFF-0000-4000-8000-999999999999"], completed: true
+        )
+        #expect(partialBatch.exitCode == .genericFailure)
+        #expect(partialBatch.results.last?.status == "failed" && partialBatch.results.last?.retrySafe == nil)
     }
 }

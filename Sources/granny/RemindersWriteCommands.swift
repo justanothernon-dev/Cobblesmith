@@ -24,7 +24,8 @@ extension RemindersCLI {
         @Option(help: "Geofence proximity: arriving or leaving.") var proximity: String?
 
         var input: ReminderLocationInput? {
-            guard locationTitle != nil || locationAddress != nil || latitude != nil || longitude != nil else {
+            guard locationTitle != nil || locationAddress != nil || latitude != nil || longitude != nil
+                    || radius != nil || proximity != nil else {
                 return nil
             }
             return ReminderLocationInput(

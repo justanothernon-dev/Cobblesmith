@@ -49,12 +49,39 @@ struct RemindersSQLiteContainers {
     }
 
     func groups() -> [ReminderGroupRecord] {
-        listRows.compactMap { row in
+        let childRows = listRows.filter { row in
+            row.key.flatMap { listsByKey[$0] } != nil
+        }
+        let childrenByParent = Dictionary(grouping: childRows) { row in
+            row.integer("ZPARENTLIST") ?? row.integer("ZPARENTLIST1")
+        }
+        return listRows.compactMap { row in
             guard let key = row.key, groupRows[key] != nil, let uuid = row.uuid else { return nil }
             let account = row.integer("ZACCOUNT").flatMap { accounts[$0] }
-            return .init(id: uuid, title: row.text("ZNAME") ?? "", account: account?.text("ZNAME"),
-                         accountId: account?.uuid)
+            let sortedChildren = (childrenByParent[key] ?? []).sorted(by: Self.precedesInGroup)
+            let childRecords = sortedChildren.compactMap { $0.key.flatMap { listsByKey[$0] } }
+            return .init(
+                id: uuid, title: row.text("ZNAME") ?? "", account: account?.text("ZNAME"),
+                accountId: account?.uuid, childListIds: childRecords.map(\.id),
+                childListTitles: childRecords.map(\.title)
+            )
         }
+    }
+
+    private static func precedesInGroup(_ left: RemindersSQLiteRow, _ right: RemindersSQLiteRow) -> Bool {
+        let leftOrder = childOrderKey(left)
+        let rightOrder = childOrderKey(right)
+        if leftOrder != rightOrder { return leftOrder < rightOrder }
+        let leftTitle = (left.text("ZNAME") ?? "").lowercased()
+        let rightTitle = (right.text("ZNAME") ?? "").lowercased()
+        if leftTitle != rightTitle { return leftTitle < rightTitle }
+        return (left.key ?? 0) < (right.key ?? 0)
+    }
+
+    private static func childOrderKey(_ row: RemindersSQLiteRow) -> Int64 {
+        let raw = row.integer("Z_FOK_PARENTLIST") ?? row.integer("Z_FOK_PARENTLIST1")
+            ?? row.integer("ZDADISPLAYORDER") ?? 0
+        return raw == 0 ? 0 : -raw
     }
 
     private static func orderedSections(

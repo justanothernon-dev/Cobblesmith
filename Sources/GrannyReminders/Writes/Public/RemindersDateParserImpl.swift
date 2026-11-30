@@ -34,9 +34,9 @@ enum ReminderDateGrammar {
         let start = calendar.startOfDay(for: now)
         guard let day = calendar.date(byAdding: .day, value: word == "today" ? 0 : 1, to: start) else { return nil }
         guard parts.count == 2 else { return allDay(day, calendar: calendar) }
-        guard let (hour, minute) = clock(parts[1]) else { throw invalidDate(input) }
+        guard let time = clock(parts[1]) else { throw invalidDate(input) }
         var wall = calendar.dateComponents([.year, .month, .day], from: day)
-        (wall.hour, wall.minute) = (hour, minute)
+        (wall.hour, wall.minute, wall.second) = (time.hour, time.minute, time.second)
         return try timed(wall, calendar: calendar, raw: input)
     }
 
@@ -56,7 +56,7 @@ enum ReminderDateGrammar {
         case "m", "h":
             let seconds = TimeInterval(amount) * (unit == "h" ? 3_600 : 60)
             let target = now.addingTimeInterval(seconds)
-            let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: target)
+            let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: target)
             return try timed(parts, calendar: calendar, raw: input)
         default:
             throw invalidDate(input)
@@ -68,11 +68,16 @@ enum ReminderDateGrammar {
         let pieces = input.split(omittingEmptySubsequences: false) { $0 == " " || $0 == "t" }.map(String.init)
         guard (1...2).contains(pieces.count), let ymd = yearMonthDay(pieces[0]) else { return nil }
         if pieces.count == 1 {
-            guard let date = validDate(ymd, hour: 0, minute: 0, calendar: calendar) else { throw invalidDate(input) }
+            guard let date = validDate(ymd, hour: 0, minute: 0, second: 0, calendar: calendar) else {
+                throw invalidDate(input)
+            }
             return allDay(date, calendar: calendar)
         }
-        guard let (hour, minute) = clock(pieces[1]) else { return nil }
-        let wall = DateComponents(year: ymd[0], month: ymd[1], day: ymd[2], hour: hour, minute: minute)
+        guard let time = clock(pieces[1]) else { return nil }
+        let wall = DateComponents(
+            year: ymd[0], month: ymd[1], day: ymd[2],
+            hour: time.hour, minute: time.minute, second: time.second
+        )
         return try timed(wall, calendar: calendar, raw: input)
     }
 
@@ -86,7 +91,7 @@ enum ReminderDateGrammar {
             date = formatter.date(from: input)
         }
         guard let date else { return nil }
-        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         return try timed(parts, calendar: calendar, raw: input)
     }
 
@@ -97,21 +102,26 @@ enum ReminderDateGrammar {
         return fields.compactMap { Int($0) }
     }
 
-    private static func clock(_ text: String) -> (Int, Int)? {
+    private static func clock(_ text: String) -> DateComponents? {
         let fields = text.split(separator: ":", omittingEmptySubsequences: false)
         guard (2...3).contains(fields.count), fields.allSatisfy({ $0.count == 2 && $0.allSatisfy(\.isNumber) }),
               let hour = Int(fields[0]), let minute = Int(fields[1]), (0...23).contains(hour),
               (0...59).contains(minute) else { return nil }
-        if fields.count == 3, let second = Int(fields[2]), second != 0 { return nil }
-        return (hour, minute)
+        let second = fields.count == 3 ? Int(fields[2]) : 0
+        guard let second, (0...59).contains(second) else { return nil }
+        return DateComponents(hour: hour, minute: minute, second: second)
     }
 
-    private static func validDate(_ ymd: [Int], hour: Int, minute: Int, calendar: Calendar) -> Date? {
-        let wanted = DateComponents(year: ymd[0], month: ymd[1], day: ymd[2], hour: hour, minute: minute)
+    private static func validDate(
+        _ ymd: [Int], hour: Int, minute: Int, second: Int, calendar: Calendar
+    ) -> Date? {
+        let wanted = DateComponents(
+            year: ymd[0], month: ymd[1], day: ymd[2], hour: hour, minute: minute, second: second
+        )
         guard let date = calendar.date(from: wanted) else { return nil }
-        let back = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        let back = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         guard back.year == ymd[0], back.month == ymd[1], back.day == ymd[2], back.hour == hour,
-              back.minute == minute else { return nil }
+              back.minute == minute, back.second == second else { return nil }
         return date
     }
 
@@ -130,12 +140,17 @@ enum ReminderDateGrammar {
     }
 
     private static func timed(_ wall: DateComponents, calendar: Calendar, raw: String) throws -> ParsedReminderDate {
+        let second = wall.second ?? 0
         guard let year = wall.year, let month = wall.month, let day = wall.day, let hour = wall.hour,
               let minute = wall.minute,
-              let date = validDate([year, month, day], hour: hour, minute: minute, calendar: calendar) else {
+              let date = validDate([year, month, day], hour: hour, minute: minute, second: second, calendar: calendar)
+        else {
             throw invalidDate(raw)
         }
-        var components = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute)
+        var components = DateComponents(
+            year: year, month: month, day: day, hour: hour, minute: minute,
+            second: second == 0 ? nil : second
+        )
         components.calendar = gregorian
         components.timeZone = calendar.timeZone
         let formatter = ISO8601DateFormatter()

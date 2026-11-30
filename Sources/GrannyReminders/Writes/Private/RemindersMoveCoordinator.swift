@@ -11,6 +11,9 @@ extension RemindersPublicWriteCoordinator {
                 list: request.fromList))
         let source = try await scopedList(target.listId)
         let destination = try await scopedList(request.toList, account: request.toAccount)
+        guard source.id != destination.id else {
+            throw RemindersPhase0.usage("same_list_move", "The Reminder is already in '\(destination.title)'.")
+        }
         guard let privateStore else { throw RemindersPhase0.privateWriteUnavailable(["move"]) }
         return try await run { store in
             try privateStore.preflightCapabilities(.coreStoreReads)

@@ -43,7 +43,7 @@ public struct LiveCRKRemindersPrivateStore: RemindersPrivateStore {
             guard saved.uuid == plan.reminderId || alias == plan.reminderId else {
                 throw GrannyError(code: "verification_mismatch", message: "Unexpected ReminderKit readback identity.")
             }
-            return saved.record(id: plan.reminderId)
+            return saved.record(id: saved.uuid)
         }
     }
 

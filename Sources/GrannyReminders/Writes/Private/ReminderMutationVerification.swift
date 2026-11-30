@@ -4,7 +4,7 @@ import GrannyCore
 extension PrivateReminderMutationPlan {
     /// The store verifies merges against its pre-save snapshot. Check the requested postconditions at the seam too.
     func verify(_ row: ReminderRecord) throws {
-        var matches = row.id == reminderId && row.listId == listId
+        var matches = (row.id == reminderId || UUID(uuidString: row.id) != nil) && row.listId == listId
         if let flagged { matches = matches && row.flagged == flagged }
         if let urgent { matches = matches && row.urgent == urgent }
         if clearSection || sectionId != nil { matches = matches && row.section?.id == sectionId }

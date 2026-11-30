@@ -71,8 +71,9 @@ enum RemindersPhase0 {
             return ReminderAlarmRecord(kind: "relative", relativeOffsetSeconds: negated)
         }
         let parsed = try RemindersDateParser.parse(raw, now: now, timeZone: timeZone)
-        guard !parsed.isAllDay else {
-            throw usage("invalid_alarm", "Alarms need a time, as in 2026-12-05 09:00 or tomorrow 08:30.")
+        if parsed.isAllDay {
+            let morning = try RemindersDateParser.parse("\(parsed.formatted) 09:00", now: now, timeZone: timeZone)
+            return ReminderAlarmRecord(kind: "absolute", absoluteDate: morning.formatted)
         }
         return ReminderAlarmRecord(kind: "absolute", absoluteDate: parsed.formatted)
     }

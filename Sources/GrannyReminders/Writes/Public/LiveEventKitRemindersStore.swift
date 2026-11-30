@@ -12,7 +12,7 @@ import Synchronization
 /// Public EventKit Reminders store. Every call holds one lock, so EventKit objects never cross threads.
 public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked Sendable {
     private let operations = Mutex(())
-    private let eventStore = EKEventStore()
+    private var eventStore: EKEventStore?
 
     public init() {}
 
@@ -60,7 +60,9 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
                 reminder.addRecurrenceRule(try rule(recurrence))
             }
             let persisted = try saveAndReload(store, reminder, moving: false)
-            return EventKitReminderMapping.record(from: persisted)
+            let record = EventKitReminderMapping.record(from: persisted)
+            try verifyCreated(draft, record: record, persisted: persisted)
+            return record
         }
     }
 
@@ -91,7 +93,9 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
                 reminder.url = URL(string: url)
             }
             let persisted = try saveAndReload(store, reminder, moving: false)
-            return EventKitReminderMapping.record(from: persisted)
+            let record = EventKitReminderMapping.record(from: persisted)
+            try verifyUpdated(mutation, record: record, persisted: persisted)
+            return record
         }
     }
 
@@ -100,7 +104,11 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
             let reminder = try find(store, id: id)
             reminder.isCompleted = completed
             let persisted = try saveAndReload(store, reminder, moving: false)
-            return EventKitReminderMapping.record(from: persisted)
+            let record = EventKitReminderMapping.record(from: persisted)
+            guard persisted.isCompleted == completed else {
+                throw unverified(record.id, detail: "completion state did not persist")
+            }
+            return record
         }
     }
 
@@ -114,9 +122,16 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
     public func moveReminderInPlace(id: String, toListId: String) throws -> ReminderRecord {
         try locked { store in
             let reminder = try find(store, id: id)
-            reminder.calendar = try calendar(store, id: toListId)
+            let targetCal = try calendar(store, id: toListId)
+            reminder.calendar = targetCal
             let persisted = try saveAndReload(store, reminder, moving: true)
-            return EventKitReminderMapping.record(from: persisted)
+            let record = EventKitReminderMapping.record(from: persisted)
+            let expectedList = RemindersIdentifier.normalizeUUID(targetCal.calendarIdentifier)
+                ?? targetCal.calendarIdentifier
+            guard record.listId == expectedList else {
+                throw unverified(record.id, detail: "destination list did not persist")
+            }
+            return record
         }
     }
 
@@ -151,7 +166,14 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
 
 extension LiveEventKitRemindersStore {
     private func locked<Value>(_ body: (EKEventStore) throws -> Value) throws -> Value {
-        try operations.withLock { _ in try body(eventStore) }
+        try operations.withLock { _ in
+            let store = eventStore ?? {
+                let created = EKEventStore()
+                eventStore = created
+                return created
+            }()
+            return try body(store)
+        }
     }
 
     private func fetch(_ store: EKEventStore, _ predicate: NSPredicate) throws -> [ReminderRecord] {
@@ -180,15 +202,26 @@ extension LiveEventKitRemindersStore {
 
     private func find(_ store: EKEventStore, id: String) throws -> EKReminder {
         if let reminder = store.calendarItem(withIdentifier: id) as? EKReminder { return reminder }
-        let externals = store.calendarItems(withExternalIdentifier: id).compactMap { $0 as? EKReminder }
-        if let match = externals.first(where: { !$0.isCompleted }) ?? externals.first { return match }
-        if let normalized = RemindersIdentifier.normalizeUUID(id) {
-            if let reminder = store.calendarItem(withIdentifier: normalized) as? EKReminder { return reminder }
-            let lower = store.calendarItems(withExternalIdentifier: normalized.lowercased())
-                .compactMap { $0 as? EKReminder }
-            let upper = store.calendarItems(withExternalIdentifier: normalized).compactMap { $0 as? EKReminder }
-            let candidates = upper + lower
-            if let match = candidates.first(where: { !$0.isCompleted }) ?? candidates.first { return match }
+        if let normalized = RemindersIdentifier.normalizeUUID(id),
+           let reminder = store.calendarItem(withIdentifier: normalized) as? EKReminder {
+            return reminder
+        }
+        var seen = Set<String>()
+        var externals: [EKReminder] = []
+        let keys = [id] + (RemindersIdentifier.normalizeUUID(id).map { [$0, $0.lowercased()] } ?? [])
+        for key in keys {
+            for item in store.calendarItems(withExternalIdentifier: key).compactMap({ $0 as? EKReminder })
+            where seen.insert(item.calendarItemIdentifier).inserted {
+                externals.append(item)
+            }
+        }
+        if externals.count == 1, let single = externals.first { return single }
+        if externals.count > 1 {
+            throw GrannyError(
+                code: "ambiguous_target",
+                message: "Multiple Reminders share external identifier \(id) across lists.",
+                exitCode: .ambiguousTarget
+            )
         }
         throw GrannyError(code: "reminder_not_found", message: "No Reminder has identifier \(id).",
                           exitCode: .notFound)
@@ -233,8 +266,8 @@ extension LiveEventKitRemindersStore {
     }
 
     private func saveAndReload(_ store: EKEventStore, _ reminder: EKReminder, moving: Bool) throws -> EKReminder {
-        let candidateId = RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier)
-            ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
+        let candidateId = RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
+            ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier)
             ?? reminder.calendarItemIdentifier
         do {
             try store.save(reminder, commit: true)
@@ -254,19 +287,87 @@ extension LiveEventKitRemindersStore {
                 nextCommand: "granny reminders get \(candidateId)"
             )
         }
-        let reloadedId = RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier)
-            ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
+        let reloadedId = RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
+            ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier)
             ?? reminder.calendarItemIdentifier
         guard let reloaded = try? find(store, id: reloadedId), reloaded.calendar != nil else {
-            throw GrannyError(
-                code: "reminder_save_unverified",
-                message: "The saved Reminder (\(reloadedId)) could not be verified with its list afterwards.",
-                exitCode: .runtimeOrUncertainFailure,
-                retrySafe: false,
-                nextCommand: "granny reminders get \(reloadedId)"
-            )
+            throw unverified(reloadedId, detail: "could not be reloaded with its list afterwards")
         }
         return reloaded
+    }
+
+    private func verifyCreated(
+        _ draft: PublicReminderWriteSpec, record: ReminderRecord, persisted: EKReminder
+    ) throws {
+        let expectedPriority = draft.priority == "none" ? nil : draft.priority
+        let matches = record.title == draft.title
+            && (draft.notes == nil || record.notes == draft.notes)
+            && (draft.priority == nil || record.priority == expectedPriority)
+            && matchesDate(draft.due, actual: persisted.dueDateComponents)
+            && matchesDate(draft.start, actual: persisted.startDateComponents)
+            && (draft.recurrence == nil) == ((persisted.recurrenceRules ?? []).isEmpty)
+        if !matches { throw unverified(record.id, detail: "created fields differed on readback") }
+    }
+
+    private func verifyUpdated(
+        _ mutation: PublicReminderUpdateSpec, record: ReminderRecord, persisted: EKReminder
+    ) throws {
+        try verifyUpdatedContent(mutation, record: record)
+        try verifyUpdatedSchedule(mutation, recordId: record.id, persisted: persisted)
+    }
+
+    private func verifyUpdatedContent(_ mutation: PublicReminderUpdateSpec, record: ReminderRecord) throws {
+        if let title = mutation.title, record.title != title {
+            throw unverified(record.id, detail: "updated title differed on readback")
+        }
+        if mutation.clearNotes, !(record.notes ?? "").isEmpty {
+            throw unverified(record.id, detail: "cleared notes remained on readback")
+        }
+        if let notes = mutation.notes, record.notes != notes {
+            throw unverified(record.id, detail: "updated notes differed on readback")
+        }
+        if let priority = mutation.priority, record.priority != (priority == "none" ? nil : priority) {
+            throw unverified(record.id, detail: "updated priority differed on readback")
+        }
+    }
+
+    private func verifyUpdatedSchedule(
+        _ mutation: PublicReminderUpdateSpec, recordId: String, persisted: EKReminder
+    ) throws {
+        if (mutation.clearDue && persisted.dueDateComponents != nil)
+            || (mutation.due != nil && !matchesDate(mutation.due, actual: persisted.dueDateComponents)) {
+            throw unverified(recordId, detail: "due date differed on readback")
+        }
+        if (mutation.clearStart && persisted.startDateComponents != nil)
+            || (mutation.start != nil && !matchesDate(mutation.start, actual: persisted.startDateComponents)) {
+            throw unverified(recordId, detail: "start date differed on readback")
+        }
+        if mutation.clearAlarms && !(persisted.alarms ?? []).isEmpty {
+            throw unverified(recordId, detail: "cleared alarms remained on readback")
+        }
+        if (mutation.clearRecurrence && !(persisted.recurrenceRules ?? []).isEmpty)
+            || (mutation.recurrence != nil && (persisted.recurrenceRules ?? []).isEmpty) {
+            throw unverified(recordId, detail: "repeat rule differed on readback")
+        }
+    }
+
+    private func matchesDate(_ expected: ParsedReminderDate?, actual: DateComponents?) -> Bool {
+        guard let expected else { return actual == nil }
+        guard let actual else { return false }
+        let exp = expected.components
+        return actual.year == exp.year && actual.month == exp.month && actual.day == exp.day
+            && actual.hour == exp.hour && actual.minute == exp.minute
+            && (actual.second ?? 0) == (exp.second ?? 0)
+    }
+
+    private func unverified(_ id: String, detail: String) -> GrannyError {
+        GrannyError(
+            code: "reminder_save_unverified",
+            message: "The saved Reminder (\(id)) \(detail).",
+            exitCode: .runtimeOrUncertainFailure,
+            retrySafe: false,
+            nextCommand: "granny reminders get \(id)"
+        )
     }
 
     private func translate(_ body: () throws -> Void) throws {

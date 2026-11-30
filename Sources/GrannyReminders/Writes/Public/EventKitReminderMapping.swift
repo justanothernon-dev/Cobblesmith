@@ -14,8 +14,8 @@ import GrannyCore
 enum EventKitReminderMapping {
     static func record(from reminder: EKReminder) -> ReminderRecord {
         let calendar = reminder.calendar
-        let id = RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier)
-            ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
+        let id = RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
+            ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier)
             ?? reminder.calendarItemIdentifier
         let listId = calendar.map {
             RemindersIdentifier.normalizeUUID($0.calendarIdentifier) ?? $0.calendarIdentifier

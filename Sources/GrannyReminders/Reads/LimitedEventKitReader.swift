@@ -62,8 +62,8 @@ struct LimitedEventKitReader: RemindersEventKitFallbackReading {
 
     private func record(_ reminder: EKReminder) -> ReminderRecord? {
         guard let calendar = reminder.calendar, let listID = Self.listID(calendar),
-              let uuid = RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier)
-                ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier) else { return nil }
+              let uuid = RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
+                ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier) else { return nil }
         let due = reminder.dueDateComponents
         return .init(
             id: uuid, title: reminder.title ?? "", listId: listID, listTitle: calendar.title,

@@ -58,6 +58,9 @@ struct RemindersReadsUnitTests {
         try seed(fixture, """
         INSERT OR REPLACE INTO ZREMCDBASELIST (Z_PK, Z_ENT, ZNAME, ZCKIDENTIFIER, ZISGROUP)
         VALUES (10, 103, 'Work', '22222222-2222-4222-8222-222222222222', 1);
+        ALTER TABLE ZREMCDBASELIST ADD COLUMN Z_FOK_PARENTLIST INTEGER;
+        UPDATE ZREMCDBASELIST SET ZPARENTLIST = 10, Z_FOK_PARENTLIST = 100 WHERE Z_PK = 11;
+        UPDATE ZREMCDBASELIST SET ZPARENTLIST = 10, Z_FOK_PARENTLIST = 200 WHERE Z_PK = 12;
         ALTER TABLE ZREMCDBASELIST ADD COLUMN ZSECTIONIDSORDERINGASDATA BLOB;
         UPDATE ZREMCDBASELIST SET ZSECTIONIDSORDERINGASDATA =
             '{"orderedIdentifiers":["44444444-4444-4444-8444-444444444444"]}' WHERE Z_PK = 11;
@@ -67,7 +70,7 @@ struct RemindersReadsUnitTests {
         """)
         let service = reader(fixture)
         let group = try #require(try service.groups().results.first)
-        #expect(group.childListIds == ["11111111-1111-4111-8111-111111111111"])
+        #expect(group.childListTitles == ["Backlog", "Studio Ops"])
         #expect(try service.sections(list: "Studio Ops").results.map(\.title) == ["Deep Work", "Morning"])
         let draft = try #require(try service.get(id: "AAAAAAAA-0000-4000-8000-000000000003").results.first)
         #expect(draft.section?.title == "Morning")
@@ -150,6 +153,11 @@ struct RemindersReadsUnitTests {
         let meta = try reader(fixture).lists().meta
         #expect(meta.fidelity == .sqliteFull && meta.partial)
         #expect(meta.storesRead.count == 1 && meta.storesSkipped == [badStore])
+
+        try FileManager.default.removeItem(at: fixture.storesDir.appendingPathComponent("Data-account1.sqlite"))
+        #expect {
+            _ = try reader(fixture).lists()
+        } throws: { ($0 as? GrannyError)?.code == "reminders_store_unreadable" }
     }
 
     private func seed(_ fixture: RemindersSQLiteFixtureBuilder.FixturePaths, _ sql: String) throws {

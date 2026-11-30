@@ -63,9 +63,11 @@ extension RemindersPublicWriteCoordinator {
                 do {
                     receipts.append(try await run { try perform($0, item) })
                 } catch {
+                    let uncertain = Self.isPostDispatchUncertain(error)
                     let failure = RemindersRuntimeBridge.translateError(error)
-                    if resolved.count == 1 && failure.retrySafe { throw failure }
-                    receipts.append(Self.failedReceipt(request.action, id: item.id, error: failure))
+                    if resolved.count == 1 && !uncertain { throw failure }
+                    receipts.append(Self.failedReceipt(request.action, id: item.id, error: failure,
+                                                       uncertain: uncertain))
                 }
             }
         }
@@ -119,14 +121,15 @@ extension RemindersPublicWriteCoordinator {
         )
     }
 
-    static func failedReceipt(_ action: String, id: String, error: GrannyError) -> ReminderWriteReceipt {
-        let isUncertain = !error.retrySafe
-        return ReminderWriteReceipt(
+    static func failedReceipt(
+        _ action: String, id: String, error: GrannyError, uncertain: Bool = false
+    ) -> ReminderWriteReceipt {
+        ReminderWriteReceipt(
             action: action,
-            status: isUncertain ? "uncertain" : "failed",
+            status: uncertain ? "uncertain" : "failed",
             id: id,
-            retrySafe: isUncertain ? false : nil,
-            nextCommand: isUncertain ? (error.nextCommand ?? "granny reminders get \(id)") : nil,
+            retrySafe: uncertain ? false : nil,
+            nextCommand: uncertain ? (error.nextCommand ?? "granny reminders get \(id)") : nil,
             error: ReminderInlineError(code: error.code, message: error.message)
         )
     }

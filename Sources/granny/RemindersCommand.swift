@@ -48,10 +48,13 @@ extension RemindersReadCommandProtocol {
 }
 
 protocol RemindersWriteCommandProtocol: WarmHostCommand {
+    var dryRun: Bool { get }
     func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput
 }
 
 extension RemindersWriteCommandProtocol {
+    var usesSerializedWriteLane: Bool { !dryRun }
+
     func rendered(
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment,
