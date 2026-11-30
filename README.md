@@ -88,13 +88,16 @@ granny photos libraries
 granny photos query --text "harbor" --favorite --limit 10
 granny photos query --scope personal --min-bytes 1000000 --sort size --limit 10
 granny photos get <asset-id>
+granny photos duplicates --verify-hash --limit 10
 granny photos export <asset-id> --variant preview --out ./previews
 granny photos import ./incoming --album "Review" --dry-run
 ```
 
-Reads need Full Disk Access. Use `libraries --search-root` to discover Photo Libraries and `libraries --library <path>` to inspect a specific bundle. `query`, `get`, `albums`, and `people` also accept `--library`. `export`, `import`, `edit`, and `album` need Photos Read/Write access and Full Disk Access to verify the System Photo Library. There is no `delete`; gather candidates in a user Album and delete them in Apple Photos. See `granny photos --help` for subcommands.
+Reads need Full Disk Access. Use `libraries --search-root` to discover Photo Libraries and `libraries --library <path>` to inspect a specific bundle. `query`, `get`, `albums`, `people`, and `duplicates` also accept `--library`. `export`, `import`, `edit`, and `album` need Photos Read/Write access and Full Disk Access to verify the System Photo Library. There is no `delete`; gather candidates in a user Album and delete them in Apple Photos. See `granny photos --help` for subcommands.
 
 `query` includes all asset scopes by default. Use `--scope` for one scope, `--shared` for Shared Album and syndicated assets, or `--no-shared` for personal assets. `--min-bytes` and `--max-bytes` include their endpoints and require a known original file size. `--sort size` lists the largest originals first and assets with unknown size last. Pass `meta.nextCursor` to `--cursor` with the same query options to fetch the next page.
+
+`duplicates` looks for matching original sizes, displayed dimensions, media kinds, and video durations in visible personal Media Assets by default. `--verify-hash` confirms byte equality by hashing local originals, with unavailable originals reported in warnings. `--include-perceptual` adds Apple Photos matches where the Photo Library records them. The byte total sums estimates across all matching groups, including groups beyond `--limit`. Overlapping groups can count the same bytes more than once. Use `--all` to return every group.
 
 `granny photos people` lists named Persons by default. Use `granny photos people --include-unnamed --min-faces 3 --samples 2` to find recurring Face Clusters and see representative Media Asset IDs. Pass a cluster's UUID to `granny photos query --person <uuid>` to find its Media Assets. The detections in `granny photos get <id>` include `clusterId` when Photos has grouped the face.
 

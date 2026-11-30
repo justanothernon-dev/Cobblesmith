@@ -261,6 +261,10 @@ struct PhotosExportCoordinator {
     static func digest(of url: URL) throws -> (bytes: Int64, hex: String) {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        return try digest(of: handle)
+    }
+
+    static func digest(of handle: FileHandle) throws -> (bytes: Int64, hex: String) {
         var hasher = SHA256()
         var bytes: Int64 = 0
         while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
