@@ -3,11 +3,12 @@ import GrannyCore
 
 /// Phase 0 target resolution for Reminders and Reminder Lists.
 enum RemindersWriteTargets {
-    /// Resolves a Reminder by UUID, deep link, or unique hex prefix, or by an exact open title (scoped to a list).
+    /// Resolves a Reminder by UUID, deep link, or unique hex prefix, or by an exact title (scoped to a list).
     static func reminder(
         id: String?,
         title: String?,
         listId: String?,
+        completedState: Bool = false,
         in items: [ReminderRecord]
     ) throws -> ReminderRecord {
         if let id {
@@ -16,14 +17,20 @@ enum RemindersWriteTargets {
         guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
             throw RemindersPhase0.usage("target_required", "Pass a Reminder identifier or --title.")
         }
-        let matches = items.filter { !$0.completed && $0.title == title && (listId == nil || $0.listId == listId) }
+        let matches = items.filter {
+            $0.completed == completedState && $0.title == title && (listId == nil || $0.listId == listId)
+        }
+        let stateLabel = completedState ? "completed" : "open"
         guard let first = matches.first else {
-            throw GrannyError(code: "reminder_not_found", message: "No open Reminder is titled '\(title)'.",
-                              exitCode: .notFound)
+            throw GrannyError(
+                code: "reminder_not_found",
+                message: "No \(stateLabel) Reminder is titled '\(title)'.",
+                exitCode: .notFound
+            )
         }
         guard matches.count == 1 else {
             throw GrannyError(
-                code: "ambiguous_target", message: "\(matches.count) open Reminders are titled '\(title)'.",
+                code: "ambiguous_target", message: "\(matches.count) \(stateLabel) Reminders are titled '\(title)'.",
                 exitCode: .ambiguousTarget, hint: "Pass one of the candidate identifiers instead.",
                 candidates: matches.map(candidate)
             )

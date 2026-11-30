@@ -147,4 +147,15 @@ struct RemindersPublicWritesUnitTests {
         } throws: { ($0 as? GrannyError)?.code == "private_write_unavailable" }
         #expect(store.createdCount == 0)
     }
+
+    @Test("uncomplete --title resolves completed Reminders rather than open ones")
+    func uncompleteTitleResolvesCompletedReminder() async throws {
+        let store = FakePublicRemindersStore()
+        let title = try #require(store.items[Self.target]?.title)
+        _ = try await Self.service(store).setCompleted(targets: [Self.target], completed: true)
+        let reopened = try await Self.service(store).setCompleted(
+            targets: [], matchTitle: title, list: "Studio Ops", completed: false
+        )
+        #expect(reopened.results.first?.id == Self.target && reopened.results.first?.reminder?.completed == false)
+    }
 }

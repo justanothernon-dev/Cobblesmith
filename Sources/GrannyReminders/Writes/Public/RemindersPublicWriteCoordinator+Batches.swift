@@ -74,7 +74,13 @@ extension RemindersPublicWriteCoordinator {
             if let list = request.list {
                 listId = try RemindersWriteTargets.list(list, account: nil, in: try await run { try $0.lists() }).id
             }
-            let item = try RemindersWriteTargets.reminder(id: nil, title: title, listId: listId, in: items)
+            let item = try RemindersWriteTargets.reminder(
+                id: nil,
+                title: title,
+                listId: listId,
+                completedState: request.action == "uncomplete",
+                in: items
+            )
             return [(title, .success(item))]
         }
         var seen = Set<String>()
