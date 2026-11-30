@@ -57,7 +57,7 @@ Every write returns a **Write Receipt** per item in `results[]`. Read `status` o
 
 ### Permission Host
 
-Reads, `watch` streams, and writes share one warm `Granny.app` Permission Host that starts on demand and expires by itself after two idle hours (`hostIdleTimeout`, default `"2h"` in the user's config). Writes reuse a hidden secondary Messages instance that releases independently after 30 idle minutes (`messages.secondaryIdleTimeout`, default `"30m"`). `granny stop-host` waits up to five seconds for an active write and cleans up its secondary Messages instances; it returns `wasRunning: false` when already stopped. Use `granny stop-host --force` for a wedged host, and add `--restart-messages` only when the user wants primary Messages.app to quit and reopen.
+Reads, `watch` streams, and writes share one warm `Granny.app` Permission Host that starts on demand and expires by itself after two idle hours (`hostIdleTimeout`, default `"2h"` in the user's config). Writes reuse a hidden secondary Messages instance that releases independently after 30 idle minutes (`messages.secondaryIdleTimeout`, default `"30m"`). `granny stop-host` waits up to 15 seconds for an active write and cleans up its secondary Messages instances; it returns `wasRunning: false` when already stopped. Use `granny stop-host --force` for a wedged host, and add `--restart-messages` only when the user wants primary Messages.app to quit and reopen.
 
 ### SIP-on rejections
 
