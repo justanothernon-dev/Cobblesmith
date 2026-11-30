@@ -39,7 +39,7 @@ struct RemindersReadExecutor {
             let matching = Set(matches.map(\.id))
             matches.removeAll { record in
                 guard let parent = record.parentId else { return false }
-                return record.completed ? window != nil : matching.contains(parent)
+                return record.completed ? false : matching.contains(parent)
             }
         }
         let (page, cursor) = try paginate(matches, options: options, export: command == "export")
@@ -144,7 +144,10 @@ struct RemindersReadExecutor {
     ) throws -> RemindersReadSource {
         let grants = permissions?()
         let attempted = (grants?.fullDiskAccess ?? .granted) == .granted ? sqlite(content, window: window) : nil
-        if let attempted, !attempted.storesRead.isEmpty { return attempted }
+        if let attempted,
+           !attempted.storesRead.isEmpty || (attempted.directoryReadable && attempted.storesSkipped.isEmpty) {
+            return attempted
+        }
         if let nonAccessError = attempted?.firstError,
            (nonAccessError as? GrannyError)?.code != "reminders_store_access_denied" {
             throw nonAccessError
@@ -181,9 +184,12 @@ struct RemindersReadExecutor {
     private func sqlite(
         _ content: RemindersSQLiteReader.Content, window: RemindersWindowEvaluator?
     ) -> RemindersReadSource {
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        let stores = files.filter { $0.hasPrefix("Data-") && $0.hasSuffix(".sqlite") }.sorted()
         var source = RemindersReadSource(snapshot: .init(), fidelity: .sqliteFull)
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
+            return source
+        }
+        source.directoryReadable = true
+        let stores = files.filter { $0.hasPrefix("Data-") && $0.hasSuffix(".sqlite") }.sorted()
         for store in stores {
             do {
                 let reader = try RemindersSQLiteReader(url: directory.appendingPathComponent(store), dates: dates)
@@ -322,6 +328,7 @@ extension RemindersReadExecutor {
 private struct RemindersReadSource {
     var snapshot: RemindersReadSnapshot
     let fidelity: RemindersReadFidelity
+    var directoryReadable = false
     var storesRead: [String] = []
     var storesSkipped: [String] = []
     var warnings: [String] = []

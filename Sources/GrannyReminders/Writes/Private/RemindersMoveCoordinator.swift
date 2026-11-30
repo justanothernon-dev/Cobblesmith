@@ -44,24 +44,33 @@ extension RemindersPublicWriteCoordinator {
                             dryRun: true, moveMethod: method)
                     ], dryRun: true)
             }
+            let subject = MoveSubject(item: item, publicId: target.id)
             if clone {
                 return try cloneAndDelete(
-                    item, to: dest, section: section, store: store, privateStore: privateStore)
+                    subject, to: dest, section: section, store: store, privateStore: privateStore)
             }
-            return try moveInPlace(item, dest: dest, section: section, store: store, privateStore: privateStore)
+            return try moveInPlace(
+                subject, dest: dest, section: section, store: store, privateStore: privateStore
+            )
         }
     }
 
-    private func moveInPlace(_ item: ReminderRecord, dest: ReminderListRecord, section: String?,
+    private struct MoveSubject {
+        let item: ReminderRecord
+        let publicId: String
+    }
+
+    private func moveInPlace(_ subject: MoveSubject, dest: ReminderListRecord, section: String?,
                              store: any RemindersPublicStore, privateStore: any RemindersPrivateStore)
         throws -> RemindersWriteOutput {
+        let item = subject.item
         var moved: ReminderRecord
         do {
-            moved = try store.moveReminderInPlace(id: item.id, toListId: dest.id)
-        } catch let error as GrannyError where !error.retrySafe {
+            moved = try store.moveReminderInPlace(id: subject.publicId, toListId: dest.id)
+        } catch where Self.isPostDispatchUncertain(error) {
             return uncertain(action: "move", id: item.id, committed: [], failed: ["move"], error: error)
         }
-        guard moved.id == item.id, moved.listId == dest.id else {
+        guard moved.id == subject.publicId || moved.id == item.id, moved.listId == dest.id else {
             return uncertain(action: "move", id: item.id, committed: ["move"], failed: ["readback"],
                              error: Self.moveMismatch)
         }
@@ -72,7 +81,7 @@ extension RemindersPublicWriteCoordinator {
                 try plan.verify(saved)
                 moved = moved.merging(privateFields: saved)
             } catch {
-                return uncertain(action: "move", id: moved.id, committed: ["move"], failed: ["section"],
+                return uncertain(action: "move", id: item.id, committed: ["move"], failed: ["section"],
                                  error: error)
             }
         }
@@ -90,10 +99,11 @@ extension RemindersPublicWriteCoordinator {
     }
 
     private func cloneAndDelete(
-        _ item: ReminderRecord, to list: ReminderListRecord, section: String?,
+        _ subject: MoveSubject, to list: ReminderListRecord, section: String?,
         store: any RemindersPublicStore, privateStore: any RemindersPrivateStore
     )
         throws -> RemindersWriteOutput {
+        let item = subject.item
         let clone: (newId: String, subtaskMap: [String: String])
         do {
             clone = try privateStore.cloneReminderTree(id: item.id, fromListId: item.listId, toListId: list.id)
@@ -122,7 +132,7 @@ extension RemindersPublicWriteCoordinator {
             }
         }
         do {
-            try store.deleteReminder(id: item.id)
+            try store.deleteReminder(id: subject.publicId)
         } catch {
             let committed = section == nil ? ["clone"] : ["clone", "section"]
             return uncertain(

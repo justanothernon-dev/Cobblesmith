@@ -25,24 +25,34 @@ extension RemindersPublicWriteCoordinator {
     }
 
     func commitList(
-        _ action: String, changes: [ReminderFieldChange], extras: ReminderListExtras?,
+        _ action: String, changes: [ReminderFieldChange], publicFields: [String], extras: ReminderListExtras?,
         publicWrite: @escaping @Sendable (any RemindersPublicStore) throws -> ReminderListRecord
     )
         async throws -> RemindersWriteOutput {
         try await run { store in
-            var list = try publicWrite(store)
-            let committed = changes.map(\.field)
             var pending: [String] = []
-            if let extras, let privateStore {
+            if let extras {
                 if extras.groupId != nil || extras.clearGroup { pending.append("group") }
                 if extras.appearance != nil { pending.append("appearance") }
+            }
+            var list: ReminderListRecord
+            do {
+                list = try publicWrite(store)
+            } catch where Self.isPostDispatchUncertain(error) {
+                let savedId = (error as? GrannyError)?.nextCommand?.split(separator: " ").last
+                    .flatMap { RemindersIdentifier.normalizeUUID(String($0)) } ?? ""
+                return uncertain(
+                    action: action, id: savedId, committed: [], failed: publicFields + pending, error: error
+                )
+            }
+            if let extras, let privateStore {
                 do {
                     list = try privateStore.updateListMetadata(list, groupId: extras.groupId,
                                                                clearGroup: extras.clearGroup,
                                                                appearance: extras.appearance)
                 } catch {
                     return uncertain(
-                        action: action, id: list.id, committed: committed,
+                        action: action, id: list.id, committed: publicFields,
                         failed: pending, error: error)
                 }
             }

@@ -50,14 +50,35 @@ extension RemindersPublicWriteCoordinator {
             do {
                 record = try publicWrite(store)
             } catch let error as GrannyError where Self.postDispatchUncertainCodes.contains(error.code) {
-                let savedId = error.nextCommand?.split(separator: " ").last.map(String.init)
+                let rawSavedId = error.nextCommand?.split(separator: " ").last.map(String.init)
                     ?? preserveTriggersFrom?.id ?? ""
-                let saveUnacknowledged = error.code == "reminders_write_uncertain"
+                let canonicalId = (try? privateStore?.resolveCanonicalAndAliasIds(rawSavedId, listId: nil))?.nativeId
+                    ?? rawSavedId
+                var failed = draft.publicFields + fields
+                if let prior = priorDetails, let privateStore, !canonicalId.isEmpty {
+                    let probe = ReminderRecord(
+                        id: canonicalId, title: prior.title, listId: prior.listId,
+                        listTitle: prior.listTitle, dueDate: prior.dueDate
+                    )
+                    if let afterPublic = try? privateStore.reminderDetails(probe) {
+                        var recoveryPlan: PrivateReminderMutationPlan?
+                        var recoveryFields: [String] = []
+                        restoreDroppedTriggers(
+                            into: &recoveryPlan, fields: &recoveryFields, record: probe,
+                            prior: prior, afterPublic: afterPublic
+                        )
+                        if let toRestore = recoveryPlan {
+                            if (try? privateStore.applyReminderMutation(toRestore)) == nil {
+                                failed.append("trigger_preservation")
+                            }
+                        }
+                    }
+                }
                 return uncertain(
                     action: draft.action,
-                    id: savedId,
-                    committed: saveUnacknowledged ? [] : draft.publicFields,
-                    failed: (saveUnacknowledged ? draft.publicFields : ["readback"]) + fields,
+                    id: canonicalId,
+                    committed: [],
+                    failed: failed.isEmpty ? ["readback"] : failed,
                     error: error
                 )
             } catch let error as NativeUncertainWrite {
@@ -85,6 +106,16 @@ extension RemindersPublicWriteCoordinator {
         var effectivePlan = plan
         var effectiveFields = fields
         var full = record
+        if let resolved = try? privateStore.resolveCanonicalAndAliasIds(record.id, listId: record.listId) {
+            full = ReminderRecord(
+                id: resolved.nativeId, title: record.title, listId: record.listId,
+                listTitle: record.listTitle, account: record.account, completed: record.completed,
+                completionDate: record.completionDate, dueDate: record.dueDate, startDate: record.startDate,
+                allDay: record.allDay, priority: record.priority, notes: record.notes, url: record.url,
+                alarms: record.alarms, recurrence: record.recurrence,
+                deepLink: RemindersIdentifier.reminderDeepLink(for: resolved.nativeId)
+            )
+        }
         do {
             if let prior = priorDetails {
                 let afterPublic = try privateStore.reminderDetails(record)
@@ -119,13 +150,13 @@ extension RemindersPublicWriteCoordinator {
         prior: ReminderRecord,
         afterPublic: ReminderRecord
     ) {
-        if let priorEarly = prior.earlyReminders.first?.label,
+        if !prior.earlyReminders.isEmpty,
            record.dueDate != nil,
            plan?.earlyReminder == nil,
            plan?.clearEarlyReminder != true,
            afterPublic.earlyReminders != prior.earlyReminders {
             if plan == nil { plan = .init(reminderId: record.id, listId: record.listId) }
-            plan?.earlyReminder = priorEarly
+            plan?.restoreEarlyReminders = prior.earlyReminders
             if !fields.contains("early reminder") { fields.append("early reminder") }
         }
         if !prior.messagingHandles.isEmpty,

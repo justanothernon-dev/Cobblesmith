@@ -2,7 +2,8 @@ import Foundation
 import GrannyCore
 import SQLite3
 
-// Read-only connection and schema discovery adapted from apple-pim (MIT).
+// Read-only connection and schema discovery adapted from apple-pim (MIT License).
+// Copyright (c) 2025 Omar Shahine.
 final class RemindersSQLiteDatabase {
     private let connection: OpaquePointer
     private var schema: [String: Set<String>] = [:]

@@ -1,7 +1,8 @@
 import Foundation
 import GrannyCore
 
-// Native filterData shapes adapted from remctl (MIT).
+// Native filterData shapes adapted from remctl (MIT License).
+// Copyright (c) 2026 RemCTL contributors.
 enum SmartListFilterEncoder {
     static var invalid: GrannyError {
         RemindersPhase0.usage("invalid_smart_list_filter", "Unsupported or conflicting Smart List filter.")

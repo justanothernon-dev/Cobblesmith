@@ -124,11 +124,23 @@ extension RemindersPublicWriteCoordinator {
             (listId == nil || item.listId == listId) && (request.account == nil || item.account == request.account)
                 && (request.targetId != nil || policy.allows(.init(id: item.listId, title: item.listTitle)))
         }
-        let target = try RemindersWriteTargets.reminder(
-            id: request.targetId, title: request.matchTitle, listId: listId, in: scoped
-        )
+        let target: ReminderRecord
+        do {
+            target = try RemindersWriteTargets.reminder(
+                id: request.targetId, title: request.matchTitle, listId: listId, in: scoped
+            )
+        } catch let error as GrannyError where error.code == "not_found" && request.targetId != nil {
+            guard let rawId = request.targetId, let resolved = try await resolveSplitId(rawId, listId: listId),
+                  let alias = resolved.aliasId else { throw error }
+            target = try RemindersWriteTargets.reminder(id: alias, in: scoped)
+        }
         try policy.requireAllowed(.init(id: target.listId, title: target.listTitle, account: target.account))
         return target
+    }
+
+    func resolveSplitId(_ rawId: String, listId: String?) async throws -> (nativeId: String, aliasId: String?)? {
+        guard let privateStore else { return nil }
+        return try await run { _ in try? privateStore.resolveCanonicalAndAliasIds(rawId, listId: listId) }
     }
 
     func output(
@@ -164,7 +176,8 @@ extension RemindersPublicWriteCoordinator {
         try RemindersPhase0.conflict([
             (request.due != nil, request.clearDue), (request.start != nil, request.clearStart),
             (request.notes != nil, request.clearNotes), (request.recurrence != nil, request.clearRecurrence),
-            (request.location != nil, request.clearLocation), (!request.alarms.isEmpty, request.clearAlarms)
+            (request.location != nil, request.clearLocation), (request.location != nil, request.clearAlarms),
+            (!request.alarms.isEmpty, request.clearAlarms)
         ], "update")
         if let location = request.location { try LocationInputGuard.validate(location) }
         if let due = request.due { _ = try RemindersDateParser.parse(due, now: now(), timeZone: timeZone) }

@@ -1,4 +1,6 @@
-// Adapted from apple-pim and remctl (MIT). Private receivers are resolved by name at runtime.
+// Adapted from apple-pim and remctl (MIT License).
+// Copyright (c) 2025 Omar Shahine; Copyright (c) 2026 RemCTL contributors.
+// Private receivers are resolved by name at runtime.
 #import "CReminderKitBridge.h"
 
 NS_ASSUME_NONNULL_BEGIN

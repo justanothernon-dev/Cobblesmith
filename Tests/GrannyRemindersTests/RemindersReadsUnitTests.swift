@@ -160,6 +160,44 @@ struct RemindersReadsUnitTests {
         } throws: { ($0 as? GrannyError)?.code == "reminders_store_unreadable" }
     }
 
+    @Test func emptyReadableStoreDirectoryCompletedSubtaskWindowAndDirectArchiveDataWork() throws {
+        let emptyDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: emptyDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: emptyDir) }
+        let emptyOut = try RemindersReadService(storesDirectory: emptyDir, permissions: { (.granted, .denied) }).lists()
+        #expect(emptyOut.meta.fidelity == .sqliteFull && emptyOut.results.isEmpty)
+
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        let fmt = ISO8601DateFormatter()
+        let childDue = Int(try #require(fmt.date(from: "2026-12-03T00:00:00Z")).timeIntervalSinceReferenceDate)
+        try seed(fixture, "INSERT INTO ZREMCDREMINDER (Z_PK,Z_ENT,ZLIST,ZCKIDENTIFIER,ZTITLE,ZCOMPLETED,ZDUEDATE,"
+            + "ZALLDAY,ZPARENTREMINDER) VALUES (199,105,11,'BBBBBBBB-0000-4000-8000-000000000099','Done',1,"
+            + "\(childDue),1,106);")
+        let fixedNow = try #require(fmt.date(from: "2026-12-01T14:20:00Z"))
+        let weekService = RemindersReadService(
+            storesDirectory: fixture.storesDir, timeZone: .gmt, now: { fixedNow }, permissions: { (.granted, .denied) }
+        )
+        #expect(try weekService.week(options: .init(includeCompleted: true)).results.map(\.id)
+            .contains("BBBBBBBB-0000-4000-8000-000000000099"))
+
+        let directArchive: [String: Any] = [
+            "$archiver": "NSKeyedArchiver", "$version": 100_000, "$top": ["root": ["CF$UID": 1]],
+            "$objects": ["$null", ["data": ["CF$UID": 2]], Data(#"{"flagged":1}"#.utf8)]
+        ]
+        let rawArchive = try PropertyListSerialization.data(
+            fromPropertyList: directArchive, format: .binary, options: 0
+        )
+        let hexArchive = rawArchive.map { String(format: "%02x", $0) }.joined()
+        try seed(fixture, """
+        INSERT INTO ZREMCDBASELIST (Z_PK, Z_ENT, ZNAME, ZCKIDENTIFIER, ZSMARTLISTTYPE, ZFILTERDATA) VALUES (
+            19, 104, 'Flagged Direct Archive', 'EEEEEEEE-0000-4000-8000-000000000019',
+            'com.apple.reminders.smartlist.custom', X'\(hexArchive)');
+        """)
+        let decoded = try reader(fixture).smartLists().results.first { $0.title == "Flagged Direct Archive" }
+        #expect(decoded?.filterEncoding == "keyed_archive_json" && decoded?.filterSummary?.contains("flagged") == true)
+    }
+
     private func seed(_ fixture: RemindersSQLiteFixtureBuilder.FixturePaths, _ sql: String) throws {
         var connection: OpaquePointer?
         let store = fixture.storesDir.appendingPathComponent("Data-account1.sqlite")

@@ -16,8 +16,9 @@ extension RemindersPublicWriteCoordinator {
         let color = try RemindersPhase0.color(appearance?.color)
         try await requireAccess()
         let badge = appearance?.emoji ?? appearance?.emblem
-        let changes = [ReminderFieldChange(field: "title", after: title)]
+        let publicChanges = [ReminderFieldChange(field: "title", after: title)]
             + [color].compactMap { $0.map { ReminderFieldChange(field: "color", after: $0) } }
+        let changes = publicChanges
             + [badge].compactMap { $0.map { ReminderFieldChange(field: "emblem", after: $0) } }
             + [group].compactMap { $0.map { ReminderFieldChange(field: "group", after: $0) } }
         guard !dryRun else {
@@ -25,7 +26,8 @@ extension RemindersPublicWriteCoordinator {
             return output("list-create", [ReminderChanges.listReceipt("list-create", preview, dryRun: true,
                                                                        changes: changes)], dryRun: true)
         }
-        return try await commitList("list-create", changes: changes, extras: extras) {
+        return try await commitList("list-create", changes: changes, publicFields: publicChanges.map(\.field),
+                                    extras: extras) {
             try $0.createList(title: title, account: account ?? extras?.accountName, color: color)
         }
     }
@@ -65,7 +67,8 @@ extension RemindersPublicWriteCoordinator {
             return output("list-update", [ReminderChanges.listReceipt("list-update", list, dryRun: true,
                                                                        changes: changes)], dryRun: true)
         }
-        return try await commitList("list-update", changes: publicChanges, extras: extras) {
+        return try await commitList("list-update", changes: changes, publicFields: publicChanges.map(\.field),
+                                    extras: extras) {
             if publicChanges.isEmpty { return list }
             return try $0.updateList(id: list.id, title: title, color: color)
         }
@@ -80,7 +83,7 @@ extension RemindersPublicWriteCoordinator {
         try await requireAccess()
         let policy = policy
         let changes = [ReminderFieldChange(field: "deleted", before: "false", after: "true")]
-        let deletedList = try await run { store in
+        return try await run { store in
             let list = try policy.resolve(target, account: account, in: try store.lists())
             let totalItems = list.openCount + list.completedCount
             guard totalItems == 0 || force else {
@@ -92,13 +95,20 @@ extension RemindersPublicWriteCoordinator {
                     hint: "Pass --force to delete the list together with its Reminders."
                 )
             }
-            if !dryRun { try store.deleteList(id: list.id) }
-            return list
+            if !dryRun {
+                do {
+                    try store.deleteList(id: list.id)
+                } catch where Self.isPostDispatchUncertain(error) {
+                    return uncertain(
+                        action: "list-delete", id: list.id, committed: [], failed: ["deleted"], error: error
+                    )
+                }
+            }
+            return output(
+                "list-delete",
+                [ReminderChanges.listReceipt("list-delete", list, dryRun: dryRun, changes: changes)],
+                dryRun: dryRun
+            )
         }
-        return output(
-            "list-delete",
-            [ReminderChanges.listReceipt("list-delete", deletedList, dryRun: dryRun, changes: changes)],
-            dryRun: dryRun
-        )
     }
 }

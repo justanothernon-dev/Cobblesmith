@@ -17,7 +17,7 @@ extension RemindersPublicWriteCoordinator {
         try await batch(request, change: { item in
             ReminderFieldChange(field: "completed", before: String(item.completed), after: String(completed))
         }, perform: { store, item in
-            let updated = try store.setCompleted(id: item.id, completed: completed)
+            let updated = canonicalized(try store.setCompleted(id: item.id, completed: completed))
             return Self.itemReceipt(request.action, updated, change: ReminderFieldChange(
                 field: "completed", before: String(item.completed), after: String(completed)
             ))
@@ -28,8 +28,9 @@ extension RemindersPublicWriteCoordinator {
         try await batch(request, change: { _ in
             ReminderFieldChange(field: "deleted", before: "false", after: "true")
         }, perform: { store, item in
+            let canonical = canonicalized(item)
             try store.deleteReminder(id: item.id)
-            return Self.itemReceipt(request.action, item, deleted: true, change: ReminderFieldChange(
+            return Self.itemReceipt(request.action, canonical, deleted: true, change: ReminderFieldChange(
                 field: "deleted", before: "false", after: "true"
             ))
         })
@@ -40,6 +41,7 @@ extension RemindersPublicWriteCoordinator {
         change: (ReminderRecord) -> ReminderFieldChange,
         perform: @escaping BatchStep
     ) async throws -> RemindersWriteOutput {
+        try RemindersPhase0.conflict([(!request.targets.isEmpty, request.matchTitle != nil)], request.action)
         guard !request.targets.isEmpty || request.matchTitle != nil else {
             throw RemindersPhase0.usage("target_required", "Pass at least one Reminder identifier or --title.")
         }
@@ -95,16 +97,33 @@ extension RemindersPublicWriteCoordinator {
             try policy.requireAllowed(.init(id: item.listId, title: item.listTitle, account: item.account))
             return [(title, .success(item))]
         }
-        var seen = Set<String>()
-        return request.targets.compactMap { raw in
-            do {
-                let item = try RemindersWriteTargets.reminder(id: raw, in: items)
-                try policy.requireAllowed(.init(id: item.listId, title: item.listTitle, account: item.account))
-                return seen.insert(item.id).inserted ? (raw, .success(item)) : nil
-            } catch {
-                return (raw, .failure(RemindersRuntimeBridge.translateError(error)))
+        return try await run { _ in
+            var seen = Set<String>()
+            return request.targets.compactMap { raw in
+                do {
+                    let item: ReminderRecord
+                    do {
+                        item = try RemindersWriteTargets.reminder(id: raw, in: items)
+                    } catch let error as GrannyError where error.code == "not_found" {
+                        guard let resolved = try? privateStore?.resolveCanonicalAndAliasIds(raw, listId: nil),
+                              let alias = resolved.aliasId else { throw error }
+                        item = try RemindersWriteTargets.reminder(id: alias, in: items)
+                    }
+                    try policy.requireAllowed(.init(id: item.listId, title: item.listTitle, account: item.account))
+                    return seen.insert(item.id).inserted ? (raw, .success(item)) : nil
+                } catch {
+                    return (raw, .failure(RemindersRuntimeBridge.translateError(error)))
+                }
             }
         }
+    }
+
+    func canonicalized(_ item: ReminderRecord) -> ReminderRecord {
+        guard let resolved = try? privateStore?.resolveCanonicalAndAliasIds(item.id, listId: item.listId),
+              resolved.nativeId != item.id else { return item }
+        return item.merging(privateFields: .init(
+            id: resolved.nativeId, title: item.title, listId: item.listId, listTitle: item.listTitle
+        ))
     }
 
     static func itemReceipt(

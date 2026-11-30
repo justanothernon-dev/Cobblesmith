@@ -117,9 +117,13 @@ enum ReminderChanges {
 
     private static func previewTags(_ plan: PrivateReminderMutationPlan, before: [String]) -> String? {
         guard !plan.clearTags else { return nil }
-        let base = plan.replaceTags ?? (before + plan.addTags)
-        let kept = base.filter { tag in !plan.removeTags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }
-        return joined(kept)
+        let kept = (plan.replaceTags ?? before).filter { tag in
+            !plan.removeTags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        }
+        let extras = plan.addTags.filter { add in
+            !kept.contains { $0.caseInsensitiveCompare(add) == .orderedSame }
+        }
+        return joined(kept + extras)
     }
 
     private static func previewURLs(_ plan: PrivateReminderMutationPlan, before: [String]) -> String? {

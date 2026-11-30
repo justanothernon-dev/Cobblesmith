@@ -60,7 +60,12 @@ enum RecurrenceGrammar {
               parts.last.map({ isWeekdayWord($0) }) == true else {
             throw invalid(expression, "Unknown day '\(item)'. Use mon..sun, 2nd-mon, or last-fri.")
         }
-        guard parts.count == 2 else { return dayName }
+        guard parts.count == 2 else {
+            guard frequency != "daily" else {
+                throw invalid(expression, "Weekdays like \(item) need weekly, monthly, or yearly repeats.")
+            }
+            return dayName
+        }
         guard let position = ordinal(parts[0]) else {
             throw invalid(expression, "Unknown position '\(parts[0])'. Use 1st..5th or last.")
         }

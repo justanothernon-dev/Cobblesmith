@@ -217,6 +217,13 @@ struct RemindersPropertyArchive {
     }
 
     func data(for key: String) -> Data? {
+        if let direct = Self.resolve(root[key], objects: objects) {
+            if let data = direct as? Data { return data }
+            if let wrapped = (direct as? [String: Any])?["NS.data"],
+               let data = Self.resolve(wrapped, objects: objects) as? Data {
+                return data
+            }
+        }
         guard let keys = root["NS.keys"] as? [Any], let values = root["NS.objects"] as? [Any],
               let index = keys.firstIndex(where: { Self.resolve($0, objects: objects) as? String == key }),
               values.indices.contains(index) else { return nil }

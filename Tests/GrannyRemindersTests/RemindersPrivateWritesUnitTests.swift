@@ -182,39 +182,138 @@ struct RemindersPrivateWritesUnitTests {
         spy.degradeTriggersOnPublicSave = true
         let rescheduled = try await service.update(.init(targetId: item, due: "2026-12-06 10:00"))
         #expect(rescheduled.exitCode == .success)
-        #expect(spy.appliedPlan?.earlyReminder == "1d")
+        #expect(spy.appliedPlan?.restoreEarlyReminders == [
+            ReminderEarlyAlertRecord(unit: "day", value: 1, label: "1d"),
+            ReminderEarlyAlertRecord(unit: "hour", value: 2, label: "+2h")
+        ])
         #expect(spy.appliedPlan?.messagingPhones == ["+14155550199"])
         #expect(spy.appliedPlan?.messagingEmails == ["alex@example.com"])
     }
+
+    @Test func roundThreeGuardsUncertainReadbackSplitIdentityAndAllowlistRestore() async throws {
+        let publicStore = FakePublicRemindersStore()
+        let spy = TriggerPreservingPrivateSpy()
+        let service = RemindersWriteService(
+            publicStore: publicStore, privateStore: spy, config: .init(lists: ["Studio Ops"])
+        )
+        #expect(throws: GrannyError.self) {
+            _ = try RecurrenceBuilder.parse("daily tue", until: nil, count: nil, timeZone: .gmt)
+        }
+        let loc = ReminderLocationInput(title: "HQ", latitude: 37.7, longitude: -122.4)
+        await #expect {
+            _ = try await service.update(.init(targetId: item, clearAlarms: true, location: loc))
+        } throws: { ($0 as? GrannyError)?.code == "conflicting_flags" }
+        await #expect {
+            _ = try await service.delete(targets: [item], matchTitle: "Send draft")
+        } throws: { ($0 as? GrannyError)?.code == "conflicting_flags" }
+        await #expect {
+            _ = try await service.update(.init(targetId: item, matchTitle: "Send draft", newTitle: "New"))
+        } throws: { ($0 as? GrannyError)?.code == "conflicting_flags" }
+
+        let tagPreview = try await service.update(
+            .init(targetId: item, addTags: ["extra"], replaceTags: ["fresh"], dryRun: true)
+        )
+        #expect(tagPreview.results.first?.changes.first { $0.field == "tags" }?.after == "fresh, extra")
+        let listOut = try await service.updateList(target: "Studio Ops", appearance: .init(emblem: "work1"))
+        #expect(listOut.results.first?.changes.first { $0.field == "emblem" }?.after == "work1")
+        await #expect {
+            _ = try await service.restore(id: "77777777-7777-4777-8777-777777777777", toList: "Studio Ops")
+        } throws: { ($0 as? GrannyError)?.exitCode == .permissionOrGuardBlocked }
+
+        spy.splitNativeId = "CCCCCCCC-0000-4000-8000-000000000010"
+        spy.splitAliasId = item
+        let splitUpdate = try await service.update(
+            .init(targetId: "CCCCCCCC-0000-4000-8000-000000000010", newTitle: "Via Canonical UUID")
+        )
+        #expect(splitUpdate.exitCode == .success)
+        #expect(splitUpdate.results.first?.id == "CCCCCCCC-0000-4000-8000-000000000010")
+
+        let unverifiedOut = try await RemindersWriteService(
+            publicStore: UnverifiedPublicStoreWrapper(base: publicStore),
+            privateStore: spy, config: .init(lists: ["Studio Ops"])
+        ).update(.init(targetId: item, due: "2026-12-09"))
+        let unverifiedReceipt = try #require(unverifiedOut.results.first)
+        #expect(unverifiedOut.exitCode == .runtimeOrUncertainFailure)
+        #expect(unverifiedReceipt.committedFields.isEmpty && unverifiedReceipt.failedFields == ["due"])
+    }
+}
+
+private struct UnverifiedPublicStoreWrapper: RemindersPublicStore, @unchecked Sendable {
+    let base: FakePublicRemindersStore
+    func authorizationStatus() -> RemindersAccessStatus { base.authorizationStatus() }
+    func lists() throws -> [ReminderListRecord] { try base.lists() }
+    func reminders(includeCompleted: Bool) throws -> [ReminderRecord] {
+        try base.reminders(includeCompleted: includeCompleted)
+    }
+    func createReminder(_ draft: PublicReminderWriteSpec) throws -> ReminderRecord { try base.createReminder(draft) }
+    func updateReminder(id: String, _ mutation: PublicReminderUpdateSpec) throws -> ReminderRecord {
+        throw GrannyError(code: "reminder_save_unverified", message: "due date differed on readback",
+                          exitCode: .runtimeOrUncertainFailure, retrySafe: false,
+                          nextCommand: "granny reminders get \(id)")
+    }
+    func setCompleted(id: String, completed: Bool) throws -> ReminderRecord {
+        try base.setCompleted(id: id, completed: completed)
+    }
+    func deleteReminder(id: String) throws { try base.deleteReminder(id: id) }
+    func moveReminderInPlace(id: String, toListId: String) throws -> ReminderRecord {
+        try base.moveReminderInPlace(id: id, toListId: toListId)
+    }
+    func createList(title: String, account: String?, color: String?) throws -> ReminderListRecord {
+        try base.createList(title: title, account: account, color: color)
+    }
+    func updateList(id: String, title: String?, color: String?) throws -> ReminderListRecord {
+        try base.updateList(id: id, title: title, color: color)
+    }
+    func deleteList(id: String) throws { try base.deleteList(id: id) }
 }
 
 private final class TriggerPreservingPrivateSpy: RemindersPrivateStore, @unchecked Sendable {
     var degradeTriggersOnPublicSave = false { didSet { detailsReadCount = 0 } }
+    var splitNativeId: String?
+    var splitAliasId: String?
     var appliedPlan: PrivateReminderMutationPlan?
     private var detailsReadCount = 0
 
     func preflightCapabilities(_ required: ReminderKitCapabilities) throws {}
 
+    func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws -> (nativeId: String, aliasId: String?)? {
+        if let native = splitNativeId, let alias = splitAliasId,
+           rawId.caseInsensitiveCompare(native) == .orderedSame
+            || rawId.caseInsensitiveCompare(alias) == .orderedSame {
+            return (native, alias)
+        }
+        return (rawId, nil)
+    }
+
     func deletedReminders() throws -> [DeletedReminderRecord] {
-        [DeletedReminderRecord(
-            id: "88888888-8888-4888-8888-888888888888", title: "Blocked Trash", listTitle: "Hidden Vault"
-        )]
+        [
+            DeletedReminderRecord(
+                id: "88888888-8888-4888-8888-888888888888", title: "Blocked Trash", listTitle: "Hidden Vault"
+            ),
+            DeletedReminderRecord(
+                id: "77777777-7777-4777-8777-777777777777", title: "Unknown Origin Trash"
+            )
+        ]
     }
 
     func reminderDetails(_ item: ReminderRecord) throws -> ReminderRecord {
         detailsReadCount += 1
+        let resolvedId = splitNativeId ?? item.id
         if degradeTriggersOnPublicSave && detailsReadCount > 1 {
             return ReminderRecord(
-                id: item.id, title: item.title, listId: item.listId, listTitle: item.listTitle,
+                id: resolvedId, title: item.title, listId: item.listId, listTitle: item.listTitle,
                 dueDate: item.dueDate, tags: ["Work"],
                 earlyReminders: [ReminderEarlyAlertRecord(unit: "hour", value: 1, label: "1h")],
                 messagingHandles: ["alex@example.com"]
             )
         }
         return ReminderRecord(
-            id: item.id, title: item.title, listId: item.listId, listTitle: item.listTitle,
+            id: resolvedId, title: item.title, listId: item.listId, listTitle: item.listTitle,
             dueDate: item.dueDate, tags: ["Work"],
-            earlyReminders: [ReminderEarlyAlertRecord(unit: "day", value: 1, label: "1d")],
+            earlyReminders: [
+                ReminderEarlyAlertRecord(unit: "day", value: 1, label: "1d"),
+                ReminderEarlyAlertRecord(unit: "hour", value: 2, label: "+2h")
+            ],
             messagingHandles: ["+14155550199", "alex@example.com"]
         )
     }
@@ -224,12 +323,18 @@ private final class TriggerPreservingPrivateSpy: RemindersPrivateStore, @uncheck
         let keptTags = ["Work"].filter { existing in
             !plan.removeTags.contains { $0.caseInsensitiveCompare(existing) == .orderedSame }
         } + plan.addTags
+        let restoredAlerts: [ReminderEarlyAlertRecord]
+        if !plan.restoreEarlyReminders.isEmpty {
+            restoredAlerts = plan.restoreEarlyReminders
+        } else if let early = plan.earlyReminder {
+            restoredAlerts = [ReminderEarlyAlertRecord(unit: "day", value: 1, label: early)]
+        } else {
+            restoredAlerts = []
+        }
         return ReminderRecord(
-            id: plan.reminderId, title: "Updated", listId: plan.listId, listTitle: "Studio Ops",
+            id: splitNativeId ?? plan.reminderId, title: "Updated", listId: plan.listId, listTitle: "Studio Ops",
             dueDate: "2026-12-06T10:00:00Z", tags: keptTags,
-            earlyReminders: plan.earlyReminder.map {
-                [ReminderEarlyAlertRecord(unit: "day", value: 1, label: $0)]
-            } ?? [],
+            earlyReminders: restoredAlerts,
             messagingHandles: plan.messagingPhones + plan.messagingEmails
         )
     }

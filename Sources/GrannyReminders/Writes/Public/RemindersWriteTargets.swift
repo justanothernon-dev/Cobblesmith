@@ -11,6 +11,9 @@ enum RemindersWriteTargets {
         completedState: Bool = false,
         in items: [ReminderRecord]
     ) throws -> ReminderRecord {
+        if id != nil && title != nil {
+            throw RemindersPhase0.usage("conflicting_flags", "Pass either a Reminder identifier or --title, not both.")
+        }
         if let id {
             return try reminder(id: id, in: items)
         }

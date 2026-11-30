@@ -1,5 +1,6 @@
 // Sources/CReminderKit/CReminderKitBridge.m
-// Loader and exception firewall adapted from apple-pim (MIT). Selector probes adapted from reminderkit-cli and remctl (MIT).
+// Adapted from apple-pim, reminderkit-cli, and remctl (MIT License).
+// Copyright (c) 2025 Omar Shahine; Copyright (c) 2026 John Matthew Tennant; Copyright (c) 2026 RemCTL contributors.
 
 #import "CReminderKitBridge.h"
 #import "REMPrivateDeclarations.h"
@@ -185,7 +186,15 @@ static const CRKProbeEntry probes[] = {
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMSaveRequest", @"updateReminder:", "@", "@", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMStore", @"fetchReminderWithDACalendarItemUniqueIdentifier:inList:error:", "@", "@@^", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"titleAsString", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"storage", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"remObjectID", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"store", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"attachmentContext", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"hashtagContext", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"dueDateDeltaAlertContext", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"subtaskContext", "@", "", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"notesAsString", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"dueDateComponents", "@", "", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"completionDate", "@", "", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"isCompleted", @encode(BOOL), "", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"priority", "Q", "", NO},
@@ -194,14 +203,24 @@ static const CRKProbeEntry probes[] = {
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"listID", "@", "", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"parentReminderID", "@", "", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"contactHandles", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMContactRepresentation", @"phones", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMContactRepresentation", @"emails", "@", "", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"currentAssignment", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAssignment", @"assigneeID", "@", "", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderAttachmentContext", @"imageAttachments", "@", "", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderAttachmentContext", @"fileAttachments", "@", "", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderAttachmentContext", @"urlAttachments", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMURLAttachment", @"url", "@", "", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderSubtaskContext", @"fetchRemindersForMovingWithError:", "@", "^", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderSubtaskContext", @"fetchObjectIDsOfCompletedSubtasksWithError:", "@", "^", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderDueDateDeltaAlertContext", @"fetchedCurrentDueDateDeltaAlert", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderDueDateDeltaAlertContext", @"dueDateDeltaAlerts", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"fetchedDueDateDeltaAlerts", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMDueDateDeltaAlert", @"dueDateDelta", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMDueDateDeltaInterval", @"unit", "q", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMDueDateDeltaInterval", @"count", "q", "", NO},
     {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderHashtagContext", @"hashtags", "@", "", NO},
+    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMHashtag", @"name", "@", "", NO},
     {CRKCapabilitySections, @"sections", @"REMListSectionContextChangeItem", @"setShouldUpdateSectionsOrdering:", "v", @encode(BOOL), NO},
     {CRKCapabilitySections, @"sections", @"REMListSectionContextChangeItem", @"setUnsavedSectionIDsOrdering:", "v", "@", NO},
     {CRKCapabilitySectionMembership, @"section_membership", @"REMMembership", @"initWithMemberIdentifier:groupIdentifier:isObsolete:modifiedOn:", "@", "@@B@", NO},

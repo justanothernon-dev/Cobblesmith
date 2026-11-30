@@ -6,6 +6,7 @@ import GrannyCore
 public struct PrivateReminderMutationPlan: Sendable, Equatable {
     var images: [ReminderImageInput] = []
     var childDueComponents: [DateComponents?] = []
+    public internal(set) var restoreEarlyReminders: [ReminderEarlyAlertRecord] = []
     public internal(set) var reminderId: String
     public internal(set) var listId: String
     public let flagged: Bool?
@@ -93,6 +94,7 @@ public struct PrivateReminderMutationPlan: Sendable, Equatable {
 /// Private `ReminderKit` store seam confined inside `RemindersSerialActor` with immediate `REMStore` readback.
 public protocol RemindersPrivateStore: Sendable {
     func reminderDetails(_ item: ReminderRecord) throws -> ReminderRecord
+    func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws -> (nativeId: String, aliasId: String?)?
     func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord
     func preflightCapabilities(_ required: ReminderKitCapabilities) throws
     func applyReminderMutation(_ plan: PrivateReminderMutationPlan) throws -> ReminderRecord
@@ -171,5 +173,7 @@ public extension RemindersPrivateStore {
     }
 
     func reminderDetails(_ item: ReminderRecord) throws -> ReminderRecord { item }
+    func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws
+        -> (nativeId: String, aliasId: String?)? { nil }
     func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord { list }
 }

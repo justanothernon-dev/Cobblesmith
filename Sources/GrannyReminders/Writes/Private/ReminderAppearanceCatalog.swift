@@ -1,6 +1,7 @@
 import Foundation
 
-// Official list emblems collected by remctl (MIT).
+// Official list emblems collected by remctl (MIT License).
+// Copyright (c) 2026 RemCTL contributors.
 enum ReminderAppearanceCatalog {
     static let emblems: Set<String> = [
         "default", "bookmarks1", "bookmarks2", "celebration1",

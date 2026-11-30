@@ -1,6 +1,7 @@
 // Sources/CReminderKit/include/CReminderKitBridge.h
-// Adapted from omarshahine/apple-pim (MIT), johnmatthewtennant/reminderkit-cli (MIT),
-// and viticci/remctl (MIT). Pure Foundation DTO boundary for Swift 6 strict concurrency.
+// Adapted from apple-pim, reminderkit-cli, and remctl (MIT License).
+// Copyright (c) 2025 Omar Shahine; Copyright (c) 2026 John Matthew Tennant; Copyright (c) 2026 RemCTL contributors.
+// Pure Foundation DTO boundary for Swift 6 strict concurrency.
 
 #import <Foundation/Foundation.h>
 
@@ -163,6 +164,7 @@ NS_SWIFT_NAME(CRKReminder)
 @interface CRKReminderDTO : NSObject
 @property (nonatomic, copy, readonly, nullable) NSArray<NSDictionary<NSString *, id> *> *subtaskRecords;
 @property (nonatomic, copy, readonly, nullable) NSArray<NSDictionary<NSString *, id> *> *imageRecords;
+@property (nonatomic, copy, readonly, nullable) NSArray<NSDictionary<NSString *, NSNumber *> *> *earlyReminderDeltas;
 @property (nonatomic, copy, readonly, nullable) NSString *sectionTitle;
 @property (nonatomic, copy, readonly) NSString *uuid;
 @property (nonatomic, copy, readonly, nullable) NSString *daCalendarItemUniqueIdentifier;
@@ -265,6 +267,7 @@ NS_SWIFT_NAME(CRKReminderMutation)
 @property (nonatomic, strong, nullable) NSNumber *flaggedState;
 @property (nonatomic, strong, nullable) NSNumber *urgentState;
 @property (nonatomic, copy, nullable) NSString *earlyReminderToken;
+@property (nonatomic, copy, nullable) NSArray<NSDictionary<NSString *, NSNumber *> *> *restoreEarlyReminderDeltas;
 @property (nonatomic, assign) BOOL clearEarlyReminder;
 @property (nonatomic, copy, nullable) NSString *targetSectionUUID;
 @property (nonatomic, assign) BOOL clearSection;

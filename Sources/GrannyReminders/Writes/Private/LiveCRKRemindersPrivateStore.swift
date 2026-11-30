@@ -22,6 +22,16 @@ public struct LiveCRKRemindersPrivateStore: RemindersPrivateStore {
         }
     }
 
+    public func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws
+        -> (nativeId: String, aliasId: String?)? {
+        guard let normalized = RemindersIdentifier.normalizeUUID(rawId) else { return nil }
+        return try bridge { bridge in
+            let fetched = try bridge.fetchReminder(byUUID: normalized, inListUUID: listId)
+            let alias = fetched.daCalendarItemUniqueIdentifier.flatMap(RemindersIdentifier.normalizeUUID)
+            return (nativeId: fetched.uuid, aliasId: alias)
+        }
+    }
+
     public func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord {
         try bridge { bridge in
             guard let row = try bridge.fetchLists().first(where: { $0.uuid == list.id }) else {

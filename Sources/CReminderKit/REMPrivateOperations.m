@@ -1,5 +1,6 @@
 // Sources/CReminderKit/REMPrivateOperations.m
-// List and section operations adapted from apple-pim, reminderkit-cli and remctl (MIT).
+// Adapted from apple-pim, reminderkit-cli, and remctl (MIT License).
+// Copyright (c) 2025 Omar Shahine; Copyright (c) 2026 John Matthew Tennant; Copyright (c) 2026 RemCTL contributors.
 
 #import "CReminderKitBridge.h"
 #import "REMPrivateDeclarations.h"
@@ -539,10 +540,12 @@ static NSArray *CRKStrings(id records, NSString *property) {
 @interface CRKReminderSnapshot : CRKReminderDTO
 @property(nonatomic, copy, readwrite) NSArray<NSDictionary<NSString *, id> *> *subtaskRecords;
 @property(nonatomic, copy, readwrite) NSArray<NSDictionary<NSString *, id> *> *imageRecords;
+@property(nonatomic, copy, readwrite) NSArray<NSDictionary<NSString *, NSNumber *> *> *earlyReminderDeltas;
 @property(nonatomic, copy, readwrite) NSString *sectionTitle;
 @end
 @implementation CRKReminderSnapshot
-@synthesize subtaskRecords = _children, imageRecords = _images, sectionTitle = _section;
+@synthesize subtaskRecords = _children, imageRecords = _images,
+            earlyReminderDeltas = _deltas, sectionTitle = _section;
 @end
 
 static id CRKReminderInList(id store, NSString *uuid, NSString *listUUID) {
@@ -580,15 +583,28 @@ static CRKReminderDTO *CRKReminderRecord(id store, NSString *uuid, NSString *lis
     NSString *sharee = assignment ? [[(REMObjectID *)CRKGet(assignment, @"assigneeID") uuid] UUIDString] : nil;
     BOOL urgent = [storage respondsToSelector:NSSelectorFromString(@"isUrgentStateEnabledForCurrentUser")] &&
                   [CRKSend(storage, @"isUrgentStateEnabledForCurrentUser", "B", @[]) boolValue];
-    id early = CRKGet(CRKGet(item, @"dueDateDeltaAlertContext"), @"fetchedCurrentDueDateDeltaAlert");
+    id deltaContext = CRKGet(item, @"dueDateDeltaAlertContext");
+    NSArray *fetchedAlerts = CRKGet(deltaContext, @"dueDateDeltaAlerts");
+    if (!fetchedAlerts.count)
+        fetchedAlerts = CRKGet(storage, @"fetchedDueDateDeltaAlerts");
+    if (!fetchedAlerts.count) {
+        id singleAlert = CRKGet(deltaContext, @"fetchedCurrentDueDateDeltaAlert");
+        fetchedAlerts = singleAlert ? @[ singleAlert ] : @[];
+    }
+    NSMutableArray *deltas = [NSMutableArray array];
     NSString *token = nil;
-    if (early) {
+    NSArray *units = @[ @"m", @"h", @"d", @"w", @"mo" ];
+    for (id early in fetchedAlerts) {
         id delta = CRKGet(early, @"dueDateDelta");
         NSInteger unit = [CRKSend(delta, @"unit", "q", @[]) integerValue];
-        NSArray *units = @[ @"m", @"h", @"d", @"w", @"mo" ];
-        if (unit >= 0 && unit < (NSInteger)units.count)
-            token = [NSString
-                stringWithFormat:@"%ld%@", labs([CRKSend(delta, @"count", "q", @[]) integerValue]), units[unit]];
+        NSInteger count = [CRKSend(delta, @"count", "q", @[]) integerValue];
+        if (unit >= 0 && unit < (NSInteger)units.count && count != 0) {
+            [deltas addObject:@{@"unit" : @(unit), @"count" : @(count)}];
+            if (!token) {
+                token = count < 0 ? [NSString stringWithFormat:@"%ld%@", labs(count), units[unit]]
+                                  : [NSString stringWithFormat:@"+%ld%@", (long)count, units[unit]];
+            }
+        }
     }
     NSArray *children = CRKChildren(item);
     CRKReminderSnapshot *record = [[CRKReminderSnapshot alloc]
@@ -612,6 +628,7 @@ static CRKReminderDTO *CRKReminderRecord(id store, NSString *uuid, NSString *lis
                     assigneeShareeUUID:sharee
                        attachmentCount:[CRKGet(attachments, @"imageAttachments") count]];
     record.sectionTitle = section ? [[section storage] displayName] : nil;
+    record.earlyReminderDeltas = deltas;
     NSMutableArray *summaries = [NSMutableArray array], *images = [NSMutableArray array];
     for (id child in children) {
         id info = [child storage];
@@ -754,10 +771,19 @@ static void CRKAlerts(id change, CRKReminderMutationSpec *spec) {
         }
         CRKSetObject(change, @"setContactHandles:", handles);
     }
-    if (spec.clearEarlyReminder || spec.earlyReminderToken) {
+    if (spec.clearEarlyReminder || spec.earlyReminderToken || spec.restoreEarlyReminderDeltas.count) {
         id context = CRKGet(change, @"dueDateDeltaAlertContext");
         CRKSend(context, @"removeAllFetchedDueDateDeltaAlerts", "v", @[]);
-        if (spec.earlyReminderToken) {
+        if (spec.restoreEarlyReminderDeltas.count) {
+            Class deltaCls = CRKConstructor(@"REMDueDateDeltaInterval", @"initWithUnit:count:", "@qq");
+            for (NSDictionary *entry in spec.restoreEarlyReminderDeltas) {
+                NSInteger unit = [entry[@"unit"] integerValue];
+                NSInteger signedCount = [entry[@"count"] integerValue];
+                id delta = [[deltaCls alloc] initWithUnit:unit count:signedCount];
+                CRKExpect(CRKSend(context, @"addDueDateDeltaAlertWithDueDateDelta:", "@@", @[ delta ]) != nil,
+                          @"restored Early Reminder");
+            }
+        } else if (spec.earlyReminderToken) {
             NSArray *units = @[ @"m", @"h", @"d", @"w", @"mo" ];
             NSInteger unit =
                 [units indexOfObject:[spec.earlyReminderToken
@@ -917,6 +943,9 @@ static CRKReminderDTO *CRKApply(id store, CRKReminderMutationSpec *spec) {
         CRKExpect(!spec.urgentState || saved.isUrgent == spec.urgentState.boolValue, @"urgent alert");
         CRKExpect(!spec.earlyReminderToken || [saved.earlyReminderSummary isEqual:spec.earlyReminderToken],
                   @"Early Reminder");
+        CRKExpect(!spec.restoreEarlyReminderDeltas.count ||
+                      [saved.earlyReminderDeltas isEqual:spec.restoreEarlyReminderDeltas],
+                  @"restored Early Reminders");
         CRKExpect(!spec.clearEarlyReminder || !saved.earlyReminderSummary, @"cleared Early Reminder");
         CRKExpect(!spec.targetParentReminderUUID || [saved.parentReminderUUID isEqual:expectedParent], @"parent");
         CRKExpect(!spec.promoteToTopLevel || !saved.parentReminderUUID, @"top-level Reminder");

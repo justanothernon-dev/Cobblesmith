@@ -49,11 +49,7 @@ extension CRKReminder {
                 priority: EventKitReminderMapping.priorityName(data["priority"] as? Int ?? 0),
                 flagged: data["flagged"] as? Bool ?? false, tags: data["tags"] as? [String] ?? [])
         }
-        let early = earlyReminderSummary.flatMap { token -> ReminderEarlyAlertRecord? in
-            let amount = token.prefix(while: \.isNumber)
-            guard let number = Int(amount) else { return nil }
-            return .init(unit: String(token.dropFirst(amount.count)), value: number, label: token)
-        }
+        let early = Self.mapEarlyAlerts(deltas: earlyReminderDeltas, summary: earlyReminderSummary)
         return ReminderRecord(
             id: id, title: title, listId: listUUID, listTitle: "",
             section: sectionUUID.map { .init(id: $0, title: sectionTitle ?? "", listId: listUUID) },
@@ -61,7 +57,7 @@ extension CRKReminder {
             completionDate: completionDate.map(EventKitReminderMapping.iso),
             priority: EventKitReminderMapping.priorityName(priority), flagged: isFlagged, urgent: isUrgent,
             notes: notes, richLinks: richURLStrings, tags: hashtags, subtasks: children,
-            openSubtaskCount: children.count { !$0.completed }, earlyReminders: [early].compactMap { $0 },
+            openSubtaskCount: children.count { !$0.completed }, earlyReminders: early,
             messagingHandles: messagingHandles,
             assignment: assigneeShareeUUID.map { .init(assigneeId: $0, assigneeName: "") },
             attachments: (imageRecords ?? []).map {
@@ -72,6 +68,27 @@ extension CRKReminder {
             },
             deepLink: RemindersIdentifier.reminderDeepLink(for: uuid)
         )
+    }
+
+    private static func mapEarlyAlerts(
+        deltas: [[String: NSNumber]]?, summary: String?
+    ) -> [ReminderEarlyAlertRecord] {
+        let units = ["m", "h", "d", "w", "mo"]
+        if let deltas, !deltas.isEmpty {
+            return deltas.compactMap { entry in
+                guard let unitIndex = entry["unit"]?.intValue, units.indices.contains(unitIndex),
+                      let signedCount = entry["count"]?.intValue, signedCount != 0 else { return nil }
+                let unit = units[unitIndex]
+                let label = signedCount < 0 ? "\(-signedCount)\(unit)" : "+\(signedCount)\(unit)"
+                return .init(unit: unit, value: signedCount, label: label)
+            }
+        }
+        guard let token = summary else { return [] }
+        let positive = token.hasPrefix("+")
+        let body = positive ? token.dropFirst() : token[...]
+        let amount = body.prefix(while: \.isNumber)
+        guard let number = Int(amount) else { return [] }
+        return [.init(unit: String(body.dropFirst(amount.count)), value: positive ? number : -number, label: token)]
     }
 }
 
@@ -97,6 +114,25 @@ extension PrivateReminderMutationPlan {
         mutation.flaggedState = flagged.map(NSNumber.init(value:))
         mutation.urgentState = urgent.map(NSNumber.init(value:))
         mutation.earlyReminderToken = earlyReminder
+        if !restoreEarlyReminders.isEmpty {
+            let unitMap = [
+                "m": 0, "minute": 0, "h": 1, "hour": 1, "d": 2, "day": 2,
+                "w": 3, "week": 3, "mo": 4, "month": 4
+            ]
+            mutation.restoreEarlyReminderDeltas = restoreEarlyReminders.compactMap { alert in
+                guard let unit = unitMap[alert.unit.lowercased()] else { return nil }
+                let signed: Int
+                if alert.label.hasPrefix("+") || alert.label.hasSuffix("after") {
+                    signed = abs(alert.value)
+                } else if alert.value < 0 {
+                    signed = alert.value
+                } else {
+                    signed = -abs(alert.value)
+                }
+                guard signed != 0 else { return nil }
+                return ["unit": NSNumber(value: unit), "count": NSNumber(value: signed)]
+            }
+        }
         mutation.clearEarlyReminder = clearEarlyReminder
         mutation.targetSectionUUID = sectionId
         mutation.clearSection = clearSection

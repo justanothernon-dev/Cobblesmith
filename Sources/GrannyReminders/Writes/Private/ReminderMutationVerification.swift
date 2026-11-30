@@ -9,21 +9,27 @@ extension PrivateReminderMutationPlan {
         if let urgent { matches = matches && row.urgent == urgent }
         if clearSection || sectionId != nil { matches = matches && row.section?.id == sectionId }
         if promoteToTopLevel { matches = matches && row.parentId == nil }
-        if let earlyReminder { matches = matches && row.earlyReminders.contains { $0.label == earlyReminder } }
-        if clearEarlyReminder { matches = matches && row.earlyReminders.isEmpty }
         if clearAssignment || assignShareeId != nil {
             matches = matches && row.assignment?.assigneeId == assignShareeId
         }
         let handles = Set(messagingPhones + messagingEmails)
         if clearMessagingContact || !handles.isEmpty { matches = matches && Set(row.messagingHandles) == handles }
-        if clearURLs || replaceURLs != nil {
-            matches = matches && Set(row.richLinks) == Set((replaceURLs ?? []) + addURLs)
-        } else {
-            matches = matches && Set(addURLs).isSubset(of: Set(row.richLinks))
-        }
-        guard matches && matchesTags(Set(row.tags)) else {
+        guard matches && matchesEarlyReminders(row.earlyReminders)
+            && matchesURLs(Set(row.richLinks)) && matchesTags(Set(row.tags)) else {
             throw GrannyError(code: "verification_mismatch", message: "Readback differs from the requested mutation.")
         }
+    }
+
+    private func matchesEarlyReminders(_ actual: [ReminderEarlyAlertRecord]) -> Bool {
+        if clearEarlyReminder { return actual.isEmpty }
+        if !restoreEarlyReminders.isEmpty { return actual == restoreEarlyReminders }
+        if let earlyReminder { return actual.contains { $0.label == earlyReminder } }
+        return true
+    }
+
+    private func matchesURLs(_ links: Set<String>) -> Bool {
+        if clearURLs || replaceURLs != nil { return links == Set((replaceURLs ?? []) + addURLs) }
+        return Set(addURLs).isSubset(of: links)
     }
 
     private func matchesTags(_ rawTags: Set<String>) -> Bool {
