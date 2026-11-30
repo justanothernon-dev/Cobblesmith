@@ -32,6 +32,14 @@ struct RemindersSQLiteMetadata {
             else { continue }
             related[owner, default: [:]][name, default: []].append(row)
         }
+        let savedAttachments = try database.rows(
+            "ZREMCDSAVEDATTACHMENT",
+            fields: ["ZREMINDER", "ZATTACHMENTTYPERAWVALUE", "ZFILENAME", "ZUTI", "ZSHA512SUM", "ZFILESIZE"]
+        )
+        for row in savedAttachments {
+            guard let owner = row.integer("ZREMINDER") else { continue }
+            related[owner, default: [:]]["savedAttachment", default: []].append(row)
+        }
         byReminder = related
     }
 
@@ -47,10 +55,12 @@ struct RemindersSQLiteMetadata {
     }
 
     func attachments(_ key: Int64) -> [ReminderAttachmentRecord] {
-        [("REMCDImageAttachment", "image"), ("REMCDFileAttachment", "file"), ("REMCDAudioAttachment", "audio")]
+        [("REMCDImageAttachment", "image"), ("REMCDFileAttachment", "file"), ("REMCDAudioAttachment", "audio"),
+         ("savedAttachment", "file")]
             .flatMap { entity, kind in
                 rows(key, entity).map {
-                    .init(kind: kind, filename: $0.text("ZFILENAME"), uti: $0.text("ZUTI"),
+                    .init(kind: $0.text("ZATTACHMENTTYPERAWVALUE") ?? kind,
+                          filename: $0.text("ZFILENAME"), uti: $0.text("ZUTI"),
                           byteSize: $0.integer("ZFILESIZE"), width: $0.integer("ZWIDTH"),
                           height: $0.integer("ZHEIGHT"), sha512: $0.text("ZSHA512SUM"))
                 }

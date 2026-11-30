@@ -38,9 +38,15 @@ extension RemindersWriteService {
             if orderedLists != nil, Set(group.childListIds) != Set(ids) {
                 throw RemindersPhase0.usage("invalid_order", "Include every child list exactly once.")
             }
-            if !dryRun {
-                group = try store.updateGroupMetadata(group, title: name, ordered: orderedLists == nil ? nil : ids)
+            if dryRun {
+                let order = orderedLists == nil ? group.childListIds : ids
+                var changes = name.map { [ReminderFieldChange(field: "title", before: group.title, after: $0)] } ?? []
+                if orderedLists != nil {
+                    changes.append(.order("childListIds", before: group.childListIds, after: order))
+                }
+                return result.receipt(id: group.id, title: name ?? group.title, order: order, changes: changes)
             }
+            group = try store.updateGroupMetadata(group, title: name, ordered: orderedLists == nil ? nil : ids)
             return result.receipt(id: group.id, title: name ?? group.title, order: group.childListIds)
         }
     }

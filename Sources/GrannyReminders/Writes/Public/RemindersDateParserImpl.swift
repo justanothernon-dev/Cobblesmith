@@ -91,8 +91,7 @@ enum ReminderDateGrammar {
             date = formatter.date(from: input)
         }
         guard let date else { return nil }
-        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
-        return try timed(parts, calendar: calendar, raw: input)
+        return timedInstant(date, calendar: calendar)
     }
 
     private static func yearMonthDay(_ text: String) -> [Int]? {
@@ -147,12 +146,19 @@ enum ReminderDateGrammar {
         else {
             throw invalidDate(raw)
         }
-        var components = DateComponents(
-            year: year, month: month, day: day, hour: hour, minute: minute,
-            second: second == 0 ? nil : second
-        )
+        return timedInstant(date, calendar: calendar)
+    }
+
+    private static func timedInstant(_ date: Date, calendar: Calendar) -> ParsedReminderDate {
+        var components = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        if components.second == 0 { components.second = nil }
         components.calendar = gregorian
         components.timeZone = calendar.timeZone
+        // EventKit rebuilds the instant from these components. Disambiguate the second occurrence only.
+        let offset = calendar.timeZone.secondsFromGMT(for: date)
+        if let rebuilt = components.date, calendar.timeZone.secondsFromGMT(for: rebuilt) != offset {
+            components.timeZone = TimeZone(secondsFromGMT: offset)
+        }
         let formatter = ISO8601DateFormatter()
         formatter.timeZone = calendar.timeZone
         formatter.formatOptions = [.withInternetDateTime]

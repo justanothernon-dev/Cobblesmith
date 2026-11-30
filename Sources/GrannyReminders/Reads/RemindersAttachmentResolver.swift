@@ -3,6 +3,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 // Content-addressed attachment lookup adapted from remctl (MIT).
+// Copyright (c) 2026 RemCTL contributors.
 struct RemindersAttachmentResolver {
     private let directories: [URL]
     private static let maximumBytes = 16 * 1_024 * 1_024
