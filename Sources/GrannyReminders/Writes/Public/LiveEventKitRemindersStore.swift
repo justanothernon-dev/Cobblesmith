@@ -121,12 +121,11 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
     public func setCompleted(id: String, completed: Bool) throws -> ReminderRecord {
         try locked { store in
             let reminder = try find(store, id: id)
+            let before = EventKitReminderMapping.record(from: reminder)
             reminder.isCompleted = completed
             let persisted = try saveAndReload(store, reminder, moving: false)
             let record = EventKitReminderMapping.record(from: persisted)
-            guard persisted.isCompleted == completed else {
-                throw unverified(record.id, detail: "completion state did not persist")
-            }
+            try verifyCompletion(completed, before: before, saved: record)
             return record
         }
     }

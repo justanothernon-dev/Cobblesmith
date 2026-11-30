@@ -19,9 +19,8 @@ extension RemindersPublicWriteCoordinator {
         }, perform: { store, writeId, item in
             let saved = try store.setCompleted(id: writeId, completed: completed)
             let updated = saved.merging(privateFields: saved, nativeId: item.id)
-            return Self.itemReceipt(request.action, updated, change: ReminderFieldChange(
-                field: "completed", before: String(item.completed), after: String(completed)
-            ))
+            let changes = ReminderChanges.completion(completed, before: item, saved: updated)
+            return Self.itemReceipt(request.action, updated, changes: changes)
         })
     }
 
@@ -30,9 +29,9 @@ extension RemindersPublicWriteCoordinator {
             ReminderFieldChange(field: "deleted", before: "false", after: "true")
         }, perform: { store, writeId, canonical in
             try store.deleteReminder(id: writeId)
-            return Self.itemReceipt(request.action, canonical, deleted: true, change: ReminderFieldChange(
+            return Self.itemReceipt(request.action, canonical, deleted: true, changes: [.init(
                 field: "deleted", before: "false", after: "true"
-            ))
+            )])
         })
     }
 
@@ -61,7 +60,7 @@ extension RemindersPublicWriteCoordinator {
                 receipts.append(Self.failedReceipt(request.action, id: raw, error: error))
             case let .success(target) where request.dryRun:
                 let item = target.nativeRecord
-                receipts.append(Self.itemReceipt(request.action, item, dryRun: true, change: change(item)))
+                receipts.append(Self.itemReceipt(request.action, item, dryRun: true, changes: [change(item)]))
             case let .success(target):
                 let field = change(target.publicRecord).field
                 let receipt = try await performBatchItem(target, action: request.action, field: field,
@@ -134,12 +133,12 @@ extension RemindersPublicWriteCoordinator {
         _ item: ReminderRecord,
         dryRun: Bool = false,
         deleted: Bool? = nil,
-        change: ReminderFieldChange
+        changes: [ReminderFieldChange]
     ) -> ReminderWriteReceipt {
         ReminderWriteReceipt(
             action: action, status: dryRun ? "dry_run" : "verified", id: item.id, title: item.title,
             listId: item.listId, listTitle: item.listTitle, account: item.account, dryRun: dryRun,
-            deleted: deleted, changes: [change], reminder: dryRun || deleted == true ? nil : item
+            deleted: deleted, changes: changes, reminder: dryRun || deleted == true ? nil : item
         )
     }
 

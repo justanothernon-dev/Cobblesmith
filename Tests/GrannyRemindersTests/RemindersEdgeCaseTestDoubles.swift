@@ -140,6 +140,7 @@ struct UnverifiedUpdatePublicStore: RemindersPublicStore, @unchecked Sendable {
     var uncertainCreate = false
     var uncertainDelete = false
     var movedAlias: String?
+    var completionReadback: ReminderRecord?
     var records: [ReminderRecord]?
     var writeIdsByList: [String: String] = [:]
 
@@ -174,7 +175,11 @@ struct UnverifiedUpdatePublicStore: RemindersPublicStore, @unchecked Sendable {
         )
     }
     func setCompleted(id: String, completed: Bool) throws -> ReminderRecord {
-        try base.setCompleted(id: id, completed: completed)
+        if let completionReadback, let original = base.items[id] {
+            try LiveEventKitRemindersStore().verifyCompletion(completed, before: original, saved: completionReadback)
+            return completionReadback
+        }
+        return try base.setCompleted(id: id, completed: completed)
     }
     func deleteReminder(id: String) throws {
         try base.deleteReminder(id: id)

@@ -3,6 +3,24 @@ import Foundation
 import GrannyCore
 
 extension LiveEventKitRemindersStore {
+    func verifyCompletion(_ completed: Bool, before: ReminderRecord, saved: ReminderRecord) throws {
+        guard saved.id == before.id, saved.listId == before.listId else {
+            throw unverified(before.id, detail: "completion readback returned a different Reminder or list")
+        }
+        if saved.completed == completed { return }
+
+        // A recurring occurrence can be completed while the same Reminder is already open for its next date.
+        let dates = RemindersReadDates(timeZone: .current)
+        func advanced(_ old: String?, _ new: String?) -> Bool {
+            guard let earlier = old.flatMap(dates.parse), let later = new.flatMap(dates.parse) else { return false }
+            return later > earlier
+        }
+        guard completed, !before.completed, before.recurrence != nil,
+              advanced(before.dueDate, saved.dueDate) || advanced(before.startDate, saved.startDate) else {
+            throw unverified(before.id, detail: "completion state did not persist")
+        }
+    }
+
     func verifyCreated(
         _ draft: PublicReminderWriteSpec, record: ReminderRecord, persisted: EKReminder
     ) throws {
