@@ -68,6 +68,9 @@ public protocol RemindersPublicStore: Sendable {
     func lists() throws -> [ReminderListRecord]
     func reminders(includeCompleted: Bool) throws -> [ReminderRecord]
     func createReminder(_ draft: PublicReminderWriteSpec) throws -> ReminderRecord
+    /// Returns the native identity observed on the saved object, when available.
+    func createReminderWithIdentity(_ draft: PublicReminderWriteSpec) throws
+        -> (record: ReminderRecord, nativeId: String?)
     func updateReminder(id: String, _ mutation: PublicReminderUpdateSpec) throws -> ReminderRecord
     func setCompleted(id: String, completed: Bool) throws -> ReminderRecord
     func deleteReminder(id: String) throws
@@ -78,6 +81,11 @@ public protocol RemindersPublicStore: Sendable {
 }
 
 public extension RemindersPublicStore {
+    func createReminderWithIdentity(_ draft: PublicReminderWriteSpec) throws
+        -> (record: ReminderRecord, nativeId: String?) {
+        (try createReminder(draft), nil)
+    }
+
     func writeIdentifier(for item: ReminderRecord) throws -> String { item.id }
     func defaultListId() throws -> String? { nil }
 }

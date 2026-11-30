@@ -2,6 +2,11 @@ import CReminderKit
 import Foundation
 import GrannyCore
 
+/// The public fields were saved and verified, but a native mutation cannot safely be addressed.
+struct SavedReminderWithoutIdentity: Error {
+    let failure: GrannyError
+}
+
 extension RemindersPublicWriteCoordinator {
     static let postDispatchUncertainCodes: Set<String> = [
         "reminders_write_uncertain", "reminder_save_unverified", "uncertain_write"
@@ -42,13 +47,17 @@ extension RemindersPublicWriteCoordinator {
         plan: PrivateReminderMutationPlan?,
         fields: [String],
         preserveTriggersFrom: ReminderRecord? = nil,
-        publicWrite: @escaping @Sendable (any RemindersPublicStore) throws -> ReminderRecord
+        publicWrite: @escaping @Sendable (any RemindersPublicStore) throws
+            -> (record: ReminderRecord, nativeId: String?)
     ) async throws -> RemindersWriteOutput {
         try await run { store in
             let priorDetails = try preserveTriggersFrom.map { try privateStore?.checkedDetails($0) ?? $0 }
-            let record: ReminderRecord
+            let saved: (record: ReminderRecord, nativeId: String?)
             do {
-                record = try publicWrite(store)
+                saved = try publicWrite(store)
+            } catch let error as SavedReminderWithoutIdentity {
+                return uncertain(action: draft.action, id: "", committed: draft.publicFields,
+                                 failed: fields.isEmpty ? ["readback"] : fields, error: error.failure)
             } catch let error as GrannyError where Self.postDispatchUncertainCodes.contains(error.code) {
                 // A failed create has no returned record. An identifier in an adapter hint
                 // cannot establish that a visible native Reminder is the one just created.
@@ -68,8 +77,10 @@ extension RemindersPublicWriteCoordinator {
                     failed: draft.publicFields + fields, error: error
                 )
             }
+            var savedDraft = draft
+            savedDraft.nativeId = saved.nativeId ?? draft.nativeId
             return completePhase2(
-                record: record, draft: draft, plan: plan, fields: fields, priorDetails: priorDetails
+                record: saved.record, draft: savedDraft, plan: plan, fields: fields, priorDetails: priorDetails
             )
         }
     }
@@ -105,7 +116,8 @@ extension RemindersPublicWriteCoordinator {
         priorDetails: ReminderRecord?
     ) -> RemindersWriteOutput {
         guard let privateStore else {
-            return output(draft.action, [draft.receipt(record: record, dryRun: false)], dryRun: false)
+            let saved = record.merging(privateFields: record, nativeId: draft.nativeId)
+            return output(draft.action, [draft.receipt(record: saved, dryRun: false)], dryRun: false)
         }
         var effectivePlan = plan
         var effectiveFields = fields

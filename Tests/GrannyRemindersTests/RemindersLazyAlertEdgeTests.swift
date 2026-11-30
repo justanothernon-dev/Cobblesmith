@@ -21,6 +21,22 @@ struct RemindersLazyAlertEdgeTests {
         #expect(store.fetchedIDs.count == 1)
     }
 
+    @Test func privateCreateUsesTheObjectIDOnTheSavedPublicRecord() async throws {
+        let identity = SavedReminderFixture()
+        let native = try CRKReminderBridge.nativeUUID(ofSavedEventKitReminder: identity)
+        #expect(native == identity.backingObject.remObjectID.uuid.uuidString)
+        #expect(throws: (any Error).self) {
+            try CRKReminderBridge.nativeUUID(ofSavedEventKitReminder: NSObject())
+        }
+        let privateStore = SplitIdentityPrivateStore()
+        privateStore.failIdentityReadback = true
+        let publicStore = UnverifiedUpdatePublicStore(base: FakePublicRemindersStore(), createdNativeId: native)
+        let service = RemindersWriteService(publicStore: publicStore, privateStore: privateStore)
+        let output = try await service.create(.init(title: "Created", list: "Errands", flagged: false))
+        #expect(output.results.first?.status == "verified" && output.results.first?.id == native)
+        #expect(privateStore.lastPlan?.reminderId == native)
+    }
+
     @Test func unreadableOrStillUnfetchedAlertsCannotVerifyAnEmptySet() {
         _ = RemindersRuntimeBridge.probeHealth()
         let store = AlertStoreFixture()
@@ -68,4 +84,16 @@ private final class AlertStoreFixture: NSObject {
         guard let loaded else { throw NSError(domain: "Fixture", code: 1) }
         return loaded
     }
+}
+
+private final class SavedReminderFixture: NSObject {
+    @objc let backingObject = SavedReminderBacking()
+}
+
+private final class SavedReminderBacking: NSObject {
+    @objc let remObjectID = SavedReminderObjectID()
+}
+
+private final class SavedReminderObjectID: NSObject {
+    @objc let uuid = NSUUID()
 }

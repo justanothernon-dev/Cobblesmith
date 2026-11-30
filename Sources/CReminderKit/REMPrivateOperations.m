@@ -1250,6 +1250,21 @@ static void CRKIndexNativeReminder(id item, NSMutableDictionary *natives) {
 }
 
 @implementation CRKReminderBridge (REMPrivateOperations)
++ (nullable NSString *)nativeUUIDOfSavedEventKitReminder:(id)reminder error:(NSError **)outError {
+    return CRKExecuteWithExceptionFirewall(outError, ^id(CRKErrorOut error) {
+        @try {
+            id backing = CRKGet(reminder, @"backingObject");
+            id objectID = CRKGet(backing, @"remObjectID");
+            id uuid = CRKGet(objectID, @"uuid");
+            CRKExpect([uuid isKindOfClass:NSUUID.class], @"saved ReminderKit object ID");
+            return [uuid UUIDString];
+        } @catch (CRKOperationFailure *failure) {
+            *error = failure.userInfo[NSUnderlyingErrorKey];
+            return nil;
+        }
+    });
+}
+
 + (nullable NSArray<NSDictionary<NSString *, NSNumber *> *> *)earlyReminderDeltasForReminder:(id)item
                                                                                      inStore:(id)store
                                                                                        error:(NSError **)outError {

@@ -41,7 +41,9 @@ struct RemindersPublicWriteCoordinator: Sendable {
             changes: changes, publicFields: publicChanges.map(\.field)
         )
         guard !request.dryRun else { return output("create", [draft.receipt(record: nil, dryRun: true)], dryRun: true) }
-        return try await commit(draft: draft, plan: plan, fields: privateFields) { try $0.createReminder(spec) }
+        return try await commit(draft: draft, plan: plan, fields: privateFields) { store in
+            try store.createReminderWithIdentity(spec)
+        }
     }
 
     func update(_ request: ReminderUpdateRequest) async throws -> RemindersWriteOutput {
@@ -86,7 +88,9 @@ struct RemindersPublicWriteCoordinator: Sendable {
         let touchesPublic = !publicChanges.isEmpty || spec.schemeCompatibleURL != nil || spec.clearURL
         let preserve = (!request.clearAlarms && touchesPublic) ? target : nil
         return try await commit(draft: draft, plan: plan, fields: privateFields, preserveTriggersFrom: preserve) {
-            touchesPublic ? try $0.updateReminder(id: $0.writeIdentifier(for: resolved.publicRecord), spec) : target
+            let record = touchesPublic
+                ? try $0.updateReminder(id: $0.writeIdentifier(for: resolved.publicRecord), spec) : target
+            return (record, target.id)
         }
     }
 }

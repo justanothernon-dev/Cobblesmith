@@ -4,6 +4,7 @@
 // conditions of the MIT License: the above copyright notice and this permission notice shall be included in all
 // copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 
+import CReminderKit
 import EventKit
 import Foundation
 import GrannyCore
@@ -45,6 +46,24 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
     }
 
     public func createReminder(_ draft: PublicReminderWriteSpec) throws -> ReminderRecord {
+        try saveNewReminder(draft) { _, record in record }
+    }
+
+    public func createReminderWithIdentity(_ draft: PublicReminderWriteSpec) throws
+        -> (record: ReminderRecord, nativeId: String?) {
+        try saveNewReminder(draft) { persisted, record in
+            do {
+                return (record, try CRKReminderBridge.nativeUUID(ofSavedEventKitReminder: persisted))
+            } catch {
+                throw SavedReminderWithoutIdentity(
+                    failure: unverified(record.id, detail: "could not establish its native identity"))
+            }
+        }
+    }
+
+    private func saveNewReminder<T>(
+        _ draft: PublicReminderWriteSpec, readback: (EKReminder, ReminderRecord) throws -> T
+    ) throws -> T {
         try locked { store in
             let reminder = EKReminder(eventStore: store)
             reminder.calendar = try calendar(store, id: draft.listId)
@@ -62,7 +81,7 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
             let persisted = try saveAndReload(store, reminder, moving: false)
             let record = EventKitReminderMapping.record(from: persisted)
             try verifyCreated(draft, record: record, persisted: persisted)
-            return record
+            return try readback(persisted, record)
         }
     }
 

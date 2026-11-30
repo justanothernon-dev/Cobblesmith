@@ -135,6 +135,7 @@ final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendabl
 /// Public store double whose update reports an unverified save after dispatch.
 struct UnverifiedUpdatePublicStore: RemindersPublicStore, @unchecked Sendable {
     let base: FakePublicRemindersStore
+    var createdNativeId: String?
     var uncertainCreate = false
     var uncertainDelete = false
     var movedAlias: String?
@@ -148,6 +149,11 @@ struct UnverifiedUpdatePublicStore: RemindersPublicStore, @unchecked Sendable {
     func reminders(includeCompleted: Bool) throws -> [ReminderRecord] {
         try records ?? base.reminders(includeCompleted: includeCompleted)
     }
+    func createReminderWithIdentity(_ draft: PublicReminderWriteSpec) throws
+        -> (record: ReminderRecord, nativeId: String?) {
+        (try createReminder(draft), createdNativeId)
+    }
+
     func createReminder(_ draft: PublicReminderWriteSpec) throws -> ReminderRecord {
         let saved = try base.createReminder(draft)
         if uncertainCreate {

@@ -317,6 +317,9 @@ NS_SWIFT_NAME(CRKReminderBridge)
 @end
 
 @interface CRKReminderBridge (REMPrivateOperations)
+/// Identity on the exact EventKit object returned by post-save readback.
++ (nullable NSString *)nativeUUIDOfSavedEventKitReminder:(id)reminder error:(NSError **)error
+    NS_SWIFT_NAME(nativeUUID(ofSavedEventKitReminder:));
 /// Returns all persisted Early Reminder intervals from the supplied Reminder and its store.
 + (nullable NSArray<NSDictionary<NSString *, NSNumber *> *> *)earlyReminderDeltasForReminder:(id)item
                                                                                      inStore:(id)store
