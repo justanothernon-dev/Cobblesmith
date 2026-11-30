@@ -12,9 +12,13 @@ enum PhotoKitAssetLookup {
         return options
     }
 
-    static func find(_ ids: [String], prefetchMetadata: Bool = false) -> [PHAsset?] {
+    static func find(
+        _ ids: [String],
+        prefetchMetadata: Bool = false,
+        options customOptions: PHFetchOptions? = nil
+    ) -> [PHAsset?] {
         let localIDs = ids.map(localIdentifier)
-        let options = fetchOptions(prefetchMetadata: prefetchMetadata)
+        let options = customOptions ?? fetchOptions(prefetchMetadata: prefetchMetadata)
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: localIDs, options: options)
         var indexed: [String: PHAsset] = [:]
         for index in 0..<assets.count {

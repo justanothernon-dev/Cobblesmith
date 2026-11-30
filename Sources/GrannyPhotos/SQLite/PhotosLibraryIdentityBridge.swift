@@ -21,12 +21,32 @@ enum PhotosLibraryIdentityBridge {
         }
     }
 
+    /// Match the visible, complete personal and iTunes-synced assets in the top-level PhotoKit fetch.
+    private static func assetPredicate(in store: PhotosSQLiteStore) throws -> String {
+        let columns = try store.columns(in: "ZASSET")
+        var conditions = ["ZTRASHEDSTATE = 0"]
+        if columns.contains("ZHIDDEN") {
+            conditions.append("COALESCE(ZHIDDEN, 0) = 0")
+        }
+        if columns.contains("ZSAVEDASSETTYPE") {
+            conditions.append("COALESCE(ZSAVEDASSETTYPE, 3) NOT IN (4, 12)")
+        }
+        if columns.contains("ZBUNDLESCOPE") {
+            conditions.append("COALESCE(ZBUNDLESCOPE, 0) = 0")
+        }
+        if columns.contains("ZCOMPLETE") {
+            conditions.append("COALESCE(ZCOMPLETE, 1) != 0")
+        }
+        return conditions.joined(separator: " AND ")
+    }
+
     static func sampledAssetIDs(in library: URL) throws -> [String] {
         try read(library: library) { store in
+            let predicate = try assetPredicate(in: store)
             var ids = Set<String>()
             for order in ["ASC", "DESC"] {
                 let sample = try store.rows("""
-                    SELECT ZUUID FROM ZASSET WHERE ZTRASHEDSTATE = 0
+                    SELECT ZUUID FROM ZASSET WHERE \(predicate)
                     ORDER BY ZDATECREATED \(order), Z_PK \(order) LIMIT 25
                     """) { row in
                         guard let id = row.string("ZUUID"), !id.isEmpty else {
@@ -42,14 +62,15 @@ enum PhotosLibraryIdentityBridge {
 
     static func verifySQLite(in library: URL, photoKitCount: Int, ids: Set<String>) throws {
         try read(library: library) { store in
-            let counts = try store.rows("SELECT COUNT(*) AS total FROM ZASSET WHERE ZTRASHEDSTATE = 0") {
+            let predicate = try assetPredicate(in: store)
+            let counts = try store.rows("SELECT COUNT(*) AS total FROM ZASSET WHERE \(predicate)") {
                 $0.integer("total")
             }
             guard counts == [photoKitCount] else { throw unverified }
             guard !ids.isEmpty else { return }
             let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
             let matches = try store.rows("""
-                SELECT ZUUID FROM ZASSET WHERE ZTRASHEDSTATE = 0 AND ZUUID COLLATE NOCASE IN (\(placeholders))
+                SELECT ZUUID FROM ZASSET WHERE \(predicate) AND ZUUID COLLATE NOCASE IN (\(placeholders))
                 """, Array(ids)) { $0.string("ZUUID")?.uppercased() }
             guard Set(matches.compactMap { $0 }) == ids else { throw unverified }
         }
