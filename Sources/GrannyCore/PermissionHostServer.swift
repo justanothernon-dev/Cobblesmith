@@ -248,14 +248,18 @@ public final class PermissionHostServer: @unchecked Sendable {
         phase = .disposing
         Task {
             let result: PermissionHostFrame
+            let removeState: Bool
             do {
                 try await onDispose()
                 result = .stopped(.init(stopped: true, wasRunning: true))
+                removeState = true
             } catch {
                 result = .failure(error)
+                removeState = false
             }
             queue.async {
                 for peer in self.handshakes.values { peer.disconnect() }
+                self.listener?.close(removingState: removeState)
                 self.listener = nil
                 self.phase = .stopped
                 for completion in self.stopCompletions.values { completion(result) }

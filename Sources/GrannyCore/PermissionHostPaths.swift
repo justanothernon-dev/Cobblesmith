@@ -87,7 +87,7 @@ public struct PermissionHostStateRecord: Codable, Sendable {
         return Int64(time.tv_sec) * 1_000_000 + Int64(time.tv_usec)
     }
 
-    func signalVerifiedOwner(paths: PermissionHostPaths) throws {
+    func signalVerifiedOwner(paths: PermissionHostPaths, signal: Int32 = SIGTERM) throws {
         var name = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard hostPid > 1, hostPid != getpid(),
               proc_name(hostPid, &name, UInt32(name.count)) > 0, name.starts(with: "granny".utf8CString)
@@ -104,6 +104,6 @@ public struct PermissionHostStateRecord: Codable, Sendable {
               peer.processID == hostPid, Self.startTime(hostPid) == hostStartTime else {
             throw GrannyError.permissionHostBusy
         }
-        guard kill(hostPid, SIGTERM) == 0 || errno == ESRCH else { throw PermissionHostSocket.failure() }
+        guard kill(hostPid, signal) == 0 || errno == ESRCH else { throw PermissionHostSocket.failure() }
     }
 }

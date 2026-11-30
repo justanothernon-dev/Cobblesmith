@@ -105,16 +105,26 @@ public struct PermissionHostClient: Sendable {
         throw POSIXError(.EPROTO)
     }
 
-    public func stopHostAsync(force: Bool = false) async throws -> PermissionHostStopResult {
+    public func stopHostAsync(
+        force: Bool = false,
+        onForceCleanup: (@Sendable () throws -> Void)? = nil
+    ) async throws -> PermissionHostStopResult {
         try await permissionHostIO {
-            try force ? cleanOrSignal(force: true) : stopRunning(instance: nil)
+            try force
+                ? cleanOrSignal(force: true, onForceCleanup: onForceCleanup)
+                : stopRunning(instance: nil, onForceCleanup: onForceCleanup)
         }
     }
 
-    private func stopRunning(instance: UUID?) throws -> PermissionHostStopResult {
-        guard let peer = try connectIfRunning() else { return try cleanOrSignal(force: false) }
+    private func stopRunning(
+        instance: UUID?,
+        onForceCleanup: (@Sendable () throws -> Void)? = nil
+    ) throws -> PermissionHostStopResult {
+        guard let peer = try connectIfRunning() else {
+            return try cleanOrSignal(force: false, onForceCleanup: onForceCleanup)
+        }
         var request = PermissionHostWireRequest(kind: .stopHost, lane: .concurrent, buildCommit: buildCommit,
-                                               callerCwd: "", callerInteractiveTTY: false, arguments: [])
+                                                callerCwd: "", callerInteractiveTTY: false, arguments: [])
         request.expectedInstance = instance
         request.drainMilliseconds = stopDrainMilliseconds
         try peer.send(request)
@@ -124,12 +134,16 @@ public struct PermissionHostClient: Sendable {
     }
 
     // Exclude cold starters while removing stale state. Only an explicit force request takes the signal path.
-    private func cleanOrSignal(force: Bool) throws -> PermissionHostStopResult {
+    private func cleanOrSignal(
+        force: Bool,
+        onForceCleanup: (@Sendable () throws -> Void)? = nil
+    ) throws -> PermissionHostStopResult {
+        let alreadyStoppedHint = "The Permission Host is already stopped."
         let lock: Int32
         do {
             lock = try paths.openOwnedDirectory(create: false)
         } catch let error as POSIXError where error.code == .ENOENT {
-            return .init(stopped: true, wasRunning: false)
+            return .init(stopped: true, wasRunning: false, hint: alreadyStoppedHint)
         }
         defer { close(lock) }
         let running = flock(lock, LOCK_EX | LOCK_NB) != 0
@@ -139,16 +153,29 @@ public struct PermissionHostClient: Sendable {
                   let record = try? JSONDecoder().decode(PermissionHostStateRecord.self, from: data) else {
                 throw GrannyError.permissionHostBusy
             }
-            try record.signalVerifiedOwner(paths: paths)
-            let deadline = ContinuousClock.now + .milliseconds(stopDrainMilliseconds)
-            while flock(lock, LOCK_EX | LOCK_NB) != 0 {
-                guard errno == EWOULDBLOCK, ContinuousClock.now < deadline else { throw GrannyError.permissionHostBusy }
+            try record.signalVerifiedOwner(paths: paths, signal: SIGTERM)
+            let graceDeadline = ContinuousClock.now + .milliseconds(min(500, stopDrainMilliseconds))
+            var acquired = false
+            while ContinuousClock.now < graceDeadline {
+                if flock(lock, LOCK_EX | LOCK_NB) == 0 { acquired = true; break }
+                guard errno == EWOULDBLOCK else { throw GrannyError.permissionHostBusy }
                 Thread.sleep(forTimeInterval: 0.01)
             }
+            if !acquired {
+                try record.signalVerifiedOwner(paths: paths, signal: SIGKILL)
+                let killDeadline = ContinuousClock.now + .milliseconds(max(1000, stopDrainMilliseconds))
+                while flock(lock, LOCK_EX | LOCK_NB) != 0 {
+                    guard errno == EWOULDBLOCK, ContinuousClock.now < killDeadline else {
+                        throw GrannyError.permissionHostBusy
+                    }
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
+            }
         }
+        try onForceCleanup?()
         try paths.remove(paths.socketURL, type: S_IFSOCK)
         try paths.remove(paths.stateURL, type: S_IFREG)
-        return .init(stopped: true, wasRunning: running)
+        return .init(stopped: true, wasRunning: running, hint: running ? nil : alreadyStoppedHint)
     }
 }
 

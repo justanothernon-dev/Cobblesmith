@@ -5,6 +5,7 @@ final class PermissionHostListener {
     private let paths: PermissionHostPaths
     private let lock: Int32
     private let source: DispatchSourceRead
+    private var closed = false
 
     init(paths: PermissionHostPaths, record: PermissionHostStateRecord,
          accept: @escaping @Sendable (PermissionHostSocket) -> Void) throws {
@@ -35,16 +36,22 @@ final class PermissionHostListener {
             }
             source.resume()
         } catch {
-            close(lock)
+            Darwin.close(lock)
             throw error
         }
     }
 
-    deinit {
+    func close(removingState: Bool) {
+        guard !closed else { return }
+        closed = true
         source.cancel()
         unlink(paths.socketURL.path)
-        unlink(paths.stateURL.path)
-        close(lock)
+        if removingState { unlink(paths.stateURL.path) }
+        Darwin.close(lock)
+    }
+
+    deinit {
+        close(removingState: true)
     }
 }
 

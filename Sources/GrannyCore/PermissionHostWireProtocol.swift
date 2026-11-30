@@ -33,9 +33,16 @@ public struct PermissionHostRequestContext: Sendable {
 
 public typealias PermissionHostWireResponse = PermissionHostOneShotResult
 
-public struct PermissionHostStopResult: Codable, Sendable {
+public struct PermissionHostStopResult: Codable, Sendable, Equatable {
     public let stopped: Bool
     public let wasRunning: Bool
+    public let hint: String?
+
+    public init(stopped: Bool, wasRunning: Bool, hint: String? = nil) {
+        self.stopped = stopped
+        self.wasRunning = wasRunning
+        self.hint = hint
+    }
 }
 
 // Each frame is length-prefixed JSON. Command output (including newlines) is opaque to the transport.
