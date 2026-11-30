@@ -4,12 +4,13 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 
 ## Where it stands
 
-One `granny` executable uses `GrannyCore` for shared Contact Resolution, JSON envelopes, and one unified, auto-expiring warm `Granny.app` Permission Host over `$HOME/.local/state/granny/permission-host.sock`. The Permission Host starts on demand, shares Contacts, Calendar, and Messages read/watch state across calls, expires after two idle hours (`hostIdleTimeout`, default `"2h"`), and releases any spawned secondary `Messages.app` instance after 30 idle minutes (`messages.secondaryIdleTimeout`, default `"30m"`).
+One `granny` executable uses `GrannyCore` for shared Contact Resolution, JSON envelopes, and one unified, auto-expiring warm `Granny.app` Permission Host over `$HOME/.local/state/granny/permission-host.sock`. The Permission Host starts on demand, shares Contacts, Calendar, Photos, and Messages privacy grants and read/watch state across calls, expires after two idle hours (`hostIdleTimeout`, default `"2h"`), and releases any spawned secondary `Messages.app` instance after 30 idle minutes (`messages.secondaryIdleTimeout`, default `"30m"`).
 
 - `GrannyMessages` provides passive reads and watches and verified SIP-on writes through `granny messages`. See the [texting Shipped Skill](skills/texting/SKILL.md).
 - `GrannyTranscription` provides on-device transcription and diarization through `granny transcribe`, plus read-only Voice Memos browsing, embedded transcripts, and export through `granny memos`. See the [transcribe Shipped Skill](skills/transcribe/SKILL.md).
 - `GrannyCalendar` provides Apple Calendar inventory, agenda and search reads, and previewable Event writes through `granny calendar`. See the [calendar Shipped Skill](skills/calendar/SKILL.md).
 - `GrannyContacts` provides Apple Contacts search, duplicate detection, and previewable card writes through `granny contacts`. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
+- `GrannyPhotos` provides read-only `SQLite3` Photo Library discovery and rich search plus PhotoKit exports, duplicate-checked imports, metadata edits, and user Album curation on macOS 26+ through `granny photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
 
 Both install routes deliver the Shipped Skills `calendar`, `contacts`, `texting`, `transcribe`, `photos`, and `granny-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
 
@@ -17,11 +18,13 @@ Both install routes deliver the Shipped Skills `calendar`, `contacts`, `texting`
 
 `mark-read`, `mark-unread`, `mute` and `unmute` have a 15-second per-target timeout and continue after a target times out. Use `granny stop-host` to stop the warm Permission Host early (`granny stop-host --force` for a wedged host and its secondary Messages instances). Add `--restart-messages` to quit and reopen primary Messages.app.
 
+<!-- markdownlint-disable MD033 -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/wave1-stack-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/wave1-stack-light.svg" />
   <img alt="GrannySwift Wave 1 architecture overview" src="docs/assets/wave1-stack-light.svg" />
 </picture>
+<!-- markdownlint-enable MD033 -->
 
 ## Install
 
@@ -48,7 +51,7 @@ For the plugin route, install the `granny` plugin from this repository's Claude 
 
 The installer signs `Granny.app` with a persistent local certificate named `GrannySwift Local Code Signing`. Trust it for Code Signing when Keychain Access asks, so macOS privacy grants survive rebuilds.
 
-Then run `granny authorize` in an interactive terminal. It requests Contacts access and Calendars Full Access when macOS has yet to record a decision, requests Accessibility access when needed, and lists remaining System Settings steps. Run `granny doctor` to check the install and privacy grants without prompting. Calendar commands need Full Access. If `doctor` reports `write_only` or `denied` for Calendars, check its remediation for System Settings. Compare the reported `version` with the checkout and the reported `commit` with `git rev-parse --short=12 HEAD`.
+Then run `granny authorize` in an interactive terminal. It requests Contacts access, Calendars Full Access, and Photos Read/Write access when macOS has yet to record a decision, requests Accessibility access when needed, and lists remaining System Settings steps. Run `granny doctor` to check the install and privacy grants without prompting. Calendar commands need Full Access. If `doctor` reports `write_only` or `denied` for Calendars, check its remediation for System Settings. `doctor` also reports Photos Read/Write status; for `add_only` or `denied`, grant Full Access in System Settings > Privacy & Security > Photos. Photos reads, like Messages and Voice Memos, use Full Disk Access instead. Compare the reported `version` with the checkout and the reported `commit` with `git rev-parse --short=12 HEAD`.
 
 ## Read Calendar and Contacts
 
@@ -61,6 +64,18 @@ granny contacts duplicates
 ```
 
 Give `get` an ID copied from the corresponding results. For an Event in a recurring series, use the full Occurrence ID. Check Calendar coverage before relying on an agenda, and use `--dry-run` to review Calendar or Contacts changes before saving.
+
+## Browse, export, and curate Photos
+
+```bash
+granny photos libraries
+granny photos query --text "harbor" --favorite --limit 10
+granny photos get <asset-id>
+granny photos export <asset-id> --variant preview --out ./previews
+granny photos import ./incoming --album "Review" --dry-run
+```
+
+Reads (`libraries`, `query`, `get`, `albums`, `people`) need Full Disk Access and accept `--library` for another Photo Library. `export`, `import`, `edit`, and `album` need Photos Read/Write access and act only on the System Photo Library. There is no `delete`; gather candidates in a user Album and delete them in Apple Photos. See `granny photos --help` for subcommands.
 
 ## Transcribe audio and video
 
