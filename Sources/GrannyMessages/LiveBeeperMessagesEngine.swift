@@ -16,6 +16,12 @@ final class BeeperPlatformSession: @unchecked Sendable {
     private var watcherActive = false
     private var errorObserver: (@Sendable (String) -> Void)?
 
+    private var writeObserver: (@Sendable (String) -> Void)?
+
+    func setWriteObserver(_ observer: (@Sendable (String) -> Void)?) {
+        lock.withLock { writeObserver = observer }
+    }
+
     func setErrorObserver(_ observer: (@Sendable (String) -> Void)?) {
         lock.withLock { errorObserver = observer }
     }
@@ -41,7 +47,12 @@ final class BeeperPlatformSession: @unchecked Sendable {
             bootstrapped = true
         }
         let created = try PlatformAPI(accountID: "granny-messages", reportErrorMessage: { [weak self] message in
-            let observer = self?.lock.withLock { self?.errorObserver }
+            let watcherReport = message.hasPrefix("imsg event watcher")
+            // A stopped generation can finish unwinding after the next watcher subscribes.
+            if watcherReport && Task.isCancelled { return }
+            let observer = self?.lock.withLock {
+                watcherReport ? self?.errorObserver : self?.writeObserver
+            }
             if let observer {
                 observer(message)
             } else {
@@ -198,14 +209,18 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
         srcURL: String?
     ) throws -> AttachmentPathResolution {
         if let srcURL, let url = URL(string: srcURL), url.isFileURL {
-            let onDisk = FileManager.default.fileExists(atPath: url.path)
-            return AttachmentPathResolution(path: onDisk ? url.path : nil, loading: !onDisk)
+            let path = URL(fileURLWithPath: url.path).standardizedFileURL.path
+            let onDisk = FileManager.default.fileExists(atPath: path)
+            return AttachmentPathResolution(path: onDisk ? path : nil, loading: !onDisk)
         }
         // Beeper serves PNGs and plugin payloads through internal asset URLs; never surface those.
-        return try chatStore.resolveAttachmentLocalPath(
+        let result = try chatStore.resolveAttachmentLocalPath(
             attachmentGuid: attachmentId,
             homeDirectoryURL: homeDirectoryURL
         )
+        guard let path = result.path else { return result }
+        return AttachmentPathResolution(path: URL(fileURLWithPath: path).standardizedFileURL.path,
+                                        loading: result.loading)
     }
 
     /// Releases the shared Beeper session; call once when the process finishes its reads.

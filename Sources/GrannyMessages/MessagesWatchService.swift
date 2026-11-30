@@ -40,12 +40,12 @@ public struct MessagesWatchService: Sendable {
         do {
             let chats = try await chatFilter(options.chatTargets)
             let session = WatchSession(service: self, options: options, chatFilter: chats, emit: emit)
-            let completed = try await session.replayAndAnnounceReady(shouldStop: { stopFlag.isStopped })
+            let completed = try await session.replayAndAnnounceReady { stopFlag.isStopped || Task.isCancelled }
             let pump: Task<Void, Never>? = completed ? Task {
                 for await item in events { await session.receive(item) }
                 await session.flushPending()
             } : nil
-            let failed = await stopTask.value
+            let failed = await withTaskCancellationHandler { await stopTask.value } onCancel: { stopTask.cancel() }
             fatalContinuation.finish(); await stop(); inbox.finish()
             if let pump {
                 await pump.value

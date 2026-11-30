@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import GrannyCore
 
@@ -134,11 +135,17 @@ public final class FixtureWriteHostRuntime: WriteHostRuntime, @unchecked Sendabl
 
 extension WriteHostPaths {
     func readState() throws -> WriteHostStateRecord? {
-        do {
-            return try JSONDecoder().decode(WriteHostStateRecord.self, from: Data(contentsOf: stateURL))
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return nil
+        let descriptor = open(stateURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else {
+            if errno == ENOENT { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid() else {
+            throw POSIXError(.EPERM)
+        }
+        return try JSONDecoder().decode(WriteHostStateRecord.self, from: file.readToEnd() ?? Data())
     }
 
     func cleanSecondaries(

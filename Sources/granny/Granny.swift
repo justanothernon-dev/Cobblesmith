@@ -204,12 +204,9 @@ struct Granny: GrannyCommand {
             }
             if isTrampolined {
                 if let streaming = command as? any GrannyStreamingCommand, let streamEmit {
-                    let exitCode = try streaming.runStreaming(
-                        executionMode: .permissionHost,
-                        environment: environment,
-                        emit: streamEmit
-                    )
-                    return PermissionHostOneShotResult(exitCode: exitCode, stdout: Data(), stderr: Data())
+                    let code = try streaming.runStreaming(executionMode: .permissionHost, environment: environment,
+                                                          emit: streamEmit)
+                    return .init(exitCode: code)
                 }
                 return try await command.rendered(executionMode: .permissionHost, environment: environment)
             }
@@ -223,9 +220,13 @@ struct Granny: GrannyCommand {
     private static func dispatchFromCaller(
         _ command: any GrannyCommand, arguments: [String], environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult {
+        let context = PermissionHostContext.current()
+        if !context.isRunningInsidePermissionHost,
+           let hosted = try await MessagesHostWiring.route(command, arguments, environment) {
+            return hosted
+        }
         let requirement = command.permissionRequirement
         let config = requirement == .zeroPermission ? GrannyConfig.default : try GrannyConfigLoader.load()
-        let context = PermissionHostContext.current()
         if command is any WarmHostCommand,
            requirement != .zeroPermission,
            !(command.options.direct ?? config.direct),
@@ -333,7 +334,8 @@ struct ServePermissionHost: GrannyCommand {
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
         -> PermissionHostOneShotResult {
         let services = WarmHostServices()
-        let server = PermissionHostServer { request, context in
+        let messages = MessagesHostWiring(contactResolver: services.contactResolver)
+        let server = messages.makeServer { request, context in
             await Granny.dispatchWarm(
                 arguments: request.arguments, invocation: .init(services: services, context: context)
             )
@@ -362,7 +364,9 @@ struct StopPermissionHost: GrannyCommand {
 
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
         -> PermissionHostOneShotResult {
-        let result = try await PermissionHostClient().stopHostAsync(force: force)
+        let result = try await PermissionHostClient().stopHostAsync(
+            force: force, onForceCleanup: MessagesHostWiring.cleanSecondaries
+        )
         if restartMessages { try await Self.restartPrimaryMessages() }
         return try response([result], preservingFalseFor: ["wasRunning"])
     }
