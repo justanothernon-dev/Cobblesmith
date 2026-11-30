@@ -5,13 +5,18 @@ import GrannyCore
 struct RemindersPublicWriteCoordinator: Sendable {
     let actor: RemindersSerialActor
     let store: any RemindersPublicStore
+    let privateStore: (any RemindersPrivateStore)?
+    let config: GrannyRemindersConfig?
+    let contactResolver: ContactResolver?
     let geocoder: any RemindersGeocoder
     let timeZone: TimeZone
     let now: @Sendable () -> Date
 
     func create(_ request: ReminderCreateRequest) async throws -> RemindersWriteOutput {
         let privateFields = request.privateFields
-        guard privateFields.isEmpty else { throw RemindersPhase0.privateWriteUnavailable(privateFields) }
+        guard privateFields.isEmpty || privateStore != nil else {
+            throw RemindersPhase0.privateWriteUnavailable(privateFields)
+        }
         let title = try RemindersPhase0.title(request.title)
         let priority = try RemindersPhase0.priority(request.priority)
         let schedule = try RemindersPhase0.schedule(ReminderScheduleInput(
@@ -20,27 +25,27 @@ struct RemindersPublicWriteCoordinator: Sendable {
         ), now: now(), timeZone: timeZone)
         try await requireAccess()
         let location = try await resolveLocation(request.location)
-        var list: ReminderListRecord?
-        if let raw = request.list {
-            list = try RemindersWriteTargets.list(raw, account: request.account, in: try await run { try $0.lists() })
-        }
+        let list = try await destination(request)
+        let plan = try await prepare(request.privatePlan(listId: list?.id ?? ""), fields: privateFields,
+                                     contact: request.messagingContact, hasDue: schedule.due != nil, target: nil)
         let spec = PublicReminderWriteSpec(
             title: title, listId: list?.id ?? "", notes: request.notes, due: schedule.due, start: schedule.start,
             priority: priority, alarms: schedule.alarms + [location].compactMap { $0 },
-            recurrence: schedule.recurrence
+            recurrence: schedule.recurrence, schemeCompatibleURL: plan?.webURL
         )
         let draft = ReminderReceiptDraft(
             action: "create", title: title, list: list, schedule: schedule,
             changes: ReminderChanges.create(spec, listTitle: list?.title)
         )
         guard !request.dryRun else { return output("create", [draft.receipt(record: nil, dryRun: true)], dryRun: true) }
-        let created = try await run { try $0.createReminder(spec) }
-        return output("create", [draft.receipt(record: created, dryRun: false)], dryRun: false)
+        return try await commit(draft: draft, plan: plan, fields: privateFields) { try $0.createReminder(spec) }
     }
 
     func update(_ request: ReminderUpdateRequest) async throws -> RemindersWriteOutput {
         let privateFields = request.privateFields
-        guard privateFields.isEmpty else { throw RemindersPhase0.privateWriteUnavailable(privateFields) }
+        guard privateFields.isEmpty || privateStore != nil else {
+            throw RemindersPhase0.privateWriteUnavailable(privateFields)
+        }
         try RemindersPhase0.conflict([
             (request.due != nil, request.clearDue), (request.start != nil, request.clearStart),
             (request.notes != nil, request.clearNotes), (request.recurrence != nil, request.clearRecurrence),
@@ -56,16 +61,20 @@ struct RemindersPublicWriteCoordinator: Sendable {
             recurrenceCount: request.recurrenceCount, targetHasDue: target.dueDate != nil
         ), now: now(), timeZone: timeZone)
         let location = try await resolveLocation(request.location)
+        let plan = try await prepare(request.privatePlan(target: target), fields: privateFields,
+                                     contact: request.messagingContact, hasDue: !request.clearDue
+                                        && (schedule.due != nil || target.dueDate != nil), target: target)
         let spec = PublicReminderUpdateSpec(
             title: newTitle, notes: request.notes, clearNotes: request.clearNotes, due: schedule.due,
             clearDue: request.clearDue, start: schedule.start, clearStart: request.clearStart, priority: priority,
             replaceDateAlarms: schedule.alarms.isEmpty ? nil : schedule.alarms, replaceLocationAlarm: location,
             clearAlarms: request.clearAlarms, clearLocation: request.clearLocation,
             preserveNonPublicTriggers: !request.clearAlarms, recurrence: schedule.recurrence,
-            clearRecurrence: request.clearRecurrence
+            clearRecurrence: request.clearRecurrence, schemeCompatibleURL: plan?.webURL,
+            clearURL: request.clearURLs || (request.replaceURLs != nil && plan?.webURL == nil)
         )
         let changes = ReminderChanges.update(spec, before: target)
-        guard !changes.isEmpty else {
+        guard !changes.isEmpty || plan != nil else {
             throw RemindersPhase0.usage("no_changes", "Pass at least one field to change.")
         }
         let draft = ReminderReceiptDraft(
@@ -74,8 +83,10 @@ struct RemindersPublicWriteCoordinator: Sendable {
         guard !request.dryRun else {
             return output("update", [draft.receipt(record: target, dryRun: true)], dryRun: true)
         }
-        let updated = try await run { try $0.updateReminder(id: target.id, spec) }
-        return output("update", [draft.receipt(record: updated, dryRun: false)], dryRun: false)
+        return try await commit(draft: draft, plan: plan, fields: privateFields) {
+            if changes.isEmpty && spec.schemeCompatibleURL == nil && !spec.clearURL { return target }
+            return try $0.updateReminder(id: target.id, spec)
+        }
     }
 }
 
@@ -106,15 +117,18 @@ extension RemindersPublicWriteCoordinator {
     }
 
     func resolveTarget(_ request: ReminderUpdateRequest) async throws -> ReminderRecord {
-        let items = try await run { try $0.reminders(includeCompleted: true) }
         var listId: String?
-        if request.targetId == nil, let list = request.list {
-            let lists = try await run { try $0.lists() }
-            listId = try RemindersWriteTargets.list(list, account: request.account, in: lists).id
+        if let list = request.list { listId = try await scopedList(list, account: request.account).id }
+        let items = try await run { try $0.reminders(includeCompleted: true) }
+        let scoped = items.filter { item in
+            (listId == nil || item.listId == listId) && (request.account == nil || item.account == request.account)
+                && (request.targetId != nil || policy.allows(.init(id: item.listId, title: item.listTitle)))
         }
-        return try RemindersWriteTargets.reminder(
-            id: request.targetId, title: request.matchTitle, listId: listId, in: items
+        let target = try RemindersWriteTargets.reminder(
+            id: request.targetId, title: request.matchTitle, listId: listId, in: scoped
         )
+        try policy.requireAllowed(.init(id: target.listId, title: target.listTitle, account: target.account))
+        return target
     }
 
     func output(

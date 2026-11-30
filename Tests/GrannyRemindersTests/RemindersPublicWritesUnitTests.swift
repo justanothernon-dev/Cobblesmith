@@ -143,7 +143,8 @@ struct RemindersPublicWritesUnitTests {
     func privateFieldsRefused() async {
         let store = FakePublicRemindersStore()
         await #expect {
-            _ = try await Self.service(store).create(ReminderCreateRequest(title: "Tagged", tags: ["ops"]))
+            let service = RemindersWriteService(publicStore: store, privateStore: nil)
+            _ = try await service.create(ReminderCreateRequest(title: "Tagged", tags: ["ops"]))
         } throws: { ($0 as? GrannyError)?.code == "private_write_unavailable" }
         #expect(store.createdCount == 0)
     }

@@ -10,8 +10,9 @@ extension RemindersPublicWriteCoordinator {
         appearance: ReminderListAppearanceInput? = nil,
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        try Self.rejectPrivateListFields(group: group, clearGroup: false, appearance: appearance)
+        let extras = try await listExtras(group: group, account: account, appearance: appearance, clear: false)
         let title = try RemindersPhase0.title(rawTitle)
+        try policy.requireAllowed(.init(id: "", title: title, account: account))
         let color = try RemindersPhase0.color(appearance?.color)
         try await requireAccess()
         let changes = [ReminderFieldChange(field: "title", after: title)]
@@ -21,9 +22,9 @@ extension RemindersPublicWriteCoordinator {
             return output("list-create", [ReminderChanges.listReceipt("list-create", preview, dryRun: true,
                                                                        changes: changes)], dryRun: true)
         }
-        let created = try await run { try $0.createList(title: title, account: account, color: color) }
-        return output("list-create", [ReminderChanges.listReceipt("list-create", created, dryRun: false,
-                                                                   changes: changes)], dryRun: false)
+        return try await commitList("list-create", changes: changes, extras: extras) {
+            try $0.createList(title: title, account: account ?? extras?.accountName, color: color)
+        }
     }
 
     func updateList(
@@ -35,14 +36,16 @@ extension RemindersPublicWriteCoordinator {
         appearance: ReminderListAppearanceInput? = nil,
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        try Self.rejectPrivateListFields(group: group, clearGroup: clearGroup, appearance: appearance)
         let title = try newTitle.map(RemindersPhase0.title)
         let color = try RemindersPhase0.color(appearance?.color)
-        guard title != nil || color != nil else {
+        try await requireAccess()
+        let list = try await scopedList(target, account: account)
+        let extras = try await listExtras(group: group, account: list.account, appearance: appearance,
+                                          clear: clearGroup)
+        guard title != nil || color != nil || extras != nil else {
             throw RemindersPhase0.usage("no_changes", "Pass a new title or color.")
         }
-        try await requireAccess()
-        let list = try RemindersWriteTargets.list(target, account: account, in: try await run { try $0.lists() })
+        if let title { try policy.requireAllowed(.init(id: list.id, title: title, account: list.account)) }
         let changes = [
             title.map { ReminderFieldChange(field: "title", before: list.title, after: $0) },
             color.map { ReminderFieldChange(field: "color", before: list.color, after: $0) }
@@ -51,9 +54,10 @@ extension RemindersPublicWriteCoordinator {
             return output("list-update", [ReminderChanges.listReceipt("list-update", list, dryRun: true,
                                                                        changes: changes)], dryRun: true)
         }
-        let updated = try await run { try $0.updateList(id: list.id, title: title, color: color) }
-        return output("list-update", [ReminderChanges.listReceipt("list-update", updated, dryRun: false,
-                                                                   changes: changes)], dryRun: false)
+        return try await commitList("list-update", changes: changes, extras: extras) {
+            if changes.isEmpty { return list }
+            return try $0.updateList(id: list.id, title: title, color: color)
+        }
     }
 
     func deleteList(
@@ -63,7 +67,7 @@ extension RemindersPublicWriteCoordinator {
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
         try await requireAccess()
-        let list = try RemindersWriteTargets.list(target, account: account, in: try await run { try $0.lists() })
+        let list = try await scopedList(target, account: account)
         guard list.openCount == 0 || force else {
             throw GrannyError(
                 code: "list_not_empty",
@@ -80,18 +84,5 @@ extension RemindersPublicWriteCoordinator {
         try await run { try $0.deleteList(id: list.id) }
         return output("list-delete", [ReminderChanges.listReceipt("list-delete", list, dryRun: false,
                                                                    changes: changes)], dryRun: false)
-    }
-
-    private static func rejectPrivateListFields(
-        group: String?,
-        clearGroup: Bool,
-        appearance: ReminderListAppearanceInput?
-    ) throws {
-        let fields = [
-            group != nil || clearGroup ? "group" : nil,
-            appearance?.emblem != nil ? "emblem" : nil,
-            appearance?.emoji != nil ? "emoji" : nil
-        ].compactMap { $0 }
-        guard fields.isEmpty else { throw RemindersPhase0.privateWriteUnavailable(fields) }
     }
 }

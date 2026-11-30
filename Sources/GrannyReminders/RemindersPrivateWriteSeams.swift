@@ -4,32 +4,34 @@ import GrannyCore
 
 /// Normalized Phase 2 private ReminderKit mutation payload.
 public struct PrivateReminderMutationPlan: Sendable, Equatable {
-    public let reminderId: String
-    public let listId: String
+    var images: [ReminderImageInput] = []
+    var childDueComponents: [DateComponents?] = []
+    public internal(set) var reminderId: String
+    public internal(set) var listId: String
     public let flagged: Bool?
     public let urgent: Bool?
     public let earlyReminder: String?
     public let clearEarlyReminder: Bool
-    public let sectionId: String?
+    public internal(set) var sectionId: String?
     public let clearSection: Bool
-    public let parentId: String?
+    public internal(set) var parentId: String?
     public let promoteToTopLevel: Bool
-    public let subtasks: [ReminderSubtaskDraft]
-    public let addTags: [String]
-    public let replaceTags: [String]?
-    public let removeTags: [String]
+    public internal(set) var subtasks: [ReminderSubtaskDraft]
+    public internal(set) var addTags: [String]
+    public internal(set) var replaceTags: [String]?
+    public internal(set) var removeTags: [String]
     public let clearTags: Bool
     public let addURLs: [String]
     public let replaceURLs: [String]?
     public let clearURLs: Bool
     public let imagePaths: [String]
-    public let assignShareeId: String?
-    public let assignOriginatorId: String?
+    public internal(set) var assignShareeId: String?
+    public internal(set) var assignOriginatorId: String?
     public let clearAssignment: Bool
-    public let messagingPhones: [String]
-    public let messagingEmails: [String]
+    public internal(set) var messagingPhones: [String]
+    public internal(set) var messagingEmails: [String]
     public let clearMessagingContact: Bool
-    public let placement: ReminderPlacementSpec?
+    public internal(set) var placement: ReminderPlacementSpec?
 
     public init(
         reminderId: String,
@@ -90,6 +92,8 @@ public struct PrivateReminderMutationPlan: Sendable, Equatable {
 
 /// Private `ReminderKit` store seam confined inside `RemindersSerialActor` with immediate `REMStore` readback.
 public protocol RemindersPrivateStore: Sendable {
+    func reminderDetails(_ item: ReminderRecord) throws -> ReminderRecord
+    func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord
     func preflightCapabilities(_ required: ReminderKitCapabilities) throws
     func applyReminderMutation(_ plan: PrivateReminderMutationPlan) throws -> ReminderRecord
     func reorderReminder(id: String, listId: String, placement: ReminderPlacementSpec) throws -> [String]
@@ -113,6 +117,10 @@ public protocol RemindersPrivateStore: Sendable {
     ) throws -> ReminderListRecord
     func setListPinned(id: String, pinned: Bool) throws
 
+    func updateListMetadata(_ list: ReminderListRecord, groupId: String?, clearGroup: Bool,
+                            appearance: ReminderListAppearanceInput?) throws -> ReminderListRecord
+    func updateGroupMetadata(_ group: ReminderGroupRecord, title: String?,
+                             ordered: [String]?) throws -> ReminderGroupRecord
     func groups() throws -> [ReminderGroupRecord]
     func createGroup(title: String, account: String?, listIds: [String]) throws -> ReminderGroupRecord
     func renameGroup(id: String, title: String) throws -> ReminderGroupRecord
@@ -143,4 +151,23 @@ public protocol RemindersPrivateStore: Sendable {
     func deleteTemplate(id: String) throws
 
     func restoreDeletedReminder(id: String, toListId: String) throws -> ReminderRecord
+}
+
+public extension RemindersPrivateStore {
+    func updateListMetadata(_ list: ReminderListRecord, groupId: String?, clearGroup: Bool,
+                            appearance: ReminderListAppearanceInput?) throws -> ReminderListRecord {
+        if groupId != nil || clearGroup { try setListGroup(listId: list.id, groupId: groupId) }
+        guard let appearance else { return list }
+        return try updateListAppearance(id: list.id, title: nil, appearance: appearance)
+    }
+
+    func updateGroupMetadata(_ group: ReminderGroupRecord, title: String?,
+                             ordered: [String]?) throws -> ReminderGroupRecord {
+        let renamed = try title.map { try renameGroup(id: group.id, title: $0) } ?? group
+        guard let ordered else { return renamed }
+        return try reorderGroupChildLists(groupId: group.id, orderedListIds: ordered)
+    }
+
+    func reminderDetails(_ item: ReminderRecord) throws -> ReminderRecord { item }
+    func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord { list }
 }

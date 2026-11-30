@@ -66,7 +66,7 @@ extension RemindersCLI {
                 ? ReminderLocationInput(title: locationTitle, address: locationAddress, latitude: latitude,
                                         longitude: longitude, radiusMeters: radius, proximity: proximity)
                 : nil
-            let parsedSubtasks = subtasks.map { ReminderSubtaskDraft(title: $0) }
+            let parsedSubtasks = try subtasks.map(ReminderSubtaskDraft.parse)
             return try await service.create(ReminderCreateRequest(
                 title: title, list: list, account: account, section: section, parentId: parentId, notes: notes,
                 due: due, start: start, priority: priority, flagged: flagged, urgent: urgent,
@@ -145,7 +145,7 @@ extension RemindersCLI {
                 promoteToTopLevel: topLevel, addURLs: urls, replaceURLs: setURLs.isEmpty ? nil : setURLs,
                 clearURLs: clearUrls, addTags: tags, replaceTags: setTags.isEmpty ? nil : setTags,
                 removeTags: removeTags, clearTags: clearTags,
-                subtasks: subtasks.map { ReminderSubtaskDraft(title: $0) }, imagePaths: resolvedImages,
+                subtasks: try subtasks.map(ReminderSubtaskDraft.parse), imagePaths: resolvedImages,
                 assign: assign, unassign: unassign, messagingContact: messagingContact,
                 clearMessagingContact: clearMessagingContact, dryRun: dryRun
             ))

@@ -1,3 +1,4 @@
+import EventKit
 import Foundation
 import GrannyCore
 
@@ -44,14 +45,14 @@ public enum RecurrenceBuilder {
 /// Rich-link URL validator blocking local/script/private-network schemes while allowing public web & safe app links.
 public enum ReminderURLValidator {
     public static func validate(_ rawURL: String) throws -> String {
-        throw GrannyError(code: "unimplemented", message: "ReminderURLValidator.validate is not yet implemented.")
+        try RichLinkValidator.validate(rawURL)
     }
 }
 
 /// UTF-8 JSON and keyed-archive `REMSmartList.filterData` codec & supported-filter validator.
 public enum SmartListFilterCodec {
     public static func encode(_ spec: ReminderSmartListFilterInput) throws -> Data {
-        throw GrannyError(code: "unimplemented", message: "SmartListFilterCodec.encode is not yet implemented.")
+        try SmartListFilterEncoder.encode(spec)
     }
 
     public static func decode(_ data: Data) throws -> (encoding: String, summary: String) {
@@ -61,6 +62,7 @@ public enum SmartListFilterCodec {
 
 /// Public EventKit mutation store seam confined to `RemindersSerialActor`.
 public protocol RemindersPublicStore: Sendable {
+    func defaultListId() throws -> String?
     func authorizationStatus() -> RemindersAccessStatus
     func lists() throws -> [ReminderListRecord]
     func reminders(includeCompleted: Bool) throws -> [ReminderRecord]
@@ -72,6 +74,16 @@ public protocol RemindersPublicStore: Sendable {
     func createList(title: String, account: String?, color: String?) throws -> ReminderListRecord
     func updateList(id: String, title: String?, color: String?) throws -> ReminderListRecord
     func deleteList(id: String) throws
+}
+
+public extension RemindersPublicStore {
+    func defaultListId() throws -> String? { nil }
+}
+
+extension LiveEventKitRemindersStore {
+    public func defaultListId() throws -> String? {
+        EKEventStore().defaultCalendarForNewReminders()?.calendarIdentifier
+    }
 }
 
 /// Normalized Phase 1 EventKit create payload.
