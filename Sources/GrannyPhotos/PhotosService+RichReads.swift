@@ -6,17 +6,19 @@ extension PhotosService {
         libraryPath: String? = nil,
         includeHidden: Bool = false,
         includeUnnamed: Bool = false,
+        unnamedOnly: Bool = false,
         minFaces: Int? = nil,
         detectionKinds: [PhotoPersonDetectionKind] = [],
         limit: Int? = nil,
         samples: Int? = nil
     ) throws -> PhotosOutput<PhotoPersonInfo> {
+        try requireOneUnnamedMode(includeUnnamed: includeUnnamed, unnamedOnly: unnamedOnly)
         try requireAtLeastOne([("--min-faces", minFaces), ("--limit", limit), ("--samples", samples)])
         return try read(libraryPath: libraryPath, command: "photos people") { catalog, _ in
             let people = catalog.schema.hasPeople
                 ? try PhotosPeopleAndFacesDecoder(store: catalog.store).people(
-                    includeHidden: includeHidden, includeUnnamed: includeUnnamed, minFaces: minFaces,
-                    detectionKinds: detectionKinds, limit: limit, samples: samples
+                    includeHidden: includeHidden, includeUnnamed: includeUnnamed, unnamedOnly: unnamedOnly,
+                    minFaces: minFaces, detectionKinds: detectionKinds, limit: limit, samples: samples
                 ) : []
             return PhotoPage(items: people, total: people.count)
         }

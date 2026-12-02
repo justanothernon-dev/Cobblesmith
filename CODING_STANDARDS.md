@@ -20,6 +20,11 @@ Judgement calls that code reviewers check in GrannySwift alongside `AGENTS.md`, 
 - **Write durable files atomically and fail closed.** Persist state and exports via atomic writes or temp-file-and-rename (`Sources/GrannyMessages/LiveWriteHostRuntime.swift`, `Sources/GrannyTranscription/TranscriptExporter.swift`), and refuse writes into protected Apple containers or across symlink boundaries.
 - **One owner per shared helper or rule.** Extract repeated helpers and classification rules into one shared owner rather than copy-pasting them across commands, services, or test suites (for example, shared readback matching in `GrannyMessages` or CLI test runners across `Tests/`).
 
+## Live verification on macOS
+
+- **Verify TCC-gated rendering and writes through the signed Permission Host before closing out.** Unsigned debug binaries cannot exercise macOS `PhotoKit`, `EventKit`, or `Contacts` approvals. When a change modifies TCC-gated exports or writes, inspect at least one real output (including visual inspection for rendered media) through the signed Permission Host before closing out the work.
+- **Validate reverse-engineered Apple store rules against live records before locking synthetic tests.** Before committing unit tests for a `Photos.sqlite`, `chat.db`, Reminders, or Voice Memos schema rule, coordinate transform, or status code, run one read-only check against real records on macOS so synthetic fixtures encode live OS behavior rather than stale upstream assumptions.
+
 ## Dependencies and upstream borrowing
 
 - **Prefer Apple frameworks and small borrowed patterns over fragile SwiftPM dependencies.** Add an external Swift package only when it encapsulates heavy, actively maintained internals Apple does not expose (such as `beeper/platform-imessage` or `FluidInference/FluidAudio`) and compiles cleanly under Swift 6 strict concurrency. When an upstream repository only wraps Apple frameworks or lags our toolchain, build directly on native frameworks (`PhotoKit`, `EventKit`, `Contacts`, `SQLite3`, `CryptoKit`), adapt the proven patterns cleanly under our own module seam, and preserve MIT/Apache attribution in `THIRD_PARTY_NOTICES.md`.

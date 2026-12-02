@@ -30,9 +30,10 @@ struct PhotosFaceCropExporter {
 
         func warning(clusterID: String, request: PhotosPeopleCropExportRequest) -> String? {
             guard crops.count < request.samples else { return nil }
-            let availability = request.download ? "distinct" : "distinct local"
+            let availability = request.download ? "distinct" : "distinct local full-quality"
+            let hint = request.download ? "" : " Pass --download to fetch full-quality previews from iCloud."
             return "Person or Face Cluster \(clusterID): exported \(crops.count) of \(request.samples) "
-                + "requested crops because too few \(availability) previews were available."
+                + "requested crops because too few \(availability) previews were available." + hint
         }
     }
 
@@ -82,6 +83,8 @@ struct PhotosFaceCropExporter {
                 continue
             }
             guard let preview = try await preview(for: candidate.assetID) else { continue }
+            // Offline, a degraded preview is an upscaled thumbnail: try the next candidate instead.
+            if preview.degraded, !request.download { continue }
             let image = try PhotosFaceCropImage.decode(preview.jpegData)
             let hash = try PhotosFaceCropImage.differenceHash(image)
             if selection.hashes.contains(where: { PhotosFaceCropImage.isDuplicate(hash, of: $0) }) {

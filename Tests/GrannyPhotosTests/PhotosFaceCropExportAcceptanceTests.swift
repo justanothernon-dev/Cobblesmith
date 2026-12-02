@@ -84,6 +84,113 @@ extension GrannyPhotosSuite.PhotosFaceCropExportAcceptanceTests {
         let cloudCrops = try #require(cloudCluster.exportedCrops)
         #expect(cloudCrops.map(\.assetId) == [CropExportFixture.assetDup1ID, CropExportFixture.assetCloudID])
         #expect(cloudCrops[1].downloadedFromCloud == true)
+        #expect(cloudCrops.allSatisfy { !$0.degraded })
+        #expect(cloudOut.meta.warnings.isEmpty)
+    }
+}
+
+extension GrannyPhotosSuite.PhotosFaceCropExportAcceptanceTests {
+    @Test("People --export-crops skips degraded thumbnails offline and recommends --download when short")
+    func cropExportSkipsDegradedThumbnailsOffline() async throws {
+        let root = try PhotosCLITestHelper.makeTempDir(prefix: "granny-crop-degraded")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try CropExportFixture.makeLibraries(in: root, degradedIDs: [CropExportFixture.assetDup1ID])
+        let service = CropExportFixture.makeService(config: fixture.config, engine: fixture.engine)
+        let output = try await service.exportPeopleCrops(PhotosPeopleCropExportRequest(
+            includeUnnamed: true, samples: 3, outputPath: root.appendingPathComponent("crops").path
+        ))
+        let crops = try #require(output.results.first?.exportedCrops)
+        #expect(crops.map(\.assetId) == [CropExportFixture.assetDup2ID, CropExportFixture.assetDistinctLocalID])
+        #expect(crops.allSatisfy { !$0.degraded })
+        #expect(output.meta.warnings.count == 1)
+        #expect(output.meta.warnings.first?.contains("2 of 3") == true)
+        #expect(output.meta.warnings.first?.contains("--download") == true)
+    }
+
+    @Test("People --export-crops and get keep stored boxes display-oriented for every EXIF orientation",
+          arguments: 1...8)
+    func cropExportFaceBoxIgnoresOrientation(_ orientation: Int) async throws {
+        let root = try PhotosCLITestHelper.makeTempDir(prefix: "granny-crop-orientation")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try CropExportFixture.makeLibraries(in: root)
+        try CropExportFixture.exec(fixture.systemLib, """
+            UPDATE ZASSET SET ZORIENTATION = \(orientation);
+            UPDATE ZDETECTEDFACE SET ZCENTERX = 0.3, ZCENTERY = 0.6,
+              ZBODYCENTERX = 0.3, ZBODYCENTERY = 0.6, ZBODYWIDTH = 0.2, ZBODYHEIGHT = 0.1;
+            """)
+        let service = CropExportFixture.makeService(config: fixture.config, engine: fixture.engine)
+        let output = try await service.exportPeopleCrops(PhotosPeopleCropExportRequest(
+            includeUnnamed: true, samples: 1, outputPath: root.appendingPathComponent("crops").path
+        ))
+        let crop = try #require(output.results.first?.exportedCrops?.first)
+        let detail = try service.get(id: crop.assetId, libraryPath: fixture.systemLib.path)
+        let detection = try #require(detail.results.first?.persons.first)
+        let face = try #require(crop.faceBox)
+        let body = try #require(detection.bodyBox)
+        #expect(detection.faceBox == face)
+        for box in [face, body] {
+            #expect(abs(box.originX + box.width / 2 - 0.3) < 1e-9)
+            #expect(abs(box.originY + box.height / 2 - 0.4) < 1e-9)
+        }
+        #expect(abs(face.width - 0.4) < 1e-9)
+        #expect(abs(face.height - 160.0 / 300.0) < 1e-9)
+        #expect(abs(body.width - 0.2) < 1e-9)
+        #expect(abs(body.height - 0.1) < 1e-9)
+    }
+
+    @Test("People --export-crops ranks local full-size images ahead of offloaded screenshots and tiny faces")
+    func cropExportRanksLocalClearFacesFirst() async throws {
+        let root = try PhotosCLITestHelper.makeTempDir(prefix: "granny-crop-ranking")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try CropExportFixture.makeLibraries(in: root)
+        try CropExportFixture.exec(fixture.systemLib, """
+            ALTER TABLE ZINTERNALRESOURCE ADD COLUMN ZUNORIENTEDWIDTH INTEGER;
+            ALTER TABLE ZINTERNALRESOURCE ADD COLUMN ZUNORIENTEDHEIGHT INTEGER;
+            INSERT INTO ZINTERNALRESOURCE
+                (ZASSET, ZRESOURCETYPE, ZLOCALAVAILABILITY, ZUNORIENTEDWIDTH, ZUNORIENTEDHEIGHT) VALUES
+                (4, 0, 1, 2048, 1536), (1, 14, 1, 2048, 1536);
+            UPDATE ZASSET SET ZKINDSUBTYPE = 10 WHERE Z_PK = 1;
+            """)
+        let service = CropExportFixture.makeService(config: fixture.config, engine: fixture.engine)
+        let output = try await service.exportPeopleCrops(PhotosPeopleCropExportRequest(
+            includeUnnamed: true, samples: 2, outputPath: root.appendingPathComponent("crops").path
+        ))
+        #expect(output.results.first?.exportedCrops?.map(\.assetId) == [
+            CropExportFixture.assetDistinctLocalID, CropExportFixture.assetDup2ID
+        ])
+    }
+
+    @Test("People --export-crops --unnamed-only exports Face Clusters only and rejects --include-unnamed")
+    func cropExportUnnamedOnly() async throws {
+        let root = try PhotosCLITestHelper.makeTempDir(prefix: "granny-crop-unnamed-only")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try CropExportFixture.makeLibraries(in: root)
+        let namedID = "E1000000-0000-0000-0000-000000000002"
+        try CropExportFixture.exec(fixture.systemLib, """
+            INSERT INTO ZPERSON (
+                Z_PK, ZPERSONUUID, ZFULLNAME, ZDISPLAYNAME, ZTYPE, ZMANUALORDER, ZDETECTIONTYPE, ZVERIFIEDTYPE
+            ) VALUES (2, '\(namedID)', 'Named Subject', 'Named Subject', 0, 2, 1, 1);
+            INSERT INTO ZDETECTEDFACE (
+                Z_PK, ZUUID, ZASSETFORFACE, ZPERSONFORFACE, ZCENTERX, ZCENTERY, ZSIZE,
+                ZSOURCEWIDTH, ZSOURCEHEIGHT, ZDETECTIONTYPE, ZQUALITY
+            ) VALUES (9, 'CF-9', 4, 2, 0.2, 0.2, 0.3, 400, 300, 1, 0.9);
+            """)
+        let service = CropExportFixture.makeService(config: fixture.config, engine: fixture.engine)
+        func export(_ folder: String, includeUnnamed: Bool, unnamedOnly: Bool) async throws -> [PhotoPersonInfo] {
+            try await service.exportPeopleCrops(PhotosPeopleCropExportRequest(
+                includeUnnamed: includeUnnamed, unnamedOnly: unnamedOnly, samples: 1,
+                outputPath: root.appendingPathComponent(folder).path
+            )).results
+        }
+        let both = try await export("both", includeUnnamed: true, unnamedOnly: false)
+        #expect(Set(both.map(\.id)) == Set([CropExportFixture.clusterID, namedID]))
+        let unnamed = try await export("unnamed", includeUnnamed: false, unnamedOnly: true)
+        #expect(unnamed.map(\.id) == [CropExportFixture.clusterID])
+        #expect(unnamed.first?.isNamed == false)
+        #expect(unnamed.first?.exportedCrops?.count == 1)
+        await CropExportFixture.expectErrorCode("usage_error") {
+            _ = try await export("conflict", includeUnnamed: true, unnamedOnly: true)
+        }
     }
 }
 
@@ -101,7 +208,15 @@ private enum CropExportFixture {
     static let assetCloudID = "E2000000-0000-0000-0000-000000000003"
     static let assetDistinctLocalID = "E2000000-0000-0000-0000-000000000004"
 
-    static func makeLibraries(in root: URL) throws -> Fixture {
+    static func exec(_ bundle: URL, _ sql: String) throws {
+        let handle = try PhotosSQLiteTestBuilder.openReadWrite(
+            path: bundle.appendingPathComponent("database/Photos.sqlite").path
+        )
+        defer { sqlite3_close(handle) }
+        try PhotosSQLiteTestBuilder.exec(handle, sql)
+    }
+
+    static func makeLibraries(in root: URL, degradedIDs: Set<String> = []) throws -> Fixture {
         let pictures = root.appendingPathComponent("Pictures", isDirectory: true)
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
         let systemLib = try PhotosSQLiteTestBuilder.makeLibraryBundle(
@@ -119,7 +234,9 @@ private enum CropExportFixture {
         let engine = FixturePhotosLibraryEngine(
             assets: assetRecords,
             previewResultByID: [
-                assetDup1ID: PhotoPreviewRenderResult(jpegData: gradientA, degraded: false),
+                assetDup1ID: PhotoPreviewRenderResult(
+                    jpegData: gradientA, degraded: degradedIDs.contains(assetDup1ID)
+                ),
                 assetDup2ID: PhotoPreviewRenderResult(jpegData: gradientA, degraded: false),
                 assetCloudID: PhotoPreviewRenderResult(
                     jpegData: checkerboardB, degraded: false, downloadedFromCloud: true

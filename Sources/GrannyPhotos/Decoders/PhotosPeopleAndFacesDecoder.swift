@@ -1,5 +1,5 @@
 // Copyright (c) 2019-2026 Rhet Turnbull
-// Face relationships and orientation geometry adapted from osxphotos (MIT).
+// Face relationships adapted from osxphotos (MIT).
 import Foundation
 
 struct PhotosPeopleAndFacesDecoder {
@@ -18,11 +18,13 @@ struct PhotosPeopleAndFacesDecoder {
     private static let fullName = "trim(p.ZFULLNAME, \(whitespace))"
     private static let named = "\(fullName) NOT IN ('', '_UNKNOWN_')"
     static let visibleNamedFace = "\(visibleFace) AND \(named)"
+    private static let visibleUnnamedFace = "\(visibleFace) AND coalesce(\(named), 0) = 0"
     static let displayName = "coalesce(nullif(trim(p.ZDISPLAYNAME, \(whitespace)), ''), \(fullName))"
 
     func people(
         includeHidden: Bool,
         includeUnnamed: Bool,
+        unnamedOnly: Bool = false,
         minFaces: Int?,
         detectionKinds: [PhotoPersonDetectionKind],
         limit: Int?,
@@ -33,8 +35,9 @@ struct PhotosPeopleAndFacesDecoder {
         let kinds = Self.detectionKinds.filter { detectionKinds.contains($0.value) }.keys.sorted()
         let placeholders = kinds.map { _ in "?" }.joined(separator: ", ")
         let kindFilter = detectionKinds.isEmpty ? "" : "AND p.ZDETECTIONTYPE IN (\(placeholders))"
-        let membership = includeUnnamed ? Self.visibleFace : Self.visibleNamedFace
-        let ordering = includeUnnamed
+        let membership = unnamedOnly ? Self.visibleUnnamedFace
+            : includeUnnamed ? Self.visibleFace : Self.visibleNamedFace
+        let ordering = includeUnnamed || unnamedOnly
             ? "assetCount DESC, named DESC, coalesce(p.ZTYPE = 1, 0) DESC, upper(p.ZPERSONUUID)"
             : """
               (p.ZTYPE = 1) DESC, CASE WHEN p.ZTYPE = 1 THEN p.ZMANUALORDER END,
@@ -110,14 +113,14 @@ struct PhotosPeopleAndFacesDecoder {
     func cropClusters(_ request: PhotosPeopleCropExportRequest) throws -> [PhotosFaceCropExporter.Cluster] {
         let people = try people(
             includeHidden: request.includeHidden, includeUnnamed: request.includeUnnamed,
-            minFaces: request.minFaces, detectionKinds: request.detectionKinds, limit: request.limit
+            unnamedOnly: request.unnamedOnly, minFaces: request.minFaces,
+            detectionKinds: request.detectionKinds, limit: request.limit
         )
         guard !people.isEmpty else { return [] }
         let sql = try cropCandidateQuery(visible: Self.visibleAssets(includeHidden: request.includeHidden))
         return try people.map { person in
             let candidates = try store.rows(sql, [person.id]) { row in
                 let geometry = PhotoDetectionGeometry(
-                    orientation: row.integer("assetOrientation") ?? 1,
                     width: row.integer("assetWidth") ?? 0, height: row.integer("assetHeight") ?? 0
                 )
                 return PhotosFaceCropCandidate(
@@ -137,7 +140,7 @@ struct PhotosPeopleAndFacesDecoder {
         return """
             WITH candidates AS (
                 SELECT \(ranking.geometry), \(ranking.projection), a.ZWIDTH AS assetWidth, a.ZHEIGHT AS assetHeight,
-                       a.ZORIENTATION AS assetOrientation, a.ZDATECREATED AS captureDate
+                       a.ZDATECREATED AS captureDate
                 \(Self.membershipJoin) JOIN ZASSET a ON a.Z_PK = f.ZASSETFORFACE
                 WHERE p.ZPERSONUUID = ? COLLATE NOCASE AND \(Self.visibleFace) AND \(visible)
                   AND length(trim(a.ZUUID)) > 0
@@ -150,7 +153,13 @@ struct PhotosPeopleAndFacesDecoder {
     }
 
     private struct SampleRanking {
-        static let order = "hidden ASC, personal DESC, quality DESC, size DESC, upper(assetUUID), faceKey"
+        static let order = """
+            hidden ASC, personal DESC, hasLocalImage DESC, isScreenshot ASC, usableFace DESC, \
+            quality DESC, size DESC, upper(assetUUID), faceKey
+            """
+        private static let localImageColumns: Set<String> = [
+            "ZASSET", "ZLOCALAVAILABILITY", "ZRESOURCETYPE", "ZUNORIENTEDWIDTH", "ZUNORIENTEDHEIGHT"
+        ]
         let projection: String
         /// Face and optional body columns read by `PhotoDetectionGeometry`.
         let geometry: String
@@ -166,12 +175,27 @@ struct PhotosPeopleAndFacesDecoder {
             let quality = faces.contains("ZQUALITY") ? "f.ZQUALITY" : "NULL"
             let duplicateGroup = assets.contains("ZDUPLICATEPERCEPTUALMATCHINGALBUM")
                 ? "a.ZDUPLICATEPERCEPTUALMATCHINGALBUM" : "NULL"
+            // A local image derivative (resource type 0) of 512 px or more; table thumbnails are type 14.
+            let hasLocalImage = try Self.localImageColumns.isSubset(of: store.columns(in: "ZINTERNALRESOURCE")) ? """
+                EXISTS (SELECT 1 FROM ZINTERNALRESOURCE r WHERE r.ZASSET = a.Z_PK
+                  AND r.ZLOCALAVAILABILITY = 1 AND r.ZRESOURCETYPE = 0
+                  AND max(coalesce(r.ZUNORIENTEDWIDTH, 0), coalesce(r.ZUNORIENTEDHEIGHT, 0)) >= 512)
+                """ : "0"
+            let isScreenshot = assets.contains("ZKINDSUBTYPE") ? "coalesce(a.ZKINDSUBTYPE, 0) = 10" : "0"
+            let longEdge = assets.isSuperset(of: ["ZWIDTH", "ZHEIGHT"])
+                ? "max(coalesce(a.ZWIDTH, 0), coalesce(a.ZHEIGHT, 0))" : "0"
+            // A face at least 160 px across, or 8% of the long edge when the dimensions are unknown.
+            let usableFace = """
+                CASE WHEN \(longEdge) > 0 THEN f.ZSIZE * \(longEdge) >= 160 ELSE f.ZSIZE >= 0.08 END
+                """
             let body = ["ZBODYCENTERX", "ZBODYCENTERY", "ZBODYWIDTH", "ZBODYHEIGHT"]
                 .map { faces.contains($0) ? "f.\($0)" : "NULL AS \($0)" }
             geometry = (["f.ZSIZE", "f.ZCENTERX", "f.ZCENTERY"] + body).joined(separator: ", ")
             projection = """
                 a.ZUUID AS assetUUID, coalesce(a.ZHIDDEN, 0) AS hidden,
                 (\(scope) = '\(PhotoAssetScope.personal.rawValue)') AS personal,
+                \(hasLocalImage) AS hasLocalImage, (\(isScreenshot)) AS isScreenshot,
+                coalesce(\(usableFace), 0) AS usableFace,
                 \(quality) AS quality, f.ZSIZE AS size, f.Z_PK AS faceKey,
                 a.Z_PK AS assetKey, \(duplicateGroup) AS duplicateGroup
                 """
@@ -179,9 +203,9 @@ struct PhotosPeopleAndFacesDecoder {
     }
 
     func detections(assetKey: Int, asset: PhotoSQLRow) throws -> [PhotoDetectedPerson] {
-        let orientation = asset.integer("ZORIENTATION") ?? 1
-        let width = asset.integer("ZWIDTH") ?? 0
-        let height = asset.integer("ZHEIGHT") ?? 0
+        let geometry = PhotoDetectionGeometry(
+            width: asset.integer("ZWIDTH") ?? 0, height: asset.integer("ZHEIGHT") ?? 0
+        )
         return try store.rows("""
             SELECT f.*, p.ZPERSONUUID, \(Self.displayName) AS displayName,
                    p.ZDETECTIONTYPE AS personType, \(Self.named) AS named,
@@ -192,7 +216,6 @@ struct PhotosPeopleAndFacesDecoder {
             """, [String(assetKey)]) { row in
                 let named = row.integer("named") == 1
                 let kind = Self.kind(row.integer("ZDETECTIONTYPE") ?? row.integer("personType"))
-                let geometry = PhotoDetectionGeometry(orientation: orientation, width: width, height: height)
                 return PhotoDetectedPerson(
                     personId: named ? row.string("ZPERSONUUID")?.uppercased() : nil,
                     displayName: named ? row.string("displayName") : nil, detectionKind: kind,
@@ -209,12 +232,11 @@ struct PhotosPeopleAndFacesDecoder {
     }
 }
 
+/// `Photos.sqlite` stores asset dimensions and detection boxes in the displayed orientation with a
+/// bottom-left origin for every EXIF orientation, so only the vertical axis flips.
 private struct PhotoDetectionGeometry {
-    let orientation: Int
     let width: Int
     let height: Int
-
-    private var swapsAxes: Bool { (5...8).contains(orientation) }
 
     func face(_ row: PhotoSQLRow) -> PhotoBoundingBox? {
         guard width > 0, height > 0, let size = row.number("ZSIZE") else { return nil }
@@ -228,37 +250,21 @@ private struct PhotoDetectionGeometry {
         return box(row.number("ZBODYCENTERX"), row.number("ZBODYCENTERY"), width: width, height: height)
     }
 
-    private func center(_ centerX: Double, _ centerY: Double) -> (Double, Double) {
-        switch orientation {
-        case 2: (1 - centerX, 1 - centerY)
-        case 3: (1 - centerX, centerY)
-        case 4: (centerX, centerY)
-        case 5: (1 - centerY, centerX)
-        case 6: (1 - centerY, 1 - centerX)
-        case 7: (centerY, 1 - centerX)
-        case 8: (centerY, centerX)
-        default: (centerX, 1 - centerY)
-        }
-    }
-
     private func box(
         _ centerX: Double?, _ centerY: Double?, width extentWidth: Double, height extentHeight: Double
     ) -> PhotoBoundingBox? {
         guard let centerX, let centerY, centerX.isFinite, centerY.isFinite,
               extentWidth.isFinite, extentHeight.isFinite, extentWidth > 0, extentHeight > 0 else { return nil }
-        let (displayX, displayY) = center(centerX, centerY)
-        let (boxWidth, boxHeight) = swapsAxes ? (extentHeight, extentWidth) : (extentWidth, extentHeight)
-        let left = max(0, displayX - boxWidth / 2)
-        let right = min(1, displayX + boxWidth / 2)
-        let top = max(0, displayY - boxHeight / 2)
-        let bottom = min(1, displayY + boxHeight / 2)
+        let displayY = 1 - centerY
+        let left = max(0, centerX - extentWidth / 2)
+        let right = min(1, centerX + extentWidth / 2)
+        let top = max(0, displayY - extentHeight / 2)
+        let bottom = min(1, displayY + extentHeight / 2)
         guard left < right, top < bottom else { return nil }
-        let pixelWidth = swapsAxes ? height : width
-        let pixelHeight = swapsAxes ? width : height
-        let pixelLeft = pixel(left, extent: pixelWidth, rule: .down)
-        let pixelTop = pixel(top, extent: pixelHeight, rule: .down)
-        let pixelRight = pixel(right, extent: pixelWidth, rule: .up)
-        let pixelBottom = pixel(bottom, extent: pixelHeight, rule: .up)
+        let pixelLeft = pixel(left, extent: width, rule: .down)
+        let pixelTop = pixel(top, extent: height, rule: .down)
+        let pixelRight = pixel(right, extent: width, rule: .up)
+        let pixelBottom = pixel(bottom, extent: height, rule: .up)
         return PhotoBoundingBox(
             originX: left, originY: top, width: right - left, height: bottom - top,
             pixelX: pixelLeft, pixelY: pixelTop,

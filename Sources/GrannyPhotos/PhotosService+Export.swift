@@ -6,6 +6,7 @@ public struct PhotosPeopleCropExportRequest: Sendable, Equatable {
     public let libraryPath: String?
     public let includeHidden: Bool
     public let includeUnnamed: Bool
+    public let unnamedOnly: Bool
     public let minFaces: Int?
     public let detectionKinds: [PhotoPersonDetectionKind]
     public let limit: Int?
@@ -21,6 +22,7 @@ public struct PhotosPeopleCropExportRequest: Sendable, Equatable {
         libraryPath: String? = nil,
         includeHidden: Bool = false,
         includeUnnamed: Bool = false,
+        unnamedOnly: Bool = false,
         minFaces: Int? = nil,
         detectionKinds: [PhotoPersonDetectionKind] = [],
         limit: Int? = nil,
@@ -35,6 +37,7 @@ public struct PhotosPeopleCropExportRequest: Sendable, Equatable {
         self.libraryPath = libraryPath
         self.includeHidden = includeHidden
         self.includeUnnamed = includeUnnamed
+        self.unnamedOnly = unnamedOnly
         self.minFaces = minFaces
         self.detectionKinds = detectionKinds
         self.limit = limit
@@ -51,8 +54,15 @@ public struct PhotosPeopleCropExportRequest: Sendable, Equatable {
         guard (64...1024).contains(cropSize) else {
             throw invalidQuery("--crop-size must be between 64 and 1024.")
         }
+        try requireOneUnnamedMode(includeUnnamed: includeUnnamed, unnamedOnly: unnamedOnly)
         try requireAtLeastOne([("--samples", samples), ("--min-faces", minFaces), ("--limit", limit)])
         try requireValidExportTimeout(timeoutSeconds)
+    }
+}
+
+func requireOneUnnamedMode(includeUnnamed: Bool, unnamedOnly: Bool) throws {
+    guard !(includeUnnamed && unnamedOnly) else {
+        throw PhotosErrorTranslator.usage("Pass either --include-unnamed or --unnamed-only, not both.")
     }
 }
 

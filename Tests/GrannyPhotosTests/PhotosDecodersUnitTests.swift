@@ -109,7 +109,7 @@ extension GrannyPhotosSuite.PhotosDecodersUnitTests {
         #expect(detail.meta.warnings.count == 1)
     }
 
-    @Test("All EXIF orientations yield the correct displayed center and swap body axes where required")
+    @Test("Stored face and body boxes are already display-oriented for every EXIF orientation")
     func orientationGeometry() throws {
         let (root, library) = try fixture(band: .band261)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -122,21 +122,21 @@ extension GrannyPhotosSuite.PhotosDecodersUnitTests {
             UPDATE ZDETECTEDFACE SET ZCENTERX = 0.3, ZCENTERY = 0.6,
               ZBODYCENTERX = 0.3, ZBODYCENTERY = 0.6, ZBODYWIDTH = 0.2, ZBODYHEIGHT = 0.1 WHERE Z_PK <= 8;
             """)
-        let centers = [(0.3, 0.4), (0.7, 0.4), (0.7, 0.6), (0.3, 0.6),
-                       (0.4, 0.3), (0.4, 0.7), (0.6, 0.7), (0.6, 0.3)]
         let service = Stage2DecoderSupport.makeService(home: root)
-        for (index, center) in centers.enumerated() {
-            let id = String(format: "61000000-0000-0000-0000-%012d", index + 1)
+        for orientation in 1...8 {
+            let id = String(format: "61000000-0000-0000-0000-%012d", orientation)
             let detail = try service.get(id: id, libraryPath: library.path)
             let detection = try #require(detail.results.first?.persons.first)
             let face = try #require(detection.faceBox)
             let body = try #require(detection.bodyBox)
             for box in [face, body] {
-                #expect(abs(box.originX + box.width / 2 - center.0) < 1e-9)
-                #expect(abs(box.originY + box.height / 2 - center.1) < 1e-9)
+                #expect(abs(box.originX + box.width / 2 - 0.3) < 1e-9, "orientation \(orientation)")
+                #expect(abs(box.originY + box.height / 2 - 0.4) < 1e-9, "orientation \(orientation)")
             }
-            #expect(abs(body.width - (index < 4 ? 0.2 : 0.1)) < 1e-9)
-            #expect(abs(body.height - (index < 4 ? 0.1 : 0.2)) < 1e-9)
+            #expect(abs(body.width - 0.2) < 1e-9)
+            #expect(abs(body.height - 0.1) < 1e-9)
+            #expect(abs(face.width - 0.2) < 1e-9)
+            #expect(abs(face.height - 800.0 / 3000.0) < 1e-9)
         }
     }
 
