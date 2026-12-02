@@ -25,7 +25,7 @@ extension GrannyPhotosSuite.PhotosAuditDocsAcceptanceTests {
         let requiredTokens = [
             "duplicates", "--verify-hash", "--include-perceptual", "--min-bytes", "--scope",
             "--shared", "--no-shared", "--max-bytes", "--sort",
-            "--include-unnamed", "--min-faces", "--samples", "--export-crops",
+            "--include-unnamed", "--unnamed-only", "--min-faces", "--samples", "--export-crops",
             "--crop-size", "--include-context",
             "Face Cluster", "Duplicate Review", "People to Name"
         ]
@@ -69,7 +69,10 @@ extension GrannyPhotosSuite.PhotosAuditDocsAcceptanceTests {
 
         let peopleHelp = try PhotosCLITestHelper.run(["photos", "people", "--help"])
         #expect(peopleHelp.exitCode == 0)
-        for flag in ["--include-unnamed", "--min-faces", "--samples", "--export-crops", "--crop-size"] {
+        let peopleFlags = [
+            "--include-unnamed", "--unnamed-only", "--min-faces", "--samples", "--export-crops", "--crop-size"
+        ]
+        for flag in peopleFlags {
             #expect(peopleHelp.stdout.contains(flag))
         }
     }

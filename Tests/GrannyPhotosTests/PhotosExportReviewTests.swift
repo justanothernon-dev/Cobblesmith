@@ -94,14 +94,43 @@ extension GrannyPhotosSuite.PhotosExportReviewTests {
 
     @Test(arguments: [true, false, nil] as [Bool?])
     func previewQualityComesFromPhotoKit(degraded: Bool?) throws {
+        #expect(try previewResult(degraded: degraded).degraded == (degraded ?? false))
+    }
+
+    @Test(arguments: [false, nil] as [Bool?])
+    func offlineThumbnailFallbackIsAlwaysDegraded(reported: Bool?) async throws {
+        let modes = Mutex<[PHImageRequestOptionsDeliveryMode]>([])
+        let result = try await PhotoKitPreviewExporter.render(allowNetwork: false) { mode in
+            modes.withLock { $0.append(mode) }
+            if mode == .highQualityFormat {
+                throw PhotosErrorTranslator.downloadRequired(subject: "preview", remediation: "Pass --download.")
+            }
+            return try previewResult(degraded: reported)
+        }
+        #expect(result.degraded)
+        #expect(modes.withLock { $0 } == [.highQualityFormat, .fastFormat])
+    }
+
+    @Test(arguments: [true, false, nil] as [Bool?])
+    func directHighQualityPreviewKeepsPhotoKitQuality(reported: Bool?) async throws {
+        for allowNetwork in [true, false] {
+            let result = try await PhotoKitPreviewExporter.render(allowNetwork: allowNetwork) { mode in
+                #expect(mode == .highQualityFormat)
+                return try previewResult(degraded: reported)
+            }
+            #expect(result.degraded == (reported ?? false))
+        }
+    }
+
+    private func previewResult(degraded: Bool?) throws -> PhotoPreviewRenderResult {
         let bitmap = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
                                             space: CGColorSpaceCreateDeviceRGB(),
                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
         let image = NSImage(cgImage: try #require(bitmap.makeImage()), size: .zero)
-        let info = degraded.map { [PHImageResultIsDegradedKey: $0] }
-        let result = try PhotoKitPreviewExporter.result(image: image, info: info, resource: "preview",
-                                                        allowNetwork: false, downloaded: false).get()
-        #expect(result.degraded == (degraded ?? false))
+        return try PhotoKitPreviewExporter.result(
+            image: image, info: degraded.map { [PHImageResultIsDegradedKey: $0] }, resource: "preview",
+            allowNetwork: false, downloaded: false
+        ).get()
     }
 
     @Test(arguments: [true, false, nil] as [Bool?])

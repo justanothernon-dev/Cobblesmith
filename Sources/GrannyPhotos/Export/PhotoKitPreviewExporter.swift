@@ -21,10 +21,23 @@ enum PhotoKitPreviewExporter {
     ) async throws -> PhotoPreviewRenderResult {
         let deadline = ContinuousClock.now.advanced(by: .seconds(timeoutSeconds))
         let asset = try PhotoKitAssetLookup.require([assetID])[0]
+        return try await render(allowNetwork: allowNetwork) { mode in
+            try await request(asset, mode: mode, allowNetwork: allowNetwork, deadline: deadline)
+        }
+    }
+
+    /// Offline, `.fastFormat` returns the small local thumbnail upscaled and PhotoKit does not flag it as
+    /// degraded, so the fallback result is always marked degraded here.
+    static func render(
+        allowNetwork: Bool,
+        request: (PHImageRequestOptionsDeliveryMode) async throws -> PhotoPreviewRenderResult
+    ) async throws -> PhotoPreviewRenderResult {
         do {
-            return try await request(asset, mode: .highQualityFormat, allowNetwork: allowNetwork, deadline: deadline)
+            return try await request(.highQualityFormat)
         } catch let error as GrannyError where !allowNetwork && error.code == "icloud_download_required" {
-            return try await request(asset, mode: .fastFormat, allowNetwork: false, deadline: deadline)
+            let thumbnail = try await request(.fastFormat)
+            return PhotoPreviewRenderResult(jpegData: thumbnail.jpegData, degraded: true,
+                                            downloadedFromCloud: thumbnail.downloadedFromCloud)
         }
     }
 

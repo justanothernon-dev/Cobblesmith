@@ -45,6 +45,43 @@ extension GrannyPhotosSuite.PhotosUnnamedClustersAcceptanceTests {
         try ClusterFixture.assertFilterAndValidationFlags(bundlePath: bundle.path)
     }
 
+    @Test("People --unnamed-only lists Face Clusters by asset count, honors filters, and rejects --include-unnamed")
+    func peopleUnnamedOnly() throws {
+        let root = try PhotosCLITestHelper.makeTempDir(prefix: "granny-unnamed-only")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try ClusterFixture.makeClusterBundle(in: root)
+        let base = ["photos", "people", "--library", bundle.path, "--direct", "--unnamed-only"]
+
+        let sampled = try PhotosCLITestHelper.run(base + ["--samples", "2"])
+        #expect(sampled.exitCode == 0, "Unnamed-only people failed: \(sampled.stdout) \(sampled.stderr)")
+        let items = try ClusterFixture.results(from: sampled.stdout)
+        #expect(items.map { $0["id"] as? String } == [ClusterFixture.unnamedHumanID, ClusterFixture.unnamedCatID])
+        #expect(items.map { $0["assetCount"] as? Int } == [4, 2])
+        #expect(items.allSatisfy { ($0["isNamed"] as? Bool) == false })
+        #expect(items.allSatisfy { ($0["sampleAssetIds"] as? [String])?.count == 2 })
+
+        let expectations: [([String], [String])] = [
+            (["--min-faces", "3"], [ClusterFixture.unnamedHumanID]),
+            (["--detection-kind", "cat"], [ClusterFixture.unnamedCatID]),
+            (["--detection-kind", "dog"], []),
+            (["--limit", "1"], [ClusterFixture.unnamedHumanID])
+        ]
+        for (flags, expected) in expectations {
+            let run = try PhotosCLITestHelper.run(base + flags)
+            #expect(run.exitCode == 0)
+            #expect(try ClusterFixture.results(from: run.stdout).compactMap { $0["id"] as? String } == expected)
+        }
+
+        let cropDir = root.appendingPathComponent("crops").path
+        for extra in [[], ["--export-crops", cropDir]] {
+            let conflict = try PhotosCLITestHelper.run(base + ["--include-unnamed"] + extra)
+            #expect(conflict.exitCode == 2)
+            let error = try PhotosCLITestHelper.parseJSON(conflict.stdout)["error"] as? [String: Any]
+            #expect(error?["code"] as? String == "usage_error")
+        }
+        #expect(!FileManager.default.fileExists(atPath: cropDir))
+    }
+
     @Test("Query --person matches unnamed Face Cluster UUIDs and get exposes clusterId while keeping personId named")
     func queryByClusterUUIDAndGetClusterId() throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "granny-cluster-query-get")

@@ -21,6 +21,7 @@ extension PhotosCLI {
         @OptionGroup var selection: LibraryOption
         @Flag(help: "Count hidden assets.") var includeHidden = false
         @Flag(help: "Include unnamed Face Clusters and sort by asset count.") var includeUnnamed = false
+        @Flag(help: "List only unnamed Face Clusters, sorted by asset count.") var unnamedOnly = false
         @Option(parsing: .unconditional, help: "Minimum number of visible, non-trashed Media Assets.")
         var minFaces: Int?
         @Option(help: "Filter by detection kind (repeatable).") var detectionKind: [PhotoPersonDetectionKind] = []
@@ -41,6 +42,7 @@ extension PhotosCLI {
         }
 
         var requiresLocalValidation: Bool {
+            if includeUnnamed, unnamedOnly { return true }
             if exportCrops == nil { return hasCropOnlyFlags }
             guard let request = cropRequest(host: nil) else { return false }
             return (try? request.validate()) == nil
@@ -52,7 +54,8 @@ extension PhotosCLI {
                 ? exportCrops : WarmHostInvocation.resolvePath(exportCrops, host: host)
             return PhotosPeopleCropExportRequest(
                 libraryPath: selection.path(host), includeHidden: includeHidden, includeUnnamed: includeUnnamed,
-                minFaces: minFaces, detectionKinds: detectionKind, limit: limit, samples: samples ?? 3,
+                unnamedOnly: unnamedOnly, minFaces: minFaces, detectionKinds: detectionKind, limit: limit,
+                samples: samples ?? 3,
                 outputPath: outputPath, cropSize: cropSize ?? 256, includeContext: includeContext,
                 download: download, timeoutSeconds: timeout ?? 60.0, overwrite: overwrite
             )
@@ -77,7 +80,8 @@ extension PhotosCLI {
                 }
                 output = try service.people(
                     libraryPath: selection.path(host), includeHidden: includeHidden, includeUnnamed: includeUnnamed,
-                    minFaces: minFaces, detectionKinds: detectionKind, limit: limit, samples: samples
+                    unnamedOnly: unnamedOnly, minFaces: minFaces, detectionKinds: detectionKind, limit: limit,
+                    samples: samples
                 )
             }
             return try render(

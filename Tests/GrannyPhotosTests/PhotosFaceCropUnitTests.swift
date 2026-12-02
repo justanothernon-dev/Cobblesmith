@@ -43,19 +43,18 @@ struct PhotosFaceCropUnitTests {
         #expect(image.height == 9)
     }
 
-    @Test("Local crop export backfills an iCloud-only preview and warns when still short")
+    @Test("Local crop export skips iCloud-only and degraded thumbnail previews and warns when still short")
     func partialLocalExport() async throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "granny-crop-partial")
         defer { try? FileManager.default.removeItem(at: root) }
         let person = PhotoPersonInfo(id: "CLUSTER", displayName: "", assetCount: 4, isNamed: false)
         let engine = try FixturePhotosLibraryEngine(previewResultByID: [
             "CLOUD": .init(jpegData: Data(), degraded: false, downloadedFromCloud: true),
-            "LOCAL": .init(jpegData: PhotosFaceCropImage.jpeg(gradient()), degraded: true),
-            "SECOND": .init(jpegData: PhotosFaceCropImage.jpeg(gradient(reversed: true)), degraded: false)
+            "THUMBNAIL": .init(jpegData: PhotosFaceCropImage.jpeg(gradient(reversed: true)), degraded: true),
+            "SHARP": .init(jpegData: PhotosFaceCropImage.jpeg(gradient()), degraded: false)
         ])
-        let candidates = ["CLOUD", "LOCAL", "GROUP-DUPLICATE", "SECOND"].map { id in
-            PhotosFaceCropCandidate(assetID: id, faceBox: nil, bodyBox: nil, captureDate: nil,
-                                    duplicateGroup: id == "SECOND" ? nil : 1)
+        let candidates = ["CLOUD", "THUMBNAIL", "SHARP", "GROUP-DUPLICATE"].map { id in
+            PhotosFaceCropCandidate(assetID: id, faceBox: nil, bodyBox: nil, captureDate: nil, duplicateGroup: 1)
         }
         let request = PhotosPeopleCropExportRequest(samples: 3, outputPath: root.path, cropSize: 64)
         let directory = try PhotosPathSafety.validatedOutputDirectory(
@@ -64,14 +63,15 @@ struct PhotosFaceCropUnitTests {
         let result = try await PhotosFaceCropExporter(engine: engine, request: request)
             .run([.init(person: person, candidates: candidates)], in: directory)
         let exported = try #require(result.people.first)
-        #expect(exported.exportedCrops?.map(\.assetId) == ["LOCAL", "SECOND"])
+        #expect(exported.exportedCrops?.map(\.assetId) == ["SHARP"])
         #expect(exported.skippedDuplicates == 1)
-        #expect(exported.exportedCrops?.first?.degraded == true)
+        #expect(exported.exportedCrops?.first?.degraded == false)
         let warning = try #require(result.warnings.first)
         #expect(result.warnings.count == 1)
         #expect(warning.contains("CLUSTER"))
-        #expect(warning.contains("2 of 3"))
+        #expect(warning.contains("1 of 3"))
         #expect(warning.contains("local"))
+        #expect(warning.contains("--download"))
     }
 
     @Test("Crop export skips missing or timed-out candidates and rejects crop-only CLI flags without --export-crops")

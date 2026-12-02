@@ -1,4 +1,5 @@
 import Foundation
+import GrannyCore
 import GrannyPhotos
 import SQLite3
 import Testing
@@ -62,6 +63,45 @@ extension GrannyPhotosSuite.PhotosDecodersUnitTests {
             let cluster = try #require(people.results.first)
             #expect(cluster.verifiedType == nil)
             #expect(cluster.sampleAssetIds == [5, 1, 2, 3, 4].map(assetID))
+        }
+    }
+
+    @Test("Samples prefer local full-size images, then non-screenshots, then usable faces")
+    func clusterSamplesPreferLocalClearFaces() throws {
+        try withClusterFixture { service, library, writer in
+            try PhotosSQLiteTestBuilder.exec(writer, """
+                ALTER TABLE ZINTERNALRESOURCE ADD COLUMN ZUNORIENTEDWIDTH INTEGER;
+                ALTER TABLE ZINTERNALRESOURCE ADD COLUMN ZUNORIENTEDHEIGHT INTEGER;
+                INSERT INTO ZINTERNALRESOURCE
+                    (ZASSET, ZRESOURCETYPE, ZLOCALAVAILABILITY, ZUNORIENTEDWIDTH, ZUNORIENTEDHEIGHT) VALUES
+                    (4, 0, 1, 384, 512), (3, 0, 1, 511, 300), (3, 14, 1, 2048, 1536),
+                    (3, 0, -1, 2048, 1536), (2, 0, 1, NULL, NULL);
+                UPDATE ZASSET SET ZKINDSUBTYPE = 10 WHERE Z_PK = 5;
+                UPDATE ZDETECTEDFACE SET ZSIZE = 0.01 WHERE Z_PK = 1;
+                UPDATE ZDETECTEDFACE SET ZSIZE = 0.05 WHERE Z_PK = 2;
+                """)
+            let withDimensions = try service.people(libraryPath: library, includeUnnamed: true, samples: 8)
+            #expect(withDimensions.results.first?.sampleAssetIds == [4, 2, 3, 1, 5].map(assetID))
+            try PhotosSQLiteTestBuilder.exec(writer, "UPDATE ZASSET SET ZWIDTH = 0, ZHEIGHT = 0;")
+            let withoutDimensions = try service.people(libraryPath: library, includeUnnamed: true, samples: 8)
+            #expect(withoutDimensions.results.first?.sampleAssetIds == [4, 3, 1, 2, 5].map(assetID))
+        }
+    }
+
+    @Test("Unnamed-only lists Face Clusters without named Persons and rejects the include-unnamed combination")
+    func unnamedOnlyClusters() throws {
+        try withClusterFixture { service, library, _ in
+            let both = try service.people(libraryPath: library, includeUnnamed: true)
+            #expect(both.results.map(\.isNamed) == [false, true])
+            let unnamed = try service.people(libraryPath: library, unnamedOnly: true, samples: 1)
+            #expect(unnamed.results.map(\.id) == [clusterID])
+            #expect(unnamed.results.first?.isNamed == false)
+            #expect(unnamed.results.first?.sampleAssetIds == [assetID(5)])
+            #expect {
+                try service.people(libraryPath: library, includeUnnamed: true, unnamedOnly: true)
+            } throws: { error in
+                (error as? GrannyError)?.code == "usage_error" && (error as? GrannyError)?.exitCode == .usageError
+            }
         }
     }
 

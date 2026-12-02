@@ -145,6 +145,12 @@ enum PhotosSQLiteTestBuilder {
         }
     }
 
+    static func exec(bundle: URL, _ sql: String) throws {
+        let handle = try openReadWrite(path: bundle.appendingPathComponent("database/Photos.sqlite").path)
+        defer { sqlite3_close(handle) }
+        try exec(handle, sql)
+    }
+
     private static func createCoreSchema(_ handle: OpaquePointer, band: SyntheticPhotosSchemaBand) throws {
         let ratingCol = band.isMacOS27OrNewer ? ", ZRATING INTEGER" : ""
         let gaEnt = band.genericAlbumEnt
