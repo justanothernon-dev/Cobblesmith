@@ -113,7 +113,7 @@ extension GrannyPhotosSuite.PhotosFaceCropExportAcceptanceTests {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "granny-crop-orientation")
         defer { try? FileManager.default.removeItem(at: root) }
         let fixture = try CropExportFixture.makeLibraries(in: root)
-        try CropExportFixture.exec(fixture.systemLib, """
+        try PhotosSQLiteTestBuilder.exec(bundle: fixture.systemLib, """
             UPDATE ZASSET SET ZORIENTATION = \(orientation);
             UPDATE ZDETECTEDFACE SET ZCENTERX = 0.3, ZCENTERY = 0.6,
               ZBODYCENTERX = 0.3, ZBODYCENTERY = 0.6, ZBODYWIDTH = 0.2, ZBODYHEIGHT = 0.1;
@@ -143,7 +143,7 @@ extension GrannyPhotosSuite.PhotosFaceCropExportAcceptanceTests {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "granny-crop-ranking")
         defer { try? FileManager.default.removeItem(at: root) }
         let fixture = try CropExportFixture.makeLibraries(in: root)
-        try CropExportFixture.exec(fixture.systemLib, """
+        try PhotosSQLiteTestBuilder.exec(bundle: fixture.systemLib, """
             ALTER TABLE ZINTERNALRESOURCE ADD COLUMN ZUNORIENTEDWIDTH INTEGER;
             ALTER TABLE ZINTERNALRESOURCE ADD COLUMN ZUNORIENTEDHEIGHT INTEGER;
             INSERT INTO ZINTERNALRESOURCE
@@ -166,7 +166,7 @@ extension GrannyPhotosSuite.PhotosFaceCropExportAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let fixture = try CropExportFixture.makeLibraries(in: root)
         let namedID = "E1000000-0000-0000-0000-000000000002"
-        try CropExportFixture.exec(fixture.systemLib, """
+        try PhotosSQLiteTestBuilder.exec(bundle: fixture.systemLib, """
             INSERT INTO ZPERSON (
                 Z_PK, ZPERSONUUID, ZFULLNAME, ZDISPLAYNAME, ZTYPE, ZMANUALORDER, ZDETECTIONTYPE, ZVERIFIEDTYPE
             ) VALUES (2, '\(namedID)', 'Named Subject', 'Named Subject', 0, 2, 1, 1);
@@ -207,14 +207,6 @@ private enum CropExportFixture {
     static let assetDup2ID = "E2000000-0000-0000-0000-000000000002"
     static let assetCloudID = "E2000000-0000-0000-0000-000000000003"
     static let assetDistinctLocalID = "E2000000-0000-0000-0000-000000000004"
-
-    static func exec(_ bundle: URL, _ sql: String) throws {
-        let handle = try PhotosSQLiteTestBuilder.openReadWrite(
-            path: bundle.appendingPathComponent("database/Photos.sqlite").path
-        )
-        defer { sqlite3_close(handle) }
-        try PhotosSQLiteTestBuilder.exec(handle, sql)
-    }
 
     static func makeLibraries(in root: URL, degradedIDs: Set<String> = []) throws -> Fixture {
         let pictures = root.appendingPathComponent("Pictures", isDirectory: true)

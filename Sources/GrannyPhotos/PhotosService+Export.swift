@@ -60,12 +60,6 @@ public struct PhotosPeopleCropExportRequest: Sendable, Equatable {
     }
 }
 
-func requireOneUnnamedMode(includeUnnamed: Bool, unnamedOnly: Bool) throws {
-    guard !(includeUnnamed && unnamedOnly) else {
-        throw PhotosErrorTranslator.usage("Pass either --include-unnamed or --unnamed-only, not both.")
-    }
-}
-
 private func requireValidExportTimeout(_ seconds: Double) throws {
     guard seconds > 0, seconds.isFinite else {
         throw GrannyError(code: "invalid_timeout", message: "Export timeout must be a positive number of seconds.",

@@ -99,9 +99,9 @@ Reads need Full Disk Access. Use `libraries --search-root` to discover Photo Lib
 
 `duplicates` groups visible personal Media Assets by matching original size, dimensions, media kind, and video duration. `--verify-hash` confirms byte equality by hashing local originals, and `--include-perceptual` adds uncovered near-duplicate groups Apple Photos records without double-counting exact matches. The byte total covers every matching group, including those beyond `--limit` (`--all` returns them).
 
-`granny photos people` lists named Persons by default. Add `--include-unnamed --min-faces 3 --samples 2` to list recurring unnamed Face Clusters with representative Media Asset IDs, then pass a cluster UUID to `query --person <uuid>`. Face detections in `get <id>` include `clusterId` when Photos has grouped the face.
+`granny photos people` lists named Persons by default. Add `--include-unnamed` (both named and unnamed) or `--unnamed-only` (Face Clusters only) with `--min-faces 3 --samples 2` to list recurring unnamed Face Clusters with representative Media Asset IDs, then pass a cluster UUID to `query --person <uuid>`. Face detections in `get <id>` include `clusterId` when Photos has grouped the face.
 
-Add `--export-crops ./crops` to save deduplicated face crops from the verified System Photo Library. It uses local previews and reports any sample shortfall in `meta.warnings`. `--download` allows iCloud downloads, `--timeout` sets the per-preview limit, and `--include-context` saves the full preview beside each crop.
+Add `--export-crops ./crops` to save deduplicated face crops from the verified System Photo Library. Offline, it skips degraded local thumbnails and reports any sample shortfall in `meta.warnings`. `--download` allows iCloud downloads, `--timeout` sets the per-preview limit, and `--include-context` saves the full preview beside each crop.
 
 ## Transcribe audio and video
 

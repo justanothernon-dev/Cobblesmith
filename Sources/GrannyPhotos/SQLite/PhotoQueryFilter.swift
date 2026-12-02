@@ -82,3 +82,9 @@ func requireAtLeastOne(_ options: [(flag: String, value: Int?)]) throws {
         if let value, value < 1 { throw invalidQuery("\(flag) must be at least 1.") }
     }
 }
+
+func requireOneUnnamedMode(includeUnnamed: Bool, unnamedOnly: Bool) throws {
+    guard !(includeUnnamed && unnamedOnly) else {
+        throw PhotosErrorTranslator.usage("Pass either --include-unnamed or --unnamed-only, not both.")
+    }
+}

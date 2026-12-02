@@ -30,8 +30,8 @@ struct PhotosFaceCropExporter {
 
         func warning(clusterID: String, request: PhotosPeopleCropExportRequest) -> String? {
             guard crops.count < request.samples else { return nil }
-            let availability = request.download ? "distinct" : "distinct local full-quality"
-            let hint = request.download ? "" : " Pass --download to fetch full-quality previews from iCloud."
+            let (availability, hint) = request.download ? ("distinct", "")
+                : ("distinct local full-quality", " Pass --download to fetch full-quality previews from iCloud.")
             return "Person or Face Cluster \(clusterID): exported \(crops.count) of \(request.samples) "
                 + "requested crops because too few \(availability) previews were available." + hint
         }

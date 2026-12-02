@@ -181,9 +181,7 @@ struct PhotosPeopleAndFacesDecoder {
                   AND r.ZLOCALAVAILABILITY = 1 AND r.ZRESOURCETYPE = 0
                   AND max(coalesce(r.ZUNORIENTEDWIDTH, 0), coalesce(r.ZUNORIENTEDHEIGHT, 0)) >= 512)
                 """ : "0"
-            let isScreenshot = assets.contains("ZKINDSUBTYPE") ? "coalesce(a.ZKINDSUBTYPE, 0) = 10" : "0"
-            let longEdge = assets.isSuperset(of: ["ZWIDTH", "ZHEIGHT"])
-                ? "max(coalesce(a.ZWIDTH, 0), coalesce(a.ZHEIGHT, 0))" : "0"
+            let longEdge = "max(coalesce(a.ZWIDTH, 0), coalesce(a.ZHEIGHT, 0))"
             // A face at least 160 px across, or 8% of the long edge when the dimensions are unknown.
             let usableFace = """
                 CASE WHEN \(longEdge) > 0 THEN f.ZSIZE * \(longEdge) >= 160 ELSE f.ZSIZE >= 0.08 END
@@ -194,7 +192,7 @@ struct PhotosPeopleAndFacesDecoder {
             projection = """
                 a.ZUUID AS assetUUID, coalesce(a.ZHIDDEN, 0) AS hidden,
                 (\(scope) = '\(PhotoAssetScope.personal.rawValue)') AS personal,
-                \(hasLocalImage) AS hasLocalImage, (\(isScreenshot)) AS isScreenshot,
+                \(hasLocalImage) AS hasLocalImage, coalesce(a.ZKINDSUBTYPE, 0) = 10 AS isScreenshot,
                 coalesce(\(usableFace), 0) AS usableFace,
                 \(quality) AS quality, f.ZSIZE AS size, f.Z_PK AS faceKey,
                 a.Z_PK AS assetKey, \(duplicateGroup) AS duplicateGroup
