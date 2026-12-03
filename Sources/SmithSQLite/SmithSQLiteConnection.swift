@@ -113,6 +113,46 @@ public final class SmithSQLiteConnection {
         return Set(names.compactMap { $0 })
     }
 
+    public func withDeterministicStringPredicate<T>(
+        named name: String,
+        match: @escaping (String) -> Bool,
+        _ body: () throws -> T
+    ) throws -> T {
+        let box = StringPredicateBox(match)
+        let pointer = Unmanaged.passUnretained(box).toOpaque()
+        let status = sqlite3_create_function_v2(
+            handle,
+            name,
+            1,
+            SQLITE_UTF8 | SQLITE_DETERMINISTIC,
+            pointer,
+            { context, _, arguments in
+                guard let userData = sqlite3_user_data(context),
+                      let rawText = sqlite3_value_text(arguments?[0]) else {
+                    sqlite3_result_int(context, 0)
+                    return
+                }
+                let box = Unmanaged<StringPredicateBox>.fromOpaque(userData).takeUnretainedValue()
+                sqlite3_result_int(context, box.match(String(cString: rawText)) ? 1 : 0)
+            },
+            nil,
+            nil,
+            nil
+        )
+        guard status == SQLITE_OK else {
+            throw SmithSQLiteDatabase.translateError(code: status, database: handle)
+        }
+        defer {
+            _ = sqlite3_create_function_v2(handle, name, 1, SQLITE_UTF8, nil, nil, nil, nil, nil)
+        }
+        return try withExtendedLifetime(box, body)
+    }
+
+    private final class StringPredicateBox {
+        let match: (String) -> Bool
+        init(_ match: @escaping (String) -> Bool) { self.match = match }
+    }
+
     func rollbackIfActive() {
         if sqlite3_get_autocommit(handle) == 0 {
             _ = sqlite3_exec(handle, "ROLLBACK;", nil, nil, nil)
