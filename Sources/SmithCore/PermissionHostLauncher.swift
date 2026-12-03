@@ -74,7 +74,7 @@ public struct PermissionHostOneShotResult: Codable, Sendable, Equatable {
     }
 
     /// Renders a failure the way the CLI reports it: an error envelope line on stdout plus its exit code.
-    public init(error: any Error) {
+    public init(error: any Error, full: Bool = false) {
         let structured = (error as? SmithError) ?? SmithError(
             code: "unexpected_error",
             message: error.localizedDescription,
@@ -82,9 +82,9 @@ public struct PermissionHostOneShotResult: Codable, Sendable, Equatable {
         )
         let encoded: String?
         if structured.exitCode == .runtimeOrUncertainFailure {
-            encoded = try? SmithJSON.encodeToString(UncertainErrorEnvelope(error: structured.payload))
+            encoded = try? SmithJSON.encodeToString(UncertainErrorEnvelope(error: structured.payload), full: full)
         } else {
-            encoded = try? SmithJSON.encodeToString(SmithErrorEnvelope(error: structured))
+            encoded = try? SmithJSON.encodeToString(SmithErrorEnvelope(error: structured), full: full)
         }
         if let json = encoded {
             self.init(exitCode: structured.exitCode.rawValue, stdout: Data((json + "\n").utf8), stderr: Data())

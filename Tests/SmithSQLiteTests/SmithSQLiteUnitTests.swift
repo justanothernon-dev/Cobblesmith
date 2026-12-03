@@ -163,4 +163,22 @@ struct SmithSQLiteUnitTests {
             #expect(rows[0].int(at: 1) == 11)
         }
     }
+
+    @Test("Escaped SmithSQLiteConnection rejects operations cleanly after snapshot closes")
+    func escapedConnectionRejectsPostSnapshotOperations() throws {
+        let fixture = try TempSQLiteFixture(
+            setupSQL: "CREATE TABLE items(id INT); INSERT INTO items VALUES (1);"
+        )
+        var escaped: SmithSQLiteConnection?
+        try SmithSQLiteDatabase.withSnapshot(at: fixture.path) { connection in
+            escaped = connection
+            let count = try connection.query("SELECT COUNT(*) FROM items") { $0.int(at: 0) }.first ?? 0
+            #expect(count == 1)
+        }
+        let held = try #require(escaped)
+        #expect(!held.isDatabaseReadOnly)
+        #expect(throws: SmithSQLiteError.self) {
+            _ = try held.query("SELECT id FROM items") { $0.int(at: 0) }
+        }
+    }
 }

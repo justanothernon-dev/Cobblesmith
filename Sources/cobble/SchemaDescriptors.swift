@@ -153,6 +153,7 @@ enum SchemaCatalog {
             .init(id: "doctor", kind: "command", title: "cobble doctor Output", build: doctorSchema),
             .init(id: "authorize", kind: "command", title: "cobble authorize Output", build: authorizeSchema),
             .init(id: "stop-host", kind: "command", title: "cobble stop-host Output", build: stopHostSchema),
+            .init(id: "scope.setup", kind: "command", title: "cobble scope setup Output", build: scopeCreateSchema),
             .init(id: "scope.create", kind: "command", title: "cobble scope create Output", build: scopeCreateSchema),
             .init(id: "scope.list", kind: "command", title: "cobble scope list Output", build: scopeListSchema),
             .init(id: "scope.revoke", kind: "command", title: "cobble scope revoke Output", build: scopeRevokeSchema)
@@ -213,9 +214,14 @@ enum SchemaCatalog {
             ],
             required: ["level"]
         )
+        let digestField: JSONValue = .object([
+            "type": .string("string"),
+            "pattern": .string("^[0-9a-f]{64}$"),
+            "description": .string("64-character lowercase SHA-256 hex digest of the Scope Token.")
+        ])
         let scopeEntry = SchemaBuilder.object(
             properties: [
-                "tokenSha256": SchemaBuilder.string("64-character lowercase SHA-256 hex digest of the Scope Token."),
+                "tokenSha256": digestField,
                 "createdAt": SchemaBuilder.string("ISO-8601 creation timestamp."),
                 "domains": SchemaBuilder.object(properties: [:], additionalProperties: domainRule)
             ],
@@ -272,37 +278,35 @@ enum SchemaCatalog {
         let item = SchemaBuilder.object(
             properties: [
                 "healthy": SchemaBuilder.boolean("Whether all required runtime checks pass."),
-                "executionMode": SchemaBuilder.string("direct or permissionHost."),
-                "signing": SchemaBuilder.object(properties: [
-                    "status": SchemaBuilder.string(),
-                    "identifier": SchemaBuilder.string(),
-                    "teamIdentifier": SchemaBuilder.string()
-                ]),
-                "permissions": SchemaBuilder.object(properties: [
-                    "fullDiskAccess": SchemaBuilder.string(),
-                    "contacts": SchemaBuilder.string(),
-                    "calendars": SchemaBuilder.string(),
-                    "reminders": SchemaBuilder.string(),
-                    "photos": SchemaBuilder.string(),
-                    "accessibility": SchemaBuilder.string()
-                ]),
+                "executionMode": SchemaBuilder.string(enumValues: ["direct", "permission_host"]),
+                "signatureKind": SchemaBuilder.string(
+                    enumValues: ["local_certificate", "developer_id", "adhoc", "unsigned"]
+                ),
+                "signingIdentity": SchemaBuilder.string("Signing certificate common name when present."),
+                "bundleIdentifier": SchemaBuilder.string(),
+                "appBundlePath": SchemaBuilder.string(),
+                "entitlements": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
+                "permissions": SchemaBuilder.object(
+                    properties: [:],
+                    description: "Sorted map of base macOS TCC and registered domain permission states.",
+                    additionalProperties: SchemaBuilder.string()
+                ),
+                "phoneNumberMetadataReady": SchemaBuilder.boolean(),
+                "bundledSkills": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
+                "orphanedMessagesPids": SchemaBuilder.array(items: SchemaBuilder.integer(), defaultEmpty: true),
+                "version": SchemaBuilder.string(),
+                "commit": SchemaBuilder.string(),
                 "remediations": SchemaBuilder.array(
                     items: SchemaBuilder.string(),
                     description: "Actionable remediation commands when unhealthy.",
                     defaultEmpty: true
-                ),
-                "domains": SchemaBuilder.array(
-                    items: SchemaBuilder.object(
-                        properties: [
-                            "id": SchemaBuilder.string(),
-                            "available": SchemaBuilder.boolean()
-                        ],
-                        required: ["id", "available"]
-                    ),
-                    defaultEmpty: true
                 )
             ],
-            required: ["healthy", "executionMode", "signing", "permissions"]
+            required: [
+                "healthy", "executionMode", "signatureKind", "permissions",
+                "phoneNumberMetadataReady", "version", "commit"
+            ],
+            additionalProperties: .bool(true)
         )
         return SchemaBuilder.envelope(
             id: "doctor",
@@ -313,21 +317,20 @@ enum SchemaCatalog {
     }
 
     private static func authorizeSchema() -> JSONValue {
+        let permissionMap = SchemaBuilder.object(properties: [:], additionalProperties: SchemaBuilder.string())
         let item = SchemaBuilder.object(
             properties: [
-                "executionMode": SchemaBuilder.string(),
+                "before": permissionMap,
+                "after": permissionMap,
+                "manualSteps": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
                 "contactsPrompted": SchemaBuilder.boolean(),
                 "calendarsPrompted": SchemaBuilder.boolean(),
                 "remindersPrompted": SchemaBuilder.boolean(),
                 "photosPrompted": SchemaBuilder.boolean(),
-                "accessibilityPrompted": SchemaBuilder.boolean(),
-                "before": SchemaBuilder.anyObject(),
-                "after": SchemaBuilder.anyObject()
+                "accessibilityPrompted": SchemaBuilder.boolean()
             ],
-            required: [
-                "executionMode", "contactsPrompted", "calendarsPrompted",
-                "remindersPrompted", "photosPrompted", "accessibilityPrompted"
-            ]
+            required: ["before", "after"],
+            additionalProperties: SchemaBuilder.boolean()
         )
         return SchemaBuilder.envelope(
             id: "authorize",
@@ -340,61 +343,17 @@ enum SchemaCatalog {
     private static func stopHostSchema() -> JSONValue {
         let item = SchemaBuilder.object(
             properties: [
+                "stopped": SchemaBuilder.boolean("Whether the Permission Host is stopped."),
                 "wasRunning": SchemaBuilder.boolean("Whether the Permission Host was running."),
-                "pid": SchemaBuilder.integer("Process ID of the stopped Permission Host.")
+                "hint": SchemaBuilder.string("Explanation when the Permission Host was already stopped.")
             ],
-            required: ["wasRunning"]
+            required: ["stopped", "wasRunning"]
         )
         return SchemaBuilder.envelope(
             id: "stop-host",
             title: "cobble stop-host Output",
             description: "Permission Host shutdown receipt.",
             item: item
-        )
-    }
-}
-
-extension SchemaCatalog {
-    static func scopeCreateSchema() -> JSONValue {
-        let item = SchemaBuilder.object(
-            properties: [
-                "name": SchemaBuilder.string(),
-                "token": SchemaBuilder.string("Raw Scope Token shown once."),
-                "createdAt": SchemaBuilder.string(),
-                "envHint": SchemaBuilder.string(),
-                "domains": SchemaBuilder.anyObject()
-            ],
-            required: ["name", "token", "createdAt", "envHint", "domains"]
-        )
-        return SchemaBuilder.envelope(
-            id: "scope.create", title: "cobble scope create Output",
-            description: "Newly minted Scope Token receipt.", item: item
-        )
-    }
-
-    static func scopeListSchema() -> JSONValue {
-        let item = SchemaBuilder.object(
-            properties: [
-                "name": SchemaBuilder.string(),
-                "createdAt": SchemaBuilder.string(),
-                "domains": SchemaBuilder.anyObject()
-            ],
-            required: ["name", "createdAt", "domains"]
-        )
-        return SchemaBuilder.envelope(
-            id: "scope.list", title: "cobble scope list Output",
-            description: "Listed scope names and domain grants.", item: item
-        )
-    }
-
-    static func scopeRevokeSchema() -> JSONValue {
-        let item = SchemaBuilder.object(
-            properties: ["name": SchemaBuilder.string(), "revoked": SchemaBuilder.boolean()],
-            required: ["name", "revoked"]
-        )
-        return SchemaBuilder.envelope(
-            id: "scope.revoke", title: "cobble scope revoke Output",
-            description: "Scope revocation receipt.", item: item
         )
     }
 }

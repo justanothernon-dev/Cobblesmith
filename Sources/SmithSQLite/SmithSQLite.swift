@@ -234,6 +234,7 @@ public enum SmithSQLiteDatabase {
         }
 
         let connection = SmithSQLiteConnection(handle: handle)
+        defer { connection.invalidate() }
         try connection.execute("PRAGMA query_only = ON;")
 
         if policy.useDeferredSnapshotTransaction {

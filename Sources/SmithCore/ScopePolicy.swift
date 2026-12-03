@@ -102,12 +102,12 @@ public enum ScopeToken {
     public static let environmentKey = "COBBLE_SCOPE_TOKEN"
     public static let prefix = "cbl_"
 
-    /// The caller's Scope Token, or `nil` for the owner (unset or empty variable).
+    /// The caller's Scope Token, or `nil` for the owner when `COBBLE_SCOPE_TOKEN` is unset.
+    /// An explicitly set empty variable is preserved so it fails closed rather than granting owner access.
     public static func fromEnvironment(
         _ environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String? {
-        guard let token = environment[environmentKey], !token.isEmpty else { return nil }
-        return token
+        environment[environmentKey]
     }
 
     public static func generate() -> String {

@@ -5,12 +5,12 @@ extension SchemaCatalog {
     // MARK: - Messages Targets
 
     static var messagesTargets: [SchemaTargetDescriptor] {
-        let readVerbs = ["unread", "recent", "owe", "thread", "search", "list"]
+        let conversationVerbs = ["unread", "recent", "owe", "thread"]
         let writeVerbs = [
             "send", "new", "reply", "react", "unreact", "edit", "undo-send",
             "mark-read", "mark-unread", "mute", "unmute", "notify-anyway"
         ]
-        let reads = readVerbs.map { verb in
+        let reads = conversationVerbs.map { verb in
             SchemaTargetDescriptor(
                 id: "messages.\(verb)",
                 kind: "command",
@@ -18,6 +18,20 @@ extension SchemaCatalog {
                 build: { messagesReadSchema(verb: verb) }
             )
         }
+        let searchAndWho = [
+            SchemaTargetDescriptor(
+                id: "messages.search",
+                kind: "command",
+                title: "cobble messages search Output",
+                build: messagesSearchSchema
+            ),
+            SchemaTargetDescriptor(
+                id: "messages.who",
+                kind: "command",
+                title: "cobble messages who Output",
+                build: messagesWhoSchema
+            )
+        ]
         let writes = writeVerbs.map { verb in
             SchemaTargetDescriptor(
                 id: "messages.\(verb)",
@@ -32,7 +46,35 @@ extension SchemaCatalog {
             title: "cobble messages watch Frame",
             build: messagesWatchFrameSchema
         )
-        return reads + writes + [watch]
+        return reads + searchAndWho + writes + [watch]
+    }
+
+    private static var messageItemSchema: JSONValue {
+        SchemaBuilder.object(
+            properties: [
+                "id": SchemaBuilder.string(),
+                "at": SchemaBuilder.string(),
+                "sender": SchemaBuilder.string(),
+                "text": SchemaBuilder.string(),
+                "threadRootId": SchemaBuilder.string(),
+                "editedAt": SchemaBuilder.string(),
+                "isDeleted": SchemaBuilder.boolean(defaultFalse: true),
+                "attachments": SchemaBuilder.array(items: SchemaBuilder.anyObject(), defaultEmpty: true),
+                "reactions": SchemaBuilder.array(items: SchemaBuilder.anyObject(), defaultEmpty: true)
+            ],
+            required: ["id", "at"]
+        )
+    }
+
+    private static var participantItemSchema: JSONValue {
+        SchemaBuilder.object(
+            properties: [
+                "handle": SchemaBuilder.string(),
+                "name": SchemaBuilder.string(),
+                "isSelf": SchemaBuilder.boolean(defaultFalse: true)
+            ],
+            required: ["handle"]
+        )
     }
 
     private static func messagesReadSchema(verb: String) -> JSONValue {
@@ -40,16 +82,7 @@ extension SchemaCatalog {
             properties: [
                 "sender": SchemaBuilder.string(),
                 "at": SchemaBuilder.string(),
-                "messages": SchemaBuilder.array(items: SchemaBuilder.object(
-                    properties: [
-                        "id": SchemaBuilder.string(),
-                        "at": SchemaBuilder.string(),
-                        "sender": SchemaBuilder.string(),
-                        "text": SchemaBuilder.string(),
-                        "isDeleted": SchemaBuilder.boolean(defaultFalse: true)
-                    ],
-                    required: ["id", "at"]
-                ))
+                "messages": SchemaBuilder.array(items: messageItemSchema)
             ],
             required: ["sender", "at", "messages"]
         )
@@ -64,14 +97,7 @@ extension SchemaCatalog {
                 "reactionOnly": SchemaBuilder.boolean(defaultFalse: true),
                 "automated": SchemaBuilder.boolean(defaultFalse: true),
                 "windowEmpty": SchemaBuilder.boolean(defaultFalse: true),
-                "participants": SchemaBuilder.array(items: SchemaBuilder.object(
-                    properties: [
-                        "handle": SchemaBuilder.string(),
-                        "name": SchemaBuilder.string(),
-                        "isSelf": SchemaBuilder.boolean(defaultFalse: true)
-                    ],
-                    required: ["handle"]
-                ), defaultEmpty: true),
+                "participants": SchemaBuilder.array(items: participantItemSchema, defaultEmpty: true),
                 "turns": SchemaBuilder.array(items: turn)
             ],
             required: ["id", "type", "turns"]
@@ -84,13 +110,55 @@ extension SchemaCatalog {
         )
     }
 
+    private static func messagesSearchSchema() -> JSONValue {
+        let item = SchemaBuilder.object(
+            properties: [
+                "conversationId": SchemaBuilder.string(),
+                "conversationTitle": SchemaBuilder.string(),
+                "participants": SchemaBuilder.array(items: participantItemSchema, defaultEmpty: true),
+                "message": messageItemSchema
+            ],
+            required: ["conversationId", "message"]
+        )
+        return SchemaBuilder.envelope(
+            id: "messages.search",
+            title: "cobble messages search Output",
+            description: "Matching Message hits returned by cobble messages search.",
+            item: item
+        )
+    }
+
+    private static func messagesWhoSchema() -> JSONValue {
+        let item = SchemaBuilder.object(
+            properties: [
+                "id": SchemaBuilder.string(),
+                "type": SchemaBuilder.string(),
+                "title": SchemaBuilder.string(),
+                "participants": SchemaBuilder.array(items: participantItemSchema, defaultEmpty: true),
+                "lastMessageAt": SchemaBuilder.string(),
+                "unread": SchemaBuilder.boolean(defaultFalse: true),
+                "error": SchemaBuilder.anyObject()
+            ],
+            required: ["id", "type"]
+        )
+        return SchemaBuilder.envelope(
+            id: "messages.who",
+            title: "cobble messages who Output",
+            description: "Conversation summaries matching a Contact Card or Handle.",
+            item: item
+        )
+    }
+
     private static func messagesWriteSchema(verb: String) -> JSONValue {
         let item = SchemaBuilder.object(
             properties: [
                 "conversationId": SchemaBuilder.string(),
                 "status": SchemaBuilder.string(),
+                "sentMessageId": SchemaBuilder.string(),
                 "messageId": SchemaBuilder.string(),
                 "markedRead": SchemaBuilder.boolean(),
+                "muted": SchemaBuilder.boolean(),
+                "unmuted": SchemaBuilder.boolean(),
                 "retrySafe": SchemaBuilder.boolean(),
                 "created": SchemaBuilder.boolean(),
                 "wasRunning": SchemaBuilder.boolean(),
@@ -98,7 +166,8 @@ extension SchemaCatalog {
                 "hint": SchemaBuilder.string(),
                 "nextCommand": SchemaBuilder.string()
             ],
-            required: ["status"]
+            required: ["status"],
+            additionalProperties: .bool(true)
         )
         return SchemaBuilder.envelope(
             id: "messages.\(verb)",
@@ -114,22 +183,36 @@ extension SchemaCatalog {
             title: "cobble messages watch Frame",
             description: "NDJSON event frame emitted by cobble messages watch.",
             properties: [
-                "type": SchemaBuilder.string(),
-                "at": SchemaBuilder.string(),
+                "type": SchemaBuilder.string(enumValues: [
+                    "ready", "message.upserted", "message.updated", "message.deleted",
+                    "reaction.upserted", "reaction.deleted",
+                    "conversation.updated", "conversation.deleted", "warning"
+                ]),
+                "timestamp": SchemaBuilder.string("ISO-8601 event timestamp."),
                 "conversationId": SchemaBuilder.string(),
+                "rowId": SchemaBuilder.integer(),
+                "highWaterRowId": SchemaBuilder.integer(),
+                "contactsAccess": SchemaBuilder.string(),
+                "code": SchemaBuilder.string(),
+                "messageId": SchemaBuilder.string(),
+                "title": SchemaBuilder.string(),
                 "unread": SchemaBuilder.boolean(),
                 "muted": SchemaBuilder.boolean(),
                 "pinned": SchemaBuilder.boolean()
             ],
-            required: ["type", "at"]
+            required: ["type", "timestamp"],
+            additionalProperties: .bool(true)
         )
     }
 
     // MARK: - Calendar and Contacts Targets
 
     static var calendarAndContactsTargets: [SchemaTargetDescriptor] {
-        let calendarVerbs = ["list", "events", "get", "search", "create", "update", "delete"]
-        let contactsVerbs = ["search", "get", "list", "duplicates", "create", "update", "delete"]
+        let calendarVerbs = [
+            "calendars", "events", "today", "tomorrow", "week", "next", "past",
+            "search", "get", "create", "update", "delete"
+        ]
+        let contactsVerbs = ["find", "get", "duplicates", "create", "update", "delete"]
         let calendar = calendarVerbs.map { verb in
             SchemaTargetDescriptor(
                 id: "calendar.\(verb)",
@@ -150,21 +233,24 @@ extension SchemaCatalog {
     }
 
     private static func calendarSchema(verb: String) -> JSONValue {
+        let isWrite = ["create", "update", "delete"].contains(verb)
         let meta = SchemaBuilder.object(
             properties: [
                 "command": SchemaBuilder.string(),
+                "complete": SchemaBuilder.boolean(),
+                "partial": SchemaBuilder.boolean(defaultFalse: true),
                 "calendarsRead": SchemaBuilder.array(items: SchemaBuilder.string()),
                 "calendarsSkipped": SchemaBuilder.array(items: SchemaBuilder.string()),
                 "warnings": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
                 "dryRun": SchemaBuilder.boolean(defaultFalse: true)
             ],
-            required: ["command", "calendarsRead", "calendarsSkipped"]
+            required: isWrite ? ["command"] : ["command", "calendarsRead", "calendarsSkipped"],
+            additionalProperties: .bool(true)
         )
         let item = SchemaBuilder.object(
             properties: [
                 "id": SchemaBuilder.string(),
                 "title": SchemaBuilder.string(),
-                "complete": SchemaBuilder.boolean(),
                 "writable": SchemaBuilder.boolean(),
                 "deleted": SchemaBuilder.boolean()
             ],
@@ -183,11 +269,14 @@ extension SchemaCatalog {
         let meta = SchemaBuilder.object(
             properties: [
                 "command": SchemaBuilder.string(),
+                "total": SchemaBuilder.integer(),
                 "truncated": SchemaBuilder.boolean(),
+                "cardsScanned": SchemaBuilder.integer(),
                 "warnings": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
                 "dryRun": SchemaBuilder.boolean(defaultFalse: true)
             ],
-            required: ["command"]
+            required: ["command"],
+            additionalProperties: .bool(true)
         )
         let item = SchemaBuilder.object(
             properties: [
@@ -203,152 +292,6 @@ extension SchemaCatalog {
             title: "cobble contacts \(verb) Output",
             description: "Contacts response envelope for cobble contacts \(verb).",
             meta: meta,
-            item: item
-        )
-    }
-
-    // MARK: - Reminders, Photos, Memos, and Transcribe Targets
-
-    static var remindersTargets: [SchemaTargetDescriptor] {
-        let verbs = [
-            "today", "tomorrow", "week", "overdue", "list", "get", "search",
-            "lists", "groups", "sections", "tags", "smart-lists", "templates",
-            "deleted", "sharees", "export", "create", "update", "complete", "delete", "reap-smoke"
-        ]
-        return verbs.map { verb in
-            SchemaTargetDescriptor(
-                id: "reminders.\(verb)",
-                kind: "command",
-                title: "cobble reminders \(verb) Output",
-                build: { remindersSchema(verb: verb) }
-            )
-        }
-    }
-
-    private static func remindersSchema(verb: String) -> JSONValue {
-        let meta = SchemaBuilder.object(
-            properties: [
-                "command": SchemaBuilder.string(),
-                "partial": SchemaBuilder.boolean(),
-                "warnings": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
-                "dryRun": SchemaBuilder.boolean(defaultFalse: true)
-            ],
-            required: ["command"]
-        )
-        let item = SchemaBuilder.object(
-            properties: [
-                "id": SchemaBuilder.string(),
-                "title": SchemaBuilder.string(),
-                "completed": SchemaBuilder.boolean(),
-                "flagged": SchemaBuilder.boolean(),
-                "subtasks": SchemaBuilder.array(items: SchemaBuilder.anyObject())
-            ],
-            additionalProperties: .bool(true)
-        )
-        return SchemaBuilder.envelope(
-            id: "reminders.\(verb)",
-            title: "cobble reminders \(verb) Output",
-            description: "Reminders response envelope for cobble reminders \(verb).",
-            meta: meta,
-            item: item
-        )
-    }
-
-    static var photosTargets: [SchemaTargetDescriptor] {
-        let verbs = [
-            "libraries", "query", "get", "albums", "people", "duplicates", "large",
-            "export", "import", "edit", "album.create", "album.add", "album.remove"
-        ]
-        return verbs.map { verb in
-            SchemaTargetDescriptor(
-                id: "photos.\(verb)",
-                kind: "command",
-                title: "cobble photos \(verb) Output",
-                build: { photosSchema(verb: verb) }
-            )
-        }
-    }
-
-    private static func photosSchema(verb: String) -> JSONValue {
-        let meta = SchemaBuilder.object(
-            properties: [
-                "command": SchemaBuilder.string(),
-                "libraryPath": SchemaBuilder.string(),
-                "isSystemLibrary": SchemaBuilder.boolean(),
-                "warnings": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
-                "dryRun": SchemaBuilder.boolean()
-            ],
-            required: ["command"]
-        )
-        let item = SchemaBuilder.object(
-            properties: ["id": SchemaBuilder.string()],
-            additionalProperties: .bool(true)
-        )
-        return SchemaBuilder.envelope(
-            id: "photos.\(verb)",
-            title: "cobble photos \(verb) Output",
-            description: "Photos response envelope for cobble photos \(verb).",
-            meta: meta,
-            item: item
-        )
-    }
-
-    static var memosAndTranscribeTargets: [SchemaTargetDescriptor] {
-        let memosVerbs = ["list", "search", "transcript", "export"]
-        let memos = memosVerbs.map { verb in
-            SchemaTargetDescriptor(
-                id: "memos.\(verb)",
-                kind: "command",
-                title: "cobble memos \(verb) Output",
-                build: { memosSchema(verb: verb) }
-            )
-        }
-        let transcribe = SchemaTargetDescriptor(
-            id: "transcribe",
-            kind: "command",
-            title: "cobble transcribe Output",
-            build: transcribeSchema
-        )
-        return memos + [transcribe]
-    }
-
-    private static func memosSchema(verb: String) -> JSONValue {
-        let item = SchemaBuilder.object(
-            properties: [
-                "id": SchemaBuilder.string(),
-                "title": SchemaBuilder.string(),
-                "local": SchemaBuilder.boolean(),
-                "text": SchemaBuilder.string(),
-                "segments": SchemaBuilder.array(items: SchemaBuilder.anyObject())
-            ],
-            additionalProperties: .bool(true)
-        )
-        return SchemaBuilder.envelope(
-            id: "memos.\(verb)",
-            title: "cobble memos \(verb) Output",
-            description: "Voice Memos response envelope for cobble memos \(verb).",
-            item: item
-        )
-    }
-
-    private static func transcribeSchema() -> JSONValue {
-        let item = SchemaBuilder.object(
-            properties: [
-                "file": SchemaBuilder.string(),
-                "memoId": SchemaBuilder.string(),
-                "title": SchemaBuilder.string(),
-                "text": SchemaBuilder.string(),
-                "duration": SchemaBuilder.number(),
-                "characters": SchemaBuilder.integer(),
-                "segments": SchemaBuilder.array(items: SchemaBuilder.anyObject()),
-                "words": SchemaBuilder.array(items: SchemaBuilder.anyObject())
-            ],
-            required: ["file"]
-        )
-        return SchemaBuilder.envelope(
-            id: "transcribe",
-            title: "cobble transcribe Output",
-            description: "On-device transcription response envelope.",
             item: item
         )
     }

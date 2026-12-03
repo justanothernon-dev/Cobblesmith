@@ -9,15 +9,32 @@ import SQLite3
 public final class SmithSQLiteConnection {
     private static let transientDestructor = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-    private let handle: OpaquePointer
+    private var rawHandle: OpaquePointer?
     private var cachedColumns: [String: Set<String>] = [:]
 
     init(handle: OpaquePointer) {
-        self.handle = handle
+        self.rawHandle = handle
+    }
+
+    func invalidate() {
+        rawHandle = nil
+    }
+
+    private func requireHandle() throws -> OpaquePointer {
+        guard let rawHandle else {
+            throw SmithSQLiteError.unavailable(
+                path: "",
+                errno: nil,
+                sqliteCode: SQLITE_MISUSE,
+                message: "SQLite snapshot connection has already closed."
+            )
+        }
+        return rawHandle
     }
 
     public var isDatabaseReadOnly: Bool {
-        sqlite3_db_readonly(handle, "main") == 1
+        guard let rawHandle else { return false }
+        return sqlite3_db_readonly(rawHandle, "main") == 1
     }
 
     public var isQueryOnly: Bool {
@@ -44,6 +61,7 @@ public final class SmithSQLiteConnection {
         bindings: [SmithSQLiteValue] = [],
         _ visit: (SmithSQLiteRow) throws -> Void
     ) throws {
+        let handle = try requireHandle()
         var statement: OpaquePointer?
         let prepareCode = sqlite3_prepare_v2(handle, sql, -1, &statement, nil)
         defer { sqlite3_finalize(statement) }
@@ -51,7 +69,7 @@ public final class SmithSQLiteConnection {
             throw SmithSQLiteDatabase.translateError(code: prepareCode, database: handle)
         }
 
-        try bind(bindings, to: statement)
+        try bind(bindings, to: statement, handle: handle)
 
         let columnCount = sqlite3_column_count(statement)
         let columnNames = (0..<columnCount).map { index -> String in
@@ -80,6 +98,7 @@ public final class SmithSQLiteConnection {
     }
 
     public func execute(_ sql: String) throws {
+        let handle = try requireHandle()
         var rawMessage: UnsafeMutablePointer<CChar>?
         defer { sqlite3_free(rawMessage) }
         let code = sqlite3_exec(handle, sql, nil, nil, &rawMessage)
@@ -94,6 +113,7 @@ public final class SmithSQLiteConnection {
     }
 
     public func columns(in table: String) throws -> Set<String> {
+        _ = try requireHandle()
         if let cached = cachedColumns[table] {
             return cached
         }
@@ -118,8 +138,9 @@ public final class SmithSQLiteConnection {
         match: @escaping (String) -> Bool,
         _ body: () throws -> T
     ) throws -> T {
+        let handle = try requireHandle()
         let box = StringPredicateBox(match)
-        let pointer = Unmanaged.passUnretained(box).toOpaque()
+        let pointer = Unmanaged.passRetained(box).toOpaque()
         let status = sqlite3_create_function_v2(
             handle,
             name,
@@ -137,15 +158,20 @@ public final class SmithSQLiteConnection {
             },
             nil,
             nil,
-            nil
+            { userData in
+                guard let userData else { return }
+                Unmanaged<StringPredicateBox>.fromOpaque(userData).release()
+            }
         )
         guard status == SQLITE_OK else {
             throw SmithSQLiteDatabase.translateError(code: status, database: handle)
         }
         defer {
-            _ = sqlite3_create_function_v2(handle, name, 1, SQLITE_UTF8, nil, nil, nil, nil, nil)
+            if let current = rawHandle {
+                _ = sqlite3_create_function_v2(current, name, 1, SQLITE_UTF8, nil, nil, nil, nil, nil)
+            }
         }
-        return try withExtendedLifetime(box, body)
+        return try body()
     }
 
     private final class StringPredicateBox {
@@ -154,18 +180,24 @@ public final class SmithSQLiteConnection {
     }
 
     func rollbackIfActive() {
+        guard let handle = rawHandle else { return }
         if sqlite3_get_autocommit(handle) == 0 {
             _ = sqlite3_exec(handle, "ROLLBACK;", nil, nil, nil)
         }
     }
 
     func commitIfActive() throws {
+        guard let handle = rawHandle else { return }
         if sqlite3_get_autocommit(handle) == 0 {
             try execute("COMMIT;")
         }
     }
 
-    private func bind(_ bindings: [SmithSQLiteValue], to statement: OpaquePointer) throws {
+    private func bind(
+        _ bindings: [SmithSQLiteValue],
+        to statement: OpaquePointer,
+        handle: OpaquePointer
+    ) throws {
         for (offset, value) in bindings.enumerated() {
             let position = Int32(offset + 1)
             let code: Int32
@@ -178,11 +210,7 @@ public final class SmithSQLiteConnection {
                 code = sqlite3_bind_double(statement, position, number)
             case let .text(text):
                 code = sqlite3_bind_text(
-                    statement,
-                    position,
-                    text,
-                    Int32(text.utf8.count),
-                    Self.transientDestructor
+                    statement, position, text, Int32(text.utf8.count), Self.transientDestructor
                 )
             case let .blob(data):
                 if data.isEmpty {
@@ -190,11 +218,7 @@ public final class SmithSQLiteConnection {
                 } else {
                     code = data.withUnsafeBytes { buffer in
                         sqlite3_bind_blob(
-                            statement,
-                            position,
-                            buffer.baseAddress,
-                            Int32(buffer.count),
-                            Self.transientDestructor
+                            statement, position, buffer.baseAddress, Int32(buffer.count), Self.transientDestructor
                         )
                     }
                 }

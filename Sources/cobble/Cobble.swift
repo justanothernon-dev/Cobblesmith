@@ -158,6 +158,9 @@ struct Cobble: CobbleCommand {
 
     static func main() async {
         SubprocessRunnerRegistry.register(LiveSubprocessRunner())
+        PhoneNumberMetadataProbeRegistry.register { bundle in
+            SmithIdentity.canParseSamplePhoneNumber("+1 (650) 253-0000", in: bundle, allowModuleFallback: false) != nil
+        }
         registerBuiltInDomains()
         let arguments = Array(CommandLine.arguments.dropFirst())
         let result = await dispatch(arguments: arguments)
@@ -190,15 +193,15 @@ struct Cobble: CobbleCommand {
             }
             return try await dispatchFromCaller(command, arguments: arguments, environment: environment)
         } catch {
-            return result(for: error)
+            return result(for: error, full: arguments.contains("--full"))
         }
     }
 
     private static func dispatchFromCaller(
         _ command: any CobbleCommand, arguments: [String], environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult {
+        try CommandScope.enforceCallerToken(command, arguments)
         let context = PermissionHostContext.current()
-        if !context.isRunningInsidePermissionHost { try CommandScope.enforceCallerToken(command, arguments) }
         let requirement = command.permissionRequirement
         let needsConfig = requirement != .zeroPermission || MessagesHostWiring.isHostedMessagesCommand(command)
         let config = needsConfig ? try SmithConfigLoader.load() : SmithConfig.default
@@ -258,15 +261,16 @@ struct Cobble: CobbleCommand {
                 executionMode: .permissionHost, environment: environment, host: invocation
             )
         } catch {
-            return result(for: error)
+            let full = (parsed as? any CobbleCommand)?.options.full ?? false
+            return result(for: error, full: full)
         }
     }
 
     /// Help and version text go to stdout with exit 0; validation and runtime failures become a plain `{error}`
     /// JSON envelope on stdout with their mapped exit code.
-    private static func result(for error: any Error) -> PermissionHostOneShotResult {
+    private static func result(for error: any Error, full: Bool = false) -> PermissionHostOneShotResult {
         if error is SmithError {
-            return PermissionHostOneShotResult(error: error)
+            return PermissionHostOneShotResult(error: error, full: full)
         }
         let parserExitCode = exitCode(for: error)
         let message = fullMessage(for: error)
@@ -282,10 +286,11 @@ struct Cobble: CobbleCommand {
                     message: cleaned.isEmpty ? "Invalid command arguments." : cleaned,
                     exitCode: .usageError,
                     hint: "Run cobble --help for available subcommands and flags."
-                )
+                ),
+                full: full
             )
         }
-        return PermissionHostOneShotResult(error: error)
+        return PermissionHostOneShotResult(error: error, full: full)
     }
 }
 

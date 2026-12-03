@@ -85,17 +85,17 @@ enum ScopeMinting {
             throw usage("A scope name uses only letters, digits, dots, underscores and hyphens.")
         }
         guard !domains.isEmpty else { throw usage("A scope needs at least one domain grant.") }
-        var document = try store.loadIfPresent()
-        guard replace || document.scopes[name] == nil else {
-            throw SmithError(code: "scope_exists", message: "Scope \(name) already exists.", exitCode: .usageError,
-                              hint: "Pass --force to replace it; its current token then stops working.")
-        }
         let token = ScopeToken.generate()
         let createdAt = ISO8601DateFormatter().string(from: Date())
-        document.scopes[name] = ScopeEntry(
-            tokenSha256: ScopeToken.sha256Hex(token), createdAt: createdAt, domains: domains
-        )
-        try store.save(document)
+        try store.mutate { document in
+            guard replace || document.scopes[name] == nil else {
+                throw SmithError(code: "scope_exists", message: "Scope \(name) already exists.", exitCode: .usageError,
+                                 hint: "Pass --force to replace it; its current token then stops working.")
+            }
+            document.scopes[name] = ScopeEntry(
+                tokenSha256: ScopeToken.sha256Hex(token), createdAt: createdAt, domains: domains
+            )
+        }
         return ScopeCreatedResult(
             name: name, token: token, domains: domains, createdAt: createdAt,
             envHint: "export \(ScopeToken.environmentKey)=\(token)"
@@ -183,12 +183,11 @@ struct ScopeRevoke: ScopeAdminCommand {
 
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
         -> PermissionHostOneShotResult {
-        let store = ScopeStore()
-        var document = try store.loadIfPresent()
-        guard document.scopes.removeValue(forKey: name) != nil else {
-            throw SmithError(code: "not_found", message: "No scope named \(name).", exitCode: .notFound)
+        try ScopeStore().mutate { document in
+            guard document.scopes.removeValue(forKey: name) != nil else {
+                throw SmithError(code: "not_found", message: "No scope named \(name).", exitCode: .notFound)
+            }
         }
-        try store.save(document)
         return try response([ScopeRevokedResult(name: name, revoked: true)], commandName: "scope.revoke")
     }
 }

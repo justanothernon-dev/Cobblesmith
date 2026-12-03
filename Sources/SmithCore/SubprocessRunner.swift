@@ -63,6 +63,19 @@ public extension SubprocessRunner {
     }
 }
 
+/// Shared hook allowing `SmithIdentity` to register a live `PhoneNumberKit` parse probe without coupling `SmithCore`.
+public enum PhoneNumberMetadataProbeRegistry {
+    private static let storage = Mutex<(@Sendable (Bundle) -> Bool)?>(nil)
+
+    public static var probe: (@Sendable (Bundle) -> Bool)? {
+        storage.withLock { $0 }
+    }
+
+    public static func register(_ probe: @escaping @Sendable (Bundle) -> Bool) {
+        storage.withLock { $0 = probe }
+    }
+}
+
 /// Shared hook for registering the live `swift-subprocess` adapter outside `SmithCore`.
 public enum SubprocessRunnerRegistry {
     private static let storage = Mutex<(any SubprocessRunner)?>(nil)

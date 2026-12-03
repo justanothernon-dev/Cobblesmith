@@ -20,17 +20,20 @@ public struct MessagesWatchOptions: Sendable, Equatable {
     public let afterRowId: Int64?
     public let eventTypes: Set<WatchEventType>?
     public let debounceMilliseconds: Int
+    public let full: Bool
 
     public init(
         chatTargets: [String] = [],
         afterRowId: Int64? = nil,
         eventTypes: Set<WatchEventType>? = nil,
-        debounceMilliseconds: Int = 250
+        debounceMilliseconds: Int = 250,
+        full: Bool = false
     ) {
         self.chatTargets = chatTargets
         self.afterRowId = afterRowId
         self.eventTypes = eventTypes
         self.debounceMilliseconds = debounceMilliseconds
+        self.full = full
     }
 }
 

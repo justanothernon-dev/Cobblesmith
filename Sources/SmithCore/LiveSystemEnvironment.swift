@@ -142,17 +142,24 @@ public struct LiveSystemEnvironment: SystemEnvironment {
             bundle.executableURL?.deletingLastPathComponent(),
             bundle.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent()
         ]
+        var foundValidJSON = false
         for root in roots.compactMap({ $0 }) {
             let resourceURL = root.appendingPathComponent(bundleName, isDirectory: true)
             guard let resourceBundle = Bundle(url: resourceURL),
                   let metadataURL = resourceBundle.url(forResource: "PhoneNumberMetadata", withExtension: "json"),
                   let data = try? Data(contentsOf: metadataURL),
-                  !data.isEmpty else {
+                  !data.isEmpty,
+                  (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
                 continue
             }
-            return true
+            foundValidJSON = true
+            break
         }
-        return false
+        guard foundValidJSON else { return false }
+        if let probe = PhoneNumberMetadataProbeRegistry.probe {
+            return probe(bundle)
+        }
+        return true
     }
 
     private static func bundledSkills(in appBundleURL: URL?) -> [String] {

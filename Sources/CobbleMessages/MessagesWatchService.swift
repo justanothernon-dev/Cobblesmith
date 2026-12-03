@@ -379,6 +379,6 @@ private actor WatchSession {
     }
 
     private func write(_ frame: WatchFrame) {
-        if let line = try? SmithJSON.encodeToString(frame) { emit(line) }
+        if let line = try? SmithJSON.encodeToString(frame, full: options.full) { emit(line) }
     }
 }

@@ -90,7 +90,9 @@ struct PhotosLibraryDiscovery {
         )
         let result: SubprocessResult
         do {
-            result = try LiveSubprocessRunner().runSynchronously(invocation)
+            result = try DispatchQueue(label: "cobble.photos.spotlight").sync {
+                try LiveSubprocessRunner().runSynchronously(invocation)
+            }
         } catch SubprocessFailure.timedOut {
             throw SmithError(code: "spotlight_unavailable", message: "Spotlight search timed out.",
                              exitCode: .runtimeOrUncertainFailure)

@@ -55,10 +55,11 @@ enum CommandScope {
 
     private static func requestedAccount(_ arguments: [String]) -> String? {
         let flags = Array(arguments.prefix { $0 != "--" })
+        var selected: String?
         for (index, argument) in flags.enumerated() {
-            if argument.hasPrefix("--account=") { return String(argument.dropFirst("--account=".count)) }
-            if argument == "--account", index + 1 < flags.count { return flags[index + 1] }
+            if argument.hasPrefix("--account=") { selected = String(argument.dropFirst("--account=".count)) }
+            if argument == "--account", index + 1 < flags.count { selected = flags[index + 1] }
         }
-        return nil
+        return selected
     }
 }

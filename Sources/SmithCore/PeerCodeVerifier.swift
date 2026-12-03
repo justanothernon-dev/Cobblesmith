@@ -36,8 +36,11 @@ public struct LivePeerCodeVerifier: PeerCodeVerifier {
     private enum Policy: @unchecked Sendable {
         /// The current process carries a certificate signature: peers must satisfy its designated requirement.
         case designated(SecRequirement)
-        /// The current process is an ad-hoc debug or test binary: peers must be valid Cobblesmith or test-runner code.
-        case debug
+        /// The current process is a test runner (`xctest` / `swiftpm-testing-helper`).
+        case testRunner
+        /// The current process is an ad-hoc `cobble` / `Cobblesmith.app` binary: non-test peers must also reside
+        /// inside an owned Cobblesmith directory rather than an arbitrary temporary path.
+        case adhocLocal(selfDirectory: String?)
     }
 
     private static let policy = Result { try currentPolicy() }
@@ -58,9 +61,19 @@ public struct LivePeerCodeVerifier: PeerCodeVerifier {
                 throw PeerVerificationError.untrustedPeer(reason: "adhoc_or_unsigned_peer")
             }
             requirement = designated
-        case .debug:
+        case .testRunner:
             guard let identifier = signing.identifier, Self.isDebugIdentifier(identifier) else {
                 throw PeerVerificationError.untrustedPeer(reason: "unrecognized_peer_identifier")
+            }
+            requirement = try Self.requirement(#"identifier "\#(identifier)""#)
+        case let .adhocLocal(selfDirectory):
+            guard let identifier = signing.identifier, Self.isDebugIdentifier(identifier) else {
+                throw PeerVerificationError.untrustedPeer(reason: "unrecognized_peer_identifier")
+            }
+            if !Self.isTestRunnerIdentifier(identifier) {
+                guard Self.isTrustedAdhocLocation(signing.executablePath, selfDirectory: selfDirectory) else {
+                    throw PeerVerificationError.untrustedPeer(reason: "untrusted_adhoc_peer_location")
+                }
             }
             requirement = try Self.requirement(#"identifier "\#(identifier)""#)
         }
@@ -79,13 +92,34 @@ public struct LivePeerCodeVerifier: PeerCodeVerifier {
         }
     }
 
+    private static func isTrustedAdhocLocation(_ peerExecutablePath: String?, selfDirectory: String?) -> Bool {
+        guard let rawPeer = peerExecutablePath else { return false }
+        let resolvedPeer = URL(fileURLWithPath: rawPeer).resolvingSymlinksInPath().path
+        let peerDir = (resolvedPeer as NSString).deletingLastPathComponent
+        if let selfDirectory, peerDir == selfDirectory { return true }
+        let env = ProcessInfo.processInfo.environment
+        let home = SmithPaths.homeDirectoryURL(environment: env).resolvingSymlinksInPath().path
+        let allowedPrefixes = [
+            home + "/Applications/Cobblesmith.app/",
+            home + "/.local/opt/cobble/",
+            home + "/.local/bin/",
+            "/Applications/Cobblesmith.app/"
+        ] + (env["COBBLE_APP_BUNDLE"].map { [URL(fileURLWithPath: $0).resolvingSymlinksInPath().path + "/"] } ?? [])
+        return allowedPrefixes.contains { resolvedPeer.hasPrefix($0) }
+    }
+
     private static func currentPolicy() throws -> Policy {
         var current: SecCode?
         try check(SecCodeCopySelf([], &current), "self_code_lookup_failed")
         guard let current else { throw PeerVerificationError.untrustedPeer(reason: "self_code_lookup_failed") }
         let signing = try signingInformation(of: current)
-        // Test runners are never the shipped host, even when a toolchain ships them certificate-signed.
-        if signing.isAdhocOrUnsigned || signing.identifier.map(isTestRunnerIdentifier) == true { return .debug }
+        if signing.identifier.map(isTestRunnerIdentifier) == true { return .testRunner }
+        if signing.isAdhocOrUnsigned {
+            let selfDir = signing.executablePath.map {
+                (URL(fileURLWithPath: $0).resolvingSymlinksInPath().path as NSString).deletingLastPathComponent
+            }
+            return .adhocLocal(selfDirectory: selfDir)
+        }
         var designated: SecRequirement?
         try check(SecCodeCopyDesignatedRequirement(signing.staticCode, [], &designated),
                   "self_designated_requirement_failed")
@@ -102,6 +136,7 @@ public struct LivePeerCodeVerifier: PeerCodeVerifier {
     private struct SigningInformation {
         let staticCode: SecStaticCode
         let identifier: String?
+        let executablePath: String?
         let isAdhocOrUnsigned: Bool
     }
 
@@ -114,11 +149,14 @@ public struct LivePeerCodeVerifier: PeerCodeVerifier {
         try check(SecCodeCopySigningInformation(staticCode, flags, &raw), "signing_information_failed")
         let info = raw as? [String: Any] ?? [:]
         let identifier = info[kSecCodeInfoIdentifier as String] as? String
+        let executableURL = info[kSecCodeInfoMainExecutable as String] as? URL
         let codeFlags = (info[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
         let certificates = info[kSecCodeInfoCertificates as String] as? [Any] ?? []
         let adhoc = codeFlags & SecCodeSignatureFlags.adhoc.rawValue != 0
-        return SigningInformation(staticCode: staticCode, identifier: identifier,
-                                  isAdhocOrUnsigned: identifier == nil || adhoc || certificates.isEmpty)
+        return SigningInformation(
+            staticCode: staticCode, identifier: identifier, executablePath: executableURL?.path,
+            isAdhocOrUnsigned: identifier == nil || adhoc || certificates.isEmpty
+        )
     }
 
     private static func requirement(_ text: String) throws -> SecRequirement {

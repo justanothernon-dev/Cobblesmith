@@ -67,11 +67,16 @@ public struct PermissionHostClient: Sendable {
 
     private func connectOrLaunch() throws -> PermissionHostSocket {
         if let peer = try connectIfRunning() { return peer }
-        let launchLock = try acquireLaunchLock()
-        defer { if launchLock >= 0 { close(launchLock) } }
-        if let peer = try connectIfRunning() { return peer }
-        // One cold-start deadline covers both `/usr/bin/open` and waiting for the socket.
+        // One cold-start deadline covers lock acquisition, `/usr/bin/open`, and waiting for the socket.
         let deadline = ContinuousClock.now + launchTimeout
+        let launchLock = try acquireLaunchLock(deadline: deadline)
+        defer {
+            if launchLock >= 0 {
+                _ = flock(launchLock, LOCK_UN)
+                close(launchLock)
+            }
+        }
+        if let peer = try connectIfRunning() { return peer }
         if let spawner {
             try spawner(paths)
         } else {
@@ -89,16 +94,19 @@ public struct PermissionHostClient: Sendable {
         throw SmithError.permissionHostStartTimeout
     }
 
-    /// Serializes cold `open -n Cobblesmith.app` launches across concurrent callers in the same `$HOME`.
-    private func acquireLaunchLock() throws -> Int32 {
+    /// Serializes cold `open -n Cobblesmith.app` launches within the caller's bounded launch deadline.
+    private func acquireLaunchLock(deadline: ContinuousClock.Instant) throws -> Int32 {
         let dir = try paths.openOwnedDirectory(create: true)
         defer { close(dir) }
         let lockPath = paths.directory.appendingPathComponent(".permission-host-launch.lock").path
         let descriptor = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard descriptor >= 0 else { return -1 }
-        if flock(descriptor, LOCK_EX) != 0 {
-            close(descriptor)
-            return -1
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            if errno != EWOULDBLOCK || ContinuousClock.now >= deadline {
+                close(descriptor)
+                throw SmithError.permissionHostStartTimeout
+            }
+            Thread.sleep(forTimeInterval: 0.015)
         }
         return descriptor
     }
@@ -216,9 +224,11 @@ public struct PermissionHostClient: Sendable {
         }
         throw POSIXError(.EPROTO)
     }
+}
 
+private extension PermissionHostClient {
     // Exclude cold starters while removing stale state. Only an explicit force request takes the signal path.
-    private func cleanOrSignal(
+    func cleanOrSignal(
         force: Bool,
         onForceCleanup: (@Sendable () throws -> Void)? = nil
     ) throws -> PermissionHostStopResult {

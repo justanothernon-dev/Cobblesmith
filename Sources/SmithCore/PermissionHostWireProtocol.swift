@@ -1,5 +1,7 @@
 import Foundation
 
+private enum LaneCodingKeys: String, CodingKey { case kind, domain }
+
 public struct PermissionHostWireRequest: Codable, Sendable {
     public enum Kind: String, Codable, Sendable { case oneShot, streaming, stopHost }
     public enum Lane: Codable, Sendable, Equatable {
@@ -7,6 +9,39 @@ public struct PermissionHostWireRequest: Codable, Sendable {
         case serializedWrite(domain: String)
 
         public static var serializedWrite: Self { .serializedWrite(domain: "default") }
+
+        public init(from decoder: any Decoder) throws {
+            if let single = try? decoder.singleValueContainer(), let raw = try? single.decode(String.self) {
+                switch raw {
+                case "concurrent": self = .concurrent
+                case "serializedWrite": self = .serializedWrite(domain: "messages")
+                default:
+                    throw DecodingError.dataCorruptedError(in: single, debugDescription: "Unknown lane \(raw)")
+                }
+                return
+            }
+            let container = try decoder.container(keyedBy: LaneCodingKeys.self)
+            let kind = try container.decodeIfPresent(String.self, forKey: .kind) ?? "serializedWrite"
+            if kind == "concurrent" {
+                self = .concurrent
+            } else {
+                let domain = try container.decodeIfPresent(String.self, forKey: .domain) ?? "default"
+                self = .serializedWrite(domain: domain)
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .concurrent:
+                // Encode as v1-compatible string so stopHost and mismatch rotation succeed against an older host.
+                var single = encoder.singleValueContainer()
+                try single.encode("concurrent")
+            case let .serializedWrite(domain):
+                var container = encoder.container(keyedBy: LaneCodingKeys.self)
+                try container.encode("serializedWrite", forKey: .kind)
+                try container.encode(domain, forKey: .domain)
+            }
+        }
 
         public var rawValue: String {
             switch self {
