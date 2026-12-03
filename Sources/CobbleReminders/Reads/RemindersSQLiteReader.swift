@@ -23,22 +23,28 @@ struct RemindersSQLiteReader {
         case reminders, lists, smartLists, templates, sharees
     }
 
-    private let database: RemindersSQLiteDatabase
+    private let url: URL
     private let dates: RemindersReadDates
 
-    init(url: URL, dates: RemindersReadDates) throws {
-        database = try RemindersSQLiteDatabase(url: url)
+    init(url: URL, dates: RemindersReadDates) {
+        self.url = url
         self.dates = dates
     }
 
     func read(_ content: Content, window: RemindersWindowEvaluator?) throws -> RemindersReadSnapshot {
+        try RemindersSQLiteDatabase.withSnapshot(url: url) { try read(content, window: window, database: $0) }
+    }
+
+    private func read(
+        _ content: Content, window: RemindersWindowEvaluator?, database: RemindersSQLiteDatabase
+    ) throws -> RemindersReadSnapshot {
         let entities = try database.entityIDs()
         let lists = try database.rows("ZREMCDBASELIST", fields: Self.listFields, required: true)
         let reminders = try database.rows("ZREMCDREMINDER", fields: reminderFields(content), required: true)
         let sections = try database.rows(
             "ZREMCDBASESECTION", fields: Self.sectionFields, orderBy: ["ZCREATIONDATE", "Z_PK"]
         )
-        let objects = try loadObjects(content)
+        let objects = try loadObjects(content, database: database)
         let containers = RemindersSQLiteContainers(
             lists: lists, sections: sections, entities: entities, objects: objects, reminders: reminders
         )
@@ -60,7 +66,7 @@ struct RemindersSQLiteReader {
         return snapshot
     }
 
-    private func loadObjects(_ content: Content) throws -> [RemindersSQLiteRow] {
+    private func loadObjects(_ content: Content, database: RemindersSQLiteDatabase) throws -> [RemindersSQLiteRow] {
         var fields = ["Z_PK", "Z_ENT", "ZNAME", "ZCKIDENTIFIER"]
         if content == .reminders || content == .sharees {
             fields += RemindersSQLiteMetadata.objectFields

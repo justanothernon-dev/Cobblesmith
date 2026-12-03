@@ -15,49 +15,28 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import Darwin
 import Foundation
 import SmithCore
-import SQLite3
+import SmithSQLite
 
 /// Each operation owns its connection and reads one consistent view of the main file and WAL.
 struct PhotosSQLiteStore {
-    private let handle: OpaquePointer
+    private static let policy = SmithSQLitePolicy(
+        busyTimeoutMilliseconds: 100, maxBusyRetries: 1, retryBackoffMilliseconds: 50
+    )
+
+    private let connection: SmithSQLiteConnection
 
     static func read<T>(library: URL, _ body: (Self) throws -> T) throws -> T {
-        let path = library.appendingPathComponent("database/Photos.sqlite").path
-        do {
-            return try snapshot(path: path, body)
-        } catch let error as SmithError where error.code == "photos_database_busy" {
-            Thread.sleep(forTimeInterval: 0.05)
-            return try snapshot(path: path, body)
-        }
+        try snapshot(path: library.appendingPathComponent("database/Photos.sqlite").path, body)
     }
 
     static func snapshot<T>(path: String, _ body: (Self) throws -> T) throws -> T {
-        guard access(path, R_OK) == 0 else {
-            let reason = errno
-            if reason == EACCES || reason == EPERM { throw permissionError }
-            if reason == ENOENT || reason == ENOTDIR {
-                throw SmithError(code: "not_found", message: "Photo Library database not found.", exitCode: .notFound)
-            }
-            throw SmithError(code: "photos_database_unavailable", message: "Cannot access the Photo Library database.",
-                              exitCode: .runtimeOrUncertainFailure)
+        do {
+            return try SmithSQLiteDatabase.withSnapshot(at: path, policy: policy) { try body(Self(connection: $0)) }
+        } catch let error as SmithSQLiteError {
+            throw translate(error)
         }
-        var database: OpaquePointer?
-        let result = sqlite3_open_v2(path, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil)
-        defer { sqlite3_close(database) }
-        guard result == SQLITE_OK, let database else { throw failure(result, database) }
-        guard sqlite3_db_readonly(database, "main") == 1 else {
-            throw SmithError(code: "photos_database_not_readonly", message: "A read-only connection is required.",
-                              exitCode: .permissionOrGuardBlocked)
-        }
-        let store = Self(handle: database)
-        try store.check(sqlite3_busy_timeout(database, 100))
-        try store.check(sqlite3_exec(database, "PRAGMA query_only = ON; BEGIN DEFERRED;", nil, nil, nil))
-        let value = try body(store)
-        try store.check(sqlite3_exec(database, "COMMIT", nil, nil, nil))
-        return value
     }
 
     func rows<T>(_ sql: String, _ bindings: [String] = [], map: (PhotoSQLRow) throws -> T) throws -> [T] {
@@ -67,31 +46,11 @@ struct PhotosSQLiteStore {
     }
 
     func columns(in table: String) throws -> Set<String> {
-        Set(try rows("SELECT name FROM pragma_table_xinfo(?)", [table]) { $0.string("name") }.compactMap { $0 })
+        try connection.columns(in: table)
     }
 
     func forEachRow(_ sql: String, _ bindings: [String] = [], _ visit: (PhotoSQLRow) throws -> Void) throws {
-        var statement: OpaquePointer?
-        try check(sqlite3_prepare_v2(handle, sql, -1, &statement, nil))
-        defer { sqlite3_finalize(statement) }
-        guard let statement else { throw Self.failure(SQLITE_ERROR, handle) }
-        for (index, value) in bindings.enumerated() {
-            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-            try check(sqlite3_bind_text(statement, Int32(index + 1), value, Int32(value.utf8.count), transient))
-        }
-        let row = PhotoSQLRow(statement)
-        while true {
-            let status = sqlite3_step(statement)
-            switch status {
-            case SQLITE_ROW: try visit(row)
-            case SQLITE_DONE: return
-            default: throw Self.failure(status, handle)
-            }
-        }
-    }
-
-    private func check(_ code: Int32) throws {
-        guard code == SQLITE_OK else { throw Self.failure(code, handle) }
+        try connection.forEachRow(sql, bindings: bindings.map(SmithSQLiteValue.text)) { try visit(PhotoSQLRow($0)) }
     }
 
     private static var permissionError: SmithError {
@@ -100,59 +59,70 @@ struct PhotosSQLiteStore {
                     remediation: "Enable Full Disk Access for the app running cobble.")
     }
 
-    private static func failure(_ code: Int32, _ database: OpaquePointer?) -> SmithError {
-        let systemError = database.map(sqlite3_system_errno)
-        if systemError == EACCES || systemError == EPERM || code == SQLITE_PERM || code == SQLITE_AUTH {
+    private static func translate(_ error: SmithSQLiteError) -> SmithError {
+        switch error {
+        case .permissionDenied:
             return permissionError
-        }
-        if code == SQLITE_BUSY {
+        case .notFound:
+            return SmithError(code: "not_found", message: "Photo Library database not found.", exitCode: .notFound)
+        case .notReadOnly:
+            return SmithError(code: "photos_database_not_readonly", message: "A read-only connection is required.",
+                              exitCode: .permissionOrGuardBlocked)
+        case .busy:
             return SmithError(code: "photos_database_busy", message: "The Photo Library database is busy.",
                               exitCode: .runtimeOrUncertainFailure)
+        case let .unavailable(_, _, sqliteCode, _) where sqliteCode == nil:
+            return SmithError(code: "photos_database_unavailable", message: "Cannot access the Photo Library database.",
+                              exitCode: .runtimeOrUncertainFailure)
+        case let .unavailable(_, _, sqliteCode, _):
+            return unreadable(sqliteCode ?? 0)
+        case let .readOnlyViolation(code, _), let .queryFailed(code, _):
+            return unreadable(code)
         }
-        return SmithError(code: "photos_database_error", message: "Could not read the Photo Library (SQLite \(code)).",
-                          exitCode: .runtimeOrUncertainFailure)
+    }
+
+    private static func unreadable(_ code: Int32) -> SmithError {
+        SmithError(code: "photos_database_error", message: "Could not read the Photo Library (SQLite \(code)).",
+                   exitCode: .runtimeOrUncertainFailure)
     }
 }
 
-/// Column names are resolved once at prepare time. Values are copied before stepping again.
+/// Typed accessors over a copied `SmithSQLiteRow`.
 struct PhotoSQLRow {
-    private let statement: OpaquePointer
-    private let columns: [String: Int32]
+    private let row: SmithSQLiteRow
 
-    init(_ statement: OpaquePointer) {
-        self.statement = statement
-        columns = Dictionary(uniqueKeysWithValues: (0..<sqlite3_column_count(statement)).map {
-            (String(cString: sqlite3_column_name(statement, $0)), $0)
-        })
+    init(_ row: SmithSQLiteRow) {
+        self.row = row
     }
 
     func string(_ name: String) -> String? {
-        guard let index = columns[name], let value = sqlite3_column_text(statement, index) else { return nil }
-        return String(bytes: UnsafeBufferPointer(start: value, count: Int(sqlite3_column_bytes(statement, index))),
-                      encoding: .utf8)
+        switch row.value(name) {
+        case let .text(text): text
+        case let .integer(number): String(number)
+        case let .real(number): String(number)
+        default: nil
+        }
     }
 
     func integer(_ name: String) -> Int? {
-        integer64(name).map(Int.init)
+        row.int64(name).map(Int.init)
     }
 
     func integer64(_ name: String) -> Int64? {
-        guard let index = columns[name], sqlite3_column_type(statement, index) == SQLITE_INTEGER else { return nil }
-        return sqlite3_column_int64(statement, index)
+        row.int64(name)
     }
 
     func number(_ name: String) -> Double? {
-        guard let index = columns[name], sqlite3_column_type(statement, index) != SQLITE_NULL else { return nil }
-        return sqlite3_column_double(statement, index)
+        row.double(name)
     }
 
     func date(_ name: String) -> Date? {
-        number(name).map(Date.init(timeIntervalSinceReferenceDate:))
+        row.dateSinceReferenceDate(name)
     }
 
     func blob(_ name: String) -> Data? {
-        guard let index = columns[name], let bytes = sqlite3_column_blob(statement, index) else { return nil }
-        return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, index)))
+        guard case let .blob(bytes) = row.value(name), !bytes.isEmpty else { return nil }
+        return bytes
     }
 }
 struct PhotosCatalog {
