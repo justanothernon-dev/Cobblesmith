@@ -64,6 +64,20 @@ public struct SmithEnvelope<Meta: Encodable & Sendable, Item: Encodable & Sendab
     }
 }
 
+/// Declares output-model keys whose `false` booleans, empty arrays, or empty strings
+/// carry domain meaning and must survive compact JSON encoding.
+public protocol SmithJSONModel {
+    static var preservedFalseKeys: Set<String> { get }
+    static var preservedEmptyArrayKeys: Set<String> { get }
+    static var preservedEmptyKeys: Set<String> { get }
+}
+
+public extension SmithJSONModel {
+    static var preservedFalseKeys: Set<String> { [] }
+    static var preservedEmptyArrayKeys: Set<String> { [] }
+    static var preservedEmptyKeys: Set<String> { [] }
+}
+
 /// Compact plain-JSON encoder that preserves top-level envelope keys while omitting
 /// empty strings, empty arrays, nulls, and false booleans from nested object properties.
 public enum SmithJSON {
@@ -71,10 +85,12 @@ public enum SmithJSON {
 
     public static func encode<Value: Encodable>(
         _ value: Value,
+        full: Bool = false,
         preservingFalseFor keys: Set<String> = [],
         preservingEmptyArraysFor emptyArrayKeys: Set<String> = [],
         preservingEmptyFor emptyKeys: Set<String> = []
     ) throws -> Data {
+        _ = full
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let rawData = try encoder.encode(value)
@@ -89,12 +105,14 @@ public enum SmithJSON {
 
     public static func encodeToString<Value: Encodable>(
         _ value: Value,
+        full: Bool = false,
         preservingFalseFor keys: Set<String> = [],
         preservingEmptyArraysFor emptyArrayKeys: Set<String> = [],
         preservingEmptyFor emptyKeys: Set<String> = []
     ) throws -> String {
         let data = try encode(
             value,
+            full: full,
             preservingFalseFor: keys,
             preservingEmptyArraysFor: emptyArrayKeys,
             preservingEmptyFor: emptyKeys
