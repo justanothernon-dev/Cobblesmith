@@ -1,4 +1,5 @@
-@testable import SmithCore
+import Foundation
+@testable import SmithIdentity
 import Testing
 
 struct ContactResolverUnitTests {
@@ -172,5 +173,106 @@ struct ContactResolverUnitTests {
             }
         }
         #expect(store.enumerateCallCount == 1)
+    }
+
+    @Test("Phone number normalization formats E.164 and rejects invalid input")
+    func phoneNumberNormalization() {
+        #expect(SmithIdentity.canParseSamplePhoneNumber("+1 (415) 555-2671") == "+14155552671")
+        #expect(SmithIdentity.canParseSamplePhoneNumber("not-a-phone-number") == nil)
+    }
+
+    @Test("PhoneNumberKit metadata loader resolves Contents/Resources without Bundle.module trap")
+    func phoneNumberMetadataResolvesFromAppContentsResources() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cobble-pnk-bundle-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let emptyApp = tempRoot.appendingPathComponent("Empty.app", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: emptyApp.appendingPathComponent("Contents/Resources", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        try Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict>
+        <key>CFBundleIdentifier</key><string>dev.cobblesmith.Empty</string>
+        </dict></plist>
+        """.utf8).write(to: emptyApp.appendingPathComponent("Contents/Info.plist"))
+
+        let emptyBundle = try #require(Bundle(url: emptyApp))
+        #expect(
+            SmithIdentity.canParseSamplePhoneNumber(
+                "+14155552671",
+                in: emptyBundle,
+                allowModuleFallback: false
+            ) == nil
+        )
+    }
+
+    @Test("ContactResolver indexes display-name, given/family-name, and nickname tokens")
+    func contactResolverIndexesFullNameAndNicknameTokens() throws {
+        let store = FixtureContactStore(
+            status: .granted,
+            cards: [
+                ContactCard(
+                    id: "card-mary",
+                    displayName: "Mary Jane Watson",
+                    givenName: "Mary Jane",
+                    familyName: "Watson",
+                    nickname: "Captain Ace",
+                    phoneHandles: ["+14155552671"]
+                ),
+                ContactCard(
+                    id: "card-hidden",
+                    displayName: "Hidden Person",
+                    phoneHandles: ["+14155552672"]
+                )
+            ]
+        )
+        let resolver = ContactResolver(store: store)
+
+        #expect(try resolver.resolveByName("Mary").id == "card-mary")
+        #expect(try resolver.resolveByName("Ace").id == "card-mary")
+        #expect(try resolver.resolveByName("Hidden").id == "card-hidden")
+    }
+
+    @Test func sharedResolverUsesOneCatalogWhenAnEmailLookupComesFirst() throws {
+        let email = "fixture@example.invalid"
+        let store = FixtureContactStore(cards: [
+            ContactCard(id: "card-a", displayName: "Fixture", emailHandles: [email])
+        ])
+        let resolver = ContactResolver(store: store, preferTargetedEmailLookups: false)
+
+        #expect(try resolver.resolveHandle(email).contact?.id == "card-a")
+        #expect(try resolver.searchByName("Fixture") == resolver.allCards())
+        #expect(store.enumerateCallCount == 1)
+        #expect(store.targetedEmailLookups.isEmpty)
+    }
+
+    @Test func allCardsRequiresContactsPermission() throws {
+        let store = FixtureContactStore(status: .denied)
+        let resolver = ContactResolver(store: store)
+        do {
+            _ = try resolver.allCards()
+            Issue.record("Expected Contacts permission failure.")
+        } catch let error as SmithError {
+            #expect(error.code == "contacts_permission_required")
+            #expect(error.exitCode == .permissionOrGuardBlocked)
+        }
+        #expect(store.enumerateCallCount == 0)
+    }
+
+    @Test("ContactCard decodes legacy payloads missing labeledPhones and labeledEmails")
+    func contactCardDecodesLegacyPayload() throws {
+        let json = """
+        {"id":"c1","displayName":"Alex Rivera","givenName":"Alex","familyName":"Rivera",
+         "nickname":"","organizationName":"","phoneHandles":["+15550101"],"emailHandles":["alex@example.com"]}
+        """
+        let decoded = try JSONDecoder().decode(ContactCard.self, from: Data(json.utf8))
+        #expect(decoded.phoneHandles == ["+15550101"])
+        #expect(decoded.emailHandles == ["alex@example.com"])
+        #expect(decoded.labeledPhones.map(\.value) == ["+15550101"])
+        #expect(decoded.labeledEmails.map(\.value) == ["alex@example.com"])
     }
 }

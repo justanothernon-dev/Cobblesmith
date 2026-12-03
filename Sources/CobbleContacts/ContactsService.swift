@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Service facade for Contact Card reads, duplicate scans, and verified writes.
 public struct ContactsService: Sendable {

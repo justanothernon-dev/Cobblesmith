@@ -1,21 +1,28 @@
+import CobbleReminders
 import Foundation
 import SmithCore
+import SmithIdentity
 import Testing
 
 struct RemindersPermissionsUnitTests {
+    private let registry = DomainRegistry(descriptors: [CobbleRemindersDomain.descriptor])
+
     private func environment(_ status: RemindersAccessStatus, interactive: Bool = false) -> FixtureSystemEnvironment {
         FixtureSystemEnvironment(snapshot: SystemSnapshot(
             bundleIdentifier: nil, appBundlePath: nil, executionMode: .direct, signatureKind: .localCertificate,
             signingIdentity: nil, entitlements: [], permissions: PermissionSummary(
-                contacts: .granted, reminders: status, fullDiskAccess: .granted,
-                accessibility: .granted, automation: .granted
+                contacts: .granted, fullDiskAccess: .granted,
+                accessibility: .granted, automation: .granted,
+                extra: ["reminders": status.rawValue]
             ), phoneNumberMetadataReady: true, bundledSkills: []
-        ), isInteractiveTTY: interactive, remindersAfterPrompt: .denied)
+        ), isInteractiveTTY: interactive, afterPromptValues: ["reminders": RemindersAccessStatus.denied.rawValue])
     }
 
     @Test func directDoctorGivesOneActionForEachAccessState() throws {
         for status in [RemindersAccessStatus.notDetermined, .writeOnly, .denied, .restricted] {
-            let report = try DoctorService(environment: environment(status)).evaluate(executionMode: .direct)
+            let report = try DoctorService(
+                environment: environment(status), registry: registry
+            ).evaluate(executionMode: .direct)
             let expected = status == .notDetermined ? "cobble authorize --direct" : "Privacy & Security > Reminders"
             #expect(report.remediations.count == 1)
             #expect(report.remediations.first?.contains(expected) == true)
@@ -25,14 +32,14 @@ struct RemindersPermissionsUnitTests {
     @Test func redirectedAuthorizeLeavesRemindersUndetermined() {
         let fixture = environment(.notDetermined)
         #expect(throws: SmithError.self) {
-            try AuthorizeService(environment: fixture).authorize(executionMode: .direct)
+            try AuthorizeService(environment: fixture, registry: registry).authorize(executionMode: .direct)
         }
         #expect(fixture.requestRemindersCallCount == 0)
     }
 
     @Test func deniedPromptReportsOneManualStep() throws {
         let fixture = environment(.notDetermined, interactive: true)
-        let report = try AuthorizeService(environment: fixture).authorize(executionMode: .direct)
+        let report = try AuthorizeService(environment: fixture, registry: registry).authorize(executionMode: .direct)
         #expect(report.remindersPrompted)
         #expect(report.after.reminders == .denied)
         #expect(report.manualSteps.count == 1)
@@ -45,7 +52,7 @@ struct RemindersPermissionsUnitTests {
         defer { try? FileManager.default.removeItem(at: url) }
         try Data(#"{"reminders":{"excludeList":["Archive"]}}"#.utf8).write(to: url)
         #expect {
-            _ = try SmithConfigLoader.load(from: url)
+            _ = try SmithConfigLoader.load(from: url, registry: registry)
         } throws: { ($0 as? SmithError)?.code == "invalid_config" }
     }
 }

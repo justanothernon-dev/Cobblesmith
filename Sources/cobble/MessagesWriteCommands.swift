@@ -3,7 +3,11 @@ import Foundation
 import SmithCore
 import CobbleMessages
 
-private let receiptBooleans: Set<String> = ["markedRead", "retrySafe", "created", "wasRunning"]
+private struct WriteHostErrorEnvelope: Encodable, Sendable, SmithJSONModel {
+    static let preservedFalseKeys: Set<String> = ["local", "retrySafe"]
+    static let preservedEmptyArrayKeys: Set<String> = ["handles"]
+    let error: SmithErrorPayload
+}
 
 struct MessagesWriteFlags: ParsableArguments {
     @Flag(inversion: .prefixedNo, help: "Preview the write without sending.")
@@ -85,24 +89,22 @@ struct WriteInvocation: Sendable {
     let primary: Bool
     let dryRun: Bool
     let markRead: Bool
+    let full: Bool
 
-    init(_ action: WriteAction, flags: MessagesWriteFlags, config: SmithConfig) {
+    init(_ action: WriteAction, flags: MessagesWriteFlags, config: SmithConfig, full: Bool = false) {
         self.action = action
         let envPrimary = ProcessInfo.processInfo.environment["COBBLE_MESSAGES_PRIMARY_INSTANCE"] == "1"
         primary = flags.primaryInstance || config.messages.primaryInstance || envPrimary
         dryRun = flags.dryRun ?? config.messages.defaultDryRun
         markRead = flags.markRead ?? config.messages.autoMarkRead
+        self.full = full
     }
 
     static func errorResult(for error: any Error) -> PermissionHostOneShotResult {
         let failure = error as? SmithError
             ?? SmithError(code: "write_host_error", message: error.localizedDescription)
-        let envelope = SmithErrorEnvelope(error: failure)
-        let stdout = (try? SmithJSON.encodeToString(
-            envelope,
-            preservingFalseFor: ["retrySafe"],
-            preservingEmptyArraysFor: ["handles"]
-        )) ?? "{}"
+        let envelope = WriteHostErrorEnvelope(error: failure.payload)
+        let stdout = (try? SmithJSON.encodeToString(envelope)) ?? "{}"
         return .init(exitCode: failure.exitCode.rawValue, stdout: Data((stdout + "\n").utf8), stderr: Data())
     }
 
@@ -112,7 +114,7 @@ struct WriteInvocation: Sendable {
             + "Inspect Messages before retrying."
         let receipts = disconnectedReceipts(hint: hint)
         let envelope = SmithResponseEnvelope(meta: meta, results: receipts)
-        let json = try SmithJSON.encodeToString(envelope, preservingFalseFor: receiptBooleans)
+        let json = try SmithJSON.encodeToString(envelope, full: full)
         return .init(exitCode: SmithExitCode.runtimeOrUncertainFailure.rawValue,
                      stdout: Data((json + "\n").utf8), stderr: Data())
     }
@@ -182,7 +184,7 @@ struct WriteInvocation: Sendable {
             output = try await advanced.notifyAnyway(.init(target: target, dryRun: dryRun))
         }
         let envelope = SmithResponseEnvelope(meta: output.meta, results: output.results)
-        let json = try SmithJSON.encodeToString(envelope, preservingFalseFor: receiptBooleans)
+        let json = try SmithJSON.encodeToString(envelope, full: full)
         return .init(exitCode: output.exitCode.rawValue, stdout: Data((json + "\n").utf8), stderr: Data())
     }
 }

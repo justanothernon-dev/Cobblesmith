@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import SmithCore
+import SmithIdentity
 import CobbleReminders
 
 struct RemindersCLI: ParsableCommand {
@@ -37,23 +38,20 @@ extension RemindersReadCommandProtocol {
             config: config.reminders
         )
         let result = try execute(service)
-        return try render(
-            meta: result.meta,
-            results: result.results,
-            exitCode: result.exitCode,
-            preservingFalseFor: RemindersCLI.readFalseKeys,
-            preservingEmptyArraysFor: ["subtasks"]
-        )
+        return try render(meta: result.meta, results: result.results, exitCode: result.exitCode)
     }
 }
 
-protocol RemindersWriteCommandProtocol: WarmHostCommand {
+protocol RemindersWriteCommandProtocol: WarmHostCommand, ScopeLevelDeclaring {
     var dryRun: Bool { get }
     func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput
 }
 
 extension RemindersWriteCommandProtocol {
-    var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
+    var scopeLevel: String { "rw" }
+    var executionLane: PermissionHostWireRequest.Lane {
+        dryRun ? .concurrent : .writeLane(of: CobbleRemindersDomain.descriptor)
+    }
 
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -67,12 +65,6 @@ extension RemindersWriteCommandProtocol {
             config: config.reminders
         )
         let result = try await execute(service, host: host)
-        return try render(
-            meta: result.meta,
-            results: result.results,
-            exitCode: result.exitCode,
-            preservingFalseFor: RemindersWriteOutput.preservedFalseKeys,
-            preservingEmptyArraysFor: ["committedFields"]
-        )
+        return try render(meta: result.meta, results: result.results, exitCode: result.exitCode)
     }
 }

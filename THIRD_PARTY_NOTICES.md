@@ -4,7 +4,7 @@ Cobblesmith is licensed under the MIT License (see [LICENSE](LICENSE)). This fil
 
 ## Swift Package Dependencies
 
-- **PhoneNumberKit** (`https://github.com/PhoneNumberKit/PhoneNumberKit`, `5.0.15`) — MIT License (linked in `SmithCore`, with `PhoneNumberKit_PhoneNumberKit.bundle` metadata packaged inside `Cobblesmith.app` and beside the standalone CLI).
+- **PhoneNumberKit** (`https://github.com/PhoneNumberKit/PhoneNumberKit`, `5.0.15`) — MIT License (linked in `SmithIdentity`, with `PhoneNumberKit_PhoneNumberKit.bundle` metadata packaged inside `Cobblesmith.app` and beside the standalone CLI).
 - **platform-imessage** (`https://github.com/beeper/platform-imessage`, pinned exactly to `0.26.2`) — MIT License per its `license.txt` and `readme.md` (its `IMessage` and `PlatformSDK` products are linked in `CobbleMessages`, which transitively link `BetterSwiftAX` and `ExceptionCatcher`).
 - **BetterSwiftAX** (`https://github.com/beeper/BetterSwiftAX`, `0.3.0`) — MIT License (transitive dependency of `beeper/platform-imessage`).
 - **ExceptionCatcher** (`https://github.com/sindresorhus/ExceptionCatcher`, `2.2.1`) — MIT License (transitive dependency of `beeper/platform-imessage`).
@@ -13,6 +13,7 @@ Cobblesmith is licensed under the MIT License (see [LICENSE](LICENSE)). This fil
 - **SwiftLintPlugins** (`https://github.com/SimplyDanny/SwiftLintPlugins`) — MIT License (build-time plugin; not linked into compiled binaries).
 - **FluidAudio** (`https://github.com/FluidInference/FluidAudio`, `0.18.4+`, resolved to `0.18.5`) uses the Apache License 2.0. `CobbleTranscription` links it with Swift 6.2 `traits: ["Diarizer"]`, excluding the copyleft `LuxTtsG2pResources` and the prebuilt Rust `NemoTextProcessing.xcframework`. FluidAudio's `ThirdPartyLicenses/` records the bundled diarization dependencies, fastcluster (BSD-2-Clause) and VBx (Apache-2.0).
 - **TSRP** (`https://github.com/mattt/TSRP`, `0.1.2`) uses the MIT License. `CobbleTranscription` links TSRP for read-only access to Voice Memos.
+- **swift-subprocess** (`https://github.com/swiftlang/swift-subprocess`, `1.0.2+`) — Apache License 2.0 (linked in `SmithSubprocess`, used by `cobble` and `CobblePhotos` for deadline-bounded child processes).
 
 ### PhoneNumberKit License
 
@@ -410,6 +411,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
+
+## Adapted Reference Patterns (SmithSQLite)
+
+`SmithSQLite` adapts strictly read-only SQLite connection, snapshot, and schema discovery patterns from these upstream repositories, without linking either as a package dependency:
+
+- **tijs/ladder** (`https://github.com/tijs/ladder`, `e48e8e800596bbb7529cd6b279bd76cf5dbc3f7a`) — Apache License 2.0 (`LadderKit`). Modified adaptations for read-only snapshot transactions and schema inspection live in `Sources/SmithSQLite/SmithSQLite.swift`, carrying a notice that Cobblesmith changed them (Apache-2.0 §4; full license text retained under *tijs/ladder (LadderKit) License* below).
+- **omarshahine/apple-pim** (`https://github.com/omarshahine/apple-pim`, commit `ac0bcb57edc43c36242a73df81045ecac934cfb0`) — MIT License. Read-only connection and cached table-column discovery patterns (full license text retained under *omarshahine/apple-pim MIT License* below).
 
 ## Adapted Reference Patterns (CobblePhotos)
 

@@ -232,7 +232,7 @@ case "$sign_identity" in
         codesign --force --deep --sign - --identifier "$bundle_id" "$staged_app"
         ;;
     'Developer ID Application'*)
-        signing_args=(--force --options runtime --timestamp --entitlements
+        signing_args=(--force --options runtime --timestamp --identifier "$bundle_id" --entitlements
             "$source_root/Packaging/Cobblesmith.entitlements" --sign "$sign_identity")
         codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_app"
         ;;

@@ -1,72 +1,47 @@
 import Foundation
 import SmithCore
-import SQLite3
+import SmithSQLite
 
-// Read-only connection and schema discovery adapted from apple-pim (MIT License).
-// Copyright (c) 2025 Omar Shahine.
+// Read-only access is provided by SmithSQLite (adapted from apple-pim, MIT License, Copyright (c) 2025 Omar Shahine).
 final class RemindersSQLiteDatabase {
-    private let connection: OpaquePointer
-    private var schema: [String: Set<String>] = [:]
+    private static let policy = SmithSQLitePolicy(
+        busyTimeoutMilliseconds: 1_000, maxBusyRetries: 2, retryBackoffMilliseconds: 50
+    )
+    private static let schemaStatus: Int32 = 17
 
-    init(url: URL) throws {
-        var handle: OpaquePointer?
-        let status = sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil)
-        let posixErr = errno
-        guard status == SQLITE_OK, let handle else {
-            if let handle { sqlite3_close(handle) }
-            let accessDenied = status == SQLITE_PERM
-                || (status == SQLITE_CANTOPEN && (posixErr == EPERM || posixErr == EACCES))
-            throw Self.failure(status, accessDenied: accessDenied)
-        }
-        connection = handle
-        sqlite3_busy_timeout(handle, 1_000)
-        try query("PRAGMA query_only = 1")
-        try query("BEGIN")
+    private let connection: SmithSQLiteConnection
+
+    private init(connection: SmithSQLiteConnection) {
+        self.connection = connection
     }
 
-    deinit {
-        sqlite3_close(connection)
+    static func withSnapshot<T>(url: URL, _ body: (RemindersSQLiteDatabase) throws -> T) throws -> T {
+        do {
+            return try SmithSQLiteDatabase.withSnapshot(at: url.path, policy: policy) { try body(Self(connection: $0)) }
+        } catch let error as SmithSQLiteError {
+            throw translate(error)
+        }
     }
 
     @discardableResult
     func query(_ sql: String) throws -> [RemindersSQLiteRow] {
-        var prepared: OpaquePointer?
-        let status = sqlite3_prepare_v2(connection, sql, -1, &prepared, nil)
-        guard status == SQLITE_OK, let statement = prepared else { throw Self.failure(status) }
-        defer { sqlite3_finalize(statement) }
-        let indices = 0..<sqlite3_column_count(statement)
-        let names = indices.map { String(cString: sqlite3_column_name(statement, $0)) }
-        var rows: [RemindersSQLiteRow] = []
-        var step = sqlite3_step(statement)
-        while step == SQLITE_ROW {
+        try connection.query(sql) { row in
             var values: [String: RemindersSQLiteValue] = [:]
-            for index in indices {
-                values[names[Int(index)]] = Self.value(statement, index)
+            for (index, name) in row.columnNames.enumerated() {
+                switch row.value(at: index) {
+                case .null: values[name] = nil
+                case let .integer(number): values[name] = .integer(number)
+                case let .real(number): values[name] = .real(number)
+                case let .text(text): values[name] = .text(text)
+                case let .blob(bytes): values[name] = .blob(bytes)
+                }
             }
-            rows.append(RemindersSQLiteRow(values: values))
-            step = sqlite3_step(statement)
-        }
-        guard step == SQLITE_DONE else { throw Self.failure(step) }
-        return rows
-    }
-
-    private static func value(_ statement: OpaquePointer, _ index: Int32) -> RemindersSQLiteValue? {
-        switch sqlite3_column_type(statement, index) {
-        case SQLITE_INTEGER: .integer(sqlite3_column_int64(statement, index))
-        case SQLITE_FLOAT: .real(sqlite3_column_double(statement, index))
-        case SQLITE_TEXT: sqlite3_column_text(statement, index).map { .text(String(cString: $0)) }
-        case SQLITE_BLOB: sqlite3_column_blob(statement, index).map {
-            .blob(Data(bytes: $0, count: Int(sqlite3_column_bytes(statement, index))))
-        }
-        default: nil
+            return RemindersSQLiteRow(values: values)
         }
     }
 
     func columns(_ table: String) throws -> Set<String> {
-        if let cached = schema[table] { return cached }
-        let columns = Set(try query("SELECT name FROM pragma_table_info('\(table)')").compactMap { $0.text("name") })
-        schema[table] = columns
-        return columns
+        try connection.columns(in: table)
     }
 
     func rows(
@@ -74,7 +49,7 @@ final class RemindersSQLiteDatabase {
     ) throws -> [RemindersSQLiteRow] {
         let available = try columns(table)
         guard !available.isEmpty else {
-            if required { throw Self.failure(SQLITE_SCHEMA) }
+            if required { throw Self.failure(Self.schemaStatus) }
             return []
         }
         let selected = fields.filter(available.contains)
@@ -91,6 +66,19 @@ final class RemindersSQLiteDatabase {
             if let identifier = row.integer("Z_ENT") { entities[identifier] = row.text("Z_NAME") }
         }
         return entities
+    }
+
+    private static func translate(_ error: SmithSQLiteError) -> SmithError {
+        switch error {
+        case let .permissionDenied(_, sqliteCode):
+            failure(sqliteCode ?? 0, accessDenied: true)
+        case let .busy(code, _), let .readOnlyViolation(code, _), let .queryFailed(code, _):
+            failure(code)
+        case let .unavailable(_, _, code, _):
+            failure(code ?? 0)
+        case .notFound, .notReadOnly:
+            failure(0)
+        }
     }
 
     private static func failure(_ status: Int32, accessDenied: Bool = false) -> SmithError {

@@ -1,7 +1,6 @@
 import ArgumentParser
 import SmithCore
-import CobbleMessages
-import CobbleReminders
+import SmithIdentity
 
 struct Doctor: WarmHostCommand {
     static let configuration = CommandConfiguration(
@@ -18,17 +17,9 @@ struct Doctor: WarmHostCommand {
     ) throws -> PermissionHostOneShotResult {
         let report = try DoctorService(
             environment: environment,
-            remindersHealthProvider: { RemindersRuntimeBridge.probeHealth() },
-            orphanedMessagesProvider: { LiveWriteHostRuntime().detectOrphanedSecondaryPIDs() }
+            registry: .shared
         ).evaluate(executionMode: executionMode)
-        return try response(
-            [report],
-            contactsAccess: report.permissions.contacts,
-            preservingFalseFor: [
-                "healthy", "phoneNumberMetadataReady", "frameworkLoaded",
-                "remStoreInstantiated", "saveCalled", "available"
-            ]
-        )
+        return try response([report], contactsAccess: report.permissions.contacts)
     }
 }
 
@@ -58,12 +49,6 @@ struct Authorize: WarmHostCommand {
             }
             report = try service.authorize(executionMode: executionMode)
         }
-        return try response(
-            [report],
-            contactsAccess: report.after.contacts,
-            preservingFalseFor: [
-                "contactsPrompted", "calendarsPrompted", "remindersPrompted", "photosPrompted", "accessibilityPrompted"
-            ]
-        )
+        return try response([report], contactsAccess: report.after.contacts)
     }
 }

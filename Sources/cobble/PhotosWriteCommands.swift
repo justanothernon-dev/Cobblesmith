@@ -2,8 +2,19 @@ import ArgumentParser
 import SmithCore
 import CobblePhotos
 
+protocol PhotosWriteCommand: PhotosHostCommand, ScopeLevelDeclaring {
+    var dryRun: Bool { get }
+}
+
+extension PhotosWriteCommand {
+    var scopeLevel: String { "rw" }
+    var executionLane: PermissionHostWireRequest.Lane {
+        dryRun ? .concurrent : .writeLane(of: CobblePhotosDomain.descriptor)
+    }
+}
+
 extension PhotosCLI {
-    struct Import: PhotosHostCommand {
+    struct Import: PhotosWriteCommand {
         static let configuration = CommandConfiguration(
             commandName: "import",
             abstract: "Import Media Assets into the System Photo Library with automatic pairing and duplicate checks."
@@ -15,8 +26,6 @@ extension PhotosCLI {
         @Flag(help: "Import each passed file individually without Live or RAW+JPEG pairing.") var noPair = false
         @Flag(help: "Import even when a matching Media Asset already exists.") var allowDuplicate = false
         @Flag(help: "Preview grouping and duplicate matches without writing.") var dryRun = false
-
-        var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -36,7 +45,7 @@ extension PhotosCLI {
         }
     }
 
-    struct Edit: PhotosHostCommand {
+    struct Edit: PhotosWriteCommand {
         static let configuration = CommandConfiguration(
             abstract: "Update Media Asset metadata in the System Photo Library."
         )
@@ -57,8 +66,6 @@ extension PhotosCLI {
         var removeKeywords: [String] = []
         @Flag(help: "Clear all keywords.") var clearKeywords = false
         @Flag(help: "Preview before/after metadata changes without writing.") var dryRun = false
-
-        var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
 
         var requiresLocalValidation: Bool { title != nil }
 
@@ -84,11 +91,7 @@ extension PhotosCLI {
                 dryRun: dryRun,
                 libraryPath: selection.path(host)
             ))
-            return try render(
-                meta: output.meta, results: output.results, exitCode: output.exitCode,
-                preservingFalseFor: ["isSystemLibrary", "dryRun", "isFavorite", "isHidden"],
-                preservingEmptyArraysFor: ["results", "changedFields", "keywords"]
-            )
+            return try render(meta: output.meta, results: output.results, exitCode: output.exitCode)
         }
     }
 
@@ -101,14 +104,12 @@ extension PhotosCLI {
     }
 }
 
-struct PhotosAlbumCreate: PhotosHostCommand {
+struct PhotosAlbumCreate: PhotosWriteCommand {
     static let configuration = CommandConfiguration(commandName: "create", abstract: "Create a user Album.")
     @OptionGroup var options: CobbleOptions
     @OptionGroup var selection: PhotosCLI.LibraryOption
     @Argument(help: "Title of the new user Album.") var title: String
     @Flag(help: "Preview creation without writing.") var dryRun = false
-
-    var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
 
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -121,15 +122,13 @@ struct PhotosAlbumCreate: PhotosHostCommand {
     }
 }
 
-struct PhotosAlbumAdd: PhotosHostCommand {
+struct PhotosAlbumAdd: PhotosWriteCommand {
     static let configuration = CommandConfiguration(commandName: "add", abstract: "Add Media Assets to a user Album.")
     @OptionGroup var options: CobbleOptions
     @OptionGroup var selection: PhotosCLI.LibraryOption
     @Argument(help: "Target user Album UUID, path, or title.") var album: String
     @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var assetIDs: [String]
     @Flag(help: "Preview membership additions without writing.") var dryRun = false
-
-    var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
 
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -142,7 +141,7 @@ struct PhotosAlbumAdd: PhotosHostCommand {
     }
 }
 
-struct PhotosAlbumRemove: PhotosHostCommand {
+struct PhotosAlbumRemove: PhotosWriteCommand {
     static let configuration = CommandConfiguration(
         commandName: "remove",
         abstract: "Remove Media Asset links from a user Album without deleting them from the library."
@@ -152,8 +151,6 @@ struct PhotosAlbumRemove: PhotosHostCommand {
     @Argument(help: "Target user Album UUID, path, or title.") var album: String
     @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var assetIDs: [String]
     @Flag(help: "Preview membership removals without writing.") var dryRun = false
-
-    var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
 
     func rendered(
         executionMode: DoctorExecutionMode,

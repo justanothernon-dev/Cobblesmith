@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Labeled scalar entry (email, URL, or relation) on a Contact Card.
 public struct ContactsLabeledValue: Codable, Sendable, Hashable {
@@ -203,7 +204,9 @@ public struct ContactsDuplicateGroup: Codable, Sendable, Equatable {
 }
 
 /// Response metadata emitted by `cobble contacts` subcommands.
-public struct ContactsMeta: Codable, Sendable, Equatable {
+public struct ContactsMeta: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedFalseKeys: Set<String> = ["truncated", "deleted"]
+    public static let preservedEmptyArrayKeys: Set<String> = ["changedFields"]
     public let command: String
     public let version: String?
     public let commit: String?

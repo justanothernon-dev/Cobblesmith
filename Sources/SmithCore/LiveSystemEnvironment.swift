@@ -1,13 +1,8 @@
 import AppKit
 import ApplicationServices
-import Contacts
 import Darwin
-import EventKit
 import Foundation
-import PhoneNumberKit
-import Photos
 import Security
-import Synchronization
 
 /// Live probes for the permission identity of the process running the command.
 public struct LiveSystemEnvironment: SystemEnvironment {
@@ -41,135 +36,31 @@ public struct LiveSystemEnvironment: SystemEnvironment {
             signatureKind: signature.kind,
             signingIdentity: signature.identity,
             entitlements: signature.entitlements,
-            permissions: PermissionSummary(
-                contacts: LiveContactStore().authorizationStatus(),
-                calendars: Self.calendarsAuthorizationStatus(),
-                reminders: Self.remindersAuthorizationStatus(),
-                photos: Self.photosAuthorizationStatus(),
-                fullDiskAccess: Self.fullDiskAccess(),
-                accessibility: AXIsProcessTrusted() ? .granted : .denied,
-                automation: Self.automationAccess()
-            ),
+            permissions: PermissionSummary([
+                "accessibility": AXIsProcessTrusted() ? TCCGrantState.granted.rawValue : TCCGrantState.denied.rawValue,
+                "automation": Self.automationAccess().rawValue,
+                "fullDiskAccess": Self.fullDiskAccess().rawValue
+            ]),
             phoneNumberMetadataReady: Self.phoneNumberMetadataReady(in: bundle),
             bundledSkills: Self.bundledSkills(in: appBundleURL)
         )
     }
 
     public func requestContactsAccess() throws -> ContactsAccessStatus {
-        let store = CNContactStore()
-        let completion = DispatchSemaphore(value: 0)
-        let failure = Mutex<String?>(nil)
-        // Contacts invokes the completion handler on an arbitrary queue.
-        store.requestAccess(for: .contacts) { _, error in
-            failure.withLock { $0 = error?.localizedDescription }
-            completion.signal()
-        }
-        withExtendedLifetime(store) { completion.wait() }
-
-        let status = LiveContactStore().authorizationStatus()
-        if status == .notDetermined, let message = failure.withLock({ $0 }) {
-            throw SmithError(
-                code: "contacts_authorization_failed",
-                message: "Could not request Contacts access: \(message)",
-                exitCode: .permissionOrGuardBlocked,
-                missingPermission: "contacts",
-                status: status.rawValue,
-                remediation: "Review Contacts access in System Settings > Privacy & Security."
-            )
-        }
-        return status
-    }
-
-    package static func calendarsAuthorizationStatus() -> CalendarsAccessStatus {
-        switch EKEventStore.authorizationStatus(for: .event) {
-        case .fullAccess: .granted
-        case .writeOnly: .writeOnly
-        case .denied: .denied
-        case .restricted: .restricted
-        case .notDetermined: .notDetermined
-        @unknown default: .restricted
-        }
-    }
-
-    // Reminders authorization mapping adapted from openclaw/remindctl (MIT).
-    package static func remindersAuthorizationStatus() -> RemindersAccessStatus {
-        switch EKEventStore.authorizationStatus(for: .reminder) {
-        case .fullAccess: .granted
-        case .writeOnly: .writeOnly
-        case .denied: .denied
-        case .restricted: .restricted
-        case .notDetermined: .notDetermined
-        @unknown default: .restricted
-        }
-    }
-
-    public func requestCalendarsAccess() throws -> CalendarsAccessStatus {
-        let failed = Self.requestEventKitAccess { $0.requestFullAccessToEvents(completion: $1) }
-        let status = Self.calendarsAuthorizationStatus()
-        if status == .notDetermined, failed {
-            throw SmithError(
-                code: "calendars_authorization_failed",
-                message: "Could not request Calendars full access.",
-                exitCode: .permissionOrGuardBlocked,
-                missingPermission: "calendars",
-                status: status.rawValue,
-                remediation: "Review Calendars Full Access in System Settings > Privacy & Security."
-            )
-        }
-        return status
-    }
-
-    public func requestRemindersAccess() throws -> RemindersAccessStatus {
-        let failed = Self.requestEventKitAccess { $0.requestFullAccessToReminders(completion: $1) }
-        let status = Self.remindersAuthorizationStatus()
-        if status == .notDetermined, failed {
-            throw SmithError(
-                code: "reminders_authorization_failed", message: "Could not request Reminders full access.",
-                exitCode: .permissionOrGuardBlocked, missingPermission: "reminders", status: status.rawValue,
-                remediation: "Review Full Access in System Settings > Privacy & Security > Reminders."
-            )
-        }
-        return status
-    }
-
-    private static func requestEventKitAccess(
-        _ request: (EKEventStore, @escaping @Sendable (Bool, (any Error)?) -> Void) -> Void
-    ) -> Bool {
-        let store = EKEventStore()
-        let completion = DispatchSemaphore(value: 0)
-        let failed = Mutex(false)
-        request(store) { _, error in
-            failed.withLock { $0 = error != nil }
-            completion.signal()
-        }
-        withExtendedLifetime(store) { completion.wait() }
-        return failed.withLock { $0 }
+        throw SmithError(
+            code: "contacts_authorization_unavailable",
+            message: "Contacts authorization requires CobbleContactsDomain registration.",
+            exitCode: .permissionOrGuardBlocked,
+            missingPermission: "contacts",
+            status: ContactsAccessStatus.notDetermined.rawValue,
+            remediation: "Run cobble authorize from the cobble CLI."
+        )
     }
 
     public func requestAccessibilityAccess() -> TCCGrantState {
         // Literal value of kAXTrustedCheckOptionPrompt, which Swift 6 imports as a shared mutable global.
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         return AXIsProcessTrustedWithOptions(options) ? .granted : .denied
-    }
-
-    public func requestPhotosAccess() throws -> PhotosAccessStatus {
-        let completion = DispatchSemaphore(value: 0)
-        PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in completion.signal() }
-        completion.wait()
-        return Self.photosAuthorizationStatus()
-    }
-
-    private static func photosAuthorizationStatus() -> PhotosAccessStatus {
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        switch status {
-        case .authorized: return .granted
-        case .limited: return .limited
-        case .restricted: return .restricted
-        case .denied, .notDetermined:
-            if PHPhotoLibrary.authorizationStatus(for: .addOnly) == .authorized { return .addOnly }
-            return status == .denied ? .denied : .notDetermined
-        @unknown default: return .restricted
-        }
     }
 
     private static func fullDiskAccess() -> TCCGrantState {
@@ -243,8 +134,32 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         )
     }
 
-    private static func phoneNumberMetadataReady(in bundle: Bundle) -> Bool {
-        SmithCore.canParseSamplePhoneNumber("+14155552671", in: bundle, allowModuleFallback: false) != nil
+    package static func phoneNumberMetadataReady(in bundle: Bundle) -> Bool {
+        let bundleName = "PhoneNumberKit_PhoneNumberKit.bundle"
+        let roots = [
+            bundle.resourceURL,
+            bundle.bundleURL,
+            bundle.executableURL?.deletingLastPathComponent(),
+            bundle.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent()
+        ]
+        var foundValidJSON = false
+        for root in roots.compactMap({ $0 }) {
+            let resourceURL = root.appendingPathComponent(bundleName, isDirectory: true)
+            guard let resourceBundle = Bundle(url: resourceURL),
+                  let metadataURL = resourceBundle.url(forResource: "PhoneNumberMetadata", withExtension: "json"),
+                  let data = try? Data(contentsOf: metadataURL),
+                  !data.isEmpty,
+                  (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
+                continue
+            }
+            foundValidJSON = true
+            break
+        }
+        guard foundValidJSON else { return false }
+        if let probe = PhoneNumberMetadataProbeRegistry.probe {
+            return probe(bundle)
+        }
+        return true
     }
 
     private static func bundledSkills(in appBundleURL: URL?) -> [String] {

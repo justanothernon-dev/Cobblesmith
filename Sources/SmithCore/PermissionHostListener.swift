@@ -7,7 +7,7 @@ final class PermissionHostListener {
     private let source: DispatchSourceRead
     private var closed = false
 
-    init(paths: PermissionHostPaths, record: PermissionHostStateRecord,
+    init(paths: PermissionHostPaths, record: PermissionHostStateRecord, peerVerifier: any PeerCodeVerifier,
          accept: @escaping @Sendable (PermissionHostSocket) -> Void) throws {
         self.paths = paths
         lock = try paths.openOwnedDirectory(create: true)
@@ -33,6 +33,10 @@ final class PermissionHostListener {
                 guard let peer = try? PermissionHostSocket(owning: descriptor),
                       fcntl(descriptor, F_SETFL, 0) == 0,
                       peer.peerEffectiveUID == geteuid() else { return }
+                // An unverified peer is dropped before a single request byte is read.
+                guard (try? peerVerifier.verifyPeer(socketDescriptor: descriptor)) != nil else {
+                    return peer.disconnect()
+                }
                 peer.setTimeouts(sendMilliseconds: 10_000)
                 accept(peer)
             }
@@ -49,6 +53,7 @@ final class PermissionHostListener {
         source.cancel()
         unlink(paths.socketURL.path)
         if removingState { unlink(paths.stateURL.path) }
+        _ = flock(lock, LOCK_UN)
         Darwin.close(lock)
     }
 

@@ -69,7 +69,7 @@ struct Memos: ParsableCommand {
             host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             let items = try await VoiceMemosService(store: LiveTSRPVoiceMemosStore()).list(filter: filters.filter())
-            return try response(items, commandName: "memos.list", preservingFalseFor: ["local"])
+            return try response(items, commandName: "memos.list")
         }
     }
 
@@ -89,7 +89,7 @@ struct Memos: ParsableCommand {
         ) async throws -> PermissionHostOneShotResult {
             let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore())
             let items = try await service.search(query: query, filter: filters.filter())
-            return try response(items, commandName: "memos.search", preservingFalseFor: ["local"])
+            return try response(items, commandName: "memos.search")
         }
     }
 
@@ -107,11 +107,7 @@ struct Memos: ParsableCommand {
             host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore())
-            return try await response(
-                [service.transcript(for: id)],
-                commandName: "memos.transcript",
-                preservingEmptyFor: ["text", "segments"]
-            )
+            return try await response([service.transcript(for: id)], commandName: "memos.transcript")
         }
     }
 

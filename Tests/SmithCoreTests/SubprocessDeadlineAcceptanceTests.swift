@@ -1,0 +1,110 @@
+import Foundation
+import SmithCore
+import SmithSubprocess
+import Testing
+
+private struct StalledOpenRunner: SubprocessRunner {
+    func run(_ invocation: SubprocessInvocation) async throws -> SubprocessResult {
+        try await Task.sleep(for: invocation.timeout)
+        throw SubprocessFailure.timedOut(executablePath: invocation.executablePath, timeout: invocation.timeout)
+    }
+}
+
+@Suite("Subprocess Deadline and Process Replacement Acceptance")
+struct SubprocessDeadlineAcceptanceTests {
+    private var repoRoot: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    @Test("LiveSubprocessRunner collects output on success and cancels stalled child processes on timeout")
+    func liveSubprocessRunnerExecutesAndCancelsStalledProcess() async throws {
+        let runner = LiveSubprocessRunner()
+        let echoResult = try await runner.run(
+            SubprocessInvocation(
+                executablePath: "/bin/echo",
+                arguments: ["hello-subprocess"],
+                timeout: .seconds(3)
+            )
+        )
+        #expect(echoResult.exitCode == 0)
+        let stdoutText = String(data: echoResult.stdout, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(stdoutText == "hello-subprocess")
+
+        let clock = ContinuousClock()
+        let started = clock.now
+        do {
+            _ = try await runner.run(
+                SubprocessInvocation(
+                    executablePath: "/bin/sleep",
+                    arguments: ["30"],
+                    timeout: .milliseconds(150)
+                )
+            )
+            Issue.record("Expected /bin/sleep 30 to time out at 150ms")
+        } catch let failure as SubprocessFailure {
+            guard case .timedOut = failure else {
+                Issue.record("Expected .timedOut, got \(failure)")
+                return
+            }
+        }
+        let elapsed = started.duration(to: clock.now)
+        #expect(elapsed < .seconds(3))
+    }
+
+    @Test("Cold Permission Host launch bounds /usr/bin/open inside deadline and returns retry-safe timeout")
+    func coldPermissionHostLaunchBoundsStalledOpenWithinDeadline() async throws {
+        let tempHome = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("cbl-sub-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let fakeApp = tempHome.appendingPathComponent("Applications/Cobblesmith.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeApp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempHome) }
+
+        let paths = PermissionHostPaths.default(environment: ["HOME": tempHome.path])
+        let client = PermissionHostClient(
+            paths: paths,
+            buildCommit: "deadline-test",
+            launchTimeout: .milliseconds(180),
+            subprocessRunner: StalledOpenRunner(),
+            appBundleURLOverride: fakeApp
+        )
+        let request = PermissionHostWireRequest(
+            kind: .oneShot,
+            lane: .concurrent,
+            buildCommit: "deadline-test",
+            callerCwd: tempHome.path,
+            callerInteractiveTTY: false,
+            arguments: ["doctor"]
+        )
+
+        let started = ContinuousClock.now
+        do {
+            _ = try await client.sendOneShot(request)
+            Issue.record("Expected cold host launch to fail with permission_host_start_timeout")
+        } catch let error as SmithError {
+            #expect(error.code == "permission_host_start_timeout")
+            #expect(error.retrySafe == true)
+        }
+        #expect(started.duration(to: ContinuousClock.now) < .seconds(3))
+    }
+
+    @Test("Production Sources replace all raw Process() call sites and attribute swift-subprocess")
+    func productionSourcesContainZeroRawProcessSitesAndAttributeDependency() throws {
+        let sourcesURL = repoRoot.appendingPathComponent("Sources", isDirectory: true)
+        let enumerator = FileManager.default.enumerator(at: sourcesURL, includingPropertiesForKeys: nil)
+        while let fileURL = enumerator?.nextObject() as? URL {
+            guard fileURL.pathExtension == "swift" else { continue }
+            let text = try String(contentsOf: fileURL, encoding: .utf8)
+            #expect(!text.contains("Process()"), "Unexpected raw Process() in \(fileURL.path)")
+        }
+
+        let notices = try String(
+            contentsOf: repoRoot.appendingPathComponent("THIRD_PARTY_NOTICES.md"),
+            encoding: .utf8
+        )
+        #expect(notices.contains("swift-subprocess"))
+    }
+}

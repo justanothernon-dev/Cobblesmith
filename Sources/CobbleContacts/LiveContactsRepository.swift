@@ -1,6 +1,7 @@
 import Contacts
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Live Apple Contacts repository over `CNContactStore` and `CNSaveRequest`.
 public struct LiveContactsRepository: ContactsRepository {

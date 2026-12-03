@@ -1,5 +1,7 @@
+import CobbleReminders
 import Foundation
 import SmithCore
+import SmithIdentity
 import Testing
 
 @Suite("Reminders Permissions Acceptance")
@@ -39,8 +41,11 @@ struct RemindersPermissionsAcceptanceTests {
                 remStoreInstantiated: false,
                 saveCalled: false
             )
+            let registry = DomainRegistry(descriptors: [
+                CobbleRemindersDomain.makeDescriptor(healthProvider: { health })
+            ])
             let report = try DoctorService(
-                environment: env, remindersHealthProvider: { health }
+                environment: env, registry: registry
             ).evaluate(executionMode: .permissionHost)
 
             #expect(env.requestRemindersCallCount == 0)
@@ -56,26 +61,35 @@ struct RemindersPermissionsAcceptanceTests {
         let optionalMissing = RemindersRuntimeHealth(
             frameworkLoaded: true, capabilities: ["sections"], missingOptional: ["urgent_alarms"]
         )
+        let healthyRegistry = DomainRegistry(descriptors: [
+            CobbleRemindersDomain.makeDescriptor(healthProvider: { optionalMissing })
+        ])
         let healthyReport = try DoctorService(
-            environment: grantedEnv, remindersHealthProvider: { optionalMissing }
+            environment: grantedEnv, registry: healthyRegistry
         ).evaluate(executionMode: .permissionHost)
         #expect(healthyReport.healthy == true)
 
         let brokenRuntime = RemindersRuntimeHealth(frameworkLoaded: false, missingRequired: ["REMStore"])
+        let brokenRegistry = DomainRegistry(descriptors: [
+            CobbleRemindersDomain.makeDescriptor(healthProvider: { brokenRuntime })
+        ])
         let brokenReport = try DoctorService(
-            environment: grantedEnv, remindersHealthProvider: { brokenRuntime }
+            environment: grantedEnv, registry: brokenRegistry
         ).evaluate(executionMode: .permissionHost)
         #expect(brokenReport.healthy == false && !brokenReport.remediations.isEmpty)
     }
 
     @Test("Authorize prompts for Reminders when not_determined and preserves false remindersPrompted")
     func authorizePromptsForRemindersAndPreservesFalseBoolean() throws {
+        let registry = DomainRegistry(descriptors: [CobbleRemindersDomain.descriptor])
         let promptEnv = FixtureSystemEnvironment(
             snapshot: Self.makeSnapshot(reminders: .notDetermined),
             isInteractiveTTY: true,
-            remindersAfterPrompt: .granted
+            afterPromptValues: ["reminders": RemindersAccessStatus.granted.rawValue]
         )
-        let prompted = try AuthorizeService(environment: promptEnv).authorize(executionMode: .permissionHost)
+        let prompted = try AuthorizeService(
+            environment: promptEnv, registry: registry
+        ).authorize(executionMode: .permissionHost)
         #expect(promptEnv.requestRemindersCallCount == 1)
         #expect(prompted.remindersPrompted == true)
         #expect(prompted.before.reminders == .notDetermined && prompted.after.reminders == .granted)
@@ -83,7 +97,9 @@ struct RemindersPermissionsAcceptanceTests {
         let deniedEnv = FixtureSystemEnvironment(
             snapshot: Self.makeSnapshot(reminders: .denied), isInteractiveTTY: true
         )
-        let notPrompted = try AuthorizeService(environment: deniedEnv).authorize(executionMode: .permissionHost)
+        let notPrompted = try AuthorizeService(
+            environment: deniedEnv, registry: registry
+        ).authorize(executionMode: .permissionHost)
         #expect(deniedEnv.requestRemindersCallCount == 0)
         #expect(notPrompted.remindersPrompted == false)
         #expect(notPrompted.manualSteps.contains { $0.localizedCaseInsensitiveContains("reminders") })
@@ -104,8 +120,9 @@ struct RemindersPermissionsAcceptanceTests {
             signingIdentity: "Cobblesmith Local Code Signing",
             entitlements: ["com.apple.security.personal-information.calendars"],
             permissions: PermissionSummary(
-                contacts: .granted, calendars: .granted, reminders: reminders,
-                fullDiskAccess: .granted, accessibility: .granted, automation: .onDemand
+                contacts: .granted, calendars: .granted,
+                fullDiskAccess: .granted, accessibility: .granted, automation: .onDemand,
+                extra: ["reminders": reminders.rawValue]
             ),
             phoneNumberMetadataReady: true,
             bundledSkills: ["reminders"]

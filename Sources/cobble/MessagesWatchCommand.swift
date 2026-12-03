@@ -48,7 +48,8 @@ struct Watch: CobbleStreamingCommand {
             chatTargets: chat,
             afterRowId: afterRowid,
             eventTypes: try MessagesWatchOptions.parseEventTypes(events),
-            debounceMilliseconds: debounceMs
+            debounceMilliseconds: debounceMs,
+            full: options.full
         )
     }
 

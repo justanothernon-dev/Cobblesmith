@@ -131,6 +131,11 @@ public struct SmithError: Error, LocalizedError, Sendable, Equatable {
     public var candidates: [SmithCandidate]? { payload.candidates }
     public var newMessages: [SmithErrorMessagePreview]? { payload.newMessages }
 
+    public init(exitCode: SmithExitCode, payload: SmithErrorPayload) {
+        self.exitCode = exitCode
+        self.payload = payload
+    }
+
     public init(
         code: String,
         message: String,
@@ -167,7 +172,9 @@ public struct SmithError: Error, LocalizedError, Sendable, Equatable {
 }
 
 /// Top-level JSON envelope for fatal command errors: `{"error": {...}}`.
-public struct SmithErrorEnvelope: Codable, Sendable, Equatable {
+public struct SmithErrorEnvelope: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedFalseKeys: Set<String> = ["local"]
+
     public let error: SmithErrorPayload
 
     public init(error: SmithErrorPayload) {

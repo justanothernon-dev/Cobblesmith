@@ -16,6 +16,14 @@ _Avoid_: Enrichment, fuzzy match
 The signed macOS application bundle that owns privacy approvals on behalf of `cobble` so behavior does not depend on which terminal or agent launched the command.
 _Avoid_: Wrapper app, daemon, Write host
 
+**Write Lane**:
+An independent, per-domain serial execution queue inside the **Permission Host** that orders writes for one Apple app domain without blocking reads, watches, or writes to other Apple apps.
+_Avoid_: Global write lock, mutex, write host
+
+**Scope Token**:
+An opaque `cbl_`-prefixed credential passed in `COBBLE_SCOPE_TOKEN` whose SHA-256 digest in `~/.config/cobble/scopes.json` (`0600`) restricts an agent or session to declared domains, capability levels, and optional accounts.
+_Avoid_: API key, bearer token, session cookie
+
 **Shipped Skill**:
 An agent skill that this repository distributes with `cobble`, kept in `skills/` and installed beside the **Permission Host** so it always matches the installed binary. Opening this repository does not load it as a project skill.
 _Avoid_: Project skill, bundled skill

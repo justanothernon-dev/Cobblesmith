@@ -2,6 +2,7 @@ import EventKit
 import Foundation
 import CobbleCalendar
 import SmithCore
+import SmithIdentity
 import Testing
 
 @Suite("Warm Calendar Cache Acceptance")

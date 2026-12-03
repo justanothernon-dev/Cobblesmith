@@ -18,7 +18,7 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
     public init() {}
 
     public func authorizationStatus() -> RemindersAccessStatus {
-        LiveSystemEnvironment.remindersAuthorizationStatus()
+        CobbleRemindersDomain.authorizationStatus()
     }
 
     public func lists() throws -> [ReminderListRecord] {

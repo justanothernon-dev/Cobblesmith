@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Extends fast GUID lookup with full-history SQLite Handle lookup so write targeting never misses
 /// Conversations beyond Beeper's paged thread list.

@@ -90,7 +90,7 @@ extension MessagesReadCommand {
             automatedHidden: output.meta.automatedHidden
         )
         let envelope = SmithResponseEnvelope(meta: meta, results: output.results)
-        let text = try SmithJSON.encodeToString(envelope, preservingEmptyArraysFor: ["turns"])
+        let text = try SmithJSON.encodeToString(envelope, full: self.options.full)
         return PermissionHostOneShotResult(
             exitCode: output.exitCode.rawValue,
             stdout: Data((text + "\n").utf8),

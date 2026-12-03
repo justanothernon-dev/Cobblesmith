@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import SmithCore
+import SmithIdentity
 import CobbleMessages
 
 protocol HostedMessagesReadCommand: CobbleCommand {
@@ -14,16 +15,17 @@ extension HostedMessagesReadCommand {
     }
 }
 
-protocol HostedMessagesWriteCommand: CobbleCommand {
+protocol HostedMessagesWriteCommand: CobbleCommand, ScopeLevelDeclaring {
     var flags: MessagesWriteFlags { get }
     func action(callerCwd: String) throws -> WriteAction
 }
 
 extension HostedMessagesWriteCommand {
     static var permissionRequirement: CommandPermissionRequirement { .zeroPermission }
+    var scopeLevel: String { "rw" }
 
     func invocation(config: SmithConfig, cwd: String) throws -> WriteInvocation {
-        try WriteInvocation(action(callerCwd: cwd), flags: flags, config: config)
+        try WriteInvocation(action(callerCwd: cwd), flags: flags, config: config, full: options.full)
     }
 
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
@@ -90,23 +92,31 @@ struct MessagesHostWiring: Sendable {
         try LiveWriteHostRuntime().cleanOwnershipJournal()
     }
 
-    typealias OtherCommandHandler = @Sendable (
-        any ParsableCommand, PermissionHostWireRequest.Lane, PermissionHostRequestContext
-    ) async -> PermissionHostOneShotResult
+    /// The host's one Messages wiring, built on first use so plain CLI runs never construct it.
+    private static let hosted = MessagesHostWiring(contactResolver: WarmHostServices.shared.contactResolver)
 
-    func makeServer(otherCommands: @escaping OtherCommandHandler = { _, _, _ in
-        PermissionHostOneShotResult(error: SmithError(
-            code: "unsupported_command", message: "Unknown host command.", exitCode: .usageError
-        ))
-    }) -> PermissionHostServer {
-        PermissionHostServer(onDispose: {
-            try await coordinator.shutdown()
-            await LiveBeeperMessagesEngine.shutdown()
-        }, onConfigReload: coordinator.configDidReload, oneShotHandler: { request, context in
-            let command = try Cobble.parseAsRoot(request.arguments)
-            if let result = try await handle(command, lane: request.lane, context: context) { return result }
-            return await otherCommands(command, request.lane, context)
-        }, streamHandler: stream)
+    /// Messages joins neutral Permission Host startup as one registered domain among the others.
+    static var hostHooks: DomainHostHooks {
+        DomainHostHooks(
+            oneShotHandler: { request, context in
+                try await hosted.handle(Cobble.parseAsRoot(request.arguments), lane: request.lane, context: context)
+            },
+            streamHandler: { request, context, emit in
+                guard try Cobble.parseAsRoot(request.arguments) is Watch else { return nil }
+                return try await hosted.stream(request, context, emit: emit)
+            },
+            onDispose: {
+                try await hosted.coordinator.shutdown()
+                await LiveBeeperMessagesEngine.shutdown()
+            },
+            onConfigReload: { hosted.coordinator.configDidReload($0) },
+            onForceCleanup: cleanSecondaries
+        )
+    }
+
+    static func registerHostHooks(in registry: DomainRegistry = .shared) {
+        guard let descriptor = registry.descriptor(for: CobbleMessagesDomain.descriptor.id) else { return }
+        registry.register(descriptor.withHostHooks(hostHooks))
     }
 
     private func handle(
@@ -153,7 +163,7 @@ struct MessagesHostWiring: Sendable {
         let writer = command as? any HostedMessagesWriteCommand
         let streaming = command is Watch
         guard writer != nil || streaming || command is any HostedMessagesReadCommand else { return nil }
-        guard !(command.options.direct ?? config.direct) else { return nil }
+        guard try !CommandScope.shouldRunDirect(command, arguments, config: config) else { return nil }
         let cwd = FileManager.default.currentDirectoryPath
         let write: WriteInvocation?
         do {
@@ -169,7 +179,8 @@ struct MessagesHostWiring: Sendable {
         let request = PermissionHostWireRequest(
             kind: streaming ? .streaming : .oneShot, lane: write?.lane ?? .concurrent,
             buildCommit: SmithCore.buildCommit, callerCwd: cwd,
-            callerInteractiveTTY: environment.isInteractiveTTY, arguments: forwarded
+            callerInteractiveTTY: environment.isInteractiveTTY, arguments: forwarded,
+            scopeToken: ScopeToken.fromEnvironment()
         )
         let client = PermissionHostClient()
         if streaming {
@@ -189,7 +200,7 @@ struct MessagesHostWiring: Sendable {
         } catch let error as SmithError where error.code == "uncertain_write" {
             guard let write, !write.dryRun else { throw error }
             return try write.postDispatchDisconnectResult(error.message)
-        } catch let error as POSIXError where error.code == .EPROTO && request.lane == .serializedWrite {
+        } catch let error as POSIXError where error.code == .EPROTO && request.lane.isSerializedWrite {
             guard let write else { throw error }
             return try write.postDispatchDisconnectResult("Invalid Permission Host receipt")
         } catch where write != nil {
@@ -199,5 +210,5 @@ struct MessagesHostWiring: Sendable {
 }
 
 private extension WriteInvocation {
-    var lane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
+    var lane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .writeLane(of: CobbleMessagesDomain.descriptor) }
 }

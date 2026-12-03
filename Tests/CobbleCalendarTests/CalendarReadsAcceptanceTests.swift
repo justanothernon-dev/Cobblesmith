@@ -1,6 +1,7 @@
 import Foundation
 import CobbleCalendar
 import SmithCore
+import SmithIdentity
 import SmithTestSupport
 import Testing
 
@@ -12,11 +13,14 @@ struct CalendarReadsAcceptanceTests {
 
     @Test("Doctor reports Calendars read-only status without prompting; authorize prompts when not determined")
     func doctorAndAuthorizeCalendarsFlow() throws {
+        let registry = DomainRegistry(descriptors: [CobbleCalendarDomain.descriptor])
         let notDetEnv = FixtureSystemEnvironment(
             snapshot: CalendarReadsFixtures.snapshot(calendars: .notDetermined),
             isInteractiveTTY: true
         )
-        let notDetReport = try DoctorService(environment: notDetEnv).evaluate(executionMode: .permissionHost)
+        let notDetReport = try DoctorService(
+            environment: notDetEnv, registry: registry
+        ).evaluate(executionMode: .permissionHost)
         #expect(notDetEnv.requestCalendarsCallCount == 0)
         #expect(notDetReport.healthy == false)
         #expect(notDetReport.permissions.calendars == .notDetermined)
@@ -26,7 +30,9 @@ struct CalendarReadsAcceptanceTests {
             snapshot: CalendarReadsFixtures.snapshot(calendars: .writeOnly),
             isInteractiveTTY: false
         )
-        let writeOnlyReport = try DoctorService(environment: writeOnlyEnv).evaluate(executionMode: .permissionHost)
+        let writeOnlyReport = try DoctorService(
+            environment: writeOnlyEnv, registry: registry
+        ).evaluate(executionMode: .permissionHost)
         #expect(writeOnlyReport.healthy == false)
         #expect(writeOnlyReport.permissions.calendars == .writeOnly)
 
@@ -35,7 +41,9 @@ struct CalendarReadsAcceptanceTests {
             isInteractiveTTY: true,
             calendarsAfterPrompt: .granted
         )
-        let authReport = try AuthorizeService(environment: authEnv).authorize(executionMode: .permissionHost)
+        let authReport = try AuthorizeService(
+            environment: authEnv, registry: registry
+        ).authorize(executionMode: .permissionHost)
         #expect(authEnv.requestCalendarsCallCount == 1)
         #expect(authReport.calendarsPrompted == true)
         #expect(authReport.before.calendars == .notDetermined)

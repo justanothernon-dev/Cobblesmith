@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import SmithCore
+import SmithIdentity
 import CobbleReminders
 
 extension RemindersCLI {
@@ -224,13 +225,14 @@ extension RemindersCLI {
         }
     }
 
-    struct ReapSmoke: WarmHostCommand {
+    struct ReapSmoke: WarmHostCommand, ScopeLevelDeclaring {
         static let configuration = CommandConfiguration(
             commandName: "reap-smoke",
             abstract: "Remove orphaned cobble-ci-smoke-* disposable test containers.",
             shouldDisplay: false
         )
-        var executionLane: PermissionHostWireRequest.Lane { .serializedWrite }
+        var scopeLevel: String { "rw" }
+        var executionLane: PermissionHostWireRequest.Lane { .writeLane(of: CobbleRemindersDomain.descriptor) }
         @OptionGroup var options: CobbleOptions
         @Option(help: "Disposable smoke prefix (must begin with cobble-ci-smoke-).")
         var prefix: String = RemindersSmokeReaper.requiredPrefix
@@ -250,9 +252,7 @@ extension RemindersCLI {
             return try render(
                 meta: RemindersMeta(command: "reminders reap-smoke"),
                 results: [report],
-                exitCode: .success,
-                preservingFalseFor: [],
-                preservingEmptyArraysFor: ["templatesRemoved", "smartListsRemoved", "listsRemoved", "groupsRemoved"]
+                exitCode: .success
             )
         }
     }

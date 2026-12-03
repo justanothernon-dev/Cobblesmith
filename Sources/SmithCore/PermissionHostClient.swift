@@ -7,19 +7,41 @@ public struct PermissionHostClient: Sendable {
     private let paths: PermissionHostPaths
     private let buildCommit: String
     private let stopDrainMilliseconds: Int
-    private let spawner: Spawner
+    private let spawner: Spawner?
+    private let peerVerifier: any PeerCodeVerifier
+    private let launchTimeout: Duration
+    private let subprocessRunner: (any SubprocessRunner)?
+    private let appBundleURLOverride: URL?
 
     public init(paths: PermissionHostPaths = .default(), buildCommit: String = SmithCore.buildCommit,
-                stopDrainMilliseconds: Int = 15_000, spawner: Spawner? = nil) {
+                stopDrainMilliseconds: Int = 15_000,
+                peerVerifier: any PeerCodeVerifier = LivePeerCodeVerifier(), spawner: Spawner? = nil) {
+        self.init(paths: paths, buildCommit: buildCommit, stopDrainMilliseconds: stopDrainMilliseconds,
+                  spawner: spawner, launchTimeout: .seconds(10), subprocessRunner: nil, appBundleURLOverride: nil,
+                  peerVerifier: peerVerifier)
+    }
+
+    init(paths: PermissionHostPaths, buildCommit: String, stopDrainMilliseconds: Int, spawner: Spawner?,
+         launchTimeout: Duration, subprocessRunner: (any SubprocessRunner)?, appBundleURLOverride: URL?,
+         peerVerifier: any PeerCodeVerifier = LivePeerCodeVerifier()) {
+        self.peerVerifier = peerVerifier
         self.paths = paths
         self.buildCommit = buildCommit
         self.stopDrainMilliseconds = max(0, stopDrainMilliseconds)
-        self.spawner = spawner ?? LivePermissionHostLauncher.spawnWarmHost
+        self.spawner = spawner
+        self.launchTimeout = launchTimeout
+        self.subprocessRunner = subprocessRunner
+        self.appBundleURLOverride = appBundleURLOverride
     }
 
     private func connectIfRunning(nonblocking: Bool = false) throws -> PermissionHostSocket? {
         do {
-            return try PermissionHostSocket.connected(to: paths.socketURL, nonblocking: nonblocking)
+            let peer = try PermissionHostSocket.connected(to: paths.socketURL, nonblocking: nonblocking)
+            // Verify the listener's signed code before any request frame leaves this process.
+            _ = try peerVerifier.verifyPeer(socketDescriptor: peer.descriptor)
+            return peer
+        } catch let error as PeerVerificationError {
+            throw SmithError.untrustedPermissionHost(error)
         } catch let error as POSIXError where [.ENOENT, .ECONNREFUSED].contains(error.code) {
             return nil
         } catch let error as POSIXError where error.code == .ENAMETOOLONG {
@@ -45,29 +67,46 @@ public struct PermissionHostClient: Sendable {
 
     private func connectOrLaunch() throws -> PermissionHostSocket {
         if let peer = try connectIfRunning() { return peer }
-        let launchLock = try acquireLaunchLock()
-        defer { if launchLock >= 0 { close(launchLock) } }
+        // One cold-start deadline covers lock acquisition, `/usr/bin/open`, and waiting for the socket.
+        let deadline = ContinuousClock.now + launchTimeout
+        let launchLock = try acquireLaunchLock(deadline: deadline)
+        defer {
+            if launchLock >= 0 {
+                _ = flock(launchLock, LOCK_UN)
+                close(launchLock)
+            }
+        }
         if let peer = try connectIfRunning() { return peer }
-        try spawner(paths)
-        let deadline = ContinuousClock.now + .seconds(10)
+        if let spawner {
+            try spawner(paths)
+        } else {
+            try LivePermissionHostLauncher.spawnWarmHost(
+                paths: paths,
+                deadline: deadline,
+                runner: subprocessRunner ?? SubprocessRunnerRegistry.defaultRunner,
+                appBundleURLOverride: appBundleURLOverride
+            )
+        }
         repeat {
             if let peer = try connectIfRunning() { return peer }
             Thread.sleep(forTimeInterval: 0.025)
         } while ContinuousClock.now < deadline
-        throw SmithError(code: "permission_host_start_timeout", message: "The Permission Host did not start.",
-                          exitCode: .permissionOrGuardBlocked, retrySafe: true)
+        throw SmithError.permissionHostStartTimeout
     }
 
-    /// Serializes cold `open -n Cobblesmith.app` launches across concurrent callers in the same `$HOME`.
-    private func acquireLaunchLock() throws -> Int32 {
+    /// Serializes cold `open -n Cobblesmith.app` launches within the caller's bounded launch deadline.
+    private func acquireLaunchLock(deadline: ContinuousClock.Instant) throws -> Int32 {
         let dir = try paths.openOwnedDirectory(create: true)
         defer { close(dir) }
         let lockPath = paths.directory.appendingPathComponent(".permission-host-launch.lock").path
         let descriptor = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard descriptor >= 0 else { return -1 }
-        if flock(descriptor, LOCK_EX) != 0 {
-            close(descriptor)
-            return -1
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            if errno != EWOULDBLOCK || ContinuousClock.now >= deadline {
+                close(descriptor)
+                throw SmithError.permissionHostStartTimeout
+            }
+            Thread.sleep(forTimeInterval: 0.015)
         }
         return descriptor
     }
@@ -121,7 +160,7 @@ public struct PermissionHostClient: Sendable {
             do {
                 try peer.send(request)
                 frame = try receive(peer)
-            } catch where request.lane == .serializedWrite {
+            } catch where request.lane.isSerializedWrite {
                 throw SmithError(code: "uncertain_write", message: "Lost the Permission Host Write Receipt.",
                                   exitCode: .runtimeOrUncertainFailure, retrySafe: false)
             }
@@ -185,9 +224,11 @@ public struct PermissionHostClient: Sendable {
         }
         throw POSIXError(.EPROTO)
     }
+}
 
+private extension PermissionHostClient {
     // Exclude cold starters while removing stale state. Only an explicit force request takes the signal path.
-    private func cleanOrSignal(
+    func cleanOrSignal(
         force: Bool,
         onForceCleanup: (@Sendable () throws -> Void)? = nil
     ) throws -> PermissionHostStopResult {

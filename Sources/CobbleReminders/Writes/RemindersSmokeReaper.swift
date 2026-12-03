@@ -2,7 +2,10 @@ import Foundation
 import SmithCore
 
 /// Summary of disposable `cobble-ci-smoke-*` test containers removed by `RemindersSmokeReaper`.
-public struct RemindersSmokeReapReport: Codable, Sendable, Equatable {
+public struct RemindersSmokeReapReport: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedEmptyArrayKeys: Set<String> = [
+        "templatesRemoved", "smartListsRemoved", "listsRemoved", "groupsRemoved"
+    ]
     public let prefix: String
     public let templatesRemoved: [String]
     public let smartListsRemoved: [String]

@@ -32,7 +32,8 @@ public struct TranscriptSegment: Codable, Sendable, Equatable {
 }
 
 /// One non-polymorphic result item emitted inside `cobble transcribe`'s `{meta, results}` array.
-public struct TranscriptionResultItem: Codable, Sendable, Equatable {
+public struct TranscriptionResultItem: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedEmptyKeys: Set<String> = ["text", "segments", "words"]
     public let file: String
     public let memoId: String?
     public let title: String?

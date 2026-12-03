@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Orchestrates Wave C write verbs (`reply`, `react`, `unreact`, `edit`, `undo-send`,
 /// `mark-read`, `mark-unread`, `mute`, `unmute`, `notify-anyway`) and SIP-on non-goal guards.

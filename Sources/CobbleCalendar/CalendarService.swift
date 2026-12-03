@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Service facade implementing `cobble calendar` reads and writes over `CalendarStore`.
 public struct CalendarService: Sendable {

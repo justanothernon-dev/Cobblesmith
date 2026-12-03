@@ -47,6 +47,17 @@ final class PermissionHostSocket: Sendable {
         return pid
     }
 
+    /// The kernel audit token names one process instance, so a recycled pid cannot impersonate the peer.
+    static func peerAuditToken(descriptor: Int32) throws -> Data {
+        var token = audit_token_t()
+        var length = socklen_t(MemoryLayout<audit_token_t>.size)
+        guard getsockopt(descriptor, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &length) == 0,
+              length == socklen_t(MemoryLayout<audit_token_t>.size) else {
+            throw PeerVerificationError.untrustedPeer(reason: "peer_audit_token_unavailable (\(errno))")
+        }
+        return withUnsafeBytes(of: &token) { Data($0) }
+    }
+
     var peerEffectiveUID: uid_t? {
         var euid: uid_t = 0
         var egid: gid_t = 0

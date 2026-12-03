@@ -59,7 +59,7 @@ public final class LiveEventKitCalendarStore: CalendarStore {
     }
 
     public func authorizationStatus() -> CalendarsAccessStatus {
-        LiveSystemEnvironment.calendarsAuthorizationStatus()
+        CobbleCalendarDomain.authorizationStatus()
     }
 
     public func fetchCalendars() throws -> [CalendarInfo] {

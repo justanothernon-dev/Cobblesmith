@@ -1,8 +1,65 @@
 import Foundation
 
+private enum LaneCodingKeys: String, CodingKey { case kind, domain }
+
 public struct PermissionHostWireRequest: Codable, Sendable {
     public enum Kind: String, Codable, Sendable { case oneShot, streaming, stopHost }
-    public enum Lane: String, Codable, Sendable { case concurrent, serializedWrite }
+    public enum Lane: Codable, Sendable, Equatable {
+        case concurrent
+        case serializedWrite(domain: String)
+
+        public static var serializedWrite: Self { .serializedWrite(domain: "default") }
+
+        public init(from decoder: any Decoder) throws {
+            if let single = try? decoder.singleValueContainer(), let raw = try? single.decode(String.self) {
+                switch raw {
+                case "concurrent": self = .concurrent
+                case "serializedWrite": self = .serializedWrite(domain: "messages")
+                default:
+                    throw DecodingError.dataCorruptedError(in: single, debugDescription: "Unknown lane \(raw)")
+                }
+                return
+            }
+            let container = try decoder.container(keyedBy: LaneCodingKeys.self)
+            let kind = try container.decodeIfPresent(String.self, forKey: .kind) ?? "serializedWrite"
+            if kind == "concurrent" {
+                self = .concurrent
+            } else {
+                let domain = try container.decodeIfPresent(String.self, forKey: .domain) ?? "default"
+                self = .serializedWrite(domain: domain)
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .concurrent:
+                // Encode as v1-compatible string so stopHost and mismatch rotation succeed against an older host.
+                var single = encoder.singleValueContainer()
+                try single.encode("concurrent")
+            case let .serializedWrite(domain):
+                var container = encoder.container(keyedBy: LaneCodingKeys.self)
+                try container.encode("serializedWrite", forKey: .kind)
+                try container.encode(domain, forKey: .domain)
+            }
+        }
+
+        public var rawValue: String {
+            switch self {
+            case .concurrent: return "concurrent"
+            case .serializedWrite: return "serializedWrite"
+            }
+        }
+
+        public var isSerializedWrite: Bool {
+            if case .serializedWrite = self { return true }
+            return false
+        }
+
+        public var writeDomain: String? {
+            if case let .serializedWrite(domain) = self { return domain }
+            return nil
+        }
+    }
 
     public let kind: Kind
     public let lane: Lane
@@ -10,18 +67,27 @@ public struct PermissionHostWireRequest: Codable, Sendable {
     public let callerCwd: String
     public let callerInteractiveTTY: Bool
     public let arguments: [String]
+    public var scopeToken: String?
     public var drainMilliseconds: Int?
     // Only stop the instance that actually rejected the request during an upgrade race.
     var expectedInstance: UUID?
 
     public init(kind: Kind, lane: Lane, buildCommit: String, callerCwd: String,
-                callerInteractiveTTY: Bool, arguments: [String]) {
+                callerInteractiveTTY: Bool, arguments: [String], scopeToken: String? = nil) {
         self.kind = kind
         self.lane = lane
         self.buildCommit = buildCommit
         self.callerCwd = callerCwd
         self.callerInteractiveTTY = callerInteractiveTTY
         self.arguments = arguments
+        self.scopeToken = scopeToken
+    }
+}
+
+public extension PermissionHostWireRequest.Lane {
+    /// The Write Lane a mutating command of this registered domain serializes on.
+    static func writeLane(of descriptor: DomainDescriptor) -> Self {
+        .serializedWrite(domain: descriptor.writeLane ?? descriptor.id)
     }
 }
 
@@ -33,7 +99,8 @@ public struct PermissionHostRequestContext: Sendable {
 
 public typealias PermissionHostWireResponse = PermissionHostOneShotResult
 
-public struct PermissionHostStopResult: Codable, Sendable, Equatable {
+public struct PermissionHostStopResult: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedFalseKeys: Set<String> = ["wasRunning"]
     public let stopped: Bool
     public let wasRunning: Bool
     public let hint: String?
@@ -68,11 +135,6 @@ enum PermissionHostFrame: Codable, Sendable {
 }
 
 extension SmithError {
-    init(exitCode: SmithExitCode, payload: SmithErrorPayload) {
-        self.exitCode = exitCode
-        self.payload = payload
-    }
-
     static var permissionHostBusy: Self {
         Self(code: "permission_host_busy", message: "The Permission Host is busy. Retry after active work finishes.",
              exitCode: .permissionOrGuardBlocked, retrySafe: true)

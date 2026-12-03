@@ -24,7 +24,8 @@ public enum CalendarSpan: String, Codable, Sendable, Equatable, CaseIterable {
 }
 
 /// Metadata for a readable Calendar inside a Calendar Source.
-public struct CalendarInfo: Codable, Sendable, Equatable, Identifiable {
+public struct CalendarInfo: Codable, Sendable, Equatable, Identifiable, SmithJSONModel {
+    public static let preservedEmptyArrayKeys: Set<String> = ["calendarsRead", "calendarsSkipped"]
     public let id: String
     public let title: String
     public let source: String
@@ -98,7 +99,8 @@ public struct CalendarWindowMeta: Codable, Sendable, Equatable {
 }
 
 /// Response metadata emitted by `cobble calendar` subcommands.
-public struct CalendarMeta: Codable, Sendable, Equatable {
+public struct CalendarMeta: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedFalseKeys: Set<String> = ["complete", "writable", "deleted"]
     public let command: String
     public let version: String?
     public let commit: String?
@@ -278,7 +280,8 @@ public struct CalendarEventRecord: Codable, Sendable, Equatable {
 }
 
 /// Compact Event record returned by list and search commands.
-public struct CalendarEventSummary: Codable, Sendable, Equatable, Identifiable {
+public struct CalendarEventSummary: Codable, Sendable, Equatable, Identifiable, SmithJSONModel {
+    public static let preservedEmptyArrayKeys: Set<String> = ["calendarsRead", "calendarsSkipped"]
     public let id: String
     public let title: String
     public let start: String
@@ -328,7 +331,8 @@ public struct CalendarEventSummary: Codable, Sendable, Equatable, Identifiable {
 }
 
 /// Full Event record returned by `cobble calendar get <id>` and verified writes.
-public struct CalendarEventDetail: Codable, Sendable, Equatable, Identifiable {
+public struct CalendarEventDetail: Codable, Sendable, Equatable, Identifiable, SmithJSONModel {
+    public static let preservedEmptyArrayKeys: Set<String> = ["calendarsRead", "calendarsSkipped"]
     public let id: String
     public let title: String
     public let start: String

@@ -8,9 +8,30 @@ let lint: [Target.PluginUsage] = [
 
 let targets: [Target] = [
     .target(
+        name: "SmithSQLite",
+        linkerSettings: [
+            .linkedLibrary("sqlite3")
+        ],
+        plugins: lint
+    ),
+    .target(
         name: "SmithCore",
+        dependencies: [],
+        plugins: lint
+    ),
+    .target(
+        name: "SmithIdentity",
         dependencies: [
+            "SmithCore",
             .product(name: "PhoneNumberKit", package: "PhoneNumberKit")
+        ],
+        plugins: lint
+    ),
+    .target(
+        name: "SmithSubprocess",
+        dependencies: [
+            "SmithCore",
+            .product(name: "Subprocess", package: "swift-subprocess")
         ],
         plugins: lint
     ),
@@ -18,6 +39,8 @@ let targets: [Target] = [
         name: "CobbleMessages",
         dependencies: [
             "SmithCore",
+            "SmithSQLite",
+            "SmithIdentity",
             .product(name: "IMessage", package: "platform-imessage"),
             .product(name: "PlatformSDK", package: "platform-imessage")
         ],
@@ -35,14 +58,16 @@ let targets: [Target] = [
     .target(
         name: "CobbleCalendar",
         dependencies: [
-            "SmithCore"
+            "SmithCore",
+            "SmithIdentity"
         ],
         plugins: lint
     ),
     .target(
         name: "CobbleContacts",
         dependencies: [
-            "SmithCore"
+            "SmithCore",
+            "SmithIdentity"
         ],
         plugins: lint
     ),
@@ -61,19 +86,22 @@ let targets: [Target] = [
         name: "CobbleReminders",
         dependencies: [
             "SmithCore",
+            "SmithSQLite",
+            "SmithIdentity",
             "CReminderKit"
         ],
         linkerSettings: [
             .linkedFramework("EventKit"),
-            .linkedFramework("CoreLocation"),
-            .linkedLibrary("sqlite3")
+            .linkedFramework("CoreLocation")
         ],
         plugins: lint
     ),
     .target(
         name: "CobblePhotos",
         dependencies: [
-            "SmithCore"
+            "SmithCore",
+            "SmithSQLite",
+            "SmithSubprocess"
         ],
         plugins: lint
     ),
@@ -81,6 +109,8 @@ let targets: [Target] = [
         name: "cobble",
         dependencies: [
             "SmithCore",
+            "SmithIdentity",
+            "SmithSubprocess",
             "CobbleMessages",
             "CobbleTranscription",
             "CobbleCalendar",
@@ -92,10 +122,24 @@ let targets: [Target] = [
         plugins: lint
     ),
     .target(name: "SmithTestSupport", path: "Tests/SmithTestSupport", plugins: lint),
-    .testTarget(name: "SmithCoreTests", dependencies: ["SmithCore", "SmithTestSupport"], plugins: lint),
+    .testTarget(
+        name: "SmithSQLiteTests",
+        dependencies: ["SmithSQLite"],
+        plugins: lint
+    ),
+    .testTarget(
+        name: "SmithIdentityTests",
+        dependencies: ["SmithIdentity"],
+        plugins: lint
+    ),
+    .testTarget(
+        name: "SmithCoreTests",
+        dependencies: ["SmithCore", "SmithSubprocess", "SmithTestSupport"],
+        plugins: lint
+    ),
     .testTarget(
         name: "CobbleMessagesTests",
-        dependencies: ["CobbleMessages", "SmithCore", "SmithTestSupport"],
+        dependencies: ["CobbleMessages", "SmithCore", "SmithIdentity", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
@@ -105,17 +149,17 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleCalendarTests",
-        dependencies: ["SmithCore", "CobbleCalendar", "SmithTestSupport"],
+        dependencies: ["SmithCore", "SmithIdentity", "CobbleCalendar", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
         name: "CobbleContactsTests",
-        dependencies: ["SmithCore", "CobbleContacts", "SmithTestSupport"],
+        dependencies: ["SmithCore", "SmithIdentity", "CobbleContacts", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
         name: "CobbleRemindersTests",
-        dependencies: ["SmithCore", "CobbleReminders", "CReminderKit"],
+        dependencies: ["SmithCore", "SmithIdentity", "CobbleReminders", "CReminderKit"],
         plugins: lint
     ),
     .testTarget(
@@ -130,6 +174,8 @@ let package = Package(
     platforms: [.macOS("27.0")],
     products: [
         .library(name: "SmithCore", targets: ["SmithCore"]),
+        .library(name: "SmithSQLite", targets: ["SmithSQLite"]),
+        .library(name: "SmithIdentity", targets: ["SmithIdentity"]),
         .library(name: "CobbleMessages", targets: ["CobbleMessages"]),
         .library(name: "CobbleTranscription", targets: ["CobbleTranscription"]),
         .library(name: "CobbleCalendar", targets: ["CobbleCalendar"]),
@@ -144,7 +190,8 @@ let package = Package(
         .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins.git", from: "0.65.1"),
         .package(url: "https://github.com/beeper/platform-imessage.git", exact: "0.26.2"),
         .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.4", traits: ["Diarizer"]),
-        .package(url: "https://github.com/mattt/TSRP.git", from: "0.1.2")
+        .package(url: "https://github.com/mattt/TSRP.git", from: "0.1.2"),
+        .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.2")
     ],
     targets: targets
 )

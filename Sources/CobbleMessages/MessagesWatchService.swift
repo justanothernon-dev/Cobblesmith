@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Stateless passive NDJSON event watcher for `cobble messages watch`: nothing is stored on disk and no
 /// read or unread state is touched, so a consumer resumes with `--after-rowid` from its own last `rowId`.
@@ -378,7 +379,6 @@ private actor WatchSession {
     }
 
     private func write(_ frame: WatchFrame) {
-        let keep: Set<String> = ["unread", "muted", "pinned"]
-        if let line = try? SmithJSON.encodeToString(frame, preservingFalseFor: keep) { emit(line) }
+        if let line = try? SmithJSON.encodeToString(frame, full: options.full) { emit(line) }
     }
 }
