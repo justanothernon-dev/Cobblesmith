@@ -927,6 +927,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Apple Mail metadata
+
+- [mattt/Envelope](https://github.com/mattt/Envelope/tree/fcc00e795966b7bec1fc45a3d0e93da927b2ffc6) informed store discovery, read-only WAL access, and connection admission. [Copyright notice and MIT license](https://github.com/mattt/Envelope/blob/fcc00e795966b7bec1fc45a3d0e93da927b2ffc6/LICENSE.md).
+- [mp-consulting/apple-mail-mcp](https://github.com/mp-consulting/apple-mail-mcp/tree/82df0e3d7a407a2863b587b43782b922ca73f328) informed Mailbox URL interpretation, label membership, and Email metadata joins. [Copyright notice and MIT license](https://github.com/mp-consulting/apple-mail-mcp/blob/82df0e3d7a407a2863b587b43782b922ca73f328/LICENSE).
+
 ## Release Attribution Policy
 
 Whenever a compiled release links an upstream library or metadata bundle under Apache-2.0 (without Swift's Runtime Library Exception), BSD, or MIT, add its license text and upstream `NOTICE` entries to this file before distributing binaries.

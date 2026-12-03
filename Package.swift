@@ -35,6 +35,7 @@ let targets: [Target] = [
         ],
         plugins: lint
     ),
+    .target(name: "CobbleMail", dependencies: ["SmithCore", "SmithSQLite", "SmithIdentity"], plugins: lint),
     .target(
         name: "CobbleMessages",
         dependencies: [
@@ -111,6 +112,7 @@ let targets: [Target] = [
             "SmithCore",
             "SmithIdentity",
             "SmithSubprocess",
+            "CobbleMail",
             "CobbleMessages",
             "CobbleTranscription",
             "CobbleCalendar",
@@ -169,7 +171,7 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleMailTests",
-        dependencies: ["SmithCore", "SmithSQLite", "SmithTestSupport"],
+        dependencies: ["CobbleMail", "SmithIdentity", "SmithCore", "SmithSQLite", "SmithTestSupport"],
         linkerSettings: [
             .linkedLibrary("sqlite3")
         ],
@@ -184,6 +186,7 @@ let package = Package(
         .library(name: "SmithCore", targets: ["SmithCore"]),
         .library(name: "SmithSQLite", targets: ["SmithSQLite"]),
         .library(name: "SmithIdentity", targets: ["SmithIdentity"]),
+        .library(name: "CobbleMail", targets: ["CobbleMail"]),
         .library(name: "CobbleMessages", targets: ["CobbleMessages"]),
         .library(name: "CobbleTranscription", targets: ["CobbleTranscription"]),
         .library(name: "CobbleCalendar", targets: ["CobbleCalendar"]),

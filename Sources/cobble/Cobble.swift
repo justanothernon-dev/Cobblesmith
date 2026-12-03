@@ -1,6 +1,7 @@
 import ArgumentParser
 import CobbleCalendar
 import CobbleContacts
+import CobbleMail
 import CobbleMessages
 import CobblePhotos
 import CobbleReminders
@@ -133,6 +134,7 @@ struct Cobble: CobbleCommand {
         subcommands: [
             Doctor.self,
             Authorize.self,
+            MailCLI.self,
             Messages.self,
             Transcribe.self,
             Memos.self,
@@ -171,6 +173,7 @@ struct Cobble: CobbleCommand {
 
     static func registerBuiltInDomains(in registry: DomainRegistry = .shared) {
         CobbleContactsDomain.register(in: registry)
+        CobbleMailDomain.register(in: registry)
         CobbleCalendarDomain.register(in: registry)
         CobbleRemindersDomain.register(in: registry)
         CobblePhotosDomain.register(in: registry)
@@ -200,7 +203,7 @@ struct Cobble: CobbleCommand {
     private static func dispatchFromCaller(
         _ command: any CobbleCommand, arguments: [String], environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult {
-        try CommandScope.enforceCallerToken(command, arguments)
+        try CommandScope.authorizeCaller(command, arguments)
         let context = PermissionHostContext.current()
         let requirement = command.permissionRequirement
         let needsConfig = requirement != .zeroPermission || MessagesHostWiring.isHostedMessagesCommand(command)
@@ -214,7 +217,7 @@ struct Cobble: CobbleCommand {
         if let warm = command as? any WarmHostCommand,
            requirement != .zeroPermission,
            !isDirect,
-           !context.isRunningInsidePermissionHost {
+           !context.isRunningInsidePermissionHost || command is any MailReadCommand {
             return try await sendWarmRequest(warm, arguments: arguments, environment: environment)
         }
         try CommandScope.requireInProcessAllowed(arguments, insideHost: context.isRunningInsidePermissionHost)
@@ -245,11 +248,7 @@ struct Cobble: CobbleCommand {
         command parsed: any ParsableCommand, lane: PermissionHostWireRequest.Lane, invocation: WarmHostInvocation
     ) async -> PermissionHostOneShotResult {
         do {
-            guard let command = parsed as? any WarmHostCommand,
-                  command.permissionRequirement != .zeroPermission, command.options.direct != true else {
-                throw SmithError(code: "unsupported_command", message: "No handler registered for this host command.",
-                                  exitCode: .usageError)
-            }
+            let command = try CommandScope.hostCommand(parsed)
             guard command.executionLane == lane else {
                 throw SmithError(code: "write_lane_mismatch", message: "Write mode differs from the requested lane.",
                                   exitCode: .permissionOrGuardBlocked, retrySafe: true)

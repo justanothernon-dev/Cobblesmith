@@ -133,7 +133,7 @@ enum SchemaBuilder {
 enum SchemaCatalog {
     static let allTargets: [SchemaTargetDescriptor] =
         configAndCoreTargets + messagesTargets + calendarAndContactsTargets
-        + remindersTargets + photosTargets + memosAndTranscribeTargets
+        + remindersTargets + photosTargets + memosAndTranscribeTargets + mailTargets
 
     private static let targetsByID: [String: SchemaTargetDescriptor] = Dictionary(
         uniqueKeysWithValues: allTargets.map { ($0.id, $0) }
@@ -200,7 +200,8 @@ enum SchemaCatalog {
                 "direct": SchemaBuilder.boolean("Run in-process instead of via Permission Host.", defaultFalse: true),
                 "writeHostIdleSeconds": SchemaBuilder.integer("Legacy write host idle timeout in seconds."),
                 "messages": messagesConfig,
-                "calendar": calendarConfig
+                "calendar": calendarConfig,
+                "mail": mailConfigSchema
             ],
             additionalProperties: .bool(true)
         )
@@ -291,6 +292,7 @@ enum SchemaCatalog {
                     description: "Sorted map of base macOS TCC and registered domain permission states.",
                     additionalProperties: SchemaBuilder.string()
                 ),
+                "mail": mailDiagnosticSchema,
                 "phoneNumberMetadataReady": SchemaBuilder.boolean(),
                 "bundledSkills": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
                 "orphanedMessagesPids": SchemaBuilder.array(items: SchemaBuilder.integer(), defaultEmpty: true),

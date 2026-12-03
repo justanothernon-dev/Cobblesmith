@@ -94,6 +94,7 @@ public extension PermissionHostWireRequest.Lane {
 public struct PermissionHostRequestContext: Sendable {
     public let callerCwd: String
     public let callerInteractiveTTY: Bool
+    public let scopeRule: ScopeDomainRule?
     public let config: SmithConfig
 }
 

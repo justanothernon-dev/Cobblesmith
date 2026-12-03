@@ -1,0 +1,107 @@
+import Foundation
+import SmithSQLite
+
+/// All metadata queries start at boxes, the intersection of the configured grant and the index.
+struct MailQueries {
+    let database: SmithSQLiteConnection
+    let accounts: SmithSQLiteValue
+
+    init(database: SmithSQLiteConnection, accounts: MailAccounts) throws {
+        self.database = database
+        self.accounts = .blob(try JSONEncoder().encode(accounts.mapping))
+    }
+
+    private static let scopedBoxes = """
+    WITH mailbox_urls AS (
+        SELECT rowid AS box_id, source, total_count, unread_count,
+               substr(url, instr(url, '://') + 3) AS location
+        FROM mailboxes WHERE instr(url, '://') > 1
+    ), boxes AS (
+        SELECT key AS account, value AS account_id, box_id, source, total_count, unread_count,
+               substr(location, instr(location, '/') + 1) AS path
+        FROM mailbox_urls JOIN json_each(CAST(? AS TEXT))
+          ON value = substr(location, 1, instr(location, '/') - 1) COLLATE NOCASE
+    )
+    """
+
+    func query<T>(_ sql: String, _ bindings: [SmithSQLiteValue] = [],
+                  map: (SmithSQLiteRow) throws -> T) throws -> [T] {
+        try database.query(Self.scopedBoxes + "\n" + sql, bindings: [accounts] + bindings, map: map)
+    }
+
+    func newest() throws -> Double? {
+        try query("SELECT MAX(date_received) FROM boxes JOIN messages ON mailbox = box_id") { $0.double(at: 0) }
+            .first ?? nil
+    }
+
+    func accountItems() throws -> [MailAccountItem] {
+        try query("SELECT DISTINCT account, account_id FROM boxes ORDER BY account") {
+            MailAccountItem(account: $0.string("account") ?? "", accountId: $0.string("account_id") ?? "")
+        }
+    }
+
+    func mailboxes(path: String?) throws -> [MailboxItem] {
+        let condition = path == nil ? "" : " WHERE " + Self.pathCondition
+        let bindings = path.map(Self.pathBindings) ?? []
+        return try query("SELECT * FROM boxes" + condition + " ORDER BY account, path", bindings) { row in
+            let path = row.string("path") ?? ""
+            return MailboxItem(account: row.string("account") ?? "", path: path.removingPercentEncoding ?? path,
+                               kind: row.int64("source") == nil ? "physical" : "label",
+                               totalCount: row.int("total_count") ?? 0, unreadCount: row.int("unread_count") ?? 0)
+        }
+    }
+
+    static let pathCondition = "path COLLATE NOCASE IN (?, ?)"
+
+    // Mail stores decomposed paths. Also accept composed paths originating from other providers.
+    static func pathBindings(_ path: String) -> [SmithSQLiteValue] {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
+        return [path.decomposedStringWithCanonicalMapping, path.precomposedStringWithCanonicalMapping].map {
+            .text($0.addingPercentEncoding(withAllowedCharacters: allowed) ?? $0)
+        }
+    }
+
+    func threads() throws -> [MailThreadItem] {
+        try query("""
+        SELECT account, CASE WHEN conversation_id != 0 THEN CAST(conversation_id AS TEXT)
+               ELSE 'email:' || m.rowid END AS thread_id, COUNT(*) AS emails, MAX(date_received) AS newest
+        FROM boxes JOIN messages m ON m.mailbox = box_id WHERE (flags & 2) = 0
+        GROUP BY account, thread_id ORDER BY newest DESC, account, thread_id
+        """) { row in
+            MailThreadItem(account: row.string("account") ?? "", threadId: row.string("thread_id") ?? "",
+                           emailCount: row.int("emails") ?? 0,
+                           newestDateReceived: row.double("newest").map(Date.init(timeIntervalSince1970:)))
+        }
+    }
+
+    func emails(_ predicate: MailPredicate, version: String) throws -> [MailEmailItem] {
+        try query("""
+        SELECT b.account, m.rowid AS id, m.flags, m.date_received,
+               coalesce(m.subject_prefix, '') || s.subject AS subject, a.address AS sender, a.comment AS sender_name,
+               g.message_id_header AS header, su.summary,
+               (SELECT json_group_array(json_object('handle', raddr.address, 'displayName', nullif(raddr.comment, ''))
+                                        ORDER BY r.type, r.position)
+                FROM recipients r JOIN addresses raddr ON raddr.rowid = r.address WHERE r.message = m.rowid) AS people
+        FROM boxes b JOIN messages m ON m.mailbox = b.box_id
+        LEFT JOIN subjects s ON s.rowid = m.subject
+        LEFT JOIN addresses a ON a.rowid = m.sender
+        LEFT JOIN summaries su ON su.rowid = m.summary
+        LEFT JOIN message_global_data g ON g.rowid = m.global_message_id
+        WHERE \(predicate.sql) ORDER BY m.date_received DESC, m.rowid DESC
+        """, predicate.bindings) { row in
+            let flags = row.int64("flags") ?? 0
+            let participants = try JSONDecoder().decode([MailParticipant].self, from: row.data("people") ?? Data())
+            return MailEmailItem(
+                account: row.string("account") ?? "", emailId: "\(version):\(row.int64("id") ?? 0)",
+                internetMessageId: row.string("header")?.trimmingCharacters(in: CharacterSet(charactersIn: "<>")),
+                subject: row.string("subject"), summary: row.string("summary"),
+                dateReceived: row.double("date_received").map(Date.init(timeIntervalSince1970:)),
+                read: flags & 1 != 0, flagged: flags & 16 != 0,
+                sender: row.string("sender").map {
+                    MailParticipant(handle: $0, displayName: row.string("sender_name"))
+                },
+                recipients: participants
+            )
+        }
+    }
+}
