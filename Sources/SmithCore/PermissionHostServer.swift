@@ -15,6 +15,11 @@ public final class PermissionHostServer: @unchecked Sendable {
         let peer: PermissionHostSocket
     }
 
+    /// One Apple app domain's Write Lane: at most one active writer plus its FIFO queue of waiting writers.
+    private struct DomainWriteLaneState {
+        var waiting: [Work] = []
+    }
+
     private enum Phase { case cold, serving, draining, disposing, stopped }
     private let queue = DispatchQueue(label: "cobble.permission-host.lifecycle")
     private let finished = DispatchGroup()
@@ -27,14 +32,15 @@ public final class PermissionHostServer: @unchecked Sendable {
     private let onDispose: @Sendable () async throws -> Void
     private let oneShotHandler: OneShotHandler
     private let streamHandler: StreamHandler?
+    private let peerVerifier: any PeerCodeVerifier
     private var cache: PermissionHostConfigCache
     private var listener: PermissionHostListener?
     private var phase = Phase.cold
     private var idleTimer: DispatchWorkItem?
     private var generation = 0
     private var active = 0
-    private var writing = false
-    private var waiting: [Work] = []
+    // A domain has an entry exactly while one of its writers is active.
+    private var writeLanes: [String: DomainWriteLaneState] = [:]
     private var streams: [Int32: PermissionHostStream] = [:]
     private var stopCompletions: [UUID: StopCompletion] = [:]
     private var handshakes: [Int32: PermissionHostSocket] = [:]
@@ -42,6 +48,7 @@ public final class PermissionHostServer: @unchecked Sendable {
     public init(paths: PermissionHostPaths = .default(), configURL: URL? = nil,
                 buildCommit: String = SmithCore.buildCommit, busyWaitMilliseconds: Int = 5000,
                 stopDrainMilliseconds: Int = 15_000,
+                peerVerifier: any PeerCodeVerifier = LivePeerCodeVerifier(),
                 onDispose: @escaping @Sendable () async throws -> Void = {},
                 onConfigReload: @escaping @Sendable (SmithConfig) -> Void = { _ in },
                 oneShotHandler: @escaping OneShotHandler, streamHandler: StreamHandler? = nil) {
@@ -53,6 +60,7 @@ public final class PermissionHostServer: @unchecked Sendable {
         self.onDispose = onDispose
         self.oneShotHandler = oneShotHandler
         self.streamHandler = streamHandler
+        self.peerVerifier = peerVerifier
         let defaultURL = paths.homeURL.map { SmithConfigLoader.defaultURL(environment: ["HOME": $0.path]) }
         cache = .init(url: configURL ?? defaultURL ?? SmithConfigLoader.defaultURL)
     }
@@ -63,7 +71,7 @@ public final class PermissionHostServer: @unchecked Sendable {
             guard let start = PermissionHostStateRecord.startTime(getpid()) else { throw POSIXError(.ESRCH) }
             let record = PermissionHostStateRecord(hostPid: getpid(), hostStartTime: start,
                                                    buildCommit: buildCommit, instance: instance)
-            listener = try PermissionHostListener(paths: paths, record: record) { peer in
+            listener = try PermissionHostListener(paths: paths, record: record, peerVerifier: peerVerifier) { peer in
                 self.queue.async { self.readRequest(peer) }
             }
             phase = .serving
@@ -133,8 +141,8 @@ public final class PermissionHostServer: @unchecked Sendable {
             let work = Work(request: request, context: context, peer: peer)
             if request.kind == .streaming {
                 try startStream(work)
-            } else if request.lane == .serializedWrite && writing {
-                enqueue(work)
+            } else if let domain = request.lane.writeDomain, writeLanes[domain] != nil {
+                enqueue(work, domain: domain)
             } else {
                 execute(work)
             }
@@ -150,20 +158,20 @@ public final class PermissionHostServer: @unchecked Sendable {
         idleTimer = nil
     }
 
-    private func enqueue(_ work: Work) {
-        waiting.append(work)
+    private func enqueue(_ work: Work, domain: String) {
+        writeLanes[domain]?.waiting.append(work)
         queue.asyncAfter(deadline: .now() + .milliseconds(busyWaitMilliseconds)) { [weak self, weak peer = work.peer] in
             guard let self, let peer,
-                  let index = waiting.firstIndex(where: { $0.peer === peer })
+                  let index = writeLanes[domain]?.waiting.firstIndex(where: { $0.peer === peer })
             else { return }
-            waiting.remove(at: index)
+            writeLanes[domain]?.waiting.remove(at: index)
             finish(.failure(SmithError.permissionHostBusy), peer: peer)
         }
     }
 
     private func execute(_ work: Work) {
-        let isWrite = work.request.lane == .serializedWrite
-        if isWrite { writing = true }
+        let writeDomain = work.request.lane.writeDomain
+        if let writeDomain, writeLanes[writeDomain] == nil { writeLanes[writeDomain] = DomainWriteLaneState() }
         let peer = work.peer
         let monitor = DispatchSource.makeReadSource(fileDescriptor: peer.descriptor, queue: .global())
         let task = Task {
@@ -174,7 +182,7 @@ public final class PermissionHostServer: @unchecked Sendable {
             } catch {
                 frame = .failure(error)
             }
-            finish(frame, peer: peer, releaseWrite: isWrite)
+            finish(frame, peer: peer, releasingLane: writeDomain)
         }
         // Cancel in-flight one-shot work (such as multi-target batches) if the caller disconnects early.
         monitor.setEventHandler {
@@ -188,12 +196,17 @@ public final class PermissionHostServer: @unchecked Sendable {
         monitor.resume()
     }
 
-    private func finish(_ frame: PermissionHostFrame, peer: PermissionHostSocket, releaseWrite: Bool = false) {
-        // Release the write lane immediately once the handler finishes so a slow socket reader cannot stall writers.
-        if releaseWrite {
+    private func finish(_ frame: PermissionHostFrame, peer: PermissionHostSocket, releasingLane: String? = nil) {
+        // Release the Write Lane immediately once the handler finishes so a slow socket reader cannot stall writers.
+        if let domain = releasingLane {
             queue.async {
-                self.writing = false
-                if !self.waiting.isEmpty { self.execute(self.waiting.removeFirst()) }
+                // The lane stays held while it hands over to its next waiting writer in arrival order.
+                if self.writeLanes[domain]?.waiting.isEmpty == false,
+                   let next = self.writeLanes[domain]?.waiting.removeFirst() {
+                    self.execute(next)
+                } else {
+                    self.writeLanes[domain] = nil
+                }
             }
         }
         reply(frame, to: peer) {
@@ -261,8 +274,13 @@ private extension PermissionHostServer {
         guard phase == .serving else { return }
         phase = .draining
         idleTimer?.cancel()
-        for work in waiting { finish(.failure(SmithError.permissionHostBusy), peer: work.peer) }
-        waiting.removeAll()
+        // Queued writers in every lane are refused; active writers hold `active` until they finish.
+        for domain in writeLanes.keys {
+            for work in writeLanes[domain]?.waiting ?? [] {
+                finish(.failure(SmithError.permissionHostBusy), peer: work.peer)
+            }
+            writeLanes[domain]?.waiting.removeAll()
+        }
         for stream in streams.values { stream.cancel() }
         if active == 0 { dispose() }
     }

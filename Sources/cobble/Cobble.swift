@@ -50,6 +50,8 @@ extension WarmHostCommand {
 }
 
 struct WarmHostServices: Sendable {
+    /// Built on first use inside the Permission Host and shared by every registered domain.
+    static let shared = WarmHostServices()
     let contactResolver = ContactResolver(preferTargetedEmailLookups: false)
     let calendarStore = LiveEventKitCalendarStore()
     let remindersActor = RemindersSerialActor()
@@ -181,6 +183,7 @@ struct Cobble: CobbleCommand {
         CobbleRemindersDomain.register(in: registry)
         CobblePhotosDomain.register(in: registry)
         CobbleMessagesDomain.register(in: registry)
+        MessagesHostWiring.registerHostHooks(in: registry)
         CobbleMemosDomain.register(in: registry)
     }
 
@@ -295,6 +298,67 @@ struct Cobble: CobbleCommand {
     }
 }
 
+/// Builds the Permission Host from the registered domains: each contributes its warm service, request handlers,
+/// lifecycle hooks and Write Lane, so no single domain owns host startup.
+struct WarmHostRouter: Sendable {
+    let descriptors: [DomainDescriptor]
+    let services: WarmHostServices
+    /// Each domain's own warm service, kept alive for the host's lifetime.
+    let domainServices: [String: any Sendable]
+
+    init(registry: DomainRegistry = .shared, services: WarmHostServices = .shared) {
+        descriptors = registry.allDescriptors()
+        self.services = services
+        domainServices = Dictionary(uniqueKeysWithValues: descriptors.compactMap { descriptor in
+            descriptor.makeWarmService.map { (descriptor.id, $0()) }
+        })
+    }
+
+    func makeServer() -> PermissionHostServer {
+        PermissionHostServer(
+            onDispose: {
+                for descriptor in descriptors { try await descriptor.hostHooks.onDispose?() }
+            },
+            onConfigReload: { config in
+                for descriptor in descriptors { descriptor.hostHooks.onConfigReload?(config) }
+            },
+            oneShotHandler: oneShot,
+            streamHandler: stream
+        )
+    }
+
+    private func oneShot(
+        _ request: PermissionHostWireRequest, _ context: PermissionHostRequestContext
+    ) async throws -> PermissionHostOneShotResult {
+        if let domain = request.lane.writeDomain, !descriptors.contains(where: { $0.writeLane == domain }) {
+            throw SmithError(code: "write_lane_mismatch", message: "No registered domain owns this Write Lane.",
+                              exitCode: .permissionOrGuardBlocked, retrySafe: true)
+        }
+        for descriptor in descriptors {
+            if let result = try await descriptor.hostHooks.oneShotHandler?(request, context) { return result }
+        }
+        return await Cobble.dispatchWarm(
+            command: try Cobble.parseAsRoot(request.arguments), lane: request.lane,
+            invocation: .init(services: services, context: context)
+        )
+    }
+
+    private func stream(
+        _ request: PermissionHostWireRequest, _ context: PermissionHostRequestContext,
+        emit: @escaping @Sendable (String) -> Void
+    ) async throws -> Int32 {
+        for descriptor in descriptors {
+            if let code = try await descriptor.hostHooks.streamHandler?(request, context, emit) { return code }
+        }
+        throw SmithError(code: "unsupported_stream", message: "Unknown host stream.", exitCode: .usageError)
+    }
+
+    /// Runs after a verified force-stop, when the host could not run its own disposal hooks.
+    static func forceCleanup(registry: DomainRegistry = .shared) throws {
+        for descriptor in registry.allDescriptors() { try descriptor.hostHooks.onForceCleanup?() }
+    }
+}
+
 struct ServePermissionHost: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "serve-host", shouldDisplay: false)
     static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
@@ -302,13 +366,7 @@ struct ServePermissionHost: CobbleCommand {
 
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
         -> PermissionHostOneShotResult {
-        let services = WarmHostServices()
-        let messages = MessagesHostWiring(contactResolver: services.contactResolver)
-        let server = messages.makeServer { command, lane, context in
-            await Cobble.dispatchWarm(
-                command: command, lane: lane, invocation: .init(services: services, context: context)
-            )
-        }
+        let server = WarmHostRouter().makeServer()
         // A verified force-stop bypasses the socket but still drains receipts and runs disposal hooks.
         let previous = signal(SIGTERM, SIG_IGN)
         let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
@@ -334,7 +392,7 @@ struct StopPermissionHost: CobbleCommand {
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
         -> PermissionHostOneShotResult {
         let result = try await PermissionHostClient().stopHostAsync(
-            force: force, onForceCleanup: MessagesHostWiring.cleanSecondaries
+            force: force, onForceCleanup: { try WarmHostRouter.forceCleanup() }
         )
         if restartMessages { try await LiveWriteHostRuntime.restart() }
         return try response([result], preservingFalseFor: ["wasRunning"])

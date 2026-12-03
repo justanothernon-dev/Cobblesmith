@@ -34,7 +34,7 @@ struct HostedMessagesTransportTests {
         let request = try peer.receive(PermissionHostWireRequest.self)
         if invalidFrame { try peer.send(PermissionHostFrame.line("unexpected stream frame")) }
         peer.disconnect()
-        #expect(request.kind == .oneShot && request.lane == .serializedWrite)
+        #expect(request.kind == .oneShot && request.lane == .serializedWrite(domain: "messages"))
         #expect(request.arguments.contains("--primary-instance"))
         #expect(URL(fileURLWithPath: request.callerCwd).resolvingSymlinksInPath().path
                 == home.resolvingSymlinksInPath().path)

@@ -16,7 +16,9 @@ extension PhotosCLI {
         @Flag(help: "Import even when a matching Media Asset already exists.") var allowDuplicate = false
         @Flag(help: "Preview grouping and duplicate matches without writing.") var dryRun = false
 
-        var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
+        var executionLane: PermissionHostWireRequest.Lane {
+            dryRun ? .concurrent : .writeLane(of: CobblePhotosDomain.descriptor)
+        }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -58,7 +60,9 @@ extension PhotosCLI {
         @Flag(help: "Clear all keywords.") var clearKeywords = false
         @Flag(help: "Preview before/after metadata changes without writing.") var dryRun = false
 
-        var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
+        var executionLane: PermissionHostWireRequest.Lane {
+            dryRun ? .concurrent : .writeLane(of: CobblePhotosDomain.descriptor)
+        }
 
         var requiresLocalValidation: Bool { title != nil }
 
@@ -108,7 +112,9 @@ struct PhotosAlbumCreate: PhotosHostCommand {
     @Argument(help: "Title of the new user Album.") var title: String
     @Flag(help: "Preview creation without writing.") var dryRun = false
 
-    var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
+    var executionLane: PermissionHostWireRequest.Lane {
+        dryRun ? .concurrent : .writeLane(of: CobblePhotosDomain.descriptor)
+    }
 
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -129,7 +135,9 @@ struct PhotosAlbumAdd: PhotosHostCommand {
     @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var assetIDs: [String]
     @Flag(help: "Preview membership additions without writing.") var dryRun = false
 
-    var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
+    var executionLane: PermissionHostWireRequest.Lane {
+        dryRun ? .concurrent : .writeLane(of: CobblePhotosDomain.descriptor)
+    }
 
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -153,7 +161,9 @@ struct PhotosAlbumRemove: PhotosHostCommand {
     @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var assetIDs: [String]
     @Flag(help: "Preview membership removals without writing.") var dryRun = false
 
-    var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
+    var executionLane: PermissionHostWireRequest.Lane {
+        dryRun ? .concurrent : .writeLane(of: CobblePhotosDomain.descriptor)
+    }
 
     func rendered(
         executionMode: DoctorExecutionMode,

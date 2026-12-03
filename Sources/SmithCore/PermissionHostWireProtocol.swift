@@ -47,6 +47,13 @@ public struct PermissionHostWireRequest: Codable, Sendable {
     }
 }
 
+public extension PermissionHostWireRequest.Lane {
+    /// The Write Lane a mutating command of this registered domain serializes on.
+    static func writeLane(of descriptor: DomainDescriptor) -> Self {
+        .serializedWrite(domain: descriptor.writeLane ?? descriptor.id)
+    }
+}
+
 public struct PermissionHostRequestContext: Sendable {
     public let callerCwd: String
     public let callerInteractiveTTY: Bool
