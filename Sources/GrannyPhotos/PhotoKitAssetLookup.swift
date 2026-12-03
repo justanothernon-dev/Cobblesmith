@@ -6,9 +6,7 @@ enum PhotoKitAssetLookup {
         options.includeHiddenAssets = true
         options.includeAllBurstAssets = true
         options.includeAssetSourceTypes = [.typeUserLibrary, .typeCloudShared, .typeiTunesSynced]
-        #if compiler(>=6.4)
-        if #available(macOS 27, *) { options.prefetchAssetExtendedMetadata = prefetchMetadata }
-        #endif
+        options.prefetchAssetExtendedMetadata = prefetchMetadata
         return options
     }
 

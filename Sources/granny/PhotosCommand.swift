@@ -14,8 +14,7 @@ protocol PhotosHostCommand: WarmHostCommand {
 
 extension PhotosHostCommand {
     var permissionRequirement: CommandPermissionRequirement {
-        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26 { return .zeroPermission }
-        return requiresLocalValidation ? .zeroPermission : Self.permissionRequirement
+        requiresLocalValidation ? .zeroPermission : Self.permissionRequirement
     }
 
     var requiresLocalValidation: Bool { false }

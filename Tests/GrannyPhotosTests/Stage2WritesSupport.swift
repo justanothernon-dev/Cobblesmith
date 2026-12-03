@@ -93,28 +93,29 @@ enum Stage2WritesSupport {
         )
     }
 
-    static func assertMacOS27EditAndUncertainReadback(
-        service27: PhotosService,
+    static func assertExtendedEditAndUncertainReadback(
+        service: PhotosService,
         engine: FixturePhotosLibraryEngine,
         assetID: String
     ) async throws {
-        let preview = try await service27.editAssets(PhotosEditRequest(
+        let preview = try await service.editAssets(PhotosEditRequest(
             ids: [assetID], favorite: true, caption: "Evening Pier", rating: 5, addKeywords: ["pier"], dryRun: true
         ))
         #expect(preview.meta.dryRun == true && engine.appliedMutationsLog.isEmpty)
         #expect(preview.results.first?.after.caption == "Evening Pier")
 
-        let committed = try await service27.editAssets(PhotosEditRequest(
+        let committed = try await service.editAssets(PhotosEditRequest(
             ids: [assetID], favorite: true, location: "40.7,-74.0", caption: "Evening Pier",
             rating: 5, addKeywords: ["pier"]
         ))
         #expect(committed.results.first?.after.isFavorite == true)
+        #expect(committed.results.first?.after.caption == "Evening Pier")
         #expect(committed.results.first?.after.rating == 5)
         #expect(committed.results.first?.after.keywords == ["pier"])
 
         engine.failPostCommitReadback = true
         do {
-            _ = try await service27.editAssets(PhotosEditRequest(ids: [assetID], hidden: true))
+            _ = try await service.editAssets(PhotosEditRequest(ids: [assetID], hidden: true))
             Issue.record("Expected uncertain_write when post-commit readback fails")
         } catch let error as GrannyError {
             #expect(error.exitCode == .runtimeOrUncertainFailure)
@@ -124,12 +125,10 @@ enum Stage2WritesSupport {
 
     static func makeService(
         config: PhotosDiscoveryConfig,
-        engine: any PhotosLibraryEngine,
-        osMajor: Int
+        engine: any PhotosLibraryEngine
     ) -> PhotosService {
         PhotosService(
             discoveryConfig: config,
-            operatingSystemVersion: OperatingSystemVersion(majorVersion: osMajor, minorVersion: 0, patchVersion: 0),
             libraryEngine: engine
         )
     }

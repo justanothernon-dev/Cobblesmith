@@ -15,8 +15,7 @@ extension GrannyPhotosSuite.PhotosSchemaResolverTests {
         let database = try PhotosSQLiteTestBuilder.openReadWrite(path: path)
         defer { sqlite3_close(database) }
         try body(bundle, database, PhotosService(
-            discoveryConfig: .init(homeDirectory: root, spotlightLibraryPaths: []),
-            operatingSystemVersion: .init(majorVersion: 26, minorVersion: 0, patchVersion: 0)
+            discoveryConfig: .init(homeDirectory: root, spotlightLibraryPaths: [])
         ))
     }
 

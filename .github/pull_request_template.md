@@ -181,7 +181,7 @@ One lead sentence stating what this touches and when it takes effect. Follow wit
 <!--
 Keep every bullet that applies to this pull request; delete bullets that do not apply (for example, delete the Swift and macOS bullets on a docs-only or config-only change). Keep this section concise and do not repeat test output already in "How we know it works".
 - **Public hygiene & attribution:** confirm the diff, commit messages, and PR text hold no personal names, emails, local home paths, private repo or tracker references, real Apple data (messages, contacts, calendars, notes, photos, recordings), or signing material. Note that any test fixtures are invented and that adapted upstream code or vendored skills keep their source and license notices.
-- **Swift & CI gate:** for Swift or manifest changes, state that `swift build`, `swift test`, and `swiftlint --strict` passed locally (matching `.github/workflows/ci.yml` on `macos-26`). Where a placeholder or unit build passes without live provider integration, say so plainly.
+- **Swift & CI gate:** for Swift or manifest changes, state that `swift build`, `swift test`, and `swiftlint --strict` passed locally (matching `.github/workflows/ci.yml` on `xcode-27`). Where a placeholder or unit build passes without live provider integration, say so plainly.
 - **macOS permissions & live-data boundary:** for provider, plugin, or permission-host changes, name required macOS privacy grants (TCC, Full Disk Access, Accessibility), signing/entitlement expectations, or one-time machine setup steps. Confirm reads stayed read-only and any live writes targeted isolated disposable records.
 -->
 

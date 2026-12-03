@@ -127,7 +127,7 @@ let targets: [Target] = [
 
 let package = Package(
     name: "GrannySwift",
-    platforms: [.macOS("15.1")],
+    platforms: [.macOS("27.0")],
     products: [
         .library(name: "GrannyCore", targets: ["GrannyCore"]),
         .library(name: "GrannyMessages", targets: ["GrannyMessages"]),

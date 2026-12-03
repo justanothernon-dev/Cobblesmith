@@ -109,9 +109,7 @@ extension PhotoKitWriteDriver {
                 } else if mutation.clearLocation {
                     change.location = nil
                 }
-                #if compiler(>=6.4)
-                if #available(macOS 27, *) { applyExtended(mutation, asset: asset, change: change) }
-                #endif
+                applyExtended(mutation, asset: asset, change: change)
             }
         }
         guard let records = try? refetch(ids), records.count == ids.count else {
@@ -120,8 +118,6 @@ extension PhotoKitWriteDriver {
         return records
     }
 
-    #if compiler(>=6.4)
-    @available(macOS 27, *)
     private static func applyExtended(
         _ mutation: PhotoEngineAssetMutation, asset: PHAsset, change: PHAssetChangeRequest
     ) {
@@ -138,5 +134,4 @@ extension PhotoKitWriteDriver {
         for keyword in existing.subtracting(desired) { change.removeKeyword(keyword) }
         for keyword in desired.subtracting(existing) { change.addKeyword(keyword) }
     }
-    #endif
 }

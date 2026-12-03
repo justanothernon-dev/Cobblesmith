@@ -25,7 +25,7 @@ extension GrannyPhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
             "libraries", "query", "get", "albums", "people", "export", "import", "edit", "album",
             "preview", "current", "original", "--download",
             "--no-pair", "sha256", "metadata", "--allow-duplicate", "--dry-run",
-            "macos_27_required", "--caption", "unsupported_field", "--title",
+            "--caption", "--rating", "--add-keyword", "unsupported_field", "--title",
             "album create", "album add", "album remove",
             "duplicates", "--verify-hash", "--include-perceptual", "--min-bytes", "--max-bytes",
             "--include-hidden", "--limit", "--all", "--scope", "shared_album", "syndicated",
@@ -38,6 +38,26 @@ extension GrannyPhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
             #expect(text.contains(token), "Missing \(token) in skills/photos/SKILL.md")
         }
         #expect(text.contains("Not for deleting Media Assets headlessly"))
+        #expect(!text.contains("macos_27_required"))
+    }
+
+    @Test("ADR 0009 and CODING_STANDARDS record macOS 27 floor, targeted queries, and Write Lane concurrency")
+    func adr0009AndCodingStandardsRecordFloorAndRules() throws {
+        let adrURL = repoRoot.appendingPathComponent("docs/adr/0009-macos-27-deployment-floor.md")
+        let adrText = try String(contentsOf: adrURL, encoding: .utf8)
+        #expect(adrText.contains("status: accepted"))
+        #expect(adrText.contains("macOS 27"))
+        #expect(adrText.contains("xcode-27"))
+        #expect(!adrText.lowercased().contains("/users/"))
+        #expect(!adrText.lowercased().contains("linear.app"))
+
+        let standardsURL = repoRoot.appendingPathComponent("CODING_STANDARDS.md")
+        let standardsText = try String(contentsOf: standardsURL, encoding: .utf8)
+        #expect(standardsText.contains("Write Lane"))
+        #expect(standardsText.contains("single-ID") || standardsText.contains("Single-ID"))
+        #expect(standardsText.contains("single-container"))
+        #expect(!standardsText.lowercased().contains("/users/"))
+        #expect(!standardsText.lowercased().contains("linear.app"))
     }
 
     @Test("Glossary defines Face Cluster as an unnamed cluster distinct from a named Person")

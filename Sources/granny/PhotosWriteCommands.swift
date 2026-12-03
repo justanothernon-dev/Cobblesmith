@@ -50,23 +50,19 @@ extension PhotosCLI {
         @Option(name: .customLong("date"), help: "Creation timestamp in ISO 8601 format.") var creationDate: String?
         @Option(help: "GPS coordinate as lat,lon.") var location: String?
         @Flag(help: "Clear GPS coordinates.") var clearLocation = false
-        @Option(help: "Set caption/description (macOS 27+).") var caption: String?
-        @Flag(help: "Clear caption/description (macOS 27+).") var clearCaption = false
-        @Option(help: "Set star rating 0..5, where 0 clears rating (macOS 27+).") var rating: Int?
-        @Option(name: .customLong("add-keyword"), help: "Add a keyword (macOS 27+).") var addKeywords: [String] = []
-        @Option(name: .customLong("remove-keyword"), help: "Remove a keyword (macOS 27+).")
+        @Option(help: "Set caption/description.") var caption: String?
+        @Flag(help: "Clear caption/description.") var clearCaption = false
+        @Option(help: "Set star rating 0..5, where 0 clears rating.") var rating: Int?
+        @Option(name: .customLong("add-keyword"), help: "Add a keyword.") var addKeywords: [String] = []
+        @Option(name: .customLong("remove-keyword"), help: "Remove a keyword.")
         var removeKeywords: [String] = []
-        @Flag(help: "Clear all keywords (macOS 27+).") var clearKeywords = false
+        @Flag(help: "Clear all keywords.") var clearKeywords = false
         @Flag(help: "Preview before/after metadata changes without writing.") var dryRun = false
 
         var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
 
         var requiresLocalValidation: Bool {
-            let uses27Flag = caption != nil || clearCaption || rating != nil
-                || !addKeywords.isEmpty || !removeKeywords.isEmpty || clearKeywords
-            return title != nil || (uses27Flag && !LivePhotosLibraryEngine().supportsMacOS27ExtendedEdits(
-                operatingSystemVersion: ProcessInfo.processInfo.operatingSystemVersion
-            ))
+            title != nil
         }
 
         func rendered(

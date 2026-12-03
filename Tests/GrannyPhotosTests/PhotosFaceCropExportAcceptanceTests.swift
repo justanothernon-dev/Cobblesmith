@@ -370,7 +370,6 @@ private enum CropExportFixture {
     static func makeService(config: PhotosDiscoveryConfig, engine: any PhotosLibraryEngine) -> PhotosService {
         PhotosService(
             discoveryConfig: config,
-            operatingSystemVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 6, patchVersion: 0),
             libraryEngine: engine
         )
     }

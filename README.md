@@ -11,7 +11,7 @@ One `granny` executable uses `GrannyCore` for shared Contact Resolution, JSON en
 - `GrannyCalendar` provides Apple Calendar inventory, agenda and search reads, and previewable Event writes through `granny calendar`. See the [calendar Shipped Skill](skills/calendar/SKILL.md).
 - `GrannyContacts` provides Apple Contacts search, duplicate detection, and previewable card writes through `granny contacts`. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
 - `GrannyReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and previewable two-phase `EventKit` + `ReminderKit` writes through `granny reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
-- `GrannyPhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, duplicate audits, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, deduplicated face crop exports, duplicate-checked imports, metadata edits, and user Album curation on macOS 26+ through `granny photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
+- `GrannyPhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, duplicate audits, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, deduplicated face crop exports, duplicate-checked imports, metadata edits, and user Album curation through `granny photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
 
 Both install routes deliver the Shipped Skills `calendar`, `contacts`, `photos`, `reminders`, `texting`, `transcribe`, and `granny-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
 
@@ -29,7 +29,7 @@ Both install routes deliver the Shipped Skills `calendar`, `contacts`, `photos`,
 
 ## Install
 
-Prerequisites: macOS 15.1 or later on Apple silicon, and Swift 6.2 or later from Xcode or a healthy Command Line Tools install. The installer runs a `swift build --version` preflight because macOS 26's current Command Line Tools can ship a `swift-package` with a `dyld` mismatch; if it fails, select Xcode with `xcode-select` or `DEVELOPER_DIR`, or reinstall Command Line Tools.
+Prerequisites: macOS 27 or later on Apple silicon, and Swift 6.4 or later from Xcode 27 or a healthy Command Line Tools install. The installer runs a `swift build --version` preflight to catch broken Command Line Tools toolchains early; if it fails, select Xcode with `xcode-select` or `DEVELOPER_DIR`, or reinstall Command Line Tools.
 
 Choose one route (see [ADR 0006](docs/adr/0006-install-and-skill-delivery.md)):
 
