@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Options controlling `unread`, `recent`, and `owe` Conversation read queries.
 public struct MessagesReadOptions: Sendable, Equatable {
@@ -384,9 +385,7 @@ extension ConversationReadItem {
             reactionOnly: reactionOnly,
             automated: automated,
             windowEmpty: windowEmpty,
-            participants: participants.map {
-                $0.named(names[$0.handle])
-            },
+            participants: participants.map { $0.named(names[$0.handle]) },
             turns: turns,
             error: error
         )

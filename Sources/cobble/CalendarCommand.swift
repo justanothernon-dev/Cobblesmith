@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import CobbleCalendar
 import SmithCore
+import SmithIdentity
 
 struct CalendarCLI: ParsableCommand {
     static let configuration = CommandConfiguration(

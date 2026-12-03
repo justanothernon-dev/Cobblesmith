@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 public struct MessagesWriteService: Sendable {
     private let writeEngine: any MessagesWriteEngine

@@ -1,6 +1,7 @@
 import CReminderKit
 import Foundation
 import SmithCore
+import SmithIdentity
 import ImageIO
 import UniformTypeIdentifiers
 

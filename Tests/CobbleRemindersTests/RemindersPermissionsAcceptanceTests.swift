@@ -1,6 +1,7 @@
 import CobbleReminders
 import Foundation
 import SmithCore
+import SmithIdentity
 import Testing
 
 @Suite("Reminders Permissions Acceptance")

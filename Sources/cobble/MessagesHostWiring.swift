@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import SmithCore
+import SmithIdentity
 import CobbleMessages
 
 protocol HostedMessagesReadCommand: CobbleCommand {

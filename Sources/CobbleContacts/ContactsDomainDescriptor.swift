@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Self-registration descriptor for Apple Contacts.
 public enum CobbleContactsDomain {

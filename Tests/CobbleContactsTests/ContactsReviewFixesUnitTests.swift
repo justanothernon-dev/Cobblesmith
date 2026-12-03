@@ -2,6 +2,7 @@ import Contacts
 import Foundation
 @testable import CobbleContacts
 import SmithCore
+import SmithIdentity
 import Testing
 
 @Suite("Contacts Review Regression Fixes")

@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Read-only `thread`, `search`, and full-history `who` service built above `MessagesReadEngine`.
 public struct MessagesExtendedReadService: Sendable {
