@@ -2,7 +2,29 @@ import Foundation
 
 public struct PermissionHostWireRequest: Codable, Sendable {
     public enum Kind: String, Codable, Sendable { case oneShot, streaming, stopHost }
-    public enum Lane: String, Codable, Sendable { case concurrent, serializedWrite }
+    public enum Lane: Codable, Sendable, Equatable {
+        case concurrent
+        case serializedWrite(domain: String)
+
+        public static var serializedWrite: Self { .serializedWrite(domain: "default") }
+
+        public var rawValue: String {
+            switch self {
+            case .concurrent: return "concurrent"
+            case .serializedWrite: return "serializedWrite"
+            }
+        }
+
+        public var isSerializedWrite: Bool {
+            if case .serializedWrite = self { return true }
+            return false
+        }
+
+        public var writeDomain: String? {
+            if case let .serializedWrite(domain) = self { return domain }
+            return nil
+        }
+    }
 
     public let kind: Kind
     public let lane: Lane
