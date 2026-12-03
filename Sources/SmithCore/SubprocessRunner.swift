@@ -46,6 +46,23 @@ public protocol SubprocessRunner: Sendable {
     func run(_ invocation: SubprocessInvocation) async throws -> SubprocessResult
 }
 
+public extension SubprocessRunner {
+    /// Blocks the calling thread until `run(_:)` finishes. Call only from threads outside the cooperative pool.
+    func runSynchronously(_ invocation: SubprocessInvocation) throws -> SubprocessResult {
+        let outcome = Mutex<Result<SubprocessResult, any Error>?>(nil)
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            let result: Result<SubprocessResult, any Error>
+            do { result = .success(try await run(invocation)) } catch { result = .failure(error) }
+            outcome.withLock { $0 = result }
+            done.signal()
+        }
+        done.wait()
+        guard let result = outcome.withLock({ $0 }) else { throw CancellationError() }
+        return try result.get()
+    }
+}
+
 /// Shared hook for registering the live `swift-subprocess` adapter outside `SmithCore`.
 public enum SubprocessRunnerRegistry {
     private static let storage = Mutex<(any SubprocessRunner)?>(nil)
@@ -67,6 +84,14 @@ public extension PermissionHostClient {
         subprocessRunner: any SubprocessRunner,
         appBundleURLOverride: URL? = nil
     ) {
-        self.init(paths: paths, buildCommit: buildCommit)
+        self.init(
+            paths: paths,
+            buildCommit: buildCommit,
+            stopDrainMilliseconds: 15_000,
+            spawner: nil,
+            launchTimeout: launchTimeout,
+            subprocessRunner: subprocessRunner,
+            appBundleURLOverride: appBundleURLOverride
+        )
     }
 }

@@ -3,6 +3,7 @@
 import Darwin
 import Foundation
 import SmithCore
+import SmithSubprocess
 
 /// Preference, bookmark, and default-bundle discovery follow osxphotos (MIT) and SnapSift (MIT).
 struct PhotosLibraryDiscovery {
@@ -82,29 +83,26 @@ struct PhotosLibraryDiscovery {
     }
 
     private func spotlightPaths() throws -> [String] {
-        let process = Process()
-        // A temporary, unlinked stream lets mdfind finish even when its results exceed pipe capacity.
-        guard let output = tmpfile() else { throw POSIXError(.EIO) }
-        defer { fclose(output) }
-        let handle = FileHandle(fileDescriptor: fileno(output), closeOnDealloc: false)
-        let finished = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in finished.signal() }
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
-        process.arguments = ["-0", "kMDItemFSName == '*.photoslibrary'cd"]
-        process.standardOutput = handle
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        guard finished.wait(timeout: .now() + 5) == .success else {
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        let invocation = SubprocessInvocation(
+            executablePath: "/usr/bin/mdfind",
+            arguments: ["-0", "kMDItemFSName == '*.photoslibrary'cd"],
+            timeout: .seconds(5)
+        )
+        let result: SubprocessResult
+        do {
+            result = try LiveSubprocessRunner().runSynchronously(invocation)
+        } catch SubprocessFailure.timedOut {
             throw SmithError(code: "spotlight_unavailable", message: "Spotlight search timed out.",
-                              exitCode: .runtimeOrUncertainFailure)
-        }
-        guard process.terminationStatus == 0 else {
+                             exitCode: .runtimeOrUncertainFailure)
+        } catch {
             throw SmithError(code: "spotlight_unavailable", message: "Spotlight could not search for Photo Libraries.",
-                              exitCode: .runtimeOrUncertainFailure)
+                             exitCode: .runtimeOrUncertainFailure)
         }
-        try handle.seek(toOffset: 0)
-        let data = try handle.readToEnd() ?? Data()
-        return data.split(separator: 0).compactMap { String(bytes: $0, encoding: .utf8) }
+        guard result.exitCode == 0 else {
+            throw SmithError(code: "spotlight_unavailable", message: "Spotlight could not search for Photo Libraries.",
+                             exitCode: .runtimeOrUncertainFailure)
+        }
+        return result.stdout.split(separator: 0, omittingEmptySubsequences: true)
+            .compactMap { String(bytes: $0, encoding: .utf8) }
     }
 }

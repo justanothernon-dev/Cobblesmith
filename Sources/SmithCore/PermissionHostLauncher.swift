@@ -102,10 +102,16 @@ public struct PermissionHostOneShotResult: Codable, Sendable, Equatable {
 ///
 /// Subsequent requests connect over `$HOME/.local/state/cobble/permission-host.sock` via `PermissionHostClient`.
 public enum LivePermissionHostLauncher {
-    static func spawnWarmHost(paths: PermissionHostPaths) throws {
+    /// Runs `/usr/bin/open -n Cobblesmith.app` through `runner`, bounded by the time left before `deadline`.
+    static func spawnWarmHost(
+        paths: PermissionHostPaths,
+        deadline: ContinuousClock.Instant,
+        runner: (any SubprocessRunner)?,
+        appBundleURLOverride: URL? = nil
+    ) throws {
         let environment = ProcessInfo.processInfo.environment
         let home = paths.homeURL ?? SmithPaths.homeDirectoryURL(environment: environment)
-        let bundle = PermissionHostContext.current(
+        let bundle = appBundleURLOverride ?? PermissionHostContext.current(
             environment: environment,
             homeDirectoryURL: home
         ).installedAppBundleURL
@@ -113,17 +119,39 @@ public enum LivePermissionHostLauncher {
             let expected = bundle?.path ?? "~/Applications/Cobblesmith.app"
             throw SmithError.permissionHostMissing(expected: expected)
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        guard let runner else {
+            throw SmithError(code: "permission_host_launch_failed", message: "Could not open Cobblesmith.app.",
+                             exitCode: .permissionOrGuardBlocked, retrySafe: true)
+        }
         var arguments = ["-n", bundle.path, "--env", "HOME=\(home.path)"]
         if let commit = environment["COBBLE_BUILD_COMMIT"] { arguments += ["--env", "COBBLE_BUILD_COMMIT=\(commit)"] }
-        process.arguments = arguments + ["--args", "serve-host"]
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
+        let remaining = ContinuousClock.now.duration(to: deadline)
+        guard remaining > .zero else { throw SmithError.permissionHostStartTimeout }
+        let invocation = SubprocessInvocation(
+            executablePath: "/usr/bin/open",
+            arguments: arguments + ["--args", "serve-host"],
+            timeout: remaining
+        )
+        let result: SubprocessResult
+        do {
+            result = try runner.runSynchronously(invocation)
+        } catch SubprocessFailure.timedOut {
+            throw SmithError.permissionHostStartTimeout
+        } catch {
             throw SmithError(code: "permission_host_launch_failed", message: "Could not open Cobblesmith.app.",
-                              exitCode: .permissionOrGuardBlocked, retrySafe: true)
+                             exitCode: .permissionOrGuardBlocked, retrySafe: true)
         }
+        guard result.exitCode == 0 else {
+            throw SmithError(code: "permission_host_launch_failed", message: "Could not open Cobblesmith.app.",
+                             exitCode: .permissionOrGuardBlocked, retrySafe: true)
+        }
+    }
+
+}
+
+extension SmithError {
+    static var permissionHostStartTimeout: SmithError {
+        SmithError(code: "permission_host_start_timeout", message: "The Permission Host did not start.",
+                   exitCode: .permissionOrGuardBlocked, retrySafe: true)
     }
 }

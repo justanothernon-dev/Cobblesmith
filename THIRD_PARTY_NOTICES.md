@@ -13,6 +13,7 @@ Cobblesmith is licensed under the MIT License (see [LICENSE](LICENSE)). This fil
 - **SwiftLintPlugins** (`https://github.com/SimplyDanny/SwiftLintPlugins`) — MIT License (build-time plugin; not linked into compiled binaries).
 - **FluidAudio** (`https://github.com/FluidInference/FluidAudio`, `0.18.4+`, resolved to `0.18.5`) uses the Apache License 2.0. `CobbleTranscription` links it with Swift 6.2 `traits: ["Diarizer"]`, excluding the copyleft `LuxTtsG2pResources` and the prebuilt Rust `NemoTextProcessing.xcframework`. FluidAudio's `ThirdPartyLicenses/` records the bundled diarization dependencies, fastcluster (BSD-2-Clause) and VBx (Apache-2.0).
 - **TSRP** (`https://github.com/mattt/TSRP`, `0.1.2`) uses the MIT License. `CobbleTranscription` links TSRP for read-only access to Voice Memos.
+- **swift-subprocess** (`https://github.com/swiftlang/swift-subprocess`, `1.0.2+`) — Apache License 2.0 (linked in `SmithSubprocess`, used by `cobble` and `CobblePhotos` for deadline-bounded child processes).
 
 ### PhoneNumberKit License
 

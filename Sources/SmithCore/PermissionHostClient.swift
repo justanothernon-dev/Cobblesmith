@@ -7,14 +7,26 @@ public struct PermissionHostClient: Sendable {
     private let paths: PermissionHostPaths
     private let buildCommit: String
     private let stopDrainMilliseconds: Int
-    private let spawner: Spawner
+    private let spawner: Spawner?
+    private let launchTimeout: Duration
+    private let subprocessRunner: (any SubprocessRunner)?
+    private let appBundleURLOverride: URL?
 
     public init(paths: PermissionHostPaths = .default(), buildCommit: String = SmithCore.buildCommit,
                 stopDrainMilliseconds: Int = 15_000, spawner: Spawner? = nil) {
+        self.init(paths: paths, buildCommit: buildCommit, stopDrainMilliseconds: stopDrainMilliseconds,
+                  spawner: spawner, launchTimeout: .seconds(10), subprocessRunner: nil, appBundleURLOverride: nil)
+    }
+
+    init(paths: PermissionHostPaths, buildCommit: String, stopDrainMilliseconds: Int, spawner: Spawner?,
+         launchTimeout: Duration, subprocessRunner: (any SubprocessRunner)?, appBundleURLOverride: URL?) {
         self.paths = paths
         self.buildCommit = buildCommit
         self.stopDrainMilliseconds = max(0, stopDrainMilliseconds)
-        self.spawner = spawner ?? LivePermissionHostLauncher.spawnWarmHost
+        self.spawner = spawner
+        self.launchTimeout = launchTimeout
+        self.subprocessRunner = subprocessRunner
+        self.appBundleURLOverride = appBundleURLOverride
     }
 
     private func connectIfRunning(nonblocking: Bool = false) throws -> PermissionHostSocket? {
@@ -48,14 +60,23 @@ public struct PermissionHostClient: Sendable {
         let launchLock = try acquireLaunchLock()
         defer { if launchLock >= 0 { close(launchLock) } }
         if let peer = try connectIfRunning() { return peer }
-        try spawner(paths)
-        let deadline = ContinuousClock.now + .seconds(10)
+        // One cold-start deadline covers both `/usr/bin/open` and waiting for the socket.
+        let deadline = ContinuousClock.now + launchTimeout
+        if let spawner {
+            try spawner(paths)
+        } else {
+            try LivePermissionHostLauncher.spawnWarmHost(
+                paths: paths,
+                deadline: deadline,
+                runner: subprocessRunner ?? SubprocessRunnerRegistry.defaultRunner,
+                appBundleURLOverride: appBundleURLOverride
+            )
+        }
         repeat {
             if let peer = try connectIfRunning() { return peer }
             Thread.sleep(forTimeInterval: 0.025)
         } while ContinuousClock.now < deadline
-        throw SmithError(code: "permission_host_start_timeout", message: "The Permission Host did not start.",
-                          exitCode: .permissionOrGuardBlocked, retrySafe: true)
+        throw SmithError.permissionHostStartTimeout
     }
 
     /// Serializes cold `open -n Cobblesmith.app` launches across concurrent callers in the same `$HOME`.
