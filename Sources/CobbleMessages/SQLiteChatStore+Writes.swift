@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 import SmithSQLite
 
 extension SQLiteChatStore {
@@ -106,6 +107,6 @@ extension SQLiteChatStore {
         let handle = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if handle.contains("@") { return handle.lowercased() }
         if handle.hasPrefix("+"), handle.dropFirst().allSatisfy(\.isNumber) { return handle }
-        return SmithCore.canParseSamplePhoneNumber(handle) ?? handle
+        return SmithIdentity.canParseSamplePhoneNumber(handle) ?? handle
     }
 }
