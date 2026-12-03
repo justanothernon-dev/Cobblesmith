@@ -1,7 +1,6 @@
 import Foundation
-import SmithCore
 import IMessage
-import SQLite3
+import SmithSQLite
 
 /// Optional gap check so `watch` never checkpoints past an unjoined Message above `--after-rowid`.
 protocol MessagesWatchGapStore: Sendable {
@@ -17,30 +16,20 @@ extension SQLiteChatStore: MessagesWatchStore, MessagesWatchGapStore {
         WHERE m.ROWID > ? AND j.message_id IS NULL
           AND NOT (COALESCE(m.associated_message_type, 0) BETWEEN 2000 AND 3007)
         """
-        return try withReadOnlyDatabase { database in
-            let statement = try WatchSQL.prepare(database, sql: sql)
-            defer { sqlite3_finalize(statement) }
-            sqlite3_bind_int64(statement, 1, rowId)
-            guard sqlite3_step(statement) == SQLITE_ROW else {
-                throw WatchSQL.failure(database, context: "check unjoined messages")
-            }
-            return sqlite3_column_type(statement, 0) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 0)
+        return try withReadOnlyDatabase { connection in
+            try connection.query(sql, bindings: [.integer(rowId)]) { $0.int64(at: 0) }.first ?? nil
         }
     }
+
     public func currentMaxMessageRowId() throws -> Int64 {
-        try withReadOnlyDatabase { database in
+        try withReadOnlyDatabase { connection in
             // Only advance highWaterRowId across rows already joined to a chat so delayed chat_message_join rows
             // cannot be skipped on consumer restart.
             let sql = """
             SELECT COALESCE(MAX(j.message_id), 0) FROM chat_message_join j
             JOIN message m ON m.ROWID = j.message_id
             """
-            let statement = try WatchSQL.prepare(database, sql: sql)
-            defer { sqlite3_finalize(statement) }
-            guard sqlite3_step(statement) == SQLITE_ROW else {
-                throw WatchSQL.failure(database, context: "read the newest message ROWID")
-            }
-            return sqlite3_column_int64(statement, 0)
+            return try connection.query(sql) { $0.int64(at: 0) ?? 0 }.first ?? 0
         }
     }
 
@@ -61,70 +50,30 @@ extension SQLiteChatStore: MessagesWatchStore, MessagesWatchGapStore {
             sql += " AND chat.guid IN (" + Array(repeating: "?", count: guids.count).joined(separator: ", ") + ")"
         }
         sql += " ORDER BY message.ROWID ASC"
-        return try withReadOnlyDatabase { database in
-            let statement = try WatchSQL.prepare(database, sql: sql)
-            defer { sqlite3_finalize(statement) }
-            sqlite3_bind_int64(statement, 1, rowId)
-            for (offset, guid) in (guids ?? []).enumerated() {
-                sqlite3_bind_text(statement, Int32(offset + 2), guid, -1, WatchSQL.transient)
-            }
+        let bindings = [.integer(rowId)] + (guids ?? []).map(SmithSQLiteValue.text)
+        return try withReadOnlyDatabase { connection in
             var rows: [ReplayRowSnapshot] = []
-            while true {
-                let status = sqlite3_step(statement)
-                if status == SQLITE_DONE {
-                    return rows
-                }
-                guard status == SQLITE_ROW else {
-                    throw WatchSQL.failure(database, context: "read messages after a ROWID")
-                }
-                guard let messageGuid = sqlite3_column_text(statement, 1),
-                      let chatGuid = sqlite3_column_text(statement, 2) else {
-                    continue
-                }
+            try connection.forEachRow(sql, bindings: bindings) { row in
+                guard let rowId = row.int64(at: 0),
+                      let messageGuid = row.string(at: 1),
+                      let chatGuid = row.string(at: 2) else { return }
                 rows.append(ReplayRowSnapshot(
-                    rowId: sqlite3_column_int64(statement, 0),
-                    messageGuid: String(cString: messageGuid),
-                    conversationId: String(cString: chatGuid)
+                    rowId: rowId, messageGuid: messageGuid, conversationId: chatGuid
                 ))
             }
+            return rows
         }
     }
 
     /// The `message.ROWID` for a Message GUID (including multipart IDs such as `GUID_1`).
     func messageRowId(guid: String) throws -> Int64? {
         let bare = messageGUID(fromID: guid)
-        return try withReadOnlyDatabase { database in
-            let statement = try WatchSQL.prepare(database, sql: "SELECT ROWID FROM message WHERE guid = ? LIMIT 1")
-            defer { sqlite3_finalize(statement) }
-            sqlite3_bind_text(statement, 1, bare, -1, WatchSQL.transient)
-            let status = sqlite3_step(statement)
-            if status == SQLITE_DONE { return nil }
-            guard status == SQLITE_ROW else {
-                throw WatchSQL.failure(database, context: "read message ROWID")
-            }
-            return sqlite3_column_int64(statement, 0)
+        return try withReadOnlyDatabase { connection in
+            try connection.query(
+                "SELECT ROWID FROM message WHERE guid = ? LIMIT 1",
+                bindings: [.text(bare)]
+            ) { $0.int64(at: 0) }.first ?? nil
         }
-    }
-}
-
-/// Statement helpers for the watch queries (the base store keeps its own private).
-private enum WatchSQL {
-    static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-
-    static func prepare(_ database: OpaquePointer, sql: String) throws -> OpaquePointer {
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-            throw failure(database, context: "prepare query")
-        }
-        return statement
-    }
-
-    static func failure(_ database: OpaquePointer, context: String) -> SmithError {
-        SmithError(
-            code: "messages_database_query_failed",
-            message: "Messages database query failed (\(context)): \(String(cString: sqlite3_errmsg(database)))",
-            exitCode: .runtimeOrUncertainFailure
-        )
     }
 }
 

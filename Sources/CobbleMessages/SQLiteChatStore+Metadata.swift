@@ -1,7 +1,6 @@
 import Foundation
-import SmithCore
 import IMessage
-import SQLite3
+import SmithSQLite
 
 struct ChatUnreadMetadata: Sendable, Equatable {
     let rowId: Int64
@@ -20,10 +19,10 @@ extension SQLiteChatStore {
     /// Batch-loads real `chat.ROWID` and accurate unread / manual-unread / reaction-only flags.
     func chatMetadata(guids: [String]) throws -> [String: ChatUnreadMetadata] {
         guard !guids.isEmpty else { return [:] }
-        return try withReadOnlyDatabase { database in
-            let chatCols = try Self.tableColumnNames(database, table: "chat")
-            let msgCols = try Self.tableColumnNames(database, table: "message")
-            let joinCols = try Self.tableColumnNames(database, table: "chat_message_join")
+        return try withReadOnlyDatabase { connection in
+            let chatCols = try connection.columns(in: "chat")
+            let msgCols = try connection.columns(in: "message")
+            let joinCols = try connection.columns(in: "chat_message_join")
             let lastReadExpr = chatCols.contains("last_read_message_timestamp")
                 ? "COALESCE(c.last_read_message_timestamp, 0)" : "0"
             let dateReadExpr = msgCols.contains("date_read") ? "COALESCE(m.date_read, 0)" : "0"
@@ -39,7 +38,7 @@ extension SQLiteChatStore {
             var result: [String: ChatUnreadMetadata] = [:]
             for chunk in Self.chunked(guids, size: 400) {
                 let sql = Self.chatMetadataSQL(count: chunk.count, columns: columns)
-                try Self.readChatMetadataChunk(database, sql: sql, guids: chunk, into: &result)
+                try Self.readChatMetadataChunk(connection, sql: sql, guids: chunk, into: &result)
             }
             return result
         }
@@ -91,50 +90,31 @@ extension SQLiteChatStore {
 
     /// Recovers Conversations whose latest `message_date` equals a `getThreads` page boundary cursor.
     func conversationGuids(atLatestRawDate rawDate: Int64) throws -> [String] {
-        try withReadOnlyDatabase { database in
+        try withReadOnlyDatabase { connection in
             let sql = """
                 SELECT c.guid FROM chat c
                 WHERE (SELECT MAX(cm.message_date) FROM chat_message_join cm WHERE cm.chat_id = c.ROWID) = ?
                 """
-            let statement = try Self.prepare(database, sql: sql)
-            defer { sqlite3_finalize(statement) }
-            sqlite3_bind_int64(statement, 1, rawDate)
-            var guids: [String] = []
-            while true {
-                let status = sqlite3_step(statement)
-                if status == SQLITE_DONE { return guids }
-                guard status == SQLITE_ROW else {
-                    throw Self.queryError(database, context: "recover tied chats")
-                }
-                if let ptr = sqlite3_column_text(statement, 0) {
-                    guids.append(String(cString: ptr))
-                }
-            }
+            return try connection.query(sql, bindings: [.integer(rawDate)]) { $0.string(at: 0) }.compactMap { $0 }
         }
     }
 
     private static func readChatMetadataChunk(
-        _ database: OpaquePointer, sql: String, guids: [String], into result: inout [String: ChatUnreadMetadata]
+        _ connection: SmithSQLiteConnection,
+        sql: String,
+        guids: [String],
+        into result: inout [String: ChatUnreadMetadata]
     ) throws {
-        let statement = try prepare(database, sql: sql)
-        defer { sqlite3_finalize(statement) }
-        for (offset, guid) in (guids + guids).enumerated() {
-            sqlite3_bind_text(statement, Int32(offset + 1), guid, -1, transientDestructor)
-        }
-        while true {
-            let status = sqlite3_step(statement)
-            if status == SQLITE_DONE { break }
-            guard status == SQLITE_ROW else { throw queryError(database, context: "read chat metadata") }
-            guard let guidPointer = sqlite3_column_text(statement, 0) else { continue }
-            let guid = String(cString: guidPointer)
-            let rowId = sqlite3_column_int64(statement, 1)
-            let lastReadTimestamp = sqlite3_column_int64(statement, 2)
-            let hasLatest = sqlite3_column_type(statement, 3) != SQLITE_NULL
-            let isUnread = hasLatest && sqlite3_column_int(statement, 3) == 0
-            let latestDate = sqlite3_column_int64(statement, 4)
-            let dateRead = sqlite3_column_int64(statement, 5)
-            let assocType = sqlite3_column_int(statement, 6)
-            let hasUnreadNonReaction = sqlite3_column_int(statement, 7) != 0
+        let bindings = (guids + guids).map(SmithSQLiteValue.text)
+        try connection.forEachRow(sql, bindings: bindings) { row in
+            guard let guid = row.string(at: 0), let rowId = row.int64(at: 1) else { return }
+            let lastReadTimestamp = row.int64(at: 2) ?? 0
+            let hasLatest = row.value(at: 3) != .null
+            let isUnread = hasLatest && !row.bool(at: 3)
+            let latestDate = row.int64(at: 4) ?? 0
+            let dateRead = row.int64(at: 5) ?? 0
+            let assocType = row.int64(at: 6) ?? 0
+            let hasUnreadNonReaction = row.bool(at: 7)
             let isMarkedUnread = isUnread && (
                 dateRead > 0 || (lastReadTimestamp > 0 && lastReadTimestamp >= latestDate)
             )
@@ -150,24 +130,14 @@ extension SQLiteChatStore {
     func messageRowIds(guids: [String]) throws -> [String: Int64] {
         let bare = Array(Set(guids.map { messageGUID(fromID: $0) }))
         guard !bare.isEmpty else { return [:] }
-        return try withReadOnlyDatabase { database in
+        return try withReadOnlyDatabase { connection in
             var map: [String: Int64] = [:]
             for chunk in Self.chunked(bare, size: 400) {
                 let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
                 let sql = "SELECT guid, ROWID FROM message WHERE guid IN (\(placeholders))"
-                let statement = try Self.prepare(database, sql: sql)
-                defer { sqlite3_finalize(statement) }
-                for (offset, guid) in chunk.enumerated() {
-                    sqlite3_bind_text(statement, Int32(offset + 1), guid, -1, Self.transientDestructor)
-                }
-                while true {
-                    let status = sqlite3_step(statement)
-                    if status == SQLITE_DONE { break }
-                    guard status == SQLITE_ROW else {
-                        throw Self.queryError(database, context: "read message row IDs")
-                    }
-                    if let guidPointer = sqlite3_column_text(statement, 0) {
-                        map[String(cString: guidPointer)] = sqlite3_column_int64(statement, 1)
+                try connection.forEachRow(sql, bindings: chunk.map(SmithSQLiteValue.text)) { row in
+                    if let guid = row.string("guid"), let rowId = row.int64(at: 1) {
+                        map[guid] = rowId
                     }
                 }
             }
@@ -178,8 +148,8 @@ extension SQLiteChatStore {
     /// Reads `date_edited` and `date_retracted` to prove `edit` and `undo-send` actually landed in `chat.db`.
     func messageMutationState(conversationId: String, messageGuid: String) throws -> MessageMutationState {
         let bare = messageGUID(fromID: messageGuid)
-        return try withReadOnlyDatabase { database in
-            let columns = try Self.tableColumnNames(database, table: "message")
+        return try withReadOnlyDatabase { connection in
+            let columns = try connection.columns(in: "message")
             let editedColumn = columns.contains("date_edited") ? "COALESCE(m.date_edited, 0)" : "0"
             let retractedColumn = columns.contains("date_retracted") ? "COALESCE(m.date_retracted, 0)" : "0"
             let sql = """
@@ -189,36 +159,14 @@ extension SQLiteChatStore {
                 JOIN message m ON m.ROWID = j.message_id
                 WHERE c.guid = ? AND m.guid = ? LIMIT 1
                 """
-            let statement = try Self.prepare(database, sql: sql)
-            defer { sqlite3_finalize(statement) }
-            sqlite3_bind_text(statement, 1, conversationId, -1, Self.transientDestructor)
-            sqlite3_bind_text(statement, 2, bare, -1, Self.transientDestructor)
-            let status = sqlite3_step(statement)
-            if status == SQLITE_DONE {
-                return MessageMutationState(present: false, dateEdited: 0, dateRetracted: 0)
+            let states = try connection.query(sql, bindings: [.text(conversationId), .text(bare)]) { row in
+                MessageMutationState(
+                    present: true,
+                    dateEdited: row.int64(at: 0) ?? 0,
+                    dateRetracted: row.int64(at: 1) ?? 0
+                )
             }
-            guard status == SQLITE_ROW else {
-                throw Self.queryError(database, context: "read message mutation state")
-            }
-            return MessageMutationState(
-                present: true,
-                dateEdited: sqlite3_column_int64(statement, 0),
-                dateRetracted: sqlite3_column_int64(statement, 1)
-            )
-        }
-    }
-
-    static func tableColumnNames(_ database: OpaquePointer, table: String) throws -> Set<String> {
-        let statement = try prepare(database, sql: "PRAGMA table_info(\(table))")
-        defer { sqlite3_finalize(statement) }
-        var names = Set<String>()
-        while true {
-            let status = sqlite3_step(statement)
-            if status == SQLITE_DONE { return names }
-            guard status == SQLITE_ROW else { throw queryError(database, context: "inspect \(table) columns") }
-            if let name = sqlite3_column_text(statement, 1) {
-                names.insert(String(cString: name))
-            }
+            return states.first ?? MessageMutationState(present: false, dateEdited: 0, dateRetracted: 0)
         }
     }
 
