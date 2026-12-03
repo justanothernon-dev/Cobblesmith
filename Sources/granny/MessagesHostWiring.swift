@@ -28,29 +28,30 @@ extension HostedMessagesWriteCommand {
 
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
         -> PermissionHostOneShotResult {
+        let write: WriteInvocation
         do {
-            let write = try invocation(config: GrannyConfigLoader.load(), cwd: FileManager.default.currentDirectoryPath)
-            let runtime = LiveWriteHostRuntime(paths: .directProcessDefault())
-            let wiring = MessagesHostWiring(runtime: runtime)
-            let result: PermissionHostOneShotResult
-            do {
-                result = try await wiring.execute(write)
-            } catch {
-                result = WriteInvocation.errorResult(for: error)
-            }
-            if let warning = await wiring.coordinator.finalizeDirectWrite(
-                dryRun: write.dryRun,
-                remainingSecondaryPIDs: { runtime.remainingSecondaryPIDs() },
-                shutdownEngine: { await LiveBeeperMessagesEngine.shutdown() }
-            ) {
-                var stderr = result.stderr
-                stderr.append(Data(warning.utf8))
-                return PermissionHostOneShotResult(exitCode: result.exitCode, stdout: result.stdout, stderr: stderr)
-            }
-            return result
+            write = try invocation(config: GrannyConfigLoader.load(), cwd: FileManager.default.currentDirectoryPath)
         } catch {
             return WriteInvocation.errorResult(for: error)
         }
+        let runtime = LiveWriteHostRuntime(paths: .directProcessDefault())
+        let wiring = MessagesHostWiring(runtime: runtime)
+        let result: PermissionHostOneShotResult
+        do {
+            result = try await wiring.execute(write)
+        } catch {
+            result = WriteInvocation.errorResult(for: error)
+        }
+        guard let warning = await wiring.coordinator.finalizeDirectWrite(
+            dryRun: write.dryRun,
+            remainingSecondaryPIDs: { runtime.remainingSecondaryPIDs() },
+            shutdownEngine: { await LiveBeeperMessagesEngine.shutdown() }
+        ) else {
+            return result
+        }
+        return PermissionHostOneShotResult(
+            exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr + Data(warning.utf8)
+        )
     }
 }
 

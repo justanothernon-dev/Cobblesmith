@@ -115,6 +115,13 @@ struct LiveWriteHostRuntimeTests {
         return url
     }
 
+    private func holdLock(at url: URL) throws -> Int32 {
+        let descriptor = open(url.path, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
+        try #require(descriptor >= 0)
+        try #require(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
+        return descriptor
+    }
+
     @Test("Reclaims an orphaned hidden Messages instance without a journal while preserving lock inode")
     func reclaimsOrphanedHiddenMessagesWithoutJournal() throws {
         let dir = try makeTempDirectory()
@@ -157,10 +164,8 @@ struct LiveWriteHostRuntimeTests {
         let ownedPID: Int32 = 41_003
         let lockURL = try createLockFile(in: dir, pid: ownedPID)
 
-        let ownerFD = open(lockURL.path, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
-        try #require(ownerFD >= 0)
+        let ownerFD = try holdLock(at: lockURL)
         defer { close(ownerFD) }
-        try #require(flock(ownerFD, LOCK_EX | LOCK_NB) == 0)
 
         let env = SimulatedProcessEnvironment(apps: [app(ownedPID, age: 120)], now: now, lockDirectoryURL: dir)
         let runtime = LiveWriteHostRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
@@ -178,10 +183,8 @@ struct LiveWriteHostRuntimeTests {
         let deadHostPID: Int32 = 55_002
         let adoptedPID: Int32 = 41_004
         let lockURL = try createLockFile(in: dir, pid: adoptedPID)
-        let ownerFD = open(lockURL.path, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
-        try #require(ownerFD >= 0)
+        let ownerFD = try holdLock(at: lockURL)
         defer { close(ownerFD) }
-        try #require(flock(ownerFD, LOCK_EX | LOCK_NB) == 0)
 
         let recorded = WriteHostProcessIdentity(
             pid: adoptedPID, startTimeEpochSeconds: now.timeIntervalSince1970 - 60, isSecondaryMessagesInstance: true
@@ -264,6 +267,8 @@ struct LiveWriteHostRuntimeTests {
         let secondaryPID: Int32 = 41_011
         let orphanPID: Int32 = 41_012
         let ownedLock = try createLockFile(in: dir, pid: secondaryPID)
+        let ownedLockFD = try holdLock(at: ownedLock)
+        defer { close(ownedLockFD) }
         _ = try createLockFile(in: dir, pid: orphanPID)
         let env = SimulatedProcessEnvironment(
             apps: [app(primaryPID, age: 600, regular: true)], now: now, lockDirectoryURL: dir
@@ -273,11 +278,11 @@ struct LiveWriteHostRuntimeTests {
         try runtime.prepareSecondaryJournal()
         #expect(!runtime.hasRecordedSecondaries)
 
-        env.addApp(app(secondaryPID, age: 1), heldBy: env.hostPID, lockPath: ownedLock.path)
+        env.addApp(app(secondaryPID, age: 60), heldBy: env.hostPID, lockPath: ownedLock.path)
         try runtime.recordNewSecondary(excluding: [primaryPID], persisted: [])
         #expect(runtime.hasRecordedSecondaries)
 
-        // Warm write sweep reclaims a separate orphan while preserving this host's active secondary.
+        // Warm write sweep reclaims a separate orphan while preserving this host's flock-leased secondary.
         env.addApp(app(orphanPID, age: 60))
         try runtime.reclaimOrphanedSecondaries()
         #expect(env.signals.map(\.pid) == [orphanPID])

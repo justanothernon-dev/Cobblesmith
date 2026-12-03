@@ -31,6 +31,7 @@ extension WriteHostPaths {
 }
 
 public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
+    /// Protects a newly launched secondary Messages instance during Beeper's brief launch-to-lease window.
     static let minimumOrphanAgeSeconds: TimeInterval = 5
 
     private let paths: WriteHostPaths
@@ -52,8 +53,8 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
 
     public func cleanOwnershipJournal() throws {
         let state = try paths.readState()
-        let isDeadOtherHostJournal = state != nil && state?.hostPid != probe.currentPID()
-        if let state, isDeadOtherHostJournal, let hostStart = state.hostStartTime,
+        let journalFromOtherHost = state.map { $0.hostPid != probe.currentPID() } ?? false
+        if let state, journalFromOtherHost, let hostStart = state.hostStartTime,
            probe.startTime(state.hostPid) == hostStart {
             // Never terminate a secondary Messages instance owned by another still-live host process.
             throw POSIXError(.EBUSY)
@@ -66,7 +67,7 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
                 guard live.contains(process), process.isSecondaryMessagesInstance else { throw POSIXError(.EBUSY) }
             }
             let targets = live.filter(\.isSecondaryMessagesInstance)
-            if isDeadOtherHostJournal {
+            if journalFromOtherHost {
                 try terminateRecoveredDeadHostSecondaries(targets)
             } else {
                 try terminate(targets)
@@ -82,50 +83,39 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
 
     /// Passively detects Dock-suppressed `Messages.app` instances whose Beeper lease lock has no live owner.
     public func detectOrphanedSecondaryPIDs() -> [Int32] {
-        probe.runningApplications().compactMap { app in
-            guard isOrphanCandidate(app),
-                  probe.hasPassiveUnleasedOrphanLock(
-                      forMessagesPID: app.pid,
-                      processStartTime: app.startTimeEpochSeconds
-                  ) else {
-                return nil
-            }
-            return app.pid
-        }.sorted()
+        probe.runningApplications().filter { app in
+            isOrphanCandidate(app)
+                && probe.hasPassiveUnleasedOrphanLock(
+                    forMessagesPID: app.pid,
+                    processStartTime: app.startTimeEpochSeconds
+                )
+        }.map(\.pid).sorted()
     }
 
     /// Terminates Dock-suppressed `Messages.app` instances proven unowned via kernel `flock` on their Beeper lock file.
-    public func reclaimOrphanedSecondaries() throws {
-        var firstError: POSIXError?
-        for app in probe.runningApplications() where isOrphanCandidate(app) {
-            switch probe.acquireUnleasedOrphanLock(
-                forMessagesPID: app.pid,
-                minimumModTime: app.startTimeEpochSeconds
-            ) {
-            case let .acquired(descriptor):
-                defer { close(descriptor) }
-                guard probe.startTime(app.pid) == app.startTimeEpochSeconds else { continue }
-                if !terminateVerifiedProcess(pid: app.pid, expectedStartTime: app.startTimeEpochSeconds) {
-                    firstError = firstError ?? POSIXError(.EBUSY)
-                }
-            case .absent, .busy:
-                continue
-            case let .failed(error):
-                firstError = firstError ?? error
+    func reclaimOrphanedSecondaries() throws {
+        let firstError = probe.runningApplications()
+            .filter(isOrphanCandidate)
+            .compactMap {
+                terminateUnlessLeased(
+                    pid: $0.pid,
+                    startTime: $0.startTimeEpochSeconds,
+                    minimumModTime: $0.startTimeEpochSeconds,
+                    evenWithoutLock: false
+                )
             }
-        }
+            .first
         if let firstError { throw firstError }
     }
 
     /// Returns any secondary Messages PIDs still owned or unleased after a cleanup failure.
     public func remainingSecondaryPIDs() -> [Int32] {
         let owned = listMessagesProcesses().filter(\.isSecondaryMessagesInstance).map(\.pid)
-        return Array(Set(owned + detectOrphanedSecondaryPIDs())).sorted()
+        return Set(owned + detectOrphanedSecondaryPIDs()).sorted()
     }
 
     func prepareSecondaryJournal() throws {
-        let hostPID = probe.currentPID()
-        try paths.record(secondaries: [], at: now(), hostPid: hostPID, hostStartTime: probe.startTime(hostPID))
+        try writeJournal(secondaries: [])
     }
 
     var hasRecordedSecondaries: Bool { ownedLock.withLock { !ownedSecondaries.isEmpty } }
@@ -147,22 +137,10 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
             return state.hostPid
         }
         return probe.runningApplications().map { app in
-            let isSecondary: Bool
-            if state?.primaryInstance != true && !app.isRegularActivationPolicy {
-                let identity = WriteHostProcessIdentity(
-                    pid: app.pid,
-                    startTimeEpochSeconds: app.startTimeEpochSeconds,
-                    isSecondaryMessagesInstance: true
-                )
-                isSecondary = identities.contains(identity) || launched(app.pid, by: host)
-            } else {
-                isSecondary = false
-            }
-            return WriteHostProcessIdentity(
-                pid: app.pid,
-                startTimeEpochSeconds: app.startTimeEpochSeconds,
-                isSecondaryMessagesInstance: isSecondary
-            )
+            let isSecondary = state?.primaryInstance != true
+                && !app.isRegularActivationPolicy
+                && (identities.contains(app.identity(secondary: true)) || launched(app.pid, by: host))
+            return app.identity(secondary: isSecondary)
         }
     }
 
@@ -199,26 +177,33 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
 
     /// Reclaims journaled secondaries from a dead previous host only if no live owner currently holds their flock.
     private func terminateRecoveredDeadHostSecondaries(_ targets: [WriteHostProcessIdentity]) throws {
-        var firstError: POSIXError?
-        for target in targets {
-            switch probe.acquireUnleasedOrphanLock(forMessagesPID: target.pid, minimumModTime: nil) {
-            case let .acquired(descriptor):
-                defer { close(descriptor) }
-                if !terminateVerifiedProcess(pid: target.pid, expectedStartTime: target.startTimeEpochSeconds) {
-                    firstError = firstError ?? POSIXError(.EBUSY)
-                }
-            case .busy:
-                // Another live owner (such as Beeper Desktop or an active --direct write) now holds the lease.
-                continue
-            case .absent:
-                if !terminateVerifiedProcess(pid: target.pid, expectedStartTime: target.startTimeEpochSeconds) {
-                    firstError = firstError ?? POSIXError(.EBUSY)
-                }
-            case let .failed(error):
-                firstError = firstError ?? error
-            }
-        }
+        let firstError = targets.compactMap {
+            terminateUnlessLeased(
+                pid: $0.pid,
+                startTime: $0.startTimeEpochSeconds,
+                minimumModTime: nil,
+                evenWithoutLock: true
+            )
+        }.first
         if let firstError { throw firstError }
+    }
+
+    private func terminateUnlessLeased(
+        pid: Int32, startTime: Double, minimumModTime: Double?, evenWithoutLock: Bool
+    ) -> POSIXError? {
+        switch probe.acquireUnleasedOrphanLock(forMessagesPID: pid, minimumModTime: minimumModTime) {
+        case let .acquired(descriptor):
+            defer { close(descriptor) }
+            return terminateVerifiedProcess(pid: pid, expectedStartTime: startTime) ? nil : POSIXError(.EBUSY)
+        case .busy:
+            // Another live owner (such as Beeper Desktop or an active --direct write) now holds the lease.
+            return nil
+        case .absent:
+            guard evenWithoutLock else { return nil }
+            return terminateVerifiedProcess(pid: pid, expectedStartTime: startTime) ? nil : POSIXError(.EBUSY)
+        case let .failed(error):
+            return error
+        }
     }
 
     /// Persist ownership during a cold launch, even if the host later dies waiting for Beeper's readback.
@@ -254,20 +239,17 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
     }
 
     private func terminateVerifiedProcess(pid: Int32, expectedStartTime: Double) -> Bool {
-        for (index, signal) in [SIGTERM, SIGKILL].enumerated() {
+        for signal in [SIGTERM, SIGKILL] {
             guard probe.startTime(pid) == expectedStartTime else { return true }
-            if index == 0 {
-                guard isSuppressedSecondary(pid: pid) else { return false }
-            } else {
-                // Allow SIGKILL if LaunchServices already deregistered the exiting secondary, never if `.regular`.
-                guard probe.application(pid)?.isRegularActivationPolicy != true else { return false }
-            }
+            let isRegular = probe.application(pid)?.isRegularActivationPolicy
+            // Allow SIGKILL if LaunchServices already deregistered the exiting secondary, never if `.regular`.
+            guard isRegular == false || (isRegular == nil && signal == SIGKILL) else { return false }
             guard probe.startTime(pid) == expectedStartTime else { return true }
             let failure = probe.signalProcess(pid, signal)
             guard failure == 0 else { return failure == ESRCH }
             for _ in 0..<20 {
                 if probe.startTime(pid) != expectedStartTime { return true }
-                if probe.pollSleepSeconds > 0 { Thread.sleep(forTimeInterval: probe.pollSleepSeconds) }
+                Thread.sleep(forTimeInterval: probe.pollSleepSeconds)
             }
         }
         return probe.startTime(pid) != expectedStartTime
@@ -288,43 +270,32 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
                   launched(app.pid, by: hostPID) else {
                 return nil
             }
-            return WriteHostProcessIdentity(
-                pid: app.pid,
-                startTimeEpochSeconds: app.startTimeEpochSeconds,
-                isSecondaryMessagesInstance: true
-            )
+            return app.identity(secondary: true)
         }
         try ownedLock.withLock {
             guard !disposing, !new.isEmpty || journalNeedsWrite else { return }
             ownedSecondaries += new.filter { !ownedSecondaries.contains($0) }
             journalNeedsWrite = true
-            try paths.record(
-                secondaries: ownedSecondaries, at: now(),
-                hostPid: hostPID, hostStartTime: probe.startTime(hostPID)
-            )
+            try writeJournal(secondaries: ownedSecondaries)
             journalNeedsWrite = false
         }
     }
 
-    private func isSuppressedSecondary(pid: Int32) -> Bool {
-        guard let app = probe.application(pid) else { return false }
-        return !app.isRegularActivationPolicy
+    private func writeJournal(secondaries: [WriteHostProcessIdentity]) throws {
+        let hostPID = probe.currentPID()
+        try paths.record(secondaries: secondaries, at: now(), hostPid: hostPID, hostStartTime: probe.startTime(hostPID))
     }
 
     private func isOrphanCandidate(_ app: RunningMessagesApplication) -> Bool {
-        guard !app.isRegularActivationPolicy else { return false }
-        guard probe.now().timeIntervalSince1970 - app.startTimeEpochSeconds > Self.minimumOrphanAgeSeconds else {
-            return false
-        }
-        let lockPath = probe.lockFilePath(forMessagesPID: app.pid)
-        return !probe.processHoldsPath(probe.currentPID(), lockPath)
+        !app.isRegularActivationPolicy
+            && probe.now().timeIntervalSince1970 - app.startTimeEpochSeconds > Self.minimumOrphanAgeSeconds
     }
 }
 
 public extension LiveWriteHostRuntime {
     @MainActor
     static func restart() async throws {
-        let bundle = "com.apple.MobileSMS"
+        let bundle = RunningMessagesApplication.bundleIdentifier
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
             throw GrannyError(code: "messages_missing", message: "Could not locate Messages.app.")
         }

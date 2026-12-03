@@ -4,9 +4,34 @@ import Foundation
 import GrannyCore
 
 struct RunningMessagesApplication: Sendable, Equatable {
+    static let bundleIdentifier = "com.apple.MobileSMS"
+
     let pid: Int32
     let startTimeEpochSeconds: Double
     let isRegularActivationPolicy: Bool
+
+    init(pid: Int32, startTimeEpochSeconds: Double, isRegularActivationPolicy: Bool) {
+        self.pid = pid
+        self.startTimeEpochSeconds = startTimeEpochSeconds
+        self.isRegularActivationPolicy = isRegularActivationPolicy
+    }
+
+    init?(_ app: NSRunningApplication) {
+        guard app.bundleIdentifier == Self.bundleIdentifier else { return nil }
+        let pid = app.processIdentifier
+        guard let start = LiveWriteHostRuntime.startTime(pid) else { return nil }
+        self.pid = pid
+        self.startTimeEpochSeconds = start
+        self.isRegularActivationPolicy = app.activationPolicy == .regular
+    }
+
+    func identity(secondary: Bool) -> WriteHostProcessIdentity {
+        WriteHostProcessIdentity(
+            pid: pid,
+            startTimeEpochSeconds: startTimeEpochSeconds,
+            isSecondaryMessagesInstance: secondary
+        )
+    }
 }
 
 enum OrphanLockAcquisition {
@@ -17,6 +42,7 @@ enum OrphanLockAcquisition {
 }
 
 struct MessagesProcessProbe: Sendable {
+    /// Allows small wall-clock skew between `p_starttime` and Beeper creating its lock file right after launch.
     static let lockTimeSkewGraceSeconds: TimeInterval = 1
 
     var runningApplications: @Sendable () -> [RunningMessagesApplication]
@@ -33,27 +59,11 @@ struct MessagesProcessProbe: Sendable {
 
     static let live = MessagesProcessProbe(
         runningApplications: {
-            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MobileSMS").compactMap { app in
-                let pid = app.processIdentifier
-                guard let start = LiveWriteHostRuntime.startTime(pid) else { return nil }
-                return RunningMessagesApplication(
-                    pid: pid,
-                    startTimeEpochSeconds: start,
-                    isRegularActivationPolicy: app.activationPolicy == .regular
-                )
-            }
+            NSRunningApplication.runningApplications(withBundleIdentifier: RunningMessagesApplication.bundleIdentifier)
+                .compactMap(RunningMessagesApplication.init)
         },
         application: { pid in
-            guard let app = NSRunningApplication(processIdentifier: pid),
-                  app.bundleIdentifier == "com.apple.MobileSMS",
-                  let start = LiveWriteHostRuntime.startTime(pid) else {
-                return nil
-            }
-            return RunningMessagesApplication(
-                pid: pid,
-                startTimeEpochSeconds: start,
-                isRegularActivationPolicy: app.activationPolicy == .regular
-            )
+            NSRunningApplication(processIdentifier: pid).flatMap(RunningMessagesApplication.init)
         },
         startTime: { LiveWriteHostRuntime.startTime($0) },
         processHoldsPath: { ProcessInspection.process($0, holdsPath: $1) },
@@ -78,9 +88,7 @@ struct MessagesProcessProbe: Sendable {
         let path = lockFilePath(forMessagesPID: pid)
         var info = stat()
         guard lstat(path, &info) == 0,
-              info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == currentUID(),
-              Self.modificationTime(info) >= processStartTime - Self.lockTimeSkewGraceSeconds else {
+              isValidLockStat(info, minimumModTime: processStartTime) else {
             return false
         }
         return !anyProcessHoldsPath(path)
@@ -96,35 +104,32 @@ struct MessagesProcessProbe: Sendable {
         let descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else {
             let err = errno
-            if err == ENOENT || err == ELOOP || err == ENOTDIR { return .absent }
-            return .failed(POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO))
+            return [ENOENT, ELOOP, ENOTDIR].contains(err) ? .absent : .failed(Self.posixError(err))
         }
+        var keepOpen = false
+        defer { if !keepOpen { close(descriptor) } }
+
         var info = stat()
-        guard fstat(descriptor, &info) == 0 else {
-            let err = errno
-            close(descriptor)
-            return .failed(POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO))
-        }
-        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == currentUID() else {
-            close(descriptor)
-            return .absent
-        }
-        if let minimumModTime,
-           Self.modificationTime(info) < minimumModTime - Self.lockTimeSkewGraceSeconds {
-            close(descriptor)
-            return .absent
-        }
+        guard fstat(descriptor, &info) == 0 else { return .failed(Self.posixError(errno)) }
+        guard isValidLockStat(info, minimumModTime: minimumModTime) else { return .absent }
+
         while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
             if errno == EINTR { continue }
             let err = errno
-            close(descriptor)
-            if err == EWOULDBLOCK { return .busy }
-            return .failed(POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO))
+            return err == EWOULDBLOCK ? .busy : .failed(Self.posixError(err))
         }
+        keepOpen = true
         return .acquired(descriptor)
     }
 
-    private static func modificationTime(_ info: stat) -> Double {
-        Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000
+    private func isValidLockStat(_ info: stat, minimumModTime: Double?) -> Bool {
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == currentUID() else { return false }
+        guard let minimumModTime else { return true }
+        let modTime = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000
+        return modTime >= minimumModTime - Self.lockTimeSkewGraceSeconds
+    }
+
+    private static func posixError(_ code: Int32) -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
     }
 }
