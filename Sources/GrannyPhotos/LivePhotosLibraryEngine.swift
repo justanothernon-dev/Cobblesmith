@@ -51,18 +51,6 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
         try PhotosLibraryIdentityBridge.verifySQLite(in: systemLibraryURL, photoKitCount: assets.count, ids: ids)
     }
 
-    public func supportsMacOS27ExtendedEdits(operatingSystemVersion: OperatingSystemVersion) -> Bool {
-        #if compiler(>=6.4)
-        if #available(macOS 27, *), operatingSystemVersion.majorVersion >= 27 {
-            return true
-        }
-        return false
-        #else
-        _ = operatingSystemVersion
-        return false
-        #endif
-    }
-
     public func fetchAssets(ids: [String]) throws -> [PhotoEngineAssetRecord] {
         PhotoKitAssetLookup.find(ids, prefetchMetadata: true).compactMap { $0.map(Self.mapAsset) }
     }
@@ -154,25 +142,16 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
         let coord = asset.location.map {
             PhotoCoordinate(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude)
         }
-        var caption: String?
-        var rating: Int?
-        var keywords: [String] = []
-        #if compiler(>=6.4)
-        if #available(macOS 27, *) {
-            let ext = asset.extendedMetadata
-            caption = ext.caption.flatMap { $0.isEmpty ? nil : $0 }
-            keywords = ext.keywords
-            rating = Self.starRating(from: asset.rating)
-        }
-        #endif
+        let ext = asset.extendedMetadata
+        let caption = ext.caption.flatMap { $0.isEmpty ? nil : $0 }
         return PhotoEditableSnapshot(
             isFavorite: asset.isFavorite,
             isHidden: asset.isHidden,
             creationDate: asset.creationDate,
             location: coord,
             caption: caption,
-            rating: rating,
-            keywords: keywords
+            rating: Self.starRating(from: asset.rating),
+            keywords: ext.keywords
         )
     }
 
@@ -191,8 +170,6 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
         }
     }
 
-    #if compiler(>=6.4)
-    @available(macOS 27, *)
     private static func starRating(from rating: PHAsset.Rating) -> Int? {
         switch rating {
         case .one: 1
@@ -203,5 +180,4 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
         default: nil
         }
     }
-    #endif
 }

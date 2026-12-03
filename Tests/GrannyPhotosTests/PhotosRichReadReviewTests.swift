@@ -14,8 +14,7 @@ extension GrannyPhotosSuite.PhotosRichReadReviewTests {
         )
         defer { sqlite3_close(database) }
         try body(library, database, PhotosService(
-            discoveryConfig: .init(homeDirectory: root, spotlightLibraryPaths: []),
-            operatingSystemVersion: .init(majorVersion: 26, minorVersion: 0, patchVersion: 0)
+            discoveryConfig: .init(homeDirectory: root, spotlightLibraryPaths: [])
         ))
     }
 

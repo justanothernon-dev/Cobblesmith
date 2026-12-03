@@ -51,10 +51,7 @@ extension GrannyPhotosSuite.PhotosWritesUnitTests {
     @Test("Invalid edit requests are rejected before Photos permission is checked")
     func invalidEdits() async throws {
         let denied = FixturePhotosLibraryEngine(authStatus: .denied)
-        let service = PhotosService(
-            operatingSystemVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0),
-            libraryEngine: denied
-        )
+        let service = PhotosService(libraryEngine: denied)
         let requests = [PhotosEditRequest(ids: ["A"]), PhotosEditRequest(ids: ["A"], rating: 6),
                         PhotosEditRequest(ids: ["A"], location: "0,0", clearLocation: true),
                         PhotosEditRequest(ids: ["A"], caption: "value", clearCaption: true)]
@@ -77,7 +74,7 @@ extension GrannyPhotosSuite.PhotosWritesUnitTests {
         let engine = FixturePhotosLibraryEngine(assets: [PhotoEngineAssetRecord(id: "ASSET")], albums: [
             PhotoEngineAlbumRecord(id: "ALBUM", title: "Batch", folderPath: "Review")
         ])
-        let service = Stage2WritesSupport.makeService(config: config, engine: engine, osMajor: 26)
+        let service = Stage2WritesSupport.makeService(config: config, engine: engine)
         await #expect(throws: GrannyError.self) {
             try await service.editAssets(PhotosEditRequest(ids: ["ASSET", "ABSENT"], favorite: true))
         }

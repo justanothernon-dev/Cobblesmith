@@ -121,23 +121,19 @@ public struct PhotosQueryRequest: Sendable, Equatable {
 /// Domain facade coordinating read-only SQLite queries and System-Library PhotoKit operations.
 public struct PhotosService: Sendable {
     public let discoveryConfig: PhotosDiscoveryConfig
-    public let operatingSystemVersion: OperatingSystemVersion
     public let libraryEngine: any PhotosLibraryEngine
 
     public init(
         discoveryConfig: PhotosDiscoveryConfig = .liveDefault(),
-        operatingSystemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
         libraryEngine: any PhotosLibraryEngine = LivePhotosLibraryEngine()
     ) {
         self.discoveryConfig = discoveryConfig
-        self.operatingSystemVersion = operatingSystemVersion
         self.libraryEngine = libraryEngine
     }
 
     public func libraries(
         searchRoots: [String] = [], libraryPath: String? = nil
     ) throws -> PhotosOutput<PhotoLibraryInfo> {
-        try requireSupportedOS()
         let library = libraryPath.map { PhotosLibraryIdentityBridge.canonical(URL(fileURLWithPath: $0)) }
         if let library, library.pathExtension.lowercased() != "photoslibrary" {
             throw GrannyError(code: "invalid_library_path", message: "Specify a .photoslibrary bundle.",
@@ -162,15 +158,7 @@ public struct PhotosService: Sendable {
         }
     }
 
-    func requireSupportedOS() throws {
-        guard operatingSystemVersion.majorVersion >= 26 else {
-            throw GrannyError(code: "unsupported_macos_version", message: "Photos commands require macOS 26 or later.",
-                              exitCode: .permissionOrGuardBlocked)
-        }
-    }
-
     func requirePhotoKitSystemLibrary(libraryPath: String?) throws -> URL {
-        try requireSupportedOS()
         let status = libraryEngine.authorizationStatus()
         guard status == .granted else {
             throw GrannyError(
@@ -222,7 +210,6 @@ public struct PhotosService: Sendable {
         snapshot: (PhotosCatalog, URL) throws -> Snapshot,
         finish: (Snapshot, URL) throws -> PhotoPage<Item>
     ) throws -> PhotosOutput<Item> {
-        try requireSupportedOS()
         let system = PhotosLibraryDiscovery(config: discoveryConfig).systemLibrary
         guard let url = libraryPath.map({ URL(fileURLWithPath: $0) }) ?? system else {
             throw GrannyError(code: "not_found", message: "System Photo Library not found. Specify --library.",

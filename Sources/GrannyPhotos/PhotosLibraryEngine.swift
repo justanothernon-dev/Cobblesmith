@@ -178,7 +178,6 @@ public struct PhotoEngineAssetMutation: Sendable, Equatable {
 public protocol PhotosLibraryEngine: Sendable {
     func authorizationStatus() -> PhotosAccessStatus
     func verifySystemLibraryBridge(systemLibraryURL: URL, sampledSQLiteAssetIDs: [String]) throws
-    func supportsMacOS27ExtendedEdits(operatingSystemVersion: OperatingSystemVersion) -> Bool
     func fetchAssets(ids: [String]) throws -> [PhotoEngineAssetRecord]
     func streamResource(
         assetID: String,

@@ -16,7 +16,7 @@ extension GrannyPhotosSuite.PhotosStage2WritesAcceptanceTests {
         let engine = FixturePhotosLibraryEngine(albums: [
             PhotoEngineAlbumRecord(id: "ALB-TRIPS", title: "Summer Review", isEditableUserAlbum: true)
         ])
-        let service = Stage2WritesSupport.makeService(config: config, engine: engine, osMajor: 26)
+        let service = Stage2WritesSupport.makeService(config: config, engine: engine)
 
         let dryRun = try await service.importAssets(PhotosImportRequest(
             paths: incoming.passedPaths, album: "Summer Review", dryRun: true
@@ -42,8 +42,8 @@ extension GrannyPhotosSuite.PhotosStage2WritesAcceptanceTests {
         #expect(unparied.results.filter { $0.status == .imported }.count == 2)
     }
 
-    @Test("Edit rejects --title in 0 ms, rejects mixed 27+ flags atomically on 26, and applies 26 and 27 mutations")
-    func editTitleRejectionMacOS26Vs27AndUncertainWrite() async throws {
+    @Test("Edit rejects --title in 0 ms and applies standard and extended macOS 27 mutations unconditionally")
+    func editTitleRejectionExtendedMutationsAndUncertainWrite() async throws {
         let root = try Stage2WritesSupport.makeTempDir(prefix: "granny-s2-edit")
         defer { try? FileManager.default.removeItem(at: root) }
         let (_, config) = try Stage2WritesSupport.makeSystemLibrary(in: root)
@@ -56,10 +56,10 @@ extension GrannyPhotosSuite.PhotosStage2WritesAcceptanceTests {
                 PhotoEngineAssetRecord(id: lockedID, canEditProperties: false)
             ]
         )
-        let service26 = Stage2WritesSupport.makeService(config: config, engine: engine, osMajor: 26)
+        let service = Stage2WritesSupport.makeService(config: config, engine: engine)
 
         do {
-            _ = try await service26.editAssets(PhotosEditRequest(ids: [assetID], title: "Legacy Title"))
+            _ = try await service.editAssets(PhotosEditRequest(ids: [assetID], title: "Legacy Title"))
             Issue.record("Expected unsupported_field on --title before checking Photos permission")
         } catch let error as GrannyError {
             #expect(error.code == "unsupported_field")
@@ -69,23 +69,12 @@ extension GrannyPhotosSuite.PhotosStage2WritesAcceptanceTests {
         }
 
         engine.authStatus = .granted
-        do {
-            _ = try await service26.editAssets(PhotosEditRequest(
-                ids: [assetID], favorite: true, caption: "Should Not Partially Apply"
-            ))
-            Issue.record("Expected atomic macos_27_required pre-flight rejection on macOS 26")
-        } catch let error as GrannyError {
-            #expect(error.code == "macos_27_required")
-            #expect(engine.appliedMutationsLog.isEmpty)
-        }
-
         await #expect(throws: GrannyError.self) {
-            _ = try await service26.editAssets(PhotosEditRequest(ids: [lockedID], favorite: true))
+            _ = try await service.editAssets(PhotosEditRequest(ids: [lockedID], favorite: true))
         }
 
-        let service27 = Stage2WritesSupport.makeService(config: config, engine: engine, osMajor: 27)
-        try await Stage2WritesSupport.assertMacOS27EditAndUncertainReadback(
-            service27: service27, engine: engine, assetID: assetID
+        try await Stage2WritesSupport.assertExtendedEditAndUncertainReadback(
+            service: service, engine: engine, assetID: assetID
         )
     }
 
@@ -103,7 +92,7 @@ extension GrannyPhotosSuite.PhotosStage2WritesAcceptanceTests {
                 PhotoEngineAlbumRecord(id: "A-SHARED", title: "Shared Trip", isEditableUserAlbum: false)
             ]
         )
-        let service = Stage2WritesSupport.makeService(config: config, engine: engine, osMajor: 26)
+        let service = Stage2WritesSupport.makeService(config: config, engine: engine)
 
         do {
             _ = try await service.addAlbumMembers(album: "Highlights", assetIDs: [assetOne])

@@ -77,7 +77,7 @@
 
   <!-- CLI & Permission Host Entry -->
   <rect x="24" y="34" width="210" height="272" class="box" />
-  <text x="40" y="60" class="label">granny photos (macOS 26+)</text>
+  <text x="40" y="60" class="label">granny photos (macOS 27)</text>
   <text x="40" y="79" class="sub">Granny.app Host or --direct</text>
 
   <rect x="40" y="96" width="178" height="72" class="pill" />
@@ -89,7 +89,7 @@
   <text x="50" y="206" class="mono">export (--variant)</text>
   <text x="50" y="224" class="mono">import · edit · album</text>
   <text x="50" y="244" class="sub">System Photo Library only</text>
-  <text x="50" y="262" class="sub">0 ms --title / 27+ preflight</text>
+  <text x="50" y="262" class="sub">0 ms --title rejection</text>
   <text x="50" y="279" class="sub">Zero AppleScript / no delete</text>
 
   <!-- Read-Only SQLite Engine -->
@@ -108,7 +108,7 @@
   <text x="308" y="242" class="sub">Bridge check + 2-tier import dedup</text>
   <text x="308" y="260" class="sub">preview / current / original + SHA-256</text>
   <text x="308" y="278" class="sub">Live &amp; RAW+JPEG header pairing</text>
-  <text x="308" y="295" class="sub">26+ edits &amp; @available(macOS 27, *)</text>
+  <text x="308" y="295" class="sub">Native macOS 27 PhotoKit edits</text>
 
   <!-- Targets -->
   <rect x="614" y="34" width="242" height="126" class="box" />

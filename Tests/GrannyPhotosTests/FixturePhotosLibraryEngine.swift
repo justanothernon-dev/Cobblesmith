@@ -6,7 +6,6 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
     private let lock = NSLock()
     var authStatus: PhotosAccessStatus
     var failBridgeVerification: Bool
-    var macOS27SDKEnabled: Bool
     var assetsByID: [String: PhotoEngineAssetRecord]
     var resourceBytesByKey: [String: Data]
     var previewResultByID: [String: PhotoPreviewRenderResult]
@@ -26,7 +25,6 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
     init(
         authStatus: PhotosAccessStatus = .granted,
         failBridgeVerification: Bool = false,
-        macOS27SDKEnabled: Bool = true,
         assets: [PhotoEngineAssetRecord] = [],
         resourceBytesByKey: [String: Data] = [:],
         previewResultByID: [String: PhotoPreviewRenderResult] = [:],
@@ -34,7 +32,6 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
     ) {
         self.authStatus = authStatus
         self.failBridgeVerification = failBridgeVerification
-        self.macOS27SDKEnabled = macOS27SDKEnabled
         self.assetsByID = Dictionary(uniqueKeysWithValues: assets.map { ($0.id, $0) })
         self.resourceBytesByKey = resourceBytesByKey
         self.previewResultByID = previewResultByID
@@ -55,11 +52,6 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
                 exitCode: .permissionOrGuardBlocked
             )
         }
-    }
-
-    func supportsMacOS27ExtendedEdits(operatingSystemVersion: OperatingSystemVersion) -> Bool {
-        let sdkEnabled = lock.withLock { macOS27SDKEnabled }
-        return sdkEnabled && operatingSystemVersion.majorVersion >= 27
     }
 
     func fetchAssets(ids: [String]) throws -> [PhotoEngineAssetRecord] {

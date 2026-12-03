@@ -6,18 +6,19 @@ import SQLite3
 import Testing
 
 extension GrannyPhotosSuite.PhotosStage1AcceptanceTests {
-    @Test("Package.swift keeps 15.1 floor and zero new external packages; Info.plist, entitlements, and 26+ guard hold")
+    @Test("Package.swift sets macOS 27 floor and zero new external packages; Info.plist and entitlements hold")
     func packagingManifestAndOSFloorGuard() throws {
         let packageText = try String(
             contentsOf: Stage1Support.repoRoot.appendingPathComponent("Package.swift"),
             encoding: .utf8
         )
-        #expect(packageText.contains(#".macOS("15.1")"#))
+        #expect(packageText.contains(#".macOS("27.0")"#))
         let externalPackages = packageText.components(separatedBy: ".package(url:").count - 1
         #expect(externalPackages == 6)
 
         let infoData = try Data(contentsOf: Stage1Support.repoRoot.appendingPathComponent("Packaging/Info.plist"))
         let infoPlist = try PropertyListSerialization.propertyList(from: infoData, format: nil) as? [String: Any]
+        #expect(infoPlist?["LSMinimumSystemVersion"] as? String == "27.0")
         #expect((infoPlist?["NSPhotoLibraryUsageDescription"] as? String)?.isEmpty == false)
         #expect((infoPlist?["NSPhotoLibraryAddUsageDescription"] as? String)?.isEmpty == false)
         #expect(infoPlist?["PHPhotoLibraryPreventAutomaticLimitedAccessAlert"] as? Bool == true)
@@ -27,17 +28,6 @@ extension GrannyPhotosSuite.PhotosStage1AcceptanceTests {
         )
         let entPlist = try PropertyListSerialization.propertyList(from: entData, format: nil) as? [String: Any]
         #expect(entPlist?["com.apple.security.personal-information.photos-library"] as? Bool == true)
-
-        let oldMacService = PhotosService(
-            operatingSystemVersion: OperatingSystemVersion(majorVersion: 15, minorVersion: 4, patchVersion: 0)
-        )
-        do {
-            _ = try oldMacService.libraries()
-            Issue.record("Expected unsupported_macos_version on macOS 15")
-        } catch let error as GrannyError {
-            #expect(error.code == "unsupported_macos_version")
-            #expect(error.exitCode == .permissionOrGuardBlocked)
-        }
     }
 
     @Test("Doctor passively checks Photos Read/Write status and authorize prompts only when not_determined")
@@ -285,8 +275,7 @@ private enum Stage1Support {
 
     static func makeService(home: URL) -> PhotosService {
         PhotosService(
-            discoveryConfig: PhotosDiscoveryConfig(homeDirectory: home, spotlightLibraryPaths: []),
-            operatingSystemVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 6, patchVersion: 0)
+            discoveryConfig: PhotosDiscoveryConfig(homeDirectory: home, spotlightLibraryPaths: [])
         )
     }
 

@@ -7,10 +7,11 @@ struct InstallerUnitTests {
     @Test("Preflight explains unsupported platforms and unavailable build tools", arguments: [
         ["uname", "echo Linux", "Apple silicon"],
         ["uname", "[ \"$1\" = -s ] && echo Darwin || echo x86_64", "Apple silicon"],
-        ["sw_vers", "echo 15.0.1", "macOS 15.1"],
-        ["xcrun", "exit 1", "macOS SDK"],
-        ["swift", "echo 'Apple Swift version 6.1.9'", "Swift 6.2"],
-        ["swift", "if [ \"$1\" = --version ]; then echo 'Apple Swift version 6.2'; else kill -ABRT $$; fi",
+        ["sw_vers", "echo 26.9.0", "macOS 27"],
+        ["xcrun", "exit 1", "macOS 27 SDK"],
+        ["xcrun", "echo 26.2", "macOS 27 SDK"],
+        ["swift", "echo 'Apple Swift version 6.3.9'", "Swift 6.4"],
+        ["swift", "if [ \"$1\" = --version ]; then echo 'Apple Swift version 6.4'; else kill -ABRT $$; fi",
          "swift build --version"]
     ])
     func preflight(failure: [String]) async throws {
@@ -113,9 +114,9 @@ private struct InstallerFixture {
 
     func stubPreflight() throws {
         try stub("uname", "[ \"$1\" = -s ] && echo Darwin || echo arm64")
-        try stub("sw_vers", "echo 15.1")
-        try stub("xcrun", "echo 15.1")
-        try stub("swift", "echo 'Apple Swift version 6.2'")
+        try stub("sw_vers", "echo 27.0")
+        try stub("xcrun", "echo 27.0")
+        try stub("swift", "echo 'Apple Swift version 6.4'")
     }
 
     func stub(_ name: String, _ body: String) throws {

@@ -6,9 +6,7 @@ enum PhotoKitAssetLookup {
         options.includeHiddenAssets = true
         options.includeAllBurstAssets = true
         options.includeAssetSourceTypes = [.typeUserLibrary, .typeCloudShared, .typeiTunesSynced]
-        #if compiler(>=6.4)
-        if #available(macOS 27, *) { options.prefetchAssetExtendedMetadata = prefetchMetadata }
-        #endif
+        options.prefetchAssetExtendedMetadata = prefetchMetadata
         return options
     }
 
@@ -29,7 +27,8 @@ enum PhotoKitAssetLookup {
             !id.contains("/") && indexed[localID] == nil ? PhotosLibraryIdentityBridge.assetUUID(id) : nil
         })
         if !missing.isEmpty {
-            let all = PHAsset.fetchAssets(with: options)
+            let scanOptions = customOptions ?? fetchOptions(prefetchMetadata: false)
+            let all = PHAsset.fetchAssets(with: scanOptions)
             for index in 0..<all.count {
                 let asset = all.object(at: index)
                 let uuid = PhotosLibraryIdentityBridge.assetUUID(asset.localIdentifier)
@@ -42,8 +41,8 @@ enum PhotoKitAssetLookup {
         }
     }
 
-    static func require(_ ids: [String]) throws -> [PHAsset] {
-        try zip(ids, find(ids)).map { id, asset in
+    static func require(_ ids: [String], prefetchMetadata: Bool = false) throws -> [PHAsset] {
+        try zip(ids, find(ids, prefetchMetadata: prefetchMetadata)).map { id, asset in
             guard let asset else { throw PhotosErrorTranslator.missing(id) }
             return asset
         }

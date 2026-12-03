@@ -44,20 +44,13 @@ extension PhotosService {
     }
 
     public func editAssets(_ request: PhotosEditRequest) async throws -> PhotosOutput<PhotoEditReceipt> {
-        try requireSupportedOS()
         if request.title != nil {
             throw GrannyError(code: "unsupported_field",
                               message: "Asset title cannot be modified via public PhotoKit; use --caption instead.",
                               exitCode: .usageError,
-                              remediation: "Replace --title with --caption on macOS 27 or later.")
+                              remediation: "Replace --title with --caption.")
         }
         let edit = try PhotoEditPlan(request)
-        if edit.requiresExtendedEdits,
-           !libraryEngine.supportsMacOS27ExtendedEdits(operatingSystemVersion: operatingSystemVersion) {
-            throw GrannyError(code: "macos_27_required",
-                              message: "These edits need macOS 27+ and a build with the macOS 27 SDK and Swift 6.4+.",
-                              exitCode: .permissionOrGuardBlocked)
-        }
         return try await write("edit", libraryPath: request.libraryPath, dryRun: request.dryRun) { _ in
             let assets = try requireAssets(request.ids)
             if let locked = assets.first(where: { !$0.canEditProperties }) {
@@ -83,7 +76,6 @@ extension PhotosService {
     public func createAlbum(
         title: String, dryRun: Bool = false, libraryPath: String? = nil
     ) async throws -> PhotosOutput<PhotoAlbumWriteReceipt> {
-        try requireSupportedOS()
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw PhotosErrorTranslator.usage("Supply a nonempty Album title.")
         }

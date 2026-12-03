@@ -236,7 +236,7 @@ extension GrannyPhotosSuite.PhotosHardeningUnitTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let (_, config) = try Stage2WritesSupport.makeSystemLibrary(in: root)
         let engine = FixturePhotosLibraryEngine()
-        let service = Stage2WritesSupport.makeService(config: config, engine: engine, osMajor: 26)
+        let service = Stage2WritesSupport.makeService(config: config, engine: engine)
         let first = root.appendingPathComponent("image.jpg")
         let copy = root.appendingPathComponent("copy.jpg")
         try SyntheticMediaGenerator.writeStillImage(to: first)
@@ -289,7 +289,7 @@ extension GrannyPhotosSuite.PhotosHardeningUnitTests {
         let (library, config) = try Stage2WritesSupport.makeSystemLibrary(in: root)
         try Data("invalid".utf8).write(to: library.appendingPathComponent("database/Photos.sqlite"))
         let engine = FixturePhotosLibraryEngine()
-        let service = Stage2WritesSupport.makeService(config: config, engine: engine, osMajor: 26)
+        let service = Stage2WritesSupport.makeService(config: config, engine: engine)
         await #expect(throws: GrannyError.self) { try await service.createAlbum(title: "Example") }
         #expect(try engine.fetchAlbums().isEmpty)
     }

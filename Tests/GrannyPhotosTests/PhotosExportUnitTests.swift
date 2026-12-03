@@ -89,7 +89,6 @@ extension GrannyPhotosSuite.PhotosExportUnitTests {
         _ = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: pictures, name: "Photos Library.photoslibrary")
         return PhotosService(
             discoveryConfig: PhotosDiscoveryConfig(homeDirectory: root, spotlightLibraryPaths: []),
-            operatingSystemVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0),
             libraryEngine: engine
         )
     }

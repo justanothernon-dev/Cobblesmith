@@ -47,15 +47,16 @@ at_least() {
 
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] ||
     fail 'Run this installer on Apple silicon macOS in a native arm64 shell.'
-if ! macos_version=$(sw_vers -productVersion) || ! at_least "$macos_version" 15 1; then
-    fail 'macOS 15.1 or later is required. Update macOS and retry.'
+if ! macos_version=$(sw_vers -productVersion) || ! at_least "$macos_version" 27 0; then
+    fail 'macOS 27 or later is required. Update macOS and retry.'
 fi
-xcrun --sdk macosx --show-sdk-version >/dev/null 2>&1 ||
-    fail 'The macOS SDK is unavailable. Install Command Line Tools with xcode-select --install or select a working Xcode with DEVELOPER_DIR.'
+if ! sdk_version=$(xcrun --sdk macosx --show-sdk-version 2>/dev/null) || ! at_least "$sdk_version" 27 0; then
+    fail 'The macOS 27 SDK is required. Install or update Command Line Tools with xcode-select --install or select Xcode 27 with DEVELOPER_DIR.'
+fi
 if ! swift_version=$(swift --version 2>/dev/null) ||
     ! [[ $swift_version =~ Swift\ version\ ([0-9]+\.[0-9]+) ]] ||
-    ! at_least "${BASH_REMATCH[1]}" 6 2; then
-    fail 'Swift 6.2 or later is required. Update Command Line Tools or select a newer Xcode with DEVELOPER_DIR.'
+    ! at_least "${BASH_REMATCH[1]}" 6 4; then
+    fail 'Swift 6.4 or later is required. Update Command Line Tools or select a newer Xcode with DEVELOPER_DIR.'
 fi
 if [[ -z ${GRANNY_PREBUILT_BIN_DIR:-} ]] && ! { swift build --version; } >/dev/null 2>&1; then
     fail 'swift build --version failed. If Command Line Tools has a swift-package dyld linkage error, update or reinstall Command Line Tools, or retry with DEVELOPER_DIR pointing to a working Xcode Contents/Developer directory.'
