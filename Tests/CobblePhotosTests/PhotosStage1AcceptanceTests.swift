@@ -14,7 +14,7 @@ extension CobblePhotosSuite.PhotosStage1AcceptanceTests {
         )
         #expect(packageText.contains(#".macOS("27.0")"#))
         let externalPackages = packageText.components(separatedBy: ".package(url:").count - 1
-        #expect(externalPackages == 6)
+        #expect(externalPackages == 7)
 
         let infoData = try Data(contentsOf: Stage1Support.repoRoot.appendingPathComponent("Packaging/Info.plist"))
         let infoPlist = try PropertyListSerialization.propertyList(from: infoData, format: nil) as? [String: Any]

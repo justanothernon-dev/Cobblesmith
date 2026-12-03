@@ -4,6 +4,7 @@ import CobbleCalendar
 import SmithCore
 import CobbleMessages
 import CobbleReminders
+import SmithSubprocess
 
 struct CobbleOptions: ParsableArguments {
     @Flag(
@@ -161,6 +162,7 @@ struct Cobble: CobbleCommand {
     }
 
     static func main() async {
+        SubprocessRunnerRegistry.register(LiveSubprocessRunner())
         let arguments = Array(CommandLine.arguments.dropFirst())
         let result = await dispatch(arguments: arguments)
         FileHandle.standardOutput.write(result.stdout)
