@@ -68,11 +68,6 @@ enum PermissionHostFrame: Codable, Sendable {
 }
 
 extension SmithError {
-    init(exitCode: SmithExitCode, payload: SmithErrorPayload) {
-        self.exitCode = exitCode
-        self.payload = payload
-    }
-
     static var permissionHostBusy: Self {
         Self(code: "permission_host_busy", message: "The Permission Host is busy. Retry after active work finishes.",
              exitCode: .permissionOrGuardBlocked, retrySafe: true)

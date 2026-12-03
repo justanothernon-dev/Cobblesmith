@@ -131,6 +131,11 @@ public struct SmithError: Error, LocalizedError, Sendable, Equatable {
     public var candidates: [SmithCandidate]? { payload.candidates }
     public var newMessages: [SmithErrorMessagePreview]? { payload.newMessages }
 
+    public init(exitCode: SmithExitCode, payload: SmithErrorPayload) {
+        self.exitCode = exitCode
+        self.payload = payload
+    }
+
     public init(
         code: String,
         message: String,

@@ -1,5 +1,6 @@
 import Foundation
 import PhoneNumberKit
+@_exported import SmithPrimitives
 
 enum SmithBuildMetadata {
     /// Release packaging can replace this value with the git commit SHA before building.

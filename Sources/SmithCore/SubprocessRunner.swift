@@ -1,0 +1,72 @@
+import Foundation
+import Synchronization
+
+/// Parameters for a deadline-bounded external command execution.
+public struct SubprocessInvocation: Sendable, Equatable {
+    public let executablePath: String
+    public let arguments: [String]
+    public let environment: [String: String]?
+    public let timeout: Duration
+
+    public init(
+        executablePath: String,
+        arguments: [String] = [],
+        environment: [String: String]? = nil,
+        timeout: Duration = .seconds(10)
+    ) {
+        self.executablePath = executablePath
+        self.arguments = arguments
+        self.environment = environment
+        self.timeout = timeout
+    }
+}
+
+/// Captured standard output, standard error, and exit status from a finished subprocess.
+public struct SubprocessResult: Sendable, Equatable {
+    public let exitCode: Int32
+    public let stdout: Data
+    public let stderr: Data
+
+    public init(exitCode: Int32, stdout: Data = Data(), stderr: Data = Data()) {
+        self.exitCode = exitCode
+        self.stdout = stdout
+        self.stderr = stderr
+    }
+}
+
+/// Structured failure from a deadline-bounded subprocess execution.
+public enum SubprocessFailure: Error, Sendable, Equatable {
+    case timedOut(executablePath: String, timeout: Duration)
+    case launchFailed(executablePath: String, message: String)
+    case signaled(executablePath: String, signal: Int32)
+}
+
+/// Narrow seam for running bounded child processes without blocking indefinitely.
+public protocol SubprocessRunner: Sendable {
+    func run(_ invocation: SubprocessInvocation) async throws -> SubprocessResult
+}
+
+/// Shared hook for registering the live `swift-subprocess` adapter outside `SmithCore`.
+public enum SubprocessRunnerRegistry {
+    private static let storage = Mutex<(any SubprocessRunner)?>(nil)
+
+    public static var defaultRunner: (any SubprocessRunner)? {
+        storage.withLock { $0 }
+    }
+
+    public static func register(_ runner: any SubprocessRunner) {
+        storage.withLock { $0 = runner }
+    }
+}
+
+public extension PermissionHostClient {
+    init(
+        paths: PermissionHostPaths = .default(),
+        buildCommit: String = SmithCore.buildCommit,
+        launchTimeout: Duration,
+        subprocessRunner: any SubprocessRunner,
+        appBundleURLOverride: URL? = nil
+    ) {
+        self.init(paths: paths, buildCommit: buildCommit)
+    }
+}
