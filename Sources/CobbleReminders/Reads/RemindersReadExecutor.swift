@@ -190,7 +190,7 @@ struct RemindersReadExecutor {
         let stores = files.filter { $0.hasPrefix("Data-") && $0.hasSuffix(".sqlite") }.sorted()
         for store in stores {
             do {
-                let reader = try RemindersSQLiteReader(url: directory.appendingPathComponent(store), dates: dates)
+                let reader = RemindersSQLiteReader(url: directory.appendingPathComponent(store), dates: dates)
                 source.snapshot.merge(try reader.read(content, window: window))
                 source.storesRead.append(store)
             } catch {
