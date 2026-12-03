@@ -1,7 +1,7 @@
 {
-  "name": "granny",
+  "name": "cobble",
   "version": "0.1.0",
-  "description": "GrannySwift for macOS: Shipped Skills for the granny CLI and a guided setup that installs the signed Granny.app Permission Host.",
-  "author": { "name": "GrannySwift Contributors" },
+  "description": "Cobblesmith for macOS: Shipped Skills for the cobble CLI and a guided setup that installs the signed Cobblesmith.app Permission Host.",
+  "author": { "name": "Cobblesmith Contributors" },
   "skills": "./skills/"
 }

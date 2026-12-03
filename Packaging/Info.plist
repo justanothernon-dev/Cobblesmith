@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>dev.grannyswift.Granny</string>
+    <string>dev.cobblesmith.Cobblesmith</string>
     <key>CFBundleName</key>
-    <string>Granny</string>
+    <string>Cobblesmith</string>
     <key>CFBundleDisplayName</key>
-    <string>Granny</string>
+    <string>Cobblesmith</string>
     <key>CFBundleExecutable</key>
-    <string>granny</string>
+    <string>cobble</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -19,24 +19,24 @@
     <key>LSUIElement</key>
     <true/>
     <key>NSContactsUsageDescription</key>
-    <string>Granny uses Contacts to resolve names and contact details in commands you run.</string>
+    <string>Cobblesmith uses Contacts to resolve names and contact details in commands you run.</string>
     <key>NSPhotoLibraryUsageDescription</key>
-    <string>Granny uses Photos to export and manage media and albums when you ask it to.</string>
+    <string>Cobblesmith uses Photos to export and manage media and albums when you ask it to.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>Granny adds media to Photos when you ask it to import files.</string>
+    <string>Cobblesmith adds media to Photos when you ask it to import files.</string>
     <key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
     <true/>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Granny uses Calendars to read and manage events when you ask it to.</string>
+    <string>Cobblesmith uses Calendars to read and manage events when you ask it to.</string>
     <key>NSCalendarsUsageDescription</key>
-    <string>Granny uses Calendars to read and manage events when you ask it to.</string>
+    <string>Cobblesmith uses Calendars to read and manage events when you ask it to.</string>
     <key>NSRemindersFullAccessUsageDescription</key>
-    <string>Granny uses Reminders to read and manage reminders when you ask it to.</string>
+    <string>Cobblesmith uses Reminders to read and manage reminders when you ask it to.</string>
     <key>NSRemindersUsageDescription</key>
-    <string>Granny uses Reminders to read and manage reminders when you ask it to.</string>
+    <string>Cobblesmith uses Reminders to read and manage reminders when you ask it to.</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Granny communicates with Apple apps to carry out commands you run.</string>
+    <string>Cobblesmith communicates with Apple apps to carry out commands you run.</string>
     <key>NSSystemAdministrationUsageDescription</key>
-    <string>Granny accesses protected app data to carry out commands you run.</string>
+    <string>Cobblesmith accesses protected app data to carry out commands you run.</string>
 </dict>
 </plist>

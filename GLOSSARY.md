@@ -1,6 +1,6 @@
-# GrannySwift
+# Cobblesmith
 
-GrannySwift is an agent-first, Swift-first macOS integration layer for Apple apps and media, operating with System Integrity Protection enabled.
+Cobblesmith is an agent-first, Swift-first macOS integration layer for Apple apps and media, operating with System Integrity Protection enabled.
 
 ## Platform & Identity
 
@@ -13,15 +13,15 @@ Matching a **Handle** to a **Contact Card** display name, or matching a name que
 _Avoid_: Enrichment, fuzzy match
 
 **Permission Host**:
-The signed macOS application bundle that owns privacy approvals on behalf of `granny` so behavior does not depend on which terminal or agent launched the command.
+The signed macOS application bundle that owns privacy approvals on behalf of `cobble` so behavior does not depend on which terminal or agent launched the command.
 _Avoid_: Wrapper app, daemon, Write host
 
 **Shipped Skill**:
-An agent skill that this repository distributes with `granny`, kept in `skills/` and installed beside the **Permission Host** so it always matches the installed binary. Opening this repository does not load it as a project skill.
+An agent skill that this repository distributes with `cobble`, kept in `skills/` and installed beside the **Permission Host** so it always matches the installed binary. Opening this repository does not load it as a project skill.
 _Avoid_: Project skill, bundled skill
 
 **Write Receipt**:
-The structured evidence returned for each item in a `granny` write, reporting whether the change was proven, left as an **Uncertain Write**, previewed, or skipped.
+The structured evidence returned for each item in a `cobble` write, reporting whether the change was proven, left as an **Uncertain Write**, previewed, or skipped.
 _Avoid_: Confirmation, ack
 
 **Uncertain Write**:

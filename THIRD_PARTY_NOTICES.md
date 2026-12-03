@@ -1,18 +1,18 @@
 # Third-Party Notices
 
-GrannySwift is licensed under the MIT License (see [LICENSE](LICENSE)). This file tracks attribution and license notices for third-party packages and vendored agent skills used or distributed by this repository.
+Cobblesmith is licensed under the MIT License (see [LICENSE](LICENSE)). This file tracks attribution and license notices for third-party packages and vendored agent skills used or distributed by this repository.
 
 ## Swift Package Dependencies
 
-- **PhoneNumberKit** (`https://github.com/PhoneNumberKit/PhoneNumberKit`, `5.0.15`) — MIT License (linked in `GrannyCore`, with `PhoneNumberKit_PhoneNumberKit.bundle` metadata packaged inside `Granny.app` and beside the standalone CLI).
-- **platform-imessage** (`https://github.com/beeper/platform-imessage`, pinned exactly to `0.26.2`) — MIT License per its `license.txt` and `readme.md` (its `IMessage` and `PlatformSDK` products are linked in `GrannyMessages`, which transitively link `BetterSwiftAX` and `ExceptionCatcher`).
+- **PhoneNumberKit** (`https://github.com/PhoneNumberKit/PhoneNumberKit`, `5.0.15`) — MIT License (linked in `SmithCore`, with `PhoneNumberKit_PhoneNumberKit.bundle` metadata packaged inside `Cobblesmith.app` and beside the standalone CLI).
+- **platform-imessage** (`https://github.com/beeper/platform-imessage`, pinned exactly to `0.26.2`) — MIT License per its `license.txt` and `readme.md` (its `IMessage` and `PlatformSDK` products are linked in `CobbleMessages`, which transitively link `BetterSwiftAX` and `ExceptionCatcher`).
 - **BetterSwiftAX** (`https://github.com/beeper/BetterSwiftAX`, `0.3.0`) — MIT License (transitive dependency of `beeper/platform-imessage`).
 - **ExceptionCatcher** (`https://github.com/sindresorhus/ExceptionCatcher`, `2.2.1`) — MIT License (transitive dependency of `beeper/platform-imessage`).
 - **swift-log** (`https://github.com/apple/swift-log`, `1.17.2`) — Apache License 2.0 (transitive dependency of `beeper/platform-imessage`; `NOTICE.txt` retained below).
 - **swift-argument-parser** (`https://github.com/apple/swift-argument-parser`) — Apache License 2.0 with Runtime Library Exception.
 - **SwiftLintPlugins** (`https://github.com/SimplyDanny/SwiftLintPlugins`) — MIT License (build-time plugin; not linked into compiled binaries).
-- **FluidAudio** (`https://github.com/FluidInference/FluidAudio`, `0.18.4+`, resolved to `0.18.5`) uses the Apache License 2.0. `GrannyTranscription` links it with Swift 6.2 `traits: ["Diarizer"]`, excluding the copyleft `LuxTtsG2pResources` and the prebuilt Rust `NemoTextProcessing.xcframework`. FluidAudio's `ThirdPartyLicenses/` records the bundled diarization dependencies, fastcluster (BSD-2-Clause) and VBx (Apache-2.0).
-- **TSRP** (`https://github.com/mattt/TSRP`, `0.1.2`) uses the MIT License. `GrannyTranscription` links TSRP for read-only access to Voice Memos.
+- **FluidAudio** (`https://github.com/FluidInference/FluidAudio`, `0.18.4+`, resolved to `0.18.5`) uses the Apache License 2.0. `CobbleTranscription` links it with Swift 6.2 `traits: ["Diarizer"]`, excluding the copyleft `LuxTtsG2pResources` and the prebuilt Rust `NemoTextProcessing.xcframework`. FluidAudio's `ThirdPartyLicenses/` records the bundled diarization dependencies, fastcluster (BSD-2-Clause) and VBx (Apache-2.0).
+- **TSRP** (`https://github.com/mattt/TSRP`, `0.1.2`) uses the MIT License. `CobbleTranscription` links TSRP for read-only access to Voice Memos.
 
 ### PhoneNumberKit License
 
@@ -411,12 +411,12 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## Adapted Reference Patterns (GrannyPhotos)
+## Adapted Reference Patterns (CobblePhotos)
 
-`GrannyPhotos` adapts patterns from these upstream repositories, pinned at the tag or commit reviewed. It links none of them as a package dependency.
+`CobblePhotos` adapts patterns from these upstream repositories, pinned at the tag or commit reviewed. It links none of them as a package dependency.
 
 - **RhetTbull/osxphotos** (`https://github.com/RhetTbull/osxphotos`, `v0.78.1`) — MIT License. `Photos.sqlite` schema constants, face, search-index, comment, and reverse-geocoded place decoding used by the read-only SQLite reads.
-- **tijs/ladder** (`https://github.com/tijs/ladder`, `e48e8e800596bbb7529cd6b279bd76cf5dbc3f7a`) — Apache License 2.0. `LadderKit` also informed the read-only SQLite patterns in `PhotosSQLiteStore.swift` and `PhotosSchemaResolver.swift`. Export path safety and coordination use adapted code. Modified adaptations live in `Sources/GrannyPhotos/Export/PhotosPathSafety.swift` and `Sources/GrannyPhotos/Export/PhotosExportCoordinator.swift`, which carry notices that GrannySwift changed them (Apache-2.0 §4).
+- **tijs/ladder** (`https://github.com/tijs/ladder`, `e48e8e800596bbb7529cd6b279bd76cf5dbc3f7a`) — Apache License 2.0. `LadderKit` also informed the read-only SQLite patterns in `PhotosSQLiteStore.swift` and `PhotosSchemaResolver.swift`. Export path safety and coordination use adapted code. Modified adaptations live in `Sources/CobblePhotos/Export/PhotosPathSafety.swift` and `Sources/CobblePhotos/Export/PhotosExportCoordinator.swift`, which carry notices that Cobblesmith changed them (Apache-2.0 §4).
 - **CVERInc/snapsift** (`https://github.com/CVERInc/snapsift`, `eac9a97cf9c7bd346d57bed03392e5997bd80f89`) — MIT License. iCloud download policy, PhotoKit image requests, caption access, and Album writes.
 - **chrischall/swift-photos-automation** (`https://github.com/chrischall/swift-photos-automation`, `a98a692c663a972e2369fd450c1ceb4146cea5ff`) — MIT License. PhotoKit store and change-request patterns with lock-guarded state.
 - **albireo3754/photosindex-macos** (`https://github.com/albireo3754/photosindex-macos`, `440679580fb3bf9d2ede31cb2be3858e0ae3195a`) — MIT License. PhotoKit asset materialization and export planning.
@@ -806,9 +806,9 @@ SOFTWARE.
 - **`.agents/skills/apple-notes/`** — Unedited skill from `sweetrb/apple-notes-mcp` (`https://github.com/sweetrb/apple-notes-mcp`), MIT License (full notice retained in `.agents/skills/apple-notes/LICENSE`).
 - **`.agents/skills/repository-management/`** — Adapted from GitHub's *Introduction to Repository Management* (`https://github.com/skills/introduction-to-repository-management`), MIT License, © 2025 GitHub Skills.
 
-## Adapted Source Donors (`GrannyReminders` and `CReminderKit`)
+## Adapted Source Donors (`CobbleReminders` and `CReminderKit`)
 
-See [UPSTREAM_DONORS.md](UPSTREAM_DONORS.md) for the file-and-symbol harvest map across `CReminderKit`, `GrannyReminders`, and `GrannyCore`.
+See [UPSTREAM_DONORS.md](UPSTREAM_DONORS.md) for the file-and-symbol harvest map across `CReminderKit`, `CobbleReminders`, and `SmithCore`.
 
 - **viticci/remctl** (`https://github.com/viticci/remctl`, commit `074c9e63682f9225682c5ba3f4fed5870a8836bf`) — MIT License.
 - **omarshahine/apple-pim** (`https://github.com/omarshahine/apple-pim`, commit `ac0bcb57edc43c36242a73df81045ecac934cfb0`) — MIT License.

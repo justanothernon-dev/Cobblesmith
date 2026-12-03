@@ -5,15 +5,15 @@ usage() {
     cat <<'HELP'
 Usage: scripts/install-macos.sh [--no-link-skills] [--sign-identity <identity>]
 
-Build and install granny and its signed macOS Permission Host.
+Build and install cobble and its signed macOS Permission Host.
   --no-link-skills            Leave agent skill directories alone.
-  --sign-identity <identity>  Override GRANNY_SIGN_IDENTITY (use - for ad-hoc).
+  --sign-identity <identity>  Override COBBLE_SIGN_IDENTITY (use - for ad-hoc).
   --help                      Show this help.
 
-The default identity is GrannySwift Local Code Signing.
-GRANNY_PREBUILT_BIN_DIR uses existing build artifacts.
-GRANNY_KEYCHAIN_PATH selects a signing keychain.
-GRANNY_SKIP_LAUNCHSERVICES_SMOKE=1 skips the Permission Host smoke check.
+The default identity is Cobblesmith Local Code Signing.
+COBBLE_PREBUILT_BIN_DIR uses existing build artifacts.
+COBBLE_KEYCHAIN_PATH selects a signing keychain.
+COBBLE_SKIP_LAUNCHSERVICES_SMOKE=1 skips the Permission Host smoke check.
 HELP
 }
 
@@ -22,8 +22,8 @@ fail() {
     exit 1
 }
 
-default_identity='GrannySwift Local Code Signing'
-sign_identity=${GRANNY_SIGN_IDENTITY:-$default_identity}
+default_identity='Cobblesmith Local Code Signing'
+sign_identity=${COBBLE_SIGN_IDENTITY:-$default_identity}
 link_skills=1
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -58,30 +58,30 @@ if ! swift_version=$(swift --version 2>/dev/null) ||
     ! at_least "${BASH_REMATCH[1]}" 6 4; then
     fail 'Swift 6.4 or later is required. Update Command Line Tools or select a newer Xcode with DEVELOPER_DIR.'
 fi
-if [[ -z ${GRANNY_PREBUILT_BIN_DIR:-} ]] && ! { swift build --version; } >/dev/null 2>&1; then
+if [[ -z ${COBBLE_PREBUILT_BIN_DIR:-} ]] && ! { swift build --version; } >/dev/null 2>&1; then
     fail 'swift build --version failed. If Command Line Tools has a swift-package dyld linkage error, update or reinstall Command Line Tools, or retry with DEVELOPER_DIR pointing to a working Xcode Contents/Developer directory.'
 fi
 
 source_root=$(cd "$(dirname "$0")/.." && pwd -P)
-app="$HOME/Applications/Granny.app"
-cli_parent="$HOME/.local/opt/granny"
+app="$HOME/Applications/Cobblesmith.app"
+cli_parent="$HOME/.local/opt/cobble"
 cli_dir="$cli_parent/current"
-launcher="$HOME/.local/bin/granny"
+launcher="$HOME/.local/bin/cobble"
 phone_bundle=PhoneNumberKit_PhoneNumberKit.bundle
 launcher_bundle="$HOME/.local/bin/$phone_bundle"
-bundle_id=dev.grannyswift.Granny
+bundle_id=dev.cobblesmith.Cobblesmith
 
 refuse_downgrade() {
     local signature
     if [[ $sign_identity == - ]] &&
         signature=$(/usr/bin/codesign -dv "$app" 2>&1) &&
         [[ $signature != *Signature=adhoc* && $signature != *'flags=0x2(adhoc)'* ]]; then
-        fail 'Refusing ad-hoc signing because the installed Granny.app is certificate-signed. Reuse its signing identity to preserve macOS privacy permissions.'
+        fail 'Refusing ad-hoc signing because the installed Cobblesmith.app is certificate-signed. Reuse its signing identity to preserve macOS privacy permissions.'
     fi
 }
 refuse_downgrade
 
-work_dir=$(mktemp -d "$HOME/.granny-install.XXXXXXXX")
+work_dir=$(mktemp -d "$HOME/.cobble-install.XXXXXXXX")
 lock_dir=
 publishing=0
 cleanup() {
@@ -113,12 +113,12 @@ lock_dir="$cli_parent/.install-lock"
 refuse_downgrade
 if [[ -e $launcher_bundle || -L $launcher_bundle ]] &&
     ! [[ -L $launcher_bundle && $(readlink "$launcher_bundle") == "$cli_dir/$phone_bundle" ]]; then
-    fail "Move $launcher_bundle out of the way before installing Granny's PhoneNumberKit resource link."
+    fail "Move $launcher_bundle out of the way before installing Cobblesmith's PhoneNumberKit resource link."
 fi
 
 show_trust_steps() {
     cat >&2 <<'STEPS'
-1. Open Keychain Access and select the keychain containing GrannySwift Local Code Signing.
+1. Open Keychain Access and select the keychain containing Cobblesmith Local Code Signing.
 2. Open the certificate, expand Trust, and set Code Signing to Always Trust.
 3. Close the certificate window, confirm the change, and re-run scripts/install-macos.sh.
 STEPS
@@ -135,7 +135,7 @@ prompt = no
 distinguished_name = name
 x509_extensions = extensions
 [name]
-CN = GrannySwift Local Code Signing
+CN = Cobblesmith Local Code Signing
 [extensions]
 basicConstraints = critical, CA:FALSE
 keyUsage = critical, digitalSignature
@@ -150,8 +150,8 @@ CERT
 
 find_signing_identity() {
     local identities keychain
-    if [[ -n ${GRANNY_KEYCHAIN_PATH:-} ]]; then
-        identities=$(/usr/bin/security find-identity -v -p codesigning "$GRANNY_KEYCHAIN_PATH")
+    if [[ -n ${COBBLE_KEYCHAIN_PATH:-} ]]; then
+        identities=$(/usr/bin/security find-identity -v -p codesigning "$COBBLE_KEYCHAIN_PATH")
     else
         identities=$(/usr/bin/security find-identity -v -p codesigning)
     fi
@@ -159,8 +159,8 @@ find_signing_identity() {
     [[ $sign_identity == "$default_identity" ]] ||
         fail "No trusted code signing identity named '$sign_identity'. Check that its certificate and private key are installed and trusted."
 
-    keychain=${GRANNY_KEYCHAIN_PATH:-$HOME/Library/Keychains/login.keychain-db}
-    [[ -f $keychain ]] || fail "Keychain not found at $keychain. Unlock your login keychain or set GRANNY_KEYCHAIN_PATH to an existing keychain."
+    keychain=${COBBLE_KEYCHAIN_PATH:-$HOME/Library/Keychains/login.keychain-db}
+    [[ -f $keychain ]] || fail "Keychain not found at $keychain. Unlock your login keychain or set COBBLE_KEYCHAIN_PATH to an existing keychain."
     if ! /usr/bin/security find-certificate -c "$default_identity" "$keychain" >/dev/null 2>&1; then
         create_local_identity "$keychain" ||
             fail "Could not create the signing identity in $keychain. Unlock that keychain and retry."
@@ -181,36 +181,36 @@ build_bin_dir() {
     mkdir "$build_source"
     cp -R "$source_root/Package.swift" "$source_root/Package.resolved" "$source_root/.swiftlint.yml" \
         "$source_root/Sources" "$source_root/Tests" "$build_source/"
-    metadata="$build_source/Sources/GrannyCore/GrannyCore.swift"
+    metadata="$build_source/Sources/SmithCore/SmithCore.swift"
     sed -i '' "s/static let embeddedCommit: String? = nil/static let embeddedCommit: String? = \"$commit\"/" "$metadata"
     if ! grep -Fq "static let embeddedCommit: String? = \"$commit\"" "$metadata"; then
         fail 'Could not embed the git revision in the release build.'
     fi
-    printf 'Building granny %s in release mode.\n' "$commit"
+    printf 'Building cobble %s in release mode.\n' "$commit"
     (
         cd "$build_source"
-        swift build -c release --product granny
+        swift build -c release --product cobble
         swift build -c release --show-bin-path > "$work_dir/bin-path"
     )
 }
 
-bin_dir=${GRANNY_PREBUILT_BIN_DIR:-}
+bin_dir=${COBBLE_PREBUILT_BIN_DIR:-}
 if [[ -z $bin_dir ]]; then
     build_bin_dir
     bin_dir=$(cat "$work_dir/bin-path")
 fi
-[[ -x "$bin_dir/granny" && -d "$bin_dir/$phone_bundle" ]] ||
-    fail "Expected granny and $phone_bundle in $bin_dir."
+[[ -x "$bin_dir/cobble" && -d "$bin_dir/$phone_bundle" ]] ||
+    fail "Expected cobble and $phone_bundle in $bin_dir."
 
-staged_app="$work_dir/Granny.app"
+staged_app="$work_dir/Cobblesmith.app"
 staged_cli="$work_dir/current"
-staged_launcher="$work_dir/granny"
+staged_launcher="$work_dir/cobble"
 staged_launcher_bundle="$work_dir/$phone_bundle"
 resources="$staged_app/Contents/Resources"
 mkdir -p "$staged_app/Contents/MacOS" "$resources/skills" "$staged_cli"
 cp "$source_root/Packaging/Info.plist" "$staged_app/Contents/Info.plist"
-cp "$bin_dir/granny" "$staged_app/Contents/MacOS/granny"
-cp "$bin_dir/granny" "$staged_cli/granny"
+cp "$bin_dir/cobble" "$staged_app/Contents/MacOS/cobble"
+cp "$bin_dir/cobble" "$staged_cli/cobble"
 cp -R "$bin_dir/$phone_bundle" "$resources/"
 cp -R "$bin_dir/$phone_bundle" "$staged_cli/"
 if [[ -f "$source_root/THIRD_PARTY_NOTICES.md" ]]; then
@@ -224,8 +224,8 @@ done
 
 signing_args=(--force --sign "$sign_identity" --identifier "$bundle_id")
 keychain_args=()
-if [[ $sign_identity != - && -n ${GRANNY_KEYCHAIN_PATH:-} ]]; then
-    keychain_args=(--keychain "$GRANNY_KEYCHAIN_PATH")
+if [[ $sign_identity != - && -n ${COBBLE_KEYCHAIN_PATH:-} ]]; then
+    keychain_args=(--keychain "$COBBLE_KEYCHAIN_PATH")
 fi
 case "$sign_identity" in
     -)
@@ -233,14 +233,14 @@ case "$sign_identity" in
         ;;
     'Developer ID Application'*)
         signing_args=(--force --options runtime --timestamp --entitlements
-            "$source_root/Packaging/Granny.entitlements" --sign "$sign_identity")
+            "$source_root/Packaging/Cobblesmith.entitlements" --sign "$sign_identity")
         codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_app"
         ;;
     *)
         codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_app"
         ;;
 esac
-codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_cli/granny"
+codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_cli/cobble"
 
 publish() {
     local staged=$1 destination=$2 saved=$3
@@ -264,7 +264,7 @@ stop_existing_hosts() {
     local status=0
     "$launcher" stop-host >/dev/null 2>&1 || status=$?
     if [[ $status -ne 0 && $status -ne 2 ]]; then
-        fail "Could not stop running Permission Host before upgrade (exit $status); retry after active work finishes or run granny stop-host --force."
+        fail "Could not stop running Permission Host before upgrade (exit $status); retry after active work finishes or run cobble stop-host --force."
     fi
     # When upgrading from an older binary that still supports the prior Messages subcommand, stop it cleanly too.
     status=0
@@ -278,7 +278,7 @@ mkdir -p "$HOME/Applications" "$HOME/.local/bin"
 if [[ -x $launcher ]]; then
     stop_existing_hosts
 fi
-ln -s "$cli_dir/granny" "$staged_launcher"
+ln -s "$cli_dir/cobble" "$staged_launcher"
 # On macOS, Bundle.main can use the launcher directory when the CLI is invoked through a symlink.
 ln -s "$cli_dir/$phone_bundle" "$staged_launcher_bundle"
 publishing=1
@@ -289,10 +289,10 @@ publish "$staged_launcher_bundle" "$launcher_bundle" "$work_dir/previous-launche
 
 "$launcher" --version
 "$launcher" doctor --direct
-if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
+if [[ ${COBBLE_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
     "$launcher" doctor
     (
-        smoke_home=$(mktemp -d /tmp/gph-smoke-XXXXXX)
+        smoke_home=$(mktemp -d /tmp/cph-smoke-XXXXXX)
         # Called by the subshell EXIT trap.
         # shellcheck disable=SC2329
         cleanup_smoke() {
@@ -301,9 +301,9 @@ if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
         }
         trap cleanup_smoke EXIT
         trap 'exit 1' HUP INT TERM
-        HOME="$smoke_home" GRANNY_APP_BUNDLE="$app" "$launcher" doctor >/dev/null ||
+        HOME="$smoke_home" COBBLE_APP_BUNDLE="$app" "$launcher" doctor >/dev/null ||
             fail 'Installed Permission Host failed doctor smoke check.'
-        socket="$smoke_home/.local/state/granny/permission-host.sock"
+        socket="$smoke_home/.local/state/cobble/permission-host.sock"
         [[ -S $socket ]] || fail 'Installed Permission Host failed to create permission-host.sock.'
         HOME="$smoke_home" "$launcher" stop-host > "$smoke_home/stop.json" ||
             fail 'Installed Permission Host failed stop-host.'
@@ -312,7 +312,7 @@ if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
     )
 fi
 publishing=0
-if [[ ${GRANNY_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
+if [[ ${COBBLE_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
     "$launcher" stop-host >/dev/null 2>&1 || true
 fi
 

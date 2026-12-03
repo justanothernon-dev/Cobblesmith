@@ -2,13 +2,13 @@
 name: contacts
 description: >-
   Find and inspect Apple Contacts cards, review duplicates, and preview,
-  create, update, or delete cards with granny contacts.
+  create, update, or delete cards with cobble contacts.
   Not for Apple Messages, Calendar Events, Reminders, or Notes.
 ---
 
 # Contacts
 
-Use `granny contacts <verb> --help` for flags. All verbs require Contacts access for the `Granny.app` **Permission Host**. With `--direct`, the calling app needs the grant. Use `granny doctor` to check access without prompting and `granny authorize` in an interactive terminal to request it.
+Use `cobble contacts <verb> --help` for flags. All verbs require Contacts access for the `Cobblesmith.app` **Permission Host**. With `--direct`, the calling app needs the grant. Use `cobble doctor` to check access without prompting and `cobble authorize` in an interactive terminal to request it.
 
 ## Locate the right Contact Card
 

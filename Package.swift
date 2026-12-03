@@ -8,41 +8,41 @@ let lint: [Target.PluginUsage] = [
 
 let targets: [Target] = [
     .target(
-        name: "GrannyCore",
+        name: "SmithCore",
         dependencies: [
             .product(name: "PhoneNumberKit", package: "PhoneNumberKit")
         ],
         plugins: lint
     ),
     .target(
-        name: "GrannyMessages",
+        name: "CobbleMessages",
         dependencies: [
-            "GrannyCore",
+            "SmithCore",
             .product(name: "IMessage", package: "platform-imessage"),
             .product(name: "PlatformSDK", package: "platform-imessage")
         ],
         plugins: lint
     ),
     .target(
-        name: "GrannyTranscription",
+        name: "CobbleTranscription",
         dependencies: [
-            "GrannyCore",
+            "SmithCore",
             .product(name: "FluidAudio", package: "FluidAudio"),
             .product(name: "TSRP", package: "TSRP")
         ],
         plugins: lint
     ),
     .target(
-        name: "GrannyCalendar",
+        name: "CobbleCalendar",
         dependencies: [
-            "GrannyCore"
+            "SmithCore"
         ],
         plugins: lint
     ),
     .target(
-        name: "GrannyContacts",
+        name: "CobbleContacts",
         dependencies: [
-            "GrannyCore"
+            "SmithCore"
         ],
         plugins: lint
     ),
@@ -58,9 +58,9 @@ let targets: [Target] = [
         ]
     ),
     .target(
-        name: "GrannyReminders",
+        name: "CobbleReminders",
         dependencies: [
-            "GrannyCore",
+            "SmithCore",
             "CReminderKit"
         ],
         linkerSettings: [
@@ -71,72 +71,72 @@ let targets: [Target] = [
         plugins: lint
     ),
     .target(
-        name: "GrannyPhotos",
+        name: "CobblePhotos",
         dependencies: [
-            "GrannyCore"
+            "SmithCore"
         ],
         plugins: lint
     ),
     .executableTarget(
-        name: "granny",
+        name: "cobble",
         dependencies: [
-            "GrannyCore",
-            "GrannyMessages",
-            "GrannyTranscription",
-            "GrannyCalendar",
-            "GrannyContacts",
-            "GrannyReminders",
-            "GrannyPhotos",
+            "SmithCore",
+            "CobbleMessages",
+            "CobbleTranscription",
+            "CobbleCalendar",
+            "CobbleContacts",
+            "CobbleReminders",
+            "CobblePhotos",
             .product(name: "ArgumentParser", package: "swift-argument-parser")
         ],
         plugins: lint
     ),
-    .target(name: "GrannyTestSupport", path: "Tests/GrannyTestSupport", plugins: lint),
-    .testTarget(name: "GrannyCoreTests", dependencies: ["GrannyCore", "GrannyTestSupport"], plugins: lint),
+    .target(name: "SmithTestSupport", path: "Tests/SmithTestSupport", plugins: lint),
+    .testTarget(name: "SmithCoreTests", dependencies: ["SmithCore", "SmithTestSupport"], plugins: lint),
     .testTarget(
-        name: "GrannyMessagesTests",
-        dependencies: ["GrannyMessages", "GrannyCore", "GrannyTestSupport"],
+        name: "CobbleMessagesTests",
+        dependencies: ["CobbleMessages", "SmithCore", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
-        name: "GrannyTranscriptionTests",
-        dependencies: ["GrannyCore", "GrannyTranscription", "GrannyTestSupport"],
+        name: "CobbleTranscriptionTests",
+        dependencies: ["SmithCore", "CobbleTranscription", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
-        name: "GrannyCalendarTests",
-        dependencies: ["GrannyCore", "GrannyCalendar", "GrannyTestSupport"],
+        name: "CobbleCalendarTests",
+        dependencies: ["SmithCore", "CobbleCalendar", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
-        name: "GrannyContactsTests",
-        dependencies: ["GrannyCore", "GrannyContacts", "GrannyTestSupport"],
+        name: "CobbleContactsTests",
+        dependencies: ["SmithCore", "CobbleContacts", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
-        name: "GrannyRemindersTests",
-        dependencies: ["GrannyCore", "GrannyReminders", "CReminderKit"],
+        name: "CobbleRemindersTests",
+        dependencies: ["SmithCore", "CobbleReminders", "CReminderKit"],
         plugins: lint
     ),
     .testTarget(
-        name: "GrannyPhotosTests",
-        dependencies: ["GrannyCore", "GrannyPhotos"],
+        name: "CobblePhotosTests",
+        dependencies: ["SmithCore", "CobblePhotos"],
         plugins: lint
     )
 ]
 
 let package = Package(
-    name: "GrannySwift",
+    name: "Cobblesmith",
     platforms: [.macOS("27.0")],
     products: [
-        .library(name: "GrannyCore", targets: ["GrannyCore"]),
-        .library(name: "GrannyMessages", targets: ["GrannyMessages"]),
-        .library(name: "GrannyTranscription", targets: ["GrannyTranscription"]),
-        .library(name: "GrannyCalendar", targets: ["GrannyCalendar"]),
-        .library(name: "GrannyContacts", targets: ["GrannyContacts"]),
-        .library(name: "GrannyReminders", targets: ["GrannyReminders"]),
-        .library(name: "GrannyPhotos", targets: ["GrannyPhotos"]),
-        .executable(name: "granny", targets: ["granny"])
+        .library(name: "SmithCore", targets: ["SmithCore"]),
+        .library(name: "CobbleMessages", targets: ["CobbleMessages"]),
+        .library(name: "CobbleTranscription", targets: ["CobbleTranscription"]),
+        .library(name: "CobbleCalendar", targets: ["CobbleCalendar"]),
+        .library(name: "CobbleContacts", targets: ["CobbleContacts"]),
+        .library(name: "CobbleReminders", targets: ["CobbleReminders"]),
+        .library(name: "CobblePhotos", targets: ["CobblePhotos"]),
+        .executable(name: "cobble", targets: ["cobble"])
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.2"),

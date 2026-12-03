@@ -1,0 +1,130 @@
+import Foundation
+import CobblePhotos
+import Testing
+
+extension CobblePhotosSuite.PhotosSchemaResolverTests {
+    @Test("Previously encoded asset summaries decode with personal scope and unknown size")
+    func legacyAssetSummary() throws {
+        let json = """
+            {"id":"A","filename":"frame.jpg","mediaKind":"image","subtypes":[],"keywords":[],
+             "isFavorite":false,"isHidden":false,"isEdited":false,"isBurst":false}
+            """
+        let asset = try JSONDecoder().decode(PhotoAssetSummary.self, from: Data(json.utf8))
+        #expect(asset == PhotoAssetSummary(id: "A", filename: "frame.jpg", mediaKind: "image"))
+    }
+
+    @Test("Scope signals classify independently across supported Photos models",
+          arguments: [SyntheticPhotosSchemaBand.band261, .band270])
+    func independentScopeSignals(band: SyntheticPhotosSchemaBand) throws {
+        try withLibrary(band: band) { bundle, database, _ in
+            for index in 1...6 {
+                try PhotosSQLiteTestBuilder.insertAsset(database, band: band, seed: .init(
+                    primaryKey: index, uuid: "ASSET-\(index)", filename: "frame.jpg", originalFilename: "frame.jpg"
+                ))
+            }
+            try PhotosSQLiteTestBuilder.exec(database, """
+                UPDATE ZASSET SET ZCOLLECTIONSHARE = 0, ZSAVEDASSETTYPE = 12 WHERE Z_PK = 2;
+                UPDATE ZASSET SET ZSAVEDASSETTYPE = 4 WHERE Z_PK = 3;
+                UPDATE ZASSET SET ZSAVEDASSETTYPE = 12 WHERE Z_PK = 4;
+                """)
+            if band.isMacOS27OrNewer {
+                try PhotosSQLiteTestBuilder.exec(database, """
+                    ALTER TABLE ZASSET ADD COLUMN ZBUNDLESCOPE INTEGER;
+                    UPDATE ZASSET SET ZBUNDLESCOPE = 2 WHERE Z_PK = 5;
+                    UPDATE ZASSET SET ZBUNDLESCOPE = 3 WHERE Z_PK = 6;
+                    """)
+            }
+            let page = try queryJSON(bundle, [])
+            let assets = try #require(page["results"] as? [[String: Any]])
+            let expected = band.isMacOS27OrNewer
+                ? ["personal", "shared_album", "shared_album", "syndicated", "shared_album", "syndicated"]
+                : ["personal", "shared_album", "shared_album", "syndicated", "personal", "personal"]
+            #expect(assets.compactMap { $0["scope"] as? String } == expected)
+        }
+    }
+
+    @Test("Size cursors keep integer precision and follow SQLite date and UUID ordering")
+    func exactSizeCursorOrdering() throws {
+        try withLibrary { bundle, database, _ in
+            let ids = ["a", "B", "C", "D", "E", "F", "7"].map { "\($0)0000000-0000-0000-0000-000000000000" }
+            let archive = try SyntheticSearchAndPlaceGenerator.makePlaceArchive(placeInfos: [
+                PlaceInfoSeed(name: "Coastal City", placeType: 4, area: 400)
+            ])
+            for (offset, id) in ids.enumerated() {
+                try PhotosSQLiteTestBuilder.insertAsset(database, band: .band261, seed: .init(
+                    primaryKey: offset + 1, uuid: id, filename: "frame.jpg", originalFilename: "frame.jpg",
+                    latitude: 1, longitude: 1, originalFileSize: 9_007_199_254_740_992
+                ))
+                try PhotosCLITestHelper.bindPlaceArchive(database, attrPK: offset + 1, blob: archive)
+            }
+            try SyntheticSearchAndPlaceGenerator.createPSISearchDatabase(in: bundle, entries: ids.map {
+                PSIEntry(assetUUID: $0, category: 1500, text: "Sailboat")
+            })
+            try PhotosSQLiteTestBuilder.exec(database, """
+                UPDATE ZADDITIONALASSETATTRIBUTES SET ZORIGINALFILESIZE = ZORIGINALFILESIZE + 1 WHERE Z_PK = 3;
+                UPDATE ZADDITIONALASSETATTRIBUTES SET ZORIGINALFILESIZE = 0 WHERE Z_PK = 5;
+                UPDATE ZADDITIONALASSETATTRIBUTES SET ZORIGINALFILESIZE = NULL WHERE Z_PK IN (6, 7);
+                UPDATE ZASSET SET ZDATECREATED = NULL WHERE Z_PK IN (4, 7);
+                """)
+            let filters = [[], ["--near", "1,1", "--radius-km", "1"], ["--text", "Coastal"], ["--label", "sailboat"]]
+            for extra in filters {
+                try assertSizePages(bundle, filters: extra)
+            }
+            let bounded = try queryJSON(bundle, ["--max-bytes", "0"])
+            let assets = try #require(bounded["results"] as? [[String: Any]])
+            #expect(assets.compactMap { $0["id"] as? String } == [ids[4]])
+        }
+    }
+
+    private func assertSizePages(_ bundle: URL, filters: [String]) throws {
+        var cursorArguments: [String] = []
+        let expected = ["C", "B", "A", "D", "E", "F", "7"].map { "\($0)0000000-0000-0000-0000-000000000000" }
+        for (index, id) in expected.enumerated() {
+            let page = try queryJSON(bundle, ["--sort", "size", "--limit", "1"] + filters + cursorArguments)
+            let assets = try #require(page["results"] as? [[String: Any]])
+            #expect(assets.compactMap { $0["id"] as? String } == [id])
+            let meta = try #require(page["meta"] as? [String: Any])
+            #expect(meta["total"] as? Int == expected.count)
+            if index < expected.count - 1 {
+                cursorArguments = ["--cursor", try #require(meta["nextCursor"] as? String)]
+            } else {
+                #expect(meta["nextCursor"] == nil)
+            }
+        }
+    }
+
+    @Test("Legacy date cursors work and invalid cursors and negative bounds return typed usage errors")
+    func cursorAndBoundsErrors() throws {
+        try withLibrary { bundle, database, _ in
+            for (offset, id) in ["A", "B"].enumerated() {
+                try PhotosSQLiteTestBuilder.insertAsset(database, band: .band261, seed: .init(
+                    primaryKey: offset + 1, uuid: id, filename: "frame.jpg", originalFilename: "frame.jpg"
+                ))
+            }
+            let legacy = Data(#"{"date":786240000,"uuid":"A"}"#.utf8).base64EncodedString()
+            let page = try queryJSON(bundle, ["--cursor", legacy])
+            let assets = try #require(page["results"] as? [[String: Any]])
+            #expect(assets.compactMap { $0["id"] as? String } == ["B"])
+            let size = Data(#"{"sort":"size","size":4,"uuid":"A"}"#.utf8).base64EncodedString()
+            for args in [["--sort", "size", "--cursor", legacy], ["--cursor", size], ["--cursor", "invalid"]] {
+                try assertQueryError(bundle, args, code: "invalid_cursor")
+            }
+            let incomplete = Data(#"{"sort":"size","uuid":"A"}"#.utf8).base64EncodedString()
+            try assertQueryError(bundle, ["--sort", "size", "--cursor", incomplete], code: "invalid_cursor")
+            try assertQueryError(bundle, ["--min-bytes", "-1"], code: "invalid_query")
+        }
+    }
+
+    private func queryJSON(_ bundle: URL, _ arguments: [String]) throws -> [String: Any] {
+        let run = try PhotosCLITestHelper.run(["photos", "query", "--library", bundle.path, "--direct"] + arguments)
+        #expect(run.exitCode == 0, "\(run.stdout) \(run.stderr)")
+        return try PhotosCLITestHelper.parseJSON(run.stdout)
+    }
+
+    private func assertQueryError(_ bundle: URL, _ arguments: [String], code: String) throws {
+        let run = try PhotosCLITestHelper.run(["photos", "query", "--library", bundle.path, "--direct"] + arguments)
+        #expect(run.exitCode == 2)
+        let json = try PhotosCLITestHelper.parseJSON(run.stdout)
+        #expect((json["error"] as? [String: Any])?["code"] as? String == code)
+    }
+}
