@@ -1,4 +1,4 @@
-@testable import SmithCore
+@testable import SmithIdentity
 import Testing
 
 struct ContactResolverUnitTests {
