@@ -3,13 +3,16 @@ import SmithCore
 import SmithIdentity
 
 public enum MailOperation: Equatable, Sendable {
-    case accounts, mailboxes(path: String?), search(String), threads, drafts
+    case accounts, mailboxes(path: String?), search([String]), threads, drafts
 
-    case get(String, wrap: Bool), read(String, limit: Int, wrap: Bool), thread(String, wrap: Bool)
+    case get(String, wrap: Bool), read([String], limit: Int, wrap: Bool), thread(String, wrap: Bool)
     case draft(String, wrap: Bool), saveAttachment(MailAttachmentRequest)
 
+    public static func search(_ text: String) -> Self { .search([text]) }
+    public static func read(_ text: String, limit: Int, wrap: Bool) -> Self { .read([text], limit: limit, wrap: wrap) }
+
     public var queryAccount: String? {
-        searchText.flatMap { (try? MailSearchQuery($0))?.accounts.first }
+        searchArguments.flatMap { (try? MailSearchQuery(arguments: $0))?.accounts.first }
     }
 
     var command: String {
@@ -42,7 +45,7 @@ public struct MailReader {
     }
 
     public func read(_ operation: MailOperation, account: String?, allAccounts: Bool) throws -> MailReadResult {
-        let query = try operation.searchText.map { try MailSearchQuery($0) } ?? MailSearchQuery()
+        let query = try operation.searchArguments.map { try MailSearchQuery(arguments: $0) } ?? MailSearchQuery()
         let requested = [account].compactMap { $0 } + query.accounts
         let (accounts, index) = try MailAccounts.resolve(
             config: config, rule: rule,
@@ -70,9 +73,10 @@ public struct MailReader {
                 return (.emails(meta, emails), [])
             }
         }
-        guard case let .emails(meta, emails) = result else { return result }
-        if operation.requiresSingleEmail { try Self.requireSingleEmail(emails) }
+        guard case let .emails(meta, rawEmails) = result else { return result }
         let files = MailLocalFiles(versionURL: index.url.deletingLastPathComponent().deletingLastPathComponent())
+        let emails = Self.verifyAmbiguousBodyTerms(query.terms, in: rawEmails, files: files)
+        if operation.requiresSingleEmail { try Self.requireSingleEmail(emails) }
         switch operation {
         case .get, .read, .thread, .draft:
             let withBodies = try emails.map { try Self.withBody($0, operation: operation, files: files) }
@@ -85,16 +89,36 @@ public struct MailReader {
         }
     }
 
-    /// Body matches are only candidates: the Envelope Index query still joins them to the caller's
-    /// permitted Mailboxes, so a match in another Mail Account never leaves SQLite.
+    /// Body matches are filtered by permitted accounts in SQLite, then intersected in Envelope Index.
     private func constrainBody(
         _ predicate: inout MailPredicate, to terms: [MailBodyTerm], in index: MailIndex, accounts: MailAccounts
     ) throws {
         guard !terms.isEmpty else { return }
-        let rowIDs = try bodyIndex.candidates(terms, storeVersion: index.version,
+        let storeIdentity = try index.storeIdentity()
+        let rowIDs = try bodyIndex.candidates(terms, storeVersion: index.version, storeIdentity: storeIdentity,
                                               accountIDs: Array(accounts.mapping.values))
         predicate.constrain("m.rowid IN (SELECT value FROM json_each(CAST(? AS TEXT)))",
                             .blob(try JSONEncoder().encode(rowIDs)))
+    }
+
+    /// Confirms 3+-word phrases and >20-char prefixes against authorized local bodies to eliminate bigram false hits.
+    private static func verifyAmbiguousBodyTerms(
+        _ terms: [MailBodyTerm], in emails: [MailEmailItem], files: MailLocalFiles
+    ) -> [MailEmailItem] {
+        let needsCheck = terms.filter { term in
+            switch term {
+            case let .phrase(words): return words.count >= 3
+            case let .prefix(prefix): return prefix.count > MailBodyTokens.maximumPrefix
+            case .word: return false
+            }
+        }
+        guard !needsCheck.isEmpty else { return emails }
+        return emails.filter { email in
+            guard let buckets = try? files.buckets(for: email),
+                  let message = try? files.message(email, at: buckets) else { return false }
+            let combined = [message.content.subject, message.content.body].compactMap { $0 }.joined(separator: "\n")
+            return needsCheck.allSatisfy { MailBodyTokens.matches($0, in: combined) }
+        }
     }
 
     private static func requireSingleEmail(_ emails: [MailEmailItem]) throws {

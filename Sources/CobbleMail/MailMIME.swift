@@ -102,7 +102,8 @@ private struct MailMIMEParser {
         let (fields, bytes) = try Self.headerBlock(data)
         let (type, parameters) = Self.structure(fields["content-type"] ?? "text/plain")
         let (disposition, attributes) = Self.structure(fields["content-disposition"] ?? "")
-        let filename = (attributes["filename"] ?? parameters["name"]).map(MailMIMEText.header)
+        let filename = (Self.parameterValue("filename", in: attributes) ?? Self.parameterValue("name", in: parameters))
+            .map(MailMIMEText.header)
         let attachment = disposition == "attachment" || filename != nil || type == "message/rfc822"
         var children: [MailMIMEPart] = []
         if !attachment, type.hasPrefix("multipart/"), let boundary = parameters["boundary"], !boundary.isEmpty {
@@ -159,6 +160,53 @@ private struct MailMIMEParser {
             }
         }
         return (type, parameters)
+    }
+
+    private struct ContinuedSegment {
+        let index: Int
+        let encoded: Bool
+        let value: String
+    }
+
+    private static func parameterValue(_ base: String, in parameters: [String: String]) -> String? {
+        if let extended = parameters[base + "*"] { return decodeRFC2231(extended) }
+        var segments: [ContinuedSegment] = []
+        let prefix = base + "*"
+        for (key, value) in parameters where key.hasPrefix(prefix) {
+            let rest = key.dropFirst(prefix.count)
+            let isEncoded = rest.hasSuffix("*")
+            let digits = isEncoded ? rest.dropLast() : rest
+            if let index = Int(digits) { segments.append(.init(index: index, encoded: isEncoded, value: value)) }
+        }
+        if !segments.isEmpty {
+            segments.sort { $0.index < $1.index }
+            let joined = segments.map(\.value).joined()
+            return segments.contains(where: \.encoded) ? decodeRFC2231(joined) : joined
+        }
+        return parameters[base]
+    }
+
+    private static func decodeRFC2231(_ raw: String) -> String {
+        let parts = raw.split(separator: "'", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3 else { return raw.removingPercentEncoding ?? raw }
+        let charset = String(parts[0])
+        let encoded = String(parts[2])
+        var bytes: [UInt8] = []
+        var idx = encoded.startIndex
+        while idx < encoded.endIndex {
+            if encoded[idx] == "%",
+               let first = encoded.index(idx, offsetBy: 1, limitedBy: encoded.endIndex),
+               let second = encoded.index(idx, offsetBy: 2, limitedBy: encoded.endIndex),
+               second < encoded.endIndex,
+               let byte = UInt8(encoded[first...second], radix: 16) {
+                bytes.append(byte)
+                idx = encoded.index(after: second)
+            } else {
+                bytes.append(contentsOf: String(encoded[idx]).utf8)
+                idx = encoded.index(after: idx)
+            }
+        }
+        return MailMIMEText.string(Data(bytes), charset: charset.isEmpty ? "utf-8" : charset) ?? raw
     }
 
     private static func split(_ data: Data, boundary: String) throws -> [Data] {

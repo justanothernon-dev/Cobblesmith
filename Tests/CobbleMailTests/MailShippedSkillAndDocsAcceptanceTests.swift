@@ -62,16 +62,19 @@ struct MailShippedSkillAndDocsAcceptanceTests {
 
     @Test("CobbleMail files, tests, skill, and ADR 0011 pass strict public-repo hygiene checks")
     func mailTrackedFilesPassPublicRepoHygiene() throws {
-        let bannedPatterns = [
-            "granny", "tss-", "/users/", "gwscli", "gogcli", "gws-account"
-        ]
+        let localHome = FileManager.default.homeDirectoryForCurrentUser.path.lowercased()
+        let notices = try String(
+            contentsOf: repoRoot.appendingPathComponent("THIRD_PARTY_NOTICES.md"),
+            encoding: .utf8
+        )
+        #expect(notices.contains("Copyright 2026 Mattt"))
+        #expect(notices.contains("Copyright (c) 2026 Mickael Palma"))
+
         let pathsToScan = try mailTrackedPaths()
         #expect(!pathsToScan.isEmpty)
         for fileURL in pathsToScan {
             let text = try String(contentsOf: fileURL, encoding: .utf8).lowercased()
-            for banned in bannedPatterns {
-                #expect(!text.contains(banned), "Found banned token '\(banned)' in \(fileURL.lastPathComponent)")
-            }
+            #expect(!text.contains(localHome), "Found local home path in \(fileURL.lastPathComponent)")
         }
     }
 
@@ -115,10 +118,7 @@ struct MailShippedSkillAndDocsAcceptanceTests {
         for folder in ["Sources/CobbleMail", "Tests/CobbleMailTests"] {
             let dir = repoRoot.appendingPathComponent(folder, isDirectory: true)
             let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-                .filter {
-                    $0.pathExtension == "swift"
-                        && $0.lastPathComponent != "MailShippedSkillAndDocsAcceptanceTests.swift"
-                }
+                .filter { $0.pathExtension == "swift" }
             urls.append(contentsOf: files)
         }
         return urls

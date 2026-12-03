@@ -19,7 +19,7 @@ struct MailBodyIndexAcceptanceTests {
         defer { fixture.cleanup() }
         let harness = try await IndexHostHarness(homeURL: fixture.homeURL, indexKeyHex: Self.testKeyHex)
         try await harness.startHost()
-        defer { Task { await harness.stopHost() } }
+        defer { harness.stopHostSync() }
 
         let directRefused = try await harness.run(["mail", "index", "status", "--direct"], scopeToken: Self.workToken)
         #expect(directRefused.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
@@ -59,7 +59,7 @@ struct MailBodyIndexAcceptanceTests {
         defer { fixture.cleanup() }
         let harness = try await IndexHostHarness(homeURL: fixture.homeURL, indexKeyHex: Self.testKeyHex)
         try await harness.startHost()
-        defer { Task { await harness.stopHost() } }
+        defer { harness.stopHostSync() }
 
         let syncRun = try await harness.run(["mail", "index", "sync"], scopeToken: Self.bothToken)
         #expect(syncRun.exitCode == 0)
@@ -102,7 +102,7 @@ struct MailBodyIndexAcceptanceTests {
         defer { fixture.cleanup() }
         let harness = try await IndexHostHarness(homeURL: fixture.homeURL, indexKeyHex: Self.testKeyHex)
         try await harness.startHost()
-        defer { Task { await harness.stopHost() } }
+        defer { harness.stopHostSync() }
 
         #expect((try await harness.run(["mail", "index", "sync"], scopeToken: Self.bothToken)).exitCode == 0)
         try writeLateEmlx(in: fixture, rowID: 903, body: "Late arrival solarbeacon payload.")
@@ -262,6 +262,13 @@ private final class IndexHostHarness: @unchecked Sendable {
         self.binaryURL = try await MailHostHarness.locateCobbleBinary()
     }
 
+    deinit {
+        if let process = serverProcess, process.isRunning {
+            process.terminate()
+            process.waitUntilExit()
+        }
+    }
+
     func startHost() async throws {
         let process = Process()
         process.executableURL = binaryURL
@@ -280,13 +287,17 @@ private final class IndexHostHarness: @unchecked Sendable {
         throw SmithError(code: "host_start_timeout", message: "Timed out waiting for Permission Host socket.")
     }
 
-    func stopHost() async {
-        _ = try? await run(["stop-host"], scopeToken: nil)
+    func stopHostSync() {
         if let process = serverProcess, process.isRunning {
             process.terminate()
             process.waitUntilExit()
         }
         serverProcess = nil
+    }
+
+    func stopHost() async {
+        _ = try? await run(["stop-host"], scopeToken: nil)
+        stopHostSync()
     }
 
     func run(_ arguments: [String], scopeToken: String?) async throws -> TestProcessOutput {

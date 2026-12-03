@@ -231,6 +231,13 @@ final class MailHostHarness: @unchecked Sendable {
         self.binaryURL = try await Self.locateCobbleBinary()
     }
 
+    deinit {
+        if let process = serverProcess, process.isRunning {
+            process.terminate()
+            process.waitUntilExit()
+        }
+    }
+
     func startHost() async throws {
         let process = Process()
         process.executableURL = binaryURL
@@ -250,13 +257,17 @@ final class MailHostHarness: @unchecked Sendable {
         throw SmithError(code: "host_start_timeout", message: "Timed out waiting for Permission Host socket.")
     }
 
-    func stopHost() async {
-        _ = try? await run(["stop-host"], scopeToken: nil)
+    func stopHostSync() {
         if let process = serverProcess, process.isRunning {
             process.terminate()
             process.waitUntilExit()
         }
         serverProcess = nil
+    }
+
+    func stopHost() async {
+        _ = try? await run(["stop-host"], scopeToken: nil)
+        stopHostSync()
     }
 
     func run(_ arguments: [String], scopeToken: String? = nil) async throws -> TestProcessOutput {

@@ -30,12 +30,11 @@ struct MailBody {
     }
 
     static func fenced(_ text: String) -> String {
-        let start = "<untrusted-email-body>"
-        let end = "</untrusted-email-body>"
-        let escaped = [start, end].reduce(text) { body, marker in
-            body.replacingOccurrences(of: marker, with: "&lt;" + marker.dropFirst(), options: .caseInsensitive)
-        }
-        return "\(start)\n\(escaped)\n\(end)"
+        let escaped = text
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        return "<untrusted-email-body>\n\(escaped)\n</untrusted-email-body>"
     }
 }
 

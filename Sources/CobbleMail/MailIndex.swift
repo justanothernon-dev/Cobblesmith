@@ -16,15 +16,20 @@ struct MailIndex {
             if isPermissionDenied(error) { throw fullDiskAccessRequired }
             throw notReady
         }
+        var sawPermissionDenied = false
         let candidates = folders.compactMap { folder -> (Int, Self)? in
             let name = folder.lastPathComponent
             let url = folder.appendingPathComponent("MailData/Envelope Index")
-            guard name.first == "V", let version = Int(name.dropFirst()), version >= 0,
-                  FileManager.default.fileExists(atPath: url.path) else { return nil }
-            return (version, Self(version: name, url: url))
+            guard name.first == "V", let version = Int(name.dropFirst()), version >= 0 else { return nil }
+            if access(url.path, F_OK) == 0 {
+                return (version, Self(version: name, url: url))
+            }
+            if errno == EACCES || errno == EPERM { sawPermissionDenied = true }
+            return nil
         }
-        guard let index = candidates.max(by: { $0.0 < $1.0 })?.1 else { throw notReady }
-        return index
+        if let index = candidates.max(by: { $0.0 < $1.0 })?.1 { return index }
+        if sawPermissionDenied { throw fullDiskAccessRequired }
+        throw notReady
     }
 
     static var fullDiskAccessRequired: SmithError {
@@ -51,10 +56,25 @@ struct MailIndex {
                    remediation: "Open Mail.app to prepare the local index and check Full Disk Access.", retrySafe: true)
     }
 
-    var shmPresent: Bool { FileManager.default.fileExists(atPath: url.path + "-shm") }
+    var shmPresent: Bool { shmIdentity() != nil }
+
+    private func shmIdentity() -> (dev_t, ino_t)? {
+        var info = stat()
+        guard lstat(url.path + "-shm", &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return (info.st_dev, info.st_ino)
+    }
+
+    func storeIdentity() throws -> String {
+        try read { database in
+            let uuid = try? database.query("SELECT value FROM properties WHERE key = 'UUID'") {
+                $0.string(at: 0)
+            }.first ?? nil
+            return uuid.map { "\(version):\($0)" } ?? version
+        }
+    }
 
     func read<T>(_ body: (SmithSQLiteConnection) throws -> T) throws -> T {
-        guard shmPresent else { throw Self.notReady }
+        guard let preShm = shmIdentity() else { throw Self.notReady }
         guard Self.permits.wait(timeout: .now()) == .success else {
             throw SmithError(code: "mail_index_busy", message: "All Mail index readers are in use.", retrySafe: true)
         }
@@ -63,7 +83,8 @@ struct MailIndex {
         do {
             return try SmithSQLiteDatabase.withSnapshot(at: url.path, policy: policy) { database in
                 let mode = try database.query("PRAGMA journal_mode") { $0.string(at: 0) }
-                guard mode.first == "wal", shmPresent else { throw Self.notReady }
+                // Confirm the exact pre-existing -shm inode survived open so SQLite did not synthesize a fresh one.
+                guard mode.first == "wal", let postShm = shmIdentity(), postShm == preShm else { throw Self.notReady }
                 try Self.checkSchema(database)
                 return try body(database)
             }

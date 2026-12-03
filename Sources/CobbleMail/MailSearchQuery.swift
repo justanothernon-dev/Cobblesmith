@@ -17,7 +17,32 @@ struct MailSearchQuery {
     init() {}
 
     init(_ text: String, now: Date = Date()) throws {
-        for (token, quoted) in try Self.tokens(text) {
+        try self.init(parsedTokens: try Self.tokens(text), now: now)
+    }
+
+    /// Preserves separate CLI arguments so `subject:Invoice refund` stays a subject filter plus a body keyword.
+    init(arguments: [String], now: Date = Date()) throws {
+        let parsed: [Token]
+        if arguments.count <= 1 {
+            parsed = try Self.tokens(arguments.first ?? "")
+        } else {
+            parsed = try arguments.flatMap { argument -> [Token] in
+                if argument.contains(":"), !argument.hasPrefix("\"") {
+                    let parts = argument.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+                    let key = parts[0].lowercased()
+                    let knownMultiWord: Set<String> = ["subject", "from", "to", "label", "mailbox", "account"]
+                    if knownMultiWord.contains(key), !argument.contains("\"") {
+                        return [(argument, false)]
+                    }
+                }
+                return try Self.tokens(argument)
+            }
+        }
+        try self.init(parsedTokens: parsed, now: now)
+    }
+
+    private init(parsedTokens: [Token], now: Date) throws {
+        for (token, quoted) in parsedTokens {
             let parts = token.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
             guard !quoted, parts.count == 2 else {
                 guard let term = MailBodyTokens.term(token, quoted: quoted) else { throw Self.invalid(token) }

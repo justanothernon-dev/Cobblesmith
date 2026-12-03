@@ -32,10 +32,21 @@ struct MailBodyIndexKey: Sendable, Equatable {
     /// The home directory decides, not the environment alone: no variable makes the real user's index use a
     /// key someone else knows. Only an index under another home (a fixture) accepts the fixed test key.
     static func provider(
-        home: URL, environment: [String: String] = ProcessInfo.processInfo.environment,
+        home: URL, indexURL: URL? = nil, environment: [String: String] = ProcessInfo.processInfo.environment,
         realHome: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> Provider {
-        if let key = fixtureKey(home: home, environment: environment, realHome: realHome) { return { _ in key } }
+        let resolvedHome = home.standardizedFileURL.resolvingSymlinksInPath().path
+        let resolvedRealHome = realHome.standardizedFileURL.resolvingSymlinksInPath().path
+        let target = indexURL ?? home.appendingPathComponent(
+            "Library/Application Support/Cobblesmith/mail/body-index.sqlite"
+        )
+        let resolvedTarget = target.standardizedFileURL.resolvingSymlinksInPath().path
+        let realPrefix = resolvedRealHome.hasSuffix("/") ? resolvedRealHome : resolvedRealHome + "/"
+        if resolvedHome != resolvedRealHome, !resolvedTarget.hasPrefix(realPrefix),
+           let hex = environment[environmentName] {
+            if let key = MailBodyIndexKey(hex: hex) { return { _ in key } }
+            return { _ in throw MailBodyIndexKeychain.unavailable }
+        }
         return MailBodyIndexKeychain.load
     }
 
@@ -55,7 +66,8 @@ enum MailBodyIndexKeychain {
 
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: MailBodyIndexKey.service,
-         kSecAttrAccount as String: MailBodyIndexKey.account]
+         kSecAttrAccount as String: MailBodyIndexKey.account,
+         kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail]
     }
 
     static func load(createIfMissing: Bool) throws -> MailBodyIndexKey? {

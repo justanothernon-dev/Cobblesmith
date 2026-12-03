@@ -39,14 +39,30 @@ enum MailAttachmentExport {
     private static func checkProtected(_ components: [String]) throws {
         let destination = components.map { $0.lowercased() }
         let homes = [SmithPaths.homeDirectoryURL(), FileManager.default.homeDirectoryForCurrentUser]
-        let containers = ["Mail", "Messages", "Group Containers", "Containers/com.apple.mail",
-                          "Containers/com.apple.iChat", "Containers/com.apple.MobileSMS"]
+        let protectedPaths: [[String]] = [
+            [".config", "cobble"],
+            [".local", "state", "cobble"],
+            [".local", "opt", "cobble"],
+            ["Library", "Mail"],
+            ["Library", "Messages"],
+            ["Library", "Containers"],
+            ["Library", "Group Containers"],
+            ["Library", "Calendars"],
+            ["Library", "Reminders"],
+            ["Library", "Keychains"],
+            ["Library", "Cookies"],
+            ["Library", "Preferences"],
+            ["Library", "Application Support", "Cobblesmith"],
+            ["Library", "Application Support", "AddressBook"],
+            ["Library", "Application Support", "com.apple.TCC"],
+            ["Pictures", "Photos Library.photoslibrary"]
+        ]
         for home in homes {
             for root in [home, home.resolvingSymlinksInPath()] {
                 let base = systemPath(root.path.split(separator: "/").map(String.init))
-                for container in containers {
-                    let prefix = base + ["Library"] + container.split(separator: "/").map(String.init)
-                    if destination.starts(with: prefix.map({ $0.lowercased() })) { throw unsafe }
+                for relative in protectedPaths {
+                    let prefix = (base + relative).map { $0.lowercased() }
+                    if destination.starts(with: prefix) { throw unsafe }
                 }
             }
         }
@@ -85,10 +101,17 @@ extension MailLocalFiles {
         _ request: MailAttachmentRequest, email: MailEmailItem, indexed: [MailIndexedAttachment]
     ) throws -> MailAttachmentReceipt {
         let locations = try buckets(for: email)
-        let message = try message(email, at: locations)
-        let inline = message?.content.attachments ?? []
         let matches = indexed.filter { (request.part == nil || request.part == $0.part)
             && (request.name == nil || request.name == $0.name) }
+        // Export an unambiguously indexed cached attachment directly even if the enclosing .emlx exceeds 32 MiB.
+        if matches.count == 1, let direct = matches.first,
+           let cachedBytes = try cached(direct, rowID: email.rowID, at: locations) {
+            let path = try MailAttachmentExport.write(cachedBytes, to: request.output)
+            return MailAttachmentReceipt(account: email.account, emailId: email.emailId, name: direct.name,
+                                         part: direct.part, path: path, bytesWritten: cachedBytes.count)
+        }
+        let message = try message(email, at: locations)
+        let inline = message?.content.attachments ?? []
         let attachment = try Self.select(request, indexed: matches, inline: inline)
         let bytes = try attachment.bytes ?? attachment.name.flatMap {
             try cached(MailIndexedAttachment(part: attachment.part, name: $0),

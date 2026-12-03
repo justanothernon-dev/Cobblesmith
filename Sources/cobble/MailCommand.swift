@@ -73,7 +73,7 @@ struct MailSearchCommand: MailReadCommand {
     @OptionGroup var selection: MailSelection
     @Argument(help: "Mail search operators, body keywords and \"quoted phrases\". Use -- before -in:trash.")
     var query: [String]
-    var operation: MailOperation { .search(query.joined(separator: " ")) }
+    var operation: MailOperation { .search(query) }
 }
 
 struct MailThreadsCommand: MailReadCommand {
@@ -118,14 +118,15 @@ struct MailReadBodiesCommand: MailReadCommand {
     @Argument(help: "Mail search operators. Use -- before -in:trash.") var query: [String] = []
     @Flag(help: "Fence untrusted Email bodies.") var wrapUntrusted = false
     @Option(help: "Maximum number of Emails to return.") var limit = 20
-    var operation: MailOperation { .read(query.joined(separator: " "), limit: limit, wrap: wrapUntrusted) }
+    var operation: MailOperation { .read(query, limit: limit, wrap: wrapUntrusted) }
 }
 
 struct MailThreadCommand: MailReadCommand {
     static let configuration = CommandConfiguration(commandName: "thread", abstract: "Read an Email Thread.")
     @OptionGroup var options: CobbleOptions
     @OptionGroup var selection: MailSelection
-    @Argument(help: "Email Thread ID.") var threadId: String
+    @Argument(help: "Email Thread ID from `cobble mail threads` (numeric conversation ID or `email:<rowID>`).")
+    var threadId: String
     @Flag(help: "Fence untrusted Email bodies.") var wrapUntrusted = false
     var operation: MailOperation { .thread(threadId, wrap: wrapUntrusted) }
 }

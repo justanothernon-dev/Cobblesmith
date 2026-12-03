@@ -53,7 +53,38 @@ struct MailPredicate {
     }
 
     private static func role(_ name: String) -> String {
-        "lower(path) IN ('\(name)', '%5bgmail%5d/\(name)', '[gmail]/\(name)', '%5bgoogle%20mail%5d/\(name)')"
+        let names: [String]
+        switch name {
+        case "drafts":
+            names = ["drafts", "draft", "brouillons", "entwürfe", "borradores", "bozze"]
+        case "trash":
+            names = [
+                "trash", "deleted messages", "deleted items", "bin", "corbeille",
+                "éléments supprimés", "papierkorb", "gelöschte elemente", "papelera",
+                "elementos eliminados", "cestino"
+            ]
+        default:
+            names = [name]
+        }
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
+        var candidates = Set<String>()
+        for variant in names {
+            for prefix in ["", "[gmail]/", "[google mail]/"] {
+                let raw = prefix + variant
+                candidates.insert(raw)
+                for form in [raw.decomposedStringWithCanonicalMapping, raw.precomposedStringWithCanonicalMapping] {
+                    if let encoded = form.addingPercentEncoding(withAllowedCharacters: allowed) {
+                        candidates.insert(encoded.lowercased())
+                    }
+                }
+            }
+        }
+        let sqlList = candidates.sorted().map { "'\($0.replacingOccurrences(of: "'", with: "''"))'" }
+            .joined(separator: ", ")
+        let recovery = name == "trash"
+            ? " OR lower(path) LIKE 'deleted messages%' OR lower(path) LIKE 'deleted%20messages%'"
+            : ""
+        return "(lower(path) IN (\(sqlList))\(recovery))"
     }
 
     private static func mailboxMatch(_ condition: String) -> String {

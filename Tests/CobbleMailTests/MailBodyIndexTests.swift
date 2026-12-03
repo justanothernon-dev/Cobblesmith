@@ -79,8 +79,9 @@ struct MailBodyIndexTests {
             try index.update(storeVersion: "V10") { writer in
                 _ = try writer.watermarks(["acct"])
                 try writer.write(MailBodyIndexBatch(documents: [
-                    writer.tokens.document(rowID: 1, text: "Review quantumledger metrics and orbital telemetry notes"),
-                    writer.tokens.document(rowID: 2, text: "Telemetry from the orbital quantum lab")
+                    writer.tokens.document(rowID: 1, accountID: "acct",
+                                           text: "Review quantumledger metrics and orbital telemetry notes"),
+                    writer.tokens.document(rowID: 2, accountID: "acct", text: "Telemetry from the orbital quantum lab")
                 ], watermarks: ["acct": 2]))
             }
             func find(_ terms: MailBodyTerm...) throws -> [Int64] {
@@ -133,7 +134,7 @@ struct MailBodyIndexTests {
             func fill(_ index: MailBodyIndex, storeVersion: String) throws {
                 try index.update(storeVersion: storeVersion) { writer in
                     try writer.write(MailBodyIndexBatch(
-                        documents: [writer.tokens.document(rowID: 5, text: "orbital telemetry")],
+                        documents: [writer.tokens.document(rowID: 5, accountID: "acct", text: "orbital telemetry")],
                         missing: [6: "acct"], watermarks: ["acct": 6]
                     ))
                 }
@@ -200,10 +201,11 @@ struct MailBodyIndexTests {
         #expect(try store.candidates("velvetlantern").isEmpty)
         #expect(throws: SmithError.self) { try store.search("velvetlantern", account: "personal", rule: nil) }
 
-        // The owner's sync adds the personal account. The index now holds the personal Email's tokens,
-        // yet a work-scoped search for them returns nothing.
+        // The owner's sync adds the personal account. Work-scoped candidates stay empty inside SQLite,
+        // while personal-scoped candidates return the personal Email.
         #expect(try store.service(nil).run(.sync).status.pendingCount == 1)
-        #expect(try store.candidates("velvetlantern") == [902])
+        #expect(try store.candidates("velvetlantern").isEmpty)
+        #expect(try store.candidates("velvetlantern", accountID: ScopedStore.personalID) == [902])
         #expect(try store.search("velvetlantern", account: "work", rule: workRule).isEmpty)
         #expect(try store.search("velvetlantern", account: "personal", rule: nil) == ["V10:902"])
         #expect(try store.search(#""orbital telemetry""#, account: "work", rule: workRule) == ["V10:901"])
@@ -275,9 +277,10 @@ private struct ScopedStore {
         return emails.map(\.emailId)
     }
 
-    /// What the index alone returns for a keyword, before any Mail Account filtering.
-    func candidates(_ keyword: String) throws -> [Int64] {
-        try bodyIndex.candidates([.prefix(keyword)], storeVersion: "V10", accountIDs: [Self.workID])
+    /// What the index alone returns for a keyword inside the given Mail Account.
+    func candidates(_ keyword: String, accountID: String = Self.workID) throws -> [Int64] {
+        try bodyIndex.candidates([.prefix(keyword)], storeVersion: "V10",
+                                 storeIdentity: try index.storeIdentity(), accountIDs: [accountID])
     }
 
     func writeLateBody(rowID: Int64, body: String) throws {

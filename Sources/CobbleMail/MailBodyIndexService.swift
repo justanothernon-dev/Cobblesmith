@@ -25,16 +25,32 @@ public struct MailBodyIndexService {
         _ operation: MailBodyIndexOperation
     ) throws -> (meta: MailResponseMeta, status: MailBodyIndexStatus) {
         let command = "mail index " + operation.rawValue
-        guard operation != .status else {
-            return (MailResponseMeta(command: command, indexFreshness: nil), bodyIndex.status())
+        if operation == .status {
+            let scopedIDs: [String]?
+            if let rule {
+                let accounts = try MailAccounts(config: config, rule: rule, requested: [], all: true, listing: true)
+                scopedIDs = Array(accounts.mapping.values)
+            } else {
+                scopedIDs = nil
+            }
+            return (MailResponseMeta(command: command, indexFreshness: nil), bodyIndex.status(accountIDs: scopedIDs))
         }
         let (accounts, index) = try MailAccounts.resolve(
             config: config, rule: rule, selection: .init(requested: [], all: true, listing: true), locate: locate
         )
-        if operation == .rebuild { bodyIndex.remove() }
-        try bodyIndex.update(storeVersion: index.version) { try sync(accounts, from: index, into: $0) }
+        let storeIdentity = try index.storeIdentity()
+        let ownerReset = operation == .rebuild && rule == nil
+        let scopedAccountIDs = rule == nil ? nil : Array(accounts.mapping.values)
+        try bodyIndex.update(
+            storeVersion: index.version, storeIdentity: storeIdentity, resetAll: ownerReset
+        ) { writer in
+            if operation == .rebuild, rule != nil {
+                try writer.clearAccounts(Array(accounts.mapping.values))
+            }
+            try sync(accounts, from: index, into: writer)
+        }
         let meta = MailResponseMeta(command: command, indexFreshness: index.freshness(newest: nil))
-        return (meta, bodyIndex.status())
+        return (meta, bodyIndex.status(accountIDs: scopedAccountIDs))
     }
 
     private func sync(_ accounts: MailAccounts, from index: MailIndex, into writer: MailBodyIndexWriter) throws {
@@ -66,7 +82,10 @@ public struct MailBodyIndexService {
                     .bodyIndexEmails(after: watermarks, limit: Self.fetchLimit)
             }
             try write(emails, advancing: true)
-            if emails.count < Self.fetchLimit { return }
+            if emails.count < Self.fetchLimit {
+                try writer.markCovered(accountIDs)
+                return
+            }
         }
     }
 
@@ -84,7 +103,7 @@ public struct MailBodyIndexService {
                 continue
             }
             let text = [message.content.subject, body.text].compactMap { $0 }.joined(separator: "\n")
-            batch.documents.append(tokens.document(rowID: email.rowID, text: text))
+            batch.documents.append(tokens.document(rowID: email.rowID, accountID: email.accountID, text: text))
         }
         return batch
     }

@@ -16,7 +16,7 @@ struct MailBodyAndAttachmentsAcceptanceTests {
         defer { fixture.cleanup() }
         let harness = try await MailHostHarness(homeURL: fixture.homeURL)
         try await harness.startHost()
-        defer { Task { await harness.stopHost() } }
+        defer { harness.stopHostSync() }
 
         let byRowID = try await harness.run(["mail", "get", "V10:142529"], scopeToken: Self.workToken)
         #expect(byRowID.exitCode == 0)
@@ -54,7 +54,7 @@ struct MailBodyAndAttachmentsAcceptanceTests {
         defer { fixture.cleanup() }
         let harness = try await MailHostHarness(homeURL: fixture.homeURL)
         try await harness.startHost()
-        defer { Task { await harness.stopHost() } }
+        defer { harness.stopHostSync() }
 
         let partialRun = try await harness.run(["mail", "get", "V10:502"], scopeToken: Self.workToken)
         #expect(partialRun.exitCode == 0)
@@ -97,7 +97,7 @@ struct MailBodyAndAttachmentsAcceptanceTests {
         defer { fixture.cleanup() }
         let harness = try await MailHostHarness(homeURL: fixture.homeURL)
         try await harness.startHost()
-        defer { Task { await harness.stopHost() } }
+        defer { harness.stopHostSync() }
 
         let exportDir = fixture.homeURL.appendingPathComponent("exports", isDirectory: true)
         try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)

@@ -25,7 +25,7 @@ struct MailFoundationAcceptanceTests {
         defer { fixture.cleanup() }
         let harness = try await MailHostHarness(homeURL: fixture.homeURL)
         try await harness.startHost()
-        defer { Task { await harness.stopHost() } }
+        defer { harness.stopHostSync() }
 
         let directRun = try await harness.run(["mail", "accounts", "--direct"], scopeToken: Self.workToken)
         #expect(directRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
@@ -45,7 +45,7 @@ struct MailFoundationAcceptanceTests {
         defer { fixture.cleanup() }
         let harness = try await MailHostHarness(homeURL: fixture.homeURL)
         try await harness.startHost()
-        defer { Task { await harness.stopHost() } }
+        defer { harness.stopHostSync() }
 
         let zeroAcct = try await harness.run(["mail", "accounts"], scopeToken: Self.zeroAccountToken)
         #expect(zeroAcct.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
@@ -88,7 +88,7 @@ struct MailFoundationAcceptanceTests {
         defer { fixture.cleanup() }
         let harness = try await MailHostHarness(homeURL: fixture.homeURL)
         try await harness.startHost()
-        defer { Task { await harness.stopHost() } }
+        defer { harness.stopHostSync() }
 
         let listRun = try await harness.run(["mail", "mailboxes"], scopeToken: Self.workToken)
         #expect(listRun.exitCode == 0)
@@ -120,7 +120,7 @@ struct MailFoundationAcceptanceTests {
         defer { fixture.cleanup() }
         let harness = try await MailHostHarness(homeURL: fixture.homeURL)
         try await harness.startHost()
-        defer { Task { await harness.stopHost() } }
+        defer { harness.stopHostSync() }
 
         let starred = try await harness.run(
             ["mail", "search", "--account", "work", "is:starred has:attachment label:Urgent"],
@@ -165,7 +165,7 @@ struct MailFoundationAcceptanceTests {
         defer { fixture.cleanup() }
         let harness = try await MailHostHarness(homeURL: fixture.homeURL)
         try await harness.startHost()
-        defer { Task { await harness.stopHost() } }
+        defer { harness.stopHostSync() }
 
         let threadsRun = try await harness.run(["mail", "threads", "--account", "work"], scopeToken: Self.workToken)
         #expect(threadsRun.exitCode == 0)
@@ -192,7 +192,7 @@ struct MailFoundationAcceptanceTests {
         defer { fixture.cleanup() }
         let harness = try await MailHostHarness(homeURL: fixture.homeURL)
         try await harness.startHost()
-        defer { Task { await harness.stopHost() } }
+        defer { harness.stopHostSync() }
 
         let healthyDoctor = try await harness.run(["doctor"], scopeToken: nil)
         #expect(healthyDoctor.exitCode == 0)

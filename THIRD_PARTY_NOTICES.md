@@ -927,10 +927,62 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Apple Mail metadata
+## Adapted Reference Patterns (CobbleMail)
 
-- [mattt/Envelope](https://github.com/mattt/Envelope/tree/fcc00e795966b7bec1fc45a3d0e93da927b2ffc6) informed store discovery, read-only WAL access, connection admission, and EMLX and MIME parsing. [Copyright notice and MIT license](https://github.com/mattt/Envelope/blob/fcc00e795966b7bec1fc45a3d0e93da927b2ffc6/LICENSE.md).
-- [mp-consulting/apple-mail-mcp](https://github.com/mp-consulting/apple-mail-mcp/tree/82df0e3d7a407a2863b587b43782b922ca73f328) informed Mailbox URL interpretation, label membership, Email metadata joins, local attachment layout, offline HTML-to-text conversion, and the local full-body search index (SipHash-2-4, Keychain-held key, and contentless FTS5 word, bigram and prefix token scheme). [Copyright notice and MIT license](https://github.com/mp-consulting/apple-mail-mcp/blob/82df0e3d7a407a2863b587b43782b922ca73f328/LICENSE).
+`CobbleMail` adapts strictly read-only SQLite, `.emlx`/MIME, HTML-to-text, and Keychain-keyed contentless FTS5 patterns from these upstream repositories, pinned at the commit reviewed, without linking either as a SwiftPM package dependency:
+
+- **mattt/Envelope** (`https://github.com/mattt/Envelope`, `fcc00e795966b7bec1fc45a3d0e93da927b2ffc6`) — MIT License. Store discovery, read-only WAL access, connection admission, and `.emlx` / MIME parsing.
+- **mp-consulting/apple-mail-mcp** (`https://github.com/mp-consulting/apple-mail-mcp`, `82df0e3d7a407a2863b587b43782b922ca73f328`) — MIT License. Mailbox URL interpretation, localized Mailbox role detection, label membership, Email metadata joins, local attachment layout, offline HTML-to-text conversion, and the Keychain-keyed contentless FTS5 full-body search index (`SipHash-2-4` word, bigram, and prefix token scheme).
+
+### mattt/Envelope License
+
+```text
+Copyright 2026 Mattt (https://mat.tt)
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### mp-consulting/apple-mail-mcp License
+
+```text
+MIT License
+
+Copyright (c) 2026 Mickael Palma
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Release Attribution Policy
 

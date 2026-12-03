@@ -15,9 +15,9 @@ public struct MailAttachmentRequest: Equatable, Sendable {
 }
 
 extension MailOperation {
-    var searchText: String? {
+    var searchArguments: [String]? {
         switch self {
-        case let .search(text), let .read(text, _, _): text
+        case let .search(args), let .read(args, _, _): args
         default: nil
         }
     }

@@ -16,6 +16,7 @@ enum MailBodyTerm: Equatable, Sendable {
 /// What the index stores for one Email: distinct words with their hashes, and the hashes of adjacent pairs.
 struct MailBodyDocument {
     let rowID: Int64
+    let accountID: String
     let words: [String: UInt64]
     let bigrams: Set<UInt64>
 }
@@ -48,12 +49,29 @@ struct MailBodyTokens: Sendable {
         return (Self.minimumPrefix...min(length, Self.maximumPrefix)).map { prefix(word.prefix($0)) }
     }
 
-    func document(rowID: Int64, text: String) -> MailBodyDocument {
+    func document(rowID: Int64, accountID: String = "", text: String) -> MailBodyDocument {
         let words = Array(Self.words(in: text).prefix(Self.maximumWords))
         var hashes: [String: UInt64] = [:]
         for word in words where hashes[word] == nil { hashes[word] = self.word(word) }
         let bigrams = Set(zip(words, words.dropFirst()).map { bigram($0, $1) })
-        return MailBodyDocument(rowID: rowID, words: hashes, bigrams: bigrams)
+        return MailBodyDocument(rowID: rowID, accountID: accountID, words: hashes, bigrams: bigrams)
+    }
+
+    static func matches(_ term: MailBodyTerm, in text: String) -> Bool {
+        let tokens = words(in: text)
+        switch term {
+        case let .word(word):
+            return tokens.contains(word)
+        case let .prefix(prefix):
+            return tokens.contains { $0.hasPrefix(prefix) }
+        case let .phrase(phrase):
+            guard !phrase.isEmpty, tokens.count >= phrase.count else { return false }
+            for index in 0...(tokens.count - phrase.count)
+                where Array(tokens[index..<(index + phrase.count)]) == phrase {
+                return true
+            }
+            return false
+        }
     }
 
     /// The token as FTS5 stores it: 16 lowercase hex digits.
