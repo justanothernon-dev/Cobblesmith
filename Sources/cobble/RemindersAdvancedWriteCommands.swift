@@ -225,12 +225,13 @@ extension RemindersCLI {
         }
     }
 
-    struct ReapSmoke: WarmHostCommand {
+    struct ReapSmoke: WarmHostCommand, ScopeLevelDeclaring {
         static let configuration = CommandConfiguration(
             commandName: "reap-smoke",
             abstract: "Remove orphaned cobble-ci-smoke-* disposable test containers.",
             shouldDisplay: false
         )
+        var scopeLevel: String { "rw" }
         var executionLane: PermissionHostWireRequest.Lane { .writeLane(of: CobbleRemindersDomain.descriptor) }
         @OptionGroup var options: CobbleOptions
         @Option(help: "Disposable smoke prefix (must begin with cobble-ci-smoke-).")

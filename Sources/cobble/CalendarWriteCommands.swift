@@ -37,6 +37,7 @@ extension CalendarCLI {
         @Option(name: .customLong("repeat"), help: "Recurrence frequency.") var frequency: CalendarRecurrenceFrequency?
         @Option(help: "Last local date included in the recurrence.") var repeatUntil: String?
         @Option(help: "Total number of Occurrences.") var repeatCount: Int?
+        var dryRun: Bool { fields.dryRun }
 
         func execute(_ service: CalendarService) throws -> CalendarWriteOutput {
             try service.create(CalendarCreateRequest(
@@ -59,6 +60,7 @@ extension CalendarCLI {
         @Flag(inversion: .prefixedNo, help: "Set or unset the all-day flag.") var allDay: Bool?
         @Flag(help: "Remove every alarm from the Event.") var clearAlarms = false
         @Option(help: "Apply to this Occurrence or this and future Occurrences.") var span: CalendarSpan = .this
+        var dryRun: Bool { fields.dryRun }
 
         func execute(_ service: CalendarService) throws -> CalendarWriteOutput {
             try service.update(CalendarUpdateRequest(

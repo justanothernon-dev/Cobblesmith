@@ -48,12 +48,13 @@ extension RemindersReadCommandProtocol {
     }
 }
 
-protocol RemindersWriteCommandProtocol: WarmHostCommand {
+protocol RemindersWriteCommandProtocol: WarmHostCommand, ScopeLevelDeclaring {
     var dryRun: Bool { get }
     func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput
 }
 
 extension RemindersWriteCommandProtocol {
+    var scopeLevel: String { "rw" }
     var executionLane: PermissionHostWireRequest.Lane {
         dryRun ? .concurrent : .writeLane(of: CobbleRemindersDomain.descriptor)
     }

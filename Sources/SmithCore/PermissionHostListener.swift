@@ -53,6 +53,7 @@ final class PermissionHostListener {
         source.cancel()
         unlink(paths.socketURL.path)
         if removingState { unlink(paths.stateURL.path) }
+        _ = flock(lock, LOCK_UN)
         Darwin.close(lock)
     }
 

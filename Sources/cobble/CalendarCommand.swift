@@ -157,10 +157,16 @@ protocol CalendarCommand: WarmHostCommand {
     func execute(_ service: CalendarService) throws -> CalendarReadOutput<Item>
 }
 
-protocol CalendarWriteCommand: CalendarCommand where Item == CalendarWriteReceipt {}
+protocol CalendarWriteCommand: CalendarCommand, ScopeLevelDeclaring where Item == CalendarWriteReceipt {
+    var dryRun: Bool { get }
+}
 
 extension CalendarWriteCommand {
     var preservedArrays: Set<String> { [] }
+    var scopeLevel: String { "rw" }
+    var executionLane: PermissionHostWireRequest.Lane {
+        dryRun ? .concurrent : .writeLane(of: CobbleCalendarDomain.descriptor)
+    }
 }
 
 extension CalendarCommand {

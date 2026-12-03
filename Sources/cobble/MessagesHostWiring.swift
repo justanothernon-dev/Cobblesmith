@@ -15,13 +15,14 @@ extension HostedMessagesReadCommand {
     }
 }
 
-protocol HostedMessagesWriteCommand: CobbleCommand {
+protocol HostedMessagesWriteCommand: CobbleCommand, ScopeLevelDeclaring {
     var flags: MessagesWriteFlags { get }
     func action(callerCwd: String) throws -> WriteAction
 }
 
 extension HostedMessagesWriteCommand {
     static var permissionRequirement: CommandPermissionRequirement { .zeroPermission }
+    var scopeLevel: String { "rw" }
 
     func invocation(config: SmithConfig, cwd: String) throws -> WriteInvocation {
         try WriteInvocation(action(callerCwd: cwd), flags: flags, config: config)

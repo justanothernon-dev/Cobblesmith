@@ -16,13 +16,15 @@ enum CommandScope {
         return registry.descriptor(for: name == "transcribe" ? "memos" : name)
     }
 
-    /// `nil` for commands outside every registered domain (`doctor`, `authorize`, `stop-host`, `scope`).
+    /// `nil` for commands outside every registered domain (`doctor`, `authorize`, `stop-host`, `scope`, `schema`).
     static func accessRequest(
         _ arguments: [String], command parsed: (any ParsableCommand)? = nil, registry: DomainRegistry = .shared
     ) -> ScopeAccessRequest? {
         guard let command = parsed ?? (try? Cobble.parseAsRoot(arguments)), command is any CobbleCommand,
               let descriptor = descriptor(arguments, registry: registry) else { return nil }
-        let level = (command as? any ScopeLevelDeclaring)?.scopeLevel ?? (isWrite(command) ? "rw" : "r")
+        let declared = (command as? any ScopeLevelDeclaring)?.scopeLevel
+        let isLaneWrite = (command as? any WarmHostCommand)?.executionLane.isSerializedWrite == true
+        let level = declared ?? (isLaneWrite ? "rw" : "r")
         return ScopeAccessRequest(domainId: descriptor.id, requiredLevel: level,
                                   requestedAccount: requestedAccount(arguments))
     }
@@ -49,14 +51,6 @@ enum CommandScope {
     static func requireInProcessAllowed(_ arguments: [String], insideHost: Bool) throws {
         guard !insideHost, let descriptor = descriptor(arguments), !descriptor.allowDirect else { return }
         throw SmithError.directNotAllowed(domainId: descriptor.id)
-    }
-
-    /// Mutating commands hold a Write Lane or carry a `--dry-run` preview flag; a preview only reads.
-    private static func isWrite(_ command: any ParsableCommand) -> Bool {
-        if let hosted = command as? any HostedMessagesWriteCommand { return hosted.flags.dryRun != true }
-        if (command as? any WarmHostCommand)?.executionLane.isSerializedWrite == true { return true }
-        let preview = Mirror(reflecting: command).children.first { $0.label == "_dryRun" }?.value as? Flag<Bool>
-        return preview?.wrappedValue == false
     }
 
     private static func requestedAccount(_ arguments: [String]) -> String? {

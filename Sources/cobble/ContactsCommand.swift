@@ -48,7 +48,7 @@ struct ContactsCLI: ParsableCommand {
         }
     }
 
-    fileprivate struct Create: ContactsLeafCommand {
+    fileprivate struct Create: ContactsWriteCommand {
         static let configuration = CommandConfiguration(
             abstract: "Create a Contact Card after checking for duplicates."
         )
@@ -74,7 +74,7 @@ struct ContactsCLI: ParsableCommand {
         }
     }
 
-    fileprivate struct Update: ContactsLeafCommand {
+    fileprivate struct Update: ContactsWriteCommand {
         static let configuration = CommandConfiguration(abstract: "Update selected fields on a Contact Card.")
 
         @OptionGroup var options: CobbleOptions
@@ -104,7 +104,7 @@ struct ContactsCLI: ParsableCommand {
         }
     }
 
-    fileprivate struct Delete: ContactsLeafCommand {
+    fileprivate struct Delete: ContactsWriteCommand {
         static let configuration = CommandConfiguration(abstract: "Delete a Contact Card by ID and verify removal.")
 
         @OptionGroup var options: CobbleOptions
@@ -131,6 +131,17 @@ private protocol ContactsLeafCommand: WarmHostCommand {
     associatedtype Item: Codable & Sendable & Equatable
 
     func execute(_ service: ContactsService) throws -> ContactsReadOutput<Item>
+}
+
+private protocol ContactsWriteCommand: ContactsLeafCommand, ScopeLevelDeclaring {
+    var dryRun: Bool { get }
+}
+
+extension ContactsWriteCommand {
+    var scopeLevel: String { "rw" }
+    var executionLane: PermissionHostWireRequest.Lane {
+        dryRun ? .concurrent : .writeLane(of: CobbleContactsDomain.descriptor)
+    }
 }
 
 extension ContactsLeafCommand {
