@@ -187,7 +187,7 @@ public extension SystemEnvironment {
 public struct DoctorReport: Codable, Sendable, Equatable, SmithJSONModel {
     public static let preservedFalseKeys: Set<String> = [
         "healthy", "phoneNumberMetadataReady", "frameworkLoaded",
-        "remStoreInstantiated", "saveCalled", "available"
+        "remStoreInstantiated", "saveCalled", "available", "shmPresent", "walMode", "storePresent", "present"
     ]
     public let executionMode: DoctorExecutionMode
     public let bundleIdentifier: String?

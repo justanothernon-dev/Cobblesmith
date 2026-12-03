@@ -86,6 +86,7 @@ public struct DomainDescriptor: Sendable {
     public let id: String
     public let writeLane: String?
     public let capabilityLevels: [String]
+    public let requiresScopedAccounts: Bool
     public let allowDirect: Bool
     public let inspectPermissions: @Sendable (DoctorExecutionMode, any SystemEnvironment) -> [DomainPermissionProbe]
     public let authorizePermissions: (@Sendable (DoctorExecutionMode, any SystemEnvironment) throws
@@ -100,6 +101,7 @@ public struct DomainDescriptor: Sendable {
         writeLane: String? = nil,
         capabilityLevels: [String] = ["r", "rw"],
         allowDirect: Bool = true,
+        requiresScopedAccounts: Bool = false,
         inspectPermissions: @escaping @Sendable (
             DoctorExecutionMode, any SystemEnvironment
         ) -> [DomainPermissionProbe] = { _, _ in [] },
@@ -115,6 +117,7 @@ public struct DomainDescriptor: Sendable {
         self.id = id
         self.writeLane = writeLane
         self.capabilityLevels = capabilityLevels
+        self.requiresScopedAccounts = requiresScopedAccounts
         self.allowDirect = allowDirect
         self.inspectPermissions = inspectPermissions
         self.authorizePermissions = authorizePermissions

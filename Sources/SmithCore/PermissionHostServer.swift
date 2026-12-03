@@ -141,10 +141,10 @@ public final class PermissionHostServer: @unchecked Sendable {
         beginWork()
         do {
             try refreshConfig()
-            try scopeGate.authorize(request)
+            let scopeRule = try scopeGate.authorize(request)
             let context = PermissionHostRequestContext(callerCwd: request.callerCwd,
                                                        callerInteractiveTTY: request.callerInteractiveTTY,
-                                                       config: cache.config)
+                                                       scopeRule: scopeRule, config: cache.config)
             let work = Work(request: request, context: context, peer: peer)
             if request.kind == .streaming {
                 try startStream(work)

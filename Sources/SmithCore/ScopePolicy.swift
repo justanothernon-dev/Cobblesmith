@@ -56,8 +56,12 @@ public struct ScopeAccessRequest: Sendable, Equatable {
     public let domainId: String
     public let requiredLevel: String
     public let requestedAccount: String?
+    /// The handler applies this verified rule to the rows it can enumerate.
+    public let allowAccountScopedEnumeration: Bool
 
-    public init(domainId: String, requiredLevel: String, requestedAccount: String? = nil) {
+    public init(domainId: String, requiredLevel: String, requestedAccount: String? = nil,
+                allowAccountScopedEnumeration: Bool = false) {
+        self.allowAccountScopedEnumeration = allowAccountScopedEnumeration
         self.domainId = domainId
         self.requiredLevel = requiredLevel
         self.requestedAccount = requestedAccount
@@ -128,12 +132,13 @@ public enum ScopeToken {
 /// Pure Scope Token decision: token digest, domain rung on the descriptor's ladder, then account allowlist.
 public enum ScopePolicyEvaluator {
     /// `request` is `nil` for commands a Scope Token may never run (`authorize`, `stop-host`, `scope`, `doctor`).
+    @discardableResult
     public static func authorize(
         token: String,
         document: ScopeFileDocument,
         request: ScopeAccessRequest?,
         registry: DomainRegistry = .shared
-    ) throws {
+    ) throws -> ScopeDomainRule {
         let presented = Array(sha256Hex(token).utf8)
         var matched: ScopeEntry?
         // Every entry is compared so timing does not reveal which scope matched.
@@ -144,15 +149,22 @@ public enum ScopePolicyEvaluator {
         guard let request else { throw SmithError.scopeDenied("A Scope Token cannot run this command.") }
         let wanted = "\(request.domainId):\(request.requiredLevel)"
         guard let rule = matched.domains[request.domainId],
-              let ladder = registry.descriptor(for: request.domainId)?.capabilityLevels,
-              let granted = ladder.firstIndex(of: rule.level),
-              let required = ladder.firstIndex(of: request.requiredLevel),
+              let descriptor = registry.descriptor(for: request.domainId),
+              let granted = descriptor.capabilityLevels.firstIndex(of: rule.level),
+              let required = descriptor.capabilityLevels.firstIndex(of: request.requiredLevel),
               granted >= required
         else { throw SmithError.scopeDenied("This Scope Token does not grant \(wanted).") }
-        guard let accounts = rule.accounts, !accounts.isEmpty else { return }
+        guard let accounts = rule.accounts, !accounts.isEmpty else {
+            guard !descriptor.requiresScopedAccounts else {
+                throw SmithError.scopeDenied("This Scope Token has no permitted accounts.")
+            }
+            return rule
+        }
+        if request.allowAccountScopedEnumeration, request.requestedAccount == nil { return rule }
         guard let account = request.requestedAccount?.lowercased(),
               accounts.contains(where: { $0.lowercased() == account })
         else { throw SmithError.scopeDenied("This Scope Token grants \(wanted) only for its listed accounts.") }
+        return rule
     }
 
     private static func sha256Hex(_ token: String) -> String { ScopeToken.sha256Hex(token) }
@@ -181,11 +193,11 @@ struct PermissionHostScopeGate {
         self.resolver = resolver
     }
 
-    mutating func authorize(_ request: PermissionHostWireRequest) throws {
-        guard let token = request.scopeToken else { return }
+    mutating func authorize(_ request: PermissionHostWireRequest) throws -> ScopeDomainRule? {
+        guard let token = request.scopeToken else { return nil }
         let document = try cache.current()
         // A host without a resolver cannot classify the command, so a scoped caller is refused.
-        try ScopePolicyEvaluator.authorize(token: token, document: document, request: try resolver?(request),
-                                           registry: registry)
+        return try ScopePolicyEvaluator.authorize(token: token, document: document, request: try resolver?(request),
+                                                 registry: registry)
     }
 }

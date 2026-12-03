@@ -52,9 +52,13 @@ enum ScopeMinting {
             guard parts.count >= 2 else { throw usage("Grant \(grant) needs the form domain:level.") }
             guard domains[parts[0]] == nil else { throw usage("Domain \(parts[0]) is granted more than once.") }
             try validate(domain: parts[0], level: parts[1], registry: registry)
-            domains[parts[0]] = ScopeDomainRule(
-                level: parts[1], accounts: parts.count == 3 ? aliases(parts[2], separator: "|") : nil
-            )
+            let parsedAccounts = parts.count == 3 ? aliases(parts[2], separator: "|") : nil
+            if registry.descriptor(for: parts[0])?.requiresScopedAccounts == true, parsedAccounts == nil {
+                throw usage(
+                    "Domain \(parts[0]) requires explicit account aliases, such as \(parts[0]):\(parts[1]):work."
+                )
+            }
+            domains[parts[0]] = ScopeDomainRule(level: parts[1], accounts: parsedAccounts)
         }
         return domains
     }
