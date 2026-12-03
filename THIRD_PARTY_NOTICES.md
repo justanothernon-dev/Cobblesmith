@@ -411,6 +411,13 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
+## Adapted Reference Patterns (SmithSQLite)
+
+`SmithSQLite` adapts strictly read-only SQLite connection, snapshot, and schema discovery patterns from these upstream repositories, without linking either as a package dependency:
+
+- **tijs/ladder** (`https://github.com/tijs/ladder`, `e48e8e800596bbb7529cd6b279bd76cf5dbc3f7a`) — Apache License 2.0 (`LadderKit`). Modified adaptations for read-only snapshot transactions and schema inspection live in `Sources/SmithSQLite/SmithSQLite.swift`, carrying a notice that Cobblesmith changed them (Apache-2.0 §4; full license text retained under *tijs/ladder (LadderKit) License* below).
+- **omarshahine/apple-pim** (`https://github.com/omarshahine/apple-pim`, commit `ac0bcb57edc43c36242a73df81045ecac934cfb0`) — MIT License. Read-only connection and cached table-column discovery patterns (full license text retained under *omarshahine/apple-pim MIT License* below).
+
 ## Adapted Reference Patterns (CobblePhotos)
 
 `CobblePhotos` adapts patterns from these upstream repositories, pinned at the tag or commit reviewed. It links none of them as a package dependency.

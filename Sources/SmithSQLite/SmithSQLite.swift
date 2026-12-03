@@ -1,4 +1,10 @@
+// Read-only SQLite connection, snapshot, and schema discovery patterns adapted from:
+// - LadderKit (tijs/ladder, Apache-2.0, Copyright 2025 Tijs Teulings), modified for Cobblesmith.
+// - omarshahine/apple-pim (MIT License, Copyright (c) 2025 Omar Shahine).
+
+import Darwin
 import Foundation
+import SQLite3
 
 /// Typed errors emitted by the shared read-only SQLite module.
 public enum SmithSQLiteError: Error, Sendable, Equatable {
@@ -59,57 +65,109 @@ extension SmithSQLiteValue: ExpressibleByStringLiteral {
 }
 
 /// Borrowed row view copied before advancing the underlying statement.
-public struct SmithSQLiteRow {
+public struct SmithSQLiteRow: Sendable, Equatable {
     public let columnNames: [String]
+    private let values: [SmithSQLiteValue]
+    private let columnIndices: [String: Int]
 
     public init(columnNames: [String] = []) {
         self.columnNames = columnNames
+        self.values = Array(repeating: .null, count: columnNames.count)
+        self.columnIndices = Self.indexMap(for: columnNames)
     }
 
-    public func string(_ column: String) -> String? { nil }
-    public func int(_ column: String) -> Int? { nil }
-    public func int64(_ column: String) -> Int64? { nil }
-    public func double(_ column: String) -> Double? { nil }
-    public func bool(_ column: String) -> Bool { false }
-    public func dateSinceReferenceDate(_ column: String) -> Date? { nil }
-    public func data(_ column: String) -> Data? { nil }
-    public func value(_ column: String) -> SmithSQLiteValue { .null }
-}
-
-/// Scoped read-only SQLite connection bound to a consistent snapshot.
-public final class SmithSQLiteConnection {
-    public var isDatabaseReadOnly: Bool { false }
-
-    public var isQueryOnly: Bool {
-        get throws { false }
+    init(columnNames: [String], values: [SmithSQLiteValue], columnIndices: [String: Int]) {
+        self.columnNames = columnNames
+        self.values = values
+        self.columnIndices = columnIndices
     }
 
-    public func query<T>(
-        _ sql: String,
-        bindings: [SmithSQLiteValue] = [],
-        map: (SmithSQLiteRow) throws -> T
-    ) throws -> [T] {
-        throw SmithSQLiteError.queryFailed(sqliteCode: 1, message: "Unimplemented")
+    public func string(_ column: String) -> String? {
+        columnIndices[column].flatMap(string(at:))
     }
 
-    public func forEachRow(
-        _ sql: String,
-        bindings: [SmithSQLiteValue] = [],
-        _ visit: (SmithSQLiteRow) throws -> Void
-    ) throws {
-        throw SmithSQLiteError.queryFailed(sqliteCode: 1, message: "Unimplemented")
+    public func int(_ column: String) -> Int? {
+        columnIndices[column].flatMap(int(at:))
     }
 
-    public func execute(_ sql: String) throws {
-        throw SmithSQLiteError.queryFailed(sqliteCode: 1, message: "Unimplemented")
+    public func int64(_ column: String) -> Int64? {
+        columnIndices[column].flatMap(int64(at:))
     }
 
-    public func columns(in table: String) throws -> Set<String> {
-        throw SmithSQLiteError.queryFailed(sqliteCode: 1, message: "Unimplemented")
+    public func double(_ column: String) -> Double? {
+        columnIndices[column].flatMap(double(at:))
     }
 
-    public func tables() throws -> Set<String> {
-        throw SmithSQLiteError.queryFailed(sqliteCode: 1, message: "Unimplemented")
+    public func bool(_ column: String) -> Bool {
+        columnIndices[column].map(bool(at:)) ?? false
+    }
+
+    public func dateSinceReferenceDate(_ column: String) -> Date? {
+        columnIndices[column].flatMap(dateSinceReferenceDate(at:))
+    }
+
+    public func data(_ column: String) -> Data? {
+        columnIndices[column].flatMap(data(at:))
+    }
+
+    public func value(_ column: String) -> SmithSQLiteValue {
+        columnIndices[column].map(value(at:)) ?? .null
+    }
+
+    public func string(at index: Int) -> String? {
+        guard case let .text(text) = value(at: index) else { return nil }
+        return text
+    }
+
+    public func int(at index: Int) -> Int? {
+        int64(at: index).flatMap(Int.init(exactly:))
+    }
+
+    public func int64(at index: Int) -> Int64? {
+        guard case let .integer(number) = value(at: index) else { return nil }
+        return number
+    }
+
+    public func double(at index: Int) -> Double? {
+        switch value(at: index) {
+        case let .real(number): return number
+        case let .integer(number): return Double(number)
+        default: return nil
+        }
+    }
+
+    public func bool(at index: Int) -> Bool {
+        switch value(at: index) {
+        case let .integer(number): return number != 0
+        case let .real(number): return number != 0
+        default: return false
+        }
+    }
+
+    public func dateSinceReferenceDate(at index: Int) -> Date? {
+        double(at: index).map(Date.init(timeIntervalSinceReferenceDate:))
+    }
+
+    public func data(at index: Int) -> Data? {
+        switch value(at: index) {
+        case let .blob(bytes): return bytes
+        case let .text(text): return Data(text.utf8)
+        default: return nil
+        }
+    }
+
+    public func value(at index: Int) -> SmithSQLiteValue {
+        guard values.indices.contains(index) else { return .null }
+        return values[index]
+    }
+
+    static func indexMap(for columnNames: [String]) -> [String: Int] {
+        var indices: [String: Int] = [:]
+        indices.reserveCapacity(columnNames.count)
+        for (index, name) in columnNames.enumerated() where indices[name] == nil {
+            indices[name] = index
+        }
+        return indices
     }
 }
 
@@ -120,6 +178,172 @@ public enum SmithSQLiteDatabase {
         policy: SmithSQLitePolicy = .default,
         _ body: (SmithSQLiteConnection) throws -> T
     ) throws -> T {
-        throw SmithSQLiteError.unavailable(path: path, errno: nil, sqliteCode: nil, message: "Unimplemented")
+        let maxRetries = max(0, policy.maxBusyRetries)
+        let backoffSeconds = Double(max(0, policy.retryBackoffMilliseconds)) / 1_000.0
+        var attempt = 0
+
+        while true {
+            do {
+                return try openAndRunSnapshot(at: path, policy: policy, body)
+            } catch let error as SmithSQLiteError {
+                guard case .busy = error, attempt < maxRetries else {
+                    throw error
+                }
+                attempt += 1
+                if backoffSeconds > 0 {
+                    Thread.sleep(forTimeInterval: backoffSeconds)
+                }
+            }
+        }
+    }
+
+    private static func openAndRunSnapshot<T>(
+        at path: String,
+        policy: SmithSQLitePolicy,
+        _ body: (SmithSQLiteConnection) throws -> T
+    ) throws -> T {
+        try verifyReadablePath(path)
+
+        var handle: OpaquePointer?
+        let openCode = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil)
+        let openErrno = errno
+        defer {
+            if let handle {
+                sqlite3_close(handle)
+            }
+        }
+
+        guard openCode == SQLITE_OK, let handle else {
+            throw translateOpenError(
+                path: path,
+                code: openCode,
+                database: handle,
+                fallbackErrno: openErrno
+            )
+        }
+
+        sqlite3_extended_result_codes(handle, 1)
+
+        guard sqlite3_db_readonly(handle, "main") == 1 else {
+            throw SmithSQLiteError.notReadOnly(path: path)
+        }
+
+        let timeoutCode = sqlite3_busy_timeout(handle, max(0, policy.busyTimeoutMilliseconds))
+        guard timeoutCode == SQLITE_OK else {
+            throw translateError(code: timeoutCode, database: handle)
+        }
+
+        let connection = SmithSQLiteConnection(handle: handle)
+        try connection.execute("PRAGMA query_only = ON;")
+
+        if policy.useDeferredSnapshotTransaction {
+            try connection.execute("BEGIN DEFERRED;")
+            do {
+                let result = try body(connection)
+                try connection.commitIfActive()
+                return result
+            } catch {
+                connection.rollbackIfActive()
+                throw error
+            }
+        }
+
+        return try body(connection)
+    }
+
+    private static func verifyReadablePath(_ path: String) throws {
+        if access(path, F_OK) != 0 {
+            throw translateAccessError(path: path, reason: errno)
+        }
+        if access(path, R_OK) != 0 {
+            throw translateAccessError(path: path, reason: errno)
+        }
+    }
+
+    private static func translateAccessError(path: String, reason: Int32) -> SmithSQLiteError {
+        if reason == ENOENT || reason == ENOTDIR {
+            return .notFound(path: path)
+        }
+        if reason == EACCES || reason == EPERM {
+            return .permissionDenied(errno: reason, sqliteCode: nil)
+        }
+        return .unavailable(
+            path: path,
+            errno: reason,
+            sqliteCode: nil,
+            message: String(cString: strerror(reason))
+        )
+    }
+
+    private static func translateOpenError(
+        path: String,
+        code: Int32,
+        database: OpaquePointer?,
+        fallbackErrno: Int32
+    ) -> SmithSQLiteError {
+        let primary = code & 0xFF
+        let systemErrno = resolveSystemErrno(database: database, fallback: fallbackErrno)
+        let message = errorMessage(code: code, database: database, explicitMessage: nil)
+
+        if primary == SQLITE_PERM || primary == SQLITE_AUTH || systemErrno == EACCES || systemErrno == EPERM {
+            return .permissionDenied(errno: systemErrno, sqliteCode: code)
+        }
+        if primary == SQLITE_BUSY || primary == SQLITE_LOCKED {
+            return .busy(sqliteCode: code, message: message)
+        }
+        return .unavailable(
+            path: path,
+            errno: systemErrno != 0 ? systemErrno : nil,
+            sqliteCode: code,
+            message: message
+        )
+    }
+
+    static func translateError(
+        code: Int32,
+        database: OpaquePointer?,
+        explicitMessage: String? = nil
+    ) -> SmithSQLiteError {
+        let primary = code & 0xFF
+        let systemErrno = resolveSystemErrno(database: database, fallback: 0)
+        let message = errorMessage(code: code, database: database, explicitMessage: explicitMessage)
+
+        if primary == SQLITE_READONLY {
+            return .readOnlyViolation(sqliteCode: code, message: message)
+        }
+        if primary == SQLITE_BUSY || primary == SQLITE_LOCKED {
+            return .busy(sqliteCode: code, message: message)
+        }
+        if primary == SQLITE_PERM || primary == SQLITE_AUTH || systemErrno == EACCES || systemErrno == EPERM {
+            return .permissionDenied(errno: systemErrno, sqliteCode: code)
+        }
+        return .queryFailed(sqliteCode: code, message: message)
+    }
+
+    private static func resolveSystemErrno(database: OpaquePointer?, fallback: Int32) -> Int32 {
+        if let database {
+            let sqliteErrno = sqlite3_system_errno(database)
+            if sqliteErrno != 0 {
+                return sqliteErrno
+            }
+        }
+        return fallback
+    }
+
+    private static func errorMessage(
+        code: Int32,
+        database: OpaquePointer?,
+        explicitMessage: String?
+    ) -> String {
+        if let explicitMessage, !explicitMessage.isEmpty {
+            return explicitMessage
+        }
+        if let database, let rawMessage = sqlite3_errmsg(database) {
+            return String(cString: rawMessage)
+        }
+        if let rawMessage = sqlite3_errstr(code) {
+            return String(cString: rawMessage)
+        }
+        return "SQLite error \(code)"
     }
 }
