@@ -1,5 +1,5 @@
 import Foundation
-import SmithCore
+import SmithIdentity
 import Testing
 
 @Suite("ContactResolver Acceptance")

@@ -30,6 +30,7 @@ let targets: [Target] = [
         name: "SmithCore",
         dependencies: [
             "SmithPrimitives",
+            "SmithIdentity",
             .product(name: "PhoneNumberKit", package: "PhoneNumberKit")
         ],
         plugins: lint
