@@ -47,6 +47,8 @@ let targets: [Target] = [
         name: "CobbleMessages",
         dependencies: [
             "SmithCore",
+            "SmithSQLite",
+            "SmithIdentity",
             .product(name: "IMessage", package: "platform-imessage"),
             .product(name: "PlatformSDK", package: "platform-imessage")
         ],
@@ -64,14 +66,16 @@ let targets: [Target] = [
     .target(
         name: "CobbleCalendar",
         dependencies: [
-            "SmithCore"
+            "SmithCore",
+            "SmithIdentity"
         ],
         plugins: lint
     ),
     .target(
         name: "CobbleContacts",
         dependencies: [
-            "SmithCore"
+            "SmithCore",
+            "SmithIdentity"
         ],
         plugins: lint
     ),
@@ -90,12 +94,13 @@ let targets: [Target] = [
         name: "CobbleReminders",
         dependencies: [
             "SmithCore",
+            "SmithSQLite",
+            "SmithIdentity",
             "CReminderKit"
         ],
         linkerSettings: [
             .linkedFramework("EventKit"),
-            .linkedFramework("CoreLocation"),
-            .linkedLibrary("sqlite3")
+            .linkedFramework("CoreLocation")
         ],
         plugins: lint
     ),
@@ -103,6 +108,7 @@ let targets: [Target] = [
         name: "CobblePhotos",
         dependencies: [
             "SmithCore",
+            "SmithSQLite",
             "SmithSubprocess"
         ],
         plugins: lint
@@ -111,6 +117,7 @@ let targets: [Target] = [
         name: "cobble",
         dependencies: [
             "SmithCore",
+            "SmithIdentity",
             "SmithSubprocess",
             "CobbleMessages",
             "CobbleTranscription",
@@ -140,7 +147,7 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleMessagesTests",
-        dependencies: ["CobbleMessages", "SmithCore", "SmithTestSupport"],
+        dependencies: ["CobbleMessages", "SmithCore", "SmithIdentity", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
@@ -150,17 +157,17 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleCalendarTests",
-        dependencies: ["SmithCore", "CobbleCalendar", "SmithTestSupport"],
+        dependencies: ["SmithCore", "SmithIdentity", "CobbleCalendar", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
         name: "CobbleContactsTests",
-        dependencies: ["SmithCore", "CobbleContacts", "SmithTestSupport"],
+        dependencies: ["SmithCore", "SmithIdentity", "CobbleContacts", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
         name: "CobbleRemindersTests",
-        dependencies: ["SmithCore", "CobbleReminders", "CReminderKit"],
+        dependencies: ["SmithCore", "SmithIdentity", "CobbleReminders", "CReminderKit"],
         plugins: lint
     ),
     .testTarget(
