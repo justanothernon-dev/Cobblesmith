@@ -1,14 +1,6 @@
 import Foundation
 import Synchronization
 
-/// Authorization state for Apple Contacts access without triggering OS prompts.
-public enum ContactsAccessStatus: String, Codable, Sendable, Equatable {
-    case granted
-    case notDetermined = "not_determined"
-    case denied
-    case restricted
-}
-
 /// Seam abstracting Apple Contacts access for live macOS and deterministic fixture tests.
 public protocol ContactStore: Sendable {
     func authorizationStatus() -> ContactsAccessStatus

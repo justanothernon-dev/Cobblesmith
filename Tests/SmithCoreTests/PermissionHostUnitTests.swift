@@ -50,19 +50,6 @@ struct PermissionHostUnitTests {
         #expect(resolved([:]) == homeApp.standardizedFileURL.path)
     }
 
-    @Test("ContactCard decodes legacy payloads missing labeledPhones and labeledEmails")
-    func contactCardDecodesLegacyPayload() throws {
-        let json = """
-        {"id":"c1","displayName":"Alex Rivera","givenName":"Alex","familyName":"Rivera",
-         "nickname":"","organizationName":"","phoneHandles":["+15550101"],"emailHandles":["alex@example.com"]}
-        """
-        let decoded = try JSONDecoder().decode(ContactCard.self, from: Data(json.utf8))
-        #expect(decoded.phoneHandles == ["+15550101"])
-        #expect(decoded.emailHandles == ["alex@example.com"])
-        #expect(decoded.labeledPhones.map(\.value) == ["+15550101"])
-        #expect(decoded.labeledEmails.map(\.value) == ["alex@example.com"])
-    }
-
     @Test("Concurrent cold callers serialize host spawning so spawner runs once, and cross-commit stop succeeds")
     func concurrentColdCallersSpawnOnceAndCrossCommitStopSucceeds() async throws {
         let dir = try HostTestFixture.makeShortDir(prefix: "once")

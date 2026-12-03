@@ -6,8 +6,8 @@ import Testing
 
 @Suite("Review and Verifier Regression Fixes")
 struct ReviewFixesUnitTests {
-    @Test("PhoneNumberKit metadata loader resolves Contents/Resources without Bundle.module trap")
-    func phoneNumberMetadataResolvesFromAppContentsResources() throws {
+    @Test("LiveSystemEnvironment checks PhoneNumberKit metadata bundle without trapping")
+    func phoneNumberMetadataBundleCheckReturnsFalseForEmptyApp() throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("cobble-pnk-bundle-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
@@ -26,13 +26,7 @@ struct ReviewFixesUnitTests {
         """.utf8).write(to: emptyApp.appendingPathComponent("Contents/Info.plist"))
 
         let emptyBundle = try #require(Bundle(url: emptyApp))
-        #expect(
-            SmithCore.canParseSamplePhoneNumber(
-                "+14155552671",
-                in: emptyBundle,
-                allowModuleFallback: false
-            ) == nil
-        )
+        #expect(LiveSystemEnvironment.phoneNumberMetadataReady(in: emptyBundle) == false)
     }
 
     @Test("SmithConfigLoader and PermissionHostContext honor HOME environment variable")
@@ -58,33 +52,6 @@ struct ReviewFixesUnitTests {
             bundleURL: tempHome
         )
         #expect(context.installedAppBundleURL?.standardizedFileURL.path == appDir.standardizedFileURL.path)
-    }
-
-    @Test("ContactResolver indexes display-name, given/family-name, and nickname tokens")
-    func contactResolverIndexesFullNameAndNicknameTokens() throws {
-        let store = FixtureContactStore(
-            status: .granted,
-            cards: [
-                ContactCard(
-                    id: "card-mary",
-                    displayName: "Mary Jane Watson",
-                    givenName: "Mary Jane",
-                    familyName: "Watson",
-                    nickname: "Captain Ace",
-                    phoneHandles: ["+14155552671"]
-                ),
-                ContactCard(
-                    id: "card-hidden",
-                    displayName: "Hidden Person",
-                    phoneHandles: ["+14155552672"]
-                )
-            ]
-        )
-        let resolver = ContactResolver(store: store)
-
-        #expect(try resolver.resolveByName("Mary").id == "card-mary")
-        #expect(try resolver.resolveByName("Ace").id == "card-mary")
-        #expect(try resolver.resolveByName("Hidden").id == "card-hidden")
     }
 
     @Test("CLI emits structured {error} JSON on validation errors and honors --no-direct over config.json")

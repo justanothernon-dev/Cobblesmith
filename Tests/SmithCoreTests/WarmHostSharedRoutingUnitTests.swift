@@ -3,32 +3,6 @@ import SmithCore
 import Testing
 
 struct WarmHostSharedRoutingUnitTests {
-    @Test func sharedResolverUsesOneCatalogWhenAnEmailLookupComesFirst() throws {
-        let email = "fixture@example.invalid"
-        let store = FixtureContactStore(cards: [
-            ContactCard(id: "card-a", displayName: "Fixture", emailHandles: [email])
-        ])
-        let resolver = ContactResolver(store: store, preferTargetedEmailLookups: false)
-
-        #expect(try resolver.resolveHandle(email).contact?.id == "card-a")
-        #expect(try resolver.searchByName("Fixture") == resolver.allCards())
-        #expect(store.enumerateCallCount == 1)
-        #expect(store.targetedEmailLookups.isEmpty)
-    }
-
-    @Test func allCardsRequiresContactsPermission() throws {
-        let store = FixtureContactStore(status: .denied)
-        let resolver = ContactResolver(store: store)
-        do {
-            _ = try resolver.allCards()
-            Issue.record("Expected Contacts permission failure.")
-        } catch let error as SmithError {
-            #expect(error.code == "contacts_permission_required")
-            #expect(error.exitCode == .permissionOrGuardBlocked)
-        }
-        #expect(store.enumerateCallCount == 0)
-    }
-
     @Test func cliSendsPermissionedCommandsAndCallerContextToTheWarmSocket() async throws {
         let executable = try HostTestFixture.cobbleExecutable()
         let home = try HostTestFixture.makeShortDir(prefix: "route")

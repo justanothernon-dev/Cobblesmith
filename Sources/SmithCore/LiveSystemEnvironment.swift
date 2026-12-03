@@ -1,11 +1,8 @@
 import AppKit
 import ApplicationServices
-import Contacts
 import Darwin
 import Foundation
-import PhoneNumberKit
 import Security
-import Synchronization
 
 /// Live probes for the permission identity of the process running the command.
 public struct LiveSystemEnvironment: SystemEnvironment {
@@ -50,28 +47,14 @@ public struct LiveSystemEnvironment: SystemEnvironment {
     }
 
     public func requestContactsAccess() throws -> ContactsAccessStatus {
-        let store = CNContactStore()
-        let completion = DispatchSemaphore(value: 0)
-        let failure = Mutex<String?>(nil)
-        // Contacts invokes the completion handler on an arbitrary queue.
-        store.requestAccess(for: .contacts) { _, error in
-            failure.withLock { $0 = error?.localizedDescription }
-            completion.signal()
-        }
-        withExtendedLifetime(store) { completion.wait() }
-
-        let status = LiveContactStore().authorizationStatus()
-        if status == .notDetermined, let message = failure.withLock({ $0 }) {
-            throw SmithError(
-                code: "contacts_authorization_failed",
-                message: "Could not request Contacts access: \(message)",
-                exitCode: .permissionOrGuardBlocked,
-                missingPermission: "contacts",
-                status: status.rawValue,
-                remediation: "Review Contacts access in System Settings > Privacy & Security."
-            )
-        }
-        return status
+        throw SmithError(
+            code: "contacts_authorization_unavailable",
+            message: "Contacts authorization requires CobbleContactsDomain registration.",
+            exitCode: .permissionOrGuardBlocked,
+            missingPermission: "contacts",
+            status: ContactsAccessStatus.notDetermined.rawValue,
+            remediation: "Run cobble authorize from the cobble CLI."
+        )
     }
 
     public func requestAccessibilityAccess() -> TCCGrantState {
@@ -151,8 +134,25 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         )
     }
 
-    private static func phoneNumberMetadataReady(in bundle: Bundle) -> Bool {
-        SmithCore.canParseSamplePhoneNumber("+14155552671", in: bundle, allowModuleFallback: false) != nil
+    package static func phoneNumberMetadataReady(in bundle: Bundle) -> Bool {
+        let bundleName = "PhoneNumberKit_PhoneNumberKit.bundle"
+        let roots = [
+            bundle.resourceURL,
+            bundle.bundleURL,
+            bundle.executableURL?.deletingLastPathComponent(),
+            bundle.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent()
+        ]
+        for root in roots.compactMap({ $0 }) {
+            let resourceURL = root.appendingPathComponent(bundleName, isDirectory: true)
+            guard let resourceBundle = Bundle(url: resourceURL),
+                  let metadataURL = resourceBundle.url(forResource: "PhoneNumberMetadata", withExtension: "json"),
+                  let data = try? Data(contentsOf: metadataURL),
+                  !data.isEmpty else {
+                continue
+            }
+            return true
+        }
+        return false
     }
 
     private static func bundledSkills(in appBundleURL: URL?) -> [String] {
