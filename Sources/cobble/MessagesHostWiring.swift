@@ -25,7 +25,7 @@ extension HostedMessagesWriteCommand {
     var scopeLevel: String { "rw" }
 
     func invocation(config: SmithConfig, cwd: String) throws -> WriteInvocation {
-        try WriteInvocation(action(callerCwd: cwd), flags: flags, config: config)
+        try WriteInvocation(action(callerCwd: cwd), flags: flags, config: config, full: options.full)
     }
 
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws

@@ -29,7 +29,8 @@ enum WatchInboxItem: Sendable {
 
 /// One NDJSON line. `replayed` is `true` on a replayed Message and a count on `ready`; `message` is the
 /// Message on Message events and the explanation on `warning`.
-struct WatchFrame: Encodable {
+struct WatchFrame: Encodable, SmithJSONModel {
+    static let preservedFalseKeys: Set<String> = ["unread", "muted", "pinned"]
     enum Value: Encodable {
         case flag(Bool)
         case count(Int)

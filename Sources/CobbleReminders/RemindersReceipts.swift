@@ -144,7 +144,9 @@ public struct ReminderInlineError: Codable, Sendable, Equatable {
 }
 
 /// Structured Write Receipt returned for Reminder, List, Group, Section, Smart List, and Template mutations.
-public struct ReminderWriteReceipt: Codable, Sendable, Equatable {
+public struct ReminderWriteReceipt: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedFalseKeys: Set<String> = RemindersWriteOutput.preservedFalseKeys
+    public static let preservedEmptyArrayKeys: Set<String> = ["committedFields"]
     public let action: String
     public let status: String
     public let id: String?

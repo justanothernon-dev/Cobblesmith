@@ -18,7 +18,7 @@ extension MessagesExtendedReadCommand {
             nextCursor: output.meta.nextCursor, query: output.meta.query
         )
         let envelope = SmithResponseEnvelope(meta: meta, results: output.results)
-        let text = try SmithJSON.encodeToString(envelope, preservingEmptyArraysFor: ["turns"])
+        let text = try SmithJSON.encodeToString(envelope, full: options.full)
         return PermissionHostOneShotResult(
             exitCode: output.exitCode.rawValue, stdout: Data((text + "\n").utf8), stderr: Data()
         )

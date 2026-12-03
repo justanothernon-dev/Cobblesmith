@@ -32,7 +32,7 @@ enum CommandScope {
     /// Applies the caller's `COBBLE_SCOPE_TOKEN` before any routing, so `--direct` cannot bypass it.
     static func enforceCallerToken(_ command: any CobbleCommand, _ arguments: [String]) throws {
         guard let token = ScopeToken.fromEnvironment() else { return }
-        if command is Cobble || command is ServePermissionHost { return }
+        if command is Cobble || command is ServePermissionHost || command is SchemaCommand { return }
         guard let request = accessRequest(arguments, command: command) else {
             throw SmithError.scopeDenied("A Scope Token cannot run this command.")
         }

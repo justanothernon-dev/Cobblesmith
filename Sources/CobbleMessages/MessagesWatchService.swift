@@ -379,7 +379,6 @@ private actor WatchSession {
     }
 
     private func write(_ frame: WatchFrame) {
-        let keep: Set<String> = ["unread", "muted", "pinned"]
-        if let line = try? SmithJSON.encodeToString(frame, preservingFalseFor: keep) { emit(line) }
+        if let line = try? SmithJSON.encodeToString(frame) { emit(line) }
     }
 }

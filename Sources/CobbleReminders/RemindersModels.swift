@@ -81,6 +81,28 @@ public struct RemindersReadOutput<Item: Codable & Sendable & Equatable>: Sendabl
     }
 }
 
+/// Shared `SmithJSONModel` preservation rules for all `cobble reminders` read record types.
+public protocol RemindersReadJSONModel: SmithJSONModel {}
+
+public extension RemindersReadJSONModel {
+    static var preservedFalseKeys: Set<String> {
+        ["partial", "completed", "flagged", "urgent", "notesTruncated", "verified", "allDay", "pinned", "shared",
+         "currentUser"]
+    }
+
+    static var preservedEmptyArrayKeys: Set<String> { ["subtasks"] }
+}
+
+extension ReminderRecord: RemindersReadJSONModel {}
+extension ReminderListRecord: RemindersReadJSONModel {}
+extension ReminderGroupRecord: RemindersReadJSONModel {}
+extension ReminderSectionSummary: RemindersReadJSONModel {}
+extension ReminderTagRecord: RemindersReadJSONModel {}
+extension ReminderSmartListRecord: RemindersReadJSONModel {}
+extension ReminderTemplateRecord: RemindersReadJSONModel {}
+extension DeletedReminderRecord: RemindersReadJSONModel {}
+extension ReminderShareeRecord: RemindersReadJSONModel {}
+
 /// Summary of a Section inside a Reminder List or Template.
 public struct ReminderSectionSummary: Codable, Sendable, Equatable {
     public let id: String

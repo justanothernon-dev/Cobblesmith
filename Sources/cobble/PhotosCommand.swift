@@ -135,12 +135,6 @@ struct PhotosCLI: ParsableCommand {
 
 extension PhotosHostCommand {
     func photosResponse<T>(_ output: PhotosOutput<T>) throws -> PermissionHostOneShotResult {
-        try render(
-            meta: output.meta,
-            results: output.results,
-            exitCode: output.exitCode,
-            preservingFalseFor: output.preservedFalseKeys,
-            preservingEmptyArraysFor: ["results"]
-        )
+        try render(meta: output.meta, results: output.results, exitCode: output.exitCode)
     }
 }

@@ -69,18 +69,17 @@ struct Transcribe: WarmHostCommand {
             outPath: out.map { WarmHostInvocation.resolvePath($0, host: host) },
             outDir: outDir.map { WarmHostInvocation.resolvePath($0, host: host) }
         )
-        let emptyKeys: Set<String> = words ? ["text", "segments", "words"] : ["text", "segments"]
         if let memo {
             let item = try await service.transcribeMemo(
                 matching: memo, store: LiveTSRPVoiceMemosStore(), options: transcriptionOptions
             )
-            return try response([item], preservingEmptyFor: emptyKeys)
+            return try response([item])
         }
         let batch = try await service.transcribeBatch(
             urls: files.map { URL(fileURLWithPath: $0) },
             options: transcriptionOptions
         )
-        return try response(batch.items, partialFailure: batch.partialFailure, preservingEmptyFor: emptyKeys)
+        return try response(batch.items, partialFailure: batch.partialFailure)
     }
 }
 

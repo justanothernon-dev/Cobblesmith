@@ -1,4 +1,5 @@
 import Foundation
+import SmithCore
 
 /// Internal record returned by a `VoiceMemosStore` implementation.
 public struct VoiceMemoRecord: Sendable, Equatable {
@@ -66,7 +67,8 @@ public struct VoiceMemoListFilter: Sendable, Equatable {
 }
 
 /// Compact summary item returned by `cobble memos list` and `cobble memos search`.
-public struct VoiceMemoSummary: Codable, Sendable, Equatable {
+public struct VoiceMemoSummary: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedFalseKeys: Set<String> = ["local"]
     public let id: String
     public let uniqueId: String?
     public let title: String
@@ -101,7 +103,8 @@ public struct VoiceMemoSummary: Codable, Sendable, Equatable {
 }
 
 /// Embedded Apple Voice Memos transcript tagged explicitly with `"source": "apple_tsrp"`.
-public struct VoiceMemoTranscriptResult: Codable, Sendable, Equatable {
+public struct VoiceMemoTranscriptResult: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedEmptyKeys: Set<String> = ["text", "segments"]
     public let id: String
     public let title: String?
     public let source: String
