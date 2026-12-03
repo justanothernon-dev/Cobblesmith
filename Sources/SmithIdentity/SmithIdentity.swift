@@ -1,6 +1,6 @@
 import Foundation
 import PhoneNumberKit
-@_exported import SmithPrimitives
+@_exported import SmithCore
 
 /// Loads PhoneNumberKit metadata from packaged `.app` and CLI locations without trapping on `Bundle.module`.
 enum PhoneNumberMetadataLoader {

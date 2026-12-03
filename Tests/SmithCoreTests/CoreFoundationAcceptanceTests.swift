@@ -28,7 +28,10 @@ struct CoreFoundationAcceptanceTests {
         #expect(ciWorkflow.contains("runs-on: xcode-27"))
 
         let coreTargetBlock = try PackageManifestParser.extractTargetBlock(named: "SmithCore", from: manifest)
-        #expect(coreTargetBlock.contains("PhoneNumberKit"))
+        #expect(!coreTargetBlock.contains("PhoneNumberKit"))
+        #expect(!coreTargetBlock.contains("SmithIdentity"))
+        let identityTargetBlock = try PackageManifestParser.extractTargetBlock(named: "SmithIdentity", from: manifest)
+        #expect(identityTargetBlock.contains("PhoneNumberKit"))
         let forbiddenInCore = ["platform-imessage", "IMessage", "PlatformSDK", "FluidAudio", "TSRP", "EventKit"]
         for forbidden in forbiddenInCore {
             #expect(!coreTargetBlock.contains(forbidden))
@@ -36,7 +39,6 @@ struct CoreFoundationAcceptanceTests {
 
         #expect(!SmithCore.version.isEmpty)
         #expect(!SmithCore.buildCommit.isEmpty)
-        #expect(SmithCore.canParseSamplePhoneNumber("+14155552671") == "+14155552671")
     }
 
     @Test("Success envelope encodes plain {meta, results} JSON and compacts empty or default-false fields")

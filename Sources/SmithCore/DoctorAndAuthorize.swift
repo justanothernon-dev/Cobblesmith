@@ -24,6 +24,14 @@ public enum DoctorExecutionMode: String, Codable, Sendable, Equatable {
     case direct
 }
 
+/// Read-only authorization state for Apple Contacts access without triggering OS prompts.
+public enum ContactsAccessStatus: String, Codable, Sendable, Equatable {
+    case granted
+    case notDetermined = "not_determined"
+    case denied
+    case restricted
+}
+
 /// Read-only authorization state for Apple Calendars access without triggering OS prompts.
 public enum CalendarsAccessStatus: String, Codable, Sendable, Equatable {
     case granted

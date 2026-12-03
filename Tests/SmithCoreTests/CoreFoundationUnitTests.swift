@@ -111,10 +111,4 @@ struct CoreFoundationUnitTests {
             HandleRecord(handle: "b@example.com", label: "First B")
         ])
     }
-
-    @Test("Phone number normalization formats E.164 and rejects invalid input")
-    func phoneNumberNormalization() {
-        #expect(SmithCore.canParseSamplePhoneNumber("+1 (415) 555-2671") == "+14155552671")
-        #expect(SmithCore.canParseSamplePhoneNumber("not-a-phone-number") == nil)
-    }
 }

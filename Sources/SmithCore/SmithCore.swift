@@ -1,6 +1,4 @@
 import Foundation
-@_exported import SmithIdentity
-@_exported import SmithPrimitives
 
 enum SmithBuildMetadata {
     /// Release packaging can replace this value with the git commit SHA before building.
@@ -46,18 +44,5 @@ public enum SmithCore {
             return envCommit
         }
         return "dev"
-    }
-
-    /// Temporary compatibility shim delegating to `SmithIdentity`; removed in the contract slice.
-    public static func canParseSamplePhoneNumber(
-        _ rawNumber: String,
-        in bundle: Bundle = .main,
-        allowModuleFallback: Bool = true
-    ) -> String? {
-        SmithIdentity.canParseSamplePhoneNumber(
-            rawNumber,
-            in: bundle,
-            allowModuleFallback: allowModuleFallback
-        )
     }
 }

@@ -8,10 +8,6 @@ let lint: [Target.PluginUsage] = [
 
 let targets: [Target] = [
     .target(
-        name: "SmithPrimitives",
-        plugins: lint
-    ),
-    .target(
         name: "SmithSQLite",
         linkerSettings: [
             .linkedLibrary("sqlite3")
@@ -19,18 +15,14 @@ let targets: [Target] = [
         plugins: lint
     ),
     .target(
-        name: "SmithIdentity",
-        dependencies: [
-            "SmithPrimitives",
-            .product(name: "PhoneNumberKit", package: "PhoneNumberKit")
-        ],
+        name: "SmithCore",
+        dependencies: [],
         plugins: lint
     ),
     .target(
-        name: "SmithCore",
+        name: "SmithIdentity",
         dependencies: [
-            "SmithPrimitives",
-            "SmithIdentity",
+            "SmithCore",
             .product(name: "PhoneNumberKit", package: "PhoneNumberKit")
         ],
         plugins: lint

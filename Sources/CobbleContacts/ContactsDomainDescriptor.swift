@@ -1,9 +1,36 @@
+import Contacts
 import Foundation
 import SmithCore
 import SmithIdentity
+import Synchronization
 
 /// Self-registration descriptor for Apple Contacts.
 public enum CobbleContactsDomain {
+    public static func requestAccess() throws -> ContactsAccessStatus {
+        let store = CNContactStore()
+        let completion = DispatchSemaphore(value: 0)
+        let failure = Mutex<String?>(nil)
+        // Contacts invokes the completion handler on an arbitrary queue.
+        store.requestAccess(for: .contacts) { _, error in
+            failure.withLock { $0 = error?.localizedDescription }
+            completion.signal()
+        }
+        withExtendedLifetime(store) { completion.wait() }
+
+        let status = LiveContactStore().authorizationStatus()
+        if status == .notDetermined, let message = failure.withLock({ $0 }) {
+            throw SmithError(
+                code: "contacts_authorization_failed",
+                message: "Could not request Contacts access: \(message)",
+                exitCode: .permissionOrGuardBlocked,
+                missingPermission: "contacts",
+                status: status.rawValue,
+                remediation: "Review Contacts access in System Settings > Privacy & Security."
+            )
+        }
+        return status
+    }
+
     public static let descriptor = DomainDescriptor(
         id: "contacts",
         writeLane: "contacts",
@@ -51,7 +78,11 @@ public enum CobbleContactsDomain {
             }
             let shouldPrompt = rawStatus == ContactsAccessStatus.notDetermined.rawValue
             if shouldPrompt {
-                _ = try environment.requestContactsAccess()
+                if environment.isLiveEnvironment {
+                    _ = try requestAccess()
+                } else {
+                    _ = try environment.requestContactsAccess()
+                }
             }
             return [DomainAuthorizeOutcome(promptedKey: "contactsPrompted", wasPrompted: shouldPrompt)]
         }
