@@ -166,6 +166,14 @@ let targets: [Target] = [
         name: "CobblePhotosTests",
         dependencies: ["SmithCore", "CobblePhotos"],
         plugins: lint
+    ),
+    .testTarget(
+        name: "CobbleMailTests",
+        dependencies: ["SmithCore", "SmithSQLite", "SmithTestSupport"],
+        linkerSettings: [
+            .linkedLibrary("sqlite3")
+        ],
+        plugins: lint
     )
 ]
 
