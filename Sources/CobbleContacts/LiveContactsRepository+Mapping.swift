@@ -1,6 +1,7 @@
 import Contacts
 import Foundation
 import SmithCore
+import SmithIdentity
 
 extension LiveContactsRepository {
     static var handleKeys: [any CNKeyDescriptor] {

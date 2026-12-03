@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Labeled scalar entry (email, URL, or relation) on a Contact Card.
 public struct ContactsLabeledValue: Codable, Sendable, Hashable {

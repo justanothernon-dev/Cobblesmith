@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 extension MessagesAdvancedWriteService {
     static func requireMessage(_ identifier: String) throws {

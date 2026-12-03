@@ -7,6 +7,7 @@ import CobbleReminders
 import CobbleTranscription
 import Foundation
 import SmithCore
+import SmithIdentity
 import SmithSubprocess
 
 struct CobbleOptions: ParsableArguments {

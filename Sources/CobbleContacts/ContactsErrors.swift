@@ -1,4 +1,5 @@
 import SmithCore
+import SmithIdentity
 
 enum ContactsErrors {
     static func permissionRequired(_ status: ContactsAccessStatus) -> SmithError {

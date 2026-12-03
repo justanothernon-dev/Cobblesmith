@@ -1,6 +1,7 @@
 import Foundation
 import CobbleContacts
 import SmithCore
+import SmithIdentity
 import Testing
 
 @Suite("Contacts service")

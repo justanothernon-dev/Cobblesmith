@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Stateless passive NDJSON event watcher for `cobble messages watch`: nothing is stored on disk and no
 /// read or unread state is touched, so a consumer resumes with `--after-rowid` from its own last `rowId`.

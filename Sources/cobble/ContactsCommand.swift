@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import CobbleContacts
 import SmithCore
+import SmithIdentity
 
 struct ContactsCLI: ParsableCommand {
     static let configuration = CommandConfiguration(

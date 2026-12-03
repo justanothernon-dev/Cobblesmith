@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Phase 0 validation and public Phase 1 EventKit execution for Reminder and Reminder List writes.
 struct RemindersPublicWriteCoordinator: Sendable {

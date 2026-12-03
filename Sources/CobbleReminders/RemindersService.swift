@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Read-only query & export facade for `CobbleReminders`.
 public struct RemindersReadService: Sendable {

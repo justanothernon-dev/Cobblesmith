@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithIdentity
 
 /// Lifecycle seam for lazy secondary `Messages.app` startup, teardown, and primary-instance switching.
 public protocol MessagesSecondaryController: Sendable {

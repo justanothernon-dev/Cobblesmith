@@ -1,5 +1,6 @@
 import ArgumentParser
 import SmithCore
+import SmithIdentity
 
 struct Doctor: WarmHostCommand {
     static let configuration = CommandConfiguration(

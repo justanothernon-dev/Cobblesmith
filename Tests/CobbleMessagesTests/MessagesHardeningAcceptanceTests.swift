@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import SmithCore
+import SmithIdentity
 import CobbleMessages
 import SmithTestSupport
 import Testing

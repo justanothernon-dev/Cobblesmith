@@ -1,6 +1,7 @@
 import CobbleCalendar
 import Foundation
 import SmithCore
+import SmithIdentity
 import Testing
 
 @Suite("Calendar permission and configuration")

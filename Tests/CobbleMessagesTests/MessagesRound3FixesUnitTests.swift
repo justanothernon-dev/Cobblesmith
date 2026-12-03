@@ -1,5 +1,6 @@
 import Foundation
 @testable import SmithCore
+import SmithIdentity
 @testable import CobbleMessages
 import SQLite3
 import Testing
