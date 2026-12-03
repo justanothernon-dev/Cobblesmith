@@ -4,7 +4,7 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 
 ## Where it stands
 
-One `cobble` executable uses `SmithCore` for shared Contact Resolution, JSON envelopes, and one unified, auto-expiring warm `Cobblesmith.app` Permission Host over `$HOME/.local/state/cobble/permission-host.sock`. The Permission Host starts on demand, shares Contacts, Calendar, Reminders, Photos, and Messages privacy grants and read/watch state across calls, expires after two idle hours (`hostIdleTimeout`, default `"2h"`), and releases any spawned secondary `Messages.app` instance after 30 idle minutes (`messages.secondaryIdleTimeout`, default `"30m"`).
+One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `DomainRegistry`, and Permission Host v2), `SmithIdentity` (shared **Contact Resolution**), `SmithSQLite` (shared read-only WAL-aware SQLite), and `SmithSubprocess` (deadline-bounded external launches), backed by one unified, auto-expiring warm `Cobblesmith.app` Permission Host over `$HOME/.local/state/cobble/permission-host.sock`. The Permission Host starts on demand, verifies both socket peers with `LOCAL_PEERTOKEN` + `Security.framework`, serializes mutations on independent per-domain **Write Lanes** while reads and `watch` streams run concurrently, enforces optional per-agent **Scope Tokens** (`COBBLE_SCOPE_TOKEN`), expires after two idle hours (`hostIdleTimeout`, default `"2h"`), and releases any spawned secondary `Messages.app` instance after 30 idle minutes (`messages.secondaryIdleTimeout`, default `"30m"`).
 
 - `CobbleMessages` provides passive reads and watches and verified SIP-on writes through `cobble messages`. See the [texting Shipped Skill](skills/texting/SKILL.md).
 - `CobbleTranscription` provides on-device transcription and diarization through `cobble transcribe`, plus read-only Voice Memos browsing, embedded transcripts, and export through `cobble memos`. See the [transcribe Shipped Skill](skills/transcribe/SKILL.md).
@@ -57,6 +57,28 @@ Then run `cobble authorize` in an interactive terminal. It requests Contacts acc
 Run `cobble doctor` to check the install, privacy grants, and Reminders runtime selector health without prompting. Calendar commands and Reminders writes need Full Access. For a `write_only` or `denied` grant, follow the reported remediation. For an `add_only` or `denied` Photos grant, enable Full Access in System Settings > Privacy & Security > Photos. Photos and Reminders SQLite reads use Full Disk Access, as do Messages and Voice Memos reads. Reminders falls back to EventKit when Full Disk Access is absent.
 
 Compare the reported `version` with the checkout and the reported `commit` with `git rev-parse --short=12 HEAD`.
+
+## Scope Tokens, JSON output, and schemas
+
+Owner shells without `COBBLE_SCOPE_TOKEN` have full access with zero extra setup. To restrict a specific coding agent or automation run to selected domains, capability levels, or accounts, create a **Scope Token** stored as a SHA-256 digest in `~/.config/cobble/scopes.json` (`0600`, cached in memory with zero runtime Keychain prompts):
+
+```bash
+cobble scope setup
+cobble scope create agent-triage --allow messages:r,calendar:rw,contacts:r
+COBBLE_SCOPE_TOKEN=cbl_... cobble calendar today
+cobble scope list
+cobble scope revoke agent-triage
+```
+
+Commands emit compact plain JSON by default (preserving domain-meaningful `false` booleans and empty arrays declared on each `SmithJSONModel`). Pass `--full` on any command to include all `false` booleans and empty collections explicitly, or inspect JSON Schema Draft 2020-12 definitions with `cobble schema`:
+
+```bash
+cobble doctor --full
+cobble schema --list
+cobble schema config
+cobble schema scopes
+cobble schema doctor
+```
 
 ## Read and manage Reminders
 
