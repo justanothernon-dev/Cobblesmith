@@ -28,18 +28,30 @@ extension HostedMessagesWriteCommand {
 
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
         -> PermissionHostOneShotResult {
+        let write: WriteInvocation
         do {
-            let write = try invocation(config: GrannyConfigLoader.load(), cwd: FileManager.default.currentDirectoryPath)
-            let wiring = MessagesHostWiring(runtime: LiveWriteHostRuntime(paths: .directProcessDefault()))
-            let result = try await wiring.execute(write)
-            if !write.dryRun {
-                try? await wiring.coordinator.shutdown()
-                await LiveBeeperMessagesEngine.shutdown()
-            }
-            return result
+            write = try invocation(config: GrannyConfigLoader.load(), cwd: FileManager.default.currentDirectoryPath)
         } catch {
             return WriteInvocation.errorResult(for: error)
         }
+        let runtime = LiveWriteHostRuntime(paths: .directProcessDefault())
+        let wiring = MessagesHostWiring(runtime: runtime)
+        let result: PermissionHostOneShotResult
+        do {
+            result = try await wiring.execute(write)
+        } catch {
+            result = WriteInvocation.errorResult(for: error)
+        }
+        guard let warning = await wiring.coordinator.finalizeDirectWrite(
+            dryRun: write.dryRun,
+            remainingSecondaryPIDs: { runtime.remainingSecondaryPIDs() },
+            shutdownEngine: { await LiveBeeperMessagesEngine.shutdown() }
+        ) else {
+            return result
+        }
+        return PermissionHostOneShotResult(
+            exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr + Data(warning.utf8)
+        )
     }
 }
 

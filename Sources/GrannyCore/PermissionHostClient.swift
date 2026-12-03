@@ -192,6 +192,7 @@ public struct PermissionHostClient: Sendable {
         do {
             lock = try paths.openOwnedDirectory(create: false)
         } catch let error as POSIXError where error.code == .ENOENT {
+            try onForceCleanup?()
             return .init(stopped: true, wasRunning: false, hint: alreadyStoppedHint)
         }
         defer { close(lock) }

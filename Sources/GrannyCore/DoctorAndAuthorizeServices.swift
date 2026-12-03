@@ -4,13 +4,16 @@ import Foundation
 public struct DoctorService: Sendable {
     private let environment: any SystemEnvironment
     private let remindersHealthProvider: (@Sendable () -> RemindersRuntimeHealth?)?
+    private let orphanedMessagesProvider: (@Sendable () -> [Int32])?
 
     public init(
         environment: any SystemEnvironment = LiveSystemEnvironment(),
-        remindersHealthProvider: (@Sendable () -> RemindersRuntimeHealth?)? = nil
+        remindersHealthProvider: (@Sendable () -> RemindersRuntimeHealth?)? = nil,
+        orphanedMessagesProvider: (@Sendable () -> [Int32])? = nil
     ) {
         self.environment = environment
         self.remindersHealthProvider = remindersHealthProvider
+        self.orphanedMessagesProvider = orphanedMessagesProvider
     }
 
     public func evaluate(executionMode: DoctorExecutionMode) throws -> DoctorReport {
@@ -56,13 +59,25 @@ public struct DoctorService: Sendable {
             remediations.append(step)
         }
         let health = remindersHealthProvider?() ?? snapshot.remindersRuntimeHealth
-        if let health, !health.frameworkLoaded || !health.missingRequired.isEmpty {
-            remediations.append("Check ReminderKit compatibility with this macOS version and update granny.")
-        }
+        let orphanedPIDs = Array(Set(orphanedMessagesProvider?() ?? [])).sorted()
+        remediations.append(contentsOf: Self.runtimeRemediations(health: health, orphanedPIDs: orphanedPIDs))
         return DoctorReport(
             snapshot: snapshot, remindersRuntimeHealth: health,
-            healthy: remediations.isEmpty, remediations: remediations
+            orphanedMessagesPids: orphanedPIDs, healthy: remediations.isEmpty, remediations: remediations
         )
+    }
+
+    private static func runtimeRemediations(health: RemindersRuntimeHealth?, orphanedPIDs: [Int32]) -> [String] {
+        var steps: [String] = []
+        if let health, !health.frameworkLoaded || !health.missingRequired.isEmpty {
+            steps.append("Check ReminderKit compatibility with this macOS version and update granny.")
+        }
+        if !orphanedPIDs.isEmpty {
+            let list = orphanedPIDs.map(String.init).joined(separator: ", ")
+            let noun = orphanedPIDs.count == 1 ? "process" : "processes"
+            steps.append("Found orphaned hidden Messages \(noun) (PID \(list)). Run granny stop-host to reclaim.")
+        }
+        return steps
     }
 }
 
