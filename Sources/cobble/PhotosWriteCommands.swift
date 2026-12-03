@@ -91,11 +91,7 @@ extension PhotosCLI {
                 dryRun: dryRun,
                 libraryPath: selection.path(host)
             ))
-            return try render(
-                meta: output.meta, results: output.results, exitCode: output.exitCode,
-                preservingFalseFor: ["isSystemLibrary", "dryRun", "isFavorite", "isHidden"],
-                preservingEmptyArraysFor: ["results", "changedFields", "keywords"]
-            )
+            return try render(meta: output.meta, results: output.results, exitCode: output.exitCode)
         }
     }
 

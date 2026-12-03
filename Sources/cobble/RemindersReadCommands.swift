@@ -215,20 +215,7 @@ extension RemindersCLI {
                 let warnings = output.meta.warnings.map { "warning: \($0)\n" }.joined()
                 return .init(exitCode: 0, stdout: Data(csv.utf8), stderr: Data(warnings.utf8))
             }
-            return try render(
-                meta: output.meta,
-                results: output.records,
-                exitCode: .success,
-                preservingFalseFor: RemindersCLI.readFalseKeys,
-                preservingEmptyArraysFor: ["subtasks"]
-            )
+            return try render(meta: output.meta, results: output.records, exitCode: .success)
         }
-    }
-}
-
-extension RemindersCLI {
-    static var readFalseKeys: Set<String> {
-        ["partial", "completed", "flagged", "urgent", "notesTruncated", "verified", "allDay", "pinned", "shared",
-         "currentUser"]
     }
 }

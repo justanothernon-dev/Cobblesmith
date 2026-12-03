@@ -43,7 +43,7 @@ public struct SmithMeta: Codable, Sendable, Equatable {
 }
 
 /// Top-level JSON envelope for successful command responses: `{"meta": {...}, "results": [...]}`.
-public struct SmithResponseEnvelope<Item: Encodable & Sendable>: Encodable, Sendable {
+public struct SmithResponseEnvelope<Item: Encodable & Sendable>: Encodable, Sendable, SmithJSONModel {
     public let meta: SmithMeta
     public let results: [Item]
 
@@ -51,16 +51,41 @@ public struct SmithResponseEnvelope<Item: Encodable & Sendable>: Encodable, Send
         self.meta = meta
         self.results = results
     }
+
+    public static var preservedFalseKeys: Set<String> {
+        SmithJSON.modelPreservedFalseKeys(SmithMeta.self).union(SmithJSON.modelPreservedFalseKeys(Item.self))
+    }
+
+    public static var preservedEmptyArrayKeys: Set<String> {
+        SmithJSON.modelPreservedEmptyArrayKeys(SmithMeta.self).union(SmithJSON.modelPreservedEmptyArrayKeys(Item.self))
+    }
+
+    public static var preservedEmptyKeys: Set<String> {
+        SmithJSON.modelPreservedEmptyKeys(SmithMeta.self).union(SmithJSON.modelPreservedEmptyKeys(Item.self))
+    }
 }
 
 /// Generic top-level JSON envelope allowing domain modules to supply typed metadata.
-public struct SmithEnvelope<Meta: Encodable & Sendable, Item: Encodable & Sendable>: Encodable, Sendable {
+public struct SmithEnvelope<Meta: Encodable & Sendable, Item: Encodable & Sendable>: Encodable, Sendable,
+    SmithJSONModel {
     public let meta: Meta
     public let results: [Item]
 
     public init(meta: Meta, results: [Item]) {
         self.meta = meta
         self.results = results
+    }
+
+    public static var preservedFalseKeys: Set<String> {
+        SmithJSON.modelPreservedFalseKeys(Meta.self).union(SmithJSON.modelPreservedFalseKeys(Item.self))
+    }
+
+    public static var preservedEmptyArrayKeys: Set<String> {
+        SmithJSON.modelPreservedEmptyArrayKeys(Meta.self).union(SmithJSON.modelPreservedEmptyArrayKeys(Item.self))
+    }
+
+    public static var preservedEmptyKeys: Set<String> {
+        SmithJSON.modelPreservedEmptyKeys(Meta.self).union(SmithJSON.modelPreservedEmptyKeys(Item.self))
     }
 }
 
@@ -90,17 +115,33 @@ public enum SmithJSON {
         preservingEmptyArraysFor emptyArrayKeys: Set<String> = [],
         preservingEmptyFor emptyKeys: Set<String> = []
     ) throws -> Data {
-        _ = full
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let rawData = try encoder.encode(value)
         let jsonObject = try JSONSerialization.jsonObject(with: rawData, options: [.fragmentsAllowed])
-        let rules = CompactionRules(falseKeys: keys, emptyArrayKeys: emptyArrayKeys, emptyKeys: emptyKeys)
+        let rules = CompactionRules(
+            full: full,
+            falseKeys: keys.union(modelPreservedFalseKeys(Value.self)),
+            emptyArrayKeys: emptyArrayKeys.union(modelPreservedEmptyArrayKeys(Value.self)),
+            emptyKeys: emptyKeys.union(modelPreservedEmptyKeys(Value.self))
+        )
         let compacted = compactValue(jsonObject, isRoot: true, rules: rules)
         return try JSONSerialization.data(
             withJSONObject: compacted,
             options: [.sortedKeys, .withoutEscapingSlashes]
         )
+    }
+
+    static func modelPreservedFalseKeys<T>(_ type: T.Type) -> Set<String> {
+        (type as? any SmithJSONModel.Type)?.preservedFalseKeys ?? []
+    }
+
+    static func modelPreservedEmptyArrayKeys<T>(_ type: T.Type) -> Set<String> {
+        (type as? any SmithJSONModel.Type)?.preservedEmptyArrayKeys ?? []
+    }
+
+    static func modelPreservedEmptyKeys<T>(_ type: T.Type) -> Set<String> {
+        (type as? any SmithJSONModel.Type)?.preservedEmptyKeys ?? []
     }
 
     public static func encodeToString<Value: Encodable>(
@@ -128,6 +169,7 @@ public enum SmithJSON {
     }
 
     private struct CompactionRules {
+        let full: Bool
         let falseKeys: Set<String>
         let emptyArrayKeys: Set<String>
         let emptyKeys: Set<String>
@@ -164,6 +206,9 @@ public enum SmithJSON {
     private static func shouldOmitProperty(_ value: Any, key: String, rules: CompactionRules) -> Bool {
         if value is NSNull {
             return true
+        }
+        if rules.full {
+            return false
         }
         let preservesEmpty = rules.emptyKeys.contains(key)
         if !preservesEmpty, let string = value as? String {

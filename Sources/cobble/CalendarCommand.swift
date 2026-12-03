@@ -152,7 +152,6 @@ struct CalendarCLI: ParsableCommand {
 }
 
 protocol CalendarCommand: WarmHostCommand {
-    var preservedArrays: Set<String> { get }
     associatedtype Item: Codable & Sendable & Equatable
     func execute(_ service: CalendarService) throws -> CalendarReadOutput<Item>
 }
@@ -162,7 +161,6 @@ protocol CalendarWriteCommand: CalendarCommand, ScopeLevelDeclaring where Item =
 }
 
 extension CalendarWriteCommand {
-    var preservedArrays: Set<String> { [] }
     var scopeLevel: String { "rw" }
     var executionLane: PermissionHostWireRequest.Lane {
         dryRun ? .concurrent : .writeLane(of: CobbleCalendarDomain.descriptor)
@@ -170,8 +168,6 @@ extension CalendarWriteCommand {
 }
 
 extension CalendarCommand {
-    var preservedArrays: Set<String> { ["calendarsRead", "calendarsSkipped"] }
-
     func rendered(
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment,
@@ -188,9 +184,6 @@ extension CalendarCommand {
             service = try CalendarService(config: SmithConfigLoader.load().calendar)
         }
         let result = try execute(service)
-        return try render(
-            meta: result.meta, results: result.results, exitCode: result.exitCode,
-            preservingFalseFor: ["complete", "writable", "deleted"], preservingEmptyArraysFor: preservedArrays
-        )
+        return try render(meta: result.meta, results: result.results, exitCode: result.exitCode)
     }
 }

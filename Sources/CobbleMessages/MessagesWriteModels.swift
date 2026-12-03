@@ -2,7 +2,8 @@ import Foundation
 import SmithCore
 
 /// Structured Write Receipt item emitted in `results[]` for Messages write commands.
-public struct WriteReceiptItem: Codable, Sendable, Equatable {
+public struct WriteReceiptItem: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedFalseKeys: Set<String> = ["markedRead", "retrySafe", "created", "wasRunning"]
     public let conversationId: String?
     public let status: String
     public let retrySafe: Bool?

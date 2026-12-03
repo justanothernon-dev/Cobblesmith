@@ -84,13 +84,7 @@ extension PhotosCLI {
                     samples: samples
                 )
             }
-            return try render(
-                meta: output.meta,
-                results: output.results,
-                exitCode: output.exitCode,
-                preservingFalseFor: ["isSystemLibrary", "isFavorite", "isNamed", "degraded", "downloadedFromCloud"],
-                preservingEmptyArraysFor: ["results", "sampleAssetIds", "exportedCrops"]
-            )
+            return try render(meta: output.meta, results: output.results, exitCode: output.exitCode)
         }
     }
 }

@@ -28,7 +28,12 @@ public struct PhotoLibraryInfo: Codable, Sendable, Equatable {
 }
 
 /// Envelope metadata emitted by `cobble photos` subcommands.
-public struct PhotosMeta: Codable, Sendable, Equatable {
+public struct PhotosMeta: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedFalseKeys: Set<String> = [
+        "isSystemLibrary", "isBurstPick", "exists", "degraded", "dryRun", "retrySafe",
+        "flashFired", "downloadedFromCloud", "isShared"
+    ]
+    public static let preservedEmptyArrayKeys: Set<String> = ["results"]
     public let command: String
     public let version: String?
     public let commit: String?

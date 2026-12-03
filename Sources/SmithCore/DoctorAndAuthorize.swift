@@ -184,7 +184,11 @@ public extension SystemEnvironment {
 }
 
 /// Structured result emitted by `cobble doctor`.
-public struct DoctorReport: Codable, Sendable, Equatable {
+public struct DoctorReport: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedFalseKeys: Set<String> = [
+        "healthy", "phoneNumberMetadataReady", "frameworkLoaded",
+        "remStoreInstantiated", "saveCalled", "available"
+    ]
     public let executionMode: DoctorExecutionMode
     public let bundleIdentifier: String?
     public let appBundlePath: String?
@@ -309,7 +313,10 @@ public struct DoctorReport: Codable, Sendable, Equatable {
 }
 
 /// Structured result emitted by `cobble authorize`.
-public struct AuthorizeReport: Codable, Sendable, Equatable {
+public struct AuthorizeReport: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedFalseKeys: Set<String> = [
+        "contactsPrompted", "calendarsPrompted", "remindersPrompted", "photosPrompted", "accessibilityPrompted"
+    ]
     public let before: PermissionSummary
     public let after: PermissionSummary
     public let prompted: [String: Bool]

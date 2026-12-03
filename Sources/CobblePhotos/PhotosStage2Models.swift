@@ -229,7 +229,9 @@ public struct PhotosEditRequest: Sendable, Equatable {
 }
 
 /// Write Receipt for `cobble photos edit`.
-public struct PhotoEditReceipt: Codable, Sendable, Equatable, Identifiable {
+public struct PhotoEditReceipt: Codable, Sendable, Equatable, Identifiable, SmithJSONModel {
+    public static let preservedFalseKeys: Set<String> = ["isSystemLibrary", "dryRun", "isFavorite", "isHidden"]
+    public static let preservedEmptyArrayKeys: Set<String> = ["results", "changedFields", "keywords"]
     public let id: String
     public let dryRun: Bool
     public let changedFields: [String]

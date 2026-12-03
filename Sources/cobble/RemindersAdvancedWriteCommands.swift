@@ -252,9 +252,7 @@ extension RemindersCLI {
             return try render(
                 meta: RemindersMeta(command: "reminders reap-smoke"),
                 results: [report],
-                exitCode: .success,
-                preservingFalseFor: [],
-                preservingEmptyArraysFor: ["templatesRemoved", "smartListsRemoved", "listsRemoved", "groupsRemoved"]
+                exitCode: .success
             )
         }
     }

@@ -136,7 +136,8 @@ public struct ConversationInlineError: Codable, Sendable, Equatable {
 }
 
 /// Unified Conversation read item shared by `unread`, `recent`, `owe`, and `thread`.
-public struct ConversationReadItem: Codable, Sendable, Equatable {
+public struct ConversationReadItem: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedEmptyArrayKeys: Set<String> = ["turns"]
     public let id: String
     public let type: String
     public let title: String?

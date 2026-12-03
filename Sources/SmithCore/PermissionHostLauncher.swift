@@ -80,13 +80,13 @@ public struct PermissionHostOneShotResult: Codable, Sendable, Equatable {
             message: error.localizedDescription,
             exitCode: .genericFailure
         )
-        let preservedFalse: Set<String> = structured.exitCode == .runtimeOrUncertainFailure
-            ? ["local", "retrySafe"]
-            : ["local"]
-        if let json = try? SmithJSON.encodeToString(
-            SmithErrorEnvelope(error: structured),
-            preservingFalseFor: preservedFalse
-        ) {
+        let encoded: String?
+        if structured.exitCode == .runtimeOrUncertainFailure {
+            encoded = try? SmithJSON.encodeToString(UncertainErrorEnvelope(error: structured.payload))
+        } else {
+            encoded = try? SmithJSON.encodeToString(SmithErrorEnvelope(error: structured))
+        }
+        if let json = encoded {
             self.init(exitCode: structured.exitCode.rawValue, stdout: Data((json + "\n").utf8), stderr: Data())
         } else {
             self.init(
@@ -96,6 +96,11 @@ public struct PermissionHostOneShotResult: Codable, Sendable, Equatable {
             )
         }
     }
+}
+
+private struct UncertainErrorEnvelope: Encodable, Sendable, SmithJSONModel {
+    static let preservedFalseKeys: Set<String> = ["local", "retrySafe"]
+    let error: SmithErrorPayload
 }
 
 /// Spawns the unified warm `Cobblesmith.app` Permission Host via LaunchServices when not yet listening.

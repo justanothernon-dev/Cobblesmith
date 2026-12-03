@@ -16,6 +16,9 @@ struct CobbleOptions: ParsableArguments {
         help: "Run directly in-process instead of routing through the Permission Host."
     )
     var direct: Bool?
+
+    @Flag(help: "Emit full JSON including false booleans and empty collections.")
+    var full = false
 }
 
 protocol CobbleCommand: ParsableCommand {
@@ -81,13 +84,9 @@ extension CobbleCommand {
     var permissionRequirement: CommandPermissionRequirement { Self.permissionRequirement }
 
     func render<Meta, Item>(
-        meta: Meta, results: [Item], exitCode: SmithExitCode,
-        preservingFalseFor falseKeys: Set<String>, preservingEmptyArraysFor arrayKeys: Set<String>
+        meta: Meta, results: [Item], exitCode: SmithExitCode
     ) throws -> PermissionHostOneShotResult where Meta: Encodable & Sendable, Item: Encodable & Sendable {
-        let json = try SmithJSON.encodeToString(
-            SmithEnvelope(meta: meta, results: results), preservingFalseFor: falseKeys,
-            preservingEmptyArraysFor: arrayKeys
-        )
+        let json = try SmithJSON.encodeToString(SmithEnvelope(meta: meta, results: results), full: options.full)
         return PermissionHostOneShotResult(
             exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8), stderr: Data()
         )
@@ -97,9 +96,7 @@ extension CobbleCommand {
         _ results: [Item],
         commandName: String? = nil,
         contactsAccess: ContactsAccessStatus? = nil,
-        partialFailure: Bool = false,
-        preservingFalseFor keys: Set<String> = [],
-        preservingEmptyFor emptyKeys: Set<String> = []
+        partialFailure: Bool = false
     ) throws -> PermissionHostOneShotResult {
         let meta = SmithMeta(
             command: commandName ?? Self.configuration.commandName ?? "cobble",
@@ -109,11 +106,7 @@ extension CobbleCommand {
             partialFailure: partialFailure
         )
         let envelope = SmithResponseEnvelope(meta: meta, results: results)
-        let output = try SmithJSON.encodeToString(
-            envelope,
-            preservingFalseFor: keys,
-            preservingEmptyFor: emptyKeys
-        )
+        let output = try SmithJSON.encodeToString(envelope, full: options.full)
         let exitCode = partialFailure ? SmithExitCode.genericFailure.rawValue : SmithExitCode.success.rawValue
         return PermissionHostOneShotResult(exitCode: exitCode, stdout: Data((output + "\n").utf8), stderr: Data())
     }
@@ -148,6 +141,7 @@ struct Cobble: CobbleCommand {
             RemindersCLI.self,
             PhotosCLI.self,
             ScopeCLI.self,
+            SchemaCommand.self,
             StopPermissionHost.self,
             ServePermissionHost.self
         ]
@@ -393,6 +387,6 @@ struct StopPermissionHost: CobbleCommand {
             force: force, onForceCleanup: { try WarmHostRouter.forceCleanup() }
         )
         if restartMessages { try await LiveWriteHostRuntime.restart() }
-        return try response([result], preservingFalseFor: ["wasRunning"])
+        return try response([result])
     }
 }

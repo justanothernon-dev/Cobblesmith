@@ -64,7 +64,8 @@ public struct PermissionHostRequestContext: Sendable {
 
 public typealias PermissionHostWireResponse = PermissionHostOneShotResult
 
-public struct PermissionHostStopResult: Codable, Sendable, Equatable {
+public struct PermissionHostStopResult: Codable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedFalseKeys: Set<String> = ["wasRunning"]
     public let stopped: Bool
     public let wasRunning: Bool
     public let hint: String?

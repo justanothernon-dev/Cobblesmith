@@ -368,11 +368,7 @@ extension TranscriptExporter {
     }
 
     private static func encodeItemJSON(_ item: TranscriptionResultItem) throws -> String {
-        var emptyKeys: Set<String> = ["text", "segments"]
-        if item.words != nil {
-            emptyKeys.insert("words")
-        }
-        return try SmithJSON.encodeToString(item, preservingEmptyFor: emptyKeys)
+        try SmithJSON.encodeToString(item)
     }
 
     private static func render(_ item: TranscriptionResultItem, format: TranscriptExportFormat) throws -> String {
