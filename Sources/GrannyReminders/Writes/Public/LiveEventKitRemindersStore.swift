@@ -4,6 +4,7 @@
 // conditions of the MIT License: the above copyright notice and this permission notice shall be included in all
 // copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 
+import CReminderKit
 import EventKit
 import Foundation
 import GrannyCore
@@ -45,6 +46,24 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
     }
 
     public func createReminder(_ draft: PublicReminderWriteSpec) throws -> ReminderRecord {
+        try saveNewReminder(draft) { _, record in record }
+    }
+
+    public func createReminderWithIdentity(_ draft: PublicReminderWriteSpec) throws
+        -> (record: ReminderRecord, nativeId: String?) {
+        try saveNewReminder(draft) { persisted, record in
+            do {
+                return (record, try CRKReminderBridge.nativeUUID(ofSavedEventKitReminder: persisted))
+            } catch {
+                throw SavedReminderWithoutIdentity(
+                    failure: unverified(record.id, detail: "could not establish its native identity"))
+            }
+        }
+    }
+
+    private func saveNewReminder<T>(
+        _ draft: PublicReminderWriteSpec, readback: (EKReminder, ReminderRecord) throws -> T
+    ) throws -> T {
         try locked { store in
             let reminder = EKReminder(eventStore: store)
             reminder.calendar = try calendar(store, id: draft.listId)
@@ -62,7 +81,7 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
             let persisted = try saveAndReload(store, reminder, moving: false)
             let record = EventKitReminderMapping.record(from: persisted)
             try verifyCreated(draft, record: record, persisted: persisted)
-            return record
+            return try readback(persisted, record)
         }
     }
 
@@ -100,15 +119,23 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
     }
 
     public func setCompleted(id: String, completed: Bool) throws -> ReminderRecord {
+        try saveCompletion(id: id, completed: completed).saved
+    }
+
+    public func setCompletedWithReadback(id: String, completed: Bool, previous: ReminderRecord) throws
+        -> (before: ReminderRecord, saved: ReminderRecord) {
+        try saveCompletion(id: id, completed: completed)
+    }
+
+    private func saveCompletion(id: String, completed: Bool) throws -> (before: ReminderRecord, saved: ReminderRecord) {
         try locked { store in
             let reminder = try find(store, id: id)
+            let before = EventKitReminderMapping.record(from: reminder)
             reminder.isCompleted = completed
             let persisted = try saveAndReload(store, reminder, moving: false)
             let record = EventKitReminderMapping.record(from: persisted)
-            guard persisted.isCompleted == completed else {
-                throw unverified(record.id, detail: "completion state did not persist")
-            }
-            return record
+            try verifyCompletion(completed, before: before, saved: record)
+            return (before, record)
         }
     }
 
@@ -120,9 +147,10 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
             } catch {
                 throw uncertainOp(id, detail: "removing Reminder", error: error)
             }
-            if (try? find(store, id: id)) != nil {
-                throw unverified(id, detail: "remained present after deletion")
+            let doubt = ReminderReadbackMatching.deletionDoubt(notFoundCode: "reminder_not_found") {
+                _ = try find(store, id: id)
             }
+            if let doubt { throw unverified(id, detail: doubt) }
         }
     }
 
@@ -155,7 +183,8 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
                 throw uncertainOp(candidateId, detail: "saving Reminder List", error: error)
             }
             let savedId = RemindersIdentifier.normalizeUUID(list.calendarIdentifier) ?? list.calendarIdentifier
-            guard let reloaded = try? calendar(store, id: savedId), reloaded.title == title else {
+            guard let reloaded = try? calendar(store, id: savedId), reloaded.title == title,
+                  listColorPersisted(color, on: reloaded) else {
                 throw unverified(savedId, detail: "created list differed on readback")
             }
             return EventKitReminderMapping.listRecord(from: reloaded, openCount: 0)
@@ -172,7 +201,8 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
             } catch {
                 throw uncertainOp(id, detail: "updating Reminder List", error: error)
             }
-            guard let reloaded = try? calendar(store, id: id), title == nil || reloaded.title == title else {
+            guard let reloaded = try? calendar(store, id: id), title == nil || reloaded.title == title,
+                  listColorPersisted(color, on: reloaded) else {
                 throw unverified(id, detail: "updated list differed on readback")
             }
             return EventKitReminderMapping.listRecord(from: reloaded, openCount: 0)
@@ -187,9 +217,10 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
             } catch {
                 throw uncertainOp(id, detail: "removing Reminder List", error: error)
             }
-            if (try? calendar(store, id: id)) != nil {
-                throw unverified(id, detail: "list remained present after deletion")
+            let doubt = ReminderReadbackMatching.deletionDoubt(notFoundCode: "list_not_found") {
+                _ = try calendar(store, id: id)
             }
+            if let doubt { throw unverified(id, detail: "list " + doubt) }
         }
     }
 }
@@ -230,10 +261,19 @@ extension LiveEventKitRemindersStore {
         return try outcome.get()
     }
 
-    private func find(_ store: EKEventStore, id: String) throws -> EKReminder {
-        if let reminder = store.calendarItem(withIdentifier: id) as? EKReminder { return reminder }
+    public func writeIdentifier(for item: ReminderRecord) throws -> String {
+        try locked { try find($0, id: item.id, listId: item.listId).calendarItemIdentifier }
+    }
+
+    private func find(_ store: EKEventStore, id: String, listId: String? = nil) throws -> EKReminder {
+        func inScope(_ reminder: EKReminder) -> Bool {
+            guard let listId else { return true }
+            guard let calendarId = reminder.calendar?.calendarIdentifier else { return false }
+            return calendarId.caseInsensitiveCompare(listId) == .orderedSame
+        }
+        if let reminder = store.calendarItem(withIdentifier: id) as? EKReminder, inScope(reminder) { return reminder }
         if let normalized = RemindersIdentifier.normalizeUUID(id),
-           let reminder = store.calendarItem(withIdentifier: normalized) as? EKReminder {
+           let reminder = store.calendarItem(withIdentifier: normalized) as? EKReminder, inScope(reminder) {
             return reminder
         }
         var seen = Set<String>()
@@ -241,7 +281,7 @@ extension LiveEventKitRemindersStore {
         let keys = [id] + (RemindersIdentifier.normalizeUUID(id).map { [$0, $0.lowercased()] } ?? [])
         for key in keys {
             for item in store.calendarItems(withExternalIdentifier: key).compactMap({ $0 as? EKReminder })
-            where seen.insert(item.calendarItemIdentifier).inserted {
+            where inScope(item) && seen.insert(item.calendarItemIdentifier).inserted {
                 externals.append(item)
             }
         }
@@ -272,6 +312,12 @@ extension LiveEventKitRemindersStore {
                           exitCode: .notFound)
     }
 
+    private func listColorPersisted(_ requested: String?, on list: EKCalendar) -> Bool {
+        ReminderReadbackMatching.listColor(
+            requested: requested, savedHex: EventKitReminderMapping.colorHex(list.cgColor)
+        )
+    }
+
     private func source(_ store: EKEventStore, account: String?) throws -> EKSource {
         let fallback = store.defaultCalendarForNewReminders()?.source
         guard let account else {
@@ -296,6 +342,7 @@ extension LiveEventKitRemindersStore {
     }
 
     private func saveAndReload(_ store: EKEventStore, _ reminder: EKReminder, moving: Bool) throws -> EKReminder {
+        let expectedListId = reminder.calendar?.calendarIdentifier
         let candidateId = RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
             ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier)
             ?? reminder.calendarItemIdentifier
@@ -320,7 +367,9 @@ extension LiveEventKitRemindersStore {
         let reloadedId = RemindersIdentifier.normalizeUUID(reminder.calendarItemIdentifier)
             ?? RemindersIdentifier.normalizeUUID(reminder.calendarItemExternalIdentifier)
             ?? reminder.calendarItemIdentifier
-        guard let reloaded = try? find(store, id: reloadedId), reloaded.calendar != nil else {
+        let localId = reminder.calendarItemIdentifier
+        guard let expectedListId, let reloaded = store.calendarItem(withIdentifier: localId) as? EKReminder,
+              reloaded.calendarItemIdentifier == localId, reloaded.calendar?.calendarIdentifier == expectedListId else {
             throw unverified(reloadedId, detail: "could not be reloaded with its list afterwards")
         }
         return reloaded

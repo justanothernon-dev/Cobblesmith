@@ -39,7 +39,7 @@ extension PrivateReminderMutationPlan {
         let rules: [(Bool, ReminderKitCapabilities)] = [
             (flagged != nil || subtasks.contains { $0.flagged != nil }, .flagged),
             (urgent != nil, .urgentAlarms), (earlyReminder != nil || clearEarlyReminder, .earlyReminders),
-            (sectionId != nil || clearSection, .sectionMembership),
+            (sectionId != nil || clearSection, [.sections, .sectionMembership]),
             (parentId != nil || promoteToTopLevel || !subtasks.isEmpty, .subtasks),
             (
                 !addTags.isEmpty || replaceTags != nil || !removeTags.isEmpty || clearTags
@@ -171,11 +171,15 @@ extension RemindersPublicWriteCoordinator {
         publicStore: any RemindersPublicStore, privateStore: any RemindersPrivateStore
     ) throws {
         guard plan.parentId != nil || !plan.subtasks.isEmpty || plan.placement != nil else { return }
-        let existing = try target.map(privateStore.reminderDetails)
+        let existing = try target.map(privateStore.checkedDetails)
         let items = try publicStore.reminders(includeCompleted: true)
         if let raw = plan.parentId {
-            let parent = try privateStore.reminderDetails(RemindersWriteTargets.reminder(id: raw, in: items))
-            guard parent.parentId == nil, parent.id != target?.id, parent.listId == plan.listId,
+            var index = RemindersSplitIdentityIndex(items: items.filter { $0.listId == plan.listId },
+                                                     privateStore: privateStore)
+            let parentTarget = try index.reminder(id: raw)
+            let parent = try privateStore.checkedDetails(parentTarget.nativeRecord)
+            guard parent.parentId == nil, parent.id != existing?.id,
+                parent.listId == plan.listId,
                 plan.subtasks.isEmpty, existing?.subtasks.isEmpty != false, (existing?.openSubtaskCount ?? 0) == 0
             else {
                 throw RemindersPhase0.usage("subtask_depth", "A parent must be top-level in the same list.")

@@ -9,6 +9,8 @@ public struct RemindersAccessPolicy: Sendable {
         self.config = config
     }
 
+    var restrictsLists: Bool { config?.lists != nil || config?.excludeLists?.isEmpty == false }
+
     public func isExcluded(_ list: ReminderListRecord) -> Bool {
         config?.excludeLists?.contains { Self.matches($0, title: list.title, id: list.id) } ?? false
     }
@@ -18,13 +20,27 @@ public struct RemindersAccessPolicy: Sendable {
         return allowed && !isExcluded(list)
     }
 
+    /// A Recently Deleted item whose source list cannot be named is blocked whenever exclusions are configured,
+    /// because a title-based exclusion cannot be ruled out for it.
+    public func allowsDeleted(_ item: DeletedReminderRecord) -> Bool {
+        let title = item.listTitle ?? ""
+        if title.isEmpty, config?.excludeLists?.isEmpty == false { return false }
+        return allows(.init(id: item.listId ?? "", title: title, account: item.account))
+    }
+
+    public func requireAllowedDeleted(_ item: DeletedReminderRecord) throws {
+        guard allowsDeleted(item) else { throw Self.blocked }
+    }
+
+    private static var blocked: GrannyError {
+        GrannyError(
+            code: "reminders_list_blocked", message: "The Reminder List is outside the configured scope.",
+            exitCode: .permissionOrGuardBlocked
+        )
+    }
+
     public func requireAllowed(_ list: ReminderListRecord) throws {
-        guard allows(list) else {
-            throw GrannyError(
-                code: "reminders_list_blocked", message: "The Reminder List is outside the configured scope.",
-                exitCode: .permissionOrGuardBlocked
-            )
-        }
+        guard allows(list) else { throw Self.blocked }
     }
 
     public func resolve(

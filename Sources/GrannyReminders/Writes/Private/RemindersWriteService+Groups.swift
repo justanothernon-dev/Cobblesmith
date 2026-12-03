@@ -32,15 +32,22 @@ extension RemindersWriteService {
         let writes = publicWrites
         try await writes.requireAccess()
         let ids = try await writes.listIds(orderedLists ?? [], account: nil)
+        let ordered = orderedLists == nil ? nil : ids
         return try await writes.container("group-update", capability: .listsAndGroups,
                                           dryRun: dryRun) { store, result in
             var group = try writes.group(target, in: store)
-            if orderedLists != nil, Set(group.childListIds) != Set(ids) {
+            if let ordered, Set(group.childListIds) != Set(ordered) {
                 throw RemindersPhase0.usage("invalid_order", "Include every child list exactly once.")
             }
-            if !dryRun {
-                group = try store.updateGroupMetadata(group, title: name, ordered: orderedLists == nil ? nil : ids)
+            if dryRun {
+                let order = ordered ?? group.childListIds
+                var changes = name.map { [ReminderFieldChange(field: "title", before: group.title, after: $0)] } ?? []
+                if ordered != nil {
+                    changes.append(.order("childListIds", before: group.childListIds, after: order))
+                }
+                return result.receipt(id: group.id, title: name ?? group.title, order: order, changes: changes)
             }
+            group = try store.updateGroupMetadata(group, title: name, ordered: ordered)
             return result.receipt(id: group.id, title: name ?? group.title, order: group.childListIds)
         }
     }
@@ -108,7 +115,7 @@ extension RemindersPublicWriteCoordinator {
                 || $0.account?.caseInsensitiveCompare(account ?? "") == .orderedSame
         }
         let group = try Self.match(target, in: groups, id: \.id, title: \.title)
-        if config?.lists != nil || config?.excludeLists?.isEmpty == false {
+        if policy.restrictsLists {
             let lists = try store.lists()
             for child in group.childListIds { _ = try policy.resolve(child, account: nil, in: lists) }
         }

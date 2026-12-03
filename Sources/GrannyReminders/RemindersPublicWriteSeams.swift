@@ -63,12 +63,18 @@ public enum SmartListFilterCodec {
 /// Public EventKit mutation store seam confined to `RemindersSerialActor`.
 public protocol RemindersPublicStore: Sendable {
     func defaultListId() throws -> String?
+    func writeIdentifier(for item: ReminderRecord) throws -> String
     func authorizationStatus() -> RemindersAccessStatus
     func lists() throws -> [ReminderListRecord]
     func reminders(includeCompleted: Bool) throws -> [ReminderRecord]
     func createReminder(_ draft: PublicReminderWriteSpec) throws -> ReminderRecord
+    /// Returns the native identity observed on the saved object, when available.
+    func createReminderWithIdentity(_ draft: PublicReminderWriteSpec) throws
+        -> (record: ReminderRecord, nativeId: String?)
     func updateReminder(id: String, _ mutation: PublicReminderUpdateSpec) throws -> ReminderRecord
     func setCompleted(id: String, completed: Bool) throws -> ReminderRecord
+    func setCompletedWithReadback(id: String, completed: Bool, previous: ReminderRecord) throws
+        -> (before: ReminderRecord, saved: ReminderRecord)
     func deleteReminder(id: String) throws
     func moveReminderInPlace(id: String, toListId: String) throws -> ReminderRecord
     func createList(title: String, account: String?, color: String?) throws -> ReminderListRecord
@@ -77,6 +83,17 @@ public protocol RemindersPublicStore: Sendable {
 }
 
 public extension RemindersPublicStore {
+    func setCompletedWithReadback(id: String, completed: Bool, previous: ReminderRecord) throws
+        -> (before: ReminderRecord, saved: ReminderRecord) {
+        (previous, try setCompleted(id: id, completed: completed))
+    }
+
+    func createReminderWithIdentity(_ draft: PublicReminderWriteSpec) throws
+        -> (record: ReminderRecord, nativeId: String?) {
+        (try createReminder(draft), nil)
+    }
+
+    func writeIdentifier(for item: ReminderRecord) throws -> String { item.id }
     func defaultListId() throws -> String? { nil }
 }
 

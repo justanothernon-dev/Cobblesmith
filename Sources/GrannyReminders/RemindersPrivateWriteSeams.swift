@@ -95,6 +95,8 @@ public struct PrivateReminderMutationPlan: Sendable, Equatable {
 public protocol RemindersPrivateStore: Sendable {
     func reminderDetails(_ item: ReminderRecord) throws -> ReminderRecord
     func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws -> (nativeId: String, aliasId: String?)?
+    /// Maps each item's public identifier to its native `ReminderKit` UUID, leaving out items it cannot find.
+    func nativeIdentifiers(for items: [ReminderRecord], matching exact: String?) throws -> [String: [String: String]]
     func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord
     func preflightCapabilities(_ required: ReminderKitCapabilities) throws
     func applyReminderMutation(_ plan: PrivateReminderMutationPlan) throws -> ReminderRecord
@@ -176,4 +178,21 @@ public extension RemindersPrivateStore {
     func resolveCanonicalAndAliasIds(_ rawId: String, listId: String?) throws
         -> (nativeId: String, aliasId: String?)? { nil }
     func listDetails(_ list: ReminderListRecord) throws -> ReminderListRecord { list }
+    /// A native subject is already resolved. Never adopt another record returned by a later read.
+    internal func checkedDetails(_ item: ReminderRecord) throws -> ReminderRecord {
+        let details = try reminderDetails(item)
+        guard details.id == item.id && details.listId == item.listId else {
+            throw GrannyError(code: "verification_mismatch", message: "The native Reminder or its list changed.")
+        }
+        return details
+    }
+
+    func nativeIdentifiers(for items: [ReminderRecord], matching exact: String?) throws -> [String: [String: String]] {
+        var natives: [String: [String: String]] = [:]
+        for item in items {
+            let pair = try resolveCanonicalAndAliasIds(item.id, listId: item.listId)
+            natives[item.listId, default: [:]][item.id] = pair?.nativeId
+        }
+        return natives
+    }
 }

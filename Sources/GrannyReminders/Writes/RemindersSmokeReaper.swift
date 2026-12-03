@@ -29,7 +29,8 @@ public struct RemindersSmokeReapReport: Codable, Sendable, Equatable {
 }
 
 /// Crash-safe orphan reaper for disposable `granny-ci-smoke-*` containers left by interrupted smoke runs.
-/// Refuses any prefix that does not start with `granny-ci-smoke-` so real user containers are never touched.
+/// Refuses any prefix that does not start with `granny-ci-smoke-` so real user containers are never touched,
+/// and skips containers the configured Reminder List scope excludes.
 public enum RemindersSmokeReaper {
     public static let requiredPrefix = "granny-ci-smoke-"
 
@@ -37,7 +38,8 @@ public enum RemindersSmokeReaper {
         prefix: String = requiredPrefix,
         actor: RemindersSerialActor,
         publicStore: any RemindersPublicStore,
-        privateStore: any RemindersPrivateStore
+        privateStore: any RemindersPrivateStore,
+        policy: RemindersAccessPolicy = .init(config: nil)
     ) async throws -> RemindersSmokeReapReport {
         let normalized = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
         guard normalized.lowercased().hasPrefix(requiredPrefix) else {
@@ -56,10 +58,13 @@ public enum RemindersSmokeReaper {
                     missingPermission: "reminders"
                 )
             }
-            let templatesRemoved = try Self.reapTemplates(prefix: normalized, store: privateStore)
-            let smartListsRemoved = try Self.reapSmartLists(prefix: normalized, store: privateStore)
-            let listsRemoved = try Self.reapLists(prefix: normalized, store: publicStore)
-            let groupsRemoved = try Self.reapGroups(prefix: normalized, store: privateStore)
+            let lists = try publicStore.lists()
+            let allowed = policy.restrictsLists ? Set(lists.filter(policy.allows).map(\.id)) : nil
+            let scope = Scope(prefix: normalized, policy: policy, allowedListIds: allowed)
+            let templatesRemoved = try Self.reapTemplates(scope, store: privateStore)
+            let smartListsRemoved = try Self.reapSmartLists(scope, store: privateStore)
+            let listsRemoved = try Self.reapLists(scope, lists: lists, store: publicStore)
+            let groupsRemoved = try Self.reapGroups(scope, store: privateStore)
             return RemindersSmokeReapReport(
                 prefix: normalized,
                 templatesRemoved: templatesRemoved,
@@ -70,45 +75,58 @@ public enum RemindersSmokeReaper {
         }
     }
 
-    private static func reapTemplates(prefix: String, store: any RemindersPrivateStore) throws -> [String] {
+    /// Both the disposable prefix and the configured list scope must permit a deletion.
+    private struct Scope {
+        let prefix: String
+        let policy: RemindersAccessPolicy
+        let allowedListIds: Set<String>?
+
+        func reapsContainer(id: String, title: String) -> Bool {
+            hasPrefix(title) && policy.allows(.init(id: id, title: title))
+        }
+
+        private func hasPrefix(_ title: String) -> Bool {
+            title.lowercased().hasPrefix(prefix.lowercased())
+        }
+    }
+
+    private static func reapTemplates(_ scope: Scope, store: any RemindersPrivateStore) throws -> [String] {
         var removed: [String] = []
-        for template in try store.templates() where hasPrefix(template.title, prefix: prefix) {
+        for template in try store.templates() where scope.reapsContainer(id: template.id, title: template.title) {
             try store.deleteTemplate(id: template.id)
             removed.append(template.title)
         }
         return removed
     }
 
-    private static func reapSmartLists(prefix: String, store: any RemindersPrivateStore) throws -> [String] {
+    private static func reapSmartLists(_ scope: Scope, store: any RemindersPrivateStore) throws -> [String] {
         var removed: [String] = []
         for entry in try store.smartLists()
-        where entry.record.kind == "custom" && hasPrefix(entry.record.title, prefix: prefix) {
+        where entry.record.kind == "custom" && scope.reapsContainer(id: entry.record.id, title: entry.record.title) {
             try store.deleteSmartList(id: entry.record.id)
             removed.append(entry.record.title)
         }
         return removed
     }
 
-    private static func reapLists(prefix: String, store: any RemindersPublicStore) throws -> [String] {
+    private static func reapLists(_ scope: Scope, lists: [ReminderListRecord],
+                                  store: any RemindersPublicStore) throws -> [String] {
         var removed: [String] = []
-        for list in try store.lists() where hasPrefix(list.title, prefix: prefix) {
+        for list in lists where scope.reapsContainer(id: list.id, title: list.title) {
             try store.deleteList(id: list.id)
             removed.append(list.title)
         }
         return removed
     }
 
-    private static func reapGroups(prefix: String, store: any RemindersPrivateStore) throws -> [String] {
+    private static func reapGroups(_ scope: Scope, store: any RemindersPrivateStore) throws -> [String] {
         var removed: [String] = []
-        for group in try store.groups() where hasPrefix(group.title, prefix: prefix) {
+        for group in try store.groups() where scope.reapsContainer(id: group.id, title: group.title) {
+            if let allowed = scope.allowedListIds, !allowed.isSuperset(of: group.childListIds) { continue }
             try store.deleteGroup(id: group.id, deleteLists: false)
             removed.append(group.title)
         }
         return removed
-    }
-
-    private static func hasPrefix(_ title: String, prefix: String) -> Bool {
-        title.lowercased().hasPrefix(prefix.lowercased())
     }
 }
 
@@ -125,7 +143,8 @@ public extension RemindersWriteService {
             prefix: prefix,
             actor: actor,
             publicStore: writes.store,
-            privateStore: privateStore
+            privateStore: privateStore,
+            policy: writes.policy
         )
     }
 }

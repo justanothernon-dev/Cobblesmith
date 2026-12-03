@@ -41,7 +41,9 @@ struct RemindersPublicWriteCoordinator: Sendable {
             changes: changes, publicFields: publicChanges.map(\.field)
         )
         guard !request.dryRun else { return output("create", [draft.receipt(record: nil, dryRun: true)], dryRun: true) }
-        return try await commit(draft: draft, plan: plan, fields: privateFields) { try $0.createReminder(spec) }
+        return try await commit(draft: draft, plan: plan, fields: privateFields) { store in
+            try store.createReminderWithIdentity(spec)
+        }
     }
 
     func update(_ request: ReminderUpdateRequest) async throws -> RemindersWriteOutput {
@@ -53,7 +55,8 @@ struct RemindersPublicWriteCoordinator: Sendable {
         let newTitle = try request.newTitle.map(RemindersPhase0.title)
         try validatePreAccessUpdate(request)
         try await requireAccess()
-        let target = try await resolveTarget(request)
+        let resolved = try await resolveTarget(request)
+        let target = resolved.nativeRecord
         let schedule = try RemindersPhase0.schedule(ReminderScheduleInput(
             due: request.due, clearDue: request.clearDue, start: request.start, alarms: request.alarms,
             recurrence: request.recurrence, recurrenceUntil: request.recurrenceUntil,
@@ -77,7 +80,7 @@ struct RemindersPublicWriteCoordinator: Sendable {
         }
         let draft = ReminderReceiptDraft(
             action: "update", title: newTitle ?? target.title, list: nil, schedule: schedule,
-            changes: changes, publicFields: publicChanges.map(\.field)
+            changes: changes, publicFields: publicChanges.map(\.field), nativeId: target.id
         )
         guard !request.dryRun else {
             return output("update", [draft.receipt(record: target, dryRun: true)], dryRun: true)
@@ -85,7 +88,9 @@ struct RemindersPublicWriteCoordinator: Sendable {
         let touchesPublic = !publicChanges.isEmpty || spec.schemeCompatibleURL != nil || spec.clearURL
         let preserve = (!request.clearAlarms && touchesPublic) ? target : nil
         return try await commit(draft: draft, plan: plan, fields: privateFields, preserveTriggersFrom: preserve) {
-            touchesPublic ? try $0.updateReminder(id: target.id, spec) : target
+            let record = touchesPublic
+                ? try $0.updateReminder(id: $0.writeIdentifier(for: resolved.publicRecord), spec) : target
+            return (record, target.id)
         }
     }
 }
@@ -116,7 +121,7 @@ extension RemindersPublicWriteCoordinator {
         return RemindersPhase0.locationAlarm(try await geocoder.resolveGeofence(input))
     }
 
-    func resolveTarget(_ request: ReminderUpdateRequest) async throws -> ReminderRecord {
+    func resolveTarget(_ request: ReminderUpdateRequest) async throws -> ResolvedReminderTarget {
         var listId: String?
         if let list = request.list { listId = try await scopedList(list, account: request.account).id }
         let items = try await run { try $0.reminders(includeCompleted: true) }
@@ -124,23 +129,19 @@ extension RemindersPublicWriteCoordinator {
             (listId == nil || item.listId == listId) && (request.account == nil || item.account == request.account)
                 && (request.targetId != nil || policy.allows(.init(id: item.listId, title: item.listTitle)))
         }
-        let target: ReminderRecord
-        do {
-            target = try RemindersWriteTargets.reminder(
+        let target = try await run { [listId] _ in
+            var index = RemindersSplitIdentityIndex(items: scoped, privateStore: privateStore)
+            if let rawId = request.targetId, request.matchTitle == nil {
+                return try index.reminder(id: rawId)
+            }
+            let record = try RemindersWriteTargets.reminder(
                 id: request.targetId, title: request.matchTitle, listId: listId, in: scoped
             )
-        } catch let error as GrannyError where error.code == "not_found" && request.targetId != nil {
-            guard let rawId = request.targetId, let resolved = try await resolveSplitId(rawId, listId: listId),
-                  let alias = resolved.aliasId else { throw error }
-            target = try RemindersWriteTargets.reminder(id: alias, in: scoped)
+            return try index.target(for: record)
         }
-        try policy.requireAllowed(.init(id: target.listId, title: target.listTitle, account: target.account))
+        let item = target.publicRecord
+        try policy.requireAllowed(.init(id: item.listId, title: item.listTitle, account: item.account))
         return target
-    }
-
-    func resolveSplitId(_ rawId: String, listId: String?) async throws -> (nativeId: String, aliasId: String?)? {
-        guard let privateStore else { return nil }
-        return try await run { _ in try? privateStore.resolveCanonicalAndAliasIds(rawId, listId: listId) }
     }
 
     func output(
@@ -162,7 +163,7 @@ extension RemindersPublicWriteCoordinator {
 
     private func enrichedBeforeState(_ target: ReminderRecord, needsPrivate: Bool) async throws -> ReminderRecord {
         guard needsPrivate, let privateStore else { return target }
-        return try await run { _ in (try? privateStore.reminderDetails(target)) ?? target }
+        return try await run { _ in (try? privateStore.checkedDetails(target)) ?? target }
     }
 
     private func validatePreAccessCreate(_ request: ReminderCreateRequest, hasDue: Bool) throws {

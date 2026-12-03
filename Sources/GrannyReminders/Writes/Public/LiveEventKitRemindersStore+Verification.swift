@@ -3,6 +3,24 @@ import Foundation
 import GrannyCore
 
 extension LiveEventKitRemindersStore {
+    func verifyCompletion(_ completed: Bool, before: ReminderRecord, saved: ReminderRecord) throws {
+        guard saved.id == before.id, saved.listId == before.listId else {
+            throw unverified(before.id, detail: "completion readback returned a different Reminder or list")
+        }
+        if saved.completed == completed { return }
+
+        // A recurring occurrence can be completed while the same Reminder is already open for its next date.
+        let dates = RemindersReadDates(timeZone: .current)
+        func advanced(_ old: String?, _ new: String?) -> Bool {
+            guard let earlier = old.flatMap(dates.parse), let later = new.flatMap(dates.parse) else { return false }
+            return later > earlier
+        }
+        guard completed, !before.completed, before.recurrence != nil,
+              advanced(before.dueDate, saved.dueDate) || advanced(before.startDate, saved.startDate) else {
+            throw unverified(before.id, detail: "completion state did not persist")
+        }
+    }
+
     func verifyCreated(
         _ draft: PublicReminderWriteSpec, record: ReminderRecord, persisted: EKReminder
     ) throws {
@@ -76,27 +94,21 @@ extension LiveEventKitRemindersStore {
     }
 
     private func containsAlarms(_ expected: [ReminderAlarmRecord], in actual: [ReminderAlarmRecord]) -> Bool {
-        expected.allSatisfy { wanted in actual.contains { alarmMatches(wanted, actual: $0) } }
+        expected.allSatisfy { wanted in actual.contains { ReminderReadbackMatching.alarm(wanted, actual: $0) } }
     }
 
-    private func alarmMatches(_ expected: ReminderAlarmRecord, actual: ReminderAlarmRecord) -> Bool {
-        guard expected.kind == actual.kind else { return false }
-        switch expected.kind {
-        case "relative":
-            return expected.relativeOffsetSeconds == actual.relativeOffsetSeconds
-        case "location":
-            return expected.proximity == actual.proximity
-                && abs((expected.latitude ?? 0) - (actual.latitude ?? 0)) < 0.0001
-                && abs((expected.longitude ?? 0) - (actual.longitude ?? 0)) < 0.0001
-        default:
-            return expected.absoluteDate == actual.absoluteDate
-        }
-    }
-
-    private func matchesDate(_ expected: ParsedReminderDate?, actual: DateComponents?) -> Bool {
+    func matchesDate(_ expected: ParsedReminderDate?, actual: DateComponents?) -> Bool {
         guard let expected else { return actual == nil }
         guard let actual else { return false }
         let exp = expected.components
+        if !expected.isAllDay {
+            guard actual.hour != nil else { return false }
+            var components = actual
+            components.calendar = components.calendar ?? Calendar(identifier: .gregorian)
+            components.timeZone = actual.timeZone ?? .current
+            guard let persisted = components.date else { return false }
+            return floor(persisted.timeIntervalSince1970) == floor(expected.date.timeIntervalSince1970)
+        }
         return actual.year == exp.year && actual.month == exp.month && actual.day == exp.day
             && actual.hour == exp.hour && actual.minute == exp.minute
             && (actual.second ?? 0) == (exp.second ?? 0)

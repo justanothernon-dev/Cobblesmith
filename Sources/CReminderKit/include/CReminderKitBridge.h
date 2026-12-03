@@ -317,6 +317,18 @@ NS_SWIFT_NAME(CRKReminderBridge)
 @end
 
 @interface CRKReminderBridge (REMPrivateOperations)
+/// Identity on the exact EventKit object returned by post-save readback.
++ (nullable NSString *)nativeUUIDOfSavedEventKitReminder:(id)reminder error:(NSError **)error
+    NS_SWIFT_NAME(nativeUUID(ofSavedEventKitReminder:));
+/// Returns all persisted Early Reminder intervals from the supplied Reminder and its store.
++ (nullable NSArray<NSDictionary<NSString *, NSNumber *> *> *)earlyReminderDeltasForReminder:(id)item
+                                                                                     inStore:(id)store
+                                                                                       error:(NSError **)error
+    NS_SWIFT_NAME(earlyReminderDeltas(for:in:));
+/// Pure order calculation shared by previews and writes.
++ (nullable NSArray<NSString *> *)orderedIDs:(NSArray<NSString *> *)ids moving:(NSString *)target
+                                     before:(nullable NSString *)before after:(nullable NSString *)after
+                                      first:(BOOL)first last:(BOOL)last error:(NSError **)error;
 - (nullable NSArray<NSDictionary<NSString *, id> *> *)shareesInListUUID:(NSString *)listUUID error:(NSError **)error;
 - (nullable CRKListDTO *)updateListMetadata:(NSString *)uuid group:(nullable NSString *)group
                                  clearGroup:(BOOL)clear appearance:(nullable CRKListAppearanceSpec *)appearance
@@ -326,9 +338,19 @@ NS_SWIFT_NAME(CRKReminderBridge)
 - (nullable NSArray<CRKSmartListDTO *> *)fetchSmartListsWithError:(NSError **)error;
 - (nullable NSArray<CRKTemplateDTO *> *)fetchTemplatesWithError:(NSError **)error;
 
+/// Resolve a newly saved public Reminder before constructing a native mutation plan.
+- (nullable NSDictionary<NSString *, NSString *> *)identityForPublicReminderUUID:(NSString *)uuid
+                                                                      inListUUID:(nullable NSString *)listUUID
+                                                                           error:(NSError **)error;
+/// Fetch a known native UUID without reinterpreting it as another Reminder's alias.
 - (nullable CRKReminderDTO *)fetchReminderByUUID:(NSString *)reminderUUID
                                       inListUUID:(nullable NSString *)listUUID
                                            error:(NSError * _Nullable * _Nullable)error;
+/// Maps calendar-item aliases to native Reminder UUIDs within each requested list.
+- (nullable NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *)nativeUUIDsInListUUIDs:(NSArray<NSString *> *)listUUIDs
+                                                                                             exactUUID:(nullable NSString *)exact
+                                                                                  publicMatchListUUIDs:(NSArray<NSString *> *)publicLists
+                                                                                                 error:(NSError **)error;
 - (nullable NSArray<CRKDeletedReminderDTO *> *)fetchDeletedRemindersWithError:(NSError * _Nullable * _Nullable)error;
 - (nullable NSArray<CRKSectionDTO *> *)fetchSectionsInListUUID:(NSString *)listUUID
                                                          error:(NSError * _Nullable * _Nullable)error;

@@ -54,29 +54,44 @@ public enum RemindersIdentifier {
         _ raw: String,
         candidates: [GrannyCandidate]
     ) throws -> String {
-        let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let exact = normalizeUUID(query)
-        let prefix = query.replacingOccurrences(of: "-", with: "")
-        let isHexPrefix = prefix.count >= 8 && prefix.allSatisfy { $0.isASCII && $0.isHexDigit }
-        guard exact != nil || isHexPrefix else {
-            throw GrannyError(code: "invalid_identifier", message: "Expected a UUID or at least eight hex digits.",
-                              exitCode: .usageError)
+        let query = try Query(raw)
+        let match = try query.resolve(in: candidates, id: \.id, nativeId: { _ in nil }, candidate: { $0 })
+        return normalizeUUID(match.id) ?? match.id
+    }
+
+    struct Query {
+        let exact: String?
+        private let prefix: String
+
+        init(_ raw: String) throws {
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            exact = normalizeUUID(text)
+            let compact = text.replacingOccurrences(of: "-", with: "")
+            prefix = compact.uppercased()
+            guard exact != nil || (compact.count >= 8 && compact.allSatisfy { $0.isASCII && $0.isHexDigit }) else {
+                throw GrannyError(code: "invalid_identifier", message: "Expected a UUID or at least eight hex digits.",
+                                  exitCode: .usageError)
+            }
         }
-        let uppercasePrefix = prefix.uppercased()
-        let matches = candidates.compactMap { candidate -> (GrannyCandidate, String)? in
-            guard let uuid = normalizeUUID(candidate.id) else { return nil }
-            if let exact { return uuid == exact ? (candidate, uuid) : nil }
-            let compact = uuid.replacingOccurrences(of: "-", with: "")
-            return compact.hasPrefix(uppercasePrefix) ? (candidate, uuid) : nil
+
+        private func matches(_ raw: String?) -> Bool {
+            guard let raw, let uuid = normalizeUUID(raw) else { return false }
+            if let exact { return uuid == exact }
+            return uuid.replacingOccurrences(of: "-", with: "").hasPrefix(prefix)
         }
-        guard let first = matches.first else {
-            throw GrannyError(code: "not_found", message: "No matching Reminders identifier.", exitCode: .notFound)
+
+        func resolve<T>(in records: [T], id: KeyPath<T, String>, nativeId: (T) -> String?,
+                        candidate: (T) -> GrannyCandidate) throws -> T {
+            let found = records.filter { matches($0[keyPath: id]) || matches(nativeId($0)) }
+            guard let first = found.first else {
+                throw GrannyError(code: "not_found", message: "No matching Reminders identifier.", exitCode: .notFound)
+            }
+            guard found.count == 1 else {
+                throw GrannyError(code: "ambiguous_target", message: "Multiple Reminders identifiers match.",
+                                  exitCode: .ambiguousTarget, candidates: found.map(candidate))
+            }
+            return first
         }
-        guard matches.count == 1 else {
-            throw GrannyError(code: "ambiguous_target", message: "Multiple Reminders identifiers match.",
-                              exitCode: .ambiguousTarget, candidates: matches.map(\.0))
-        }
-        return first.1
     }
 }
 

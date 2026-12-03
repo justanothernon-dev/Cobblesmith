@@ -12,7 +12,7 @@ extension RemindersCLI {
         @Option(help: "Source Reminder List.") var fromList: String?
         @Option(help: "Destination Reminder List.") var toList: String
         @Option(help: "Destination account.") var account: String?
-        @Option(help: "Destination Section.") var section: String?
+        @Option(name: [.long, .customLong("to-section")], help: "Destination Section.") var section: String?
         @Flag(help: "Allow clone-and-delete across shared lists or active assignees.") var allowCopy = false
         @Flag(help: "Preview without moving.") var dryRun = false
         func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {

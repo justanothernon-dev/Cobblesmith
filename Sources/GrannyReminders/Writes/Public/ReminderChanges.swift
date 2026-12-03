@@ -9,6 +9,7 @@ struct ReminderReceiptDraft: Sendable {
     let schedule: ReminderSchedule
     let changes: [ReminderFieldChange]
     var publicFields: [String] = []
+    var nativeId: String?
 
     func receipt(record: ReminderRecord?, dryRun: Bool) -> ReminderWriteReceipt {
         ReminderWriteReceipt(
@@ -23,6 +24,16 @@ struct ReminderReceiptDraft: Sendable {
 
 /// Field diffs reported on Reminder Write Receipts.
 enum ReminderChanges {
+    static func completion(_ requested: Bool, before: ReminderRecord, saved: ReminderRecord) -> [ReminderFieldChange] {
+        if saved.completed == requested {
+            return [.init(field: "completed", before: String(before.completed), after: String(saved.completed))]
+        }
+        return [
+            ReminderFieldChange(field: "due", before: before.dueDate, after: saved.dueDate),
+            ReminderFieldChange(field: "start", before: before.startDate, after: saved.startDate)
+        ].filter { $0.before != $0.after }
+    }
+
     static func create(_ spec: PublicReminderWriteSpec, listTitle: String?) -> [ReminderFieldChange] {
         let fields: [(String, String?)] = [
             ("title", spec.title), ("list", listTitle ?? "default list"), ("notes", spec.notes),

@@ -5,10 +5,11 @@ import GrannyCore
 extension RemindersPublicWriteCoordinator {
     func move(_ request: ReminderMoveRequest) async throws -> RemindersWriteOutput {
         try await requireAccess()
-        let target = try await resolveTarget(
+        let resolved = try await resolveTarget(
             .init(
                 targetId: request.targetId, matchTitle: request.matchTitle,
                 list: request.fromList))
+        let target = resolved.publicRecord
         let source = try await scopedList(target.listId)
         let destination = try await scopedList(request.toList, account: request.toAccount)
         guard source.id != destination.id else {
@@ -17,7 +18,7 @@ extension RemindersPublicWriteCoordinator {
         guard let privateStore else { throw RemindersPhase0.privateWriteUnavailable(["move"]) }
         return try await run { store in
             try privateStore.preflightCapabilities(.coreStoreReads)
-            let item = try privateStore.reminderDetails(target)
+            let item = try privateStore.checkedDetails(resolved.nativeRecord)
             let from = try privateStore.listDetails(source)
             let dest = try privateStore.listDetails(destination)
             guard let account = from.accountId ?? from.account, account == (dest.accountId ?? dest.account) else {
@@ -31,7 +32,7 @@ extension RemindersPublicWriteCoordinator {
             let clone = shared || item.parentId != nil || !item.subtasks.isEmpty || item.openSubtaskCount > 0
             try privateStore.preflightCapabilities(clone ? [.listReparent, .subtasks] : .listReparent)
             let section = try request.toSection.map {
-                try privateStore.preflightCapabilities(.sectionMembership)
+                try privateStore.preflightCapabilities([.sections, .sectionMembership])
                 return try Self.match($0, in: privateStore.sections(listId: dest.id), id: \.id, title: \.title).id
             }
             let method = clone ? "clone_delete" : "in_place"
@@ -44,7 +45,7 @@ extension RemindersPublicWriteCoordinator {
                             dryRun: true, moveMethod: method)
                     ], dryRun: true)
             }
-            let subject = MoveSubject(item: item, publicId: target.id)
+            let subject = MoveSubject(item: item, writeId: try store.writeIdentifier(for: target))
             if clone {
                 return try cloneAndDelete(
                     subject, to: dest, section: section, store: store, privateStore: privateStore)
@@ -57,7 +58,7 @@ extension RemindersPublicWriteCoordinator {
 
     private struct MoveSubject {
         let item: ReminderRecord
-        let publicId: String
+        let writeId: String
     }
 
     private func moveInPlace(_ subject: MoveSubject, dest: ReminderListRecord, section: String?,
@@ -66,17 +67,21 @@ extension RemindersPublicWriteCoordinator {
         let item = subject.item
         var moved: ReminderRecord
         do {
-            moved = try store.moveReminderInPlace(id: subject.publicId, toListId: dest.id)
+            moved = try store.moveReminderInPlace(id: subject.writeId, toListId: dest.id)
         } catch where Self.isPostDispatchUncertain(error) {
             return uncertain(action: "move", id: item.id, committed: [], failed: ["move"], error: error)
         }
-        guard moved.id == subject.publicId || moved.id == item.id, moved.listId == dest.id else {
-            return uncertain(action: "move", id: item.id, committed: ["move"], failed: ["readback"],
-                             error: Self.moveMismatch)
+        do {
+            guard moved.listId == dest.id else { throw Self.moveMismatch }
+            let native = try privateStore.checkedDetails(moved.merging(privateFields: moved, nativeId: item.id))
+            guard native.id == item.id, native.listId == dest.id else { throw Self.moveMismatch }
+            moved = moved.merging(privateFields: native)
+        } catch {
+            return uncertain(action: "move", id: item.id, committed: ["move"], failed: ["readback"], error: error)
         }
         if let section {
             do {
-                let plan = PrivateReminderMutationPlan(reminderId: moved.id, listId: dest.id, sectionId: section)
+                let plan = PrivateReminderMutationPlan(reminderId: item.id, listId: dest.id, sectionId: section)
                 let saved = try privateStore.applyReminderMutation(plan)
                 try plan.verify(saved)
                 moved = moved.merging(privateFields: saved)
@@ -89,7 +94,7 @@ extension RemindersPublicWriteCoordinator {
             "move",
             [
                 .init(
-                    action: "move", id: moved.id, listId: dest.id, moveMethod: "in_place",
+                    action: "move", id: item.id, listId: dest.id, moveMethod: "in_place",
                     reminder: moved)
             ], dryRun: false)
     }
@@ -132,7 +137,7 @@ extension RemindersPublicWriteCoordinator {
             }
         }
         do {
-            try store.deleteReminder(id: subject.publicId)
+            try store.deleteReminder(id: subject.writeId)
         } catch {
             let committed = section == nil ? ["clone"] : ["clone", "section"]
             return uncertain(
@@ -151,13 +156,17 @@ extension RemindersPublicWriteCoordinator {
     func normalizedPlacement(_ placement: ReminderPlacementSpec, item: String?, parent: String?,
                              listId: String, items: [ReminderRecord]) throws -> ReminderPlacementSpec {
         guard let raw = placement.beforeId ?? placement.afterId else { return placement }
-        let sibling = try RemindersWriteTargets.reminder(id: raw, in: items.filter { $0.listId == listId })
-        guard sibling.id != item, let privateStore,
-              try privateStore.reminderDetails(sibling).parentId == parent else {
+        var index = RemindersSplitIdentityIndex(
+            items: items.filter { $0.listId == listId }, privateStore: privateStore
+        )
+        let sibling = try index.reminder(id: raw).nativeRecord
+        // Native ordering compares native sibling UUIDs, so the anchor leaves here as its native identifier.
+        guard sibling.id != item, let anchor = try privateStore?.checkedDetails(sibling),
+              anchor.id != item, anchor.parentId == parent else {
             throw RemindersPhase0.usage("invalid_placement", "Choose a different sibling in the same list.")
         }
-        return .init(beforeId: placement.beforeId != nil ? sibling.id : nil,
-                     afterId: placement.afterId != nil ? sibling.id : nil)
+        return .init(beforeId: placement.beforeId != nil ? anchor.id : nil,
+                     afterId: placement.afterId != nil ? anchor.id : nil)
     }
 
     func reorder(_ request: ReminderReorderRequest) async throws -> RemindersWriteOutput {
@@ -166,9 +175,9 @@ extension RemindersPublicWriteCoordinator {
         let target = try await resolveTarget(
             .init(
                 targetId: request.targetId, matchTitle: request.matchTitle,
-                list: request.list))
+                list: request.list)).nativeRecord
         let placement = try await run { store in
-            let parent = try privateStore?.reminderDetails(target).parentId
+            let parent = try privateStore?.checkedDetails(target).parentId
             return try normalizedPlacement(request.placement, item: target.id, parent: parent, listId: target.listId,
                                            items: store.reminders(includeCompleted: true))
         }

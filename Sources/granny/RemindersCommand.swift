@@ -71,8 +71,8 @@ extension RemindersWriteCommandProtocol {
             meta: result.meta,
             results: result.results,
             exitCode: result.exitCode,
-            preservingFalseFor: ["dryRun", "deleted", "retrySafe"],
-            preservingEmptyArraysFor: []
+            preservingFalseFor: RemindersWriteOutput.preservedFalseKeys,
+            preservingEmptyArraysFor: ["committedFields"]
         )
     }
 }
