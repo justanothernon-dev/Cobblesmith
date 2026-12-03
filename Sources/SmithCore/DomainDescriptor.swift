@@ -35,6 +35,23 @@ public struct DomainAuthorizeOutcome: Sendable, Equatable {
     }
 }
 
+/// Passive runtime diagnostic payload contributed by a registered Apple domain to `cobble doctor`.
+public struct DomainDoctorDiagnostic: Sendable, Equatable {
+    public let key: String
+    public let payload: Data?
+    public let remediations: [String]
+
+    public init(
+        key: String,
+        payload: Data? = nil,
+        remediations: [String] = []
+    ) {
+        self.key = key
+        self.payload = payload
+        self.remediations = remediations
+    }
+}
+
 /// Self-registration descriptor declared by each Apple domain module.
 public struct DomainDescriptor: Sendable {
     public let id: String
@@ -46,6 +63,7 @@ public struct DomainDescriptor: Sendable {
         -> [DomainAuthorizeOutcome])?
     public let validateConfig: (@Sendable (Data, URL) throws -> Void)?
     public let makeWarmService: (@Sendable () -> any Sendable)?
+    public let inspectDiagnostics: (@Sendable (DoctorExecutionMode, any SystemEnvironment) -> [DomainDoctorDiagnostic])?
 
     public init(
         id: String,
@@ -59,7 +77,10 @@ public struct DomainDescriptor: Sendable {
             DoctorExecutionMode, any SystemEnvironment
         ) throws -> [DomainAuthorizeOutcome])? = nil,
         validateConfig: (@Sendable (Data, URL) throws -> Void)? = nil,
-        makeWarmService: (@Sendable () -> any Sendable)? = nil
+        makeWarmService: (@Sendable () -> any Sendable)? = nil,
+        inspectDiagnostics: (@Sendable (
+            DoctorExecutionMode, any SystemEnvironment
+        ) -> [DomainDoctorDiagnostic])? = nil
     ) {
         self.id = id
         self.writeLane = writeLane
@@ -69,6 +90,7 @@ public struct DomainDescriptor: Sendable {
         self.authorizePermissions = authorizePermissions
         self.validateConfig = validateConfig
         self.makeWarmService = makeWarmService
+        self.inspectDiagnostics = inspectDiagnostics
     }
 }
 
@@ -98,31 +120,5 @@ public final class DomainRegistry: Sendable {
         entries.withLock { dict in
             dict.keys.sorted().compactMap { dict[$0] }
         }
-    }
-}
-
-public extension PermissionSummary {
-    init(_ entries: [String: String]) {
-        self.init(
-            contacts: .granted,
-            fullDiskAccess: .granted,
-            accessibility: .granted,
-            automation: .onDemand
-        )
-    }
-}
-
-public extension DoctorService {
-    init(
-        environment: any SystemEnvironment = LiveSystemEnvironment(),
-        registry: DomainRegistry
-    ) {
-        self.init(environment: environment)
-    }
-}
-
-public extension SmithConfigLoader {
-    static func load(from url: URL?, registry: DomainRegistry) throws -> SmithConfig {
-        try load(from: url)
     }
 }

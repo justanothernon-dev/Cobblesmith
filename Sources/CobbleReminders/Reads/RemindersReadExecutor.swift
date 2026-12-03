@@ -114,7 +114,7 @@ struct RemindersReadExecutor {
     }
 
     func deleted() throws -> RemindersReadOutput<DeletedReminderRecord> {
-        guard (permissions?().reminders ?? LiveSystemEnvironment.remindersAuthorizationStatus()) == .granted else {
+        guard (permissions?().reminders ?? CobbleRemindersDomain.authorizationStatus()) == .granted else {
             throw Self.remindersRequired()
         }
         let reader = deletedReader
@@ -150,7 +150,7 @@ struct RemindersReadExecutor {
            (nonAccessError as? SmithError)?.code != "reminders_store_access_denied" {
             throw nonAccessError
         }
-        guard (grants?.reminders ?? LiveSystemEnvironment.remindersAuthorizationStatus()) == .granted else {
+        guard (grants?.reminders ?? CobbleRemindersDomain.authorizationStatus()) == .granted else {
             throw Self.remindersRequired()
         }
         let remediation = "Grant Full Disk Access to Cobblesmith.app in System Settings and retry."

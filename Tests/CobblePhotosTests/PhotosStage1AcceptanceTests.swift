@@ -32,9 +32,11 @@ extension CobblePhotosSuite.PhotosStage1AcceptanceTests {
 
     @Test("Doctor passively checks Photos Read/Write status and authorize prompts only when not_determined")
     func doctorAndAuthorizePhotosPermissions() throws {
+        let registry = DomainRegistry(descriptors: [CobblePhotosDomain.descriptor])
         let grantedEnv = FixtureSystemEnvironment(snapshot: Stage1Support.makeSnapshot(photos: .granted),
                                                   isInteractiveTTY: true)
-        let healthy = try DoctorService(environment: grantedEnv).evaluate(executionMode: .permissionHost)
+        let healthy = try DoctorService(environment: grantedEnv, registry: registry)
+            .evaluate(executionMode: .permissionHost)
         #expect(grantedEnv.requestPhotosCallCount == 0)
         #expect(healthy.healthy == true)
         #expect(healthy.permissions.photos == .granted)
@@ -46,7 +48,8 @@ extension CobblePhotosSuite.PhotosStage1AcceptanceTests {
                 isInteractiveTTY: true,
                 photosAfterPrompt: status == .notDetermined ? .granted : status
             )
-            let doctor = try DoctorService(environment: env).evaluate(executionMode: .permissionHost)
+            let doctor = try DoctorService(environment: env, registry: registry)
+                .evaluate(executionMode: .permissionHost)
             #expect(env.requestPhotosCallCount == 0)
             #expect(doctor.healthy == false)
             #expect(doctor.permissions.photos == status)
@@ -55,7 +58,8 @@ extension CobblePhotosSuite.PhotosStage1AcceptanceTests {
                 #expect(doctor.remediations.contains { $0.contains("cobble authorize") })
             }
 
-            let auth = try AuthorizeService(environment: env).authorize(executionMode: .permissionHost)
+            let auth = try AuthorizeService(environment: env, registry: registry)
+                .authorize(executionMode: .permissionHost)
             if status == .notDetermined {
                 #expect(env.requestPhotosCallCount == 1 && auth.photosPrompted == true && auth.after.photos == .granted)
                 #expect(!auth.manualSteps.contains { $0.localizedCaseInsensitiveContains("photos") })
