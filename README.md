@@ -22,9 +22,9 @@ Both install routes deliver the Shipped Skills `calendar`, `contacts`, `mail`, `
 
 <!-- markdownlint-disable MD033 -->
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/wave1-stack-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/wave1-stack-light.svg" />
-  <img alt="Cobblesmith Wave 1 architecture overview" src="docs/assets/wave1-stack-light.svg" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cobblesmith-architecture-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/cobblesmith-architecture-light.svg" />
+  <img alt="Cobblesmith architecture overview across seven Apple domains, Permission Host v2, SmithCore, and the cobble CLI" src="docs/assets/cobblesmith-architecture-light.svg" />
 </picture>
 <!-- markdownlint-enable MD033 -->
 
