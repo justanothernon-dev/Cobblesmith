@@ -5,6 +5,13 @@ import SmithIdentity
 public enum MailOperation: Equatable, Sendable {
     case accounts, mailboxes(path: String?), search(String), threads, drafts
 
+    case get(String, wrap: Bool), read(String, limit: Int, wrap: Bool), thread(String, wrap: Bool)
+    case draft(String, wrap: Bool), saveAttachment(MailAttachmentRequest)
+
+    public var queryAccount: String? {
+        searchText.flatMap { (try? MailSearchQuery($0))?.accounts.first }
+    }
+
     var command: String {
         switch self {
         case .accounts: "mail accounts"
@@ -12,6 +19,11 @@ public enum MailOperation: Equatable, Sendable {
         case .search: "mail search"
         case .threads: "mail threads"
         case .drafts: "mail drafts list"
+        case .get: "mail get"
+        case .read: "mail read"
+        case .thread: "mail thread"
+        case .draft: "mail drafts get"
+        case .saveAttachment: "mail attachments save"
         }
     }
 }
@@ -28,27 +40,69 @@ public struct MailReader {
     }
 
     public func read(_ operation: MailOperation, account: String?, allAccounts: Bool) throws -> MailReadResult {
-        let query: MailSearchQuery
-        if case let .search(text) = operation { query = try MailSearchQuery(text) } else { query = MailSearchQuery() }
+        let query = try operation.searchText.map { try MailSearchQuery($0) } ?? MailSearchQuery()
         let requested = [account].compactMap { $0 } + query.accounts
         let accounts = try MailAccounts(config: config, rule: rule, requested: requested,
                                        all: allAccounts, listing: operation == .accounts)
-        let predicate = try MailPredicate(query.filters, contacts: contacts,
-                                          drafts: operation == .drafts)
+        var predicate = try MailPredicate(query.filters, contacts: contacts, drafts: operation.requiresDraft)
         let index = try MailIndex.locate()
-        let result = try index.read { database -> MailReadResult in
+        let limit = try operation.applyTarget(to: &predicate, version: index.version)
+        let (result, attachments) = try index.read { database -> (MailReadResult, [MailIndexedAttachment]) in
             let reader = try MailQueries(database: database, accounts: accounts)
-            let freshness = index.freshness(newest: try reader.newest())
-            let meta = MailResponseMeta(command: operation.command, indexFreshness: freshness)
+            let meta = MailResponseMeta(command: operation.command, indexFreshness: index.freshness(
+                newest: try reader.newest()
+            ))
             switch operation {
-            case .accounts: return .accounts(meta, try reader.accountItems())
-            case let .mailboxes(path): return .mailboxes(meta, try reader.mailboxes(path: path))
-            case .threads: return .threads(meta, try reader.threads())
-            case .drafts, .search: return .emails(meta, try reader.emails(predicate, version: index.version))
+            case .accounts: return (.accounts(meta, try reader.accountItems()), [])
+            case let .mailboxes(path): return (.mailboxes(meta, try reader.mailboxes(path: path)), [])
+            case .threads: return (.threads(meta, try reader.threads()), [])
+            default:
+                let emails = try reader.emails(predicate, version: index.version,
+                                               ascending: operation.oldestFirst, limit: limit)
+                if case .saveAttachment = operation, emails.count == 1, let email = emails.first {
+                    return (.emails(meta, emails), try reader.attachments(for: email.rowID))
+                }
+                return (.emails(meta, emails), [])
             }
         }
         guard case let .emails(meta, emails) = result else { return result }
-        return .emails(meta, try resolveParticipants(in: emails))
+        if operation.requiresSingleEmail { try Self.requireSingleEmail(emails) }
+        let files = MailLocalFiles(versionURL: index.url.deletingLastPathComponent().deletingLastPathComponent())
+        switch operation {
+        case .get, .read, .thread, .draft:
+            let withBodies = try emails.map { try Self.withBody($0, operation: operation, files: files) }
+            return .emails(meta, try resolveParticipants(in: withBodies))
+        case let .saveAttachment(request):
+            let receipt = try files.export(request, email: emails[0], indexed: attachments)
+            return .attachment(meta, [receipt])
+        default:
+            return .emails(meta, try resolveParticipants(in: emails))
+        }
+    }
+
+    private static func requireSingleEmail(_ emails: [MailEmailItem]) throws {
+        if emails.isEmpty {
+            throw SmithError(code: "email_not_found", message: "No Email matches in the selected Mail Accounts.",
+                             exitCode: .notFound)
+        }
+        guard emails.count == 1 else {
+            throw SmithError(code: "ambiguous_email", message: "Multiple Emails match. Use a store-qualified Email ID.",
+                             exitCode: .usageError)
+        }
+    }
+
+    private static func withBody(
+        _ email: MailEmailItem, operation: MailOperation, files: MailLocalFiles
+    ) throws -> MailEmailItem {
+        let message = try files.message(email, at: files.buckets(for: email))
+        let body = MailBody(content: message?.content, partial: message?.partial == true)
+        if operation.requiresSingleEmail, message == nil { throw MailLocalError.bodyMissing }
+        var updated = email
+        updated.subject = message?.content.subject ?? updated.subject.map(MailMIMEText.header)
+        updated.body = operation.wrapsBody ? body.text.map(MailBody.fenced) : body.text
+        updated.bodyState = body.state
+        updated.bodyDownloaded = body.downloaded
+        return updated
     }
 
     private func resolveParticipants(in emails: [MailEmailItem]) throws -> [MailEmailItem] {

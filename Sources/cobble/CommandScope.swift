@@ -25,9 +25,10 @@ enum CommandScope {
         let declared = (command as? any ScopeLevelDeclaring)?.scopeLevel
         let isLaneWrite = (command as? any WarmHostCommand)?.executionLane.isSerializedWrite == true
         let level = declared ?? (isLaneWrite ? "rw" : "r")
+        let mail = command as? any MailReadCommand
+        let account = mail.map { $0.selection.account ?? $0.operation.queryAccount } ?? requestedAccount(arguments)
         return ScopeAccessRequest(domainId: descriptor.id, requiredLevel: level,
-                                  requestedAccount: requestedAccount(arguments),
-                                  allowAccountScopedEnumeration: command is any MailReadCommand)
+                                  requestedAccount: account, allowAccountScopedEnumeration: mail != nil)
     }
 
     /// Applies the caller's `COBBLE_SCOPE_TOKEN` before any routing, so `--direct` cannot bypass it.

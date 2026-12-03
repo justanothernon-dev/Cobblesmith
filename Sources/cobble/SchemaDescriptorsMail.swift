@@ -26,12 +26,23 @@ extension SchemaCatalog {
     static var mailTargets: [SchemaTargetDescriptor] {
         let person = Field.object(properties: ["handle": Field.string(), "displayName": Field.string()],
                                   required: ["handle"])
-        let email = Field.object(properties: [
+        let emailProperties: [String: JSONValue] = [
             "account": Field.string(), "emailId": Field.string(), "internetMessageId": Field.string(),
             "subject": Field.string(), "summary": Field.string(), "dateReceived": Field.string(),
             "read": Field.boolean(), "flagged": Field.boolean(), "sender": person,
             "recipients": Field.array(items: person)
-        ], required: ["account", "emailId", "read", "flagged"])
+        ]
+        let emailRequired = ["account", "emailId", "read", "flagged"]
+        let email = Field.object(properties: emailProperties, required: emailRequired)
+        var bodyProperties = emailProperties
+        bodyProperties["body"] = Field.string()
+        bodyProperties["bodyDownloaded"] = Field.boolean()
+        bodyProperties["bodyState"] = Field.string(enumValues: ["complete", "partialAttachments", "bodyNotDownloaded"])
+        let body = Field.object(properties: bodyProperties, required: emailRequired + ["bodyDownloaded", "bodyState"])
+        let attachment = Field.object(properties: [
+            "account": Field.string(), "emailId": Field.string(), "name": Field.string(),
+            "part": Field.string(), "path": Field.string(), "bytesWritten": Field.integer()
+        ], required: ["account", "emailId", "part", "path", "bytesWritten"])
         let mailbox = Field.object(properties: [
             "account": Field.string(), "path": Field.string(), "kind": Field.string(enumValues: ["physical", "label"]),
             "totalCount": Field.integer(), "unreadCount": Field.integer()
@@ -43,7 +54,8 @@ extension SchemaCatalog {
             "newestDateReceived": Field.string()
         ], required: ["account", "threadId", "emailCount"])
         let items = ["accounts": account, "mailboxes": mailbox, "mailboxes.get": mailbox,
-                     "threads": thread, "drafts.list": email, "search": email]
+                     "threads": thread, "drafts.list": email, "search": email, "get": body,
+                     "read": body, "thread": body, "drafts.get": body, "attachments.save": attachment]
         let meta = Field.object(properties: ["command": Field.string(), "version": Field.string(),
                                              "commit": Field.string(), "indexFreshness": freshness],
                                 required: ["command", "indexFreshness"])
@@ -51,7 +63,7 @@ extension SchemaCatalog {
             let id = "mail." + name
             let title = "cobble " + id.replacingOccurrences(of: ".", with: " ")
             return SchemaTargetDescriptor(id: id, kind: "command", title: title) {
-                Field.envelope(id: id, title: title, description: "Account-scoped Apple Mail metadata.",
+                Field.envelope(id: id, title: title, description: "Account-scoped Apple Mail results.",
                                meta: meta, item: item)
             }
         }

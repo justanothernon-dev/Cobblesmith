@@ -1,12 +1,14 @@
 import ArgumentParser
 import CobbleMail
+import Foundation
 import SmithCore
 
 struct MailCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "mail", abstract: "Read local Apple Mail metadata.",
+        commandName: "mail", abstract: "Read local Apple Mail.",
         subcommands: [MailAccountsCommand.self, MailboxesCommand.self, MailSearchCommand.self,
-                      MailThreadsCommand.self, MailDraftsCommand.self])
+                      MailThreadsCommand.self, MailDraftsCommand.self, MailGetCommand.self,
+                      MailReadBodiesCommand.self, MailThreadCommand.self, MailAttachmentsCommand.self])
 }
 
 struct MailSelection: ParsableArguments {
@@ -17,16 +19,21 @@ struct MailSelection: ParsableArguments {
 protocol MailReadCommand: WarmHostCommand {
     var selection: MailSelection { get }
     var operation: MailOperation { get }
+    func operation(host: WarmHostInvocation) throws -> MailOperation
 }
 
 extension MailReadCommand {
+    func operation(host: WarmHostInvocation) throws -> MailOperation { operation }
+
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment,
                   host: WarmHostInvocation?) throws -> PermissionHostOneShotResult {
         guard let host else { throw SmithError.directNotAllowed(domainId: "mail") }
         let reader = MailReader(config: host.context.config, rule: host.context.scopeRule,
                                 resolver: host.services.contactResolver)
-        let result = try reader.read(operation, account: selection.account, allAccounts: selection.allAccounts)
+        let result = try reader.read(operation(host: host), account: selection.account,
+                                     allAccounts: selection.allAccounts)
         switch result {
+        case let .attachment(meta, items): return try render(meta: meta, results: items, exitCode: .success)
         case let .accounts(meta, items): return try render(meta: meta, results: items, exitCode: .success)
         case let .mailboxes(meta, items): return try render(meta: meta, results: items, exitCode: .success)
         case let .emails(meta, items): return try render(meta: meta, results: items, exitCode: .success)
@@ -75,10 +82,74 @@ struct MailThreadsCommand: MailReadCommand {
 
 struct MailDraftsCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "drafts", abstract: "Inspect Drafts.",
-                                                   subcommands: [List.self])
+                                                   subcommands: [List.self, Get.self])
     struct List: MailReadCommand {
         @OptionGroup var options: CobbleOptions
         @OptionGroup var selection: MailSelection
         var operation: MailOperation { .drafts }
+    }
+
+    struct Get: MailReadCommand {
+        @OptionGroup var options: CobbleOptions
+        @OptionGroup var selection: MailSelection
+        @Argument(help: "Draft Email ID or Message-ID.") var draftId: String
+        @Flag(help: "Fence the untrusted Email body.") var wrapUntrusted = false
+        var operation: MailOperation { .draft(draftId, wrap: wrapUntrusted) }
+    }
+}
+
+struct MailGetCommand: MailReadCommand {
+    static let configuration = CommandConfiguration(commandName: "get", abstract: "Read one local Email body.")
+    @OptionGroup var options: CobbleOptions
+    @OptionGroup var selection: MailSelection
+    @Argument(help: "Email ID or Message-ID.") var emailId: String
+    @Flag(help: "Fence the untrusted Email body.") var wrapUntrusted = false
+    var operation: MailOperation { .get(emailId, wrap: wrapUntrusted) }
+}
+
+struct MailReadBodiesCommand: MailReadCommand {
+    static let configuration = CommandConfiguration(commandName: "read",
+                                                   abstract: "Search and read local Email bodies.")
+    @OptionGroup var options: CobbleOptions
+    @OptionGroup var selection: MailSelection
+    @Argument(help: "Mail search operators. Use -- before -in:trash.") var query: [String] = []
+    @Flag(help: "Fence untrusted Email bodies.") var wrapUntrusted = false
+    @Option(help: "Maximum number of Emails to return.") var limit = 20
+    var operation: MailOperation { .read(query.joined(separator: " "), limit: limit, wrap: wrapUntrusted) }
+}
+
+struct MailThreadCommand: MailReadCommand {
+    static let configuration = CommandConfiguration(commandName: "thread", abstract: "Read an Email Thread.")
+    @OptionGroup var options: CobbleOptions
+    @OptionGroup var selection: MailSelection
+    @Argument(help: "Email Thread ID.") var threadId: String
+    @Flag(help: "Fence untrusted Email bodies.") var wrapUntrusted = false
+    var operation: MailOperation { .thread(threadId, wrap: wrapUntrusted) }
+}
+
+struct MailAttachmentsCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "attachments", abstract: "Export local attachments.",
+                                                   subcommands: [Save.self])
+    struct Save: MailReadCommand {
+        @OptionGroup var options: CobbleOptions
+        @OptionGroup var selection: MailSelection
+        @Argument(help: "Email ID or Message-ID.") var emailId: String
+        @Option(help: "Output file path.") var out: String
+        @Option(help: "Attachment filename.") var name: String?
+        @Option(help: "Attachment part ID.") var part: String?
+        var operation: MailOperation { export(to: out) }
+
+        func operation(host: WarmHostInvocation) throws -> MailOperation {
+            guard !out.isEmpty, !out.hasSuffix("/"), !out.contains("\0"),
+                  !out.split(separator: "/").contains("..") else {
+                throw SmithError(code: "unsafe_attachment_destination", message: "Pass a direct output file path.",
+                                 exitCode: .usageError)
+            }
+            return export(to: WarmHostInvocation.resolvePath(out, host: host))
+        }
+
+        private func export(to path: String) -> MailOperation {
+            .saveAttachment(MailAttachmentRequest(emailID: emailId, output: path, name: name, part: part))
+        }
     }
 }

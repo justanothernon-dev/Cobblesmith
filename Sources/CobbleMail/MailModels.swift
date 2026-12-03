@@ -27,17 +27,46 @@ public struct MailParticipant: Codable, Sendable {
 }
 
 public struct MailEmailItem: Encodable, Sendable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = ["read", "flagged"]
+    public static let preservedFalseKeys: Set<String> = ["read", "flagged", "bodyDownloaded"]
+    private enum CodingKeys: String, CodingKey {
+        case account, emailId, internetMessageId, subject, summary, dateReceived, read, flagged, sender, recipients
+        case body, bodyDownloaded, bodyState
+    }
+
+    let rowID: Int64
+    let accountID: String
+    let mailboxPath: String
     let account: String
     let emailId: String
     let internetMessageId: String?
-    let subject: String?
+    var subject: String?
     let summary: String?
     let dateReceived: Date?
     let read: Bool
     let flagged: Bool
     var sender: MailParticipant?
     var recipients: [MailParticipant]
+    var body: String?
+    var bodyDownloaded: Bool?
+    var bodyState: MailBodyState?
+}
+
+enum MailBodyState: String, Encodable, Sendable {
+    case complete, partialAttachments, bodyNotDownloaded
+}
+
+struct MailIndexedAttachment {
+    let part: String
+    let name: String
+}
+
+public struct MailAttachmentReceipt: Encodable, Sendable {
+    let account: String
+    let emailId: String
+    let name: String?
+    let part: String
+    let path: String
+    let bytesWritten: Int
 }
 
 public struct MailThreadItem: Encodable, Sendable {
@@ -48,6 +77,7 @@ public struct MailThreadItem: Encodable, Sendable {
 }
 
 public enum MailReadResult: Sendable {
+    case attachment(MailResponseMeta, [MailAttachmentReceipt])
     case accounts(MailResponseMeta, [MailAccountItem])
     case mailboxes(MailResponseMeta, [MailboxItem])
     case emails(MailResponseMeta, [MailEmailItem])

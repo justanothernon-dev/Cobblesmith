@@ -74,9 +74,20 @@ struct MailQueries {
         }
     }
 
-    func emails(_ predicate: MailPredicate, version: String) throws -> [MailEmailItem] {
+    func attachments(for rowID: Int64) throws -> [MailIndexedAttachment] {
         try query("""
-        SELECT b.account, m.rowid AS id, m.flags, m.date_received,
+        SELECT a.attachment_id, a.name FROM boxes JOIN messages m ON m.mailbox = box_id
+        JOIN attachments a ON a.message = m.rowid WHERE m.rowid = ? ORDER BY a.rowid
+        """, [.integer(rowID)]) { row in
+            MailIndexedAttachment(part: row.string("attachment_id") ?? "", name: row.string("name") ?? "")
+        }
+    }
+
+    func emails(_ predicate: MailPredicate, version: String, ascending: Bool = false,
+                limit: Int? = nil) throws -> [MailEmailItem] {
+        let direction = ascending ? "ASC" : "DESC"
+        return try query("""
+        SELECT b.account, b.account_id, b.path, m.rowid AS id, m.flags, m.date_received,
                coalesce(m.subject_prefix, '') || s.subject AS subject, a.address AS sender, a.comment AS sender_name,
                g.message_id_header AS header, su.summary,
                (SELECT json_group_array(json_object('handle', raddr.address, 'displayName', nullif(raddr.comment, ''))
@@ -87,13 +98,15 @@ struct MailQueries {
         LEFT JOIN addresses a ON a.rowid = m.sender
         LEFT JOIN summaries su ON su.rowid = m.summary
         LEFT JOIN message_global_data g ON g.rowid = m.global_message_id
-        WHERE \(predicate.sql) ORDER BY m.date_received DESC, m.rowid DESC
-        """, predicate.bindings) { row in
+        WHERE \(predicate.sql) ORDER BY m.date_received \(direction), m.rowid \(direction) LIMIT ?
+        """, predicate.bindings + [.integer(Int64(limit ?? -1))]) { row in
             let flags = row.int64("flags") ?? 0
             let participants = try JSONDecoder().decode([MailParticipant].self, from: row.data("people") ?? Data())
+            let id = row.int64("id") ?? 0
             return MailEmailItem(
-                account: row.string("account") ?? "", emailId: "\(version):\(row.int64("id") ?? 0)",
-                internetMessageId: row.string("header")?.trimmingCharacters(in: CharacterSet(charactersIn: "<>")),
+                rowID: id, accountID: row.string("account_id") ?? "", mailboxPath: row.string("path") ?? "",
+                account: row.string("account") ?? "", emailId: "\(version):\(id)",
+                internetMessageId: row.string("header").map(MailMessageContent.normalizedMessageID),
                 subject: row.string("subject"), summary: row.string("summary"),
                 dateReceived: row.double("date_received").map(Date.init(timeIntervalSince1970:)),
                 read: flags & 1 != 0, flagged: flags & 16 != 0,
