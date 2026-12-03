@@ -1,14 +1,14 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
-  "name": "grannyswift",
+  "name": "cobblesmith",
   "version": "0.1.0",
-  "description": "GrannySwift Shipped Skills and guided macOS setup for coding agents.",
-  "owner": { "name": "GrannySwift Contributors" },
+  "description": "Cobblesmith Shipped Skills and guided macOS setup for coding agents.",
+  "owner": { "name": "Cobblesmith Contributors" },
   "plugins": [
     {
-      "name": "granny",
+      "name": "cobble",
       "version": "0.1.0",
-      "description": "GrannySwift Shipped Skills and guided macOS setup.",
+      "description": "Cobblesmith Shipped Skills and guided macOS setup.",
       "source": "./"
     }
   ]

@@ -1,0 +1,257 @@
+import Darwin
+import Foundation
+
+public struct PermissionHostClient: Sendable {
+    public typealias Spawner = @Sendable (PermissionHostPaths) throws -> Void
+
+    private let paths: PermissionHostPaths
+    private let buildCommit: String
+    private let stopDrainMilliseconds: Int
+    private let spawner: Spawner
+
+    public init(paths: PermissionHostPaths = .default(), buildCommit: String = SmithCore.buildCommit,
+                stopDrainMilliseconds: Int = 15_000, spawner: Spawner? = nil) {
+        self.paths = paths
+        self.buildCommit = buildCommit
+        self.stopDrainMilliseconds = max(0, stopDrainMilliseconds)
+        self.spawner = spawner ?? LivePermissionHostLauncher.spawnWarmHost
+    }
+
+    private func connectIfRunning(nonblocking: Bool = false) throws -> PermissionHostSocket? {
+        do {
+            return try PermissionHostSocket.connected(to: paths.socketURL, nonblocking: nonblocking)
+        } catch let error as POSIXError where [.ENOENT, .ECONNREFUSED].contains(error.code) {
+            return nil
+        } catch let error as POSIXError where error.code == .ENAMETOOLONG {
+            let environment = ProcessInfo.processInfo.environment
+            let home = paths.homeURL ?? SmithPaths.homeDirectoryURL(environment: environment)
+            let bundle = PermissionHostContext.current(
+                environment: environment,
+                homeDirectoryURL: home
+            ).installedAppBundleURL
+            if let bundle, !FileManager.default.fileExists(atPath: bundle.path) {
+                throw SmithError.permissionHostMissing(expected: bundle.path)
+            }
+            throw SmithError(
+                code: "permission_host_socket_path_too_long",
+                message: "The Permission Host socket path is too long for macOS.",
+                exitCode: .permissionOrGuardBlocked,
+                retrySafe: true
+            )
+        }
+    }
+
+    public func isListening() throws -> Bool { try connectIfRunning(nonblocking: true) != nil }
+
+    private func connectOrLaunch() throws -> PermissionHostSocket {
+        if let peer = try connectIfRunning() { return peer }
+        let launchLock = try acquireLaunchLock()
+        defer { if launchLock >= 0 { close(launchLock) } }
+        if let peer = try connectIfRunning() { return peer }
+        try spawner(paths)
+        let deadline = ContinuousClock.now + .seconds(10)
+        repeat {
+            if let peer = try connectIfRunning() { return peer }
+            Thread.sleep(forTimeInterval: 0.025)
+        } while ContinuousClock.now < deadline
+        throw SmithError(code: "permission_host_start_timeout", message: "The Permission Host did not start.",
+                          exitCode: .permissionOrGuardBlocked, retrySafe: true)
+    }
+
+    /// Serializes cold `open -n Cobblesmith.app` launches across concurrent callers in the same `$HOME`.
+    private func acquireLaunchLock() throws -> Int32 {
+        let dir = try paths.openOwnedDirectory(create: true)
+        defer { close(dir) }
+        let lockPath = paths.directory.appendingPathComponent(".permission-host-launch.lock").path
+        let descriptor = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else { return -1 }
+        if flock(descriptor, LOCK_EX) != 0 {
+            close(descriptor)
+            return -1
+        }
+        return descriptor
+    }
+
+    public func sendOneShot(_ request: PermissionHostWireRequest) async throws -> PermissionHostWireResponse {
+        guard request.kind == .oneShot else { throw POSIXError(.EINVAL) }
+        return try await permissionHostIO {
+            try exchange(request) { try $0.receive(PermissionHostFrame.self) }
+        }
+    }
+
+    public func sendStreaming(_ request: PermissionHostWireRequest, onLine: @escaping @Sendable (String) -> Void,
+                              shouldTerminate: (@Sendable () -> Bool)? = nil) async throws -> Int32 {
+        guard request.kind == .streaming else { throw POSIXError(.EINVAL) }
+        let cancellation = StreamCancellation()
+        return try await withTaskCancellationHandler {
+            try await permissionHostIO {
+                try exchange(request) { peer in
+                    cancellation.attach(peer)
+                    let monitor = shouldTerminate.map { shouldTerminate in
+                        let timer = DispatchSource.makeTimerSource(queue: .global())
+                        timer.schedule(deadline: .now(), repeating: .milliseconds(25))
+                        timer.setEventHandler { if shouldTerminate() { cancellation.cancel() } }
+                        timer.resume()
+                        return timer
+                    }
+                    defer { monitor?.cancel() }
+                    do {
+                        while true {
+                            let frame = try peer.receive(PermissionHostFrame.self)
+                            if case let .line(line) = frame { onLine(line) } else { return frame }
+                        }
+                    } catch {
+                        if cancellation.isCancelled { return .result(.init(exitCode: 0)) }
+                        throw error
+                    }
+                }.exitCode
+            }
+        } onCancel: {
+            cancellation.cancel()
+        }
+    }
+
+    private func exchange(_ request: PermissionHostWireRequest,
+                          receive: (PermissionHostSocket) throws -> PermissionHostFrame)
+        throws -> PermissionHostWireResponse {
+        guard request.buildCommit == buildCommit else { throw POSIXError(.EINVAL) }
+        for attempt in 0...1 {
+            let peer = try connectOrLaunch()
+            let frame: PermissionHostFrame
+            do {
+                try peer.send(request)
+                frame = try receive(peer)
+            } catch where request.lane == .serializedWrite {
+                throw SmithError(code: "uncertain_write", message: "Lost the Permission Host Write Receipt.",
+                                  exitCode: .runtimeOrUncertainFailure, retrySafe: false)
+            }
+            switch try frame.checked() {
+            case let .result(result): return result
+            case let .mismatch(instance) where attempt == 0:
+                _ = try stopRunning(instance: instance)
+            case .mismatch:
+                throw SmithError(
+                    code: "permission_host_version_mismatch",
+                    message: "Install the matching Cobblesmith.app.",
+                    exitCode: .permissionOrGuardBlocked,
+                    retrySafe: true
+                )
+            default: throw POSIXError(.EPROTO)
+            }
+        }
+        throw POSIXError(.EPROTO)
+    }
+
+    public func stopHostAsync(
+        force: Bool = false,
+        onForceCleanup: (@Sendable () throws -> Void)? = nil
+    ) async throws -> PermissionHostStopResult {
+        try await permissionHostIO {
+            try force
+                ? cleanOrSignal(force: true, onForceCleanup: onForceCleanup)
+                : stopRunning(instance: nil, onForceCleanup: onForceCleanup)
+        }
+    }
+
+    private func stopRunning(
+        instance: UUID?,
+        onForceCleanup: (@Sendable () throws -> Void)? = nil
+    ) throws -> PermissionHostStopResult {
+        var targetInstance = instance
+        for attempt in 0...1 {
+            guard let peer = try connectIfRunning() else {
+                return try cleanOrSignal(force: false, onForceCleanup: onForceCleanup)
+            }
+            peer.setTimeouts(sendMilliseconds: 2_000, receiveMilliseconds: stopDrainMilliseconds + 2_000)
+            var request = PermissionHostWireRequest(kind: .stopHost, lane: .concurrent, buildCommit: buildCommit,
+                                                    callerCwd: "", callerInteractiveTTY: false, arguments: [])
+            request.expectedInstance = targetInstance
+            request.drainMilliseconds = stopDrainMilliseconds
+            let frame: PermissionHostFrame
+            do {
+                try peer.send(request)
+                frame = try peer.receive(PermissionHostFrame.self).checked()
+            } catch let error as POSIXError where [.EAGAIN, .EWOULDBLOCK, .ETIMEDOUT].contains(error.code) {
+                throw SmithError.permissionHostBusy
+            }
+            switch frame {
+            case let .stopped(result):
+                return result
+            case let .mismatch(runningInstance) where targetInstance == nil && attempt == 0:
+                targetInstance = runningInstance
+            default:
+                throw POSIXError(.EPROTO)
+            }
+        }
+        throw POSIXError(.EPROTO)
+    }
+
+    // Exclude cold starters while removing stale state. Only an explicit force request takes the signal path.
+    private func cleanOrSignal(
+        force: Bool,
+        onForceCleanup: (@Sendable () throws -> Void)? = nil
+    ) throws -> PermissionHostStopResult {
+        let alreadyStoppedHint = "The Permission Host is already stopped."
+        let lock: Int32
+        do {
+            lock = try paths.openOwnedDirectory(create: false)
+        } catch let error as POSIXError where error.code == .ENOENT {
+            try onForceCleanup?()
+            return .init(stopped: true, wasRunning: false, hint: alreadyStoppedHint)
+        }
+        defer { close(lock) }
+        let running = flock(lock, LOCK_EX | LOCK_NB) != 0
+        if running {
+            guard errno == EWOULDBLOCK, force else { throw SmithError.permissionHostBusy }
+            guard let data = try? Data(contentsOf: paths.stateURL),
+                  let record = try? JSONDecoder().decode(PermissionHostStateRecord.self, from: data) else {
+                throw SmithError.permissionHostBusy
+            }
+            try record.signalVerifiedOwner(paths: paths, signal: SIGTERM)
+            let graceDeadline = ContinuousClock.now + .milliseconds(stopDrainMilliseconds)
+            var acquired = false
+            while ContinuousClock.now < graceDeadline {
+                if flock(lock, LOCK_EX | LOCK_NB) == 0 { acquired = true; break }
+                guard errno == EWOULDBLOCK else { throw SmithError.permissionHostBusy }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            if !acquired {
+                try record.signalVerifiedOwner(paths: paths, signal: SIGKILL)
+                let killDeadline = ContinuousClock.now + .milliseconds(max(1000, stopDrainMilliseconds))
+                while flock(lock, LOCK_EX | LOCK_NB) != 0 {
+                    guard errno == EWOULDBLOCK, ContinuousClock.now < killDeadline else {
+                        throw SmithError.permissionHostBusy
+                    }
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
+            }
+        }
+        try onForceCleanup?()
+        try paths.remove(paths.socketURL, type: S_IFSOCK)
+        try paths.remove(paths.stateURL, type: S_IFREG)
+        return .init(stopped: true, wasRunning: running, hint: running ? nil : alreadyStoppedHint)
+    }
+}
+
+private final class StreamCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private weak var peer: PermissionHostSocket?
+    var isCancelled: Bool { lock.withLock { cancelled } }
+
+    func attach(_ peer: PermissionHostSocket) {
+        let shouldDisconnect = lock.withLock {
+            self.peer = peer
+            return cancelled
+        }
+        if shouldDisconnect { peer.disconnect() }
+    }
+
+    func cancel() {
+        let connected = lock.withLock {
+            cancelled = true
+            return peer
+        }
+        connected?.disconnect()
+    }
+}

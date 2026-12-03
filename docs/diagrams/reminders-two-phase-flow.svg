@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 350" width="880" height="350" role="img" aria-labelledby="rem-title rem-desc">
-  <title id="rem-title">GrannyReminders passive SQLite read path and synchronous two-phase EventKit and CReminderKit write path</title>
+  <title id="rem-title">CobbleReminders passive SQLite read path and synchronous two-phase EventKit and CReminderKit write path</title>
   <desc id="rem-desc">Reads query Apple Reminders SQLite stores directly in read-only mode under Full Disk Access (or degrade explicitly to EventKit without Full Disk Access). Writes validate inputs and geocoding in Phase 0, then execute Phase 1 EventKit commit and Phase 2 CReminderKit REMSaveRequest commit plus immediate REMStore readback inside one synchronous serial actor turn, returning an Uncertain Write receipt with retrySafe false if Phase 2 faults after Phase 1 commits.</desc>
   <style>
     :root {
@@ -87,8 +87,8 @@
 
   <!-- Left CLI / Warm Host Entry -->
   <rect x="20" y="30" width="184" height="292" class="box" />
-  <text x="34" y="56" class="title">granny reminders</text>
-  <text x="34" y="74" class="sub">Via warm Granny.app host</text>
+  <text x="34" y="56" class="title">cobble reminders</text>
+  <text x="34" y="74" class="sub">Via warm Cobblesmith.app host</text>
   <rect x="34" y="92" width="156" height="58" class="pill" />
   <text x="44" y="112" class="mono">today · now · search</text>
   <text x="44" y="128" class="mono">lists · sections · tags</text>
@@ -98,7 +98,7 @@
   <text x="44" y="204" class="mono">smart-list · template</text>
   <text x="44" y="222" class="sub">--dry-run · Write Receipt</text>
   <rect x="34" y="250" width="156" height="56" class="pill" />
-  <text x="44" y="270" class="mono">granny doctor</text>
+  <text x="44" y="270" class="mono">cobble doctor</text>
   <text x="44" y="287" class="sub">Metadata-only selector</text>
   <text x="44" y="300" class="sub">probe (zero REMStore)</text>
 

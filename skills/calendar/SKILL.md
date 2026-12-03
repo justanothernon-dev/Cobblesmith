@@ -2,14 +2,14 @@
 name: calendar
 description: >-
   Read a Mac agenda, find or inspect Apple Calendar Events, and preview, create,
-  update, move, or delete them with granny calendar.
+  update, move, or delete them with cobble calendar.
   Not for Apple Reminders, Google Calendar invitations or attendee edits,
   Apple Notes, Messages, or editing Contacts cards.
 ---
 
 # Calendar
 
-Use `granny calendar <verb> --help` for flags. Calendar reads and writes require Calendars Full Access for the `Granny.app` **Permission Host**. With `--direct`, the calling app needs the grant. Use `granny doctor` to check access without prompting and `granny authorize` in an interactive terminal to request it.
+Use `cobble calendar <verb> --help` for flags. Calendar reads and writes require Calendars Full Access for the `Cobblesmith.app` **Permission Host**. With `--direct`, the calling app needs the grant. Use `cobble doctor` to check access without prompting and `cobble authorize` in an interactive terminal to request it.
 
 ## Read Events
 
@@ -21,7 +21,7 @@ Use `granny calendar <verb> --help` for flags. Calendar reads and writes require
 
 ## Check Calendar coverage
 
-Optional `~/.config/granny/config.json` settings:
+Optional `~/.config/cobble/config.json` settings:
 
 ```json
 {

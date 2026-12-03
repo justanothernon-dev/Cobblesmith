@@ -6,7 +6,7 @@
 #import "REMPrivateDeclarations.h"
 #import <dlfcn.h>
 
-NSErrorDomain const CRKErrorDomain = @"dev.grannyswift.CReminderKit";
+NSErrorDomain const CRKErrorDomain = @"dev.cobblesmith.CReminderKit";
 
 NSError *CRKMakeError(CRKErrorCode code, NSString *message) {
     return [NSError errorWithDomain:CRKErrorDomain
