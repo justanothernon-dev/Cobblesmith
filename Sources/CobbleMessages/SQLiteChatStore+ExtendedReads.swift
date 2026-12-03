@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+import SmithSQLite
 
 struct IndexedSearchRow: Sendable, Equatable {
     let messageGuid: String
@@ -16,7 +16,7 @@ struct IndexedSearchBatch: Sendable, Equatable {
 extension SQLiteChatStore: MessagesExtendedReadStore {
     public func conversationGuids(matchingHandles handles: Set<String>) throws -> [String] {
         guard !handles.isEmpty else { return [] }
-        return try withReadOnlyDatabase { database in
+        return try withReadOnlyDatabase { connection in
             let sql = """
                 SELECT DISTINCT chat.guid
                 FROM handle
@@ -25,17 +25,17 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
                 WHERE cobble_matches_handle(handle.id)
                 ORDER BY chat.ROWID DESC
                 """
-            return try Self.guids(database, sql: sql, handles: handles)
+            return try Self.guids(connection, sql: sql, handles: handles)
         }
     }
 
     public func indexedMessageGuids(matching filter: IndexedSearchFilter) throws -> [String]? {
         guard filter.hasMetadata else { return nil }
         guard filter.senderHandles?.isEmpty != true else { return [] }
-        let guids = try withReadOnlyDatabase { database in
-            let legacy = try Self.hasLegacySecondDates(database)
+        let guids = try withReadOnlyDatabase { connection in
+            let legacy = try Self.hasLegacySecondDates(connection)
             let query = MessageMetadataQuery(filter, selecting: .messageGuids, useLegacyNormalization: legacy)
-            return try Self.guids(database, sql: query.sql, bindings: query.bindings, handles: filter.senderHandles)
+            return try Self.guids(connection, sql: query.sql, bindings: query.bindings, handles: filter.senderHandles)
         }
         var seen = Set<String>()
         return guids.filter { seen.insert($0).inserted }
@@ -44,40 +44,24 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
     /// Returns `(messageGuid, conversationGuid, rowId)` ordered newest-first using index-friendly predicates.
     func indexedSearchRows(matching filter: IndexedSearchFilter, limit: Int? = nil) throws -> IndexedSearchBatch {
         guard filter.senderHandles?.isEmpty != true else { return IndexedSearchBatch(rows: [], hitLimit: false) }
-        return try withReadOnlyDatabase { database in
-            let legacy = try Self.hasLegacySecondDates(database)
+        return try withReadOnlyDatabase { connection in
+            let legacy = try Self.hasLegacySecondDates(connection)
             let query = MessageMetadataQuery(
                 filter, selecting: .searchRows(limit: limit), useLegacyNormalization: legacy
             )
-            return try Self.withHandleMatcher(database, handles: filter.senderHandles) {
-                let statement = try Self.prepare(database, sql: query.sql)
-                defer { sqlite3_finalize(statement) }
-                for (offset, binding) in query.bindings.enumerated() {
-                    guard binding.bind(to: statement, at: Int32(offset + 1)) == SQLITE_OK else {
-                        throw Self.queryError(database, context: "bind indexed search filter")
-                    }
-                }
+            return try Self.withHandleMatcher(connection, handles: filter.senderHandles) {
                 var rows: [IndexedSearchRow] = []
                 var rawRowCount = 0
                 var seen = Set<String>()
-                var status = sqlite3_step(statement)
-                while status == SQLITE_ROW {
+                try connection.forEachRow(query.sql, bindings: query.bindings) { row in
                     rawRowCount += 1
-                    if let msgPtr = sqlite3_column_text(statement, 0),
-                       let chatPtr = sqlite3_column_text(statement, 1) {
-                        let msgGuid = String(cString: msgPtr)
-                        if seen.insert(msgGuid).inserted {
-                            rows.append(IndexedSearchRow(
-                                messageGuid: msgGuid,
-                                conversationGuid: String(cString: chatPtr),
-                                rowId: sqlite3_column_int64(statement, 2)
-                            ))
-                        }
-                    }
-                    status = sqlite3_step(statement)
-                }
-                guard status == SQLITE_DONE else {
-                    throw Self.queryError(database, context: "read indexed search rows")
+                    guard let messageGuid = row.string(at: 0),
+                          let conversationGuid = row.string(at: 1),
+                          let rowId = row.int64(at: 2),
+                          seen.insert(messageGuid).inserted else { return }
+                    rows.append(IndexedSearchRow(
+                        messageGuid: messageGuid, conversationGuid: conversationGuid, rowId: rowId
+                    ))
                 }
                 let hitLimit = limit.map { rawRowCount >= $0 } ?? false
                 return IndexedSearchBatch(rows: rows, hitLimit: hitLimit)
@@ -87,7 +71,7 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
 
     // Beeper's history cursor is date-only. Recover rows tied at the bottom of a full page.
     func messageGuids(conversationID: String, rawDate: Int64) throws -> [String] {
-        try withReadOnlyDatabase { database in
+        try withReadOnlyDatabase { connection in
             let sql = """
                 SELECT message.guid FROM chat
                 JOIN chat_message_join ON chat_message_join.chat_id = chat.ROWID
@@ -95,90 +79,47 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
                 WHERE chat.guid = ? AND chat_message_join.message_date = ?
                 ORDER BY message.ROWID DESC
                 """
-            return try Self.guids(database, sql: sql, bindings: [.text(conversationID), .integer(rawDate)])
+            return try Self.guids(connection, sql: sql, bindings: [.text(conversationID), .integer(rawDate)])
         }
     }
 
     /// Instant O(1) index probe on `message_idx_date` to see if legacy Cocoa-second rows exist.
-    private static func hasLegacySecondDates(_ database: OpaquePointer) throws -> Bool {
+    private static func hasLegacySecondDates(_ connection: SmithSQLiteConnection) throws -> Bool {
         let threshold = MessagesFormatting.cocoaSecondsThreshold
         let sql = "SELECT 1 FROM message WHERE date BETWEEN ? AND ? AND date != 0 LIMIT 1"
-        let statement = try prepare(database, sql: sql)
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_int64(statement, 1, -threshold)
-        sqlite3_bind_int64(statement, 2, threshold)
-        let status = sqlite3_step(statement)
-        if status == SQLITE_ROW { return true }
-        guard status == SQLITE_DONE else { throw queryError(database, context: "probe date scale") }
-        return false
+        let rows = try connection.query(sql, bindings: [.integer(-threshold), .integer(threshold)]) { _ in true }
+        return rows.first ?? false
     }
 
     private static func guids(
-        _ database: OpaquePointer,
+        _ connection: SmithSQLiteConnection,
         sql: String,
-        bindings: [SQLBinding] = [],
+        bindings: [SmithSQLiteValue] = [],
         handles: Set<String>? = nil
     ) throws -> [String] {
-        try withHandleMatcher(database, handles: handles) {
-            let statement = try prepare(database, sql: sql)
-            defer { sqlite3_finalize(statement) }
-            for (offset, binding) in bindings.enumerated() {
-                guard binding.bind(to: statement, at: Int32(offset + 1)) == SQLITE_OK else {
-                    throw queryError(database, context: "bind metadata filter")
-                }
-            }
+        try withHandleMatcher(connection, handles: handles) {
             var guids: [String] = []
-            var status = sqlite3_step(statement)
-            while status == SQLITE_ROW {
-                if let guid = sqlite3_column_text(statement, 0) {
-                    guids.append(String(cString: guid))
+            try connection.forEachRow(sql, bindings: bindings) { row in
+                if let guid = row.string(at: 0) {
+                    guids.append(guid)
                 }
-                status = sqlite3_step(statement)
             }
-            guard status == SQLITE_DONE else { throw queryError(database, context: "read indexed rows") }
             return guids
         }
     }
 
     private static func withHandleMatcher<Result>(
-        _ database: OpaquePointer,
+        _ connection: SmithSQLiteConnection,
         handles: Set<String>?,
         _ body: () throws -> Result
     ) throws -> Result {
         guard let handles else { return try body() }
-        let keys = NSSet(set: Set(handles.flatMap(MessagesHandle.keys)))
-        let data = Unmanaged.passUnretained(keys).toOpaque()
-        let status = sqlite3_create_function_v2(
-            database, "cobble_matches_handle", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, data,
-            { context, _, arguments in
-                guard let data = sqlite3_user_data(context),
-                      let raw = sqlite3_value_text(arguments?[0]) else { return }
-                let keys = Unmanaged<NSSet>.fromOpaque(data).takeUnretainedValue()
-                let matches = MessagesHandle.keys(String(cString: raw)).contains { keys.contains($0) }
-                sqlite3_result_int(context, matches ? 1 : 0)
-            }, nil, nil, nil
+        let keys = Set(handles.flatMap(MessagesHandle.keys))
+        return try connection.withDeterministicStringPredicate(
+            named: "cobble_matches_handle",
+            match: { raw in MessagesHandle.keys(raw).contains(where: keys.contains) },
+            body
         )
-        guard status == SQLITE_OK else { throw queryError(database, context: "register Handle matcher") }
-        defer {
-            sqlite3_create_function_v2(
-                database, "cobble_matches_handle", 1, SQLITE_UTF8, nil, nil, nil, nil, nil
-            )
-        }
-        return try withExtendedLifetime(keys, body)
-    }
-}
-
-private enum SQLBinding {
-    case text(String)
-    case integer(Int64)
-    case real(Double)
-
-    func bind(to statement: OpaquePointer, at index: Int32) -> Int32 {
-        switch self {
-        case .text(let value): sqlite3_bind_text(statement, index, value, -1, SQLiteChatStore.transientDestructor)
-        case .integer(let value): sqlite3_bind_int64(statement, index, value)
-        case .real(let value): sqlite3_bind_double(statement, index, value)
-        }
     }
 }
 
@@ -195,11 +136,11 @@ private struct MessageMetadataQuery {
         """
 
     let sql: String
-    let bindings: [SQLBinding]
+    let bindings: [SmithSQLiteValue]
 
     init(_ filter: IndexedSearchFilter, selecting: Selection, useLegacyNormalization: Bool) {
         var conditions = ["message.guid IS NOT NULL"]
-        var bindings: [SQLBinding] = []
+        var bindings: [SmithSQLiteValue] = []
         Self.appendCoreConditions(filter, into: &conditions, bindings: &bindings)
         Self.appendDateConditions(filter, legacy: useLegacyNormalization, into: &conditions, bindings: &bindings)
         self.bindings = bindings
@@ -225,7 +166,7 @@ private struct MessageMetadataQuery {
     }
 
     private static func appendCoreConditions(
-        _ filter: IndexedSearchFilter, into conditions: inout [String], bindings: inout [SQLBinding]
+        _ filter: IndexedSearchFilter, into conditions: inout [String], bindings: inout [SmithSQLiteValue]
     ) {
         if let guid = filter.conversationGuid {
             conditions.append("chat.guid = ?")
@@ -244,7 +185,8 @@ private struct MessageMetadataQuery {
     }
 
     private static func appendDateConditions(
-        _ filter: IndexedSearchFilter, legacy: Bool, into conditions: inout [String], bindings: inout [SQLBinding]
+        _ filter: IndexedSearchFilter, legacy: Bool, into conditions: inout [String],
+        bindings: inout [SmithSQLiteValue]
     ) {
         if let since = filter.since {
             if legacy {
