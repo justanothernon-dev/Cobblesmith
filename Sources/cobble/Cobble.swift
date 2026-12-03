@@ -1,9 +1,12 @@
 import ArgumentParser
-import Foundation
 import CobbleCalendar
-import SmithCore
+import CobbleContacts
 import CobbleMessages
+import CobblePhotos
 import CobbleReminders
+import CobbleTranscription
+import Foundation
+import SmithCore
 
 struct CobbleOptions: ParsableArguments {
     @Flag(
@@ -161,11 +164,21 @@ struct Cobble: CobbleCommand {
     }
 
     static func main() async {
+        registerBuiltInDomains()
         let arguments = Array(CommandLine.arguments.dropFirst())
         let result = await dispatch(arguments: arguments)
         FileHandle.standardOutput.write(result.stdout)
         FileHandle.standardError.write(result.stderr)
         Foundation.exit(result.exitCode)
+    }
+
+    static func registerBuiltInDomains(in registry: DomainRegistry = .shared) {
+        CobbleContactsDomain.register(in: registry)
+        CobbleCalendarDomain.register(in: registry)
+        CobbleRemindersDomain.register(in: registry)
+        CobblePhotosDomain.register(in: registry)
+        CobbleMessagesDomain.register(in: registry)
+        CobbleMemosDomain.register(in: registry)
     }
 
     private static func dispatch(arguments: [String]) async -> PermissionHostOneShotResult {

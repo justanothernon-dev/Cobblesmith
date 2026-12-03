@@ -1,3 +1,4 @@
+import CobbleReminders
 import Foundation
 import SmithCore
 import Testing
@@ -6,6 +7,7 @@ import Testing
 struct RemindersConfigAcceptanceTests {
     @Test("SmithConfig loads optional reminders scope and fails closed on malformed values")
     func remindersConfigParsingAndFailClosedValidation() throws {
+        let registry = DomainRegistry(descriptors: [CobbleRemindersDomain.descriptor])
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("cobble-rem-cfg-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -22,7 +24,7 @@ struct RemindersConfigAcceptanceTests {
         }
         """
         try Data(validJSON.utf8).write(to: validURL)
-        let config = try SmithConfigLoader.load(from: validURL)
+        let config = try SmithConfigLoader.load(from: validURL, registry: registry)
         #expect(config.reminders?.defaultList == CobbleRemindersDefaultTarget(title: "Studio Ops", account: "iCloud"))
         #expect(config.reminders?.lists == ["Studio Ops", "Errands"])
         #expect(config.reminders?.excludeLists == ["Archive"])
@@ -40,7 +42,7 @@ struct RemindersConfigAcceptanceTests {
             let badURL = tempDir.appendingPathComponent("bad-\(index).json")
             try Data(payload.utf8).write(to: badURL)
             do {
-                _ = try SmithConfigLoader.load(from: badURL)
+                _ = try SmithConfigLoader.load(from: badURL, registry: registry)
                 Issue.record("Expected invalid_config for payload index \(index)")
             } catch let error as SmithError {
                 #expect(error.code == "invalid_config")

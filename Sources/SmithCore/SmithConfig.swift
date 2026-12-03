@@ -135,7 +135,7 @@ public struct SmithConfig: Codable, Sendable, Equatable {
     public let writeHostIdleSeconds: Int
     public let messages: CobbleMessagesConfig
     public let calendar: CobbleCalendarConfig?
-    public let reminders: CobbleRemindersConfig?
+    public let domainConfigs: [String: Data]
 
     public init(
         direct: Bool = false,
@@ -143,23 +143,23 @@ public struct SmithConfig: Codable, Sendable, Equatable {
         writeHostIdleSeconds: Int = 7200,
         messages: CobbleMessagesConfig = .default,
         calendar: CobbleCalendarConfig? = nil,
-        reminders: CobbleRemindersConfig? = nil
+        domainConfigs: [String: Data] = [:]
     ) {
         self.hostIdleTimeout = hostIdleTimeout
         self.direct = direct
         self.writeHostIdleSeconds = writeHostIdleSeconds
         self.messages = messages
         self.calendar = calendar
-        self.reminders = reminders
+        self.domainConfigs = domainConfigs
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case hostIdleTimeout
-        case direct
-        case writeHostIdleSeconds
-        case messages
-        case calendar
-        case reminders
+    public func domainConfig<T: Decodable>(_ type: T.Type, for id: String) -> T? {
+        guard let data = domainConfigs[id] else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case hostIdleTimeout, direct, writeHostIdleSeconds, messages, calendar
     }
 
     public init(from decoder: Decoder) throws {
@@ -179,10 +179,36 @@ public struct SmithConfig: Codable, Sendable, Equatable {
             CobbleCalendarConfig.self,
             forKey: .calendar
         )
-        self.reminders = try container.decodeIfPresent(
-            CobbleRemindersConfig.self,
-            forKey: .reminders
-        )
+
+        let known = Set(CodingKeys.allCases.map(\.rawValue))
+        let dynamic = try decoder.container(keyedBy: DynamicCodingKey.self)
+        var extras: [String: Data] = [:]
+        let encoder = JSONEncoder()
+        for key in dynamic.allKeys where !known.contains(key.stringValue) {
+            if let value = try? dynamic.decode(JSONValue.self, forKey: key),
+               let encoded = try? encoder.encode(value) {
+                extras[key.stringValue] = encoded
+            }
+        }
+        self.domainConfigs = extras
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(hostIdleTimeout, forKey: .hostIdleTimeout)
+        try container.encode(direct, forKey: .direct)
+        try container.encode(writeHostIdleSeconds, forKey: .writeHostIdleSeconds)
+        try container.encode(messages, forKey: .messages)
+        try container.encodeIfPresent(calendar, forKey: .calendar)
+
+        var dynamic = encoder.container(keyedBy: DynamicCodingKey.self)
+        let decoder = JSONDecoder()
+        for key in domainConfigs.keys.sorted() {
+            if let data = domainConfigs[key],
+               let value = try? decoder.decode(JSONValue.self, from: data) {
+                try dynamic.encode(value, forKey: DynamicCodingKey(key))
+            }
+        }
     }
 
     /// Resolves effective idle timeout in seconds (`nil` when `writeHostIdleTimeout` is `"never"`).
@@ -215,7 +241,7 @@ public struct SmithConfig: Codable, Sendable, Equatable {
                 primaryInstance: messages.primaryInstance
             ),
             calendar: self.calendar,
-            reminders: self.reminders
+            domainConfigs: self.domainConfigs
         )
     }
 }
@@ -233,7 +259,7 @@ public enum SmithConfigLoader {
             .appendingPathComponent("config.json", isDirectory: false)
     }
 
-    public static func load(from url: URL? = nil) throws -> SmithConfig {
+    public static func load(from url: URL? = nil, registry: DomainRegistry = .shared) throws -> SmithConfig {
         let targetURL = url ?? defaultURL
         guard FileManager.default.fileExists(atPath: targetURL.path) else {
             return .default
@@ -266,6 +292,15 @@ public enum SmithConfigLoader {
             throw SmithError(code: "invalid_config", message: "writeHostIdleSeconds must be nonnegative.",
                               exitCode: .usageError)
         }
+        try validateTimeouts(config, at: targetURL)
+        if let calendar = config.calendar {
+            try validateCalendar(calendar)
+        }
+        try validateRegisteredDomains(data: data, url: targetURL, registry: registry)
+        return config
+    }
+
+    private static func validateTimeouts(_ config: SmithConfig, at url: URL) throws {
         let timeouts = [("hostIdleTimeout", config.hostIdleTimeout),
                         ("messages.writeHostIdleTimeout", config.messages.writeHostIdleTimeout),
                         ("messages.secondaryIdleTimeout", config.messages.secondaryIdleTimeout)]
@@ -273,32 +308,27 @@ public enum SmithConfigLoader {
             guard let timeout = value, SmithDurationParser.idleTimeoutSeconds(timeout) == nil else { continue }
             throw SmithError(
                 code: "invalid_config",
-                message: "Invalid \(key) \"\(timeout)\" in \(targetURL.path).",
+                message: "Invalid \(key) \"\(timeout)\" in \(url.path).",
                 exitCode: .usageError,
                 remediation: "Use a duration such as 30s, 15m, 2h or 1d, or \"never\"."
             )
         }
-        if let calendar = config.calendar {
-            try validateCalendar(calendar)
-        }
-        try validateReminders(config.reminders)
-        return config
     }
 
-    private static func validateReminders(_ reminders: CobbleRemindersConfig?) throws {
-        guard let reminders else { return }
-        let target = reminders.defaultList
-        let targetFields = [("title", target?.title), ("account", target?.account)]
-        for (field, value) in targetFields
-        where value?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
-            throw invalidField("reminders.defaultList.\(field)", expected: "non-blank")
+    private static func validateRegisteredDomains(data: Data, url: URL, registry: DomainRegistry) throws {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return
         }
-        for (field, entries) in [("lists", reminders.lists), ("excludeLists", reminders.excludeLists)] {
-            guard let entries else { continue }
-            let hasBlank = entries.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            if entries.isEmpty || hasBlank {
-                throw invalidField("reminders.\(field)", expected: "a non-empty list of non-blank entries")
+        for descriptor in registry.allDescriptors() {
+            guard let validate = descriptor.validateConfig,
+                  let domainObject = root[descriptor.id] else {
+                continue
             }
+            let domainData = try JSONSerialization.data(
+                withJSONObject: domainObject,
+                options: [.fragmentsAllowed, .sortedKeys]
+            )
+            try validate(domainData, url)
         }
     }
 

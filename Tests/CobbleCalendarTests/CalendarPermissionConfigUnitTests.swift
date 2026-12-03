@@ -1,3 +1,4 @@
+import CobbleCalendar
 import Foundation
 import SmithCore
 import Testing
@@ -6,6 +7,7 @@ import Testing
 struct CalendarPermissionConfigUnitTests {
     @Test("Calendar remediation is retained when the request is denied or full access must be enabled manually")
     func calendarRemediation() throws {
+        let registry = DomainRegistry(descriptors: [CobbleCalendarDomain.descriptor])
         for status in [CalendarsAccessStatus.notDetermined, .writeOnly, .denied, .restricted] {
             let environment = FixtureSystemEnvironment(
                 snapshot: SystemSnapshot(
@@ -20,10 +22,14 @@ struct CalendarPermissionConfigUnitTests {
                 isInteractiveTTY: true,
                 calendarsAfterPrompt: .denied
             )
-            let report = try DoctorService(environment: environment).evaluate(executionMode: .direct)
+            let report = try DoctorService(
+                environment: environment, registry: registry
+            ).evaluate(executionMode: .direct)
             #expect(!report.healthy)
             #expect(environment.requestCalendarsCallCount == 0)
-            let authorization = try AuthorizeService(environment: environment).authorize(executionMode: .direct)
+            let authorization = try AuthorizeService(
+                environment: environment, registry: registry
+            ).authorize(executionMode: .direct)
             #expect(authorization.calendarsPrompted == (status == .notDetermined))
             #expect(authorization.manualSteps.contains { $0.contains("Calendars") && $0.contains("Full Access") })
         }

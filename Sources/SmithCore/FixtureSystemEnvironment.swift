@@ -5,33 +5,40 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
     private let lock = NSLock()
     private var snapshotValue: SystemSnapshot
     private var interactiveValue: Bool
-    private var contactsAfterPrompt: ContactsAccessStatus
-    private var calendarsAfterPrompt: CalendarsAccessStatus
-    private var remindersAfterPrompt: RemindersAccessStatus
-    private var photosAfterPrompt: PhotosAccessStatus
-    private var accessibilityAfterPrompt: TCCGrantState
-    public private(set) var requestContactsCallCount = 0
-    public private(set) var requestCalendarsCallCount = 0
-    public private(set) var requestRemindersCallCount = 0
-    public private(set) var requestPhotosCallCount = 0
-    public private(set) var requestAccessibilityCallCount = 0
+    private var afterPromptValues: [String: String]
+    private var requestCallCounts: [String: Int] = [:]
+
+    public var requestContactsCallCount: Int { requestCallCount(for: "contacts") }
+    public var requestCalendarsCallCount: Int { requestCallCount(for: "calendars") }
+    public var requestRemindersCallCount: Int { requestCallCount(for: "reminders") }
+    public var requestPhotosCallCount: Int { requestCallCount(for: "photos") }
+    public var requestAccessibilityCallCount: Int { requestCallCount(for: "accessibility") }
+
+    public var isLiveEnvironment: Bool { false }
 
     public init(
         snapshot: SystemSnapshot,
         isInteractiveTTY: Bool = false,
         contactsAfterPrompt: ContactsAccessStatus = .granted,
         calendarsAfterPrompt: CalendarsAccessStatus = .granted,
-        remindersAfterPrompt: RemindersAccessStatus = .granted,
         photosAfterPrompt: PhotosAccessStatus = .granted,
-        accessibilityAfterPrompt: TCCGrantState = .granted
+        accessibilityAfterPrompt: TCCGrantState = .granted,
+        afterPromptValues: [String: String] = [:]
     ) {
         self.snapshotValue = snapshot
         self.interactiveValue = isInteractiveTTY
-        self.contactsAfterPrompt = contactsAfterPrompt
-        self.calendarsAfterPrompt = calendarsAfterPrompt
-        self.remindersAfterPrompt = remindersAfterPrompt
-        self.photosAfterPrompt = photosAfterPrompt
-        self.accessibilityAfterPrompt = accessibilityAfterPrompt
+        var merged = afterPromptValues
+        if merged["contacts"] == nil { merged["contacts"] = contactsAfterPrompt.rawValue }
+        if merged["calendars"] == nil { merged["calendars"] = calendarsAfterPrompt.rawValue }
+        if merged["photos"] == nil { merged["photos"] = photosAfterPrompt.rawValue }
+        if merged["accessibility"] == nil { merged["accessibility"] = accessibilityAfterPrompt.rawValue }
+        self.afterPromptValues = merged
+    }
+
+    public func requestCallCount(for key: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return requestCallCounts[key] ?? 0
     }
 
     public var isInteractiveTTY: Bool {
@@ -52,97 +59,38 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
             entitlements: snapshotValue.entitlements,
             permissions: snapshotValue.permissions,
             phoneNumberMetadataReady: snapshotValue.phoneNumberMetadataReady,
-            bundledSkills: snapshotValue.bundledSkills,
-            remindersRuntimeHealth: snapshotValue.remindersRuntimeHealth
+            bundledSkills: snapshotValue.bundledSkills
         )
     }
 
+    public func fixturePermissionStatus(for key: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return snapshotValue.permissions[key]
+    }
+
+    public func requestFixturePermission(for key: String) throws -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        requestCallCounts[key, default: 0] += 1
+        let updated = afterPromptValues[key] ?? "granted"
+        var permissions = snapshotValue.permissions
+        permissions[key] = updated
+        replacePermissionsLocked(permissions)
+        return updated
+    }
+
     public func requestContactsAccess() throws -> ContactsAccessStatus {
-        lock.lock()
-        defer { lock.unlock() }
-        requestContactsCallCount += 1
-        let permissions = snapshotValue.permissions
-        replacePermissions(PermissionSummary(
-            contacts: contactsAfterPrompt,
-            calendars: permissions.calendars,
-            reminders: permissions.reminders,
-            photos: permissions.photos,
-            fullDiskAccess: permissions.fullDiskAccess,
-            accessibility: permissions.accessibility,
-            automation: permissions.automation
-        ))
-        return contactsAfterPrompt
-    }
-
-    public func requestCalendarsAccess() throws -> CalendarsAccessStatus {
-        lock.lock()
-        defer { lock.unlock() }
-        requestCalendarsCallCount += 1
-        let permissions = snapshotValue.permissions
-        replacePermissions(PermissionSummary(
-            contacts: permissions.contacts,
-            calendars: calendarsAfterPrompt,
-            reminders: permissions.reminders,
-            photos: permissions.photos,
-            fullDiskAccess: permissions.fullDiskAccess,
-            accessibility: permissions.accessibility,
-            automation: permissions.automation
-        ))
-        return calendarsAfterPrompt
-    }
-
-    public func requestRemindersAccess() throws -> RemindersAccessStatus {
-        lock.lock()
-        defer { lock.unlock() }
-        requestRemindersCallCount += 1
-        let permissions = snapshotValue.permissions
-        replacePermissions(PermissionSummary(
-            contacts: permissions.contacts,
-            calendars: permissions.calendars,
-            reminders: remindersAfterPrompt,
-            photos: permissions.photos,
-            fullDiskAccess: permissions.fullDiskAccess,
-            accessibility: permissions.accessibility,
-            automation: permissions.automation
-        ))
-        return remindersAfterPrompt
-    }
-
-    public func requestPhotosAccess() throws -> PhotosAccessStatus {
-        lock.lock()
-        defer { lock.unlock() }
-        requestPhotosCallCount += 1
-        let permissions = snapshotValue.permissions
-        replacePermissions(PermissionSummary(
-            contacts: permissions.contacts,
-            calendars: permissions.calendars,
-            reminders: permissions.reminders,
-            photos: photosAfterPrompt,
-            fullDiskAccess: permissions.fullDiskAccess,
-            accessibility: permissions.accessibility,
-            automation: permissions.automation
-        ))
-        return photosAfterPrompt
+        let updated = try requestFixturePermission(for: "contacts") ?? ContactsAccessStatus.granted.rawValue
+        return ContactsAccessStatus(rawValue: updated) ?? .granted
     }
 
     public func requestAccessibilityAccess() -> TCCGrantState {
-        lock.lock()
-        defer { lock.unlock() }
-        requestAccessibilityCallCount += 1
-        let permissions = snapshotValue.permissions
-        replacePermissions(PermissionSummary(
-            contacts: permissions.contacts,
-            calendars: permissions.calendars,
-            reminders: permissions.reminders,
-            photos: permissions.photos,
-            fullDiskAccess: permissions.fullDiskAccess,
-            accessibility: accessibilityAfterPrompt,
-            automation: permissions.automation
-        ))
-        return accessibilityAfterPrompt
+        let updated = (try? requestFixturePermission(for: "accessibility")) ?? TCCGrantState.granted.rawValue
+        return TCCGrantState(rawValue: updated) ?? .granted
     }
 
-    private func replacePermissions(_ updatedPermissions: PermissionSummary) {
+    private func replacePermissionsLocked(_ updatedPermissions: PermissionSummary) {
         snapshotValue = SystemSnapshot(
             bundleIdentifier: snapshotValue.bundleIdentifier,
             appBundlePath: snapshotValue.appBundlePath,
@@ -152,8 +100,7 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
             entitlements: snapshotValue.entitlements,
             permissions: updatedPermissions,
             phoneNumberMetadataReady: snapshotValue.phoneNumberMetadataReady,
-            bundledSkills: snapshotValue.bundledSkills,
-            remindersRuntimeHealth: snapshotValue.remindersRuntimeHealth
+            bundledSkills: snapshotValue.bundledSkills
         )
     }
 }

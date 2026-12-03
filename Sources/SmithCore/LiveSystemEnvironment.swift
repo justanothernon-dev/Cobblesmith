@@ -2,10 +2,8 @@ import AppKit
 import ApplicationServices
 import Contacts
 import Darwin
-import EventKit
 import Foundation
 import PhoneNumberKit
-import Photos
 import Security
 import Synchronization
 
@@ -41,15 +39,11 @@ public struct LiveSystemEnvironment: SystemEnvironment {
             signatureKind: signature.kind,
             signingIdentity: signature.identity,
             entitlements: signature.entitlements,
-            permissions: PermissionSummary(
-                contacts: LiveContactStore().authorizationStatus(),
-                calendars: Self.calendarsAuthorizationStatus(),
-                reminders: Self.remindersAuthorizationStatus(),
-                photos: Self.photosAuthorizationStatus(),
-                fullDiskAccess: Self.fullDiskAccess(),
-                accessibility: AXIsProcessTrusted() ? .granted : .denied,
-                automation: Self.automationAccess()
-            ),
+            permissions: PermissionSummary([
+                "accessibility": AXIsProcessTrusted() ? TCCGrantState.granted.rawValue : TCCGrantState.denied.rawValue,
+                "automation": Self.automationAccess().rawValue,
+                "fullDiskAccess": Self.fullDiskAccess().rawValue
+            ]),
             phoneNumberMetadataReady: Self.phoneNumberMetadataReady(in: bundle),
             bundledSkills: Self.bundledSkills(in: appBundleURL)
         )
@@ -80,96 +74,10 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         return status
     }
 
-    package static func calendarsAuthorizationStatus() -> CalendarsAccessStatus {
-        switch EKEventStore.authorizationStatus(for: .event) {
-        case .fullAccess: .granted
-        case .writeOnly: .writeOnly
-        case .denied: .denied
-        case .restricted: .restricted
-        case .notDetermined: .notDetermined
-        @unknown default: .restricted
-        }
-    }
-
-    // Reminders authorization mapping adapted from openclaw/remindctl (MIT).
-    package static func remindersAuthorizationStatus() -> RemindersAccessStatus {
-        switch EKEventStore.authorizationStatus(for: .reminder) {
-        case .fullAccess: .granted
-        case .writeOnly: .writeOnly
-        case .denied: .denied
-        case .restricted: .restricted
-        case .notDetermined: .notDetermined
-        @unknown default: .restricted
-        }
-    }
-
-    public func requestCalendarsAccess() throws -> CalendarsAccessStatus {
-        let failed = Self.requestEventKitAccess { $0.requestFullAccessToEvents(completion: $1) }
-        let status = Self.calendarsAuthorizationStatus()
-        if status == .notDetermined, failed {
-            throw SmithError(
-                code: "calendars_authorization_failed",
-                message: "Could not request Calendars full access.",
-                exitCode: .permissionOrGuardBlocked,
-                missingPermission: "calendars",
-                status: status.rawValue,
-                remediation: "Review Calendars Full Access in System Settings > Privacy & Security."
-            )
-        }
-        return status
-    }
-
-    public func requestRemindersAccess() throws -> RemindersAccessStatus {
-        let failed = Self.requestEventKitAccess { $0.requestFullAccessToReminders(completion: $1) }
-        let status = Self.remindersAuthorizationStatus()
-        if status == .notDetermined, failed {
-            throw SmithError(
-                code: "reminders_authorization_failed", message: "Could not request Reminders full access.",
-                exitCode: .permissionOrGuardBlocked, missingPermission: "reminders", status: status.rawValue,
-                remediation: "Review Full Access in System Settings > Privacy & Security > Reminders."
-            )
-        }
-        return status
-    }
-
-    private static func requestEventKitAccess(
-        _ request: (EKEventStore, @escaping @Sendable (Bool, (any Error)?) -> Void) -> Void
-    ) -> Bool {
-        let store = EKEventStore()
-        let completion = DispatchSemaphore(value: 0)
-        let failed = Mutex(false)
-        request(store) { _, error in
-            failed.withLock { $0 = error != nil }
-            completion.signal()
-        }
-        withExtendedLifetime(store) { completion.wait() }
-        return failed.withLock { $0 }
-    }
-
     public func requestAccessibilityAccess() -> TCCGrantState {
         // Literal value of kAXTrustedCheckOptionPrompt, which Swift 6 imports as a shared mutable global.
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         return AXIsProcessTrustedWithOptions(options) ? .granted : .denied
-    }
-
-    public func requestPhotosAccess() throws -> PhotosAccessStatus {
-        let completion = DispatchSemaphore(value: 0)
-        PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in completion.signal() }
-        completion.wait()
-        return Self.photosAuthorizationStatus()
-    }
-
-    private static func photosAuthorizationStatus() -> PhotosAccessStatus {
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        switch status {
-        case .authorized: return .granted
-        case .limited: return .limited
-        case .restricted: return .restricted
-        case .denied, .notDetermined:
-            if PHPhotoLibrary.authorizationStatus(for: .addOnly) == .authorized { return .addOnly }
-            return status == .denied ? .denied : .notDetermined
-        @unknown default: return .restricted
-        }
     }
 
     private static func fullDiskAccess() -> TCCGrantState {
