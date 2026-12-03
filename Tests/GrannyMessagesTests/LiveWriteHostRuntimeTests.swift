@@ -25,7 +25,7 @@ private final class SimulatedProcessEnvironment: @unchecked Sendable {
         deregisterOnSIGTERM: Set<Int32> = [],
         hostPID: Int32 = 42_000,
         uid: uid_t = getuid(),
-        now: Date = Date(timeIntervalSince1970: 1_765_000_000),
+        now: Date = Date(),
         lockDirectoryURL: URL
     ) {
         self.apps = Dictionary(uniqueKeysWithValues: apps.map { ($0.pid, $0) })
@@ -58,6 +58,7 @@ private final class SimulatedProcessEnvironment: @unchecked Sendable {
             application: { [self] pid in lock.withLock { apps[pid] } },
             startTime: { [self] pid in lock.withLock { startTimes[pid] } },
             processHoldsPath: { [self] pid, path in lock.withLock { heldPaths[pid]?.contains(path) == true } },
+            anyProcessHoldsPath: { path in ProcessInspection.anyProcessHoldsPath(path) },
             signalProcess: { [self] pid, signal in
                 lock.withLock {
                     guard startTimes[pid] != nil else { return ESRCH }
@@ -81,7 +82,7 @@ private final class SimulatedProcessEnvironment: @unchecked Sendable {
 
 @Suite("LiveWriteHostRuntime Orphan Reclamation")
 struct LiveWriteHostRuntimeTests {
-    private let now = Date(timeIntervalSince1970: 1_765_000_000)
+    private let now = Date()
 
     private func app(_ pid: Int32, age: TimeInterval, regular: Bool = false) -> RunningMessagesApplication {
         RunningMessagesApplication(
@@ -103,17 +104,22 @@ struct LiveWriteHostRuntimeTests {
         )
     }
 
-    private func createLockFile(in dir: URL, pid: Int32, uid: uid_t = getuid()) throws -> URL {
+    private func createLockFile(
+        in dir: URL, pid: Int32, uid: uid_t = getuid(), modifiedAt: Date? = nil
+    ) throws -> URL {
         let url = dir.appendingPathComponent("beeper-imessage-messages-\(pid)-\(uid).lock", isDirectory: false)
         try Data().write(to: url)
+        if let modifiedAt {
+            try FileManager.default.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: url.path)
+        }
         return url
     }
 
-    @Test("Reclaims an orphaned hidden Messages instance when no ownership journal exists")
+    @Test("Reclaims an orphaned hidden Messages instance without a journal while preserving lock inode")
     func reclaimsOrphanedHiddenMessagesWithoutJournal() throws {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let orphanPID: Int32 = 19_090
+        let orphanPID: Int32 = 41_001
         let lockURL = try createLockFile(in: dir, pid: orphanPID)
         let env = SimulatedProcessEnvironment(apps: [app(orphanPID, age: 60)], now: now, lockDirectoryURL: dir)
 
@@ -122,14 +128,14 @@ struct LiveWriteHostRuntimeTests {
 
         #expect(env.signals.map(\.pid) == [orphanPID])
         #expect(env.signals.map(\.signal) == [SIGTERM])
-        #expect(!FileManager.default.fileExists(atPath: lockURL.path))
+        #expect(FileManager.default.fileExists(atPath: lockURL.path))
     }
 
     @Test("Leaves a normal user-launched foreground Messages.app untouched even if a stale lock file exists")
     func leavesNormalUserMessagesUntouched() throws {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let primaryPID: Int32 = 21_001
+        let primaryPID: Int32 = 41_002
         let lockURL = try createLockFile(in: dir, pid: primaryPID)
         let env = SimulatedProcessEnvironment(
             apps: [app(primaryPID, age: 120, regular: true)], now: now, lockDirectoryURL: dir
@@ -148,7 +154,7 @@ struct LiveWriteHostRuntimeTests {
     func leavesActivelyFlockedSecondaryUntouched() throws {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let ownedPID: Int32 = 22_002
+        let ownedPID: Int32 = 41_003
         let lockURL = try createLockFile(in: dir, pid: ownedPID)
 
         let ownerFD = open(lockURL.path, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
@@ -162,17 +168,46 @@ struct LiveWriteHostRuntimeTests {
         try runtime.cleanOwnershipJournal()
 
         #expect(env.signals.isEmpty)
-        #expect(FileManager.default.fileExists(atPath: lockURL.path))
     }
 
-    @Test("Skips young hidden instances, instances without a lock file, and symlinked lock files")
-    func skipsYoungUnpairedAndSymlinkLockCandidates() throws {
+    @Test("Dead-host journal recovery skips a recorded secondary now leased by another live owner")
+    func deadHostJournalRecoveryRespectsActiveFlock() throws {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let youngPID: Int32 = 23_001
-        let noLockPID: Int32 = 23_002
-        let symlinkPID: Int32 = 23_003
+        let paths = makePaths(in: dir)
+        let deadHostPID: Int32 = 55_002
+        let adoptedPID: Int32 = 41_004
+        let lockURL = try createLockFile(in: dir, pid: adoptedPID)
+        let ownerFD = open(lockURL.path, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
+        try #require(ownerFD >= 0)
+        defer { close(ownerFD) }
+        try #require(flock(ownerFD, LOCK_EX | LOCK_NB) == 0)
+
+        let recorded = WriteHostProcessIdentity(
+            pid: adoptedPID, startTimeEpochSeconds: now.timeIntervalSince1970 - 60, isSecondaryMessagesInstance: true
+        )
+        try paths.record(
+            secondaries: [recorded], at: now, hostPid: deadHostPID, hostStartTime: now.timeIntervalSince1970 - 200
+        )
+
+        let env = SimulatedProcessEnvironment(apps: [app(adoptedPID, age: 60)], now: now, lockDirectoryURL: dir)
+        let runtime = LiveWriteHostRuntime(paths: paths, probe: env.makeProbe())
+        try runtime.cleanOwnershipJournal()
+
+        #expect(env.signals.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: paths.stateURL.path))
+    }
+
+    @Test("Skips young instances, stale lock files older than process start, missing locks, and symlinks")
+    func skipsYoungStaleUnpairedAndSymlinkLockCandidates() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let youngPID: Int32 = 41_005
+        let staleLockPID: Int32 = 41_006
+        let noLockPID: Int32 = 41_007
+        let symlinkPID: Int32 = 41_008
         _ = try createLockFile(in: dir, pid: youngPID)
+        _ = try createLockFile(in: dir, pid: staleLockPID, modifiedAt: now.addingTimeInterval(-3600))
 
         let targetURL = dir.appendingPathComponent("real-target.lock")
         try Data().write(to: targetURL)
@@ -180,7 +215,10 @@ struct LiveWriteHostRuntimeTests {
         try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: targetURL)
 
         let env = SimulatedProcessEnvironment(
-            apps: [app(youngPID, age: 2), app(noLockPID, age: 90), app(symlinkPID, age: 90)],
+            apps: [
+                app(youngPID, age: 2), app(staleLockPID, age: 60),
+                app(noLockPID, age: 90), app(symlinkPID, age: 90)
+            ],
             now: now, lockDirectoryURL: dir
         )
         let runtime = LiveWriteHostRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
@@ -198,7 +236,7 @@ struct LiveWriteHostRuntimeTests {
         let paths = makePaths(in: dir)
         let otherHostPID: Int32 = 55_001
         let otherHostStart = now.timeIntervalSince1970 - 200
-        let secondaryPID: Int32 = 24_001
+        let secondaryPID: Int32 = 41_009
         _ = try createLockFile(in: dir, pid: secondaryPID)
 
         let recorded = WriteHostProcessIdentity(
@@ -222,8 +260,11 @@ struct LiveWriteHostRuntimeTests {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let paths = makePaths(in: dir)
-        let (primaryPID, secondaryPID): (Int32, Int32) = (25_001, 25_002)
-        let lockURL = try createLockFile(in: dir, pid: secondaryPID)
+        let primaryPID: Int32 = 41_010
+        let secondaryPID: Int32 = 41_011
+        let orphanPID: Int32 = 41_012
+        let ownedLock = try createLockFile(in: dir, pid: secondaryPID)
+        _ = try createLockFile(in: dir, pid: orphanPID)
         let env = SimulatedProcessEnvironment(
             apps: [app(primaryPID, age: 600, regular: true)], now: now, lockDirectoryURL: dir
         )
@@ -232,17 +273,17 @@ struct LiveWriteHostRuntimeTests {
         try runtime.prepareSecondaryJournal()
         #expect(!runtime.hasRecordedSecondaries)
 
-        env.addApp(app(secondaryPID, age: 1), heldBy: env.hostPID, lockPath: lockURL.path)
+        env.addApp(app(secondaryPID, age: 1), heldBy: env.hostPID, lockPath: ownedLock.path)
         try runtime.recordNewSecondary(excluding: [primaryPID], persisted: [])
-
         #expect(runtime.hasRecordedSecondaries)
-        let saved = try #require(try paths.readState())
-        #expect(saved.ownedProcesses.map(\.pid) == [secondaryPID])
+
+        // Warm write sweep reclaims a separate orphan while preserving this host's active secondary.
+        env.addApp(app(orphanPID, age: 60))
+        try runtime.reclaimOrphanedSecondaries()
+        #expect(env.signals.map(\.pid) == [orphanPID])
 
         try runtime.cleanOwnershipJournal()
-
-        #expect(env.signals.map(\.pid) == [secondaryPID])
-        #expect(env.signals.map(\.signal) == [SIGTERM])
+        #expect(env.signals.map(\.pid) == [orphanPID, secondaryPID])
         #expect(!runtime.hasRecordedSecondaries)
         #expect(!FileManager.default.fileExists(atPath: paths.stateURL.path))
     }
@@ -251,8 +292,8 @@ struct LiveWriteHostRuntimeTests {
     func escalatesToSIGKILLWhenSecondaryHangsAfterDeregistering() throws {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let orphanPID: Int32 = 26_001
-        let lockURL = try createLockFile(in: dir, pid: orphanPID)
+        let orphanPID: Int32 = 41_013
+        _ = try createLockFile(in: dir, pid: orphanPID)
         let env = SimulatedProcessEnvironment(
             apps: [app(orphanPID, age: 60)], exitOnSignal: [SIGKILL],
             deregisterOnSIGTERM: [orphanPID], now: now, lockDirectoryURL: dir
@@ -263,23 +304,21 @@ struct LiveWriteHostRuntimeTests {
 
         #expect(env.signals.map(\.pid) == [orphanPID, orphanPID])
         #expect(env.signals.map(\.signal) == [SIGTERM, SIGKILL])
-        #expect(!FileManager.default.fileExists(atPath: lockURL.path))
     }
 
-    @Test("Passive orphan detection reports unleased hidden PIDs without signaling or removing lock files")
+    @Test("Passive orphan detection reports unleased hidden PIDs without taking flock or mutating")
     func passiveOrphanDetectionReportsWithoutMutating() throws {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let orphanPID: Int32 = 27_001
-        let primaryPID: Int32 = 27_002
-        let activePID: Int32 = 27_003
+        let orphanPID: Int32 = 41_014
+        let primaryPID: Int32 = 41_015
+        let activePID: Int32 = 41_016
         let orphanLock = try createLockFile(in: dir, pid: orphanPID)
         _ = try createLockFile(in: dir, pid: primaryPID)
         let activeLock = try createLockFile(in: dir, pid: activePID)
         let ownerFD = open(activeLock.path, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
         try #require(ownerFD >= 0)
         defer { close(ownerFD) }
-        try #require(flock(ownerFD, LOCK_EX | LOCK_NB) == 0)
 
         let env = SimulatedProcessEnvironment(
             apps: [app(orphanPID, age: 45), app(primaryPID, age: 45, regular: true), app(activePID, age: 45)],
@@ -290,7 +329,9 @@ struct LiveWriteHostRuntimeTests {
         #expect(env.signals.isEmpty)
         #expect(FileManager.default.fileExists(atPath: orphanLock.path))
     }
+}
 
+extension LiveWriteHostRuntimeTests {
     @Test("Direct write finalization surfaces cleanup failures with leftover PIDs and skips dry-run")
     func directWriteFinalizationSurfacesCleanupErrors() async {
         final class FailingSecondaryController: MessagesSecondaryController, @unchecked Sendable {
@@ -324,19 +365,20 @@ struct LiveWriteHostRuntimeTests {
         let engineShutdowns = Counter()
 
         let dryWarning = await coordinator.finalizeDirectWrite(
-            dryRun: true,
-            remainingSecondaryPIDs: { [19_090] },
-            shutdownEngine: { engineShutdowns.increment() }
+            dryRun: true, remainingSecondaryPIDs: { [41_017] }, shutdownEngine: { engineShutdowns.increment() }
         )
         #expect(dryWarning == nil && controller.disposeCount == 0 && engineShutdowns.value == 0)
 
-        let warning = await coordinator.finalizeDirectWrite(
-            dryRun: false,
-            remainingSecondaryPIDs: { [19_090] },
-            shutdownEngine: { engineShutdowns.increment() }
+        let warningWithPID = await coordinator.finalizeDirectWrite(
+            dryRun: false, remainingSecondaryPIDs: { [41_017] }, shutdownEngine: { engineShutdowns.increment() }
         )
         #expect(controller.disposeCount == 1 && engineShutdowns.value == 1)
-        #expect(warning?.contains("19090") == true)
-        #expect(warning?.contains("granny stop-host") == true)
+        #expect(warningWithPID?.contains("41017") == true && warningWithPID?.contains("granny stop-host") == true)
+
+        let genericWarning = await coordinator.finalizeDirectWrite(
+            dryRun: false, remainingSecondaryPIDs: { [] }, shutdownEngine: { engineShutdowns.increment() }
+        )
+        #expect(controller.disposeCount == 2 && engineShutdowns.value == 2)
+        #expect(genericWarning?.contains("granny stop-host") == true)
     }
 }

@@ -83,11 +83,20 @@ package enum ProcessInspection {
     }
 
     package static func process(_ pid: pid_t, holdsPath path: String) -> Bool {
+        pidsHoldingPath(path).contains(pid)
+    }
+
+    package static func anyProcessHoldsPath(_ path: String) -> Bool {
+        !pidsHoldingPath(path).isEmpty
+    }
+
+    private static func pidsHoldingPath(_ path: String) -> [pid_t] {
         let size = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, 0, nil, 0)
-        guard size > 0 else { return false }
+        guard size > 0 else { return [] }
         var pids = [pid_t](repeating: 0, count: Int(size) / MemoryLayout<pid_t>.stride)
         let bytes = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, 0, &pids, size)
-        return bytes > 0 && pids.prefix(Int(bytes) / MemoryLayout<pid_t>.stride).contains(pid)
+        guard bytes > 0 else { return [] }
+        return Array(pids.prefix(Int(bytes) / MemoryLayout<pid_t>.stride))
     }
 }
 

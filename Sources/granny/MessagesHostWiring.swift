@@ -58,13 +58,11 @@ struct MessagesHostWiring: Sendable {
     let coordinator: MessagesHostCoordinator
     let extendedReads: MessagesExtendedReadService
     let watchService: MessagesWatchService
-    private let runtime: LiveWriteHostRuntime
 
     init(
         contactResolver: ContactResolver = ContactResolver(),
         runtime: LiveWriteHostRuntime = LiveWriteHostRuntime()
     ) {
-        self.runtime = runtime
         let store = SQLiteChatStore()
         let reads = LiveBeeperMessagesEngine(chatStore: store)
         let writes = LiveBeeperMessagesWriteEngine(chatStore: store, runtime: runtime)
@@ -100,15 +98,7 @@ struct MessagesHostWiring: Sendable {
             code: "unsupported_command", message: "Unknown host command.", exitCode: .usageError
         ))
     }) -> PermissionHostServer {
-        PermissionHostServer(onStart: {
-            do {
-                try runtime.cleanOwnershipJournal()
-            } catch {
-                FileHandle.standardError.write(
-                    Data("granny: unable to reclaim orphaned hidden Messages on host start: \(error)\n".utf8)
-                )
-            }
-        }, onDispose: {
+        PermissionHostServer(onDispose: {
             try await coordinator.shutdown()
             await LiveBeeperMessagesEngine.shutdown()
         }, onConfigReload: coordinator.configDidReload, oneShotHandler: { request, context in

@@ -326,6 +326,8 @@ public final class LiveMessagesSecondaryController: MessagesSecondaryController,
     public func ensureReady(primaryInstance: Bool) async throws {
         if !prepared || primaryInstance {
             try disposeJournal()
+        } else {
+            try engine.runtime.reclaimOrphanedSecondaries()
         }
         _ = try engine.session.api()
         try engine.session.select(primary: primaryInstance, runtime: engine.runtime)

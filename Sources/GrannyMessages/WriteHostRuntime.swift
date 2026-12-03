@@ -172,6 +172,6 @@ extension WriteHostPaths {
 
     func recoverState(runtime: any WriteHostRuntime, primaryInstance: Bool = false) throws {
         try cleanSecondaries(runtime: runtime)
-        try record(secondaries: [], at: runtime.now(), parent: nil, primaryInstance: primaryInstance)
+        try record(secondaries: [], at: runtime.now(), primaryInstance: primaryInstance)
     }
 }
