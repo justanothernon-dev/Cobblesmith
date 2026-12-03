@@ -162,7 +162,7 @@ struct MessagesHostWiring: Sendable {
         let writer = command as? any HostedMessagesWriteCommand
         let streaming = command is Watch
         guard writer != nil || streaming || command is any HostedMessagesReadCommand else { return nil }
-        guard !(command.options.direct ?? config.direct) else { return nil }
+        guard try !CommandScope.shouldRunDirect(command, arguments, config: config) else { return nil }
         let cwd = FileManager.default.currentDirectoryPath
         let write: WriteInvocation?
         do {
@@ -178,7 +178,8 @@ struct MessagesHostWiring: Sendable {
         let request = PermissionHostWireRequest(
             kind: streaming ? .streaming : .oneShot, lane: write?.lane ?? .concurrent,
             buildCommit: SmithCore.buildCommit, callerCwd: cwd,
-            callerInteractiveTTY: environment.isInteractiveTTY, arguments: forwarded
+            callerInteractiveTTY: environment.isInteractiveTTY, arguments: forwarded,
+            scopeToken: ScopeToken.fromEnvironment()
         )
         let client = PermissionHostClient()
         if streaming {

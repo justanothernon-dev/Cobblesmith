@@ -34,6 +34,7 @@ public final class PermissionHostServer: @unchecked Sendable {
     private let streamHandler: StreamHandler?
     private let peerVerifier: any PeerCodeVerifier
     private var cache: PermissionHostConfigCache
+    private var scopeGate: PermissionHostScopeGate
     private var listener: PermissionHostListener?
     private var phase = Phase.cold
     private var idleTimer: DispatchWorkItem?
@@ -45,12 +46,14 @@ public final class PermissionHostServer: @unchecked Sendable {
     private var stopCompletions: [UUID: StopCompletion] = [:]
     private var handshakes: [Int32: PermissionHostSocket] = [:]
 
-    public init(paths: PermissionHostPaths = .default(), configURL: URL? = nil,
-                buildCommit: String = SmithCore.buildCommit, busyWaitMilliseconds: Int = 5000,
+    public init(paths: PermissionHostPaths = .default(), configURL: URL? = nil, scopesURL: URL? = nil,
+                registry: DomainRegistry = .shared, buildCommit: String = SmithCore.buildCommit,
+                busyWaitMilliseconds: Int = 5000,
                 stopDrainMilliseconds: Int = 15_000,
                 peerVerifier: any PeerCodeVerifier = LivePeerCodeVerifier(),
                 onDispose: @escaping @Sendable () async throws -> Void = {},
                 onConfigReload: @escaping @Sendable (SmithConfig) -> Void = { _ in },
+                scopeResolver: ScopeResolver? = nil,
                 oneShotHandler: @escaping OneShotHandler, streamHandler: StreamHandler? = nil) {
         self.paths = paths
         self.buildCommit = buildCommit
@@ -63,6 +66,9 @@ public final class PermissionHostServer: @unchecked Sendable {
         self.peerVerifier = peerVerifier
         let defaultURL = paths.homeURL.map { SmithConfigLoader.defaultURL(environment: ["HOME": $0.path]) }
         cache = .init(url: configURL ?? defaultURL ?? SmithConfigLoader.defaultURL)
+        let defaultScopes = paths.homeURL.map { ScopeStore.defaultURL(environment: ["HOME": $0.path]) }
+        scopeGate = .init(url: scopesURL ?? defaultScopes ?? ScopeStore.defaultURL(), registry: registry,
+                          resolver: scopeResolver)
     }
 
     public func start() throws {
@@ -106,7 +112,7 @@ public final class PermissionHostServer: @unchecked Sendable {
             let request = try? peer.receive(PermissionHostWireRequest.self)
             self.queue.async {
                 self.handshakes[peer.descriptor] = nil
-                if let request { self.receive(request, peer: peer) }
+                if let request { self.admit(request, peer: peer) }
             }
         }
     }
@@ -135,6 +141,7 @@ public final class PermissionHostServer: @unchecked Sendable {
         beginWork()
         do {
             try refreshConfig()
+            try scopeGate.authorize(request)
             let context = PermissionHostRequestContext(callerCwd: request.callerCwd,
                                                        callerInteractiveTTY: request.callerInteractiveTTY,
                                                        config: cache.config)
@@ -243,6 +250,14 @@ public final class PermissionHostServer: @unchecked Sendable {
 }
 
 private extension PermissionHostServer {
+    func admit(_ request: PermissionHostWireRequest, peer: PermissionHostSocket) {
+        // Stopping the host is an owner action; every other request is scope-checked once admitted.
+        if request.kind == .stopHost, request.scopeToken != nil {
+            return reply(.failure(SmithError.scopeDenied("A Scope Token cannot stop the Permission Host.")), to: peer)
+        }
+        receive(request, peer: peer)
+    }
+
     func endWork() {
         active -= 1
         guard active == 0 else { return }

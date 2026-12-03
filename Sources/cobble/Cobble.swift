@@ -41,10 +41,8 @@ protocol WarmHostCommand: CobbleCommand {
 extension WarmHostCommand {
     var executionLane: PermissionHostWireRequest.Lane { .concurrent }
 
-    func rendered(
-        executionMode: DoctorExecutionMode,
-        environment: any SystemEnvironment
-    ) async throws -> PermissionHostOneShotResult {
+    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) async throws
+        -> PermissionHostOneShotResult {
         try await rendered(executionMode: executionMode, environment: environment, host: nil)
     }
 }
@@ -124,10 +122,8 @@ extension CobbleCommand {
 extension CobbleStreamingCommand {
     static var permissionRequirement: CommandPermissionRequirement { .requiresPermissionHost(.streaming) }
 
-    func rendered(
-        executionMode: DoctorExecutionMode,
-        environment: any SystemEnvironment
-    ) throws -> PermissionHostOneShotResult {
+    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
+        -> PermissionHostOneShotResult {
         let code = try runStreaming(executionMode: executionMode, environment: environment) { line in
             FileHandle.standardOutput.write(Data((line + "\n").utf8))
         }
@@ -151,6 +147,7 @@ struct Cobble: CobbleCommand {
             ContactsCLI.self,
             RemindersCLI.self,
             PhotosCLI.self,
+            ScopeCLI.self,
             StopPermissionHost.self,
             ServePermissionHost.self
         ]
@@ -160,10 +157,8 @@ struct Cobble: CobbleCommand {
 
     static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
 
-    func rendered(
-        executionMode: DoctorExecutionMode,
-        environment: any SystemEnvironment
-    ) throws -> PermissionHostOneShotResult {
+    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
+        -> PermissionHostOneShotResult {
         try response([String]())
     }
 
@@ -196,7 +191,7 @@ struct Cobble: CobbleCommand {
                 return PermissionHostOneShotResult(exitCode: 0, stdout: Data(), stderr: Data())
             }
             let environment = LiveSystemEnvironment()
-            if command is Authorize {
+            if command is Authorize || command is ScopeSetup {
                 try AuthorizeService(environment: environment).requireInteractiveTTY()
             }
             return try await dispatchFromCaller(command, arguments: arguments, environment: environment)
@@ -209,21 +204,23 @@ struct Cobble: CobbleCommand {
         _ command: any CobbleCommand, arguments: [String], environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult {
         let context = PermissionHostContext.current()
+        if !context.isRunningInsidePermissionHost { try CommandScope.enforceCallerToken(command, arguments) }
         let requirement = command.permissionRequirement
         let needsConfig = requirement != .zeroPermission || MessagesHostWiring.isHostedMessagesCommand(command)
         let config = needsConfig ? try SmithConfigLoader.load() : SmithConfig.default
+        let isDirect = try CommandScope.shouldRunDirect(command, arguments, config: config)
         if !context.isRunningInsidePermissionHost,
            let hosted = try await MessagesHostWiring.route(command, arguments, config: config,
                                                            environment: environment) {
             return hosted
         }
-        let isDirect = command.options.direct ?? config.direct
         if let warm = command as? any WarmHostCommand,
            requirement != .zeroPermission,
            !isDirect,
            !context.isRunningInsidePermissionHost {
             return try await sendWarmRequest(warm, arguments: arguments, environment: environment)
         }
+        try CommandScope.requireInProcessAllowed(arguments, insideHost: context.isRunningInsidePermissionHost)
         let executionMode: DoctorExecutionMode = context.isRunningInsidePermissionHost && !isDirect
             ? .permissionHost : .direct
         if let streaming = command as? any CobbleStreamingCommand {
@@ -241,8 +238,8 @@ struct Cobble: CobbleCommand {
     ) async throws -> PermissionHostOneShotResult {
         let request = PermissionHostWireRequest(
             kind: .oneShot, lane: warm.executionLane, buildCommit: SmithCore.buildCommit,
-            callerCwd: FileManager.default.currentDirectoryPath,
-            callerInteractiveTTY: environment.isInteractiveTTY, arguments: arguments
+            callerCwd: FileManager.default.currentDirectoryPath, callerInteractiveTTY: environment.isInteractiveTTY,
+            arguments: arguments, scopeToken: ScopeToken.fromEnvironment()
         )
         return try await PermissionHostClient().sendOneShot(request)
     }
@@ -322,6 +319,7 @@ struct WarmHostRouter: Sendable {
             onConfigReload: { config in
                 for descriptor in descriptors { descriptor.hostHooks.onConfigReload?(config) }
             },
+            scopeResolver: { CommandScope.accessRequest($0.arguments) },
             oneShotHandler: oneShot,
             streamHandler: stream
         )
