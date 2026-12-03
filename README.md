@@ -12,8 +12,9 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 - `CobbleContacts` provides Apple Contacts search, duplicate detection, and previewable card writes through `cobble contacts`. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
 - `CobbleReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and previewable two-phase `EventKit` + `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
 - `CobblePhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, duplicate audits, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, deduplicated face crop exports, duplicate-checked imports, metadata edits, and user Album curation through `cobble photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
+- `CobbleMail` provides strictly passive read-only Apple Mail Account, Mailbox, Email, Email Thread, Draft, and cached attachment reads over WAL-aware `SmithSQLite`, `.emlx`/`.partial.emlx` MIME decoding with `--wrap-untrusted`, a Keychain-keyed contentless FTS5 local full-body search index, and mandatory Permission Host v2 per-account Scope Token isolation (`--direct` refused) through `cobble mail`. See the [mail Shipped Skill](skills/mail/SKILL.md) and [ADR 0011](docs/adr/0011-split-mail-between-sqlite-reads-and-mail-app-writes.md).
 
-Both install routes deliver the Shipped Skills `calendar`, `contacts`, `photos`, `reminders`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
+Both install routes deliver the Shipped Skills `calendar`, `contacts`, `mail`, `photos`, `reminders`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
 
 `cobble messages unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Pass `--include-automated` to include all senders. `recent` includes them by default and accepts `--no-automated`. The response includes `meta.automatedHidden` when at least one Conversation was hidden.
 
@@ -54,7 +55,7 @@ The installer signs `Cobblesmith.app` with a persistent local certificate named 
 
 Then run `cobble authorize` in an interactive terminal. It requests Contacts access, Calendars and Reminders Full Access, and Photos Read/Write access when macOS has yet to record a decision. It requests Accessibility access when needed and lists remaining System Settings steps.
 
-Run `cobble doctor` to check the install, privacy grants, and Reminders runtime selector health without prompting. Calendar commands and Reminders writes need Full Access. For a `write_only` or `denied` grant, follow the reported remediation. For an `add_only` or `denied` Photos grant, enable Full Access in System Settings > Privacy & Security > Photos. Photos and Reminders SQLite reads use Full Disk Access, as do Messages and Voice Memos reads. Reminders falls back to EventKit when Full Disk Access is absent.
+Run `cobble doctor` to check the install, privacy grants, Mail store readiness, and Reminders runtime selector health without prompting. Calendar commands and Reminders writes need Full Access. For a `write_only` or `denied` grant, follow the reported remediation. For an `add_only` or `denied` Photos grant, enable Full Access in System Settings > Privacy & Security > Photos. Mail, Photos, and Reminders SQLite reads use Full Disk Access, as do Messages and Voice Memos reads. Reminders falls back to EventKit when Full Disk Access is absent.
 
 Compare the reported `version` with the checkout and the reported `commit` with `git rev-parse --short=12 HEAD`.
 
@@ -79,6 +80,22 @@ cobble schema config
 cobble schema scopes
 cobble schema doctor
 ```
+
+## Read Mail
+
+```bash
+cobble mail accounts
+cobble mail mailboxes --all-accounts
+cobble mail search --account work "is:unread has:attachment"
+cobble mail get V10:42 --account work --wrap-untrusted
+cobble mail thread 701 --account work --wrap-untrusted
+cobble mail drafts list --account personal
+cobble mail attachments save V10:42 --account work --out ./attachments/report.pdf
+cobble mail index status
+cobble mail index sync
+```
+
+Mail reads require Full Disk Access for `Cobblesmith.app`, always route through Permission Host v2 (`--direct` is refused outright), and never launch Mail.app. Configure account aliases under `mail.accounts` in `~/.config/cobble/config.json`, scope agents with explicit Mail Account aliases (`cobble scope create mail-reader --allow mail:r:work`), and pass `--account <alias>` or `--all-accounts` whenever more than one Mail Account is accessible. Server-only operations (body search over un-downloaded server history, server-side label administration/filters, provider-only settings/reactions, and uncached attachments) stay on Mail.app or a provider-native mail connector.
 
 ## Read and manage Reminders
 

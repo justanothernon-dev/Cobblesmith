@@ -5,10 +5,20 @@ import SmithSQLite
 struct MailQueries {
     let database: SmithSQLiteConnection
     let accounts: SmithSQLiteValue
+    let addressesByAlias: [String: [String]]
 
     init(database: SmithSQLiteConnection, accounts: MailAccounts) throws {
         self.database = database
         self.accounts = .blob(try JSONEncoder().encode(accounts.mapping))
+        addressesByAlias = accounts.addresses
+    }
+
+    static func discoveredAccountIDs(in database: SmithSQLiteConnection) throws -> [String] {
+        try database.query("""
+        SELECT DISTINCT substr(location, 1, instr(location, '/') - 1) AS account_id
+        FROM (SELECT substr(url, instr(url, '://') + 3) AS location FROM mailboxes WHERE instr(url, '://') > 1)
+        WHERE instr(location, '/') > 1 ORDER BY account_id
+        """) { $0.string("account_id") ?? "" }.filter { !$0.isEmpty }
     }
 
     private static let scopedBoxes = """
@@ -36,7 +46,9 @@ struct MailQueries {
 
     func accountItems() throws -> [MailAccountItem] {
         try query("SELECT DISTINCT account, account_id FROM boxes ORDER BY account") {
-            MailAccountItem(account: $0.string("account") ?? "", accountId: $0.string("account_id") ?? "")
+            let alias = $0.string("account") ?? ""
+            return MailAccountItem(account: alias, accountId: $0.string("account_id") ?? "",
+                                   addresses: addressesByAlias[alias] ?? [])
         }
     }
 

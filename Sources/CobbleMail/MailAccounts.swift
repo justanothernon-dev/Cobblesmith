@@ -29,9 +29,16 @@ struct MailConfiguration: Decodable {
 /// Only selected aliases and their exact Mailbox URL authorities enter the SQL snapshot.
 struct MailAccounts {
     let mapping: [String: String]
+    let addresses: [String: [String]]
 
-    init(config: SmithConfig, rule: ScopeDomainRule?, requested: [String], all: Bool, listing: Bool) throws {
-        let configured = config.domainConfig(MailConfiguration.self, for: "mail")?.accounts ?? [:]
+    init(config: SmithConfig, rule: ScopeDomainRule?, requested: [String], all: Bool, listing: Bool,
+         discoveredAccountIDs: [String] = []) throws {
+        var configured = config.domainConfig(MailConfiguration.self, for: "mail")?.accounts ?? [:]
+        if rule == nil, configured.isEmpty {
+            for accountID in discoveredAccountIDs where !accountID.isEmpty {
+                configured[accountID] = MailConfiguration.Account(accountId: accountID, addresses: nil)
+            }
+        }
         let granted = Set(rule?.accounts?.map { $0.lowercased() } ?? [])
         let wanted = Set(requested.map { $0.lowercased() })
         if rule != nil, granted.isEmpty || !wanted.isSubset(of: granted) {
@@ -47,10 +54,34 @@ struct MailAccounts {
             throw SmithError(code: "account_required", message: "Pass --account <alias> or --all-accounts.",
                              exitCode: .usageError)
         }
-        mapping = available.filter { wanted.isEmpty || wanted.contains($0.key.lowercased()) }.mapValues(\.accountId)
+        let selected = available.filter { wanted.isEmpty || wanted.contains($0.key.lowercased()) }
+        mapping = selected.mapValues(\.accountId)
+        addresses = selected.mapValues { $0.addresses ?? [] }
         if !wanted.isEmpty && mapping.isEmpty {
             throw SmithError(code: "account_not_found", message: "Mail Account alias is not configured.",
                              exitCode: .notFound)
         }
+    }
+
+    struct Selection {
+        let requested: [String]
+        let all: Bool
+        let listing: Bool
+    }
+
+    static func resolve(
+        config: SmithConfig, rule: ScopeDomainRule?, selection: Selection, locate: () throws -> MailIndex
+    ) throws -> (accounts: Self, index: MailIndex) {
+        let configuredEmpty = (config.domainConfig(MailConfiguration.self, for: "mail")?.accounts ?? [:]).isEmpty
+        if rule == nil, configuredEmpty {
+            let index = try locate()
+            let discovered = try index.read { try MailQueries.discoveredAccountIDs(in: $0) }
+            let accounts = try Self(config: config, rule: nil, requested: selection.requested, all: selection.all,
+                                    listing: selection.listing, discoveredAccountIDs: discovered)
+            return (accounts, index)
+        }
+        let accounts = try Self(config: config, rule: rule, requested: selection.requested,
+                                all: selection.all, listing: selection.listing)
+        return (accounts, try locate())
     }
 }

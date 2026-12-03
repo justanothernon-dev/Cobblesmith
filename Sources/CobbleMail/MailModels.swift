@@ -25,6 +25,7 @@ public struct MailBodyIndexStatus: Encodable, Sendable, Equatable, SmithJSONMode
 public struct MailAccountItem: Encodable, Sendable {
     let account: String
     let accountId: String
+    let addresses: [String]
 }
 
 public struct MailboxItem: Encodable, Sendable {

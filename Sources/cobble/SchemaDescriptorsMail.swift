@@ -53,8 +53,11 @@ extension SchemaCatalog {
             "account": Field.string(), "path": Field.string(), "kind": Field.string(enumValues: ["physical", "label"]),
             "totalCount": Field.integer(), "unreadCount": Field.integer()
         ], required: ["account", "path", "kind", "totalCount", "unreadCount"])
-        let account = Field.object(properties: ["account": Field.string(), "accountId": Field.string()],
-                                   required: ["account", "accountId"])
+        let account = Field.object(
+            properties: ["account": Field.string(), "accountId": Field.string(),
+                         "addresses": Field.array(items: Field.string())],
+            required: ["account", "accountId"]
+        )
         let thread = Field.object(properties: [
             "account": Field.string(), "threadId": Field.string(), "emailCount": Field.integer(),
             "newestDateReceived": Field.string()

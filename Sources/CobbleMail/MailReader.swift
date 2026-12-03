@@ -44,10 +44,12 @@ public struct MailReader {
     public func read(_ operation: MailOperation, account: String?, allAccounts: Bool) throws -> MailReadResult {
         let query = try operation.searchText.map { try MailSearchQuery($0) } ?? MailSearchQuery()
         let requested = [account].compactMap { $0 } + query.accounts
-        let accounts = try MailAccounts(config: config, rule: rule, requested: requested,
-                                       all: allAccounts, listing: operation == .accounts)
+        let (accounts, index) = try MailAccounts.resolve(
+            config: config, rule: rule,
+            selection: .init(requested: requested, all: allAccounts, listing: operation == .accounts),
+            locate: locate
+        )
         var predicate = try MailPredicate(query.filters, contacts: contacts, drafts: operation.requiresDraft)
-        let index = try locate()
         let limit = try operation.applyTarget(to: &predicate, version: index.version)
         try constrainBody(&predicate, to: query.terms, in: index, accounts: accounts)
         let (result, attachments) = try index.read { database -> (MailReadResult, [MailIndexedAttachment]) in

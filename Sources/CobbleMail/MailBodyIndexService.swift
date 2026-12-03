@@ -28,8 +28,9 @@ public struct MailBodyIndexService {
         guard operation != .status else {
             return (MailResponseMeta(command: command, indexFreshness: nil), bodyIndex.status())
         }
-        let accounts = try MailAccounts(config: config, rule: rule, requested: [], all: true, listing: true)
-        let index = try locate()
+        let (accounts, index) = try MailAccounts.resolve(
+            config: config, rule: rule, selection: .init(requested: [], all: true, listing: true), locate: locate
+        )
         if operation == .rebuild { bodyIndex.remove() }
         try bodyIndex.update(storeVersion: index.version) { try sync(accounts, from: index, into: $0) }
         let meta = MailResponseMeta(command: command, indexFreshness: index.freshness(newest: nil))
