@@ -24,6 +24,7 @@ public final class PermissionHostServer: @unchecked Sendable {
     private let busyWaitMilliseconds: Int
     private let stopDrainMilliseconds: Int
     private let onConfigReload: @Sendable (GrannyConfig) -> Void
+    private let onStart: @Sendable () -> Void
     private let onDispose: @Sendable () async throws -> Void
     private let oneShotHandler: OneShotHandler
     private let streamHandler: StreamHandler?
@@ -42,6 +43,7 @@ public final class PermissionHostServer: @unchecked Sendable {
     public init(paths: PermissionHostPaths = .default(), configURL: URL? = nil,
                 buildCommit: String = GrannyCore.buildCommit, busyWaitMilliseconds: Int = 5000,
                 stopDrainMilliseconds: Int = 15_000,
+                onStart: @escaping @Sendable () -> Void = {},
                 onDispose: @escaping @Sendable () async throws -> Void = {},
                 onConfigReload: @escaping @Sendable (GrannyConfig) -> Void = { _ in },
                 oneShotHandler: @escaping OneShotHandler, streamHandler: StreamHandler? = nil) {
@@ -50,6 +52,7 @@ public final class PermissionHostServer: @unchecked Sendable {
         self.busyWaitMilliseconds = max(0, busyWaitMilliseconds)
         self.stopDrainMilliseconds = max(0, stopDrainMilliseconds)
         self.onConfigReload = onConfigReload
+        self.onStart = onStart
         self.onDispose = onDispose
         self.oneShotHandler = oneShotHandler
         self.streamHandler = streamHandler
@@ -66,6 +69,7 @@ public final class PermissionHostServer: @unchecked Sendable {
             listener = try PermissionHostListener(paths: paths, record: record) { peer in
                 self.queue.async { self.readRequest(peer) }
             }
+            onStart()
             phase = .serving
             finished.enter()
             // Invalid initial config belongs to the first request. Keep listening so an edit can repair it.

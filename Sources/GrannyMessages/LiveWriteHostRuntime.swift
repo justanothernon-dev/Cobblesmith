@@ -6,14 +6,22 @@ import GrannyCore
 
 extension WriteHostPaths {
     func record(
-        secondaries: [WriteHostProcessIdentity], at date: Date,
-        parent: String? = nil, primaryInstance: Bool = false
+        secondaries: [WriteHostProcessIdentity],
+        at date: Date,
+        parent: String? = nil,
+        primaryInstance: Bool = false,
+        hostPid: Int32 = getpid(),
+        hostStartTime: Double? = LiveWriteHostRuntime.startTime(getpid())
     ) throws {
-        let record = WriteHostStateRecord(hostPid: getpid(), secondaryMessages: nil,
-                                          updatedAt: ISO8601DateFormatter().string(from: date),
-                                          hostApplicationSerialNumber: parent, primaryInstance: primaryInstance,
-                                          secondaryProcesses: secondaries,
-                                          hostStartTime: LiveWriteHostRuntime.startTime(getpid()))
+        let record = WriteHostStateRecord(
+            hostPid: hostPid,
+            secondaryMessages: nil,
+            updatedAt: ISO8601DateFormatter().string(from: date),
+            hostApplicationSerialNumber: parent,
+            primaryInstance: primaryInstance,
+            secondaryProcesses: secondaries,
+            hostStartTime: hostStartTime
+        )
         try FileManager.default.createDirectory(
             at: stateURL.deletingLastPathComponent(),
             withIntermediateDirectories: true,
@@ -24,39 +32,88 @@ extension WriteHostPaths {
 }
 
 public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
+    static let minimumOrphanAgeSeconds: TimeInterval = 5
+
     private let paths: WriteHostPaths
+    private let probe: MessagesProcessProbe
     private let ownedLock = NSLock()
     private var disposing = false
     private var journalNeedsWrite = false
     private var ownedSecondaries: [WriteHostProcessIdentity] = []
-    private var hostSerialNumber: String?
 
-    public init(paths: WriteHostPaths = .default()) { self.paths = paths }
+    public init(paths: WriteHostPaths = .default()) {
+        self.paths = paths
+        self.probe = .live
+    }
+
+    init(paths: WriteHostPaths, probe: MessagesProcessProbe) {
+        self.paths = paths
+        self.probe = probe
+    }
 
     public func cleanOwnershipJournal() throws {
         let state = try paths.readState()
-        if let state, state.hostPid != getpid(), let hostStart = state.hostStartTime,
-           Self.startTime(state.hostPid) == hostStart {
+        if let state, state.hostPid != probe.currentPID(), let hostStart = state.hostStartTime,
+           probe.startTime(state.hostPid) == hostStart {
             // Never terminate a secondary Messages instance owned by another still-live host process.
             throw POSIXError(.EBUSY)
         }
         let recorded = (state?.ownedProcesses ?? []) + ownedLock.withLock { ownedSecondaries }
-        guard state != nil || !recorded.isEmpty else { return }
-        // If the recorded process is still alive but its identity cannot be verified, keep the journal for retry.
-        let live = listMessagesProcesses()
-        for process in recorded where Self.startTime(process.pid) == process.startTimeEpochSeconds {
-            guard live.contains(process), process.isSecondaryMessagesInstance else { throw POSIXError(.EBUSY) }
+        if state != nil || !recorded.isEmpty {
+            // If a recorded process is still alive but its identity cannot be verified, keep the journal for retry.
+            let live = listMessagesProcesses()
+            for process in recorded where probe.startTime(process.pid) == process.startTimeEpochSeconds {
+                guard live.contains(process), process.isSecondaryMessagesInstance else { throw POSIXError(.EBUSY) }
+            }
+            try terminate(live.filter(\.isSecondaryMessagesInstance))
+            if state != nil { try FileManager.default.removeItem(at: paths.stateURL) }
+            ownedLock.withLock {
+                ownedSecondaries.removeAll()
+                journalNeedsWrite = false
+            }
         }
-        try terminate(live.filter(\.isSecondaryMessagesInstance))
-        if state != nil { try FileManager.default.removeItem(at: paths.stateURL) }
-        ownedLock.withLock {
-            ownedSecondaries.removeAll()
-            journalNeedsWrite = false
+        try reclaimOrphanedSecondaries()
+    }
+
+    /// Passively detects Dock-suppressed `Messages.app` instances whose Beeper lease lock has no live owner.
+    public func detectOrphanedSecondaryPIDs() -> [Int32] {
+        var orphans: [Int32] = []
+        for app in probe.runningApplications() where isOrphanCandidate(app) {
+            guard let lease = probe.acquireUnleasedOrphanLock(forMessagesPID: app.pid) else { continue }
+            close(lease.descriptor)
+            orphans.append(app.pid)
         }
+        return orphans.sorted()
+    }
+
+    /// Terminates Dock-suppressed `Messages.app` instances proven unowned via kernel `flock` on their Beeper lock file.
+    public func reclaimOrphanedSecondaries() throws {
+        var failed = false
+        for app in probe.runningApplications() where isOrphanCandidate(app) {
+            guard let lease = probe.acquireUnleasedOrphanLock(forMessagesPID: app.pid) else { continue }
+            defer { close(lease.descriptor) }
+            guard probe.startTime(app.pid) == app.startTimeEpochSeconds else { continue }
+            if terminateVerifiedProcess(pid: app.pid, expectedStartTime: app.startTimeEpochSeconds) {
+                probe.unlinkVerifiedLock(lease)
+            } else {
+                failed = true
+            }
+        }
+        if failed { throw POSIXError(.EBUSY) }
+    }
+
+    /// Returns any secondary Messages PIDs still owned or unleased after a cleanup failure.
+    public func remainingSecondaryPIDs() -> [Int32] {
+        let owned = listMessagesProcesses().filter(\.isSecondaryMessagesInstance).map(\.pid)
+        return Array(Set(owned + detectOrphanedSecondaryPIDs())).sorted()
     }
 
     func prepareSecondaryJournal() throws {
-        try paths.record(secondaries: [], at: now(), parent: currentHostApplicationSerialNumber())
+        let hostPID = probe.currentPID()
+        try paths.record(
+            secondaries: [], at: now(), parent: nil,
+            hostPid: hostPID, hostStartTime: probe.startTime(hostPID)
+        )
     }
 
     var hasRecordedSecondaries: Bool { ownedLock.withLock { !ownedSecondaries.isEmpty } }
@@ -66,7 +123,7 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
         return session?["CGSSessionScreenIsLocked"] as? Bool == true
     }
 
-    public func now() -> Date { Date() }
+    public func now() -> Date { probe.now() }
 
     public func sleep(milliseconds: Int) async throws { try await Task.sleep(for: .milliseconds(milliseconds)) }
 
@@ -74,51 +131,41 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
         let state = try? paths.readState()
         let identities = (state?.ownedProcesses ?? []) + ownedLock.withLock { ownedSecondaries }
         let host = state.flatMap { state -> Int32? in
-            guard let start = state.hostStartTime, Self.startTime(state.hostPid) == start else { return nil }
+            guard let start = state.hostStartTime, probe.startTime(state.hostPid) == start else { return nil }
             return state.hostPid
         }
-        return processes { pid, start in
-            guard state?.primaryInstance != true, self.isSuppressedSecondary(pid: pid) else { return false }
-            let identity = WriteHostProcessIdentity(pid: pid, startTimeEpochSeconds: start,
-                                                    isSecondaryMessagesInstance: true)
-            return identities.contains(identity) ||
-                self.launched(pid, by: host, parent: state?.hostApplicationSerialNumber)
+        return probe.runningApplications().map { app in
+            let isSecondary: Bool
+            if state?.primaryInstance != true && !app.isRegularActivationPolicy {
+                let identity = WriteHostProcessIdentity(
+                    pid: app.pid,
+                    startTimeEpochSeconds: app.startTimeEpochSeconds,
+                    isSecondaryMessagesInstance: true
+                )
+                isSecondary = identities.contains(identity) || launched(app.pid, by: host)
+            } else {
+                isSecondary = false
+            }
+            return WriteHostProcessIdentity(
+                pid: app.pid,
+                startTimeEpochSeconds: app.startTimeEpochSeconds,
+                isSecondaryMessagesInstance: isSecondary
+            )
         }
     }
 
-    private func launched(_ pid: Int32, by host: Int32?, parent: String?) -> Bool {
-        // LaunchServices may omit parentASN. Beeper holds a per-PID file while parking that window.
-        if let host, Self.process(host, holds: "/private/tmp/beeper-imessage-messages-\(pid)-\(getuid()).lock") {
-            return true
-        }
-        return parent != nil && serialNumber("parentASN", pid: pid) == parent
-    }
-
-    private func processes(secondary: (Int32, Double) -> Bool) -> [WriteHostProcessIdentity] {
-        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MobileSMS").compactMap { app in
-            let process = app.processIdentifier
-            guard let start = Self.startTime(process) else { return nil }
-            return .init(pid: process, startTimeEpochSeconds: start,
-                         isSecondaryMessagesInstance: secondary(process, start))
-        }
+    private func launched(_ pid: Int32, by host: Int32?) -> Bool {
+        // Beeper holds an exclusive per-PID lock file while coordinating that secondary window.
+        guard let host else { return false }
+        return probe.processHoldsPath(host, probe.lockFilePath(forMessagesPID: pid))
     }
 
     var hasRunningPrimaryMessages: Bool {
-        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MobileSMS")
-            .contains { $0.activationPolicy == .regular }
+        probe.runningApplications().contains(where: \.isRegularActivationPolicy)
     }
 
     private func messagesPIDs() -> Set<Int32> {
-        let applications = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MobileSMS")
-        return Set(applications.map(\.processIdentifier))
-    }
-
-    /// Fixed for this process's lifetime, so look it up once instead of launching `lsappinfo` on every write.
-    func currentHostApplicationSerialNumber() -> String? {
-        if let cached = ownedLock.withLock({ hostSerialNumber }) { return cached }
-        let found = serialNumber("ASN", pid: getpid())
-        ownedLock.withLock { hostSerialNumber = found }
-        return found
+        Set(probe.runningApplications().map(\.pid))
     }
 
     /// Stops recording new secondaries, then terminates every one this host owns.
@@ -142,12 +189,11 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
     func trackSecondaryLaunches() -> @Sendable () -> Void {
         let before = messagesPIDs()
         let persisted = (try? paths.readState())?.ownedProcesses ?? []
-        let parent = currentHostApplicationSerialNumber()
         let queue = DispatchQueue(label: "granny.messages.secondary")
         let timer = DispatchSource.makeTimerSource(queue: queue)
         let inspect: @Sendable () -> Void = {
             do {
-                try self.recordNewSecondary(excluding: before, persisted: persisted, parent: parent)
+                try self.recordNewSecondary(excluding: before, persisted: persisted)
             } catch {
                 FileHandle.standardError.write(Data("Unable to persist secondary Messages identity: \(error)\n".utf8))
             }
@@ -172,42 +218,70 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
     }
 
     private func terminateVerifiedProcess(pid: Int32, expectedStartTime: Double) -> Bool {
-        for signal in [SIGTERM, SIGKILL] {
-            guard Self.startTime(pid) == expectedStartTime else { return true }
-            guard isSuppressedSecondary(pid: pid) else { return false }
-            guard Self.startTime(pid) == expectedStartTime else { return true }
-            guard kill(pid, signal) == 0 else { return errno == ESRCH }
+        for (index, signal) in [SIGTERM, SIGKILL].enumerated() {
+            guard probe.startTime(pid) == expectedStartTime else { return true }
+            if index == 0 {
+                guard isSuppressedSecondary(pid: pid) else { return false }
+            } else {
+                // Allow SIGKILL if LaunchServices already deregistered the exiting secondary, never if `.regular`.
+                guard probe.application(pid)?.isRegularActivationPolicy != true else { return false }
+            }
+            guard probe.startTime(pid) == expectedStartTime else { return true }
+            let failure = probe.signalProcess(pid, signal)
+            guard failure == 0 else { return failure == ESRCH }
             for _ in 0..<20 {
-                if Self.startTime(pid) != expectedStartTime { return true }
-                Thread.sleep(forTimeInterval: 0.05)
+                if probe.startTime(pid) != expectedStartTime { return true }
+                if probe.pollSleepSeconds > 0 { Thread.sleep(forTimeInterval: probe.pollSleepSeconds) }
             }
         }
-        return Self.startTime(pid) != expectedStartTime
+        return probe.startTime(pid) != expectedStartTime
     }
 
-    /// Secondary Messages instances launched by Beeper are Dock-suppressed (`ApplicationType` is `"UIElement"` or
-    /// `"invalid"`, never `"Foreground"`) and launched via `NSWorkspace.openApplication` (where `LSParentASN` is null).
-    private func recordNewSecondary(
-        excluding previous: Set<Int32>, persisted: [WriteHostProcessIdentity], parent: String?
-    ) throws {
+    /// Secondary Messages instances launched by Beeper run with a non-`.regular` activation policy
+    /// (such as `.accessory`, `.prohibited`, or LaunchServices' unattached `-1`) and an exclusive Beeper lock file.
+    func recordNewSecondary(excluding previous: Set<Int32>, persisted: [WriteHostProcessIdentity]) throws {
+        let hostPID = probe.currentPID()
         let known = persisted + ownedLock.withLock { ownedSecondaries }
-        let candidates = processes { pid, start in
-            !previous.contains(pid) &&
-                !known.contains(where: { $0.pid == pid && $0.startTimeEpochSeconds == start }) &&
-                self.isSuppressedSecondary(pid: pid)
-        }.filter(\.isSecondaryMessagesInstance)
-        let new = candidates.filter { self.launched($0.pid, by: getpid(), parent: parent) }
+        let new = probe.runningApplications().compactMap { app -> WriteHostProcessIdentity? in
+            let alreadyKnown = known.contains {
+                $0.pid == app.pid && $0.startTimeEpochSeconds == app.startTimeEpochSeconds
+            }
+            guard !previous.contains(app.pid),
+                  !app.isRegularActivationPolicy,
+                  !alreadyKnown,
+                  launched(app.pid, by: hostPID) else {
+                return nil
+            }
+            return WriteHostProcessIdentity(
+                pid: app.pid,
+                startTimeEpochSeconds: app.startTimeEpochSeconds,
+                isSecondaryMessagesInstance: true
+            )
+        }
         try ownedLock.withLock {
             guard !disposing, !new.isEmpty || journalNeedsWrite else { return }
             ownedSecondaries += new.filter { !ownedSecondaries.contains($0) }
             journalNeedsWrite = true
-            try paths.record(secondaries: ownedSecondaries, at: now(), parent: parent)
+            try paths.record(
+                secondaries: ownedSecondaries, at: now(), parent: nil,
+                hostPid: hostPID, hostStartTime: probe.startTime(hostPID)
+            )
             journalNeedsWrite = false
         }
     }
 
-    static func process(_ pid: pid_t, holds path: String) -> Bool {
-        ProcessInspection.process(pid, holdsPath: path)
+    private func isSuppressedSecondary(pid: Int32) -> Bool {
+        guard let app = probe.application(pid) else { return false }
+        return !app.isRegularActivationPolicy
+    }
+
+    private func isOrphanCandidate(_ app: RunningMessagesApplication) -> Bool {
+        guard !app.isRegularActivationPolicy else { return false }
+        guard probe.now().timeIntervalSince1970 - app.startTimeEpochSeconds > Self.minimumOrphanAgeSeconds else {
+            return false
+        }
+        let lockPath = probe.lockFilePath(forMessagesPID: app.pid)
+        return !probe.processHoldsPath(probe.currentPID(), lockPath)
     }
 
     @MainActor
@@ -232,32 +306,5 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
         launch.createsNewApplicationInstance = true
         launch.allowsRunningApplicationSubstitution = false
         _ = try await NSWorkspace.shared.openApplication(at: url, configuration: launch)
-    }
-
-    private func isSuppressedSecondary(pid: Int32) -> Bool {
-        guard let type = appInfoValue("ApplicationType", pid: pid) else { return false }
-        return type == "invalid" || type == "UIElement"
-    }
-
-    private func serialNumber(_ key: String, pid: Int32) -> String? {
-        guard let value = appInfoValue(key, pid: pid), value.hasPrefix("ASN:0x") else { return nil }
-        return value
-    }
-
-    private func appInfoValue(_ key: String, pid: Int32) -> String? {
-        let command = Process()
-        let pipe = Pipe()
-        command.executableURL = URL(fileURLWithPath: "/usr/bin/lsappinfo")
-        command.arguments = ["info", "-only", key, String(pid)]
-        command.standardOutput = pipe
-        command.standardError = FileHandle.nullDevice
-        guard (try? command.run()) != nil else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        command.waitUntilExit()
-        guard command.terminationStatus == 0 else { return nil }
-        let line = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let raw = line?.split(separator: "=", maxSplits: 1).last else { return nil }
-        let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
-        return trimmed.isEmpty || trimmed == "[ NULL ]" ? nil : trimmed
     }
 }

@@ -142,6 +142,7 @@ public struct DoctorReport: Codable, Sendable, Equatable {
     public let phoneNumberMetadataReady: Bool
     public let bundledSkills: [String]
     public let remindersRuntimeHealth: RemindersRuntimeHealth?
+    public let orphanedMessagesPids: [Int32]
     public let version: String
     public let commit: String
     public let healthy: Bool
@@ -150,6 +151,7 @@ public struct DoctorReport: Codable, Sendable, Equatable {
     public init(
         snapshot: SystemSnapshot,
         remindersRuntimeHealth: RemindersRuntimeHealth? = nil,
+        orphanedMessagesPids: [Int32] = [],
         version: String = GrannyCore.version,
         commit: String = GrannyCore.buildCommit,
         healthy: Bool,
@@ -165,6 +167,7 @@ public struct DoctorReport: Codable, Sendable, Equatable {
         self.phoneNumberMetadataReady = snapshot.phoneNumberMetadataReady
         self.bundledSkills = snapshot.bundledSkills
         self.remindersRuntimeHealth = remindersRuntimeHealth ?? snapshot.remindersRuntimeHealth
+        self.orphanedMessagesPids = orphanedMessagesPids
         self.version = version
         self.commit = commit
         self.healthy = healthy

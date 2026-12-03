@@ -285,6 +285,33 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
             try await self.secondaryController.disposeSecondary()
         }
     }
+
+    /// Finalizes a one-shot `--direct` write, returning a stderr warning if secondary cleanup fails
+    /// so callers surface leftover hidden Messages instances without discarding the Write Receipt.
+    public func finalizeDirectWrite(
+        dryRun: Bool,
+        remainingSecondaryPIDs: @Sendable () -> [Int32] = { [] },
+        shutdownEngine: @Sendable () async -> Void = {}
+    ) async -> String? {
+        guard !dryRun else { return nil }
+        var warning: String?
+        do {
+            try await shutdown()
+        } catch {
+            let remaining = Array(Set(remainingSecondaryPIDs())).sorted()
+            if remaining.isEmpty {
+                warning = "Warning: failed to clean up hidden Messages ownership state: "
+                    + "\(error.localizedDescription). Run granny stop-host to reclaim any leftover instance.\n"
+            } else {
+                let list = remaining.map(String.init).joined(separator: ", ")
+                let noun = remaining.count == 1 ? "process" : "processes"
+                warning = "Warning: failed to clean up hidden Messages \(noun) (PID \(list)): "
+                    + "\(error.localizedDescription). Run granny stop-host to reclaim.\n"
+            }
+        }
+        await shutdownEngine()
+        return warning
+    }
 }
 
 /// Upstream creates its controller on first UI dispatch, after the write service's guards have passed.

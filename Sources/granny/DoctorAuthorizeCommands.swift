@@ -1,5 +1,6 @@
 import ArgumentParser
 import GrannyCore
+import GrannyMessages
 import GrannyReminders
 
 struct Doctor: WarmHostCommand {
@@ -16,7 +17,9 @@ struct Doctor: WarmHostCommand {
         host: WarmHostInvocation?
     ) throws -> PermissionHostOneShotResult {
         let report = try DoctorService(
-            environment: environment, remindersHealthProvider: { RemindersRuntimeBridge.probeHealth() }
+            environment: environment,
+            remindersHealthProvider: { RemindersRuntimeBridge.probeHealth() },
+            orphanedMessagesProvider: { LiveWriteHostRuntime().detectOrphanedSecondaryPIDs() }
         ).evaluate(executionMode: executionMode)
         return try response(
             [report],

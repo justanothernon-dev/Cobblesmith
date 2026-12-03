@@ -30,11 +30,22 @@ extension HostedMessagesWriteCommand {
         -> PermissionHostOneShotResult {
         do {
             let write = try invocation(config: GrannyConfigLoader.load(), cwd: FileManager.default.currentDirectoryPath)
-            let wiring = MessagesHostWiring(runtime: LiveWriteHostRuntime(paths: .directProcessDefault()))
-            let result = try await wiring.execute(write)
-            if !write.dryRun {
-                try? await wiring.coordinator.shutdown()
-                await LiveBeeperMessagesEngine.shutdown()
+            let runtime = LiveWriteHostRuntime(paths: .directProcessDefault())
+            let wiring = MessagesHostWiring(runtime: runtime)
+            let result: PermissionHostOneShotResult
+            do {
+                result = try await wiring.execute(write)
+            } catch {
+                result = WriteInvocation.errorResult(for: error)
+            }
+            if let warning = await wiring.coordinator.finalizeDirectWrite(
+                dryRun: write.dryRun,
+                remainingSecondaryPIDs: { runtime.remainingSecondaryPIDs() },
+                shutdownEngine: { await LiveBeeperMessagesEngine.shutdown() }
+            ) {
+                var stderr = result.stderr
+                stderr.append(Data(warning.utf8))
+                return PermissionHostOneShotResult(exitCode: result.exitCode, stdout: result.stdout, stderr: stderr)
             }
             return result
         } catch {
@@ -47,11 +58,13 @@ struct MessagesHostWiring: Sendable {
     let coordinator: MessagesHostCoordinator
     let extendedReads: MessagesExtendedReadService
     let watchService: MessagesWatchService
+    private let runtime: LiveWriteHostRuntime
 
     init(
         contactResolver: ContactResolver = ContactResolver(),
         runtime: LiveWriteHostRuntime = LiveWriteHostRuntime()
     ) {
+        self.runtime = runtime
         let store = SQLiteChatStore()
         let reads = LiveBeeperMessagesEngine(chatStore: store)
         let writes = LiveBeeperMessagesWriteEngine(chatStore: store, runtime: runtime)
@@ -87,7 +100,15 @@ struct MessagesHostWiring: Sendable {
             code: "unsupported_command", message: "Unknown host command.", exitCode: .usageError
         ))
     }) -> PermissionHostServer {
-        PermissionHostServer(onDispose: {
+        PermissionHostServer(onStart: {
+            do {
+                try runtime.cleanOwnershipJournal()
+            } catch {
+                FileHandle.standardError.write(
+                    Data("granny: unable to reclaim orphaned hidden Messages on host start: \(error)\n".utf8)
+                )
+            }
+        }, onDispose: {
             try await coordinator.shutdown()
             await LiveBeeperMessagesEngine.shutdown()
         }, onConfigReload: coordinator.configDidReload, oneShotHandler: { request, context in
