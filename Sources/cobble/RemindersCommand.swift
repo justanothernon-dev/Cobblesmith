@@ -54,7 +54,9 @@ protocol RemindersWriteCommandProtocol: WarmHostCommand {
 }
 
 extension RemindersWriteCommandProtocol {
-    var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
+    var executionLane: PermissionHostWireRequest.Lane {
+        dryRun ? .concurrent : .writeLane(of: CobbleRemindersDomain.descriptor)
+    }
 
     func rendered(
         executionMode: DoctorExecutionMode,

@@ -52,6 +52,35 @@ public struct DomainDoctorDiagnostic: Sendable, Equatable {
     }
 }
 
+/// Warm Permission Host hooks a registered domain contributes to neutral host startup.
+/// A handler returns `nil` when the request belongs to another domain.
+public struct DomainHostHooks: Sendable {
+    public typealias OneShotHandler = @Sendable (PermissionHostWireRequest, PermissionHostRequestContext)
+        async throws -> PermissionHostWireResponse?
+    public typealias StreamHandler = @Sendable (PermissionHostWireRequest, PermissionHostRequestContext,
+                                                @escaping @Sendable (String) -> Void) async throws -> Int32?
+
+    public var oneShotHandler: OneShotHandler?
+    public var streamHandler: StreamHandler?
+    public var onDispose: (@Sendable () async throws -> Void)?
+    public var onConfigReload: (@Sendable (SmithConfig) -> Void)?
+    public var onForceCleanup: (@Sendable () throws -> Void)?
+
+    public init(
+        oneShotHandler: OneShotHandler? = nil,
+        streamHandler: StreamHandler? = nil,
+        onDispose: (@Sendable () async throws -> Void)? = nil,
+        onConfigReload: (@Sendable (SmithConfig) -> Void)? = nil,
+        onForceCleanup: (@Sendable () throws -> Void)? = nil
+    ) {
+        self.oneShotHandler = oneShotHandler
+        self.streamHandler = streamHandler
+        self.onDispose = onDispose
+        self.onConfigReload = onConfigReload
+        self.onForceCleanup = onForceCleanup
+    }
+}
+
 /// Self-registration descriptor declared by each Apple domain module.
 public struct DomainDescriptor: Sendable {
     public let id: String
@@ -64,6 +93,7 @@ public struct DomainDescriptor: Sendable {
     public let validateConfig: (@Sendable (Data, URL) throws -> Void)?
     public let makeWarmService: (@Sendable () -> any Sendable)?
     public let inspectDiagnostics: (@Sendable (DoctorExecutionMode, any SystemEnvironment) -> [DomainDoctorDiagnostic])?
+    public var hostHooks = DomainHostHooks()
 
     public init(
         id: String,
@@ -91,6 +121,14 @@ public struct DomainDescriptor: Sendable {
         self.validateConfig = validateConfig
         self.makeWarmService = makeWarmService
         self.inspectDiagnostics = inspectDiagnostics
+    }
+}
+
+public extension DomainDescriptor {
+    func withHostHooks(_ hooks: DomainHostHooks) -> Self {
+        var copy = self
+        copy.hostHooks = hooks
+        return copy
     }
 }
 

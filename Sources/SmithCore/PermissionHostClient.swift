@@ -8,18 +8,23 @@ public struct PermissionHostClient: Sendable {
     private let buildCommit: String
     private let stopDrainMilliseconds: Int
     private let spawner: Spawner?
+    private let peerVerifier: any PeerCodeVerifier
     private let launchTimeout: Duration
     private let subprocessRunner: (any SubprocessRunner)?
     private let appBundleURLOverride: URL?
 
     public init(paths: PermissionHostPaths = .default(), buildCommit: String = SmithCore.buildCommit,
-                stopDrainMilliseconds: Int = 15_000, spawner: Spawner? = nil) {
+                stopDrainMilliseconds: Int = 15_000,
+                peerVerifier: any PeerCodeVerifier = LivePeerCodeVerifier(), spawner: Spawner? = nil) {
         self.init(paths: paths, buildCommit: buildCommit, stopDrainMilliseconds: stopDrainMilliseconds,
-                  spawner: spawner, launchTimeout: .seconds(10), subprocessRunner: nil, appBundleURLOverride: nil)
+                  spawner: spawner, launchTimeout: .seconds(10), subprocessRunner: nil, appBundleURLOverride: nil,
+                  peerVerifier: peerVerifier)
     }
 
     init(paths: PermissionHostPaths, buildCommit: String, stopDrainMilliseconds: Int, spawner: Spawner?,
-         launchTimeout: Duration, subprocessRunner: (any SubprocessRunner)?, appBundleURLOverride: URL?) {
+         launchTimeout: Duration, subprocessRunner: (any SubprocessRunner)?, appBundleURLOverride: URL?,
+         peerVerifier: any PeerCodeVerifier = LivePeerCodeVerifier()) {
+        self.peerVerifier = peerVerifier
         self.paths = paths
         self.buildCommit = buildCommit
         self.stopDrainMilliseconds = max(0, stopDrainMilliseconds)
@@ -31,7 +36,12 @@ public struct PermissionHostClient: Sendable {
 
     private func connectIfRunning(nonblocking: Bool = false) throws -> PermissionHostSocket? {
         do {
-            return try PermissionHostSocket.connected(to: paths.socketURL, nonblocking: nonblocking)
+            let peer = try PermissionHostSocket.connected(to: paths.socketURL, nonblocking: nonblocking)
+            // Verify the listener's signed code before any request frame leaves this process.
+            _ = try peerVerifier.verifyPeer(socketDescriptor: peer.descriptor)
+            return peer
+        } catch let error as PeerVerificationError {
+            throw SmithError.untrustedPermissionHost(error)
         } catch let error as POSIXError where [.ENOENT, .ECONNREFUSED].contains(error.code) {
             return nil
         } catch let error as POSIXError where error.code == .ENAMETOOLONG {
@@ -142,7 +152,7 @@ public struct PermissionHostClient: Sendable {
             do {
                 try peer.send(request)
                 frame = try receive(peer)
-            } catch where request.lane == .serializedWrite {
+            } catch where request.lane.isSerializedWrite {
                 throw SmithError(code: "uncertain_write", message: "Lost the Permission Host Write Receipt.",
                                   exitCode: .runtimeOrUncertainFailure, retrySafe: false)
             }

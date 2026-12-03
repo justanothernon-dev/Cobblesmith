@@ -231,7 +231,7 @@ extension RemindersCLI {
             abstract: "Remove orphaned cobble-ci-smoke-* disposable test containers.",
             shouldDisplay: false
         )
-        var executionLane: PermissionHostWireRequest.Lane { .serializedWrite }
+        var executionLane: PermissionHostWireRequest.Lane { .writeLane(of: CobbleRemindersDomain.descriptor) }
         @OptionGroup var options: CobbleOptions
         @Option(help: "Disposable smoke prefix (must begin with cobble-ci-smoke-).")
         var prefix: String = RemindersSmokeReaper.requiredPrefix
