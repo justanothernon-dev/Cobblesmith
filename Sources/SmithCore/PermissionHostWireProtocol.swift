@@ -32,18 +32,20 @@ public struct PermissionHostWireRequest: Codable, Sendable {
     public let callerCwd: String
     public let callerInteractiveTTY: Bool
     public let arguments: [String]
+    public var scopeToken: String?
     public var drainMilliseconds: Int?
     // Only stop the instance that actually rejected the request during an upgrade race.
     var expectedInstance: UUID?
 
     public init(kind: Kind, lane: Lane, buildCommit: String, callerCwd: String,
-                callerInteractiveTTY: Bool, arguments: [String]) {
+                callerInteractiveTTY: Bool, arguments: [String], scopeToken: String? = nil) {
         self.kind = kind
         self.lane = lane
         self.buildCommit = buildCommit
         self.callerCwd = callerCwd
         self.callerInteractiveTTY = callerInteractiveTTY
         self.arguments = arguments
+        self.scopeToken = scopeToken
     }
 }
 
