@@ -74,6 +74,35 @@ struct MailQueries {
         }
     }
 
+    /// Emails above their Mail Account's watermark, oldest first, for the body index.
+    func bodyIndexEmails(after watermarks: [String: Int64], limit: Int) throws -> [MailEmailItem] {
+        try bodyIndexEmails(where: """
+        m.rowid > coalesce((SELECT mark.value FROM json_each(CAST(? AS TEXT)) mark
+                            WHERE mark.key = lower(b.account_id)), 0)
+        """, [.blob(try JSONEncoder().encode(watermarks)), .integer(Int64(limit))])
+    }
+
+    func bodyIndexEmails(rowIDs: [Int64]) throws -> [MailEmailItem] {
+        try bodyIndexEmails(where: "m.rowid IN (SELECT value FROM json_each(CAST(? AS TEXT)))",
+                            [.blob(try JSONEncoder().encode(rowIDs)), .integer(-1)])
+    }
+
+    private func bodyIndexEmails(where condition: String, _ bindings: [SmithSQLiteValue]) throws -> [MailEmailItem] {
+        try query("""
+        SELECT b.account, b.account_id, b.path, m.rowid AS id, g.message_id_header AS header
+        FROM boxes b JOIN messages m ON m.mailbox = b.box_id
+        LEFT JOIN message_global_data g ON g.rowid = m.global_message_id
+        WHERE \(condition) ORDER BY m.rowid LIMIT ?
+        """, bindings) { row in
+            MailEmailItem(
+                rowID: row.int64("id") ?? 0, accountID: row.string("account_id") ?? "",
+                mailboxPath: row.string("path") ?? "", account: row.string("account") ?? "", emailId: "",
+                internetMessageId: row.string("header").map(MailMessageContent.normalizedMessageID),
+                subject: nil, summary: nil, dateReceived: nil, read: false, flagged: false, recipients: []
+            )
+        }
+    }
+
     func attachments(for rowID: Int64) throws -> [MailIndexedAttachment] {
         try query("""
         SELECT a.attachment_id, a.name FROM boxes JOIN messages m ON m.mailbox = box_id

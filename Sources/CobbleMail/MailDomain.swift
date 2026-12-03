@@ -24,6 +24,8 @@ private struct MailDiagnostic: Encodable {
     let walMode: Bool
     let shmPresent: Bool
     let indexFreshness: MailIndexFreshness?
+    /// Counters only: reading them never touches the Keychain.
+    let bodyIndex = MailBodyIndex.live().status()
 
     init(fullDiskAccess: String) {
         self.fullDiskAccess = fullDiskAccess

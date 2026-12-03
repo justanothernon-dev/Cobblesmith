@@ -5,7 +5,21 @@ public struct MailResponseMeta: Encodable, Sendable {
     let command: String
     let version = SmithCore.version
     let commit = SmithCore.buildCommit
-    let indexFreshness: MailIndexFreshness
+    /// Absent only for `mail index status`, which never opens Mail's own store.
+    let indexFreshness: MailIndexFreshness?
+}
+
+/// What `mail index` and `cobble doctor` report about the local full-body search index.
+public struct MailBodyIndexStatus: Encodable, Sendable, Equatable, SmithJSONModel {
+    public static let preservedFalseKeys: Set<String> = ["present"]
+    static let absent = Self(present: false, storeVersion: nil, watermarkRowId: nil, pendingCount: nil)
+
+    let present: Bool
+    let storeVersion: String?
+    /// The highest Email row ID any Mail Account's sync has reached.
+    let watermarkRowId: Int64?
+    /// Emails waiting for Mail to download their body.
+    let pendingCount: Int?
 }
 
 public struct MailAccountItem: Encodable, Sendable {

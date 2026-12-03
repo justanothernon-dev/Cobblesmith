@@ -8,7 +8,8 @@ struct MailCLI: ParsableCommand {
         commandName: "mail", abstract: "Read local Apple Mail.",
         subcommands: [MailAccountsCommand.self, MailboxesCommand.self, MailSearchCommand.self,
                       MailThreadsCommand.self, MailDraftsCommand.self, MailGetCommand.self,
-                      MailReadBodiesCommand.self, MailThreadCommand.self, MailAttachmentsCommand.self])
+                      MailReadBodiesCommand.self, MailThreadCommand.self, MailAttachmentsCommand.self,
+                      MailIndexCommand.self])
 }
 
 struct MailSelection: ParsableArguments {
@@ -66,10 +67,12 @@ struct MailboxesCommand: ParsableCommand {
 }
 
 struct MailSearchCommand: MailReadCommand {
-    static let configuration = CommandConfiguration(commandName: "search", abstract: "Search indexed Email headers.")
+    static let configuration = CommandConfiguration(
+        commandName: "search", abstract: "Search Emails by operators, body keywords and quoted phrases.")
     @OptionGroup var options: CobbleOptions
     @OptionGroup var selection: MailSelection
-    @Argument(help: "Mail search operators. Use -- before -in:trash.") var query: [String]
+    @Argument(help: "Mail search operators, body keywords and \"quoted phrases\". Use -- before -in:trash.")
+    var query: [String]
     var operation: MailOperation { .search(query.joined(separator: " ")) }
 }
 
@@ -151,5 +154,51 @@ struct MailAttachmentsCommand: ParsableCommand {
         private func export(to path: String) -> MailOperation {
             .saveAttachment(MailAttachmentRequest(emailID: emailId, output: path, name: name, part: part))
         }
+    }
+}
+
+/// Commands for the local full-body search index. They read Mail and write only Cobblesmith's own index.
+protocol MailBodyIndexCommand: WarmHostCommand, ScopeLevelDeclaring {
+    var indexOperation: MailBodyIndexOperation { get }
+}
+
+extension MailBodyIndexCommand {
+    var scopeLevel: String { "r" }
+
+    /// Index updates queue on Mail's Write Lane so two never rebuild the index at once.
+    var executionLane: PermissionHostWireRequest.Lane {
+        indexOperation == .status ? .concurrent : .serializedWrite(domain: "mail")
+    }
+
+    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment,
+                  host: WarmHostInvocation?) throws -> PermissionHostOneShotResult {
+        guard let host else { throw SmithError.directNotAllowed(domainId: "mail") }
+        let service = MailBodyIndexService(config: host.context.config, rule: host.context.scopeRule)
+        let (meta, status) = try service.run(indexOperation)
+        return try render(meta: meta, results: [status], exitCode: .success)
+    }
+}
+
+struct MailIndexCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "index", abstract: "Manage the local full-body search index.",
+        subcommands: [Status.self, Sync.self, Rebuild.self])
+
+    struct Status: MailBodyIndexCommand {
+        static let configuration = CommandConfiguration(abstract: "Report the index without opening the Keychain.")
+        @OptionGroup var options: CobbleOptions
+        var indexOperation: MailBodyIndexOperation { .status }
+    }
+
+    struct Sync: MailBodyIndexCommand {
+        static let configuration = CommandConfiguration(abstract: "Index new and newly downloaded Email bodies.")
+        @OptionGroup var options: CobbleOptions
+        var indexOperation: MailBodyIndexOperation { .sync }
+    }
+
+    struct Rebuild: MailBodyIndexCommand {
+        static let configuration = CommandConfiguration(abstract: "Delete the index and build it again.")
+        @OptionGroup var options: CobbleOptions
+        var indexOperation: MailBodyIndexOperation { .rebuild }
     }
 }

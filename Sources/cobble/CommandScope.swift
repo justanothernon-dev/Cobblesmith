@@ -28,7 +28,8 @@ enum CommandScope {
         let mail = command as? any MailReadCommand
         let account = mail.map { $0.selection.account ?? $0.operation.queryAccount } ?? requestedAccount(arguments)
         return ScopeAccessRequest(domainId: descriptor.id, requiredLevel: level,
-                                  requestedAccount: account, allowAccountScopedEnumeration: mail != nil)
+                                  requestedAccount: account,
+                                  allowAccountScopedEnumeration: mail != nil || command is any MailBodyIndexCommand)
     }
 
     /// Applies the caller's `COBBLE_SCOPE_TOKEN` before any routing, so `--direct` cannot bypass it.
@@ -43,7 +44,8 @@ enum CommandScope {
     }
 
     static func hostCommand(_ parsed: any ParsableCommand) throws -> any WarmHostCommand {
-        if let mail = parsed as? any MailReadCommand, mail.options.direct == true {
+        let isMail = parsed is any MailReadCommand || parsed is any MailBodyIndexCommand
+        if isMail, (parsed as? any CobbleCommand)?.options.direct == true {
             throw SmithError.directNotAllowed(domainId: "mail")
         }
         guard let command = parsed as? any WarmHostCommand,

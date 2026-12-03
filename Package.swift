@@ -35,7 +35,15 @@ let targets: [Target] = [
         ],
         plugins: lint
     ),
-    .target(name: "CobbleMail", dependencies: ["SmithCore", "SmithSQLite", "SmithIdentity"], plugins: lint),
+    .target(
+        name: "CobbleMail",
+        dependencies: ["SmithCore", "SmithSQLite", "SmithIdentity"],
+        linkerSettings: [
+            .linkedLibrary("sqlite3"),
+            .linkedFramework("Security")
+        ],
+        plugins: lint
+    ),
     .target(
         name: "CobbleMessages",
         dependencies: [

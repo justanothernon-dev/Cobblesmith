@@ -7,15 +7,23 @@ struct MailSearchQuery {
         case after(Int64), before(Int64), attachment, mailbox(String), noTrash
     }
 
+    private typealias Token = (text: String, phrase: Bool)
+
     var filters: [Filter] = []
     var accounts: [String] = []
+    /// Bare keywords and quoted phrases, matched against the local full-body index.
+    var terms: [MailBodyTerm] = []
 
     init() {}
 
     init(_ text: String, now: Date = Date()) throws {
-        for token in try Self.tokens(text) {
+        for (token, quoted) in try Self.tokens(text) {
             let parts = token.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2 else { throw Self.unsupported(token) }
+            guard !quoted, parts.count == 2 else {
+                guard let term = MailBodyTokens.term(token, quoted: quoted) else { throw Self.invalid(token) }
+                terms.append(term)
+                continue
+            }
             let key = parts[0].lowercased()
             let value = String(parts[1])
             guard !value.isEmpty else { throw Self.invalid(key) }
@@ -61,34 +69,41 @@ struct MailSearchQuery {
         return timestamp
     }
 
-    private static func tokens(_ text: String) throws -> [String] {
-        var result: [String] = []
+    /// A token that opens with a quote is a phrase. A quote inside a token only groups an operator's value.
+    private static func tokens(_ text: String) throws -> [Token] {
+        var result: [Token] = []
         var token = ""
         var quoted = false
+        var phrase = false
         for character in text {
-            if character == "\"" { quoted.toggle() } else if character.isWhitespace && !quoted {
-                if !token.isEmpty { result.append(token) }
+            if character == "\"" {
+                if !quoted, token.isEmpty { phrase = true }
+                quoted.toggle()
+            } else if character.isWhitespace && !quoted {
+                if !token.isEmpty { result.append((token, phrase)) }
                 token = ""
+                phrase = false
             } else { token.append(character) }
         }
         guard !quoted else { throw invalid("unclosed quote") }
-        if !token.isEmpty { result.append(token) }
+        if !token.isEmpty { result.append((token, phrase)) }
         return joinedTextValues(result)
     }
 
     // Shells strip quotes around a field value before the CLI receives its arguments.
     // A new operator always ends the preceding value, including an unsupported operator.
-    private static func joinedTextValues(_ tokens: [String]) -> [String] {
+    // A quoted phrase also ends it, so a phrase after a field value still searches Email bodies.
+    private static func joinedTextValues(_ tokens: [Token]) -> [Token] {
         let textFields: Set<String> = ["subject", "from", "to", "label", "mailbox", "account"]
-        var terms: [String] = []
+        var terms: [Token] = []
         var acceptsWords = false
-        for token in tokens {
-            if acceptsWords && !token.contains(":") {
-                terms[terms.count - 1] += " " + token
+        for (token, phrase) in tokens {
+            if acceptsWords && !phrase && !token.contains(":") {
+                terms[terms.count - 1].text += " " + token
             } else {
-                terms.append(token)
+                terms.append((token, phrase))
                 let field = token.prefix { $0 != ":" }.lowercased()
-                acceptsWords = token.contains(":") && textFields.contains(field)
+                acceptsWords = !phrase && token.contains(":") && textFields.contains(field)
             }
         }
         return terms

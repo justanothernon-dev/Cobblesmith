@@ -32,6 +32,8 @@ public struct MailReader {
     let config: SmithConfig
     let rule: ScopeDomainRule?
     let contacts: MailContacts
+    var bodyIndex = MailBodyIndex.live()
+    var locate: () throws -> MailIndex = MailIndex.locate
 
     public init(config: SmithConfig, rule: ScopeDomainRule?, resolver: ContactResolver) {
         self.config = config
@@ -45,8 +47,9 @@ public struct MailReader {
         let accounts = try MailAccounts(config: config, rule: rule, requested: requested,
                                        all: allAccounts, listing: operation == .accounts)
         var predicate = try MailPredicate(query.filters, contacts: contacts, drafts: operation.requiresDraft)
-        let index = try MailIndex.locate()
+        let index = try locate()
         let limit = try operation.applyTarget(to: &predicate, version: index.version)
+        try constrainBody(&predicate, to: query.terms, in: index, accounts: accounts)
         let (result, attachments) = try index.read { database -> (MailReadResult, [MailIndexedAttachment]) in
             let reader = try MailQueries(database: database, accounts: accounts)
             let meta = MailResponseMeta(command: operation.command, indexFreshness: index.freshness(
@@ -78,6 +81,18 @@ public struct MailReader {
         default:
             return .emails(meta, try resolveParticipants(in: emails))
         }
+    }
+
+    /// Body matches are only candidates: the Envelope Index query still joins them to the caller's
+    /// permitted Mailboxes, so a match in another Mail Account never leaves SQLite.
+    private func constrainBody(
+        _ predicate: inout MailPredicate, to terms: [MailBodyTerm], in index: MailIndex, accounts: MailAccounts
+    ) throws {
+        guard !terms.isEmpty else { return }
+        let rowIDs = try bodyIndex.candidates(terms, storeVersion: index.version,
+                                              accountIDs: Array(accounts.mapping.values))
+        predicate.constrain("m.rowid IN (SELECT value FROM json_each(CAST(? AS TEXT)))",
+                            .blob(try JSONEncoder().encode(rowIDs)))
     }
 
     private static func requireSingleEmail(_ emails: [MailEmailItem]) throws {

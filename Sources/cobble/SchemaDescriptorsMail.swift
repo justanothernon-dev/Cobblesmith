@@ -17,10 +17,16 @@ extension SchemaCatalog {
                                   "newestDateReceived": Field.string()], required: ["storeVersion"])
     }
 
+    private static var bodyIndex: JSONValue {
+        Field.object(properties: ["present": Field.boolean(), "storeVersion": Field.string(),
+                                  "watermarkRowId": Field.integer(), "pendingCount": Field.integer()],
+                     required: ["present"])
+    }
+
     static var mailDiagnosticSchema: JSONValue {
         Field.object(properties: ["fullDiskAccess": Field.string(), "storeVersion": Field.string(),
                                   "storePresent": Field.boolean(), "shmPresent": Field.boolean(),
-                                  "walMode": Field.boolean(), "indexFreshness": freshness])
+                                  "walMode": Field.boolean(), "indexFreshness": freshness, "bodyIndex": bodyIndex])
     }
 
     static var mailTargets: [SchemaTargetDescriptor] {
@@ -55,16 +61,20 @@ extension SchemaCatalog {
         ], required: ["account", "threadId", "emailCount"])
         let items = ["accounts": account, "mailboxes": mailbox, "mailboxes.get": mailbox,
                      "threads": thread, "drafts.list": email, "search": email, "get": body,
-                     "read": body, "thread": body, "drafts.get": body, "attachments.save": attachment]
+                     "read": body, "thread": body, "drafts.get": body, "attachments.save": attachment,
+                     "index.status": bodyIndex, "index.sync": bodyIndex, "index.rebuild": bodyIndex]
         let meta = Field.object(properties: ["command": Field.string(), "version": Field.string(),
                                              "commit": Field.string(), "indexFreshness": freshness],
                                 required: ["command", "indexFreshness"])
+        // `mail index status` never opens Mail's own store, so it reports no freshness.
+        let statusMeta = Field.object(properties: ["command": Field.string(), "version": Field.string(),
+                                                   "commit": Field.string()], required: ["command"])
         return items.sorted { $0.key < $1.key }.map { name, item in
             let id = "mail." + name
             let title = "cobble " + id.replacingOccurrences(of: ".", with: " ")
             return SchemaTargetDescriptor(id: id, kind: "command", title: title) {
                 Field.envelope(id: id, title: title, description: "Account-scoped Apple Mail results.",
-                               meta: meta, item: item)
+                               meta: name == "index.status" ? statusMeta : meta, item: item)
             }
         }
     }
