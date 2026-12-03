@@ -9,8 +9,14 @@ struct MailIndex {
 
     static func locate() throws -> Self {
         let root = SmithPaths.homeDirectoryURL().appendingPathComponent("Library/Mail")
-        let folders = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-        let candidates = (folders ?? []).compactMap { folder -> (Int, Self)? in
+        let folders: [URL]
+        do {
+            folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        } catch let error as NSError {
+            if isPermissionDenied(error) { throw fullDiskAccessRequired }
+            throw notReady
+        }
+        let candidates = folders.compactMap { folder -> (Int, Self)? in
             let name = folder.lastPathComponent
             let url = folder.appendingPathComponent("MailData/Envelope Index")
             guard name.first == "V", let version = Int(name.dropFirst()), version >= 0,
@@ -19,6 +25,25 @@ struct MailIndex {
         }
         guard let index = candidates.max(by: { $0.0 < $1.0 })?.1 else { throw notReady }
         return index
+    }
+
+    static var fullDiskAccessRequired: SmithError {
+        SmithError(
+            code: "full_disk_access_required",
+            message: "Full Disk Access is required to read Apple Mail's local store.",
+            exitCode: .permissionOrGuardBlocked,
+            missingPermission: "full_disk_access",
+            status: "denied",
+            remediation: "Enable Full Disk Access for Cobblesmith.app in "
+                + "System Settings > Privacy & Security > Full Disk Access."
+        )
+    }
+
+    private static func isPermissionDenied(_ error: NSError) -> Bool {
+        if error.domain == NSCocoaErrorDomain, error.code == CocoaError.fileReadNoPermission.rawValue { return true }
+        if error.domain == NSPOSIXErrorDomain, error.code == Int(EPERM) || error.code == Int(EACCES) { return true }
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError { return isPermissionDenied(underlying) }
+        return false
     }
 
     static var notReady: SmithError {
@@ -42,6 +67,8 @@ struct MailIndex {
                 try Self.checkSchema(database)
                 return try body(database)
             }
+        } catch SmithSQLiteError.permissionDenied {
+            throw Self.fullDiskAccessRequired
         } catch SmithSQLiteError.busy {
             throw SmithError(code: "mail_index_busy", message: "Mail is updating its index.", retrySafe: true)
         } catch is SmithSQLiteError {
