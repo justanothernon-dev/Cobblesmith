@@ -33,8 +33,12 @@ The structured evidence returned for each item in a `cobble` write, reporting wh
 _Avoid_: Confirmation, ack
 
 **Uncertain Write**:
-A write that reached an Apple app or system store whose final state could not be proven cleanly (such as an unverified readback, a partially applied write, or a reply attached to the wrong **Thread Root**), which must be inspected before retrying.
+A write that reached an Apple app or system store whose final state could not be proven cleanly (such as an unverified readback, a partially applied write, a reply attached to the wrong **Thread Root**, or an **Email** left in Outbox or filed under the wrong **Mail Account**), which must be inspected before retrying.
 _Avoid_: Failed send, retryable error
+
+**Handle**:
+A raw phone number or email address used to address a person in Apple Messages or Apple Mail before **Contact Resolution**.
+_Avoid_: Address, raw sender
 
 ## Messages
 
@@ -57,10 +61,6 @@ _Avoid_: Grandparent, master message
 **Reaction**:
 An emoji or standard tapback response attached to one specific **Message**.
 _Avoid_: Tapback
-
-**Handle**:
-A raw phone number or email address used to address a person in Apple Messages before **Contact Resolution**.
-_Avoid_: Address, raw sender
 
 ## Calendar
 
@@ -135,3 +135,37 @@ _Avoid_: Checklist item, step, nested thread
 **Early Reminder**:
 An advance-notice offset anchored to a **Reminder**'s due date in Apple Reminders, distinct from standalone time or location alarms.
 _Avoid_: Pre-alarm, snooze, lead time
+
+## Mail
+
+**Mail Account**:
+An account configured in Apple Mail (such as iCloud, Google, Exchange, or IMAP) that owns **Mailboxes** and sends **Emails** under its own identity.
+_Avoid_: Profile, provider, inbox, Calendar Source
+
+**Mailbox**:
+A named container of **Emails** inside a **Mail Account** or stored locally on the Mac, including Inbox, Drafts, Sent, Archive, Trash, Outbox, and server-synced label containers.
+_Avoid_: Folder, label, list, Album
+
+**Email**:
+A single sent or received item in a **Mailbox**, carrying headers, an optional locally downloaded body, and optional attachments.
+_Avoid_: Message, mail, item, row
+
+**Email Thread**:
+A group of **Emails** linked into one conversation by Apple Mail, which may span multiple **Mailboxes**.
+_Avoid_: Conversation, Thread Root, chain
+
+**Draft**:
+An unsent **Email** stored in a **Mail Account**'s Drafts **Mailbox** that leaves the Mac only when explicitly sent.
+_Avoid_: Preview, unsent message, pending send
+
+**Message-ID**:
+The globally unique RFC header value that identifies one **Email** across servers and **Mailboxes**, used to link replies and verify sent **Emails**.
+_Avoid_: Message id, GUID, row ID
+
+**Sender**:
+The **Handle** an **Email** is sent from.
+_Avoid_: From address, raw sender, author
+
+**Recipient**:
+A **Handle** an **Email** is addressed to in its To, Cc, or Bcc fields.
+_Avoid_: Address, participant, contact
