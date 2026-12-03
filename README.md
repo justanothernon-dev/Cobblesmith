@@ -29,7 +29,7 @@ Both install routes deliver the Shipped Skills `calendar`, `contacts`, `photos`,
 
 ## Install
 
-Prerequisites: macOS 27 or later on Apple silicon, and Swift 6.4 or later from Xcode 27 or a healthy Command Line Tools install. The installer runs a `swift build --version` preflight to catch broken Command Line Tools toolchains early; if it fails, select Xcode with `xcode-select` or `DEVELOPER_DIR`, or reinstall Command Line Tools.
+Prerequisites: macOS 27 or later on Apple silicon, the macOS 27 SDK, and Swift 6.4 or later from Xcode 27 or a healthy Command Line Tools install. The installer runs a `swift build --version` preflight to catch broken Command Line Tools toolchains early; if it fails, select Xcode with `xcode-select` or `DEVELOPER_DIR`, or reinstall Command Line Tools.
 
 Choose one route (see [ADR 0006](docs/adr/0006-install-and-skill-delivery.md)):
 

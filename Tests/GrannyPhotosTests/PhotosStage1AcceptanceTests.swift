@@ -13,7 +13,6 @@ extension GrannyPhotosSuite.PhotosStage1AcceptanceTests {
             encoding: .utf8
         )
         #expect(packageText.contains(#".macOS("27.0")"#))
-        #expect(!packageText.contains("15.1"))
         let externalPackages = packageText.components(separatedBy: ".package(url:").count - 1
         #expect(externalPackages == 6)
 

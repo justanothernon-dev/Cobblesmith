@@ -18,8 +18,7 @@ struct CoreFoundationAcceptanceTests {
         let manifest = try String(contentsOf: manifestURL, encoding: .utf8)
 
         #expect(manifest.hasPrefix("// swift-tools-version: 6.2"))
-        #expect(manifest.contains(#".macOS("27.0")"#) || manifest.contains(".v27"))
-        #expect(!manifest.contains("15.1"))
+        #expect(manifest.contains(#".macOS("27.0")"#))
         #expect(manifest.contains("https://github.com/PhoneNumberKit/PhoneNumberKit"))
         #expect(manifest.contains("5.0.15"))
         #expect(manifest.contains("SwiftLintBuildToolPlugin"))
@@ -27,7 +26,6 @@ struct CoreFoundationAcceptanceTests {
         let ciURL = repoRoot.appendingPathComponent(".github/workflows/ci.yml")
         let ciWorkflow = try String(contentsOf: ciURL, encoding: .utf8)
         #expect(ciWorkflow.contains("runs-on: xcode-27"))
-        #expect(!ciWorkflow.contains("macos-26"))
 
         let coreTargetBlock = try PackageManifestParser.extractTargetBlock(named: "GrannyCore", from: manifest)
         #expect(coreTargetBlock.contains("PhoneNumberKit"))

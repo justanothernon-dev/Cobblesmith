@@ -89,7 +89,7 @@
   <text x="50" y="206" class="mono">export (--variant)</text>
   <text x="50" y="224" class="mono">import · edit · album</text>
   <text x="50" y="244" class="sub">System Photo Library only</text>
-  <text x="50" y="262" class="sub">0 ms --title / 27+ preflight</text>
+  <text x="50" y="262" class="sub">0 ms --title rejection</text>
   <text x="50" y="279" class="sub">Zero AppleScript / no delete</text>
 
   <!-- Read-Only SQLite Engine -->

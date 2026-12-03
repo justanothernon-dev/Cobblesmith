@@ -54,7 +54,7 @@ extension GrannyPhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         let standardsURL = repoRoot.appendingPathComponent("CODING_STANDARDS.md")
         let standardsText = try String(contentsOf: standardsURL, encoding: .utf8)
         #expect(standardsText.contains("Write Lane"))
-        #expect(standardsText.contains("single-ID") || standardsText.contains("Single-ID"))
+        #expect(standardsText.contains("Single-ID"))
         #expect(standardsText.contains("single-container"))
         #expect(!standardsText.lowercased().contains("/users/"))
         #expect(!standardsText.lowercased().contains("linear.app"))

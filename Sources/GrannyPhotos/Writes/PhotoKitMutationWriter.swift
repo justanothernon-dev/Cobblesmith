@@ -9,7 +9,7 @@ struct PhotoEditPlan {
     let date: Date?
     let coordinate: PhotoCoordinate?
 
-    var requiresExtendedEdits: Bool {
+    var hasExtendedEdits: Bool {
         request.caption != nil || request.clearCaption || request.rating != nil || request.clearKeywords
             || !request.addKeywords.isEmpty || !request.removeKeywords.isEmpty
     }
@@ -40,7 +40,7 @@ struct PhotoEditPlan {
             }
             return coordinate
         }
-        guard requiresExtendedEdits || request.favorite != nil || request.hidden != nil || date != nil
+        guard hasExtendedEdits || request.favorite != nil || request.hidden != nil || date != nil
                 || coordinate != nil || request.clearLocation else {
             throw PhotosErrorTranslator.usage("Specify at least one field to edit.")
         }
@@ -94,7 +94,10 @@ extension PhotoKitWriteDriver {
         refetch: @Sendable ([String]) throws -> [PhotoEngineAssetRecord]
     ) async throws -> [PhotoEngineAssetRecord] {
         let ids = mutations.map(\.id)
-        let assets = try PhotoKitAssetLookup.require(ids)
+        let needsKeywords = mutations.contains {
+            $0.clearKeywords || !$0.addKeywords.isEmpty || !$0.removeKeywords.isEmpty
+        }
+        let assets = try PhotoKitAssetLookup.require(ids, prefetchMetadata: needsKeywords)
         for asset in assets where !asset.canPerform(.properties) {
             throw PhotosErrorTranslator.lockedAsset(asset.localIdentifier)
         }
@@ -128,6 +131,9 @@ extension PhotoKitWriteDriver {
         }
         let ratings: [PHAsset.Rating] = [.unset, .one, .two, .three, .four, .five]
         if let rating = mutation.rating, ratings.indices.contains(rating) { change.rating = ratings[rating] }
+        guard mutation.clearKeywords || !mutation.addKeywords.isEmpty || !mutation.removeKeywords.isEmpty else {
+            return
+        }
         let existing = Set(asset.extendedMetadata.keywords)
         var desired = mutation.clearKeywords ? [] : existing.subtracting(mutation.removeKeywords)
         desired.formUnion(mutation.addKeywords)

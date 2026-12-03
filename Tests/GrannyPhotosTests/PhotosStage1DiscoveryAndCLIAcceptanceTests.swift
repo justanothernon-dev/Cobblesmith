@@ -11,9 +11,7 @@ extension GrannyPhotosSuite.PhotosStage1CatalogAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: home) }
 
         let fixture = try Stage1CatalogSupport.makeDiscoveryFixture(home: home)
-        let service = PhotosService(
-            discoveryConfig: fixture.config
-        )
+        let service = PhotosService(discoveryConfig: fixture.config)
 
         let discovered = try service.libraries(searchRoots: [fixture.externalRoot.path])
         #expect(discovered.results.count == 4)

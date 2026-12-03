@@ -1,5 +1,4 @@
 import ArgumentParser
-import Foundation
 import GrannyCore
 import GrannyPhotos
 
@@ -61,9 +60,7 @@ extension PhotosCLI {
 
         var executionLane: PermissionHostWireRequest.Lane { dryRun ? .concurrent : .serializedWrite }
 
-        var requiresLocalValidation: Bool {
-            title != nil
-        }
+        var requiresLocalValidation: Bool { title != nil }
 
         func rendered(
             executionMode: DoctorExecutionMode,
