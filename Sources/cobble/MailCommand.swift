@@ -91,9 +91,10 @@ struct MailSearchCommand: CobbleCommand {
     @OptionGroup var options: CobbleOptions
     var route: CommandRoute { .mailRead(self, selection, operation) }
     @OptionGroup var selection: MailSelection
+    @Option(help: "Maximum number of Emails to return.") var limit: Int?
     @Argument(help: "Mail search operators, body keywords and \"quoted phrases\". Use -- before -in:trash.")
     var query: [String]
-    var operation: MailOperation { .search(query) }
+    var operation: MailOperation { .search(query, limit: limit) }
 }
 
 struct MailThreadsCommand: CobbleCommand {

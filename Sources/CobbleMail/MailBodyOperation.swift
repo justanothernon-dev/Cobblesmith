@@ -17,7 +17,7 @@ public struct MailAttachmentRequest: Equatable, Sendable {
 extension MailOperation {
     var searchArguments: [String]? {
         switch self {
-        case let .search(args), let .read(args, _, _): args
+        case let .search(args, _), let .read(args, _, _): args
         default: nil
         }
     }
@@ -53,9 +53,8 @@ extension MailOperation {
         case let .get(id, _), let .draft(id, _): return try Self.target(id, version: version, predicate: &predicate)
         case let .saveAttachment(request):
             return try Self.target(request.emailID, version: version, predicate: &predicate)
-        case let .read(_, limit, _):
-            guard limit > 0 else { throw Self.invalidTarget("Pass a positive --limit.") }
-            return limit
+        case let .search(_, limit): return try limit.map(Self.validatedLimit)
+        case let .read(_, limit, _): return try Self.validatedLimit(limit)
         case let .thread(id, _):
             if id.hasPrefix("email:"), let rowID = Int64(id.dropFirst("email:".count)) {
                 predicate.constrain("m.conversation_id = 0 AND m.rowid = ?", .integer(rowID))
@@ -67,6 +66,11 @@ extension MailOperation {
             return nil
         default: return nil
         }
+    }
+
+    private static func validatedLimit(_ limit: Int) throws -> Int {
+        guard limit > 0 else { throw invalidTarget("Pass a positive --limit.") }
+        return limit
     }
 
     private static func target(_ id: String, version: String, predicate: inout MailPredicate) throws -> Int {

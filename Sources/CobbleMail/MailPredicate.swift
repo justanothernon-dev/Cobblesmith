@@ -11,15 +11,28 @@ struct MailPredicate {
         for filter in filters {
             switch filter {
             case let .from(value), let .recipient(value):
-                let handles = try contacts.searchHandles(value)
-                let match = "COLLATE NOCASE IN (SELECT value FROM json_each(CAST(? AS TEXT)))"
-                if case .from = filter { clauses.append("a.address " + match) } else {
+                let participant = try contacts.searchParticipant(value)
+                let alias = if case .from = filter { "a" } else { "t" }
+                var terms: [String] = []
+                if !participant.handles.isEmpty {
+                    terms.append("\(alias).address COLLATE NOCASE IN (SELECT value FROM json_each(CAST(? AS TEXT)))")
+                    bindings.append(.blob(try JSONEncoder().encode(participant.handles)))
+                }
+                if let query = participant.nameOrAddressQuery {
+                    terms.append("instr(lower(coalesce(\(alias).comment, '')), lower(?)) > 0")
+                    terms.append("instr(lower(coalesce(\(alias).address, '')), lower(?)) > 0")
+                    bindings.append(.text(query))
+                    bindings.append(.text(query))
+                }
+                let match = "(" + terms.joined(separator: " OR ") + ")"
+                if case .from = filter {
+                    clauses.append(match)
+                } else {
                     clauses.append("""
                     EXISTS (SELECT 1 FROM recipients r JOIN addresses t ON t.rowid = r.address
-                            WHERE r.message = m.rowid AND r.type = 0 AND t.address \(match))
+                            WHERE r.message = m.rowid AND r.type = 0 AND \(match))
                     """)
                 }
-                bindings.append(.blob(try JSONEncoder().encode(handles)))
             default: appendMetadata(filter)
             }
         }

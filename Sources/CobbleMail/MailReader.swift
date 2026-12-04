@@ -3,12 +3,12 @@ import SmithCore
 import SmithIdentity
 
 public enum MailOperation: Equatable, Sendable {
-    case accounts, mailboxes(path: String?), search([String]), threads, drafts
+    case accounts, mailboxes(path: String?), search([String], limit: Int? = nil), threads, drafts
 
     case get(String, wrap: Bool), read([String], limit: Int, wrap: Bool), thread(String, wrap: Bool)
     case draft(String, wrap: Bool), saveAttachment(MailAttachmentRequest)
 
-    public static func search(_ text: String) -> Self { .search([text]) }
+    public static func search(_ text: String, limit: Int? = nil) -> Self { .search([text], limit: limit) }
     public static func read(_ text: String, limit: Int, wrap: Bool) -> Self { .read([text], limit: limit, wrap: wrap) }
 
     public var queryAccount: String? {
