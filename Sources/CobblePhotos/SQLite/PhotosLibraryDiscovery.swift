@@ -8,6 +8,8 @@ import SmithSubprocess
 /// Preference, bookmark, and default-bundle discovery follow osxphotos (MIT) and SnapSift (MIT).
 struct PhotosLibraryDiscovery {
     let config: PhotosDiscoveryConfig
+    /// Runs the Spotlight search; the live runner unless a caller supplies its own.
+    var subprocessRunner: any SubprocessRunner = LiveSubprocessRunner()
 
     var systemLibrary: URL? {
         for url in [config.photolibrarydGroupPlistURL, config.photolibrarydContainerPlistURL] {
@@ -88,10 +90,11 @@ struct PhotosLibraryDiscovery {
             arguments: ["-0", "kMDItemFSName == '*.photoslibrary'cd"],
             timeout: .seconds(5)
         )
+        let runner = subprocessRunner
         let result: SubprocessResult
         do {
             result = try DispatchQueue(label: "cobble.photos.spotlight").sync {
-                try LiveSubprocessRunner().runSynchronously(invocation)
+                try runner.runSynchronously(invocation)
             }
         } catch SubprocessFailure.timedOut {
             throw SmithError(code: "spotlight_unavailable", message: "Spotlight search timed out.",
