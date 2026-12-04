@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Darwin
 import Foundation
 import SmithCore

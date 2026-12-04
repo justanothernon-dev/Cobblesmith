@@ -82,65 +82,6 @@ public protocol WriteHostRuntime: Sendable {
     func sleep(milliseconds: Int) async throws
 }
 
-/// Deterministic fixture runtime adapter for testing locked-screen, orphan-PID, and idle-expiry behavior.
-public final class FixtureWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
-    private let lock = NSLock()
-    public var screenLocked: Bool {
-        get { lock.withLock { screenLockedValue } }
-        set { lock.withLock { screenLockedValue = newValue } }
-    }
-    private var screenLockedValue: Bool
-    private var processesValue: [WriteHostProcessIdentity]
-    private var terminatedPIDsValue: [Int32] = []
-    private var nowValue: Date
-
-    public var terminatedPIDs: [Int32] { lock.withLock { terminatedPIDsValue } }
-
-    public init(
-        screenLocked: Bool = false,
-        processes: [WriteHostProcessIdentity] = [],
-        now: Date = Date()
-    ) {
-        self.screenLockedValue = screenLocked
-        self.processesValue = processes
-        self.nowValue = now
-    }
-
-    public func isScreenLocked() -> Bool {
-        lock.withLock { screenLockedValue }
-    }
-
-    public func listMessagesProcesses() -> [WriteHostProcessIdentity] {
-        lock.withLock { processesValue }
-    }
-
-    public func setProcesses(_ processes: [WriteHostProcessIdentity]) {
-        lock.withLock { processesValue = processes }
-    }
-
-    public func terminateProcess(pid: Int32) -> Bool {
-        lock.withLock {
-            terminatedPIDsValue.append(pid)
-            processesValue.removeAll { $0.pid == pid }
-            return true
-        }
-    }
-
-    public func now() -> Date {
-        lock.withLock { nowValue }
-    }
-
-    public func advance(seconds: TimeInterval) {
-        lock.withLock { nowValue = nowValue.addingTimeInterval(seconds) }
-    }
-
-    public func sleep(milliseconds: Int) async throws {
-        if milliseconds > 0 {
-            try await Task.sleep(for: .milliseconds(min(milliseconds, 10)))
-        }
-    }
-}
-
 extension WriteHostPaths {
     func readState() throws -> WriteHostStateRecord? {
         let descriptor = open(stateURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)

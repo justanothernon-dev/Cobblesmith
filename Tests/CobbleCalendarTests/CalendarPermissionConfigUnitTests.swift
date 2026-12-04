@@ -1,3 +1,4 @@
+import SmithTestSupport
 import CobbleCalendar
 import Foundation
 import SmithCore

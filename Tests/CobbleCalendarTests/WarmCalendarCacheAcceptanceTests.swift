@@ -1,3 +1,4 @@
+import SmithTestSupport
 import EventKit
 import Foundation
 import CobbleCalendar

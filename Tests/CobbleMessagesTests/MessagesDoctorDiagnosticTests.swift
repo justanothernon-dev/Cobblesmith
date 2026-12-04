@@ -1,3 +1,4 @@
+import SmithTestSupport
 @testable import CobbleMessages
 import Foundation
 import SmithCore

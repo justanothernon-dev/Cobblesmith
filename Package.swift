@@ -131,7 +131,8 @@ let targets: [Target] = [
         ],
         plugins: lint
     ),
-    .target(name: "SmithTestSupport", path: "Tests/SmithTestSupport", plugins: lint),
+    .target(name: "SmithTestSupport", dependencies: ["SmithCore", "SmithIdentity", "CobbleCalendar", "CobbleContacts"],
+            path: "Tests/SmithTestSupport", plugins: lint),
     .testTarget(
         name: "SmithSQLiteTests",
         dependencies: ["SmithSQLite"],
@@ -139,7 +140,7 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "SmithIdentityTests",
-        dependencies: ["SmithIdentity"],
+        dependencies: ["SmithIdentity", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
@@ -169,12 +170,12 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleRemindersTests",
-        dependencies: ["SmithCore", "SmithIdentity", "CobbleReminders", "CReminderKit"],
+        dependencies: ["SmithCore", "SmithIdentity", "CobbleReminders", "CReminderKit", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
         name: "CobblePhotosTests",
-        dependencies: ["SmithCore", "CobblePhotos"],
+        dependencies: ["SmithCore", "CobblePhotos", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(

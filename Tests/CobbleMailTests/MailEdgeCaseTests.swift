@@ -1,3 +1,4 @@
+import SmithTestSupport
 @testable import CobbleMail
 import Foundation
 import SmithCore

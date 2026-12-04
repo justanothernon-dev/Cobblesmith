@@ -1,3 +1,4 @@
+import SmithTestSupport
 import CReminderKit
 import Foundation
 import SmithCore
