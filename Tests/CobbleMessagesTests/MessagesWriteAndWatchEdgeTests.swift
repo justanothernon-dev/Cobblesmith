@@ -37,7 +37,8 @@ struct MessagesWriteAndWatchEdgeTests {
             ]
         )
         let confirmedService = MessagesWriteService(
-            writeEngine: confirmedEngine, readEngine: FixtureMessagesReadEngine(), runtime: FixtureSecondaryMessagesRuntime()
+            writeEngine: confirmedEngine, readEngine: FixtureMessagesReadEngine(),
+            runtime: FixtureSecondaryMessagesRuntime()
         )
         let confirmed = try await confirmedService.createConversation(
             .init(recipients: ["recipient@example.invalid"], text: "Hello")

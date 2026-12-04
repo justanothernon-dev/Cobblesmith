@@ -75,8 +75,9 @@ public struct SecondaryMessagesPaths: Sendable, Equatable {
 
 /// Seam isolating macOS screen-lock checks, process table queries, and monotonic sleep from write-host logic.
 public protocol SecondaryMessagesRuntime: Sendable {
-    func cleanSecondaries(in state: SecondaryMessagesStateRecord, observedBeforeStop: [SecondaryMessagesProcessIdentity])
-        throws
+    func cleanSecondaries(
+        in state: SecondaryMessagesStateRecord, observedBeforeStop: [SecondaryMessagesProcessIdentity]
+    ) throws
     func isScreenLocked() -> Bool
     func listMessagesProcesses() -> [SecondaryMessagesProcessIdentity]
     func terminateProcess(pid: Int32) -> Bool

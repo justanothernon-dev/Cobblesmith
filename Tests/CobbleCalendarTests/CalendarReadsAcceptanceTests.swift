@@ -210,8 +210,8 @@ struct CalendarReadsAcceptanceTests {
 
     @Test("CLI routes cobble calendar through Permission Host, honors --direct, and omits legacy wrappers")
     func cliPermissionHostRoutingAndSurfaceBoundary() async throws {
-        let binary = try CalendarReadsFixtures.locateBinary()
-        let help = try await CalendarReadsFixtures.run(binary, arguments: ["calendar", "--help"])
+        let binary = try TestCLI.executable()
+        let help = try await TestCLI.run(binary, ["calendar", "--help"])
         #expect(help.exitCode == 0)
         for sub in ["calendars", "events", "today", "tomorrow", "week", "next", "past", "search", "get"] {
             #expect(help.stdout.contains(sub), "Missing subcommand \(sub) in cobble calendar --help")
@@ -219,9 +219,9 @@ struct CalendarReadsAcceptanceTests {
         #expect(!help.stdout.contains("agenda"))
         #expect(!help.stdout.contains("--human"))
 
-        let missingHost = try await CalendarReadsFixtures.run(
+        let missingHost = try await TestCLI.run(
             binary,
-            arguments: ["calendar", "calendars"],
+            ["calendar", "calendars"],
             environment: ["COBBLE_APP_BUNDLE": "/tmp/missing-cal-\(UUID().uuidString)/Cobblesmith.app"]
         )
         #expect(missingHost.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
@@ -362,27 +362,5 @@ private enum CalendarReadsFixtures {
             now: { now }
         )
         return (full, degraded)
-    }
-
-    static func locateBinary() throws -> URL {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let candidates = [
-            root.appendingPathComponent(".build/debug/cobble"),
-            root.appendingPathComponent(".build/arm64-apple-macosx/debug/cobble")
-        ]
-        if let found = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) {
-            return found
-        }
-        throw SmithError(code: "binary_not_found", message: "Built cobble binary not found.")
-    }
-
-    static func run(
-        _ executable: URL, arguments: [String], environment: [String: String] = [:]
-    ) async throws -> TestProcessOutput {
-        try await TestProcess.run(
-            executable: executable, arguments: arguments,
-            environment: ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
-        )
     }
 }

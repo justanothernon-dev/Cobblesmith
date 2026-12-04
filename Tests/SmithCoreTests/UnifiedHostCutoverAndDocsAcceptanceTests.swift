@@ -40,20 +40,20 @@ struct UnifiedHostCutoverAcceptanceTests {
             }
         }
 
-        let binaryURL = try HostTestFixture.cobbleExecutable()
-        let rootHelp = try await HostTestFixture.runCLI(executable: binaryURL, arguments: ["--help"], home: nil)
+        let binaryURL = try TestCLI.executable()
+        let rootHelp = try await TestCLI.run(binaryURL, ["--help"], home: nil)
         #expect(rootHelp.exitCode == 0 && rootHelp.stdout.contains("stop-host"))
         #expect(!rootHelp.stdout.contains("serve-host"))
 
-        let messagesHelp = try await HostTestFixture.runCLI(
-            executable: binaryURL, arguments: ["messages", "--help"], home: nil
+        let messagesHelp = try await TestCLI.run(
+            binaryURL, ["messages", "--help"], home: nil
         )
         #expect(messagesHelp.exitCode == 0)
         #expect(!messagesHelp.stdout.contains("stop-host"))
         #expect(!messagesHelp.stdout.contains("serve-write-host"))
 
-        let removedSubcommand = try await HostTestFixture.runCLI(
-            executable: binaryURL, arguments: ["messages", "stop-host"], home: nil
+        let removedSubcommand = try await TestCLI.run(
+            binaryURL, ["messages", "stop-host"], home: nil
         )
         #expect(removedSubcommand.exitCode == SmithExitCode.usageError.rawValue)
     }

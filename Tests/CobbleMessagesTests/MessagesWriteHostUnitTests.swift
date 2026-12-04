@@ -18,7 +18,8 @@ struct MessagesWriteHostUnitTests {
     func protectsPrimaryAndRecycledPID(recycled: Bool) throws {
         let paths = try temporaryPaths()
         defer { try? FileManager.default.removeItem(at: paths.socketURL.deletingLastPathComponent()) }
-        let stale = SecondaryMessagesProcessIdentity(pid: 3100, startTimeEpochSeconds: 20, isSecondaryMessagesInstance: true)
+        let stale = SecondaryMessagesProcessIdentity(pid: 3100, startTimeEpochSeconds: 20,
+                                                 isSecondaryMessagesInstance: true)
         let runtime = FixtureSecondaryMessagesRuntime(processes: [
             SecondaryMessagesProcessIdentity(pid: 3100, startTimeEpochSeconds: recycled ? 23 : 20,
                                      isSecondaryMessagesInstance: recycled)
@@ -31,7 +32,8 @@ struct MessagesWriteHostUnitTests {
 
     @Test func unconfirmedCreationIsUnsafeToRetry() async throws {
         let service = MessagesWriteService(writeEngine: FixtureMessagesWriteEngine(),
-                                          readEngine: FixtureMessagesReadEngine(), runtime: FixtureSecondaryMessagesRuntime())
+                                          readEngine: FixtureMessagesReadEngine(),
+                                          runtime: FixtureSecondaryMessagesRuntime())
         let output = try await service.createConversation(.init(recipients: ["test@example.invalid"], text: "Hello"))
         #expect(output.exitCode == .runtimeOrUncertainFailure)
         #expect(output.results.first?.retrySafe == false)
@@ -43,7 +45,8 @@ struct MessagesWriteHostUnitTests {
         let engine = FixtureMessagesWriteEngine(unreadByConversation: [target: true])
         let service = MessagesWriteService(
             writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [.init(id: target)]),
-            runtime: FixtureSecondaryMessagesRuntime(), config: .init(messages: .init(autoMarkRead: false, defaultDryRun: true))
+            runtime: FixtureSecondaryMessagesRuntime(),
+            config: .init(messages: .init(autoMarkRead: false, defaultDryRun: true))
         )
         #expect(try await service.send(.init(target: target, texts: ["Preview"])).meta.dryRun)
         #expect(engine.sendCalls.isEmpty)

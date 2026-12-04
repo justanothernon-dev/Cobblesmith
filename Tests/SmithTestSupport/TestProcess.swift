@@ -1,5 +1,5 @@
 import Foundation
-import Synchronization
+import Darwin
 
 package struct TestProcessOutput: Sendable {
     package let exitCode: Int32
@@ -33,51 +33,79 @@ package enum TestProcess {
 
     package static func run(
         executable: URL, arguments: [String], environment: [String: String]? = nil,
-        workingDirectory: URL? = nil, mergeStandardError: Bool = false, standardInput: FileHandle? = nil
+        workingDirectory: URL? = nil, mergeStandardError: Bool = false, standardInput: FileHandle? = nil,
+        timeout: Duration = .seconds(120)
     ) async throws -> TestProcessOutput {
         try await gate.withSlot {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .utility).async {
-                    let process = Process()
-                    process.executableURL = executable
-                    process.arguments = arguments
-                    process.environment = environment
-                    process.currentDirectoryURL = workingDirectory
-                    if let standardInput { process.standardInput = standardInput }
-
-                    let stdout = Pipe()
-                    let stderr = mergeStandardError ? stdout : Pipe()
-                    process.standardOutput = stdout
-                    process.standardError = stderr
-                    do {
-                        try process.run()
-                    } catch {
-                        continuation.resume(throwing: error)
-                        return
-                    }
-
-                    // A child can fill either pipe before it exits. Drain both while it runs.
-                    let readers = DispatchGroup()
-                    let errorText = Mutex("")
-                    if !mergeStandardError {
-                        DispatchQueue.global(qos: .utility).async(group: readers) {
-                            let text = read(stderr)
-                            errorText.withLock { $0 = text }
-                        }
-                    }
-                    let output = read(stdout)
-                    readers.wait()
-                    // Keep Foundation's exit wait on the worker that launched the process.
-                    process.waitUntilExit()
-                    continuation.resume(returning: TestProcessOutput(
-                        exitCode: process.terminationStatus, stdout: output, stderr: errorText.withLock { $0 }
-                    ))
+                    continuation.resume(with: Result {
+                        try runSync(executable: executable, arguments: arguments, environment: environment,
+                                    workingDirectory: workingDirectory, mergeStandardError: mergeStandardError,
+                                    standardInput: standardInput, timeout: timeout)
+                    })
                 }
             }
         }
     }
 
-    private static func read(_ pipe: Pipe) -> String {
-        String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    package static func runSync(
+        executable: URL, arguments: [String], environment: [String: String]? = nil,
+        workingDirectory: URL? = nil, mergeStandardError: Bool = false, standardInput: FileHandle? = nil,
+        timeout: Duration = .seconds(120)
+    ) throws -> TestProcessOutput {
+        // Anonymous files capture both streams without pipe backpressure or waiting for descendants to close a pipe.
+        let stdout = try captureFile()
+        let stderr = mergeStandardError ? stdout : try captureFile()
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.environment = environment
+        process.currentDirectoryURL = workingDirectory
+        if let standardInput { process.standardInput = standardInput }
+        process.standardOutput = stdout
+        process.standardError = stderr
+        try process.run()
+        guard waitForExit(process, timeout: timeout) else {
+            stop(process)
+            throw POSIXError(.ETIMEDOUT)
+        }
+        return try TestProcessOutput(exitCode: process.terminationStatus, stdout: read(stdout),
+                                     stderr: mergeStandardError ? "" : read(stderr))
+    }
+
+    static func waitForExit(_ process: Process, timeout: Duration) -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while process.isRunning && ContinuousClock.now < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return !process.isRunning
+    }
+
+    static func stop(_ process: Process) {
+        guard process.isRunning else { return }
+        let pid = process.processIdentifier
+        let group = getpgid(pid) == pid
+        let target = group ? -pid : pid
+        kill(target, SIGTERM)
+        _ = waitForExit(process, timeout: .milliseconds(250))
+        if process.isRunning || (group && kill(target, 0) == 0) {
+            kill(target, SIGKILL)
+            _ = waitForExit(process, timeout: .seconds(2))
+        }
+    }
+
+    private static func captureFile() throws -> FileHandle {
+        guard let file = tmpfile() else { throw POSIXError(.EIO) }
+        defer { fclose(file) }
+        let descriptor = fcntl(fileno(file), F_DUPFD_CLOEXEC, 0)
+        guard descriptor >= 0 else { throw POSIXError(.EMFILE) }
+        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    }
+
+    private static func read(_ file: FileHandle) throws -> String {
+        let count = try file.seekToEnd()
+        try file.seek(toOffset: 0)
+        return String(data: try file.read(upToCount: Int(count)) ?? Data(), encoding: .utf8) ?? ""
     }
 }

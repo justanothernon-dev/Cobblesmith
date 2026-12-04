@@ -21,7 +21,8 @@ extension CommandRoute {
                 command: output.meta.command, version: SmithCore.version, commit: SmithCore.buildCommit,
                 contactsAccess: output.meta.contactsAccess, partial: output.meta.partial,
                 partialFailure: output.meta.partialFailure, warnings: output.meta.warnings,
-                nextCursor: output.meta.nextCursor, automatedHidden: output.meta.automatedHidden, query: output.meta.query
+                nextCursor: output.meta.nextCursor, automatedHidden: output.meta.automatedHidden,
+                query: output.meta.query
             )
             return try command.render(meta: meta, results: output.results, exitCode: output.exitCode)
         }

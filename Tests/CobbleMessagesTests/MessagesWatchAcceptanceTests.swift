@@ -105,7 +105,7 @@ struct MessagesWatchAcceptanceTests {
 
     @Test("cobble messages watch CLI exposes flags and streaming help without legacy flags")
     func cliExposesWatchFlags() async throws {
-        let binaryURL = try MessagesTestCLI.executable()
+        let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "watch", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("--chat"))

@@ -165,7 +165,7 @@ struct MessagesAdvancedWritesAcceptanceTests {
 
     @Test("cobble messages CLI exposes all 10 Wave C write verbs and enforces reply --file --text exit 2")
     func cliExposesAllWaveCWriteVerbs() async throws {
-        let binaryURL = try MessagesTestCLI.executable()
+        let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         for verb in [

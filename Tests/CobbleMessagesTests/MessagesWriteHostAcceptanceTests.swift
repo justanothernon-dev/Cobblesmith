@@ -104,7 +104,7 @@ struct MessagesWriteHostAcceptanceTests {
 
     @Test("cobble CLI exposes messages send/new, root stop-host, and rejects new --title with exit 2")
     func cliExposesSendNewStopHostAndRejectsTitle() async throws {
-        let binaryURL = try MessagesTestCLI.executable()
+        let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("send"))

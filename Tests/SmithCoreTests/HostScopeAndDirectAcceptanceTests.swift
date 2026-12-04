@@ -22,15 +22,14 @@ struct HostScopeAndDirectAcceptanceTests {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
 
-        let nonTTYSetup = try await runCLI(binary, ["scope", "setup"], home: home.path)
+        let nonTTYSetup = try await TestCLI.runIsolated(binary, ["scope", "setup"], home: home.path)
         #expect(nonTTYSetup.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         #expect(nonTTYSetup.stdout.contains("interactive_tty_required"))
 
-        let created = try await runCLI(
+        let created = try await TestCLI.runIsolated(
             binary,
             ["scope", "create", "agent-social", "--allow", "messages:rw,contacts:r"],
-            home: home.path
-        )
+            home: home.path)
         #expect(created.exitCode == 0)
         let createObj = try JSONSerialization.jsonObject(with: Data(created.stdout.utf8)) as? [String: Any]
         let createItem = (createObj?["results"] as? [[String: Any]])?.first
@@ -47,19 +46,19 @@ struct HostScopeAndDirectAcceptanceTests {
         let expectedHash = SHA256.hash(data: Data(rawToken.utf8)).map { String(format: "%02x", $0) }.joined()
         #expect(diskText.contains(expectedHash))
 
-        let scopedMintAttempt = try await runCLI(
+        let scopedMintAttempt = try await TestCLI.runIsolated(
             binary,
             ["scope", "list"],
             home: home.path,
-            extraEnv: ["COBBLE_SCOPE_TOKEN": rawToken]
+            environment: ["COBBLE_SCOPE_TOKEN": rawToken]
         )
         #expect(scopedMintAttempt.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         #expect(scopedMintAttempt.stdout.contains("scope_denied"))
 
-        let listed = try await runCLI(binary, ["scope", "list"], home: home.path)
+        let listed = try await TestCLI.runIsolated(binary, ["scope", "list"], home: home.path)
         #expect(listed.exitCode == 0 && listed.stdout.contains("agent-social") && !listed.stdout.contains(rawToken))
 
-        let revoked = try await runCLI(binary, ["scope", "revoke", "agent-social"], home: home.path)
+        let revoked = try await TestCLI.runIsolated(binary, ["scope", "revoke", "agent-social"], home: home.path)
         #expect(revoked.exitCode == 0)
         let afterRevoke = try String(contentsOf: scopesURL, encoding: .utf8)
         #expect(!afterRevoke.contains("agent-social"))
@@ -84,7 +83,7 @@ struct HostScopeAndDirectAcceptanceTests {
                     "contacts": ScopeDomainRule(level: "r"),
                     "mail": ScopeDomainRule(level: "draft", accounts: ["work"])
                 ]
-            )
+           )
         ])
         try writeScopes(doc, to: scopesURL, mode: 0o600)
 
@@ -95,7 +94,7 @@ struct HostScopeAndDirectAcceptanceTests {
                 writeLane: "mail",
                 capabilityLevels: ["r", "draft", "rw", "send"],
                 allowDirect: false
-            )
+           )
         ])
         let paths = PermissionHostPaths.default(environment: ["HOME": home.path])
         let server = makeScopedTestServer(paths: paths, scopesURL: scopesURL, registry: registry)
@@ -113,18 +112,18 @@ struct HostScopeAndDirectAcceptanceTests {
             writeLane: "mail",
             capabilityLevels: ["r", "draft", "rw", "send"],
             allowDirect: false
-        )
+       )
         #expect(try DirectExecutionPolicy.shouldRunDirect(
             descriptor: mail, explicitDirect: nil, configDirect: true
-        ) == false)
+       ) == false)
         #expect(try DirectExecutionPolicy.shouldRunDirect(
             descriptor: mail, explicitDirect: false, configDirect: true
-        ) == false)
+       ) == false)
 
         do {
             _ = try DirectExecutionPolicy.shouldRunDirect(
                 descriptor: mail, explicitDirect: true, configDirect: false
-            )
+           )
             Issue.record("Expected explicit --direct on allowDirect=false domain to fail")
         } catch let error as SmithError {
             #expect(error.code == "direct_not_allowed")
@@ -136,7 +135,7 @@ struct HostScopeAndDirectAcceptanceTests {
         paths: PermissionHostPaths,
         scopesURL: URL,
         registry: DomainRegistry
-    ) -> PermissionHostServer {
+   ) -> PermissionHostServer {
         PermissionHostServer(
             paths: paths,
             scopesURL: scopesURL,
@@ -151,7 +150,7 @@ struct HostScopeAndDirectAcceptanceTests {
             oneShotHandler: { req, _ in
                 PermissionHostOneShotResult(exitCode: 0, stdout: Data((req.arguments.joined(separator: ":")).utf8))
             }
-        )
+       )
     }
 
     private func assertScopeDecisions(
@@ -159,17 +158,17 @@ struct HostScopeAndDirectAcceptanceTests {
         token: String,
         scopesURL: URL,
         cwd: String
-    ) async throws {
+   ) async throws {
         let ownerOK = try await client.sendOneShot(PermissionHostWireRequest(
             kind: .oneShot, lane: .concurrent, buildCommit: "scope-v2",
             callerCwd: cwd, callerInteractiveTTY: true, arguments: ["mail", "send", "personal"]
-        ))
+       ))
         #expect(ownerOK.exitCode == 0)
 
         let allowedDraft = try await client.sendOneShot(PermissionHostWireRequest(
             kind: .oneShot, lane: .serializedWrite(domain: "mail"), buildCommit: "scope-v2",
             callerCwd: cwd, callerInteractiveTTY: false, arguments: ["mail", "draft", "work"], scopeToken: token
-        ))
+       ))
         #expect(allowedDraft.exitCode == 0)
 
         for deniedArgs in [["mail", "send", "work"], ["mail", "draft", "personal"], ["mail", "r"], ["photos", "r"]] {
@@ -177,7 +176,7 @@ struct HostScopeAndDirectAcceptanceTests {
                 _ = try await client.sendOneShot(PermissionHostWireRequest(
                     kind: .oneShot, lane: .concurrent, buildCommit: "scope-v2",
                     callerCwd: cwd, callerInteractiveTTY: false, arguments: deniedArgs, scopeToken: token
-                ))
+               ))
                 Issue.record("Expected scope_denied for \(deniedArgs)")
             } catch let error as SmithError {
                 #expect(error.code == "scope_denied")
@@ -188,7 +187,7 @@ struct HostScopeAndDirectAcceptanceTests {
             _ = try await client.sendOneShot(PermissionHostWireRequest(
                 kind: .oneShot, lane: .concurrent, buildCommit: "scope-v2",
                 callerCwd: cwd, callerInteractiveTTY: false, arguments: ["contacts", "r"], scopeToken: "cbl_unknown"
-            ))
+           ))
             Issue.record("Expected unknown token to fail with scope_denied")
         } catch let error as SmithError {
             #expect(error.code == "scope_denied")
@@ -200,7 +199,7 @@ struct HostScopeAndDirectAcceptanceTests {
             _ = try await client.sendOneShot(PermissionHostWireRequest(
                 kind: .oneShot, lane: .concurrent, buildCommit: "scope-v2",
                 callerCwd: cwd, callerInteractiveTTY: false, arguments: ["contacts", "r"], scopeToken: token
-            ))
+           ))
             Issue.record("Expected loose 0644 scopes.json permissions to fail closed with invalid_scopes")
         } catch let error as SmithError {
             #expect(error.code == "invalid_scopes")
@@ -225,28 +224,10 @@ struct HostScopeAndDirectAcceptanceTests {
             executable: URL(fileURLWithPath: "/usr/bin/env"),
             arguments: ["swift", "build", "--product", "cobble"],
             workingDirectory: repoRoot
-        )
+       )
         for url in candidates where FileManager.default.isExecutableFile(atPath: url.path) {
             return url
         }
         throw SmithError(code: "binary_not_found", message: "Built cobble binary not found.")
-    }
-
-    private func runCLI(
-        _ executable: URL,
-        _ arguments: [String],
-        home: String,
-        extraEnv: [String: String] = [:]
-    ) async throws -> TestProcessOutput {
-        var env = ProcessInfo.processInfo.environment
-        env["HOME"] = home
-        env.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
-        for (key, value) in extraEnv { env[key] = value }
-        return try await TestProcess.run(
-            executable: executable,
-            arguments: arguments,
-            environment: env,
-            standardInput: .nullDevice
-        )
     }
 }

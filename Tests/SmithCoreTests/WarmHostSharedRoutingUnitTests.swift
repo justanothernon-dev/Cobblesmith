@@ -1,10 +1,11 @@
+import SmithTestSupport
 import Foundation
 import SmithCore
 import Testing
 
 struct WarmHostSharedRoutingUnitTests {
     @Test func cliSendsPermissionedCommandsAndCallerContextToTheWarmSocket() async throws {
-        let executable = try HostTestFixture.cobbleExecutable()
+        let executable = try TestCLI.executable()
         let home = try HostTestFixture.makeShortDir(prefix: "route")
         defer { try? FileManager.default.removeItem(at: home) }
         let cwd = FileManager.default.currentDirectoryPath
@@ -22,13 +23,13 @@ struct WarmHostSharedRoutingUnitTests {
                 ["memos", "export", "fixture-id", "--out", "audio.m4a"],
                 ["transcribe", "--memo", "fixture-id", "--out-dir", "transcripts"]
             ] {
-                let reply = try await HostTestFixture.runCLI(executable: executable, arguments: args, home: home.path)
+                let reply = try await TestCLI.run(executable, args, home: home.path)
                 #expect(reply.exitCode == 0)
                 #expect(try JSONDecoder().decode([String].self, from: Data(reply.stdout.utf8)) == args)
             }
 
-            let denied = try await HostTestFixture.runCLI(
-                executable: executable, arguments: ["authorize"], home: home.path
+            let denied = try await TestCLI.run(
+                executable, ["authorize"], home: home.path
             )
             #expect(denied.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
             #expect(denied.stdout.contains("interactive_tty_required"))

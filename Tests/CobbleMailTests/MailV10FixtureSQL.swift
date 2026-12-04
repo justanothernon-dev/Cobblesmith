@@ -220,99 +220,14 @@ enum MailFixtureSQL {
     """
 }
 
-final class MailHostHarness: @unchecked Sendable {
-    let binaryURL: URL
-    let homeURL: URL
-    let commit = "mail-acceptance-v2"
-    private var serverProcess: Process?
-
-    init(homeURL: URL) async throws {
-        self.homeURL = homeURL
-        self.binaryURL = try await Self.locateCobbleBinary()
-    }
-
-    deinit {
-        if let process = serverProcess, process.isRunning {
-            process.terminate()
-            process.waitUntilExit()
-        }
-    }
-
-    func startHost() async throws {
-        let process = Process()
-        process.executableURL = binaryURL
-        process.arguments = ["serve-host"]
-        process.environment = baseEnv(scopeToken: nil)
-        process.standardOutput = Pipe()
-        process.standardError = Pipe()
-        try process.run()
-        serverProcess = process
-
-        let socketURL = homeURL.appendingPathComponent(".local/state/cobble/permission-host.sock")
-        let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
-            if FileManager.default.fileExists(atPath: socketURL.path) { return }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        throw SmithError(code: "host_start_timeout", message: "Timed out waiting for Permission Host socket.")
-    }
-
-    func stopHostSync() {
-        if let process = serverProcess, process.isRunning {
-            process.terminate()
-            process.waitUntilExit()
-        }
-        serverProcess = nil
-    }
-
-    func stopHost() async {
-        _ = try? await run(["stop-host"], scopeToken: nil)
-        stopHostSync()
-    }
-
-    func run(_ arguments: [String], scopeToken: String? = nil) async throws -> TestProcessOutput {
-        try await TestProcess.run(
-            executable: binaryURL,
-            arguments: arguments,
-            environment: baseEnv(scopeToken: scopeToken),
-            standardInput: .nullDevice
-        )
-    }
-
-    private func baseEnv(scopeToken: String?) -> [String: String] {
+enum MailHostFixture {
+    static func start(home: URL, indexKey: String? = nil) async throws -> TestPermissionHost {
         var env = ProcessInfo.processInfo.environment
-        env["HOME"] = homeURL.path
-        env["COBBLE_BUILD_COMMIT"] = commit
         env.removeValue(forKey: "COBBLE_IN_PERMISSION_HOST")
         env.removeValue(forKey: "COBBLE_APP_BUNDLE")
-        if let scopeToken {
-            env["COBBLE_SCOPE_TOKEN"] = scopeToken
-        } else {
-            env.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
-        }
-        return env
-    }
-
-    static func locateCobbleBinary() async throws -> URL {
-        let repoRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let candidates = [
-            repoRoot.appendingPathComponent(".build/debug/cobble"),
-            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/cobble")
-        ]
-        for url in candidates where FileManager.default.isExecutableFile(atPath: url.path) {
-            return url
-        }
-        _ = try await TestProcess.run(
-            executable: URL(fileURLWithPath: "/usr/bin/env"),
-            arguments: ["swift", "build", "--product", "cobble"],
-            workingDirectory: repoRoot
-        )
-        for url in candidates where FileManager.default.isExecutableFile(atPath: url.path) {
-            return url
-        }
-        throw SmithError(code: "binary_not_found", message: "Built cobble binary not found.")
+        env.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
+        env["COBBLE_BUILD_COMMIT"] = indexKey == nil ? "mail-acceptance-v2" : "mail-index-acceptance-v2"
+        if let indexKey { env["COBBLE_MAIL_TEST_INDEX_KEY"] = indexKey }
+        return try await TestPermissionHost.start(executable: TestCLI.buildIfMissing(), home: home, environment: env)
     }
 }

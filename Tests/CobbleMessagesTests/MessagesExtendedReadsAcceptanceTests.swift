@@ -119,7 +119,7 @@ struct MessagesExtendedReadsAcceptanceTests {
 
     @Test("cobble messages CLI exposes thread, search, and who with expected flags")
     func cliExposesThreadSearchAndWho() async throws {
-        let binaryURL = try MessagesTestCLI.executable()
+        let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("thread"))

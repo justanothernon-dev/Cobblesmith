@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Foundation
 import SmithCore
 import CobblePhotos
@@ -117,7 +118,9 @@ private enum Stage1CatalogSupport {
         let albumsWithHidden = try service.albums(libraryPath: bundle.path, includeHidden: true)
         #expect(try #require(albumsWithHidden.results.first { $0.path == "Trips/Japan" }).assetCount == 2)
 
-        let cliOut = try runCLI(arguments: ["photos", "query", "--library", bundle.path, "--limit", "2", "--direct"])
+        let cliOut = try PhotosCLITestHelper.run([
+            "photos", "query", "--library", bundle.path, "--limit", "2", "--direct"
+        ])
         #expect(cliOut.exitCode == 0)
         let parsed = try JSONSerialization.jsonObject(with: Data(cliOut.stdout.utf8)) as? [String: Any]
         #expect((parsed?["meta"] as? [String: Any])?["isSystemLibrary"] as? Bool == false)
@@ -264,31 +267,6 @@ private enum Stage1CatalogSupport {
             )
         ]
         for album in albums { try PhotosSQLiteTestBuilder.insertUserAlbum(handle, band: band, seed: album) }
-    }
-
-    static func runCLI(arguments: [String]) throws -> (exitCode: Int32, stdout: String) {
-        let repoRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let candidates = [
-            repoRoot.appendingPathComponent(".build/debug/cobble"),
-            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/cobble")
-        ]
-        guard let binary = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            throw SmithError(code: "missing_binary", message: "cobble debug binary not found")
-        }
-        let process = Process()
-        process.executableURL = binary
-        process.arguments = arguments
-        let outPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        let text = String(data: outData, encoding: .utf8) ?? ""
-        return (process.terminationStatus, text)
     }
 
     static func makeTempDir(prefix: String) throws -> URL {

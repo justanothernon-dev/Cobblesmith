@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Darwin
 import Foundation
 @testable import SmithCore
@@ -17,20 +18,17 @@ struct HostedMessagesTransportTests {
         try listener.withAddress(paths.socketURL) { Darwin.bind(listener.descriptor, $0, $1) }
         try #require(listen(listener.descriptor, 1) == 0)
 
-        let process = Process()
-        process.executableURL = try MessagesTestCLI.executable()
-        process.arguments = ["messages", "send", "fixture@example.invalid", "--text", "First", "--text", "Second"]
+        let binary = try TestCLI.executable()
+        let arguments = ["messages", "send", "fixture@example.invalid", "--text", "First", "--text", "Second"]
         let overrides = ["HOME": home.path, "COBBLE_MESSAGES_PRIMARY_INSTANCE": "1"]
-        process.environment = ProcessInfo.processInfo.environment.merging(overrides) { _, value in value }
-        process.currentDirectoryURL = home
-        let output = Pipe()
-        process.standardOutput = output
-        try process.run()
-        defer { if process.isRunning { process.terminate() } }
+        let env = ProcessInfo.processInfo.environment.merging(overrides) { _, value in value }
+        async let output = TestProcess.run(executable: binary, arguments: arguments, environment: env,
+                                           workingDirectory: home, timeout: .seconds(10))
 
         var incoming = pollfd(fd: listener.descriptor, events: Int16(POLLIN), revents: 0)
         try #require(poll(&incoming, 1, 5000) == 1)
         let peer = try PermissionHostSocket(owning: accept(listener.descriptor, nil, nil))
+        peer.setTimeouts(sendMilliseconds: 5000, receiveMilliseconds: 5000)
         let request = try peer.receive(PermissionHostWireRequest.self)
         if invalidFrame { try peer.send(PermissionHostFrame.line("unexpected stream frame")) }
         peer.disconnect()
@@ -38,11 +36,9 @@ struct HostedMessagesTransportTests {
         #expect(request.arguments.contains("--primary-instance"))
         #expect(URL(fileURLWithPath: request.callerCwd).resolvingSymlinksInPath().path
                 == home.resolvingSymlinksInPath().path)
-        let deadline = ContinuousClock.now + .seconds(5)
-        while process.isRunning && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(!process.isRunning)
-        #expect(process.terminationStatus == 5)
-        let data = try #require(try output.fileHandleForReading.readToEnd())
+        let result = try await output
+        #expect(result.exitCode == 5)
+        let data = Data(result.stdout.utf8)
         let envelope = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         let receipts = try #require(envelope["results"] as? [[String: Any]])
         #expect(receipts.count == 2)

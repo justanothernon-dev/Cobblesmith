@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Foundation
 import SmithCore
 import Testing
@@ -152,29 +153,21 @@ struct UnifiedHostLifecycleAcceptanceTests {
 
     @Test("Top-level cobble stop-host and hidden cobble serve-host manage the unified socket lifecycle")
     func cliServeHostAndTopLevelStopHostLifecycle() async throws {
-        let binaryURL = try HostTestFixture.cobbleExecutable()
-        let help = try await HostTestFixture.runCLI(executable: binaryURL, arguments: ["--help"], home: nil)
+        let binaryURL = try TestCLI.executable()
+        let help = try await TestCLI.run(binaryURL, ["--help"], home: nil)
         #expect(help.exitCode == 0 && help.stdout.contains("stop-host") && !help.stdout.contains("serve-host"))
 
         let tempHome = try HostTestFixture.makeShortDir(prefix: "cli")
         defer { try? FileManager.default.removeItem(at: tempHome) }
 
-        let coldStop = try await HostTestFixture.runCLI(
-            executable: binaryURL, arguments: ["stop-host"], home: tempHome.path
+        let coldStop = try await TestCLI.run(
+            binaryURL, ["stop-host"], home: tempHome.path
         )
         #expect(coldStop.exitCode == 0)
         #expect(coldStop.stdout.contains(#""stopped":true"#) && coldStop.stdout.contains(#""wasRunning":false"#))
 
-        let host = Process()
-        host.executableURL = binaryURL
-        host.arguments = ["serve-host"]
-        var env = ProcessInfo.processInfo.environment
-        env["HOME"] = tempHome.path
-        host.environment = env
-        host.standardOutput = FileHandle.nullDevice
-        host.standardError = FileHandle.nullDevice
-        try host.run()
-        defer { if host.isRunning { host.terminate() } }
+        let host = try await TestPermissionHost.start(executable: binaryURL, home: tempHome)
+        defer { host.stop() }
 
         let paths = PermissionHostPaths.default(environment: ["HOME": tempHome.path])
         let client = PermissionHostClient(paths: paths)
@@ -184,8 +177,8 @@ struct UnifiedHostLifecycleAcceptanceTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(host.isRunning)
 
-        let warmStop = try await HostTestFixture.runCLI(
-            executable: binaryURL, arguments: ["stop-host"], home: tempHome.path
+        let warmStop = try await TestCLI.run(
+            binaryURL, ["stop-host"], home: tempHome.path
         )
         #expect(warmStop.exitCode == 0)
         #expect(warmStop.stdout.contains(#""stopped":true"#) && warmStop.stdout.contains(#""wasRunning":true"#))
