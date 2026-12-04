@@ -5,6 +5,7 @@ import SmithCore
 /// Deterministic in-memory `MessagesWatchStore` for replay and restore-guard tests.
 final class FixtureMessagesWatchStore: MessagesWatchStore, @unchecked Sendable {
     private let lock = NSLock()
+    var unjoinedRowId: Int64?
     private var maxRowIdValue: Int64
     private var rowsValue: [ReplayRowSnapshot]
 
@@ -25,5 +26,11 @@ final class FixtureMessagesWatchStore: MessagesWatchStore, @unchecked Sendable {
                 }
                 .sorted { $0.rowId < $1.rowId }
         }
+    }
+}
+
+extension FixtureMessagesWatchStore: MessagesWatchGapStore {
+    func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64? {
+        unjoinedRowId.flatMap { $0 > rowId ? $0 : nil }
     }
 }

@@ -181,3 +181,11 @@ final class FixtureMessagesAdvancedWriteEngine: MessagesAdvancedWriteEngine, @un
         }
     }
 }
+
+extension FixtureMessagesAdvancedWriteEngine: MessagesIdempotentMarkUnreadEngine {
+    func markAsUnreadIfNeeded(conversationId: String) async throws {
+        if try await !isConversationUnread(conversationId: conversationId) {
+            try await markAsUnread(conversationId: conversationId)
+        }
+    }
+}

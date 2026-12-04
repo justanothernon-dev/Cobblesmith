@@ -25,6 +25,8 @@ final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable
     private var disposeCountValue = 0
     private var sendDelayMilliseconds: Int
 
+    var readback: (@Sendable (String, String) throws -> String?)?
+
     var sendCalls: [RecordedSendCall] { lock.withLock { sendCallsValue } }
     var readReceiptCalls: [String] { lock.withLock { readReceiptCallsValue } }
     var disposeCount: Int { lock.withLock { disposeCountValue } }
@@ -114,5 +116,12 @@ final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable
 
     func dispose() async throws {
         lock.withLock { disposeCountValue += 1 }
+    }
+}
+
+extension FixtureMessagesWriteEngine: MessagesNewMessageContentVerifier {
+    func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
+        guard let readback else { return true }
+        return try readback(conversationId, messageId) == expectedText
     }
 }
