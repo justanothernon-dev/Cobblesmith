@@ -160,16 +160,16 @@ public struct MessagesAdvancedWriteService: Sendable {
             try? await writeEngine.sendReadReceipt(conversationId: target)
             guard try await writeEngine.isConversationUnread(conversationId: target) else { return verified }
 
-            try requireUnlocked()
+            try readyForAction()
             try? await writeEngine.openConversation(conversationId: target)
             guard try await writeEngine.isConversationUnread(conversationId: target) else { return verified }
 
-            try requireUnlocked()
+            try readyForAction()
             try await writeEngine.markAsUnread(conversationId: target)
             do {
-                try requireUnlocked()
+                try readyForAction()
                 try? await writeEngine.sendReadReceipt(conversationId: target)
-                try requireUnlocked()
+                try readyForAction()
                 try? await writeEngine.openConversation(conversationId: target)
                 guard try await writeEngine.isConversationUnread(conversationId: target) else { return verified }
                 return .init(conversationId: target, status: "uncertain", retrySafe: false, markedRead: false,
