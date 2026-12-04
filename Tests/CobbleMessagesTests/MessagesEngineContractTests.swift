@@ -81,7 +81,7 @@ extension MessagesEngineContractTests {
     }
 }
 
-private struct IndexedReadFixture: MessagesAcceleratedReadEngine, WriteConversationLookup {
+private struct IndexedReadFixture: MessagesReadEngine {
     let id: String
     var message: EngineMessageSnapshot {
         .init(id: "bounded", rowId: 1, threadId: id, timestamp: Date(),
@@ -104,7 +104,7 @@ private struct IndexedReadFixture: MessagesAcceleratedReadEngine, WriteConversat
         conversationId == id && request.minTurnCount == 2 ? [message] : []
     }
 
-    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {
+    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult? {
         let matches = request.selection.query == "needle" && request.limit == 3
         return .init(hits: matches ? [.init(conversation: .init(id: id), message: message)] : [], warnings: [])
     }

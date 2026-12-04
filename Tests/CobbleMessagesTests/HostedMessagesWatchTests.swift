@@ -90,7 +90,7 @@ private final class WatchOutput: Sendable {
     }
 }
 
-private final class ReportingWatchEngine: MessagesWatchExtendedEngine {
+private final class ReportingWatchEngine: MessagesWatchEngine {
     let report = Mutex<(@Sendable () -> Void)?>(nil)
     let stops = Mutex(0)
     let waitForStop: @Sendable () async -> Void

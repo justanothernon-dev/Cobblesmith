@@ -2,13 +2,8 @@ import Foundation
 import IMessage
 import SmithSQLite
 
-/// Optional gap check so `watch` never checkpoints past an unjoined Message above `--after-rowid`.
-protocol MessagesWatchGapStore: Sendable {
-    func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64?
-}
-
 /// Read-only `ROWID` queries behind `cobble messages watch --after-rowid` replay and restore detection.
-extension SQLiteChatStore: MessagesWatchStore, MessagesWatchGapStore {
+extension SQLiteChatStore: MessagesWatchStore {
     public func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64? {
         let sql = """
         SELECT MIN(m.ROWID) FROM message m

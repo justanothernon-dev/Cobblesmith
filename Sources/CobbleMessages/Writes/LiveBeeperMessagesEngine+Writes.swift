@@ -257,12 +257,8 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
     }
 }
 
-protocol WriteConversationLookup {
-    func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot?
-}
-
-extension LiveBeeperMessagesWriteEngine: WriteFullHistoryLookup, MessagesNewMessageContentVerifier {
-    func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
+extension LiveBeeperMessagesWriteEngine {
+    public func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
         do {
             let thread = try await session.api().getThread(threadID: identifier)
             return thread.map(LiveBeeperMessagesEngine.snapshot(thread:))
@@ -271,11 +267,12 @@ extension LiveBeeperMessagesWriteEngine: WriteFullHistoryLookup, MessagesNewMess
         }
     }
 
-    func fullHistoryConversationGuids(matchingHandles handles: Set<String>) throws -> [String] {
-        try store.conversationGuids(matchingHandles: handles)
+    public func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot] {
+        let ids = Set(try store.conversationGuids(matchingHandles: handles))
+        return ids.isEmpty ? [] : try await listConversations(matchingIDs: ids)
     }
 
-    func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
+    public func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
         let platform = try session.api()
         guard let sent = try await platform.getMessage(threadID: conversationId, messageID: messageId) else {
             return false

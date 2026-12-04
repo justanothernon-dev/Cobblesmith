@@ -1,9 +1,9 @@
 import Foundation
 
-struct MessageReadWindow {
-    let since: Date?
-    let before: Date?
-    let cursor: MessagesCursor?
+public struct MessageReadWindow: Sendable {
+    public let since: Date?
+    public let before: Date?
+    public let cursor: MessagesCursor?
 
     init(since: String?, before: String?, cursor: String?, now: Date) throws {
         self.since = try since.map { try MessagesTimeParser.parse($0, now: now) }
@@ -21,7 +21,7 @@ struct MessageReadWindow {
         }
     }
 
-    func contains(_ message: EngineMessageSnapshot) -> Bool {
+    public func contains(_ message: EngineMessageSnapshot) -> Bool {
         let effectiveDate = message.editedTimestamp.map { max($0, message.timestamp) } ?? message.timestamp
         if let since, effectiveDate < since { return false }
         if let before, message.timestamp > before { return false }
@@ -29,9 +29,9 @@ struct MessageReadWindow {
     }
 }
 
-struct MessageSenderFilter {
-    let fromMe: Bool?
-    let handles: Set<String>?
+public struct MessageSenderFilter: Sendable {
+    public let fromMe: Bool?
+    public let handles: Set<String>?
     private let keys: Set<String>?
 
     init(fromMe: Bool? = nil, handles: Set<String>? = nil) {
@@ -40,19 +40,19 @@ struct MessageSenderFilter {
         keys = handles.map { Set($0.flatMap(MessagesHandle.keys)) }
     }
 
-    func includes(_ message: EngineMessageSnapshot) -> Bool {
+    public func includes(_ message: EngineMessageSnapshot) -> Bool {
         if let fromMe, message.isFromMe != fromMe { return false }
         return keys.map { !$0.isDisjoint(with: MessagesHandle.keys(message.senderHandle)) } ?? true
     }
 }
 
-struct SearchSelection {
-    let query: String
-    let window: MessageReadWindow
-    let sender: MessageSenderFilter
-    let mediaOnly: Bool
+public struct SearchSelection: Sendable {
+    public let query: String
+    public let window: MessageReadWindow
+    public let sender: MessageSenderFilter
+    public let mediaOnly: Bool
 
-    func includes(_ message: EngineMessageSnapshot) -> Bool {
+    public func includes(_ message: EngineMessageSnapshot) -> Bool {
         !message.isAction && window.contains(message) && sender.includes(message)
             && (!mediaOnly || !message.attachments.isEmpty || message.decodeError != nil)
     }

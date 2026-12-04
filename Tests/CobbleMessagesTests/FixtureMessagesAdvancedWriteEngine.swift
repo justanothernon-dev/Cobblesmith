@@ -3,7 +3,7 @@ import SmithCore
 @testable import CobbleMessages
 
 /// Deterministic fixture engine for Wave C advanced write acceptance and unit tests.
-final class FixtureMessagesAdvancedWriteEngine: MessagesAdvancedWriteEngine, @unchecked Sendable {
+final class FixtureMessagesAdvancedWriteEngine: MessagesWriteEngine, @unchecked Sendable {
     private let lock = NSLock()
     private let base: FixtureMessagesWriteEngine
     private var messages: [String: EngineMessageSnapshot]
@@ -182,7 +182,7 @@ final class FixtureMessagesAdvancedWriteEngine: MessagesAdvancedWriteEngine, @un
     }
 }
 
-extension FixtureMessagesAdvancedWriteEngine: MessagesIdempotentMarkUnreadEngine {
+extension FixtureMessagesAdvancedWriteEngine {
     func markAsUnreadIfNeeded(conversationId: String) async throws {
         if try await !isConversationUnread(conversationId: conversationId) {
             try await markAsUnread(conversationId: conversationId)

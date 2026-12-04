@@ -67,7 +67,7 @@ public struct MessagesReadService: Sendable {
         _ options: MessagesReadOptions = MessagesReadOptions()
     ) async throws -> MessagesReadOutput<ConversationReadItem> {
         let window = try ReadWindow(options: options, now: now())
-        let listing = try await listConversations()
+        let listing = try await engine.listConversationsWithWarnings()
         var candidates = Self.newestFirst(listing.conversations, options: options)
             .filter { $0.isUnread || $0.isMarkedUnread }
         if options.skipReactionOnly {
@@ -95,7 +95,7 @@ public struct MessagesReadService: Sendable {
         _ options: MessagesReadOptions = MessagesReadOptions()
     ) async throws -> MessagesReadOutput<ConversationReadItem> {
         let window = try ReadWindow(options: options, now: now())
-        let listing = try await listConversations()
+        let listing = try await engine.listConversationsWithWarnings()
         var candidates = Self.newestFirst(listing.conversations, options: options).filter {
             guard let stamp = $0.timestamp else { return window.since == nil && window.upper == nil }
             return stamp >= (window.since ?? .distantPast) && stamp <= (window.upper ?? .distantFuture)
@@ -117,7 +117,7 @@ public struct MessagesReadService: Sendable {
     ) async throws -> MessagesReadOutput<ConversationReadItem> {
         let window = try ReadWindow(options: options, now: now())
         let limit = try Self.resolvedLimit(options, defaultLimit: Self.oweDefaultCount)
-        let listing = try await listConversations()
+        let listing = try await engine.listConversationsWithWarnings()
         let candidates = try Self.afterCursor(
             Self.newestFirst(listing.conversations, options: options),
             cursor: options.cursor
@@ -147,13 +147,6 @@ public struct MessagesReadService: Sendable {
             extraWarnings: listing.warnings
         )
         return render(owed, window: window, meta: meta)
-    }
-
-    private func listConversations() async throws -> ConversationListingResult {
-        if let accelerated = engine as? any MessagesAcceleratedReadEngine {
-            return try await accelerated.listConversationsWithWarnings()
-        }
-        return ConversationListingResult(conversations: try await engine.listConversations(), warnings: [])
     }
 }
 
@@ -196,8 +189,8 @@ extension MessagesReadService {
         }
         do {
             let messages: [EngineMessageSnapshot]
-            if let request, let accelerated = engine as? any MessagesAcceleratedReadEngine {
-                messages = try await accelerated.listMessages(conversationId: conversation.id, request: request)
+            if let request {
+                messages = try await engine.listMessages(conversationId: conversation.id, request: request)
             } else {
                 messages = try await engine.listMessages(conversationId: conversation.id)
             }

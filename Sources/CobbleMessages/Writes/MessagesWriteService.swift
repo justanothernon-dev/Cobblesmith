@@ -217,16 +217,14 @@ extension MessagesWriteService {
                 meta, conversationId: fallbackConversationId, hint: "Check recent Conversations before retrying."
             )
         }
-        if let verifier = writeEngine as? any MessagesNewMessageContentVerifier {
-            let matchesText = (try? await verifier.verifyNewMessage(
-                conversationId: match.conversationId, messageId: sentId, expectedText: options.text
-            )) ?? false
-            guard matchesText else {
-                return unconfirmed(
-                    meta, conversationId: match.conversationId,
-                    hint: "New outgoing Message did not match requested text; inspect before retrying."
-                )
-            }
+        let matchesText = (try? await writeEngine.verifyNewMessage(
+            conversationId: match.conversationId, messageId: sentId, expectedText: options.text
+        )) ?? false
+        guard matchesText else {
+            return unconfirmed(
+                meta, conversationId: match.conversationId,
+                hint: "New outgoing Message did not match requested text; inspect before retrying."
+            )
         }
         let cleanup = await MessagesWriteShared.clearUnreadIfNeeded(
             target: match.conversationId, enabled: options.markRead, autoMarkRead: config.messages.autoMarkRead,

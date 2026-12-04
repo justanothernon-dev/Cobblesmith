@@ -2,20 +2,6 @@ import Foundation
 import SmithCore
 import SmithIdentity
 
-/// Extends fast GUID lookup with full-history SQLite Handle lookup so write targeting never misses
-/// Conversations beyond Beeper's paged thread list.
-protocol WriteFullHistoryLookup: WriteConversationLookup {
-    func fullHistoryConversationGuids(matchingHandles handles: Set<String>) throws -> [String]
-}
-
-protocol MessagesNewMessageContentVerifier: MessagesWriteEngine {
-    func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool
-}
-
-protocol MessagesIdempotentMarkUnreadEngine: MessagesAdvancedWriteEngine {
-    func markAsUnreadIfNeeded(conversationId: String) async throws
-}
-
 enum MessagesWriteShared {
     static func screenLockedError() -> SmithError {
         SmithError(
@@ -59,20 +45,12 @@ enum MessagesWriteShared {
     ) async throws -> String {
         let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { throw targetNotFound() }
-        if query.contains(";"), let indexed = readEngine as? any WriteConversationLookup {
-            guard let chat = try await indexed.lookupConversation(query) else { throw targetNotFound() }
-            return chat.id
-        }
-        if !query.contains(";") {
-            if let indexed = readEngine as? any WriteConversationLookup,
-               let exact = try await indexed.lookupConversation(query) {
-                return exact.id
-            }
-            if let resolved = try await resolveByHandlesOrName(
-                query, readEngine: readEngine, contactResolver: contactResolver
-            ) {
-                return resolved
-            }
+        if let exact = try await readEngine.lookupConversation(query) { return exact.id }
+        if query.contains(";") { throw targetNotFound() }
+        if let resolved = try await resolveByHandlesOrName(
+            query, readEngine: readEngine, contactResolver: contactResolver
+        ) {
+            return resolved
         }
         let conversations = try await readEngine.listConversations()
         if conversations.contains(where: { $0.id == query }) { return query }
@@ -90,13 +68,7 @@ enum MessagesWriteShared {
         } catch let error as SmithError where error.exitCode == .notFound {
             return nil
         }
-        let chats: [EngineConversationSnapshot]
-        if let fullHistory = readEngine as? any WriteFullHistoryLookup {
-            let guids = Set(try fullHistory.fullHistoryConversationGuids(matchingHandles: Set(handles)))
-            chats = guids.isEmpty ? [] : try await readEngine.listConversations(matchingIDs: guids)
-        } else {
-            chats = try await readEngine.listConversations()
-        }
+        let chats = try await readEngine.conversations(matchingHandles: Set(handles))
         let matches = filterSingleChats(chats, handles: Set(handles))
         guard let match = matches.first else { throw targetNotFound() }
         guard matches.count == 1 else {

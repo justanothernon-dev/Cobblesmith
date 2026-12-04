@@ -29,7 +29,7 @@ final class FixtureMessagesWatchStore: MessagesWatchStore, @unchecked Sendable {
     }
 }
 
-extension FixtureMessagesWatchStore: MessagesWatchGapStore {
+extension FixtureMessagesWatchStore {
     func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64? {
         unjoinedRowId.flatMap { $0 > rowId ? $0 : nil }
     }

@@ -66,18 +66,15 @@ public struct MessagesWatchService: Sendable {
         inbox: AsyncStream<WatchInboxItem>.Continuation,
         fatalContinuation: AsyncStream<String>.Continuation
     ) async throws -> @Sendable () async -> Void {
-        if let extended = watchEngine as? any MessagesWatchExtendedEngine {
-            return try await extended.startWatching(
-                onEvent: { inbox.yield(.event($0)) },
-                onWarning: { code, message in inbox.yield(.warning(code: code, message: message)) },
-                onFatalError: { message in
-                    inbox.yield(.warning(code: "watcher_died", message: message))
-                    fatalContinuation.yield(message)
-                    fatalContinuation.finish()
-                }
-            )
-        }
-        return try await watchEngine.startWatching { inbox.yield(.event($0)) }
+        return try await watchEngine.startWatching(
+            onEvent: { inbox.yield(.event($0)) },
+            onWarning: { code, message in inbox.yield(.warning(code: code, message: message)) },
+            onFatalError: { message in
+                inbox.yield(.warning(code: "watcher_died", message: message))
+                fatalContinuation.yield(message)
+                fatalContinuation.finish()
+            }
+        )
     }
 
     /// Resolves `--chat` targets (Conversation GUID, Handle, or Contact name) to Conversation IDs.
@@ -170,8 +167,7 @@ private actor WatchSession {
                 }
             }
             highWater = firstFailureRowId == nil ? max(currentMax, checkpoint) : checkpoint
-            if let gapStore = service.watchStore as? any MessagesWatchGapStore,
-               let unjoined = try gapStore.unjoinedMinimumRowId(after: afterRowId) {
+            if let unjoined = try service.watchStore.unjoinedMinimumRowId(after: afterRowId) {
                 highWater = min(highWater, unjoined - 1)
             }
         }
@@ -193,13 +189,7 @@ private actor WatchSession {
         let (engine, chat, guid) = (service.watchEngine, row.conversationId, row.messageGuid)
         let hydratedParts: [EngineMessageSnapshot]
         do {
-            if let extended = engine as? any MessagesWatchExtendedEngine {
-                hydratedParts = try await extended.hydrateMultipartMessages(conversationId: chat, messageGuid: guid)
-            } else if let single = try await engine.hydrateMessage(conversationId: chat, messageGuid: guid) {
-                hydratedParts = [single]
-            } else {
-                hydratedParts = []
-            }
+            hydratedParts = try await engine.hydrateMultipartMessages(conversationId: chat, messageGuid: guid)
         } catch {
             warn("replay_unreadable", "Message \(row.messageGuid) (ROWID \(row.rowId)) could not be read for replay.")
             return false

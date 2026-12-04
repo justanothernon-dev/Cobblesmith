@@ -91,10 +91,9 @@ public struct MessagesExtendedReadService: Sendable {
             query: options.query, window: window, sender: sender, mediaOnly: options.mediaOnly
         )
         let matches: (hits: [Hit], warnings: [String])
-        if let accelerated = engine as? any MessagesAcceleratedReadEngine {
-            let fast = try await accelerated.fastSearch(FastSearchRequest(
+        if let fast = try await engine.fastSearch(FastSearchRequest(
                 selection: selection, target: target?.conversation, filter: filter, limit: limit
-            ))
+        )) {
             matches = (fast.hits.map { Hit(conversation: $0.conversation, message: $0.message) }, fast.warnings)
         } else {
             let indexed = try indexedCandidates(filter)
@@ -326,10 +325,9 @@ extension MessagesExtendedReadService {
 
     private func indexedCandidates(_ filter: IndexedSearchFilter) throws -> IndexedCandidates? {
         guard let ids = try indexStore?.indexedMessageGuids(matching: filter) else { return nil }
-        let sqlite = indexStore as? SQLiteChatStore
         let chats = ids.isEmpty || filter.conversationGuid != nil
             ? nil
-            : try sqlite.map { Set(try $0.indexedSearchRows(matching: filter).rows.map(\.conversationGuid)) }
+            : try indexStore?.indexedConversationGuids(matching: filter)
         return IndexedCandidates(messageIDs: Set(ids), conversationIDs: chats)
     }
 

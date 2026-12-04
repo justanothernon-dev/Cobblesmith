@@ -25,7 +25,7 @@ private actor MessagesLane {
     }
 }
 
-public final class MessagesWatchBroadcaster: MessagesWatchExtendedEngine, @unchecked Sendable {
+public final class MessagesWatchBroadcaster: MessagesWatchEngine, @unchecked Sendable {
     private struct Subscriber {
         let event: @Sendable (EngineWatchEvent) -> Void
         let warning: @Sendable (String, String) -> Void
@@ -53,7 +53,7 @@ public final class MessagesWatchBroadcaster: MessagesWatchExtendedEngine, @unche
         try await startWatching(onEvent: onEvent, onWarning: { _, _ in }, onFatalError: { _ in })
     }
 
-    func startWatching(
+    public func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
         onWarning: @escaping @Sendable (String, String) -> Void,
         onFatalError: @escaping @Sendable (String) -> Void
@@ -82,14 +82,11 @@ public final class MessagesWatchBroadcaster: MessagesWatchExtendedEngine, @unche
         let event: @Sendable (EngineWatchEvent) -> Void = { [weak self] event in
             self?.listeners(token).forEach { $0.event(event) }
         }
-        if let extended = upstream as? any MessagesWatchExtendedEngine {
-            return try await extended.startWatching(onEvent: event, onWarning: { [weak self] code, message in
-                self?.listeners(token).forEach { $0.warning(code, message) }
-            }, onFatalError: { [weak self] message in
-                self?.listeners(token, failure: message).forEach { $0.fatal(message) }
-            })
-        }
-        return try await upstream.startWatching(onEvent: event)
+        return try await upstream.startWatching(onEvent: event, onWarning: { [weak self] code, message in
+            self?.listeners(token).forEach { $0.warning(code, message) }
+        }, onFatalError: { [weak self] message in
+            self?.listeners(token, failure: message).forEach { $0.fatal(message) }
+        })
     }
 
     private func listeners(_ token: UUID, failure: String? = nil) -> [Subscriber] {
@@ -124,11 +121,8 @@ public final class MessagesWatchBroadcaster: MessagesWatchExtendedEngine, @unche
         try await upstream.hydrateMessage(conversationId: conversationId, messageGuid: messageGuid)
     }
 
-    func hydrateMultipartMessages(conversationId: String, messageGuid: String) async throws -> [EngineMessageSnapshot] {
-        if let extended = upstream as? any MessagesWatchExtendedEngine {
-            return try await extended.hydrateMultipartMessages(conversationId: conversationId, messageGuid: messageGuid)
-        }
-        return try await hydrateMessage(conversationId: conversationId, messageGuid: messageGuid).map { [$0] } ?? []
+    public func hydrateMultipartMessages(conversationId: String, messageGuid: String) async throws -> [EngineMessageSnapshot] {
+        try await upstream.hydrateMultipartMessages(conversationId: conversationId, messageGuid: messageGuid)
     }
 
     public func conversationSnapshot(conversationId: String) async throws -> EngineConversationSnapshot? {
@@ -145,7 +139,7 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
     private let runtime: any WriteHostRuntime
     private let secondaryController: any MessagesSecondaryController
 
-    private let advancedWriteEngine: (any MessagesAdvancedWriteEngine)?
+    private let writeReadEngine: any MessagesReadEngine
     private let lane = MessagesLane()
     private let lock = NSLock()
     private var config: SmithConfig
@@ -156,7 +150,7 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
     public init(
         readEngine: any MessagesReadEngine,
         writeEngine: any MessagesWriteEngine,
-        advancedWriteEngine: (any MessagesAdvancedWriteEngine)? = nil,
+        writeReadEngine: (any MessagesReadEngine)? = nil,
         watchBroadcaster: MessagesWatchBroadcaster,
         contactResolver: ContactResolver,
         runtime: any WriteHostRuntime,
@@ -165,7 +159,7 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
     ) {
         self.readEngine = readEngine
         self.writeEngine = writeEngine
-        self.advancedWriteEngine = advancedWriteEngine
+        self.writeReadEngine = writeReadEngine ?? readEngine
         self.watchBroadcaster = watchBroadcaster
         self.contactResolver = contactResolver
         self.runtime = runtime
@@ -234,18 +228,13 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
         primaryInstance: Bool?, dryRun: Bool,
         _ operation: @Sendable (MessagesWriteService, MessagesAdvancedWriteService) async throws -> Value
     ) async throws -> Value {
-        guard let advancedWriteEngine else { throw POSIXError(.ENOTSUP) }
         return try await withWriteMode(primaryInstance: primaryInstance, dryRun: dryRun) { config in
             let advanced = MessagesAdvancedWriteService(
-                writeEngine: advancedWriteEngine, readEngine: self.writeReadEngine,
+                writeEngine: self.writeEngine, readEngine: self.writeReadEngine,
                 contactResolver: self.contactResolver, runtime: self.runtime, config: config
             )
             return try await operation(self.writeService(config), advanced)
         }
-    }
-
-    private var writeReadEngine: any MessagesReadEngine {
-        (writeEngine as? any MessagesReadEngine) ?? readEngine
     }
 
     private func writeService(_ config: SmithConfig) -> MessagesWriteService {

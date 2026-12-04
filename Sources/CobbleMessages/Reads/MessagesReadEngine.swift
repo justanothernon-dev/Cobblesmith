@@ -163,6 +163,11 @@ public struct AttachmentPathResolution: Sendable, Equatable {
 public protocol MessagesReadEngine: Sendable {
     func listConversations() async throws -> [EngineConversationSnapshot]
     func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot]
+    func listConversationsWithWarnings() async throws -> ConversationListingResult
+    func listMessages(conversationId: String, request: MessageHistoryRequest) async throws -> [EngineMessageSnapshot]
+    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult?
+    func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot?
+    func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot]
     func storageGuid(for message: EngineMessageSnapshot) -> String
     func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot]
     func resolveAttachmentPath(
@@ -172,6 +177,26 @@ public protocol MessagesReadEngine: Sendable {
 }
 
 extension MessagesReadEngine {
+    public func listConversationsWithWarnings() async throws -> ConversationListingResult {
+        .init(conversations: try await listConversations(), warnings: [])
+    }
+
+    public func listMessages(conversationId: String, request: MessageHistoryRequest) async throws
+        -> [EngineMessageSnapshot] {
+        try await listMessages(conversationId: conversationId)
+    }
+
+    public func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult? { nil }
+
+    public func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
+        guard identifier.contains(";") else { return nil }
+        return try await listConversations(matchingIDs: [identifier]).first
+    }
+
+    public func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot] {
+        try await listConversations()
+    }
+
     public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
         try await listConversations().filter { ids.contains($0.id) }
     }

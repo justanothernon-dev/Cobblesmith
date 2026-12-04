@@ -34,5 +34,10 @@ public struct IndexedSearchFilter: Sendable, Equatable {
 /// Indexed read-only query seam backing full-history `who` and metadata-filtered `search`.
 public protocol MessagesExtendedReadStore: Sendable {
     func conversationGuids(matchingHandles handles: Set<String>) throws -> [String]
+    func indexedConversationGuids(matching filter: IndexedSearchFilter) throws -> Set<String>?
     func indexedMessageGuids(matching filter: IndexedSearchFilter) throws -> [String]?
+}
+
+public extension MessagesExtendedReadStore {
+    func indexedConversationGuids(matching filter: IndexedSearchFilter) throws -> Set<String>? { nil }
 }

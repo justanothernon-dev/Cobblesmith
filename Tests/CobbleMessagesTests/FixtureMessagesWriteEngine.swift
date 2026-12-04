@@ -119,7 +119,7 @@ final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable
     }
 }
 
-extension FixtureMessagesWriteEngine: MessagesNewMessageContentVerifier {
+extension FixtureMessagesWriteEngine {
     func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
         guard let readback else { return true }
         return try readback(conversationId, messageId) == expectedText

@@ -67,7 +67,7 @@ public struct MessagesWarmService: Sendable {
         let writes = LiveBeeperMessagesWriteEngine(chatStore: store, runtime: runtime)
         let watch = MessagesWatchBroadcaster(upstream: LiveBeeperMessagesWatchEngine(chatStore: store))
         coordinator = MessagesHostCoordinator(
-            readEngine: reads, writeEngine: writes, advancedWriteEngine: writes,
+            readEngine: reads, writeEngine: writes, writeReadEngine: writes,
             watchBroadcaster: watch, contactResolver: contactResolver, runtime: runtime,
             secondaryController: LiveMessagesSecondaryController(engine: writes)
         )

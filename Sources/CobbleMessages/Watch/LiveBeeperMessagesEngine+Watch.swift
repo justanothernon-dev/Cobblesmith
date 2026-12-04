@@ -3,22 +3,9 @@ import SmithCore
 import IMessage
 import PlatformSDK
 
-protocol MessagesWatchExtendedEngine: MessagesWatchEngine {
-    func startWatching(
-        onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
-        onWarning: @escaping @Sendable (String, String) -> Void,
-        onFatalError: @escaping @Sendable (String) -> Void
-    ) async throws -> @Sendable () async -> Void
-
-    func hydrateMultipartMessages(
-        conversationId: String,
-        messageGuid: String
-    ) async throws -> [EngineMessageSnapshot]
-}
-
 /// Live `MessagesWatchEngine` over Beeper's event watcher. Passive: it subscribes from the current database
 /// state and never calls `onThreadSelected`, so it sends no read receipts and changes no unread state.
-public struct LiveBeeperMessagesWatchEngine: MessagesWatchExtendedEngine {
+public struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
     private static let tapbackKeys = ["dislike", "emphasize", "question", "sticker", "heart", "laugh", "like"]
 
     private let stateDirectory: URL
@@ -38,7 +25,7 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchExtendedEngine {
         try await startWatching(onEvent: onEvent, onWarning: { _, _ in }, onFatalError: { _ in })
     }
 
-    func startWatching(
+    public func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
         onWarning: @escaping @Sendable (String, String) -> Void,
         onFatalError: @escaping @Sendable (String) -> Void
@@ -82,7 +69,7 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchExtendedEngine {
     }
 
     /// Hydrates subject (`_-1`), primary (bare), and indexed (`_1`, `_2`, ...) parts for a SQLite row.
-    func hydrateMultipartMessages(
+    public func hydrateMultipartMessages(
         conversationId: String,
         messageGuid: String
     ) async throws -> [EngineMessageSnapshot] {
