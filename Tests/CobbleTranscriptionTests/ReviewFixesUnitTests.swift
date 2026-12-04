@@ -119,7 +119,7 @@ struct ReviewFixesUnitTests {
         try Data("CONCURRENT-WRITER".utf8).write(to: foreignTemp)
         let staleIdentity = TranscriptExportCommitter.fileIdentity(of: jsonTarget)
         _ = Darwin.rename(foreignTemp.path, jsonTarget.path)
-        TranscriptExportCommitter.rollback([
+        try TranscriptExportCommitter.rollback([
             TranscriptExportCommitter.CommittedFile(
                 destination: jsonTarget, backup: concurrentBackup, publishedIdentity: staleIdentity
             )

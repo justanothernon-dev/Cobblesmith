@@ -35,21 +35,25 @@ enum TranscriptExportCommitter {
                 }
             }
         } catch {
-            rollback(committed)
+            try rollback(committed)
             throw error
         }
     }
 
     /// Restores each committed destination in reverse order only if its current inode still matches ours.
-    static func rollback(_ committed: [CommittedFile]) {
+    /// A failed restore keeps the published file and the backup in place and throws `export_failed` naming the backup.
+    static func rollback(_ committed: [CommittedFile]) throws {
+        var unrestored: [String] = []
         for entry in committed.reversed() {
             let stillOurs = entry.publishedIdentity != nil
                 && fileIdentity(of: entry.destination) == entry.publishedIdentity
             if stillOurs {
                 if let backup = entry.backup {
                     if Darwin.rename(backup.path, entry.destination.path) != 0 {
-                        _ = Darwin.unlink(entry.destination.path)
-                        _ = Darwin.rename(backup.path, entry.destination.path)
+                        let reason = String(cString: strerror(errno))
+                        unrestored.append(
+                            "\(entry.destination.path) (previous version kept at \(backup.path): \(reason))"
+                        )
                     }
                     continue
                 }
@@ -58,6 +62,14 @@ enum TranscriptExportCommitter {
                 _ = Darwin.unlink(backup.path)
             }
         }
+        guard !unrestored.isEmpty else { return }
+        throw SmithError(
+            code: "export_failed",
+            message: "Export failed and could not restore " + unrestored.joined(separator: "; ") + ".",
+            exitCode: .runtimeOrUncertainFailure,
+            retrySafe: false,
+            hint: "Inspect the published file and move the backup back before retrying."
+        )
     }
 
     static func fileIdentity(of url: URL) -> FileIdentity? {
