@@ -1,7 +1,9 @@
 import Darwin
 import Foundation
 
-enum RichLinkValidator {
+/// Rich-link URL validator blocking local, script and private-network targets while allowing public web and safe
+/// app links.
+public enum ReminderURLValidator {
     private static let blocked: Set<String> = [
         "about", "afp", "blob", "data", "file", "ftp", "ftps", "javascript", "nfs", "sftp", "smb",
         "ssh", "telnet", "vbscript", "vnc", "ws", "wss"
@@ -14,7 +16,7 @@ enum RichLinkValidator {
         "tel", "things", "vscode", "x-apple-reminderkit", "x-devonthink-item", "zoommtg"
     ]
 
-    static func validate(_ value: String) throws -> String {
+    public static func validate(_ value: String) throws -> String {
         let error = RemindersChecks.usage("invalid_url", "Use a public web URL or an app link.")
         guard value.rangeOfCharacter(from: .controlCharacters) == nil,
             !value.contains(where: { $0.isWhitespace || $0 == "\\" }),

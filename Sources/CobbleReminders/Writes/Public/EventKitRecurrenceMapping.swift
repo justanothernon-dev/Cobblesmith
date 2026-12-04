@@ -48,7 +48,7 @@ extension EventKitReminderMapping {
         @unknown default: frequency = "unknown"
         }
         let days = (rule.daysOfTheWeek ?? []).map { day -> String in
-            let name = RecurrenceGrammar.weekdays[max(0, min(6, day.dayOfTheWeek.rawValue - 1))]
+            let name = RecurrenceBuilder.weekdays[max(0, min(6, day.dayOfTheWeek.rawValue - 1))]
             return day.weekNumber == 0 ? name : "\(day.weekNumber):\(name)"
         }
         return ReminderRecurrenceRecord(
@@ -63,7 +63,7 @@ extension EventKitReminderMapping {
 
     private static func dayOfWeek(_ token: String) -> EKRecurrenceDayOfWeek? {
         let parts = token.split(separator: ":").map(String.init)
-        guard let name = parts.last, let index = RecurrenceGrammar.weekdays.firstIndex(of: name),
+        guard let name = parts.last, let index = RecurrenceBuilder.weekdays.firstIndex(of: name),
               let weekday = EKWeekday(rawValue: index + 1) else { return nil }
         guard parts.count == 2 else { return EKRecurrenceDayOfWeek(weekday) }
         guard let number = Int(parts[0]), number != 0, (-53...53).contains(number) else { return nil }

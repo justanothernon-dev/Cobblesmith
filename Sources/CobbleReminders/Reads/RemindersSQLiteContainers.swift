@@ -141,7 +141,7 @@ struct RemindersSQLiteContainers {
     func smartLists() -> [ReminderSmartListRecord] {
         listRows.compactMap { row in
             guard row.entityID.flatMap({ entities[$0] }) == "REMCDSmartList", let uuid = row.uuid else { return nil }
-            let filter = row.data("ZFILTERDATA").flatMap { try? SmartListFilterDecoder.decode($0) }
+            let filter = row.data("ZFILTERDATA").flatMap { try? SmartListFilterCodec.decode($0) }
             let type = row.text("ZSMARTLISTTYPE") ?? "unknown"
             let custom = type == "com.apple.reminders.smartlist.custom" || type == "custom"
             return .init(
