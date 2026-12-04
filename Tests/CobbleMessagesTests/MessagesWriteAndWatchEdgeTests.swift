@@ -19,7 +19,7 @@ struct MessagesWriteAndWatchEdgeTests {
             ]
         )
         let unconfirmedService = MessagesWriteService(
-            writeEngine: noChange, readEngine: FixtureMessagesReadEngine(), runtime: FixtureWriteHostRuntime()
+            writeEngine: noChange, readEngine: FixtureMessagesReadEngine(), runtime: FixtureSecondaryMessagesRuntime()
         )
         let unconfirmed = try await unconfirmedService.createConversation(
             .init(recipients: ["recipient@example.invalid"], text: "Hello")
@@ -37,7 +37,7 @@ struct MessagesWriteAndWatchEdgeTests {
             ]
         )
         let confirmedService = MessagesWriteService(
-            writeEngine: confirmedEngine, readEngine: FixtureMessagesReadEngine(), runtime: FixtureWriteHostRuntime()
+            writeEngine: confirmedEngine, readEngine: FixtureMessagesReadEngine(), runtime: FixtureSecondaryMessagesRuntime()
         )
         let confirmed = try await confirmedService.createConversation(
             .init(recipients: ["recipient@example.invalid"], text: "Hello")
@@ -201,7 +201,7 @@ extension MessagesWriteAndWatchEdgeTests {
         let writeSvc = MessagesWriteService(
             writeEngine: permEngine,
             readEngine: FixtureMessagesReadEngine(conversations: [.init(id: chatID)]),
-            runtime: FixtureWriteHostRuntime()
+            runtime: FixtureSecondaryMessagesRuntime()
         )
         let batch = try await writeSvc.send(.init(target: chatID, texts: ["One", "Two"]))
         #expect(batch.exitCode == .permissionOrGuardBlocked)
@@ -214,10 +214,10 @@ extension MessagesWriteAndWatchEdgeTests {
             .appendingPathComponent("wh-primary-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let paths = WriteHostPaths(socketURL: dir.appendingPathComponent("s"),
+        let paths = SecondaryMessagesPaths(socketURL: dir.appendingPathComponent("s"),
                                    stateURL: dir.appendingPathComponent("state.json"))
-        try paths.recoverState(runtime: FixtureWriteHostRuntime(), primaryInstance: true)
-        let saved = try JSONDecoder().decode(WriteHostStateRecord.self, from: Data(contentsOf: paths.stateURL))
+        try paths.recoverState(runtime: FixtureSecondaryMessagesRuntime(), primaryInstance: true)
+        let saved = try JSONDecoder().decode(SecondaryMessagesStateRecord.self, from: Data(contentsOf: paths.stateURL))
         #expect(saved.primaryInstance == true && saved.hostApplicationSerialNumber == nil)
     }
 
@@ -232,7 +232,7 @@ extension MessagesWriteAndWatchEdgeTests {
         let engine = FixtureMessagesAdvancedWriteEngine(messages: [])
         let readEngine = FixtureMessagesReadEngine(conversations: [.init(id: chatID)])
         let adv = MessagesAdvancedWriteService(
-            writeEngine: engine, readEngine: readEngine, runtime: FixtureWriteHostRuntime()
+            writeEngine: engine, readEngine: readEngine, runtime: FixtureSecondaryMessagesRuntime()
         )
         let missing = await #expect(throws: SmithError.self) {
             _ = try await adv.react(.init(target: chatID, messageId: "nope", reaction: "heart", dryRun: true))

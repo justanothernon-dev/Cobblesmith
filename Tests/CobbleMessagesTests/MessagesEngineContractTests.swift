@@ -17,7 +17,7 @@ struct MessagesEngineContractTests {
             conversation == chat && message == "out" ? readback : nil
         }
         let service = MessagesWriteService(writeEngine: engine, readEngine: FixtureMessagesReadEngine(),
-                                           contactResolver: resolver, runtime: FixtureWriteHostRuntime())
+                                           contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime())
         let output = try await service.createConversation(.init(recipients: ["fixture@example.invalid"],
                                                                 text: "requested", dryRun: false))
         let receipt = try #require(output.results.first)
@@ -38,7 +38,7 @@ extension MessagesEngineContractTests {
         for engine in [IndexedReadFixture(id: chat), FixtureMessagesReadEngine(conversations: [.init(id: chat)])]
             as [any MessagesReadEngine] {
             let service = MessagesWriteService(writeEngine: FixtureMessagesWriteEngine(), readEngine: engine,
-                                               contactResolver: resolver, runtime: FixtureWriteHostRuntime())
+                                               contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime())
             let output = try await service.send(.init(target: chat, texts: ["preview"], dryRun: true))
             #expect(output.results.first?.conversationId == chat)
         }
@@ -49,7 +49,7 @@ extension MessagesEngineContractTests {
         let engine = FixtureMessagesAdvancedWriteEngine(unreadQueues: [chat: [unread]])
         let service = MessagesAdvancedWriteService(
             writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [.init(id: chat)]),
-            contactResolver: resolver, runtime: FixtureWriteHostRuntime()
+            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime()
         )
         let output = try await service.markUnread(.init(targets: [chat], dryRun: false))
         #expect(output.results.first?.status == "verified")

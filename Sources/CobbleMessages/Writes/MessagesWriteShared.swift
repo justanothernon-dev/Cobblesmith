@@ -98,7 +98,7 @@ enum MessagesWriteShared {
         enabled: Bool?,
         autoMarkRead: Bool,
         writeEngine: any MessagesWriteEngine,
-        runtime: any WriteHostRuntime
+        runtime: any SecondaryMessagesRuntime
     ) async -> (marked: Bool, warning: String?) {
         guard enabled ?? autoMarkRead else { return (false, nil) }
         do {

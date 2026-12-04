@@ -103,7 +103,7 @@ extension WriteInvocation {
         } catch {
             return errorResult(for: error)
         }
-        let runtime = LiveWriteHostRuntime(paths: .directProcessDefault())
+        let runtime = LiveSecondaryMessagesRuntime(paths: .directProcessDefault())
         let service = MessagesWarmService(runtime: runtime)
         let result: PermissionHostOneShotResult
         do {

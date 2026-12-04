@@ -6,14 +6,14 @@ public struct MessagesWriteService: Sendable {
     private let writeEngine: any MessagesWriteEngine
     private let readEngine: any MessagesReadEngine
     private let contactResolver: ContactResolver
-    private let runtime: any WriteHostRuntime
+    private let runtime: any SecondaryMessagesRuntime
     private let config: SmithConfig
 
     public init(
         writeEngine: any MessagesWriteEngine,
         readEngine: any MessagesReadEngine,
         contactResolver: ContactResolver = ContactResolver(),
-        runtime: any WriteHostRuntime,
+        runtime: any SecondaryMessagesRuntime,
         config: SmithConfig = .default
     ) {
         self.writeEngine = writeEngine

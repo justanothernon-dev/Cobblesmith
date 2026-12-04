@@ -75,7 +75,7 @@ struct MessagesWriteHostAcceptanceTests {
             writeEngine: writeEngine,
             readEngine: FixtureMessagesReadEngine(),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted, cards: contacts)),
-            runtime: FixtureWriteHostRuntime()
+            runtime: FixtureSecondaryMessagesRuntime()
         )
 
         do {
@@ -128,7 +128,7 @@ private enum WriteTestHelpers {
     struct SendFixture {
         let service: MessagesWriteService
         let writeEngine: FixtureMessagesWriteEngine
-        let runtime: FixtureWriteHostRuntime
+        let runtime: FixtureSecondaryMessagesRuntime
     }
 
     static func makeSendFixture(chatID: String) -> SendFixture {
@@ -138,7 +138,7 @@ private enum WriteTestHelpers {
                 participants: [EngineParticipantSnapshot(handle: "+14155550911")]
             )
         ])
-        let runtime = FixtureWriteHostRuntime(screenLocked: true)
+        let runtime = FixtureSecondaryMessagesRuntime(screenLocked: true)
         let unseen = SmithErrorMessagePreview(
             id: "m-new", timestamp: "2026-11-29T12:00:00Z", sender: "+14155550911", text: "Wait"
         )

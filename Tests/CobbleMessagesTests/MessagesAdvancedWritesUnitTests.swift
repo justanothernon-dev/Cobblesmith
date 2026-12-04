@@ -30,7 +30,7 @@ struct MessagesAdvancedWritesUnitTests {
         let service = MessagesAdvancedWriteService(
             writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: chats),
             contactResolver: .init(store: FixtureContactStore()),
-            runtime: FixtureWriteHostRuntime(screenLocked: locked),
+            runtime: FixtureSecondaryMessagesRuntime(screenLocked: locked),
             config: .init(messages: .init(defaultDryRun: preview))
         )
         return (service, engine)

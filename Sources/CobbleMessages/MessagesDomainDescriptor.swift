@@ -19,7 +19,7 @@ public enum CobbleMessagesDomain {
             MessagesWarmService(contactResolver: context.shared(ContactResolver.self) ?? ContactResolver())
         },
         inspectDiagnostics: { _, environment in
-            let pids = environment.isLiveEnvironment ? LiveWriteHostRuntime().detectOrphanedSecondaryPIDs() : []
+            let pids = environment.isLiveEnvironment ? LiveSecondaryMessagesRuntime().detectOrphanedSecondaryPIDs() : []
             return [orphanedInstancesDiagnostic(pids)]
         },
         hostHooks: DomainHostHooks(
@@ -28,7 +28,7 @@ public enum CobbleMessagesDomain {
                 await LiveBeeperMessagesEngine.shutdown()
             },
             onConfigReload: { config, warm in (warm as? MessagesWarmService)?.coordinator.configDidReload(config) },
-            onForceCleanup: { try LiveWriteHostRuntime().cleanOwnershipJournal() }
+            onForceCleanup: { try LiveSecondaryMessagesRuntime().cleanOwnershipJournal() }
         )
     )
 
@@ -59,7 +59,7 @@ public struct MessagesWarmService: Sendable {
 
     public init(
         contactResolver: ContactResolver = ContactResolver(),
-        runtime: LiveWriteHostRuntime = LiveWriteHostRuntime()
+        runtime: LiveSecondaryMessagesRuntime = LiveSecondaryMessagesRuntime()
     ) {
         let store = SQLiteChatStore()
         let reads = LiveBeeperMessagesEngine(chatStore: store, extendedHistory: true)

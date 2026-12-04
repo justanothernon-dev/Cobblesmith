@@ -19,7 +19,7 @@ extension BeeperPlatformSession {
             try BeeperPlatformSession.shared.api(stateDirectory: LiveBeeperMessagesEngine.defaultStateDirectory())
         }
 
-        func select(primary: Bool, runtime: LiveWriteHostRuntime) throws {
+        func select(primary: Bool, runtime: LiveSecondaryMessagesRuntime) throws {
             // Beeper 0.26.2 retains its primary controller while the app runs. Changing only its mode flag
             // would send the next secondary operation to the user's primary window.
             if !primary && lock.withLock({ usedPrimary }) && runtime.hasRunningPrimaryMessages {
@@ -69,10 +69,10 @@ extension BeeperPlatformSession {
 public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesReadEngine, Sendable {
     let session: BeeperPlatformSession.WriteSession
     let store: SQLiteChatStore
-    let runtime: LiveWriteHostRuntime
+    let runtime: LiveSecondaryMessagesRuntime
 
     public init(primaryInstance: Bool = false, chatStore: SQLiteChatStore = SQLiteChatStore(),
-                runtime: LiveWriteHostRuntime = LiveWriteHostRuntime()) {
+                runtime: LiveSecondaryMessagesRuntime = LiveSecondaryMessagesRuntime()) {
         let primary = primaryInstance || ProcessInfo.processInfo.environment["COBBLE_MESSAGES_PRIMARY_INSTANCE"] == "1"
         session = .init(primary: primary)
         store = chatStore
@@ -327,7 +327,7 @@ struct SentMessageExpectation {
     }
 
     func readback(
-        in messages: [PlatformSDK.Message], runtime: any WriteHostRuntime,
+        in messages: [PlatformSDK.Message], runtime: any SecondaryMessagesRuntime,
         fetch: (String) async throws -> PlatformSDK.Message?
     ) async throws -> (message: PlatformSDK.Message?, mismatch: String?) {
         if let sent = messages.first(where: { mismatch($0) == nil }) { return (sent, nil) }

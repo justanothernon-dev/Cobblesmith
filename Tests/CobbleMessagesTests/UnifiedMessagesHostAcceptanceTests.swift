@@ -25,7 +25,7 @@ struct UnifiedMessagesHostAcceptanceTests {
         let watch = MessagesWatchBroadcaster(upstream: CountingWatchEngine())
         let coordinator = MessagesHostCoordinator(
             readEngine: readEngine, writeEngine: writeEngine, watchBroadcaster: watch,
-            contactResolver: resolver, runtime: FixtureWriteHostRuntime(), secondaryController: secondary
+            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime(), secondaryController: secondary
         )
 
         _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
@@ -68,7 +68,7 @@ struct UnifiedMessagesHostAcceptanceTests {
         let coordinator = MessagesHostCoordinator(
             readEngine: readEngine, writeEngine: SlowFixtureWriteEngine(delayMilliseconds: 10),
             watchBroadcaster: MessagesWatchBroadcaster(upstream: CountingWatchEngine()),
-            contactResolver: resolver, runtime: FixtureWriteHostRuntime(),
+            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime(),
             secondaryController: secondary, config: config
         )
 
@@ -113,7 +113,7 @@ struct UnifiedMessagesHostAcceptanceTests {
         let coordinator = MessagesHostCoordinator(
             readEngine: readEngine, writeEngine: SlowFixtureWriteEngine(delayMilliseconds: 10),
             watchBroadcaster: MessagesWatchBroadcaster(upstream: CountingWatchEngine()),
-            contactResolver: resolver, runtime: FixtureWriteHostRuntime(), secondaryController: secondary
+            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime(), secondaryController: secondary
         )
 
         _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }

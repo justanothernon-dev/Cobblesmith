@@ -137,7 +137,7 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
     public let contactResolver: ContactResolver
     private let reads: MessagesReadService
     private let writeEngine: any MessagesWriteEngine
-    private let runtime: any WriteHostRuntime
+    private let runtime: any SecondaryMessagesRuntime
     private let secondaryController: any MessagesSecondaryController
 
     private let writeReadEngine: any MessagesReadEngine
@@ -155,7 +155,7 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
         writeReadEngine: (any MessagesReadEngine)? = nil,
         watchBroadcaster: MessagesWatchBroadcaster,
         contactResolver: ContactResolver,
-        runtime: any WriteHostRuntime,
+        runtime: any SecondaryMessagesRuntime,
         secondaryController: any MessagesSecondaryController,
         config: SmithConfig = .default
     ) {

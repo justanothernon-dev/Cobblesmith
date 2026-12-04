@@ -110,7 +110,7 @@ struct StopPermissionHost: CobbleCommand {
         let result = try await PermissionHostClient().stopHostAsync(
             force: force, onForceCleanup: { try WarmHostRouter.forceCleanup() }
         )
-        if restartMessages { try await LiveWriteHostRuntime.restart() }
+        if restartMessages { try await LiveSecondaryMessagesRuntime.restart() }
         return try response([result])
     }
 }

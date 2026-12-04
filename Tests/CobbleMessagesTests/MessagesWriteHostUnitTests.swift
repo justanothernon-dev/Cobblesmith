@@ -6,11 +6,11 @@ import Testing
 
 @Suite("Messages Writes and Ownership Recovery")
 struct MessagesWriteHostUnitTests {
-    private func temporaryPaths() throws -> WriteHostPaths {
+    private func temporaryPaths() throws -> SecondaryMessagesPaths {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("wh-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return WriteHostPaths(socketURL: directory.appendingPathComponent("s"),
+        return SecondaryMessagesPaths(socketURL: directory.appendingPathComponent("s"),
                               stateURL: directory.appendingPathComponent("state"))
     }
 
@@ -18,12 +18,12 @@ struct MessagesWriteHostUnitTests {
     func protectsPrimaryAndRecycledPID(recycled: Bool) throws {
         let paths = try temporaryPaths()
         defer { try? FileManager.default.removeItem(at: paths.socketURL.deletingLastPathComponent()) }
-        let stale = WriteHostProcessIdentity(pid: 3100, startTimeEpochSeconds: 20, isSecondaryMessagesInstance: true)
-        let runtime = FixtureWriteHostRuntime(processes: [
-            WriteHostProcessIdentity(pid: 3100, startTimeEpochSeconds: recycled ? 23 : 20,
+        let stale = SecondaryMessagesProcessIdentity(pid: 3100, startTimeEpochSeconds: 20, isSecondaryMessagesInstance: true)
+        let runtime = FixtureSecondaryMessagesRuntime(processes: [
+            SecondaryMessagesProcessIdentity(pid: 3100, startTimeEpochSeconds: recycled ? 23 : 20,
                                      isSecondaryMessagesInstance: recycled)
         ])
-        try JSONEncoder().encode(WriteHostStateRecord(hostPid: 1, secondaryMessages: stale, updatedAt: "old"))
+        try JSONEncoder().encode(SecondaryMessagesStateRecord(hostPid: 1, secondaryMessages: stale, updatedAt: "old"))
             .write(to: paths.stateURL)
         try paths.recoverState(runtime: runtime)
         #expect(runtime.terminatedPIDs.isEmpty)
@@ -31,7 +31,7 @@ struct MessagesWriteHostUnitTests {
 
     @Test func unconfirmedCreationIsUnsafeToRetry() async throws {
         let service = MessagesWriteService(writeEngine: FixtureMessagesWriteEngine(),
-                                          readEngine: FixtureMessagesReadEngine(), runtime: FixtureWriteHostRuntime())
+                                          readEngine: FixtureMessagesReadEngine(), runtime: FixtureSecondaryMessagesRuntime())
         let output = try await service.createConversation(.init(recipients: ["test@example.invalid"], text: "Hello"))
         #expect(output.exitCode == .runtimeOrUncertainFailure)
         #expect(output.results.first?.retrySafe == false)
@@ -43,7 +43,7 @@ struct MessagesWriteHostUnitTests {
         let engine = FixtureMessagesWriteEngine(unreadByConversation: [target: true])
         let service = MessagesWriteService(
             writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [.init(id: target)]),
-            runtime: FixtureWriteHostRuntime(), config: .init(messages: .init(autoMarkRead: false, defaultDryRun: true))
+            runtime: FixtureSecondaryMessagesRuntime(), config: .init(messages: .init(autoMarkRead: false, defaultDryRun: true))
         )
         #expect(try await service.send(.init(target: target, texts: ["Preview"])).meta.dryRun)
         #expect(engine.sendCalls.isEmpty)
@@ -61,7 +61,7 @@ struct MessagesWriteHostUnitTests {
                                      [.init(conversationId: chat, latestMessageId: "new")]]
         )
         let service = MessagesWriteService(writeEngine: engine, readEngine: FixtureMessagesReadEngine(),
-                                          runtime: FixtureWriteHostRuntime())
+                                          runtime: FixtureSecondaryMessagesRuntime())
         let result = try await service.createConversation(.init(recipients: ["user@example.invalid"], text: "Hello"))
         let receipt = try #require(result.results.first)
         #expect(result.exitCode == .success && receipt.status == "verified")

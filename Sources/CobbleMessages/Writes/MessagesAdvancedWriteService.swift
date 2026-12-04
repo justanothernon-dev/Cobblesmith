@@ -8,7 +8,7 @@ public struct MessagesAdvancedWriteService: Sendable {
     let writeEngine: any MessagesWriteEngine
     let readEngine: any MessagesReadEngine
     let contactResolver: ContactResolver
-    let runtime: any WriteHostRuntime
+    let runtime: any SecondaryMessagesRuntime
     let batchTargetTimeout: Duration
     let config: SmithConfig
 
@@ -16,7 +16,7 @@ public struct MessagesAdvancedWriteService: Sendable {
         writeEngine: any MessagesWriteEngine,
         readEngine: any MessagesReadEngine,
         contactResolver: ContactResolver = ContactResolver(),
-        runtime: any WriteHostRuntime,
+        runtime: any SecondaryMessagesRuntime,
         config: SmithConfig = .default,
         batchTargetTimeout: Duration = .seconds(15)
     ) {

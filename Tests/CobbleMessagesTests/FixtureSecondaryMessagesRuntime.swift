@@ -3,14 +3,14 @@ import SmithCore
 @testable import CobbleMessages
 
 /// Deterministic fixture runtime adapter for testing locked-screen, orphan-PID, and idle-expiry behavior.
-final class FixtureWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
+final class FixtureSecondaryMessagesRuntime: SecondaryMessagesRuntime, @unchecked Sendable {
     private let lock = NSLock()
     var screenLocked: Bool {
         get { lock.withLock { screenLockedValue } }
         set { lock.withLock { screenLockedValue = newValue } }
     }
     private var screenLockedValue: Bool
-    private var processesValue: [WriteHostProcessIdentity]
+    private var processesValue: [SecondaryMessagesProcessIdentity]
     private var terminatedPIDsValue: [Int32] = []
     private var nowValue: Date
 
@@ -18,7 +18,7 @@ final class FixtureWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
 
     init(
         screenLocked: Bool = false,
-        processes: [WriteHostProcessIdentity] = [],
+        processes: [SecondaryMessagesProcessIdentity] = [],
         now: Date = Date()
     ) {
         self.screenLockedValue = screenLocked
@@ -30,11 +30,11 @@ final class FixtureWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
         lock.withLock { screenLockedValue }
     }
 
-    func listMessagesProcesses() -> [WriteHostProcessIdentity] {
+    func listMessagesProcesses() -> [SecondaryMessagesProcessIdentity] {
         lock.withLock { processesValue }
     }
 
-    func setProcesses(_ processes: [WriteHostProcessIdentity]) {
+    func setProcesses(_ processes: [SecondaryMessagesProcessIdentity]) {
         lock.withLock { processesValue = processes }
     }
 
