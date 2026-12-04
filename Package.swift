@@ -131,7 +131,7 @@ let targets: [Target] = [
         ],
         plugins: lint
     ),
-    .target(name: "SmithTestSupport", dependencies: ["SmithCore", "SmithIdentity", "CobbleCalendar", "CobbleContacts"],
+    .target(name: "SmithTestSupport", dependencies: ["SmithCore", "SmithIdentity", "CobbleCalendar"],
             path: "Tests/SmithTestSupport", plugins: lint),
     .testTarget(
         name: "SmithSQLiteTests",

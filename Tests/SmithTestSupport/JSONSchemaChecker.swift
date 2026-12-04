@@ -3,6 +3,17 @@ import Foundation
 /// Checks a decoded JSON value against the JSON Schema subset `cobble schema` emits:
 /// `type`, `properties`, `required`, `items`, `additionalProperties`, `enum` and `const`.
 package enum JSONSchemaChecker {
+    package static func violations(response: String, command: [String]) async throws -> [String] {
+        let binary = try await TestCLI.buildIfMissing()
+        let emitted = try await TestProcess.run(executable: binary, arguments: ["schema"] + command,
+                                                standardInput: .nullDevice)
+        guard emitted.exitCode == 0 else { return ["Schema command exited with status \(emitted.exitCode)."] }
+        let value = try JSONSerialization.jsonObject(with: Data(response.utf8))
+        let document = try JSONSerialization.jsonObject(with: Data(emitted.stdout.utf8))
+        guard let schema = document as? [String: Any] else { return ["Expected a JSON Schema object."] }
+        return violations(of: value, against: schema)
+    }
+
     /// Returns one readable violation per mismatch, each prefixed with its JSON path.
     package static func violations(of value: Any, against schema: [String: Any], path: String = "$") -> [String] {
         var found: [String] = []
