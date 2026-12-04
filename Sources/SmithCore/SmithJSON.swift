@@ -43,27 +43,7 @@ public struct SmithMeta: Codable, Sendable, Equatable {
 }
 
 /// Top-level JSON envelope for successful command responses: `{"meta": {...}, "results": [...]}`.
-public struct SmithResponseEnvelope<Item: Encodable & Sendable>: Encodable, Sendable, SmithJSONModel {
-    public let meta: SmithMeta
-    public let results: [Item]
-
-    public init(meta: SmithMeta, results: [Item]) {
-        self.meta = meta
-        self.results = results
-    }
-
-    public static var preservedFalseKeys: Set<String> {
-        SmithJSON.modelPreservedFalseKeys(SmithMeta.self).union(SmithJSON.modelPreservedFalseKeys(Item.self))
-    }
-
-    public static var preservedEmptyArrayKeys: Set<String> {
-        SmithJSON.modelPreservedEmptyArrayKeys(SmithMeta.self).union(SmithJSON.modelPreservedEmptyArrayKeys(Item.self))
-    }
-
-    public static var preservedEmptyKeys: Set<String> {
-        SmithJSON.modelPreservedEmptyKeys(SmithMeta.self).union(SmithJSON.modelPreservedEmptyKeys(Item.self))
-    }
-}
+public typealias SmithResponseEnvelope<Item: Encodable & Sendable> = SmithEnvelope<SmithMeta, Item>
 
 /// Generic top-level JSON envelope allowing domain modules to supply typed metadata.
 public struct SmithEnvelope<Meta: Encodable & Sendable, Item: Encodable & Sendable>: Encodable, Sendable,
