@@ -35,12 +35,7 @@ public struct CobbleMessagesConfig: Codable, Sendable, Equatable {
         do {
             messages = try JSONDecoder().decode(CobbleMessagesConfig.self, from: rawData)
         } catch {
-            throw SmithError(
-                code: "invalid_config",
-                message: "Malformed JSON configuration at \(url.path): \(error.localizedDescription)",
-                exitCode: .usageError,
-                remediation: "Fix the JSON syntax in \(url.path) or remove the file to use defaults."
-            )
+            throw SmithError.malformedConfig(at: url, underlying: error)
         }
         try SmithDurationParser.validate(messages.writeHostIdleTimeout, key: "messages.writeHostIdleTimeout", at: url)
         try SmithDurationParser.validate(messages.secondaryIdleTimeout, key: "messages.secondaryIdleTimeout", at: url)
@@ -78,7 +73,16 @@ public extension SmithConfig {
     }
 
     init(messages: CobbleMessagesConfig) {
-        self = SmithConfig().settingDomainConfig(messages, for: CobbleMessagesDomain.descriptor.id)
+        self = SmithConfig().replacingMessages(messages)
+    }
+
+    /// Keeps the host idle time in step with the legacy timeout the new section carries.
+    private func replacingMessages(_ messages: CobbleMessagesConfig) -> SmithConfig {
+        SmithConfig(
+            direct: direct, hostIdleTimeout: hostIdleTimeout, writeHostIdleSeconds: writeHostIdleSeconds,
+            domainConfigs: settingDomainConfig(messages, for: CobbleMessagesDomain.descriptor.id).domainConfigs,
+            domainHostIdleTimeout: messages.writeHostIdleTimeout
+        )
     }
 
     /// Idle time from the legacy `messages.writeHostIdleTimeout` (`nil` for `"never"`), falling back to
@@ -93,15 +97,14 @@ public extension SmithConfig {
         writeHostIdleTimeout: String? = nil
     ) -> SmithConfig {
         let current = messages
-        return settingDomainConfig(
+        return replacingMessages(
             CobbleMessagesConfig(
                 autoMarkRead: autoMarkRead ?? current.autoMarkRead,
                 defaultDryRun: defaultDryRun ?? current.defaultDryRun,
                 writeHostIdleTimeout: writeHostIdleTimeout ?? current.writeHostIdleTimeout,
                 secondaryIdleTimeout: current.secondaryIdleTimeout,
                 primaryInstance: current.primaryInstance
-            ),
-            for: CobbleMessagesDomain.descriptor.id
+            )
         )
     }
 }

@@ -58,6 +58,7 @@ struct CalendarConfigCompatibilityTests {
         #expect(bare.calendar?.calendars == nil)
 
         #expect(try load(#"{"direct": false}"#, in: dir).calendar == nil)
+        #expect(try load(#"{"calendar": null}"#, in: dir).calendar == nil)
     }
 
     @Test("Invalid calendar values still fail closed with the same invalid_config messages")

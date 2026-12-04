@@ -141,12 +141,7 @@ public enum SmithConfigLoader {
         do {
             decoded = try JSONDecoder().decode(SmithConfig.self, from: data)
         } catch {
-            throw SmithError(
-                code: "invalid_config",
-                message: "Malformed JSON configuration at \(targetURL.path): \(error.localizedDescription)",
-                exitCode: .usageError,
-                remediation: "Fix the JSON syntax in \(targetURL.path) or remove the file to use defaults."
-            )
+            throw SmithError.malformedConfig(at: targetURL, underlying: error)
         }
         guard decoded.writeHostIdleSeconds >= 0 else {
             throw SmithError(code: "invalid_config", message: "writeHostIdleSeconds must be nonnegative.",
@@ -168,7 +163,8 @@ public enum SmithConfigLoader {
         }
         var hostIdleTimeout: String?
         for descriptor in registry.allDescriptors() {
-            guard let domainObject = root[descriptor.id] else { continue }
+            // An explicit `null` section means the same as leaving it out.
+            guard let domainObject = root[descriptor.id], !(domainObject is NSNull) else { continue }
             let domainData = try JSONSerialization.data(
                 withJSONObject: domainObject,
                 options: [.fragmentsAllowed, .sortedKeys]
@@ -177,6 +173,18 @@ public enum SmithConfigLoader {
             hostIdleTimeout = hostIdleTimeout ?? descriptor.hostIdleTimeout?(domainData)
         }
         return hostIdleTimeout
+    }
+}
+
+public extension SmithError {
+    /// The config file, or one domain's section of it, does not decode into its settings.
+    static func malformedConfig(at url: URL, underlying error: any Error) -> SmithError {
+        SmithError(
+            code: "invalid_config",
+            message: "Malformed JSON configuration at \(url.path): \(error.localizedDescription)",
+            exitCode: .usageError,
+            remediation: "Fix the JSON syntax in \(url.path) or remove the file to use defaults."
+        )
     }
 }
 

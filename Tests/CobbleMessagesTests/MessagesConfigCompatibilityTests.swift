@@ -56,7 +56,10 @@ struct MessagesConfigCompatibilityTests {
         let dir = try makeDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        for json in [#"{"writeHostIdleSeconds": 90}"#, #"{"writeHostIdleSeconds": 90, "messages": {}}"#] {
+        for json in [
+            #"{"writeHostIdleSeconds": 90}"#, #"{"writeHostIdleSeconds": 90, "messages": {}}"#,
+            #"{"writeHostIdleSeconds": 90, "messages": null}"#
+        ] {
             let loaded = try load(json, in: dir)
             #expect(loaded.messages == CobbleMessagesConfig.default)
             #expect(loaded.messages.autoMarkRead == true)
@@ -129,5 +132,9 @@ struct MessagesConfigCompatibilityTests {
         #expect(overridden.messages.secondaryIdleTimeout == "10m")
         #expect(overridden.messages.primaryInstance == true)
         #expect(SmithConfig(messages: CobbleMessagesConfig(defaultDryRun: true)).messages.defaultDryRun)
+
+        let built = SmithConfig(messages: CobbleMessagesConfig(writeHostIdleTimeout: "4m"))
+        #expect(built.resolvedHostIdleSeconds == 240)
+        #expect(loaded.applyingOverrides(writeHostIdleTimeout: "30s").resolvedHostIdleSeconds == 30)
     }
 }

@@ -29,7 +29,7 @@ extension CommandRoute {
                 nextCursor: output.meta.nextCursor,
                 automatedHidden: output.meta.automatedHidden
             )
-            return try command.messagesEnvelope(meta, output.results, exitCode: output.exitCode)
+            return try command.render(meta: meta, results: output.results, exitCode: output.exitCode)
         }
     }
 
@@ -46,7 +46,7 @@ extension CommandRoute {
                 partialFailure: output.meta.partialFailure, warnings: output.meta.warnings,
                 nextCursor: output.meta.nextCursor, query: output.meta.query
             )
-            return try command.messagesEnvelope(meta, output.results, exitCode: output.exitCode)
+            return try command.render(meta: meta, results: output.results, exitCode: output.exitCode)
         }
     }
 
@@ -57,7 +57,7 @@ extension CommandRoute {
         _ action: @escaping (_ callerCwd: String) throws -> WriteAction
     ) -> CommandRoute {
         let full = command.options.full
-        let invocation: (SmithConfig, String) throws -> WriteInvocation = { config, cwd in
+        func invocation(_ config: SmithConfig, _ cwd: String) throws -> WriteInvocation {
             try WriteInvocation(action(cwd), flags: flags, config: config, full: full)
         }
         return CommandRoute(
@@ -80,18 +80,6 @@ extension CommandRoute {
                 }
                 return await WriteInvocation.runDirect { try invocation(SmithConfigLoader.load(), $0) }
             }
-        )
-    }
-}
-
-private extension CobbleCommand {
-    func messagesEnvelope<Item: Encodable & Sendable>(
-        _ meta: SmithMeta, _ results: [Item], exitCode: SmithExitCode
-    ) throws -> PermissionHostOneShotResult {
-        let envelope = SmithResponseEnvelope(meta: meta, results: results)
-        let text = try SmithJSON.encodeToString(envelope, full: options.full)
-        return PermissionHostOneShotResult(
-            exitCode: exitCode.rawValue, stdout: Data((text + "\n").utf8), stderr: Data()
         )
     }
 }
