@@ -6,20 +6,17 @@ import SmithIdentity
 /// read or unread state is touched, so a consumer resumes with `--after-rowid` from its own last `rowId`.
 public struct MessagesWatchService: Sendable {
     fileprivate let watchEngine: any MessagesWatchEngine
-    fileprivate let watchStore: any MessagesWatchStore
     fileprivate let readEngine: any MessagesReadEngine
     fileprivate let contactResolver: ContactResolver
     fileprivate let now: @Sendable () -> Date
 
     public init(
         watchEngine: any MessagesWatchEngine,
-        watchStore: any MessagesWatchStore,
         readEngine: any MessagesReadEngine,
         contactResolver: ContactResolver = ContactResolver(),
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.watchEngine = watchEngine
-        self.watchStore = watchStore
         self.readEngine = readEngine
         self.contactResolver = contactResolver
         self.now = now
@@ -66,18 +63,15 @@ public struct MessagesWatchService: Sendable {
         inbox: AsyncStream<WatchInboxItem>.Continuation,
         fatalContinuation: AsyncStream<String>.Continuation
     ) async throws -> @Sendable () async -> Void {
-        if let extended = watchEngine as? any MessagesWatchExtendedEngine {
-            return try await extended.startWatching(
-                onEvent: { inbox.yield(.event($0)) },
-                onWarning: { code, message in inbox.yield(.warning(code: code, message: message)) },
-                onFatalError: { message in
-                    inbox.yield(.warning(code: "watcher_died", message: message))
-                    fatalContinuation.yield(message)
-                    fatalContinuation.finish()
-                }
-            )
-        }
-        return try await watchEngine.startWatching { inbox.yield(.event($0)) }
+        return try await watchEngine.startWatching(
+            onEvent: { inbox.yield(.event($0)) },
+            onWarning: { code, message in inbox.yield(.warning(code: code, message: message)) },
+            onFatalError: { message in
+                inbox.yield(.warning(code: "watcher_died", message: message))
+                fatalContinuation.yield(message)
+                fatalContinuation.finish()
+            }
+        )
     }
 
     /// Resolves `--chat` targets (Conversation GUID, Handle, or Contact name) to Conversation IDs.
@@ -151,13 +145,13 @@ private actor WatchSession {
     /// Never advances `ready.highWaterRowId` past a row whose replay hydration failed.
     func replayAndAnnounceReady(shouldStop: @Sendable () -> Bool = { false }) async throws -> Bool {
         if shouldStop() { return false }
-        let currentMax = try service.watchStore.currentMaxMessageRowId()
+        let currentMax = try service.watchEngine.currentMaxMessageRowId()
         var highWater = currentMax
         if let afterRowId = options.afterRowId, afterRowId > currentMax {
             warn("rowid_reset", "--after-rowid \(afterRowId) is past the newest Messages ROWID \(currentMax): the "
                 + "database was restored or reset, so nothing was replayed. Resume from highWaterRowId.")
         } else if let afterRowId = options.afterRowId {
-            let rows = try service.watchStore.rowsAfter(rowId: afterRowId, conversationGuids: chatFilter)
+            let rows = try service.watchEngine.rowsAfter(rowId: afterRowId, conversationGuids: chatFilter)
             var checkpoint = afterRowId
             var firstFailureRowId: Int64?
             for row in rows where !replayedRowIds.contains(row.rowId) {
@@ -170,8 +164,7 @@ private actor WatchSession {
                 }
             }
             highWater = firstFailureRowId == nil ? max(currentMax, checkpoint) : checkpoint
-            if let gapStore = service.watchStore as? any MessagesWatchGapStore,
-               let unjoined = try gapStore.unjoinedMinimumRowId(after: afterRowId) {
+            if let unjoined = try service.watchEngine.unjoinedMinimumRowId(after: afterRowId) {
                 highWater = min(highWater, unjoined - 1)
             }
         }
@@ -193,13 +186,7 @@ private actor WatchSession {
         let (engine, chat, guid) = (service.watchEngine, row.conversationId, row.messageGuid)
         let hydratedParts: [EngineMessageSnapshot]
         do {
-            if let extended = engine as? any MessagesWatchExtendedEngine {
-                hydratedParts = try await extended.hydrateMultipartMessages(conversationId: chat, messageGuid: guid)
-            } else if let single = try await engine.hydrateMessage(conversationId: chat, messageGuid: guid) {
-                hydratedParts = [single]
-            } else {
-                hydratedParts = []
-            }
+            hydratedParts = try await engine.hydrateMultipartMessages(conversationId: chat, messageGuid: guid)
         } catch {
             warn("replay_unreadable", "Message \(row.messageGuid) (ROWID \(row.rowId)) could not be read for replay.")
             return false

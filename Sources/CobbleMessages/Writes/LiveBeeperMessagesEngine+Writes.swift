@@ -19,7 +19,7 @@ extension BeeperPlatformSession {
             try BeeperPlatformSession.shared.api(stateDirectory: LiveBeeperMessagesEngine.defaultStateDirectory())
         }
 
-        func select(primary: Bool, runtime: LiveWriteHostRuntime) throws {
+        func select(primary: Bool, runtime: LiveSecondaryMessagesRuntime) throws {
             // Beeper 0.26.2 retains its primary controller while the app runs. Changing only its mode flag
             // would send the next secondary operation to the user's primary window.
             if !primary && lock.withLock({ usedPrimary }) && runtime.hasRunningPrimaryMessages {
@@ -69,10 +69,10 @@ extension BeeperPlatformSession {
 public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesReadEngine, Sendable {
     let session: BeeperPlatformSession.WriteSession
     let store: SQLiteChatStore
-    let runtime: LiveWriteHostRuntime
+    let runtime: LiveSecondaryMessagesRuntime
 
     public init(primaryInstance: Bool = false, chatStore: SQLiteChatStore = SQLiteChatStore(),
-                runtime: LiveWriteHostRuntime = LiveWriteHostRuntime()) {
+                runtime: LiveSecondaryMessagesRuntime = LiveSecondaryMessagesRuntime()) {
         let primary = primaryInstance || ProcessInfo.processInfo.environment["COBBLE_MESSAGES_PRIMARY_INSTANCE"] == "1"
         session = .init(primary: primary)
         store = chatStore
@@ -257,12 +257,8 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
     }
 }
 
-protocol WriteConversationLookup {
-    func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot?
-}
-
-extension LiveBeeperMessagesWriteEngine: WriteFullHistoryLookup, MessagesNewMessageContentVerifier {
-    func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
+extension LiveBeeperMessagesWriteEngine {
+    public func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
         do {
             let thread = try await session.api().getThread(threadID: identifier)
             return thread.map(LiveBeeperMessagesEngine.snapshot(thread:))
@@ -271,11 +267,12 @@ extension LiveBeeperMessagesWriteEngine: WriteFullHistoryLookup, MessagesNewMess
         }
     }
 
-    func fullHistoryConversationGuids(matchingHandles handles: Set<String>) throws -> [String] {
-        try store.conversationGuids(matchingHandles: handles)
+    public func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot] {
+        let ids = Set(try store.conversationGuids(matchingHandles: handles))
+        return ids.isEmpty ? [] : try await listConversations(matchingIDs: ids)
     }
 
-    func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
+    public func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
         let platform = try session.api()
         guard let sent = try await platform.getMessage(threadID: conversationId, messageID: messageId) else {
             return false
@@ -330,7 +327,7 @@ struct SentMessageExpectation {
     }
 
     func readback(
-        in messages: [PlatformSDK.Message], runtime: any WriteHostRuntime,
+        in messages: [PlatformSDK.Message], runtime: any SecondaryMessagesRuntime,
         fetch: (String) async throws -> PlatformSDK.Message?
     ) async throws -> (message: PlatformSDK.Message?, mismatch: String?) {
         if let sent = messages.first(where: { mismatch($0) == nil }) { return (sent, nil) }

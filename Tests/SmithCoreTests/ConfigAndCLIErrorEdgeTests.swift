@@ -68,17 +68,17 @@ struct ConfigAndCLIErrorEdgeTests {
         try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempHome) }
 
-        let badFlag = try await Self.runCLI(binary: binaryURL, args: ["--unknown-flag"], home: tempHome)
+        let badFlag = try await TestCLI.run(binaryURL, ["--unknown-flag"], home: tempHome.path)
         #expect(badFlag.exitCode == SmithExitCode.usageError.rawValue)
         let badJSON = try JSONSerialization.jsonObject(with: Data(badFlag.stdout.utf8)) as? [String: Any]
         #expect((badJSON?["error"] as? [String: Any])?["code"] as? String == "usage_error")
 
         try Data(#"{"direct": true}"#.utf8).write(to: configDir.appendingPathComponent("config.json"))
-        let noDirectRun = try await Self.runCLI(
-            binary: binaryURL,
-            args: ["doctor", "--no-direct"],
-            home: tempHome,
-            extraEnv: ["COBBLE_APP_BUNDLE": tempHome.appendingPathComponent("Missing.app").path]
+        let noDirectRun = try await TestCLI.run(
+            binaryURL,
+            ["doctor", "--no-direct"],
+            home: tempHome.path,
+            environment: ["COBBLE_APP_BUNDLE": tempHome.appendingPathComponent("Missing.app").path]
         )
         #expect(noDirectRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         let noDirectJSON = try JSONSerialization.jsonObject(with: Data(noDirectRun.stdout.utf8)) as? [String: Any]
@@ -94,17 +94,5 @@ struct ConfigAndCLIErrorEdgeTests {
             return candidate
         }
         throw SmithError(code: "missing_binary", message: "cobble debug binary not found")
-    }
-
-    private static func runCLI(
-        binary: URL,
-        args: [String],
-        home: URL,
-        extraEnv: [String: String] = [:]
-    ) async throws -> TestProcessOutput {
-        var env = ProcessInfo.processInfo.environment
-        env["HOME"] = home.path
-        env.merge(extraEnv) { _, new in new }
-        return try await TestProcess.run(executable: binary, arguments: args, environment: env)
     }
 }

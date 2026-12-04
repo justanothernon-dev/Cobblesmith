@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Foundation
 @testable import SmithCore
 import SmithIdentity
@@ -96,7 +97,7 @@ struct MessagesSearchAndBatchEdgeTests {
             editedTimestamp: now.addingTimeInterval(-60),
             senderHandle: "peer@example.invalid", isFromMe: false, text: "Updated after downtime"
         )
-        let ext = MessagesExtendedReadService(
+        let ext = MessagesReadService(
             engine: FixtureMessagesReadEngine(conversations: [.init(id: chatID)],
                                               messagesByConversation: [chatID: [edited]]),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
@@ -116,7 +117,7 @@ struct MessagesSearchAndBatchEdgeTests {
         let svc = MessagesWriteService(
             writeEngine: SecondItemRuntimeErrorWriteEngine(),
             readEngine: FixtureMessagesReadEngine(conversations: [.init(id: chatID)]),
-            runtime: FixtureWriteHostRuntime()
+            runtime: FixtureSecondaryMessagesRuntime()
         )
         let out = try await svc.send(.init(target: chatID, texts: ["First", "Second", "Third"]))
         #expect(out.exitCode == .runtimeOrUncertainFailure)

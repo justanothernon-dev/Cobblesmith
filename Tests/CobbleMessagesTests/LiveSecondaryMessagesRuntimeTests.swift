@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Darwin
 import Foundation
 import SmithCore
@@ -81,8 +82,8 @@ private final class SimulatedProcessEnvironment: @unchecked Sendable {
     }
 }
 
-@Suite("LiveWriteHostRuntime Orphan Reclamation")
-struct LiveWriteHostRuntimeTests {
+@Suite("LiveSecondaryMessagesRuntime Orphan Reclamation")
+struct LiveSecondaryMessagesRuntimeTests {
     private let now = Date()
 
     private func app(_ pid: Int32, age: TimeInterval, regular: Bool = false) -> RunningMessagesApplication {
@@ -98,8 +99,8 @@ struct LiveWriteHostRuntimeTests {
         return dir
     }
 
-    private func makePaths(in dir: URL) -> WriteHostPaths {
-        WriteHostPaths(
+    private func makePaths(in dir: URL) -> SecondaryMessagesPaths {
+        SecondaryMessagesPaths(
             socketURL: dir.appendingPathComponent("host.sock"),
             stateURL: dir.appendingPathComponent("permission-host-messages.json")
         )
@@ -131,7 +132,7 @@ struct LiveWriteHostRuntimeTests {
         let lockURL = try createLockFile(in: dir, pid: orphanPID)
         let env = SimulatedProcessEnvironment(apps: [app(orphanPID, age: 60)], now: now, lockDirectoryURL: dir)
 
-        let runtime = LiveWriteHostRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
+        let runtime = LiveSecondaryMessagesRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
         try runtime.cleanOwnershipJournal()
 
         #expect(env.signals.map(\.pid) == [orphanPID])
@@ -149,7 +150,7 @@ struct LiveWriteHostRuntimeTests {
             apps: [app(primaryPID, age: 120, regular: true)], now: now, lockDirectoryURL: dir
         )
 
-        let runtime = LiveWriteHostRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
+        let runtime = LiveSecondaryMessagesRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
         #expect(runtime.hasRunningPrimaryMessages)
         #expect(runtime.detectOrphanedSecondaryPIDs().isEmpty)
         try runtime.cleanOwnershipJournal()
@@ -169,7 +170,7 @@ struct LiveWriteHostRuntimeTests {
         defer { close(ownerFD) }
 
         let env = SimulatedProcessEnvironment(apps: [app(ownedPID, age: 120)], now: now, lockDirectoryURL: dir)
-        let runtime = LiveWriteHostRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
+        let runtime = LiveSecondaryMessagesRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
         #expect(runtime.detectOrphanedSecondaryPIDs().isEmpty)
         try runtime.cleanOwnershipJournal()
 
@@ -187,7 +188,7 @@ struct LiveWriteHostRuntimeTests {
         let ownerFD = try holdLock(at: lockURL)
         defer { close(ownerFD) }
 
-        let recorded = WriteHostProcessIdentity(
+        let recorded = SecondaryMessagesProcessIdentity(
             pid: adoptedPID, startTimeEpochSeconds: now.timeIntervalSince1970 - 60, isSecondaryMessagesInstance: true
         )
         try paths.record(
@@ -195,7 +196,7 @@ struct LiveWriteHostRuntimeTests {
         )
 
         let env = SimulatedProcessEnvironment(apps: [app(adoptedPID, age: 60)], now: now, lockDirectoryURL: dir)
-        let runtime = LiveWriteHostRuntime(paths: paths, probe: env.makeProbe())
+        let runtime = LiveSecondaryMessagesRuntime(paths: paths, probe: env.makeProbe())
         try runtime.cleanOwnershipJournal()
 
         #expect(env.signals.isEmpty)
@@ -225,7 +226,7 @@ struct LiveWriteHostRuntimeTests {
             ],
             now: now, lockDirectoryURL: dir
         )
-        let runtime = LiveWriteHostRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
+        let runtime = LiveSecondaryMessagesRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
         #expect(runtime.detectOrphanedSecondaryPIDs().isEmpty)
         try runtime.cleanOwnershipJournal()
 
@@ -243,7 +244,7 @@ struct LiveWriteHostRuntimeTests {
         let secondaryPID: Int32 = 41_009
         _ = try createLockFile(in: dir, pid: secondaryPID)
 
-        let recorded = WriteHostProcessIdentity(
+        let recorded = SecondaryMessagesProcessIdentity(
             pid: secondaryPID, startTimeEpochSeconds: now.timeIntervalSince1970 - 60, isSecondaryMessagesInstance: true
         )
         try paths.record(secondaries: [recorded], at: now, hostPid: otherHostPID, hostStartTime: otherHostStart)
@@ -252,7 +253,7 @@ struct LiveWriteHostRuntimeTests {
             apps: [app(secondaryPID, age: 60)], extraStartTimes: [otherHostPID: otherHostStart],
             now: now, lockDirectoryURL: dir
         )
-        let runtime = LiveWriteHostRuntime(paths: paths, probe: env.makeProbe())
+        let runtime = LiveSecondaryMessagesRuntime(paths: paths, probe: env.makeProbe())
         let error = #expect(throws: POSIXError.self) { try runtime.cleanOwnershipJournal() }
         #expect(error?.code == .EBUSY)
         #expect(env.signals.isEmpty)
@@ -275,7 +276,7 @@ struct LiveWriteHostRuntimeTests {
             apps: [app(primaryPID, age: 600, regular: true)], now: now, lockDirectoryURL: dir
         )
 
-        let runtime = LiveWriteHostRuntime(paths: paths, probe: env.makeProbe())
+        let runtime = LiveSecondaryMessagesRuntime(paths: paths, probe: env.makeProbe())
         try runtime.prepareSecondaryJournal()
         #expect(!runtime.hasRecordedSecondaries)
 
@@ -305,7 +306,7 @@ struct LiveWriteHostRuntimeTests {
             deregisterOnSIGTERM: [orphanPID], now: now, lockDirectoryURL: dir
         )
 
-        let runtime = LiveWriteHostRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
+        let runtime = LiveSecondaryMessagesRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
         try runtime.reclaimOrphanedSecondaries()
 
         #expect(env.signals.map(\.pid) == [orphanPID, orphanPID])
@@ -330,14 +331,14 @@ struct LiveWriteHostRuntimeTests {
             apps: [app(orphanPID, age: 45), app(primaryPID, age: 45, regular: true), app(activePID, age: 45)],
             now: now, lockDirectoryURL: dir
         )
-        let runtime = LiveWriteHostRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
+        let runtime = LiveSecondaryMessagesRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
         #expect(runtime.detectOrphanedSecondaryPIDs() == [orphanPID])
         #expect(env.signals.isEmpty)
         #expect(FileManager.default.fileExists(atPath: orphanLock.path))
     }
 }
 
-extension LiveWriteHostRuntimeTests {
+extension LiveSecondaryMessagesRuntimeTests {
     @Test("Direct write finalization surfaces cleanup failures with leftover PIDs and skips dry-run")
     func directWriteFinalizationSurfacesCleanupErrors() async {
         final class FailingSecondaryController: MessagesSecondaryController, @unchecked Sendable {
@@ -365,7 +366,7 @@ extension LiveWriteHostRuntimeTests {
             writeEngine: FixtureMessagesWriteEngine(),
             watchBroadcaster: MessagesWatchBroadcaster(upstream: FixtureMessagesWatchEngine()),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: FixtureWriteHostRuntime(),
+            runtime: FixtureSecondaryMessagesRuntime(),
             secondaryController: controller
         )
         let engineShutdowns = Counter()

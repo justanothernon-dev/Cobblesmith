@@ -79,7 +79,7 @@ struct MailShippedSkillAndDocsAcceptanceTests {
     }
 
     private func verifyInstallerBundlesAndLinksMailSkill() async throws {
-        let binary = try await MailHostHarness.locateCobbleBinary()
+        let binary = try await TestCLI.buildIfMissing()
         let binDir = binary.deletingLastPathComponent()
         let tempHome = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cbl-mail-inst-\(UUID().uuidString.prefix(6))", isDirectory: true)

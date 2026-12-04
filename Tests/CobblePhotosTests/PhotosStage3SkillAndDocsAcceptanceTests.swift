@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Foundation
 import SmithCore
 import Testing
@@ -187,33 +188,16 @@ private enum Stage3PackagingSupport {
     }
 
     static func runInstaller(repoRoot: URL, binDir: URL, home: URL, extraArgs: [String]) async throws {
-        let result: (Int32, String) = try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                do {
-                    let proc = Process()
-                    proc.executableURL = URL(fileURLWithPath: "/bin/bash")
-                    let scriptPath = repoRoot.appendingPathComponent("scripts/install-macos.sh").path
-                    proc.arguments = [scriptPath, "--sign-identity", "-"] + extraArgs
-                    var env = ProcessInfo.processInfo.environment
-                    env["HOME"] = home.path
-                    env["COBBLE_PREBUILT_BIN_DIR"] = binDir.path
-                    env["COBBLE_SKIP_LAUNCHSERVICES_SMOKE"] = "1"
-                    let localBin = home.appendingPathComponent(".local/bin").path
-                    env["PATH"] = "\(localBin):/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-                    proc.environment = env
-                    let errPipe = Pipe()
-                    proc.standardOutput = FileHandle.nullDevice
-                    proc.standardError = errPipe
-                    try proc.run()
-                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                    proc.waitUntilExit()
-                    let errString = String(data: errData, encoding: .utf8) ?? ""
-                    continuation.resume(returning: (proc.terminationStatus, errString))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
-        #expect(result.0 == 0, "Installer failed: \(result.1)")
+        let script = repoRoot.appendingPathComponent("scripts/install-macos.sh")
+        var env = ProcessInfo.processInfo.environment
+        env["HOME"] = home.path
+        env["COBBLE_PREBUILT_BIN_DIR"] = binDir.path
+        env["COBBLE_SKIP_LAUNCHSERVICES_SMOKE"] = "1"
+        let localBin = home.appendingPathComponent(".local/bin").path
+        env["PATH"] = "\(localBin):/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        let result = try await TestProcess.run(executable: URL(fileURLWithPath: "/bin/bash"),
+                                               arguments: [script.path, "--sign-identity", "-"] + extraArgs,
+                                               environment: env)
+        #expect(result.exitCode == 0, "Installer failed: \(result.stderr)")
     }
 }

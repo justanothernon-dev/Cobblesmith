@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Foundation
 import SmithCore
 import Testing

@@ -19,14 +19,14 @@ struct RunningMessagesApplication: Sendable, Equatable {
     init?(_ app: NSRunningApplication) {
         guard app.bundleIdentifier == Self.bundleIdentifier else { return nil }
         let pid = app.processIdentifier
-        guard let start = LiveWriteHostRuntime.startTime(pid) else { return nil }
+        guard let start = LiveSecondaryMessagesRuntime.startTime(pid) else { return nil }
         self.pid = pid
         self.startTimeEpochSeconds = start
         self.isRegularActivationPolicy = app.activationPolicy == .regular
     }
 
-    func identity(secondary: Bool) -> WriteHostProcessIdentity {
-        WriteHostProcessIdentity(
+    func identity(secondary: Bool) -> SecondaryMessagesProcessIdentity {
+        SecondaryMessagesProcessIdentity(
             pid: pid,
             startTimeEpochSeconds: startTimeEpochSeconds,
             isSecondaryMessagesInstance: secondary
@@ -65,7 +65,7 @@ struct MessagesProcessProbe: Sendable {
         application: { pid in
             NSRunningApplication(processIdentifier: pid).flatMap(RunningMessagesApplication.init)
         },
-        startTime: { LiveWriteHostRuntime.startTime($0) },
+        startTime: { LiveSecondaryMessagesRuntime.startTime($0) },
         processHoldsPath: { ProcessInspection.process($0, holdsPath: $1) },
         anyProcessHoldsPath: { ProcessInspection.anyProcessHoldsPath($0) },
         signalProcess: { pid, signal in kill(pid, signal) == 0 ? 0 : errno },

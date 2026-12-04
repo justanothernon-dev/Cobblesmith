@@ -61,17 +61,42 @@ public enum EngineWatchEvent: Sendable, Equatable {
     case conversationDeleted(conversationId: String)
 }
 
-/// Read-only `ROWID` query seam supporting `--after-rowid` replay and `rowid_reset` detection.
-public protocol MessagesWatchStore: Sendable {
+/// Passive event stream, Message hydration, and row-ID replay for a single Messages database.
+public protocol MessagesWatchEngine: Sendable {
+    func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64?
     func currentMaxMessageRowId() throws -> Int64
     func rowsAfter(rowId: Int64, conversationGuids: Set<String>?) throws -> [ReplayRowSnapshot]
-}
 
-/// Live or fixture event stream seam isolating Beeper `EventWatcher` / `ServerEvent` from watch logic.
-public protocol MessagesWatchEngine: Sendable {
+    func startWatching(
+        onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
+        onWarning: @escaping @Sendable (String, String) -> Void,
+        onFatalError: @escaping @Sendable (String) -> Void
+    ) async throws -> @Sendable () async -> Void
+
+    func hydrateMultipartMessages(
+        conversationId: String,
+        messageGuid: String
+    ) async throws -> [EngineMessageSnapshot]
+
     func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void
     ) async throws -> @Sendable () async -> Void
     func hydrateMessage(conversationId: String, messageGuid: String) async throws -> EngineMessageSnapshot?
     func conversationSnapshot(conversationId: String) async throws -> EngineConversationSnapshot?
+}
+
+public extension MessagesWatchEngine {
+    func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64? { nil }
+
+    func startWatching(
+        onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
+        onWarning: @escaping @Sendable (String, String) -> Void,
+        onFatalError: @escaping @Sendable (String) -> Void
+    ) async throws -> @Sendable () async -> Void {
+        try await startWatching(onEvent: onEvent)
+    }
+
+    func hydrateMultipartMessages(conversationId: String, messageGuid: String) async throws -> [EngineMessageSnapshot] {
+        try await hydrateMessage(conversationId: conversationId, messageGuid: messageGuid).map { [$0] } ?? []
+    }
 }

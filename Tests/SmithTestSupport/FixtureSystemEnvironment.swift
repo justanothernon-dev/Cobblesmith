@@ -1,22 +1,23 @@
 import Foundation
+import SmithCore
 
 /// Deterministic fixture SystemEnvironment for testing `doctor` and `authorize`.
-public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Sendable {
+package final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Sendable {
     private let lock = NSLock()
     private var snapshotValue: SystemSnapshot
     private var interactiveValue: Bool
     private var afterPromptValues: [String: String]
     private var requestCallCounts: [String: Int] = [:]
 
-    public var requestContactsCallCount: Int { requestCallCount(for: "contacts") }
-    public var requestCalendarsCallCount: Int { requestCallCount(for: "calendars") }
-    public var requestRemindersCallCount: Int { requestCallCount(for: "reminders") }
-    public var requestPhotosCallCount: Int { requestCallCount(for: "photos") }
-    public var requestAccessibilityCallCount: Int { requestCallCount(for: "accessibility") }
+    package var requestContactsCallCount: Int { requestCallCount(for: "contacts") }
+    package var requestCalendarsCallCount: Int { requestCallCount(for: "calendars") }
+    package var requestRemindersCallCount: Int { requestCallCount(for: "reminders") }
+    package var requestPhotosCallCount: Int { requestCallCount(for: "photos") }
+    package var requestAccessibilityCallCount: Int { requestCallCount(for: "accessibility") }
 
-    public var isLiveEnvironment: Bool { false }
+    package var isLiveEnvironment: Bool { false }
 
-    public init(
+    package init(
         snapshot: SystemSnapshot,
         isInteractiveTTY: Bool = false,
         contactsAfterPrompt: ContactsAccessStatus = .granted,
@@ -35,19 +36,19 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
         self.afterPromptValues = merged
     }
 
-    public func requestCallCount(for key: String) -> Int {
+    package func requestCallCount(for key: String) -> Int {
         lock.lock()
         defer { lock.unlock() }
         return requestCallCounts[key] ?? 0
     }
 
-    public var isInteractiveTTY: Bool {
+    package var isInteractiveTTY: Bool {
         lock.lock()
         defer { lock.unlock() }
         return interactiveValue
     }
 
-    public func inspectSnapshot(executionMode: DoctorExecutionMode) -> SystemSnapshot {
+    package func inspectSnapshot(executionMode: DoctorExecutionMode) -> SystemSnapshot {
         lock.lock()
         defer { lock.unlock() }
         return SystemSnapshot(
@@ -63,13 +64,13 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
         )
     }
 
-    public func fixturePermissionStatus(for key: String) -> String? {
+    package func fixturePermissionStatus(for key: String) -> String? {
         lock.lock()
         defer { lock.unlock() }
         return snapshotValue.permissions[key]
     }
 
-    public func requestFixturePermission(for key: String) throws -> String? {
+    package func requestFixturePermission(for key: String) throws -> String? {
         lock.lock()
         defer { lock.unlock() }
         requestCallCounts[key, default: 0] += 1
@@ -80,12 +81,12 @@ public final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Senda
         return updated
     }
 
-    public func requestContactsAccess() throws -> ContactsAccessStatus {
+    package func requestContactsAccess() throws -> ContactsAccessStatus {
         let updated = try requestFixturePermission(for: "contacts") ?? ContactsAccessStatus.granted.rawValue
         return ContactsAccessStatus(rawValue: updated) ?? .granted
     }
 
-    public func requestAccessibilityAccess() -> TCCGrantState {
+    package func requestAccessibilityAccess() -> TCCGrantState {
         let updated = (try? requestFixturePermission(for: "accessibility")) ?? TCCGrantState.granted.rawValue
         return TCCGrantState(rawValue: updated) ?? .granted
     }

@@ -5,18 +5,18 @@ import SmithIdentity
 /// Orchestrates Wave C write verbs (`reply`, `react`, `unreact`, `edit`, `undo-send`,
 /// `mark-read`, `mark-unread`, `mute`, `unmute`, `notify-anyway`) and SIP-on non-goal guards.
 public struct MessagesAdvancedWriteService: Sendable {
-    let writeEngine: any MessagesAdvancedWriteEngine
+    let writeEngine: any MessagesWriteEngine
     let readEngine: any MessagesReadEngine
     let contactResolver: ContactResolver
-    let runtime: any WriteHostRuntime
+    let runtime: any SecondaryMessagesRuntime
     let batchTargetTimeout: Duration
     let config: SmithConfig
 
     public init(
-        writeEngine: any MessagesAdvancedWriteEngine,
+        writeEngine: any MessagesWriteEngine,
         readEngine: any MessagesReadEngine,
         contactResolver: ContactResolver = ContactResolver(),
-        runtime: any WriteHostRuntime,
+        runtime: any SecondaryMessagesRuntime,
         config: SmithConfig = .default,
         batchTargetTimeout: Duration = .seconds(15)
     ) {
@@ -191,11 +191,7 @@ public struct MessagesAdvancedWriteService: Sendable {
     public func markUnread(_ options: MessagesBatchTargetOptions) async throws
         -> MessagesWriteOutput<WriteReceiptItem> {
         try await batch("mark-unread", options) { target in
-            if let idempotent = writeEngine as? any MessagesIdempotentMarkUnreadEngine {
-                try await idempotent.markAsUnreadIfNeeded(conversationId: target)
-            } else {
-                try await writeEngine.markAsUnread(conversationId: target)
-            }
+            try await writeEngine.markAsUnreadIfNeeded(conversationId: target)
             return .init(conversationId: target, status: "verified")
         }
     }

@@ -53,24 +53,6 @@ enum HostTestFixture {
         }
         return condition()
     }
-
-    static func cobbleExecutable() throws -> URL {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        for path in [".build/arm64-apple-macosx/debug/cobble", ".build/debug/cobble"] {
-            let binary = root.appendingPathComponent(path)
-            if FileManager.default.isExecutableFile(atPath: binary.path) { return binary }
-        }
-        throw SmithError(code: "binary_not_found", message: "Built cobble executable not found.")
-    }
-
-    static func runCLI(
-        executable: URL, arguments: [String], home: String?
-    ) async throws -> TestProcessOutput {
-        var env = ProcessInfo.processInfo.environment
-        if let home { env["HOME"] = home }
-        return try await TestProcess.run(executable: executable, arguments: arguments, environment: env)
-    }
 }
 
 final class ConcurrencyTracker: @unchecked Sendable {

@@ -2,13 +2,8 @@ import Foundation
 import IMessage
 import SmithSQLite
 
-/// Optional gap check so `watch` never checkpoints past an unjoined Message above `--after-rowid`.
-protocol MessagesWatchGapStore: Sendable {
-    func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64?
-}
-
 /// Read-only `ROWID` queries behind `cobble messages watch --after-rowid` replay and restore detection.
-extension SQLiteChatStore: MessagesWatchStore, MessagesWatchGapStore {
+extension SQLiteChatStore {
     public func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64? {
         let sql = """
         SELECT MIN(m.ROWID) FROM message m
@@ -73,32 +68,6 @@ extension SQLiteChatStore: MessagesWatchStore, MessagesWatchGapStore {
                 "SELECT ROWID FROM message WHERE guid = ? LIMIT 1",
                 bindings: [.text(bare)]
             ) { $0.int64(at: 0) }.first ?? nil
-        }
-    }
-}
-
-/// Deterministic in-memory `MessagesWatchStore` for replay and restore-guard tests.
-public final class FixtureMessagesWatchStore: MessagesWatchStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var maxRowIdValue: Int64
-    private var rowsValue: [ReplayRowSnapshot]
-
-    public init(maxRowId: Int64 = 0, rows: [ReplayRowSnapshot] = []) {
-        self.maxRowIdValue = maxRowId
-        self.rowsValue = rows
-    }
-
-    public func currentMaxMessageRowId() throws -> Int64 {
-        lock.withLock { maxRowIdValue }
-    }
-
-    public func rowsAfter(rowId: Int64, conversationGuids: Set<String>?) throws -> [ReplayRowSnapshot] {
-        lock.withLock {
-            rowsValue
-                .filter { row in
-                    row.rowId > rowId && (conversationGuids == nil || conversationGuids!.contains(row.conversationId))
-                }
-                .sorted { $0.rowId < $1.rowId }
         }
     }
 }

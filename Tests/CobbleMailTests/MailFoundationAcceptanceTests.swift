@@ -23,9 +23,8 @@ struct MailFoundationAcceptanceTests {
     func directExecutionRefusedAndConfigDirectIgnored() async throws {
         let fixture = try buildStandardFixture(configDirect: true)
         defer { fixture.cleanup() }
-        let harness = try await MailHostHarness(homeURL: fixture.homeURL)
-        try await harness.startHost()
-        defer { harness.stopHostSync() }
+        let harness = try await MailHostFixture.start(home: fixture.homeURL)
+        defer { harness.stop() }
 
         let directRun = try await harness.run(["mail", "accounts", "--direct"], scopeToken: Self.workToken)
         #expect(directRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
@@ -43,9 +42,8 @@ struct MailFoundationAcceptanceTests {
     func scopeTokenIsolationAndMultiAccountRules() async throws {
         let fixture = try buildStandardFixture()
         defer { fixture.cleanup() }
-        let harness = try await MailHostHarness(homeURL: fixture.homeURL)
-        try await harness.startHost()
-        defer { harness.stopHostSync() }
+        let harness = try await MailHostFixture.start(home: fixture.homeURL)
+        defer { harness.stop() }
 
         let zeroAcct = try await harness.run(["mail", "accounts"], scopeToken: Self.zeroAccountToken)
         #expect(zeroAcct.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
@@ -86,9 +84,8 @@ struct MailFoundationAcceptanceTests {
     func mailboxesPhysicalVersusLabelAndSingleGet() async throws {
         let fixture = try buildStandardFixture()
         defer { fixture.cleanup() }
-        let harness = try await MailHostHarness(homeURL: fixture.homeURL)
-        try await harness.startHost()
-        defer { harness.stopHostSync() }
+        let harness = try await MailHostFixture.start(home: fixture.homeURL)
+        defer { harness.stop() }
 
         let listRun = try await harness.run(["mail", "mailboxes"], scopeToken: Self.workToken)
         #expect(listRun.exitCode == 0)
@@ -118,9 +115,8 @@ struct MailFoundationAcceptanceTests {
     func searchOperatorsAndUnsupportedFailFast() async throws {
         let fixture = try buildStandardFixture()
         defer { fixture.cleanup() }
-        let harness = try await MailHostHarness(homeURL: fixture.homeURL)
-        try await harness.startHost()
-        defer { harness.stopHostSync() }
+        let harness = try await MailHostFixture.start(home: fixture.homeURL)
+        defer { harness.stop() }
 
         let starred = try await harness.run(
             ["mail", "search", "--account", "work", "is:starred has:attachment label:Urgent"],
@@ -163,9 +159,8 @@ struct MailFoundationAcceptanceTests {
     func threadsAndDraftsListWithoutEmlxFiles() async throws {
         let fixture = try buildStandardFixture()
         defer { fixture.cleanup() }
-        let harness = try await MailHostHarness(homeURL: fixture.homeURL)
-        try await harness.startHost()
-        defer { harness.stopHostSync() }
+        let harness = try await MailHostFixture.start(home: fixture.homeURL)
+        defer { harness.stop() }
 
         let threadsRun = try await harness.run(["mail", "threads", "--account", "work"], scopeToken: Self.workToken)
         #expect(threadsRun.exitCode == 0)
@@ -190,9 +185,8 @@ struct MailFoundationAcceptanceTests {
     func missingShmFailsClosedAndDoctorReportsPassively() async throws {
         let fixture = try buildStandardFixture()
         defer { fixture.cleanup() }
-        let harness = try await MailHostHarness(homeURL: fixture.homeURL)
-        try await harness.startHost()
-        defer { harness.stopHostSync() }
+        let harness = try await MailHostFixture.start(home: fixture.homeURL)
+        defer { harness.stop() }
 
         let healthyDoctor = try await harness.run(["doctor"], scopeToken: nil)
         #expect(healthyDoctor.exitCode == 0)

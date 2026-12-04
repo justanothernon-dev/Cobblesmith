@@ -180,9 +180,9 @@ enum MessagesFormatting {
 }
 
 /// Opaque base64 timestamp, row ID, and multipart index page cursor ordered newest-first.
-struct MessagesCursor: Equatable {
-    let timestampMs: Int64
-    let rowId: Int64
+public struct MessagesCursor: Equatable, Sendable {
+    public let timestampMs: Int64
+    public let rowId: Int64
     private let timestamp: Double?
     private let partOrder: Int
 
@@ -232,7 +232,7 @@ struct MessagesCursor: Equatable {
         )
     }
 
-    var token: String {
+    public var token: String {
         let precision = timestamp.map { ":\($0)" } ?? ""
         let partSuffix = partOrder != 0 && timestamp != nil ? ":\(partOrder)" : ""
         return Data("\(timestampMs):\(rowId)\(precision)\(partSuffix)".utf8).base64EncodedString()

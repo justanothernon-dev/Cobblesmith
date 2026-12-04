@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Darwin
 import Foundation
 import SmithCore
@@ -27,15 +28,15 @@ struct PermissionHostOwnershipTests {
 
     @Test("A forged state record cannot force-stop another Cobblesmith host")
     func verifiedForceStop() async throws {
-        let binary = try HostTestFixture.cobbleExecutable()
+        let binary = try TestCLI.executable()
         let first = try HostTestFixture.makeShortDir(prefix: "force-a")
         defer { try? FileManager.default.removeItem(at: first) }
         let other = try HostTestFixture.makeShortDir(prefix: "force-b")
         defer { try? FileManager.default.removeItem(at: other) }
-        let host = try launch(binary, home: first)
-        defer { if host.isRunning { host.terminate() } }
-        let unrelated = try launch(binary, home: other)
-        defer { if unrelated.isRunning { unrelated.terminate() } }
+        let host = try await TestPermissionHost.start(executable: binary, home: first)
+        defer { host.stop() }
+        let unrelated = try await TestPermissionHost.start(executable: binary, home: other)
+        defer { unrelated.stop() }
         let paths = PermissionHostPaths.default(environment: ["HOME": first.path])
         let otherPaths = PermissionHostPaths.default(environment: ["HOME": other.path])
         try #require(try await HostTestFixture.waitUntil(timeout: .seconds(5)) {
@@ -97,16 +98,11 @@ struct PermissionHostOwnershipTests {
 
     @Test("Force-stop escalates to SIGKILL on a suspended host and runs onForceCleanup")
     func forceStopKillsSuspendedHostAndRunsCleanup() async throws {
-        let binary = try HostTestFixture.cobbleExecutable()
+        let binary = try TestCLI.executable()
         let home = try HostTestFixture.makeShortDir(prefix: "sigstop")
         defer { try? FileManager.default.removeItem(at: home) }
-        let host = try launch(binary, home: home)
-        defer {
-            if host.isRunning {
-                kill(host.processIdentifier, SIGCONT)
-                kill(host.processIdentifier, SIGKILL)
-            }
-        }
+        let host = try await TestPermissionHost.start(executable: binary, home: home)
+        defer { host.stop() }
         let paths = PermissionHostPaths.default(environment: ["HOME": home.path])
         try #require(try await HostTestFixture.waitUntil(timeout: .seconds(5)) {
             FileManager.default.fileExists(atPath: paths.stateURL.path)
@@ -183,17 +179,6 @@ struct PermissionHostOwnershipTests {
         _ = withUnsafeBytes(of: &size) { Darwin.write(descriptor, $0.baseAddress!, $0.count) }
         _ = payload.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress!, $0.count) }
         return descriptor
-    }
-
-    private func launch(_ binary: URL, home: URL) throws -> Process {
-        let host = Process()
-        host.executableURL = binary
-        host.arguments = ["serve-host"]
-        host.environment = ProcessInfo.processInfo.environment.merging(["HOME": home.path]) { _, new in new }
-        host.standardOutput = FileHandle.nullDevice
-        host.standardError = FileHandle.nullDevice
-        try host.run()
-        return host
     }
 }
 

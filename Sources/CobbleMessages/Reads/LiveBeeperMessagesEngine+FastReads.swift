@@ -3,54 +3,8 @@ import SmithCore
 import IMessage
 import PlatformSDK
 
-struct ConversationListingResult: Sendable {
-    let conversations: [EngineConversationSnapshot]
-    let warnings: [String]
-}
-
-struct MessageHistoryRequest: Sendable {
-    var minTimestamp: Date?
-    var maxTimestamp: Date?
-    var cursor: MessagesCursor?
-    var minTurnCount: Int?
-    var minLineCount: Int?
-    var senderFilter: MessageSenderFilter?
-}
-
-struct FastSearchHit: Sendable {
-    let conversation: EngineConversationSnapshot
-    let message: EngineMessageSnapshot
-}
-
-struct FastSearchResult: Sendable {
-    let hits: [FastSearchHit]
-    let warnings: [String]
-}
-
-struct FastSearchRequest: Sendable {
-    let selection: SearchSelection
-    let target: EngineConversationSnapshot?
-    let filter: IndexedSearchFilter
-    let limit: Int
-}
-
-/// Internal acceleration seam implemented by `LiveBeeperMessagesEngine` so live reads stay bounded
-/// while keeping `MessagesReadEngine` and fixture tests simple.
-protocol MessagesAcceleratedReadEngine: MessagesReadEngine {
-    func listConversationsWithWarnings() async throws -> ConversationListingResult
-
-    func listMessages(
-        conversationId: String,
-        request: MessageHistoryRequest
-    ) async throws -> [EngineMessageSnapshot]
-
-    func fastSearch(
-        _ request: FastSearchRequest
-    ) async throws -> FastSearchResult
-}
-
-extension LiveBeeperMessagesEngine: MessagesAcceleratedReadEngine {
-    func listMessages(
+extension LiveBeeperMessagesEngine {
+    public func listMessages(
         conversationId: String,
         request: MessageHistoryRequest
     ) async throws -> [EngineMessageSnapshot] {
@@ -200,7 +154,7 @@ extension LiveBeeperMessagesEngine: MessagesAcceleratedReadEngine {
 // MARK: - Fast search via Beeper searchMessages + bounded indexed SQLite pre-filtering
 
 extension LiveBeeperMessagesEngine {
-    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {
+    public func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult? {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
         if request.filter.hasMetadata {
             // Probe at most 151 raw joined rows in SQL; only hydrate directly if SQL did NOT hit the limit.

@@ -14,7 +14,7 @@ struct MessagesHardeningUnitTests {
             .init(id: "sent", timestamp: 1, senderID: "self", text: "Hello",
                   sendStatus: .init(status: .pending, reason: "", ts: 1), linkedMessageID: link,
                   threadID: "SMS;-;Alex@example.invalid")
-        ], runtime: FixtureWriteHostRuntime()) { id in
+        ], runtime: FixtureSecondaryMessagesRuntime()) { id in
             #expect(id == "sent")
             return .init(id: id, timestamp: 1, senderID: "self", text: "Hello", linkedMessageID: link,
                          threadID: "iMessage;-;alex@example.invalid")
@@ -32,7 +32,7 @@ struct MessagesHardeningUnitTests {
                 .init(id: "sent", timestamp: 1, senderID: "self", text: "Hello",
                       sendStatus: .init(status: .pending, reason: "", ts: 1),
                       threadID: reason == "conversation" ? "SMS;+;alex@example.invalid" : chat)
-            ], runtime: FixtureWriteHostRuntime()) { _ in
+            ], runtime: FixtureSecondaryMessagesRuntime()) { _ in
                 #expect(reason == "pending")
                 return nil
             }
@@ -64,12 +64,12 @@ struct MessagesHardeningUnitTests {
     @Test func recoveryChecksEveryRecordedIdentity() throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        let paths = WriteHostPaths(socketURL: home.appendingPathComponent("socket"),
+        let paths = SecondaryMessagesPaths(socketURL: home.appendingPathComponent("socket"),
                                    stateURL: home.appendingPathComponent("state"))
         let recorded = (101...104).map {
-            WriteHostProcessIdentity(pid: $0, startTimeEpochSeconds: 10, isSecondaryMessagesInstance: true)
+            SecondaryMessagesProcessIdentity(pid: $0, startTimeEpochSeconds: 10, isSecondaryMessagesInstance: true)
         }
-        let runtime = FixtureWriteHostRuntime(processes: [
+        let runtime = FixtureSecondaryMessagesRuntime(processes: [
             recorded[0], recorded[1],
             .init(pid: 103, startTimeEpochSeconds: 10.1, isSecondaryMessagesInstance: true),
             .init(pid: 104, startTimeEpochSeconds: 10, isSecondaryMessagesInstance: false),

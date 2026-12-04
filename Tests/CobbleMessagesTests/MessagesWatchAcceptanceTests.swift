@@ -21,10 +21,9 @@ struct MessagesWatchAcceptanceTests {
         let contactStore = FixtureContactStore(status: .granted, cards: [
             ContactCard(id: "c-1", displayName: "Alex Original", phoneHandles: ["+14155550901"])
         ])
-        let watchEngine = FixtureMessagesWatchEngine(conversations: [conv])
+        let watchEngine = FixtureMessagesWatchEngine(store: .init(maxRowId: 100), conversations: [conv])
         let service = MessagesWatchService(
             watchEngine: watchEngine,
-            watchStore: FixtureMessagesWatchStore(maxRowId: 100),
             readEngine: FixtureMessagesReadEngine(conversations: [conv]),
             contactResolver: ContactResolver(store: contactStore),
             now: { now }
@@ -105,7 +104,7 @@ struct MessagesWatchAcceptanceTests {
 
     @Test("cobble messages watch CLI exposes flags and streaming help without legacy flags")
     func cliExposesWatchFlags() async throws {
-        let binaryURL = try MessagesTestCLI.executable()
+        let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "watch", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("--chat"))
@@ -206,13 +205,12 @@ private enum WatchTestHelpers {
             ]
         )
         let watchEngine = FixtureMessagesWatchEngine(
-            conversations: convs,
+            store: watchStore, conversations: convs,
             hydratedMessages: [msg101, msg102, msg103],
             preReadyEvents: [.messageUpserted(conversationId: chatA, message: msg102)]
         )
         return MessagesWatchService(
             watchEngine: watchEngine,
-            watchStore: watchStore,
             readEngine: FixtureMessagesReadEngine(conversations: convs),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { now }

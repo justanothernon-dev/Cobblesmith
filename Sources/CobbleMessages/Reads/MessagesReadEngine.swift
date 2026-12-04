@@ -163,6 +163,11 @@ public struct AttachmentPathResolution: Sendable, Equatable {
 public protocol MessagesReadEngine: Sendable {
     func listConversations() async throws -> [EngineConversationSnapshot]
     func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot]
+    func listConversationsWithWarnings() async throws -> ConversationListingResult
+    func listMessages(conversationId: String, request: MessageHistoryRequest) async throws -> [EngineMessageSnapshot]
+    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult?
+    func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot?
+    func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot]
     func storageGuid(for message: EngineMessageSnapshot) -> String
     func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot]
     func resolveAttachmentPath(
@@ -172,64 +177,31 @@ public protocol MessagesReadEngine: Sendable {
 }
 
 extension MessagesReadEngine {
+    public func listConversationsWithWarnings() async throws -> ConversationListingResult {
+        .init(conversations: try await listConversations(), warnings: [])
+    }
+
+    public func listMessages(conversationId: String, request: MessageHistoryRequest) async throws
+        -> [EngineMessageSnapshot] {
+        try await listMessages(conversationId: conversationId)
+    }
+
+    public func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult? { nil }
+
+    public func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
+        guard identifier.contains(";") else { return nil }
+        return try await listConversations(matchingIDs: [identifier]).first
+    }
+
+    public func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot] {
+        try await listConversations()
+    }
+
     public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
         try await listConversations().filter { ids.contains($0.id) }
     }
 
     public func storageGuid(for message: EngineMessageSnapshot) -> String {
         message.id
-    }
-}
-
-/// Deterministic in-memory MessagesReadEngine adapter for invented fixture testing.
-public final class FixtureMessagesReadEngine: MessagesReadEngine, @unchecked Sendable {
-    private let lock = NSLock()
-    private var conversationsValue: [EngineConversationSnapshot]
-    private var messagesByConversationValue: [String: [EngineMessageSnapshot]]
-    private var attachmentResolutionsValue: [String: AttachmentPathResolution]
-    private var conversationErrorsValue: [String: ConversationInlineError]
-
-    public init(
-        conversations: [EngineConversationSnapshot] = [],
-        messagesByConversation: [String: [EngineMessageSnapshot]] = [:],
-        attachmentResolutions: [String: AttachmentPathResolution] = [:],
-        conversationErrors: [String: ConversationInlineError] = [:]
-    ) {
-        self.conversationsValue = conversations
-        self.messagesByConversationValue = messagesByConversation
-        self.attachmentResolutionsValue = attachmentResolutions
-        self.conversationErrorsValue = conversationErrors
-    }
-
-    public func listConversations() async throws -> [EngineConversationSnapshot] {
-        lock.withLock { conversationsValue }
-    }
-
-    public func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] {
-        try lock.withLock {
-            if let error = conversationErrorsValue[conversationId] {
-                throw SmithError(
-                    code: error.code,
-                    message: error.message,
-                    exitCode: .runtimeOrUncertainFailure
-                )
-            }
-            return messagesByConversationValue[conversationId] ?? []
-        }
-    }
-
-    public func resolveAttachmentPath(
-        attachmentId: String,
-        srcURL: String?
-    ) throws -> AttachmentPathResolution {
-        lock.withLock {
-            if let explicit = attachmentResolutionsValue[attachmentId] {
-                return explicit
-            }
-            if let srcURL, let url = URL(string: srcURL), url.isFileURL {
-                return AttachmentPathResolution(path: url.path, loading: false)
-            }
-            return AttachmentPathResolution(path: nil, loading: false)
-        }
     }
 }

@@ -44,126 +44,31 @@ public protocol MessagesWriteEngine: Sendable {
     func matchingConversations(
         normalizedHandles: Set<String>
     ) async throws -> [ParticipantConversationSnapshot]
-    func dispose() async throws
-}
-
-/// Recorded low-level send call captured by `FixtureMessagesWriteEngine`.
-public struct RecordedSendCall: Sendable, Equatable {
-    public let conversationId: String
-    public let text: String?
-    public let filePath: String?
-    public let quotedMessageId: String?
-
-    public init(conversationId: String, text: String?, filePath: String?, quotedMessageId: String?) {
-        self.conversationId = conversationId
-        self.text = text
-        self.filePath = filePath
-        self.quotedMessageId = quotedMessageId
-    }
-}
-
-/// Deterministic fixture write engine recording every call and serving scripted outcomes.
-public final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable {
-    private let lock = NSLock()
-    private var sendOutcomes: [EngineSendOutcome]
-    private var sendCallsValue: [RecordedSendCall] = []
-    private var createThreadOutcome: EngineCreateThreadOutcome
-    private var unreadByConversation: [String: Bool]
-    private var readReceiptError: (any Error)?
-    private var readReceiptCallsValue: [String] = []
-    private var unseenByConversation: [String: [SmithErrorMessagePreview]]
-    private var matchingSnapshotsQueue: [[ParticipantConversationSnapshot]]
-    private var disposeCountValue = 0
-    private var sendDelayMilliseconds: Int
-
-    public var sendCalls: [RecordedSendCall] { lock.withLock { sendCallsValue } }
-    public var readReceiptCalls: [String] { lock.withLock { readReceiptCallsValue } }
-    public var disposeCount: Int { lock.withLock { disposeCountValue } }
-
-    public init(
-        sendOutcomes: [EngineSendOutcome] = [.verified(messageId: "sent-1")],
-        createThreadOutcome: EngineCreateThreadOutcome = .acceptedWithoutId,
-        unreadByConversation: [String: Bool] = [:],
-        readReceiptError: (any Error)? = nil,
-        unseenByConversation: [String: [SmithErrorMessagePreview]] = [:],
-        matchingSnapshotsQueue: [[ParticipantConversationSnapshot]] = [[]],
-        sendDelayMilliseconds: Int = 0
-    ) {
-        self.sendOutcomes = sendOutcomes
-        self.createThreadOutcome = createThreadOutcome
-        self.unreadByConversation = unreadByConversation
-        self.readReceiptError = readReceiptError
-        self.unseenByConversation = unseenByConversation
-        self.matchingSnapshotsQueue = matchingSnapshotsQueue
-        self.sendDelayMilliseconds = sendDelayMilliseconds
-    }
-
-    public func sendMessage(
+    func lookupMessage(conversationId: String, messageId: String) async throws -> EngineMessageSnapshot?
+    func sendReply(
         conversationId: String,
         text: String?,
         filePath: String?,
-        quotedMessageId: String?
-    ) async throws -> EngineSendOutcome {
-        let delay = lock.withLock { () -> Int in
-            sendCallsValue.append(RecordedSendCall(
-                conversationId: conversationId,
-                text: text,
-                filePath: filePath,
-                quotedMessageId: quotedMessageId
-            ))
-            return sendDelayMilliseconds
-        }
-        if delay > 0 {
-            try await Task.sleep(for: .milliseconds(delay))
-        }
-        return lock.withLock {
-            if sendOutcomes.count > 1 {
-                return sendOutcomes.removeFirst()
-            }
-            return sendOutcomes.first ?? .verified(messageId: "sent-default")
-        }
-    }
+        threadRootId: String
+    ) async throws -> EngineReplyOutcome
+    func addReaction(conversationId: String, messageId: String, reactionKey: String) async throws
+    func removeReaction(conversationId: String, messageId: String, reactionKey: String) async throws
+    func editMessage(conversationId: String, messageId: String, text: String) async throws
+    func undoSend(conversationId: String, messageId: String) async throws
+    func openConversation(conversationId: String) async throws
+    func markAsUnread(conversationId: String) async throws
+    func setMuted(conversationId: String, muted: Bool) async throws
+    func notifyAnyway(conversationId: String) async throws
+    func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool
+    func markAsUnreadIfNeeded(conversationId: String) async throws
+    func dispose() async throws
+}
 
-    public func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome {
-        _ = (handles, text)
-        return lock.withLock { createThreadOutcome }
-    }
+public extension MessagesWriteEngine {
+    // Adapters that return a verified creation outcome can supply their own content readback.
+    func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool { true }
 
-    public func sendReadReceipt(conversationId: String) async throws {
-        try lock.withLock {
-            readReceiptCallsValue.append(conversationId)
-            if let error = readReceiptError {
-                throw error
-            }
-            unreadByConversation[conversationId] = false
-        }
-    }
-
-    public func isConversationUnread(conversationId: String) async throws -> Bool {
-        lock.withLock { unreadByConversation[conversationId] ?? false }
-    }
-
-    public func newestIncomingMessages(
-        conversationId: String,
-        afterMessageId: String
-    ) async throws -> [SmithErrorMessagePreview] {
-        _ = afterMessageId
-        return lock.withLock { unseenByConversation[conversationId] ?? [] }
-    }
-
-    public func matchingConversations(
-        normalizedHandles: Set<String>
-    ) async throws -> [ParticipantConversationSnapshot] {
-        _ = normalizedHandles
-        return lock.withLock {
-            if matchingSnapshotsQueue.count > 1 {
-                return matchingSnapshotsQueue.removeFirst()
-            }
-            return matchingSnapshotsQueue.first ?? []
-        }
-    }
-
-    public func dispose() async throws {
-        lock.withLock { disposeCountValue += 1 }
+    func markAsUnreadIfNeeded(conversationId: String) async throws {
+        try await markAsUnread(conversationId: conversationId)
     }
 }

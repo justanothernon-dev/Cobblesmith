@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Foundation
 import SmithCore
 import SmithIdentity
@@ -41,13 +42,13 @@ struct HostedMessagesWatchTests {
 
     @Test("Canceling one watch preserves multipart replay, warnings and fatal delivery for its peer")
     func cancelOneSubscriber() async throws {
-        let upstream = ReportingWatchEngine()
-        let broadcaster = MessagesWatchBroadcaster(upstream: upstream)
         let store = FixtureMessagesWatchStore(maxRowId: 1, rows: [
             .init(rowId: 1, messageGuid: "part", conversationId: "fixture")
         ])
+        let upstream = ReportingWatchEngine(store: store)
+        let broadcaster = MessagesWatchBroadcaster(upstream: upstream)
         let service = MessagesWatchService(
-            watchEngine: broadcaster, watchStore: store, readEngine: FixtureMessagesReadEngine(),
+            watchEngine: broadcaster, readEngine: FixtureMessagesReadEngine(),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted, cards: []))
         )
         let first = WatchOutput()
@@ -89,12 +90,16 @@ private final class WatchOutput: Sendable {
     }
 }
 
-private final class ReportingWatchEngine: MessagesWatchExtendedEngine {
+private final class ReportingWatchEngine: WatchEngineFixture {
+    let store: FixtureMessagesWatchStore
     let report = Mutex<(@Sendable () -> Void)?>(nil)
     let stops = Mutex(0)
     let waitForStop: @Sendable () async -> Void
 
-    init(waitForStop: @escaping @Sendable () async -> Void = {}) { self.waitForStop = waitForStop }
+    init(store: FixtureMessagesWatchStore = .init(), waitForStop: @escaping @Sendable () async -> Void = {}) {
+        self.store = store
+        self.waitForStop = waitForStop
+    }
 
     func startWatching(onEvent: @escaping @Sendable (EngineWatchEvent) -> Void) async throws
         -> @Sendable () async -> Void { throw POSIXError(.ENOTSUP) }

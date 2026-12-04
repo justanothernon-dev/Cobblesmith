@@ -94,7 +94,7 @@ struct MessagesWatchUnitTests {
     @Test("cobble messages watch exits 2 with a usage error for an unknown --events type or negative debounce")
     func cliRejectsInvalidFlags() async throws {
         for arguments in [["--events", "message.typing"], ["--debounce-ms", "-1"]] {
-            let result = try await Self.runCLI(["messages", "watch", "--direct"] + arguments)
+            let result = try await TestCLI.run(TestCLI.executable(), ["messages", "watch", "--direct"] + arguments)
             #expect(result.exitCode == 2)
             let root = try JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any]
             #expect((root?["error"] as? [String: Any])?["code"] as? String == "usage_error")
@@ -106,9 +106,9 @@ struct MessagesWatchUnitTests {
         let store = FixtureMessagesWatchStore(maxRowId: 40, rows: [
             ReplayRowSnapshot(rowId: 500, messageGuid: "burst-500", conversationId: Self.chatA)
         ])
-        let engine = Self.engine(hydrated: [Self.message(500)])
+        let engine = Self.engine(store: store, hydrated: [Self.message(500)])
         let options = MessagesWatchOptions(afterRowId: 400, debounceMilliseconds: 5)
-        let frames = try await Self.run(engine: engine, store: store, options: options) {}
+        let frames = try await Self.run(engine: engine, options: options) {}
         #expect(frames.compactMap { $0["type"] as? String } == ["warning", "ready"])
         try #require(frames.count == 2)
         #expect(frames[0]["code"] as? String == "rowid_reset")
@@ -141,14 +141,14 @@ struct MessagesWatchUnitTests {
         ])
         // Buffered before ready: a duplicate of replayed row 12, then row 13 that landed after the replay query.
         let engine = Self.engine(
-            hydrated: [Self.message(11), Self.message(12)],
+            store: store, hydrated: [Self.message(11), Self.message(12)],
             preReady: [
                 .messageUpserted(conversationId: Self.chatA, message: Self.message(12)),
                 .messageUpserted(conversationId: Self.chatA, message: Self.message(13))
             ]
         )
         let options = MessagesWatchOptions(afterRowId: 10, debounceMilliseconds: 5)
-        let frames = try await Self.run(engine: engine, store: store, options: options) {
+        let frames = try await Self.run(engine: engine, options: options) {
             engine.sendLiveEvent(.messageUpserted(conversationId: Self.chatA, message: Self.message(11)))
             engine.sendLiveEvent(.messageUpserted(conversationId: Self.chatA, message: Self.message(14)))
             engine.sendLiveEvent(.messageUpdated(conversationId: Self.chatA, message: Self.message(12)))
@@ -199,10 +199,12 @@ struct MessagesWatchUnitTests {
     }
 
     private static func engine(
+        store: FixtureMessagesWatchStore = .init(maxRowId: 100),
         hydrated: [EngineMessageSnapshot] = [],
         preReady: [EngineWatchEvent] = []
     ) -> FixtureMessagesWatchEngine {
-        FixtureMessagesWatchEngine(conversations: conversations, hydratedMessages: hydrated, preReadyEvents: preReady)
+        FixtureMessagesWatchEngine(store: store, conversations: conversations, hydratedMessages: hydrated,
+                                   preReadyEvents: preReady)
     }
 
     private static func message(_ rowId: Int) -> EngineMessageSnapshot {
@@ -216,7 +218,6 @@ struct MessagesWatchUnitTests {
     /// Runs the service, sends `live` after `ready`, waits past the debounce window, and decodes every line.
     private static func run(
         engine: FixtureMessagesWatchEngine,
-        store: FixtureMessagesWatchStore = FixtureMessagesWatchStore(maxRowId: 100),
         options: MessagesWatchOptions,
         contacts: FixtureContactStore = FixtureContactStore(status: .granted, cards: [
             ContactCard(id: "c-1", displayName: "Avery Example", phoneHandles: ["+14155550911"])
@@ -226,7 +227,6 @@ struct MessagesWatchUnitTests {
         let now = fixedNow
         let service = MessagesWatchService(
             watchEngine: engine,
-            watchStore: store,
             readEngine: FixtureMessagesReadEngine(conversations: conversations),
             contactResolver: ContactResolver(store: contacts),
             now: { now }
@@ -245,15 +245,6 @@ struct MessagesWatchUnitTests {
 
     private static func frames(_ frames: [[String: Any]], ofType type: String) -> [[String: Any]] {
         frames.filter { ($0["type"] as? String) == type }
-    }
-
-    private static func runCLI(_ arguments: [String]) async throws -> TestProcessOutput {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let candidates = [".build/arm64-apple-macosx/debug/cobble", ".build/debug/cobble"]
-            .map { root.appendingPathComponent($0) }
-        let binary = try #require(candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) })
-        return try await TestProcess.run(executable: binary, arguments: arguments)
     }
 }
 

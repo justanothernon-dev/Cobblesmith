@@ -108,7 +108,7 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
         try await listConversationsWithWarnings().conversations
     }
 
-    func listConversationsWithWarnings() async throws -> ConversationListingResult {
+    public func listConversationsWithWarnings() async throws -> ConversationListingResult {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
         var snapshots: [EngineConversationSnapshot] = []
         var seen = Set<String>()

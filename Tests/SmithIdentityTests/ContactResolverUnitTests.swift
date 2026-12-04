@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Foundation
 @testable import SmithIdentity
 import Testing

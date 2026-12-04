@@ -180,16 +180,16 @@ struct ContactsAcceptanceTests {
 
     @Test("CLI routes cobble contacts through Permission Host and exposes all six subcommands")
     func cliRoutingAndSubcommandSurface() async throws {
-        let binary = try ContactsFixtures.locateBinary()
-        let help = try await ContactsFixtures.run(binary, arguments: ["contacts", "--help"])
+        let binary = try TestCLI.executable()
+        let help = try await TestCLI.run(binary, ["contacts", "--help"])
         #expect(help.exitCode == 0)
         for verb in ["find", "get", "duplicates", "create", "update", "delete"] {
             #expect(help.stdout.contains(verb), "Missing verb \(verb) in cobble contacts --help")
         }
 
-        let missingHost = try await ContactsFixtures.run(
+        let missingHost = try await TestCLI.run(
             binary,
-            arguments: ["contacts", "find", "Alex"],
+            ["contacts", "find", "Alex"],
             environment: ["COBBLE_APP_BUNDLE": "/tmp/missing-contacts-\(UUID().uuidString)/Cobblesmith.app"]
         )
         #expect(missingHost.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
@@ -275,27 +275,5 @@ private enum ContactsFixtures {
                 emails: [ContactsLabeledValue(label: "home", value: "unique@example.com")]
             )
         ]
-    }
-
-    static func locateBinary() throws -> URL {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let candidates = [
-            root.appendingPathComponent(".build/debug/cobble"),
-            root.appendingPathComponent(".build/arm64-apple-macosx/debug/cobble")
-        ]
-        if let found = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) {
-            return found
-        }
-        throw SmithError(code: "binary_not_found", message: "Built cobble binary not found.")
-    }
-
-    static func run(
-        _ executable: URL, arguments: [String], environment: [String: String] = [:]
-    ) async throws -> TestProcessOutput {
-        try await TestProcess.run(
-            executable: executable, arguments: arguments,
-            environment: ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
-        )
     }
 }

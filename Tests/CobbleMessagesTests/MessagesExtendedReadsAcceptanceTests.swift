@@ -119,7 +119,7 @@ struct MessagesExtendedReadsAcceptanceTests {
 
     @Test("cobble messages CLI exposes thread, search, and who with expected flags")
     func cliExposesThreadSearchAndWho() async throws {
-        let binaryURL = try MessagesTestCLI.executable()
+        let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("thread"))
@@ -148,7 +148,7 @@ private enum ExtendedReadsFixtures {
         ]
     }
 
-    static func makeThreadService(now: Date, contactsStatus: ContactsAccessStatus) -> MessagesExtendedReadService {
+    static func makeThreadService(now: Date, contactsStatus: ContactsAccessStatus) -> MessagesReadService {
         let chat1 = "iMessage;-;+14155550701"
         let chat2 = "iMessage;-;+14155550702"
         let convs = [
@@ -188,10 +188,10 @@ private enum ExtendedReadsFixtures {
         ]
         let engine = FixtureMessagesReadEngine(conversations: convs, messagesByConversation: msgs)
         let resolver = ContactResolver(store: FixtureContactStore(status: contactsStatus, cards: sampleContacts()))
-        return MessagesExtendedReadService(engine: engine, contactResolver: resolver, now: { now })
+        return MessagesReadService(engine: engine, contactResolver: resolver, now: { now })
     }
 
-    static func makeSearchService(now: Date, contactsStatus: ContactsAccessStatus) -> MessagesExtendedReadService {
+    static func makeSearchService(now: Date, contactsStatus: ContactsAccessStatus) -> MessagesReadService {
         let chat1 = "iMessage;-;+14155550701"
         let chat2 = "iMessage;-;+14155550702"
         let convs = [
@@ -227,13 +227,13 @@ private enum ExtendedReadsFixtures {
         )
         let store = FixtureMessagesExtendedReadStore(indexedMessages: [hitA, hitB, hitC])
         let resolver = ContactResolver(store: FixtureContactStore(status: contactsStatus, cards: sampleContacts()))
-        return MessagesExtendedReadService(engine: engine, indexStore: store, contactResolver: resolver, now: { now })
+        return MessagesReadService(engine: engine, indexStore: store, contactResolver: resolver, now: { now })
     }
 
     static func makeWhoService(
         sqlStore: SQLiteChatStore,
         contactsStatus: ContactsAccessStatus
-    ) -> MessagesExtendedReadService {
+    ) -> MessagesReadService {
         let convs: [EngineConversationSnapshot] = (1...30).map { (idx: Int) -> EngineConversationSnapshot in
             let conversationType = idx == 1 ? "single" : "group"
             let title: String? = idx == 1 ? nil : "Team \(idx)"
@@ -247,7 +247,7 @@ private enum ExtendedReadsFixtures {
         }
         let engine = FixtureMessagesReadEngine(conversations: convs)
         let resolver = ContactResolver(store: FixtureContactStore(status: contactsStatus, cards: sampleContacts()))
-        return MessagesExtendedReadService(engine: engine, indexStore: sqlStore, contactResolver: resolver)
+        return MessagesReadService(engine: engine, indexStore: sqlStore, contactResolver: resolver)
     }
 
     static func createSyntheticFullHistoryDB(at url: URL, chatCount: Int) throws {

@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Foundation
 import SmithCore
 import SmithIdentity
@@ -22,7 +23,7 @@ struct MessagesBatchCancellationTests {
             writeEngine: engine,
             readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: FixtureWriteHostRuntime(),
+            runtime: FixtureSecondaryMessagesRuntime(),
             batchTargetTimeout: .milliseconds(80)
         )
 

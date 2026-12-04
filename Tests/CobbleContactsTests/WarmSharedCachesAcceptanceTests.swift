@@ -103,7 +103,7 @@ struct WarmSharedCachesAcceptanceTests {
 
     @Test("Warm host serves doctor over socket while non-TTY authorize, --direct, and zero-permission bypass host")
     func warmHostRoutingAndDirectOrZeroPermissionBypass() async throws {
-        let binaryURL = try WarmContactsCLI.executable()
+        let binaryURL = try TestCLI.executable()
         let tempHome = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("gwc-\(UUID().uuidString.prefix(6))", isDirectory: true)
         try FileManager.default.createDirectory(at: tempHome, withIntermediateDirectories: true)
@@ -111,27 +111,21 @@ struct WarmSharedCachesAcceptanceTests {
 
         let socketURL = PermissionHostPaths.default(environment: ["HOME": tempHome.path]).socketURL
 
-        let auth = try await WarmContactsCLI.run(binaryURL, args: ["authorize"], home: tempHome.path)
+        let auth = try await TestCLI.run(binaryURL, ["authorize"], home: tempHome.path)
         #expect(auth.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         #expect(auth.stdout.contains("interactive_tty_required"))
         #expect(!FileManager.default.fileExists(atPath: socketURL.path))
 
-        let directDoctor = try await WarmContactsCLI.run(binaryURL, args: ["doctor", "--direct"], home: tempHome.path)
+        let directDoctor = try await TestCLI.run(binaryURL, ["doctor", "--direct"], home: tempHome.path)
         #expect(directDoctor.exitCode == 0)
         #expect(directDoctor.stdout.contains(#""executionMode":"direct""#))
         #expect(!FileManager.default.fileExists(atPath: socketURL.path))
 
-        let version = try await WarmContactsCLI.run(binaryURL, args: ["--version"], home: tempHome.path)
+        let version = try await TestCLI.run(binaryURL, ["--version"], home: tempHome.path)
         #expect(version.exitCode == 0 && !FileManager.default.fileExists(atPath: socketURL.path))
 
-        let host = Process()
-        host.executableURL = binaryURL
-        host.arguments = ["serve-host"]
-        host.environment = ProcessInfo.processInfo.environment.merging(["HOME": tempHome.path]) { _, new in new }
-        host.standardOutput = FileHandle.nullDevice
-        host.standardError = FileHandle.nullDevice
-        try host.run()
-        defer { if host.isRunning { host.terminate() } }
+        let host = try await TestPermissionHost.start(executable: binaryURL, home: tempHome)
+        defer { host.stop() }
 
         let client = PermissionHostClient(paths: PermissionHostPaths.default(environment: ["HOME": tempHome.path]))
         let deadline = ContinuousClock.now + .seconds(10)
@@ -150,24 +144,5 @@ struct WarmSharedCachesAcceptanceTests {
         #expect(stdout.contains(#""executionMode":"permission_host""#))
 
         _ = try await client.stopHostAsync()
-    }
-}
-
-private enum WarmContactsCLI {
-    static func executable() throws -> URL {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        for path in [".build/arm64-apple-macosx/debug/cobble", ".build/debug/cobble"] {
-            let binary = root.appendingPathComponent(path)
-            if FileManager.default.isExecutableFile(atPath: binary.path) { return binary }
-        }
-        throw SmithError(code: "binary_not_found", message: "Built cobble executable not found.")
-    }
-
-    static func run(_ executable: URL, args: [String], home: String) async throws -> TestProcessOutput {
-        try await TestProcess.run(
-            executable: executable, arguments: args,
-            environment: ProcessInfo.processInfo.environment.merging(["HOME": home]) { _, new in new }
-        )
     }
 }

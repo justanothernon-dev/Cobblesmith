@@ -14,9 +14,8 @@ struct MailBodyAndAttachmentsAcceptanceTests {
     func getAndReadCompleteBucketedEmlxAndWrapUntrusted() async throws {
         let fixture = try buildBodyFixture()
         defer { fixture.cleanup() }
-        let harness = try await MailHostHarness(homeURL: fixture.homeURL)
-        try await harness.startHost()
-        defer { harness.stopHostSync() }
+        let harness = try await MailHostFixture.start(home: fixture.homeURL)
+        defer { harness.stop() }
 
         let byRowID = try await harness.run(["mail", "get", "V10:142529"], scopeToken: Self.workToken)
         #expect(byRowID.exitCode == 0)
@@ -52,9 +51,8 @@ struct MailBodyAndAttachmentsAcceptanceTests {
     func partialMissingThreadAndDraftsGet() async throws {
         let fixture = try buildBodyFixture()
         defer { fixture.cleanup() }
-        let harness = try await MailHostHarness(homeURL: fixture.homeURL)
-        try await harness.startHost()
-        defer { harness.stopHostSync() }
+        let harness = try await MailHostFixture.start(home: fixture.homeURL)
+        defer { harness.stop() }
 
         let partialRun = try await harness.run(["mail", "get", "V10:502"], scopeToken: Self.workToken)
         #expect(partialRun.exitCode == 0)
@@ -95,9 +93,8 @@ struct MailBodyAndAttachmentsAcceptanceTests {
     func attachmentsSaveInlineCachedUncachedAndSafety() async throws {
         let fixture = try buildBodyFixture()
         defer { fixture.cleanup() }
-        let harness = try await MailHostHarness(homeURL: fixture.homeURL)
-        try await harness.startHost()
-        defer { harness.stopHostSync() }
+        let harness = try await MailHostFixture.start(home: fixture.homeURL)
+        defer { harness.stop() }
 
         let exportDir = fixture.homeURL.appendingPathComponent("exports", isDirectory: true)
         try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)

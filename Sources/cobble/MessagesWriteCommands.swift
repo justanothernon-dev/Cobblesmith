@@ -3,7 +3,7 @@ import Foundation
 import SmithCore
 import CobbleMessages
 
-private struct WriteHostErrorEnvelope: Encodable, Sendable, SmithJSONModel {
+private struct SecondaryMessagesErrorEnvelope: Encodable, Sendable, SmithJSONModel {
     static let preservedFalseKeys: Set<String> = ["local", "retrySafe"]
     static let preservedEmptyArrayKeys: Set<String> = ["handles"]
     let error: SmithErrorPayload
@@ -105,7 +105,7 @@ struct WriteInvocation: Sendable {
     static func errorResult(for error: any Error) -> PermissionHostOneShotResult {
         let failure = error as? SmithError
             ?? SmithError(code: "write_host_error", message: error.localizedDescription)
-        let envelope = WriteHostErrorEnvelope(error: failure.payload)
+        let envelope = SecondaryMessagesErrorEnvelope(error: failure.payload)
         let stdout = (try? SmithJSON.encodeToString(envelope)) ?? "{}"
         return .init(exitCode: failure.exitCode.rawValue, stdout: Data((stdout + "\n").utf8), stderr: Data())
     }

@@ -1,3 +1,4 @@
+import SmithTestSupport
 import CobbleReminders
 import Foundation
 import SmithCore

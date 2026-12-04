@@ -1,3 +1,4 @@
+import SmithTestSupport
 import AppKit
 import ImageIO
 import Foundation
@@ -181,38 +182,9 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
     }
 
     private static func cli(_ args: [String], environment: [String: String]) async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                do {
-                    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-                        .deletingLastPathComponent().deletingLastPathComponent()
-                    let candidates = [
-                        root.appendingPathComponent(".build/debug/cobble"),
-                        root.appendingPathComponent(".build/arm64-apple-macosx/debug/cobble")
-                    ]
-                    let bin = candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
-                    guard let binary = bin else {
-                        throw SmithError(code: "missing_binary", message: "cobble debug binary not found")
-                    }
-                    let process = Process()
-                    process.executableURL = binary
-                    process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
-                    process.arguments = args
-                    let pipe = Pipe()
-                    process.standardOutput = pipe
-                    process.standardError = FileHandle.nullDevice
-                    try process.run()
-                    let output = pipe.fileHandleForReading.readDataToEndOfFile()
-                    process.waitUntilExit()
-                    guard process.terminationStatus == 0, let text = String(data: output, encoding: .utf8) else {
-                        throw SmithError(code: "cli_failed", message: "Exit \(process.terminationStatus)")
-                    }
-                    continuation.resume(returning: text)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        let output = try await TestCLI.run(TestCLI.executable(), args, environment: environment)
+        guard output.exitCode == 0 else { throw SmithError(code: "cli_failed", message: "Exit \(output.exitCode)") }
+        return output.stdout
     }
 }
 

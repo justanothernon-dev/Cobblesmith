@@ -17,9 +17,8 @@ struct MailBodyIndexAcceptanceTests {
     func syncCreatesZeroPlaintextProtectedIndexAndDoctorReports() async throws {
         let fixture = try buildIndexFixture()
         defer { fixture.cleanup() }
-        let harness = try await IndexHostHarness(homeURL: fixture.homeURL, indexKeyHex: Self.testKeyHex)
-        try await harness.startHost()
-        defer { harness.stopHostSync() }
+        let harness = try await MailHostFixture.start(home: fixture.homeURL, indexKey: Self.testKeyHex)
+        defer { harness.stop() }
 
         let directRefused = try await harness.run(["mail", "index", "status", "--direct"], scopeToken: Self.workToken)
         #expect(directRefused.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
@@ -57,9 +56,8 @@ struct MailBodyIndexAcceptanceTests {
     func fullBodySearchAndCrossAccountIsolation() async throws {
         let fixture = try buildIndexFixture()
         defer { fixture.cleanup() }
-        let harness = try await IndexHostHarness(homeURL: fixture.homeURL, indexKeyHex: Self.testKeyHex)
-        try await harness.startHost()
-        defer { harness.stopHostSync() }
+        let harness = try await MailHostFixture.start(home: fixture.homeURL, indexKey: Self.testKeyHex)
+        defer { harness.stop() }
 
         let syncRun = try await harness.run(["mail", "index", "sync"], scopeToken: Self.bothToken)
         #expect(syncRun.exitCode == 0)
@@ -100,9 +98,8 @@ struct MailBodyIndexAcceptanceTests {
     func incrementalPendingRetryAndStoreVersionAutoRebuild() async throws {
         let fixture = try buildIndexFixture()
         defer { fixture.cleanup() }
-        let harness = try await IndexHostHarness(homeURL: fixture.homeURL, indexKeyHex: Self.testKeyHex)
-        try await harness.startHost()
-        defer { harness.stopHostSync() }
+        let harness = try await MailHostFixture.start(home: fixture.homeURL, indexKey: Self.testKeyHex)
+        defer { harness.stop() }
 
         #expect((try await harness.run(["mail", "index", "sync"], scopeToken: Self.bothToken)).exitCode == 0)
         try writeLateEmlx(in: fixture, rowID: 903, body: "Late arrival solarbeacon payload.")
@@ -246,81 +243,5 @@ private extension MailBodyIndexAcceptanceTests {
     func decodeError(_ stdout: String) throws -> [String: Any] {
         let obj = try JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any]
         return try #require(obj?["error"] as? [String: Any])
-    }
-}
-
-private final class IndexHostHarness: @unchecked Sendable {
-    let binaryURL: URL
-    let homeURL: URL
-    let indexKeyHex: String?
-    let commit = "mail-index-acceptance-v2"
-    private var serverProcess: Process?
-
-    init(homeURL: URL, indexKeyHex: String?) async throws {
-        self.homeURL = homeURL
-        self.indexKeyHex = indexKeyHex
-        self.binaryURL = try await MailHostHarness.locateCobbleBinary()
-    }
-
-    deinit {
-        if let process = serverProcess, process.isRunning {
-            process.terminate()
-            process.waitUntilExit()
-        }
-    }
-
-    func startHost() async throws {
-        let process = Process()
-        process.executableURL = binaryURL
-        process.arguments = ["serve-host"]
-        process.environment = env(scopeToken: nil)
-        process.standardOutput = Pipe()
-        process.standardError = Pipe()
-        try process.run()
-        serverProcess = process
-        let socketURL = homeURL.appendingPathComponent(".local/state/cobble/permission-host.sock")
-        let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
-            if FileManager.default.fileExists(atPath: socketURL.path) { return }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        throw SmithError(code: "host_start_timeout", message: "Timed out waiting for Permission Host socket.")
-    }
-
-    func stopHostSync() {
-        if let process = serverProcess, process.isRunning {
-            process.terminate()
-            process.waitUntilExit()
-        }
-        serverProcess = nil
-    }
-
-    func stopHost() async {
-        _ = try? await run(["stop-host"], scopeToken: nil)
-        stopHostSync()
-    }
-
-    func run(_ arguments: [String], scopeToken: String?) async throws -> TestProcessOutput {
-        try await TestProcess.run(
-            executable: binaryURL,
-            arguments: arguments,
-            environment: env(scopeToken: scopeToken),
-            standardInput: .nullDevice
-        )
-    }
-
-    private func env(scopeToken: String?) -> [String: String] {
-        var vars = ProcessInfo.processInfo.environment
-        vars["HOME"] = homeURL.path
-        vars["COBBLE_BUILD_COMMIT"] = commit
-        vars.removeValue(forKey: "COBBLE_IN_PERMISSION_HOST")
-        vars.removeValue(forKey: "COBBLE_APP_BUNDLE")
-        if let indexKeyHex { vars["COBBLE_MAIL_TEST_INDEX_KEY"] = indexKeyHex }
-        if let scopeToken {
-            vars["COBBLE_SCOPE_TOKEN"] = scopeToken
-        } else {
-            vars.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
-        }
-        return vars
     }
 }

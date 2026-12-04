@@ -4,15 +4,15 @@ import Darwin
 import Foundation
 import SmithCore
 
-extension WriteHostPaths {
+extension SecondaryMessagesPaths {
     func record(
-        secondaries: [WriteHostProcessIdentity],
+        secondaries: [SecondaryMessagesProcessIdentity],
         at date: Date,
         primaryInstance: Bool = false,
         hostPid: Int32 = getpid(),
-        hostStartTime: Double? = LiveWriteHostRuntime.startTime(getpid())
+        hostStartTime: Double? = LiveSecondaryMessagesRuntime.startTime(getpid())
     ) throws {
-        let record = WriteHostStateRecord(
+        let record = SecondaryMessagesStateRecord(
             hostPid: hostPid,
             secondaryMessages: nil,
             updatedAt: ISO8601DateFormatter().string(from: date),
@@ -30,23 +30,23 @@ extension WriteHostPaths {
     }
 }
 
-public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
+public final class LiveSecondaryMessagesRuntime: SecondaryMessagesRuntime, @unchecked Sendable {
     /// Protects a newly launched secondary Messages instance during Beeper's brief launch-to-lease window.
     static let minimumOrphanAgeSeconds: TimeInterval = 5
 
-    private let paths: WriteHostPaths
+    private let paths: SecondaryMessagesPaths
     private let probe: MessagesProcessProbe
     private let ownedLock = NSLock()
     private var disposing = false
     private var journalNeedsWrite = false
-    private var ownedSecondaries: [WriteHostProcessIdentity] = []
+    private var ownedSecondaries: [SecondaryMessagesProcessIdentity] = []
 
-    public init(paths: WriteHostPaths = .default()) {
+    public init(paths: SecondaryMessagesPaths = .default()) {
         self.paths = paths
         self.probe = .live
     }
 
-    init(paths: WriteHostPaths, probe: MessagesProcessProbe) {
+    init(paths: SecondaryMessagesPaths, probe: MessagesProcessProbe) {
         self.paths = paths
         self.probe = probe
     }
@@ -129,7 +129,7 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
 
     public func sleep(milliseconds: Int) async throws { try await Task.sleep(for: .milliseconds(milliseconds)) }
 
-    public func listMessagesProcesses() -> [WriteHostProcessIdentity] {
+    public func listMessagesProcesses() -> [SecondaryMessagesProcessIdentity] {
         let state = try? paths.readState()
         let identities = (state?.ownedProcesses ?? []) + ownedLock.withLock { ownedSecondaries }
         let host = state.flatMap { state -> Int32? in
@@ -164,19 +164,25 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
         try terminateSecondaries()
     }
 
-    func terminateSecondaries(observedBeforeStop: [WriteHostProcessIdentity] = []) throws {
+    public func cleanSecondaries(
+        in state: SecondaryMessagesStateRecord, observedBeforeStop: [SecondaryMessagesProcessIdentity]
+    ) throws {
+        try terminateSecondaries(observedBeforeStop: observedBeforeStop)
+    }
+
+    func terminateSecondaries(observedBeforeStop: [SecondaryMessagesProcessIdentity] = []) throws {
         let owned = listMessagesProcesses().filter(\.isSecondaryMessagesInstance)
         let targets = owned + observedBeforeStop.filter { !owned.contains($0) }
         try terminate(targets)
     }
 
-    private func terminate(_ targets: [WriteHostProcessIdentity]) throws {
+    private func terminate(_ targets: [SecondaryMessagesProcessIdentity]) throws {
         let results = targets.map { terminateVerifiedProcess(pid: $0.pid, expectedStartTime: $0.startTimeEpochSeconds) }
         if results.contains(false) { throw POSIXError(.EBUSY) }
     }
 
     /// Reclaims journaled secondaries from a dead previous host only if no live owner currently holds their flock.
-    private func terminateRecoveredDeadHostSecondaries(_ targets: [WriteHostProcessIdentity]) throws {
+    private func terminateRecoveredDeadHostSecondaries(_ targets: [SecondaryMessagesProcessIdentity]) throws {
         let firstError = targets.compactMap {
             terminateUnlessLeased(
                 pid: $0.pid,
@@ -257,10 +263,10 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
 
     /// Secondary Messages instances launched by Beeper run with a non-`.regular` activation policy
     /// (such as `.accessory`, `.prohibited`, or LaunchServices' unattached `-1`) and an exclusive Beeper lock file.
-    func recordNewSecondary(excluding previous: Set<Int32>, persisted: [WriteHostProcessIdentity]) throws {
+    func recordNewSecondary(excluding previous: Set<Int32>, persisted: [SecondaryMessagesProcessIdentity]) throws {
         let hostPID = probe.currentPID()
         let known = persisted + ownedLock.withLock { ownedSecondaries }
-        let new = probe.runningApplications().compactMap { app -> WriteHostProcessIdentity? in
+        let new = probe.runningApplications().compactMap { app -> SecondaryMessagesProcessIdentity? in
             let alreadyKnown = known.contains {
                 $0.pid == app.pid && $0.startTimeEpochSeconds == app.startTimeEpochSeconds
             }
@@ -281,7 +287,7 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
         }
     }
 
-    private func writeJournal(secondaries: [WriteHostProcessIdentity]) throws {
+    private func writeJournal(secondaries: [SecondaryMessagesProcessIdentity]) throws {
         let hostPID = probe.currentPID()
         try paths.record(secondaries: secondaries, at: now(), hostPid: hostPID, hostStartTime: probe.startTime(hostPID))
     }
@@ -292,7 +298,7 @@ public final class LiveWriteHostRuntime: WriteHostRuntime, @unchecked Sendable {
     }
 }
 
-public extension LiveWriteHostRuntime {
+public extension LiveSecondaryMessagesRuntime {
     @MainActor
     static func restart() async throws {
         let bundle = RunningMessagesApplication.bundleIdentifier

@@ -3,22 +3,9 @@ import SmithCore
 import IMessage
 import PlatformSDK
 
-protocol MessagesWatchExtendedEngine: MessagesWatchEngine {
-    func startWatching(
-        onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
-        onWarning: @escaping @Sendable (String, String) -> Void,
-        onFatalError: @escaping @Sendable (String) -> Void
-    ) async throws -> @Sendable () async -> Void
-
-    func hydrateMultipartMessages(
-        conversationId: String,
-        messageGuid: String
-    ) async throws -> [EngineMessageSnapshot]
-}
-
 /// Live `MessagesWatchEngine` over Beeper's event watcher. Passive: it subscribes from the current database
 /// state and never calls `onThreadSelected`, so it sends no read receipts and changes no unread state.
-public struct LiveBeeperMessagesWatchEngine: MessagesWatchExtendedEngine {
+public struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
     private static let tapbackKeys = ["dislike", "emphasize", "question", "sticker", "heart", "laugh", "like"]
 
     private let stateDirectory: URL
@@ -32,13 +19,25 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchExtendedEngine {
         self.chatStore = chatStore
     }
 
+    public func currentMaxMessageRowId() throws -> Int64 {
+        try chatStore.currentMaxMessageRowId()
+    }
+
+    public func rowsAfter(rowId: Int64, conversationGuids: Set<String>?) throws -> [ReplayRowSnapshot] {
+        try chatStore.rowsAfter(rowId: rowId, conversationGuids: conversationGuids)
+    }
+
+    public func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64? {
+        try chatStore.unjoinedMinimumRowId(after: rowId)
+    }
+
     public func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void
     ) async throws -> @Sendable () async -> Void {
         try await startWatching(onEvent: onEvent, onWarning: { _, _ in }, onFatalError: { _ in })
     }
 
-    func startWatching(
+    public func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
         onWarning: @escaping @Sendable (String, String) -> Void,
         onFatalError: @escaping @Sendable (String) -> Void
@@ -82,7 +81,7 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchExtendedEngine {
     }
 
     /// Hydrates subject (`_-1`), primary (bare), and indexed (`_1`, `_2`, ...) parts for a SQLite row.
-    func hydrateMultipartMessages(
+    public func hydrateMultipartMessages(
         conversationId: String,
         messageGuid: String
     ) async throws -> [EngineMessageSnapshot] {
@@ -241,61 +240,5 @@ extension LiveBeeperMessagesWatchEngine {
             isDeleted: mapped.isDeleted,
             isAction: mapped.isAction
         )
-    }
-}
-
-/// Deterministic in-memory `MessagesWatchEngine` for passive NDJSON watch tests.
-public final class FixtureMessagesWatchEngine: MessagesWatchEngine, @unchecked Sendable {
-    private let lock = NSLock()
-    private var handler: (@Sendable (EngineWatchEvent) -> Void)?
-    private var conversations: [String: EngineConversationSnapshot]
-    private var hydratedMessages: [String: EngineMessageSnapshot]
-    private var preReadyEvents: [EngineWatchEvent]
-    private var stopCountValue = 0
-
-    public var stopCount: Int { lock.withLock { stopCountValue } }
-
-    public init(
-        conversations: [EngineConversationSnapshot] = [],
-        hydratedMessages: [EngineMessageSnapshot] = [],
-        preReadyEvents: [EngineWatchEvent] = []
-    ) {
-        self.conversations = Dictionary(uniqueKeysWithValues: conversations.map { ($0.id, $0) })
-        self.hydratedMessages = Dictionary(uniqueKeysWithValues: hydratedMessages.map { ($0.id, $0) })
-        self.preReadyEvents = preReadyEvents
-    }
-
-    public func startWatching(
-        onEvent: @escaping @Sendable (EngineWatchEvent) -> Void
-    ) async throws -> @Sendable () async -> Void {
-        let initial = lock.withLock { () -> [EngineWatchEvent] in
-            self.handler = onEvent
-            let queued = self.preReadyEvents
-            self.preReadyEvents = []
-            return queued
-        }
-        for event in initial {
-            onEvent(event)
-        }
-        return { [weak self] in
-            self?.lock.withLock {
-                self?.handler = nil
-                self?.stopCountValue += 1
-            }
-        }
-    }
-
-    public func sendLiveEvent(_ event: EngineWatchEvent) {
-        let active = lock.withLock { handler }
-        active?(event)
-    }
-
-    public func hydrateMessage(conversationId: String, messageGuid: String) async throws -> EngineMessageSnapshot? {
-        _ = conversationId
-        return lock.withLock { hydratedMessages[messageGuid] }
-    }
-
-    public func conversationSnapshot(conversationId: String) async throws -> EngineConversationSnapshot? {
-        lock.withLock { conversations[conversationId] }
     }
 }

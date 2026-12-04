@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Contacts
 import Foundation
 @testable import CobbleContacts

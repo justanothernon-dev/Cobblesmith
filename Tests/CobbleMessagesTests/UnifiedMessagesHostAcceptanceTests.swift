@@ -1,3 +1,4 @@
+import SmithTestSupport
 import Foundation
 import SmithCore
 import SmithIdentity
@@ -24,7 +25,7 @@ struct UnifiedMessagesHostAcceptanceTests {
         let watch = MessagesWatchBroadcaster(upstream: CountingWatchEngine())
         let coordinator = MessagesHostCoordinator(
             readEngine: readEngine, writeEngine: writeEngine, watchBroadcaster: watch,
-            contactResolver: resolver, runtime: FixtureWriteHostRuntime(), secondaryController: secondary
+            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime(), secondaryController: secondary
         )
 
         _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
@@ -67,7 +68,7 @@ struct UnifiedMessagesHostAcceptanceTests {
         let coordinator = MessagesHostCoordinator(
             readEngine: readEngine, writeEngine: SlowFixtureWriteEngine(delayMilliseconds: 10),
             watchBroadcaster: MessagesWatchBroadcaster(upstream: CountingWatchEngine()),
-            contactResolver: resolver, runtime: FixtureWriteHostRuntime(),
+            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime(),
             secondaryController: secondary, config: config
         )
 
@@ -112,7 +113,7 @@ struct UnifiedMessagesHostAcceptanceTests {
         let coordinator = MessagesHostCoordinator(
             readEngine: readEngine, writeEngine: SlowFixtureWriteEngine(delayMilliseconds: 10),
             watchBroadcaster: MessagesWatchBroadcaster(upstream: CountingWatchEngine()),
-            contactResolver: resolver, runtime: FixtureWriteHostRuntime(), secondaryController: secondary
+            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime(), secondaryController: secondary
         )
 
         _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
@@ -144,16 +145,17 @@ struct UnifiedMessagesHostAcceptanceTests {
                                                participants: [EngineParticipantSnapshot(handle: "+14155550941")])
         let convB = EngineConversationSnapshot(id: chatB, rowId: 2, timestamp: now,
                                                participants: [EngineParticipantSnapshot(handle: "+14155550942")])
+        let watchStore = FixtureMessagesWatchStore(
+            maxRowId: 20, rows: [ReplayRowSnapshot(rowId: 11, messageGuid: "m-11", conversationId: chatA)]
+        )
         let upstream = CountingWatchEngine(
+            store: watchStore,
             conversations: [convA, convB],
             hydratedMessages: [liveMsg(id: "m-11", row: 11, chat: chatA, handle: "+14155550941", text: "Replay A")]
         )
         let broadcaster = MessagesWatchBroadcaster(upstream: upstream)
-        let watchStore = FixtureMessagesWatchStore(
-            maxRowId: 20, rows: [ReplayRowSnapshot(rowId: 11, messageGuid: "m-11", conversationId: chatA)]
-        )
         let service = MessagesWatchService(
-            watchEngine: broadcaster, watchStore: watchStore,
+            watchEngine: broadcaster,
             readEngine: FixtureMessagesReadEngine(conversations: [convA, convB])
         )
         let (linesA, linesB, gateA, gateB) = (LineBucket(), LineBucket(), AsyncGate(), AsyncGate())
@@ -329,7 +331,8 @@ private final class SlowFixtureWriteEngine: MessagesWriteEngine, @unchecked Send
     func dispose() async throws {}
 }
 
-private final class CountingWatchEngine: MessagesWatchEngine, @unchecked Sendable {
+private final class CountingWatchEngine: WatchEngineFixture, @unchecked Sendable {
+    let store: FixtureMessagesWatchStore
     private let lock = NSLock()
     private var handler: (@Sendable (EngineWatchEvent) -> Void)?
     private let conversations: [String: EngineConversationSnapshot]
@@ -340,7 +343,9 @@ private final class CountingWatchEngine: MessagesWatchEngine, @unchecked Sendabl
     var startCount: Int { lock.withLock { starts } }
     var stopCount: Int { lock.withLock { stops } }
 
-    init(conversations: [EngineConversationSnapshot] = [], hydratedMessages: [EngineMessageSnapshot] = []) {
+    init(store: FixtureMessagesWatchStore = .init(), conversations: [EngineConversationSnapshot] = [],
+         hydratedMessages: [EngineMessageSnapshot] = []) {
+        self.store = store
         self.conversations = Dictionary(uniqueKeysWithValues: conversations.map { ($0.id, $0) })
         self.hydrated = Dictionary(uniqueKeysWithValues: hydratedMessages.map { ($0.id, $0) })
     }

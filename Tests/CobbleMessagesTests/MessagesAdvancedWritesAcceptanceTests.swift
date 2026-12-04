@@ -165,7 +165,7 @@ struct MessagesAdvancedWritesAcceptanceTests {
 
     @Test("cobble messages CLI exposes all 10 Wave C write verbs and enforces reply --file --text exit 2")
     func cliExposesAllWaveCWriteVerbs() async throws {
-        let binaryURL = try MessagesTestCLI.executable()
+        let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         for verb in [
@@ -220,7 +220,7 @@ private enum AdvancedWriteFixtures {
             writeEngine: engine,
             readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: FixtureWriteHostRuntime()
+            runtime: FixtureSecondaryMessagesRuntime()
         )
         return Harness(service: service, engine: engine)
     }
@@ -249,7 +249,7 @@ private enum AdvancedWriteFixtures {
             writeEngine: engine,
             readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: FixtureWriteHostRuntime()
+            runtime: FixtureSecondaryMessagesRuntime()
         )
         return Harness(service: service, engine: engine)
     }

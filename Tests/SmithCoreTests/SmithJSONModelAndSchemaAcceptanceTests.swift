@@ -33,7 +33,7 @@ struct SmithJSONModelAndSchemaAcceptanceTests {
             turns: [],
             extraTags: [],
             emptyNote: ""
-        )
+       )
         let envelope = SmithResponseEnvelope(meta: SmithMeta(command: "sample.check"), results: [sample])
         let compact = try SmithJSON.encodeToString(envelope)
         #expect(compact.contains("\"healthy\":false"))
@@ -59,14 +59,14 @@ struct SmithJSONModelAndSchemaAcceptanceTests {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
 
-        let compactRun = try await runCLI(binary, ["doctor", "--direct"], home: home.path)
+        let compactRun = try await TestCLI.runIsolated(binary, ["doctor", "--direct"], home: home.path)
         let compactObj = try JSONSerialization.jsonObject(with: Data(compactRun.stdout.utf8)) as? [String: Any]
         let compactMeta = compactObj?["meta"] as? [String: Any]
         let compactItem = (compactObj?["results"] as? [[String: Any]])?.first
         #expect(compactItem?["healthy"] is Bool)
         #expect(compactMeta?["warnings"] == nil)
 
-        let fullRun = try await runCLI(binary, ["doctor", "--direct", "--full"], home: home.path)
+        let fullRun = try await TestCLI.runIsolated(binary, ["doctor", "--direct", "--full"], home: home.path)
         let fullObj = try JSONSerialization.jsonObject(with: Data(fullRun.stdout.utf8)) as? [String: Any]
         let fullMeta = fullObj?["meta"] as? [String: Any]
         let fullItem = (fullObj?["results"] as? [[String: Any]])?.first
@@ -82,12 +82,12 @@ struct SmithJSONModelAndSchemaAcceptanceTests {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
 
-        let listRun = try await runCLI(binary, ["schema", "--list"], home: home.path)
+        let listRun = try await TestCLI.runIsolated(binary, ["schema", "--list"], home: home.path)
         #expect(listRun.exitCode == 0 && listRun.stdout.contains("scopes") && listRun.stdout.contains("doctor"))
 
         for target in [["schema", "config"], ["schema", "scopes"], ["schema", "doctor"],
                        ["schema", "messages", "unread"]] {
-            let output = try await runCLI(binary, target, home: home.path)
+            let output = try await TestCLI.runIsolated(binary, target, home: home.path)
             #expect(output.exitCode == 0, "Expected exit 0 for \(target)")
             #expect(!output.stdout.contains("@context"))
             let doc = try JSONSerialization.jsonObject(with: Data(output.stdout.utf8)) as? [String: Any]
@@ -100,17 +100,17 @@ struct SmithJSONModelAndSchemaAcceptanceTests {
     }
 
     private func assertDoctorAndScopesSchemaDetails(binary: URL, home: String) async throws {
-        let scopesOut = try await runCLI(binary, ["schema", "scopes"], home: home)
+        let scopesOut = try await TestCLI.runIsolated(binary, ["schema", "scopes"], home: home)
         let scopesDoc = try JSONSerialization.jsonObject(with: Data(scopesOut.stdout.utf8)) as? [String: Any]
         let scopesProps = scopesDoc?["properties"] as? [String: Any] ?? [:]
         #expect(scopesProps["version"] != nil && scopesProps["scopes"] != nil)
 
-        let doctorOut = try await runCLI(binary, ["schema", "doctor"], home: home)
+        let doctorOut = try await TestCLI.runIsolated(binary, ["schema", "doctor"], home: home)
         #expect(doctorOut.stdout.contains("\"healthy\""))
         #expect(doctorOut.stdout.contains("\"remediations\""))
         #expect(doctorOut.stdout.contains("\"default\""))
 
-        let unknown = try await runCLI(binary, ["schema", "nonexistent-target"], home: home)
+        let unknown = try await TestCLI.runIsolated(binary, ["schema", "nonexistent-target"], home: home)
         #expect(unknown.exitCode != 0 && unknown.stdout.contains("\"error\""))
     }
 
@@ -139,22 +139,10 @@ struct SmithJSONModelAndSchemaAcceptanceTests {
             executable: URL(fileURLWithPath: "/usr/bin/env"),
             arguments: ["swift", "build", "--product", "cobble"],
             workingDirectory: repoRoot
-        )
+       )
         for url in candidates where FileManager.default.isExecutableFile(atPath: url.path) {
             return url
         }
         throw SmithError(code: "binary_not_found", message: "Built cobble binary not found.")
-    }
-
-    private func runCLI(_ executable: URL, _ arguments: [String], home: String) async throws -> TestProcessOutput {
-        var env = ProcessInfo.processInfo.environment
-        env["HOME"] = home
-        env.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
-        return try await TestProcess.run(
-            executable: executable,
-            arguments: arguments,
-            environment: env,
-            standardInput: .nullDevice
-        )
     }
 }

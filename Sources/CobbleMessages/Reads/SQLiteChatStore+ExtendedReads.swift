@@ -29,6 +29,10 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
         }
     }
 
+    public func indexedConversationGuids(matching filter: IndexedSearchFilter) throws -> Set<String>? {
+        Set(try indexedSearchRows(matching: filter).rows.map(\.conversationGuid))
+    }
+
     public func indexedMessageGuids(matching filter: IndexedSearchFilter) throws -> [String]? {
         guard filter.hasMetadata else { return nil }
         guard filter.senderHandles?.isEmpty != true else { return [] }

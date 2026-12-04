@@ -3,7 +3,7 @@ import SmithCore
 import IMessage
 import PlatformSDK
 
-extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine, MessagesIdempotentMarkUnreadEngine {
+extension LiveBeeperMessagesWriteEngine {
     public func lookupMessage(conversationId: String, messageId: String) async throws -> EngineMessageSnapshot? {
         let platform: PlatformAPI
         let message: PlatformSDK.Message?
@@ -140,7 +140,7 @@ extension LiveBeeperMessagesWriteEngine: MessagesAdvancedWriteEngine, MessagesId
     }
 
     /// Idempotent user-facing `mark-unread`: skips if already unread, then verifies unread state in `chat.db`.
-    func markAsUnreadIfNeeded(conversationId: String) async throws {
+    public func markAsUnreadIfNeeded(conversationId: String) async throws {
         if try store.isConversationUnread(conversationId: conversationId) { return }
         try await perform { try await $0.markAsUnread(threadID: conversationId) }
         try await pollUntil(timeoutSeconds: 3, failureCode: "mark_unread_unconfirmed",
