@@ -29,6 +29,37 @@ struct ContactsCreateVerificationTests {
         #expect(output.results.first?.emails.map(\.value) == ["sample@fixture.example"])
     }
 
+    @Test("An address read back with empty strings for unset sub-fields verifies the created Contact Card")
+    func createVerifiesAddressWithEmptyUnsetSubFields() throws {
+        let address = ContactsPostalAddress(label: "home", street: "1 Sample Way", city: "Exampleville",
+                                            postalCode: "00000", country: "Fixtureland")
+        let service = ContactsService(repository: AlteringCreateRepository { card in
+            card.addresses = card.addresses.map {
+                ContactsPostalAddress(label: $0.label, street: $0.street, city: $0.city, state: $0.state,
+                                      postalCode: $0.postalCode, country: $0.country,
+                                      isoCountryCode: "", subLocality: "", subAdministrativeArea: "")
+            }
+        })
+        let output = try service.create(ContactsCreateRequest(givenName: "Sample", addresses: [address]))
+        #expect(output.results.first?.id == "contact-created-1")
+    }
+
+    @Test("Uppercase built-in phone and email labels verify when Contacts reads them back lowercased")
+    func createVerifiesUppercaseBuiltInLabels() throws {
+        let service = ContactsService(repository: AlteringCreateRepository { card in
+            card.phones = card.phones.map {
+                ContactsLabeledPhone(label: $0.label?.lowercased(), value: $0.value, normalized: $0.normalized)
+            }
+            card.emails = card.emails.map { ContactsLabeledValue(label: $0.label?.lowercased(), value: $0.value) }
+        })
+        let output = try service.create(ContactsCreateRequest(
+            givenName: "Sample",
+            phones: [ContactsLabeledValue(label: "WORK", value: "+1 202 555 0148")],
+            emails: [ContactsLabeledValue(label: "HOME", value: "sample@fixture.example")]
+        ))
+        #expect(output.results.first?.phones.first?.label == "work")
+    }
+
     @Test("Dry-run create previews the card without writing or reading back")
     func dryRunCreateIsUnchanged() throws {
         let repository = FixtureContactsRepository()
