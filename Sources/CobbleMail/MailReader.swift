@@ -55,6 +55,9 @@ public struct MailReader {
         var predicate = try MailPredicate(query.filters, contacts: contacts, drafts: operation.requiresDraft)
         let limit = try operation.applyTarget(to: &predicate, version: index.version)
         try constrainBody(&predicate, to: query.terms, in: index, accounts: accounts)
+        let files = MailLocalFiles(versionURL: index.url.deletingLastPathComponent().deletingLastPathComponent())
+        let verifying = Self.termsNeedingVerification(query.terms)
+        var verifiedBodies: [Int64: MailLocalMessage] = [:]
         let (result, attachments) = try index.read { database -> (MailReadResult, [MailIndexedAttachment]) in
             let reader = try MailQueries(database: database, accounts: accounts)
             let meta = MailResponseMeta(command: operation.command, indexFreshness: index.freshness(
@@ -65,21 +68,25 @@ public struct MailReader {
             case let .mailboxes(path): return (.mailboxes(meta, try reader.mailboxes(path: path)), [])
             case .threads: return (.threads(meta, try reader.threads()), [])
             default:
-                let emails = try reader.emails(predicate, version: index.version,
-                                               ascending: operation.oldestFirst, limit: limit)
+                let matched = try Self.matchingEmails(verifying, limit: limit, files: files) { batch, offset in
+                    try reader.emails(predicate, version: index.version, ascending: operation.oldestFirst,
+                                      limit: batch, offset: offset)
+                }
+                let emails = matched.emails
+                verifiedBodies = matched.bodies
                 if case .saveAttachment = operation, emails.count == 1, let email = emails.first {
                     return (.emails(meta, emails), try reader.attachments(for: email.rowID))
                 }
                 return (.emails(meta, emails), [])
             }
         }
-        guard case let .emails(meta, rawEmails) = result else { return result }
-        let files = MailLocalFiles(versionURL: index.url.deletingLastPathComponent().deletingLastPathComponent())
-        let emails = Self.verifyAmbiguousBodyTerms(query.terms, in: rawEmails, files: files)
+        guard case let .emails(meta, emails) = result else { return result }
         if operation.requiresSingleEmail { try Self.requireSingleEmail(emails) }
         switch operation {
         case .get, .read, .thread, .draft:
-            let withBodies = try emails.map { try Self.withBody($0, operation: operation, files: files) }
+            let withBodies = try emails.map {
+                try Self.withBody($0, operation: operation, files: files, decoded: verifiedBodies[$0.rowID])
+            }
             return .emails(meta, try resolveParticipants(in: withBodies))
         case let .saveAttachment(request):
             let receipt = try files.export(request, email: emails[0], indexed: attachments)
@@ -101,23 +108,42 @@ public struct MailReader {
                             .blob(try JSONEncoder().encode(rowIDs)))
     }
 
-    /// Confirms 3+-word phrases and >20-char prefixes against authorized local bodies to eliminate bigram false hits.
-    private static func verifyAmbiguousBodyTerms(
-        _ terms: [MailBodyTerm], in emails: [MailEmailItem], files: MailLocalFiles
-    ) -> [MailEmailItem] {
-        let needsCheck = terms.filter { term in
+    /// 3+-word phrases and >20-char prefixes need their bigram or prefix hits confirmed against the local body.
+    private static func termsNeedingVerification(_ terms: [MailBodyTerm]) -> [MailBodyTerm] {
+        terms.filter { term in
             switch term {
             case let .phrase(words): return words.count >= 3
             case let .prefix(prefix): return prefix.count > MailBodyTokens.maximumPrefix
             case .word: return false
             }
         }
-        guard !needsCheck.isEmpty else { return emails }
-        return emails.filter { email in
-            guard let buckets = try? files.buckets(for: email),
-                  let message = try? files.message(email, at: buckets) else { return false }
-            let combined = [message.content.subject, message.content.body].compactMap { $0 }.joined(separator: "\n")
-            return needsCheck.allSatisfy { MailBodyTokens.matches($0, in: combined) }
+    }
+
+    /// Fetches ordered candidate batches until `limit` Emails pass verification or the candidates run out,
+    /// keeping each accepted Email's decoded body so it is read only once. Metadata-only queries fetch once.
+    private static func matchingEmails(
+        _ verifying: [MailBodyTerm], limit: Int?, files: MailLocalFiles,
+        fetch: (_ batch: Int?, _ offset: Int) throws -> [MailEmailItem]
+    ) throws -> (emails: [MailEmailItem], bodies: [Int64: MailLocalMessage]) {
+        guard !verifying.isEmpty else { return (try fetch(limit, 0), [:]) }
+        let batch = limit.map { max($0, 50) }
+        var emails: [MailEmailItem] = []
+        var bodies: [Int64: MailLocalMessage] = [:]
+        var offset = 0
+        while true {
+            let candidates = try fetch(batch, offset)
+            for email in candidates {
+                guard let buckets = try? files.buckets(for: email),
+                      let message = try? files.message(email, at: buckets) else { continue }
+                let combined = [message.content.subject, message.content.body].compactMap { $0 }
+                    .joined(separator: "\n")
+                guard verifying.allSatisfy({ MailBodyTokens.matches($0, in: combined) }) else { continue }
+                emails.append(email)
+                bodies[email.rowID] = message
+                if let limit, emails.count == limit { return (emails, bodies) }
+            }
+            guard let batch, candidates.count == batch else { return (emails, bodies) }
+            offset += batch
         }
     }
 
@@ -133,9 +159,9 @@ public struct MailReader {
     }
 
     private static func withBody(
-        _ email: MailEmailItem, operation: MailOperation, files: MailLocalFiles
+        _ email: MailEmailItem, operation: MailOperation, files: MailLocalFiles, decoded: MailLocalMessage?
     ) throws -> MailEmailItem {
-        let message = try files.message(email, at: files.buckets(for: email))
+        let message = try decoded ?? files.message(email, at: files.buckets(for: email))
         let body = MailBody(content: message?.content, partial: message?.partial == true)
         if operation.requiresSingleEmail, message == nil { throw MailLocalError.bodyMissing }
         var updated = email

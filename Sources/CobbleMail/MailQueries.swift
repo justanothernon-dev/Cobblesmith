@@ -125,7 +125,7 @@ struct MailQueries {
     }
 
     func emails(_ predicate: MailPredicate, version: String, ascending: Bool = false,
-                limit: Int? = nil) throws -> [MailEmailItem] {
+                limit: Int? = nil, offset: Int = 0) throws -> [MailEmailItem] {
         let direction = ascending ? "ASC" : "DESC"
         return try query("""
         SELECT b.account, b.account_id, b.path, m.rowid AS id, m.flags, m.date_received,
@@ -139,8 +139,8 @@ struct MailQueries {
         LEFT JOIN addresses a ON a.rowid = m.sender
         LEFT JOIN summaries su ON su.rowid = m.summary
         LEFT JOIN message_global_data g ON g.rowid = m.global_message_id
-        WHERE \(predicate.sql) ORDER BY m.date_received \(direction), m.rowid \(direction) LIMIT ?
-        """, predicate.bindings + [.integer(Int64(limit ?? -1))]) { row in
+        WHERE \(predicate.sql) ORDER BY m.date_received \(direction), m.rowid \(direction) LIMIT ? OFFSET ?
+        """, predicate.bindings + [.integer(Int64(limit ?? -1)), .integer(Int64(offset))]) { row in
             let flags = row.int64("flags") ?? 0
             let participants = try JSONDecoder().decode([MailParticipant].self, from: row.data("people") ?? Data())
             let id = row.int64("id") ?? 0
