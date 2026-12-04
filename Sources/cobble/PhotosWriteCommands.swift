@@ -2,24 +2,14 @@ import ArgumentParser
 import SmithCore
 import CobblePhotos
 
-protocol PhotosWriteCommand: PhotosHostCommand, ScopeLevelDeclaring {
-    var dryRun: Bool { get }
-}
-
-extension PhotosWriteCommand {
-    var scopeLevel: String { "rw" }
-    var executionLane: PermissionHostWireRequest.Lane {
-        dryRun ? .concurrent : .writeLane(of: CobblePhotosDomain.descriptor)
-    }
-}
-
 extension PhotosCLI {
-    struct Import: PhotosWriteCommand {
+    struct Import: CobbleCommand {
         static let configuration = CommandConfiguration(
             commandName: "import",
             abstract: "Import Media Assets into the System Photo Library with automatic pairing and duplicate checks."
         )
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .write(to: CobblePhotosDomain.descriptor, dryRun: dryRun, rendered) }
         @OptionGroup var selection: LibraryOption
         @Argument(help: "Files or directories to import.") var paths: [String]
         @Option(help: "User Album UUID, path, or title to receive created Media Assets.") var album: String?
@@ -45,11 +35,15 @@ extension PhotosCLI {
         }
     }
 
-    struct Edit: PhotosWriteCommand {
+    struct Edit: CobbleCommand {
         static let configuration = CommandConfiguration(
             abstract: "Update Media Asset metadata in the System Photo Library."
         )
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute {
+            .write(to: CobblePhotosDomain.descriptor, dryRun: dryRun, rendered)
+                .runningLocally(when: requiresLocalValidation)
+        }
         @OptionGroup var selection: LibraryOption
         @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var ids: [String]
         @Option(help: "Unsupported in PhotoKit; use --caption instead.") var title: String?
@@ -104,9 +98,10 @@ extension PhotosCLI {
     }
 }
 
-struct PhotosAlbumCreate: PhotosWriteCommand {
+struct PhotosAlbumCreate: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "create", abstract: "Create a user Album.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .write(to: CobblePhotosDomain.descriptor, dryRun: dryRun, rendered) }
     @OptionGroup var selection: PhotosCLI.LibraryOption
     @Argument(help: "Title of the new user Album.") var title: String
     @Flag(help: "Preview creation without writing.") var dryRun = false
@@ -122,9 +117,10 @@ struct PhotosAlbumCreate: PhotosWriteCommand {
     }
 }
 
-struct PhotosAlbumAdd: PhotosWriteCommand {
+struct PhotosAlbumAdd: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "add", abstract: "Add Media Assets to a user Album.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .write(to: CobblePhotosDomain.descriptor, dryRun: dryRun, rendered) }
     @OptionGroup var selection: PhotosCLI.LibraryOption
     @Argument(help: "Target user Album UUID, path, or title.") var album: String
     @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var assetIDs: [String]
@@ -141,12 +137,13 @@ struct PhotosAlbumAdd: PhotosWriteCommand {
     }
 }
 
-struct PhotosAlbumRemove: PhotosWriteCommand {
+struct PhotosAlbumRemove: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "remove",
         abstract: "Remove Media Asset links from a user Album without deleting them from the library."
     )
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .write(to: CobblePhotosDomain.descriptor, dryRun: dryRun, rendered) }
     @OptionGroup var selection: PhotosCLI.LibraryOption
     @Argument(help: "Target user Album UUID, path, or title.") var album: String
     @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var assetIDs: [String]

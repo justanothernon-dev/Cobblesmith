@@ -44,18 +44,20 @@ struct CalendarCLI: ParsableCommand {
         }
     }
 
-    struct Calendars: CalendarCommand {
+    struct Calendars: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "List readable Calendars and Calendar Sources.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .calendar(self, execute) }
 
         func execute(_ service: CalendarService) throws -> CalendarReadOutput<CalendarInfo> {
             try service.calendars()
         }
     }
 
-    struct Events: CalendarCommand {
+    struct Events: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "List Events in an explicit date range.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .calendar(self, execute) }
         @OptionGroup var filters: Filters
         @Option(help: "Start date or ISO-8601 timestamp.")
         var from: String
@@ -67,9 +69,10 @@ struct CalendarCLI: ParsableCommand {
         }
     }
 
-    struct Today: CalendarCommand {
+    struct Today: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "List today's Events.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .calendar(self, execute) }
         @OptionGroup var filters: Filters
 
         func execute(_ service: CalendarService) throws -> CalendarReadOutput<CalendarEventSummary> {
@@ -77,9 +80,10 @@ struct CalendarCLI: ParsableCommand {
         }
     }
 
-    struct Tomorrow: CalendarCommand {
+    struct Tomorrow: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "List tomorrow's Events.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .calendar(self, execute) }
         @OptionGroup var filters: Filters
 
         func execute(_ service: CalendarService) throws -> CalendarReadOutput<CalendarEventSummary> {
@@ -87,9 +91,10 @@ struct CalendarCLI: ParsableCommand {
         }
     }
 
-    struct Week: CalendarCommand {
+    struct Week: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "List Events for seven days starting today.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .calendar(self, execute) }
         @OptionGroup var filters: Filters
 
         func execute(_ service: CalendarService) throws -> CalendarReadOutput<CalendarEventSummary> {
@@ -97,9 +102,10 @@ struct CalendarCLI: ParsableCommand {
         }
     }
 
-    struct Next: CalendarCommand {
+    struct Next: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "List Events for a number of days starting today.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .calendar(self, execute) }
         @OptionGroup var filters: Filters
         @Argument(help: "Number of days including today.")
         var days: Int
@@ -109,9 +115,10 @@ struct CalendarCLI: ParsableCommand {
         }
     }
 
-    struct Past: CalendarCommand {
+    struct Past: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "List Events for a number of days before today.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .calendar(self, execute) }
         @OptionGroup var filters: Filters
         @Argument(help: "Number of days before today.")
         var days: Int
@@ -121,11 +128,12 @@ struct CalendarCLI: ParsableCommand {
         }
     }
 
-    struct Search: CalendarCommand {
+    struct Search: CobbleCommand {
         static let configuration = CommandConfiguration(
             abstract: "Find Events by title, location, notes, or organizer and attendee names and emails."
         )
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .calendar(self, execute) }
         @OptionGroup var filters: Filters
         @Argument(help: "Text to find.")
         var query: String
@@ -139,9 +147,10 @@ struct CalendarCLI: ParsableCommand {
         }
     }
 
-    struct Get: CalendarCommand {
+    struct Get: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Read full Event details.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .calendar(self, execute) }
         @Argument(help: "Event or Occurrence ID from Calendar results.")
         var id: String
 
@@ -151,39 +160,33 @@ struct CalendarCLI: ParsableCommand {
     }
 }
 
-protocol CalendarCommand: WarmHostCommand {
-    associatedtype Item: Codable & Sendable & Equatable
-    func execute(_ service: CalendarService) throws -> CalendarReadOutput<Item>
-}
-
-protocol CalendarWriteCommand: CalendarCommand, ScopeLevelDeclaring where Item == CalendarWriteReceipt {
-    var dryRun: Bool { get }
-}
-
-extension CalendarWriteCommand {
-    var scopeLevel: String { "rw" }
-    var executionLane: PermissionHostWireRequest.Lane {
-        dryRun ? .concurrent : .writeLane(of: CobbleCalendarDomain.descriptor)
+extension CommandRoute {
+    /// A Calendar command; passing `dryRun` makes it a write on Calendar's Write Lane.
+    static func calendar<Item: Codable & Sendable & Equatable>(
+        _ command: some CobbleCommand, dryRun: Bool? = nil,
+        _ execute: @escaping (CalendarService) throws -> CalendarReadOutput<Item>
+    ) -> CommandRoute {
+        let body: Body = { _, _, host in
+            let result = try execute(CalendarCLI.service(host))
+            return try command.render(meta: result.meta, results: result.results, exitCode: result.exitCode)
+        }
+        guard let dryRun else { return .host(body) }
+        return .write(to: CobbleCalendarDomain.descriptor, dryRun: dryRun, body)
     }
 }
 
-extension CalendarCommand {
-    func rendered(
-        executionMode: DoctorExecutionMode,
-        environment: any SystemEnvironment,
-        host: WarmHostInvocation?
-    ) throws -> PermissionHostOneShotResult {
-        let service: CalendarService
-        if let host {
-            service = CalendarService(
-                store: host.services.calendarStore,
-                contactResolver: host.services.contactResolver,
-                config: host.context.config.calendar
-            )
-        } else {
-            service = try CalendarService(config: SmithConfigLoader.load().calendar)
-        }
-        let result = try execute(service)
-        return try render(meta: result.meta, results: result.results, exitCode: result.exitCode)
+extension CalendarCLI {
+    /// Calendar over the host's warm EventKit store and shared contact cache, or a fresh store in-process.
+    static func service(_ host: WarmHostInvocation?) throws -> CalendarService {
+        guard let host else { return try CalendarService(config: SmithConfigLoader.load().calendar) }
+        return CalendarService(
+            store: warmStore(host) ?? LiveEventKitCalendarStore(),
+            contactResolver: host.contactResolver,
+            config: host.context.config.calendar
+        )
+    }
+
+    static func warmStore(_ host: WarmHostInvocation?) -> LiveEventKitCalendarStore? {
+        host?.service(of: CobbleCalendarDomain.descriptor)
     }
 }

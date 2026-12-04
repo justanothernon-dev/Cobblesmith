@@ -3,7 +3,7 @@ import Foundation
 import SmithCore
 import CobbleTranscription
 
-struct Transcribe: WarmHostCommand {
+struct Transcribe: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "transcribe",
         abstract: "Transcribe local audio and video files, or a Voice Memo, on-device."
@@ -37,13 +37,8 @@ struct Transcribe: WarmHostCommand {
     var outDir: String?
 
     @OptionGroup var options: CobbleOptions
-
-    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
-
     /// Reading Voice Memos needs the Permission Host's grants; local files stay zero-permission.
-    var permissionRequirement: CommandPermissionRequirement {
-        memo == nil ? .zeroPermission : .requiresPermissionHost(.oneShot)
-    }
+    var route: CommandRoute { .host(rendered).runningLocally(when: memo == nil) }
 
     func validate() throws {
         if memo != nil, !files.isEmpty {

@@ -1,14 +1,16 @@
 import ArgumentParser
+import CobbleCalendar
 import SmithCore
 import SmithIdentity
 
-struct Doctor: WarmHostCommand {
+struct Doctor: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "doctor",
         abstract: "Inspect signing, privacy grants, and installed resources without prompting."
     )
 
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .host(rendered) }
 
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -23,13 +25,14 @@ struct Doctor: WarmHostCommand {
     }
 }
 
-struct Authorize: WarmHostCommand {
+struct Authorize: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "authorize",
         abstract: "Request Contacts, Calendars, Reminders, Photos, and Accessibility access interactively."
     )
 
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .host(rendered) }
 
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -44,8 +47,9 @@ struct Authorize: WarmHostCommand {
         let report: AuthorizeReport
         do {
             defer {
-                host?.services.contactResolver.invalidate()
-                host?.services.calendarStore.invalidate()
+                // Fresh grants change what the warm contact cache and EventKit store can see.
+                host?.contactResolver.invalidate()
+                CalendarCLI.warmStore(host)?.invalidate()
             }
             report = try service.authorize(executionMode: executionMode)
         }

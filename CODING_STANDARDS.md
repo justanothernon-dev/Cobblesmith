@@ -4,7 +4,7 @@ Judgement calls that code reviewers check in Cobblesmith alongside `AGENTS.md`, 
 
 ## Error translation at adapter boundaries
 
-- **Classify upstream errors where they originate.** Translate SQLite, AppleScript, TCC, write-host, and upstream Swift package failures into typed `SmithError` or module-owned error values inside the owning adapter (following `Sources/CobbleTranscription/LiveTSRPVoiceMemosStore.swift`). Avoid matching raw upstream or localized error wording inside shared models, services, or CLI commands.
+- **Classify upstream errors where they originate.** Translate SQLite, AppleScript, TCC, write-host, and upstream Swift package failures into typed `SmithError` or module-owned error values inside the owning adapter (following `Sources/CobbleTranscription/LiveTSRPVoiceMemosStore.swift`). Avoid matching raw upstream or localized error wording inside shared models, modules / facades, or CLI commands.
 - **Preserve truthful Write Receipts.** Once a write reaches Apple Messages, treat post-dispatch readback or transport failures as an Uncertain Write (`retrySafe: false`, non-zero exit) rather than converting them into pre-dispatch permission or retry-safe errors (`Sources/CobbleMessages/Writes/LiveBeeperMessagesEngine+Writes.swift`, `LiveBeeperMessagesEngine+AdvancedWrites.swift`).
 
 ## Human-shaped CLI, JSON, and Shipped Skills
@@ -20,7 +20,7 @@ Judgement calls that code reviewers check in Cobblesmith alongside `AGENTS.md`, 
 - **Serialize writes per Apple app domain (Write Lane).** Passive reads, `--dry-run` previews, and `watch` streams run concurrently without blocking; mutating commands serialize within their owning Apple app's **Write Lane** so writes to the same app never race, while writes targeting different Apple apps run in parallel.
 - **Keep locks short and non-blocking.** Never hold `NSLock` or `NSCondition` across async OS, IPC, or Accessibility awaits (`Sources/SmithCore/PermissionHostServer.swift`). Bound waits and drains explicitly so a stalled macOS call cannot freeze the Permission Host indefinitely.
 - **Write durable files atomically and fail closed.** Persist state and exports via atomic writes or temp-file-and-rename (`Sources/CobbleMessages/SecondaryInstance/LiveWriteHostRuntime.swift`, `Sources/CobbleTranscription/TranscriptExporter.swift`), and refuse writes into protected Apple containers or across symlink boundaries.
-- **One owner per shared helper or rule.** Extract repeated helpers and classification rules into one shared owner rather than copy-pasting them across commands, services, or test suites (for example, shared readback matching in `CobbleMessages` or CLI test runners across `Tests/`).
+- **One owner per shared helper or rule.** Extract repeated helpers and classification rules into one shared owner rather than copy-pasting them across commands, modules / facades, or test suites (for example, shared readback matching in `CobbleMessages` or CLI test runners across `Tests/`).
 
 ## Live verification on macOS
 

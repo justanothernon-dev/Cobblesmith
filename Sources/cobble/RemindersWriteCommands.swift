@@ -46,9 +46,10 @@ extension RemindersCLI {
         }
     }
 
-    struct Create: RemindersWriteCommandProtocol {
+    struct Create: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Create a Reminder.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Option(help: "Reminder title.") var title: String
         @Option(help: "Destination Reminder List title or UUID.") var list: String?
         @Option(help: "Account name.") var account: String?
@@ -90,9 +91,10 @@ extension RemindersCLI {
         }
     }
 
-    struct Update: RemindersWriteCommandProtocol {
+    struct Update: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Update an existing Reminder.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Reminder UUID, URI, or hex prefix.") var id: String?
         @Option(help: "Exact open Reminder title when omitting ID.") var title: String?
         @Option(help: "New title.") var newTitle: String?
@@ -155,9 +157,10 @@ extension RemindersCLI {
         }
     }
 
-    struct Complete: RemindersWriteCommandProtocol {
+    struct Complete: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Mark one or more Reminders completed.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Reminder IDs.") var ids: [String] = []
         @Option(help: "Exact open Reminder title when omitting IDs.") var title: String?
         @Option(help: "Scope --title lookup to this Reminder List.") var list: String?
@@ -167,9 +170,10 @@ extension RemindersCLI {
         }
     }
 
-    struct Uncomplete: RemindersWriteCommandProtocol {
+    struct Uncomplete: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Reopen one or more completed Reminders.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Reminder IDs.") var ids: [String] = []
         @Option(help: "Exact Reminder title when omitting IDs.") var title: String?
         @Option(help: "Scope --title lookup to this Reminder List.") var list: String?
@@ -181,9 +185,10 @@ extension RemindersCLI {
         }
     }
 
-    struct Delete: RemindersWriteCommandProtocol {
+    struct Delete: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Delete one or more Reminders.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Reminder IDs.") var ids: [String] = []
         @Option(help: "Exact open Reminder title when omitting IDs.") var title: String?
         @Option(help: "Scope --title lookup to this Reminder List.") var list: String?

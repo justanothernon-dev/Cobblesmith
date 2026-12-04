@@ -26,9 +26,10 @@ extension CalendarCLI {
         @Flag(help: "Preview the change without saving.") var dryRun = false
     }
 
-    struct Create: CalendarWriteCommand {
+    struct Create: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Create a Calendar Event.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .calendar(self, dryRun: dryRun, execute) }
         @OptionGroup var fields: WriteFields
         @Option(help: "Event title.") var title: String
         @Option(help: "ISO-8601 timestamp, or local date with --all-day.") var start: String
@@ -49,9 +50,10 @@ extension CalendarCLI {
         }
     }
 
-    struct Update: CalendarWriteCommand {
+    struct Update: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Update a Calendar Event or Occurrence.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .calendar(self, dryRun: dryRun, execute) }
         @OptionGroup var fields: WriteFields
         @Argument(help: "Event or Occurrence ID from Calendar results.") var id: String
         @Option(help: "Updated title.") var title: String?
@@ -72,9 +74,10 @@ extension CalendarCLI {
         }
     }
 
-    struct Delete: CalendarWriteCommand {
+    struct Delete: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Delete a Calendar Event or Occurrence.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .calendar(self, dryRun: dryRun, execute) }
         @Argument(help: "Event or Occurrence ID from Calendar results.") var id: String
         @Option(help: "Apply to this Occurrence or this and future Occurrences.") var span: CalendarSpan = .this
         @Flag(help: "Preview the Event and attendees without deleting.") var dryRun = false

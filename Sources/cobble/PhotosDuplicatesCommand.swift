@@ -3,10 +3,11 @@ import SmithCore
 import CobblePhotos
 
 extension PhotosCLI {
-    struct Duplicates: PhotosHostCommand {
+    struct Duplicates: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Audit duplicate Media Assets in a Photo Library.")
 
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .host(rendered).runningLocally(when: requiresLocalValidation) }
         @OptionGroup var selection: LibraryOption
         @Option(help: "Asset scope (personal by default, shared_album, or syndicated).")
         var scope: PhotoAssetScope = .personal

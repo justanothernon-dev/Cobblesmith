@@ -29,9 +29,10 @@ private struct ConversationArgument: ParsableArguments {
     }
 }
 
-struct Reply: HostedMessagesWriteCommand {
+struct Reply: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Reply to a Message in its thread.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesWrite(self, flags, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup private var recipient: ConversationArgument
     @OptionGroup private var guards: MessageContentGuards
@@ -76,25 +77,28 @@ struct ReactionArguments: ParsableArguments {
     }
 }
 
-struct React: HostedMessagesWriteCommand {
+struct React: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Add a reaction to a Message.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesWrite(self, flags, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var arguments: ReactionArguments
     func action(callerCwd: String) throws -> WriteAction { try arguments.action(adding: true) }
 }
 
-struct Unreact: HostedMessagesWriteCommand {
+struct Unreact: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Remove a reaction from a Message.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesWrite(self, flags, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var arguments: ReactionArguments
     func action(callerCwd: String) throws -> WriteAction { try arguments.action(adding: false) }
 }
 
-struct Edit: HostedMessagesWriteCommand {
+struct Edit: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Edit a sent Message.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesWrite(self, flags, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup private var recipient: ConversationArgument
     @OptionGroup private var accountGuard: AccountSelectionGuard
@@ -111,9 +115,10 @@ struct Edit: HostedMessagesWriteCommand {
     }
 }
 
-struct UndoSend: HostedMessagesWriteCommand {
+struct UndoSend: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Undo a sent Message.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesWrite(self, flags, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup private var recipient: ConversationArgument
     @OptionGroup private var accountGuard: AccountSelectionGuard
@@ -127,9 +132,10 @@ struct UndoSend: HostedMessagesWriteCommand {
     }
 }
 
-struct NotifyAnyway: HostedMessagesWriteCommand {
+struct NotifyAnyway: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Request notification delivery through Focus.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesWrite(self, flags, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup private var recipient: ConversationArgument
     @OptionGroup private var accountGuard: AccountSelectionGuard
@@ -157,56 +163,62 @@ enum BatchWriteVerb: String, Sendable {
     }
 }
 
-protocol BatchWriteCommand: HostedMessagesWriteCommand {
-    static var verb: BatchWriteVerb { get }
-    var accountGuard: AccountSelectionGuard { get }
-    var targets: [String] { get }
-}
-
-extension BatchWriteCommand {
-    func action(callerCwd: String) throws -> WriteAction {
+extension BatchWriteVerb {
+    func action(_ accountGuard: AccountSelectionGuard, targets: [String]) throws -> WriteAction {
         try accountGuard.check()
         guard !targets.isEmpty else {
             throw SmithError(code: "usage_error", message: "Specify at least one target.", exitCode: .usageError)
         }
-        return .batch(verb: Self.verb, targets: targets)
+        return .batch(verb: self, targets: targets)
     }
 }
 
-struct MarkRead: BatchWriteCommand {
+struct MarkRead: CobbleCommand {
     static let verb = BatchWriteVerb.markRead
     static let configuration = CommandConfiguration(abstract: "Mark Conversations as read.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesWrite(self, flags) { _ in try action() } }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
+
+    func action() throws -> WriteAction { try Self.verb.action(accountGuard, targets: targets) }
 }
 
-struct MarkUnread: BatchWriteCommand {
+struct MarkUnread: CobbleCommand {
     static let verb = BatchWriteVerb.markUnread
     static let configuration = CommandConfiguration(abstract: "Mark Conversations as unread.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesWrite(self, flags) { _ in try action() } }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
+
+    func action() throws -> WriteAction { try Self.verb.action(accountGuard, targets: targets) }
 }
 
-struct Mute: BatchWriteCommand {
+struct Mute: CobbleCommand {
     static let verb = BatchWriteVerb.mute
     static let configuration = CommandConfiguration(abstract: "Hide alerts for Conversations.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesWrite(self, flags) { _ in try action() } }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
+
+    func action() throws -> WriteAction { try Self.verb.action(accountGuard, targets: targets) }
 }
 
-struct Unmute: BatchWriteCommand {
+struct Unmute: CobbleCommand {
     static let verb = BatchWriteVerb.unmute
     static let configuration = CommandConfiguration(abstract: "Restore alerts for Conversations.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesWrite(self, flags) { _ in try action() } }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
+
+    func action() throws -> WriteAction { try Self.verb.action(accountGuard, targets: targets) }
 }
 
 struct UnsupportedMessagesWrite: CobbleCommand {
@@ -214,12 +226,14 @@ struct UnsupportedMessagesWrite: CobbleCommand {
         commandName: "rename-group", shouldDisplay: false,
         aliases: ["add-member", "remove-member", "leave-group", "group-photo", "schedule", "delete-for-me"]
     )
-    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
     @OptionGroup var options: CobbleOptions
     @Argument(parsing: .captureForPassthrough) var arguments: [String] = []
 
-    func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
-        -> PermissionHostOneShotResult {
-        WriteInvocation.errorResult(for: MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "This action"))
+    var route: CommandRoute {
+        .local { _, _ in
+            WriteInvocation.errorResult(
+                for: MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "This action")
+            )
+        }
     }
 }

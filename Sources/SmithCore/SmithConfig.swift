@@ -1,156 +1,29 @@
 import Foundation
 
-/// Messages-specific user defaults nested under `"messages"` in `~/.config/cobble/config.json`.
-public struct CobbleMessagesConfig: Codable, Sendable, Equatable {
-    public static let `default` = CobbleMessagesConfig()
-
-    public let autoMarkRead: Bool
-    public let defaultDryRun: Bool
-    public let writeHostIdleTimeout: String?
-    public let secondaryIdleTimeout: String
-    public let primaryInstance: Bool
-
-    public init(
-        autoMarkRead: Bool = true,
-        defaultDryRun: Bool = false,
-        writeHostIdleTimeout: String? = nil,
-        secondaryIdleTimeout: String = "30m",
-        primaryInstance: Bool = false
-    ) {
-        self.secondaryIdleTimeout = secondaryIdleTimeout
-        self.primaryInstance = primaryInstance
-        self.autoMarkRead = autoMarkRead
-        self.defaultDryRun = defaultDryRun
-        self.writeHostIdleTimeout = writeHostIdleTimeout
-    }
-
-    public var resolvedSecondaryIdleSeconds: Int? {
-        SmithDurationParser.seconds(secondaryIdleTimeout, fallback: 1800)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case secondaryIdleTimeout
-        case primaryInstance
-        case autoMarkRead
-        case defaultDryRun
-        case writeHostIdleTimeout
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let defaults = Self.default
-        secondaryIdleTimeout = try container.decodeIfPresent(String.self, forKey: .secondaryIdleTimeout)
-            ?? defaults.secondaryIdleTimeout
-        primaryInstance = try container.decodeIfPresent(Bool.self, forKey: .primaryInstance) ?? defaults.primaryInstance
-        self.autoMarkRead = try container.decodeIfPresent(Bool.self, forKey: .autoMarkRead) ?? defaults.autoMarkRead
-        self.defaultDryRun = try container.decodeIfPresent(Bool.self, forKey: .defaultDryRun) ?? defaults.defaultDryRun
-        self.writeHostIdleTimeout = try container.decodeIfPresent(String.self, forKey: .writeHostIdleTimeout)
-    }
-}
-
-/// Day of the week used in Calendar selection rules (`mon` through `sun`).
-public enum CalendarWeekday: String, Codable, Sendable, Equatable, CaseIterable, Hashable {
-    case mon
-    case tue
-    case wed
-    case thu
-    case fri
-    case sat
-    case sun
-
-    /// Matches `Foundation.Calendar.Component.weekday` (Sunday = 1 ... Saturday = 7).
-    public var calendarWeekdayNumber: Int {
-        switch self {
-        case .sun: 1
-        case .mon: 2
-        case .tue: 3
-        case .wed: 4
-        case .thu: 5
-        case .fri: 6
-        case .sat: 7
-        }
-    }
-}
-
-/// Configured Calendar selection entry under `"calendar.calendars"`.
-public struct CobbleCalendarSelectionRule: Codable, Sendable, Equatable {
-    public let title: String
-    public let source: String?
-    public let days: [CalendarWeekday]?
-
-    public init(title: String, source: String? = nil, days: [CalendarWeekday]? = nil) {
-        self.title = title
-        self.source = source
-        self.days = days
-    }
-}
-
-/// Configured default write target under `"calendar.defaultCalendar"` (string title or object with optional source).
-public struct CobbleCalendarDefaultTarget: Codable, Sendable, Equatable {
-    public let title: String
-    public let source: String?
-
-    public init(title: String, source: String? = nil) {
-        self.title = title
-        self.source = source
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case title
-        case source
-    }
-
-    public init(from decoder: Decoder) throws {
-        if let single = try? decoder.singleValueContainer(), let title = try? single.decode(String.self) {
-            self.title = title
-            self.source = nil
-            return
-        }
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = try container.decode(String.self, forKey: .title)
-        self.source = try container.decodeIfPresent(String.self, forKey: .source)
-    }
-}
-
-/// Calendar-specific user defaults nested under `"calendar"` in `~/.config/cobble/config.json`.
-public struct CobbleCalendarConfig: Codable, Sendable, Equatable {
-    public let calendars: [CobbleCalendarSelectionRule]?
-    public let defaultCalendar: CobbleCalendarDefaultTarget?
-
-    public init(
-        calendars: [CobbleCalendarSelectionRule]? = nil,
-        defaultCalendar: CobbleCalendarDefaultTarget? = nil
-    ) {
-        self.calendars = calendars
-        self.defaultCalendar = defaultCalendar
-    }
-}
-
 /// Persistent user configuration loaded from `~/.config/cobble/config.json`.
+/// Every top-level key outside the host's own settings belongs to the registered domain of that name.
 public struct SmithConfig: Codable, Sendable, Equatable {
     public static let `default` = SmithConfig()
 
     public let hostIdleTimeout: String?
     public let direct: Bool
     public let writeHostIdleSeconds: Int
-    public let messages: CobbleMessagesConfig
-    public let calendar: CobbleCalendarConfig?
     public let domainConfigs: [String: Data]
+    /// An idle timeout a registered domain's section still carries, set by `SmithConfigLoader`.
+    public let domainHostIdleTimeout: String?
 
     public init(
         direct: Bool = false,
         hostIdleTimeout: String? = nil,
         writeHostIdleSeconds: Int = 7200,
-        messages: CobbleMessagesConfig = .default,
-        calendar: CobbleCalendarConfig? = nil,
-        domainConfigs: [String: Data] = [:]
+        domainConfigs: [String: Data] = [:],
+        domainHostIdleTimeout: String? = nil
     ) {
         self.hostIdleTimeout = hostIdleTimeout
         self.direct = direct
         self.writeHostIdleSeconds = writeHostIdleSeconds
-        self.messages = messages
-        self.calendar = calendar
         self.domainConfigs = domainConfigs
+        self.domainHostIdleTimeout = domainHostIdleTimeout
     }
 
     public func domainConfig<T: Decodable>(_ type: T.Type, for id: String) -> T? {
@@ -158,8 +31,18 @@ public struct SmithConfig: Codable, Sendable, Equatable {
         return try? JSONDecoder().decode(T.self, from: data)
     }
 
+    /// A copy whose section for one domain is replaced by `value`.
+    public func settingDomainConfig(_ value: some Encodable, for id: String) -> SmithConfig {
+        var configs = domainConfigs
+        configs[id] = try? JSONEncoder().encode(value)
+        return SmithConfig(
+            direct: direct, hostIdleTimeout: hostIdleTimeout, writeHostIdleSeconds: writeHostIdleSeconds,
+            domainConfigs: configs, domainHostIdleTimeout: domainHostIdleTimeout
+        )
+    }
+
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case hostIdleTimeout, direct, writeHostIdleSeconds, messages, calendar
+        case hostIdleTimeout, direct, writeHostIdleSeconds
     }
 
     public init(from decoder: Decoder) throws {
@@ -171,14 +54,7 @@ public struct SmithConfig: Codable, Sendable, Equatable {
             Int.self,
             forKey: .writeHostIdleSeconds
         ) ?? defaults.writeHostIdleSeconds
-        self.messages = try container.decodeIfPresent(
-            CobbleMessagesConfig.self,
-            forKey: .messages
-        ) ?? defaults.messages
-        self.calendar = try container.decodeIfPresent(
-            CobbleCalendarConfig.self,
-            forKey: .calendar
-        )
+        self.domainHostIdleTimeout = nil
 
         let known = Set(CodingKeys.allCases.map(\.rawValue))
         let dynamic = try decoder.container(keyedBy: DynamicCodingKey.self)
@@ -198,8 +74,6 @@ public struct SmithConfig: Codable, Sendable, Equatable {
         try container.encodeIfPresent(hostIdleTimeout, forKey: .hostIdleTimeout)
         try container.encode(direct, forKey: .direct)
         try container.encode(writeHostIdleSeconds, forKey: .writeHostIdleSeconds)
-        try container.encode(messages, forKey: .messages)
-        try container.encodeIfPresent(calendar, forKey: .calendar)
 
         var dynamic = encoder.container(keyedBy: DynamicCodingKey.self)
         let decoder = JSONDecoder()
@@ -211,37 +85,23 @@ public struct SmithConfig: Codable, Sendable, Equatable {
         }
     }
 
-    /// Resolves effective idle timeout in seconds (`nil` when `writeHostIdleTimeout` is `"never"`).
-    /// Falls back to `writeHostIdleSeconds` when `writeHostIdleTimeout` is unset or unparseable;
-    /// `SmithConfigLoader.load` rejects unparseable values before they reach here.
-    public var resolvedWriteHostIdleSeconds: Int? {
-        SmithDurationParser.seconds(messages.writeHostIdleTimeout, fallback: writeHostIdleSeconds)
-    }
-
+    /// Resolves the effective host idle time in seconds (`nil` for `"never"`): `hostIdleTimeout`, then a
+    /// registered domain's own idle timeout, then `writeHostIdleSeconds`. `SmithConfigLoader.load` rejects
+    /// unparseable values before they reach here.
     public var resolvedHostIdleSeconds: Int? {
-        SmithDurationParser.seconds(hostIdleTimeout, fallback: resolvedWriteHostIdleSeconds)
+        SmithDurationParser.seconds(
+            hostIdleTimeout,
+            fallback: SmithDurationParser.seconds(domainHostIdleTimeout, fallback: writeHostIdleSeconds)
+        )
     }
 
-    public func applyingOverrides(
-        direct: Bool? = nil,
-        writeHostIdleSeconds: Int? = nil,
-        autoMarkRead: Bool? = nil,
-        defaultDryRun: Bool? = nil,
-        writeHostIdleTimeout: String? = nil
-    ) -> SmithConfig {
+    public func applyingOverrides(direct: Bool? = nil, writeHostIdleSeconds: Int? = nil) -> SmithConfig {
         SmithConfig(
             direct: direct ?? self.direct,
             hostIdleTimeout: hostIdleTimeout,
             writeHostIdleSeconds: writeHostIdleSeconds ?? self.writeHostIdleSeconds,
-            messages: CobbleMessagesConfig(
-                autoMarkRead: autoMarkRead ?? self.messages.autoMarkRead,
-                defaultDryRun: defaultDryRun ?? self.messages.defaultDryRun,
-                writeHostIdleTimeout: writeHostIdleTimeout ?? self.messages.writeHostIdleTimeout,
-                secondaryIdleTimeout: messages.secondaryIdleTimeout,
-                primaryInstance: messages.primaryInstance
-            ),
-            calendar: self.calendar,
-            domainConfigs: self.domainConfigs
+            domainConfigs: domainConfigs,
+            domainHostIdleTimeout: domainHostIdleTimeout
         )
     }
 }
@@ -277,93 +137,54 @@ public enum SmithConfigLoader {
             )
         }
 
-        let config: SmithConfig
+        let decoded: SmithConfig
         do {
-            config = try JSONDecoder().decode(SmithConfig.self, from: data)
+            decoded = try JSONDecoder().decode(SmithConfig.self, from: data)
         } catch {
-            throw SmithError(
-                code: "invalid_config",
-                message: "Malformed JSON configuration at \(targetURL.path): \(error.localizedDescription)",
-                exitCode: .usageError,
-                remediation: "Fix the JSON syntax in \(targetURL.path) or remove the file to use defaults."
-            )
+            throw SmithError.malformedConfig(at: targetURL, underlying: error)
         }
-        guard config.writeHostIdleSeconds >= 0 else {
+        guard decoded.writeHostIdleSeconds >= 0 else {
             throw SmithError(code: "invalid_config", message: "writeHostIdleSeconds must be nonnegative.",
                               exitCode: .usageError)
         }
-        try validateTimeouts(config, at: targetURL)
-        if let calendar = config.calendar {
-            try validateCalendar(calendar)
-        }
-        try validateRegisteredDomains(data: data, url: targetURL, registry: registry)
-        return config
+        try SmithDurationParser.validate(decoded.hostIdleTimeout, key: "hostIdleTimeout", at: targetURL)
+        let domainIdle = try validateRegisteredDomains(data: data, url: targetURL, registry: registry)
+        return SmithConfig(
+            direct: decoded.direct, hostIdleTimeout: decoded.hostIdleTimeout,
+            writeHostIdleSeconds: decoded.writeHostIdleSeconds, domainConfigs: decoded.domainConfigs,
+            domainHostIdleTimeout: domainIdle
+        )
     }
 
-    private static func validateTimeouts(_ config: SmithConfig, at url: URL) throws {
-        let timeouts = [("hostIdleTimeout", config.hostIdleTimeout),
-                        ("messages.writeHostIdleTimeout", config.messages.writeHostIdleTimeout),
-                        ("messages.secondaryIdleTimeout", config.messages.secondaryIdleTimeout)]
-        for (key, value) in timeouts {
-            guard let timeout = value, SmithDurationParser.idleTimeoutSeconds(timeout) == nil else { continue }
-            throw SmithError(
-                code: "invalid_config",
-                message: "Invalid \(key) \"\(timeout)\" in \(url.path).",
-                exitCode: .usageError,
-                remediation: "Use a duration such as 30s, 15m, 2h or 1d, or \"never\"."
-            )
-        }
-    }
-
-    private static func validateRegisteredDomains(data: Data, url: URL, registry: DomainRegistry) throws {
+    /// Runs each registered domain's own validation on its section and returns the first idle timeout one supplies.
+    private static func validateRegisteredDomains(data: Data, url: URL, registry: DomainRegistry) throws -> String? {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return
+            return nil
         }
+        var hostIdleTimeout: String?
         for descriptor in registry.allDescriptors() {
-            guard let validate = descriptor.validateConfig,
-                  let domainObject = root[descriptor.id] else {
-                continue
-            }
+            // An explicit `null` section means the same as leaving it out.
+            guard let domainObject = root[descriptor.id], !(domainObject is NSNull) else { continue }
             let domainData = try JSONSerialization.data(
                 withJSONObject: domainObject,
                 options: [.fragmentsAllowed, .sortedKeys]
             )
-            try validate(domainData, url)
+            try descriptor.validateConfig?(domainData, url)
+            hostIdleTimeout = hostIdleTimeout ?? descriptor.hostIdleTimeout?(domainData)
         }
+        return hostIdleTimeout
     }
+}
 
-    private static func validateCalendar(_ calendar: CobbleCalendarConfig) throws {
-        if let rules = calendar.calendars {
-            if rules.isEmpty {
-                throw invalidField("calendar.calendars", expected: "a non-empty list of Calendar rules")
-            }
-            for (index, rule) in rules.enumerated() {
-                let key = "calendar.calendars[\(index)]"
-                try validateCalendarTarget(title: rule.title, source: rule.source, key: key)
-                if rule.days?.isEmpty == true {
-                    throw invalidField(
-                        "\(key).days",
-                        expected: "a non-empty list of weekdays (mon through sun)"
-                    )
-                }
-            }
-        }
-        if let target = calendar.defaultCalendar {
-            try validateCalendarTarget(title: target.title, source: target.source, key: "calendar.defaultCalendar")
-        }
-    }
-
-    private static func validateCalendarTarget(title: String, source: String?, key: String) throws {
-        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw invalidField("\(key).title", expected: "a non-blank Calendar title")
-        }
-        if source?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
-            throw invalidField("\(key).source", expected: "a non-blank Calendar Source")
-        }
-    }
-
-    private static func invalidField(_ key: String, expected: String) -> SmithError {
-        SmithError(code: "invalid_config", message: "\(key) must be \(expected).", exitCode: .usageError)
+public extension SmithError {
+    /// The config file, or one domain's section of it, does not decode into its settings.
+    static func malformedConfig(at url: URL, underlying error: any Error) -> SmithError {
+        SmithError(
+            code: "invalid_config",
+            message: "Malformed JSON configuration at \(url.path): \(error.localizedDescription)",
+            exitCode: .usageError,
+            remediation: "Fix the JSON syntax in \(url.path) or remove the file to use defaults."
+        )
     }
 }
 
@@ -389,9 +210,21 @@ public enum SmithDurationParser {
         return overflow ? nil : IdleTimeout(seconds: product)
     }
 
-    fileprivate static func seconds(_ raw: String?, fallback: @autoclosure () -> Int?) -> Int? {
+    /// Seconds for a config duration, or `fallback` when the value is unset or unparseable.
+    public static func seconds(_ raw: String?, fallback: @autoclosure () -> Int?) -> Int? {
         guard let raw, let parsed = idleTimeoutSeconds(raw) else { return fallback() }
         return parsed.seconds
+    }
+
+    /// Throws `invalid_config` naming `key` when a set value is not a duration or `"never"`.
+    public static func validate(_ raw: String?, key: String, at url: URL) throws {
+        guard let raw, idleTimeoutSeconds(raw) == nil else { return }
+        throw SmithError(
+            code: "invalid_config",
+            message: "Invalid \(key) \"\(raw)\" in \(url.path).",
+            exitCode: .usageError,
+            remediation: "Use a duration such as 30s, 15m, 2h or 1d, or \"never\"."
+        )
     }
 
     private static let unitSeconds: [Character: Int] = ["s": 1, "m": 60, "h": 3600, "d": 86_400]

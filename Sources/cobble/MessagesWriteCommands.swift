@@ -18,9 +18,10 @@ struct MessagesWriteFlags: ParsableArguments {
     var primaryInstance = false
 }
 
-struct Send: HostedMessagesWriteCommand {
+struct Send: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "send", abstract: "Send text or a file.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesWrite(self, flags, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var guards: MessageContentGuards
     @Argument(help: "Conversation GUID, Handle or Contact Card name.") var target: String?
@@ -40,9 +41,10 @@ struct Send: HostedMessagesWriteCommand {
     }
 }
 
-struct New: HostedMessagesWriteCommand {
+struct New: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "new", abstract: "Start a Conversation.")
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesWrite(self, flags, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var guards: MessageContentGuards
     @Option(name: .customLong("to"), parsing: .upToNextOption, help: "Recipient Handles or Contact Card names.")

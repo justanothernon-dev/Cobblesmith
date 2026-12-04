@@ -23,28 +23,36 @@ struct OrphanReclamationCoreTests {
         )
     }
 
-    @Test("Doctor passively reports orphaned hidden Messages PIDs with a stop-host remediation")
-    func doctorReportsOrphanedHiddenMessagesPassively() throws {
+    private static func registry(reporting pids: [Int32]) -> DomainRegistry {
+        DomainRegistry(descriptors: [
+            DomainDescriptor(id: "mock_notes", inspectDiagnostics: { _, _ in
+                let steps = pids.isEmpty ? [] : ["Run cobble stop-host to reclaim PID \(pids[0])."]
+                return [DomainDoctorDiagnostic(key: "mockOrphans", payload: try? JSONEncoder().encode(pids),
+                                               remediations: steps)]
+            })
+        ])
+    }
+
+    @Test("Doctor passively reports a domain's orphaned processes with that domain's remediation")
+    func doctorReportsDomainOrphansPassively() throws {
         let environment = FixtureSystemEnvironment(snapshot: healthySnapshot())
 
         let degraded = try DoctorService(
-            environment: environment,
-            orphanedMessagesProvider: { [41_001] }
+            environment: environment, registry: Self.registry(reporting: [41_001])
         ).evaluate(executionMode: .permissionHost)
 
         #expect(!degraded.healthy)
-        #expect(degraded.orphanedMessagesPids == [41_001])
-        #expect(degraded.remediations.contains { $0.contains("41001") && $0.contains("cobble stop-host") })
+        #expect(degraded.diagnostic([Int32].self, forKey: "mockOrphans") == [41_001])
+        #expect(degraded.remediations == ["Run cobble stop-host to reclaim PID 41001."])
 
         let healthy = try DoctorService(
-            environment: environment,
-            orphanedMessagesProvider: { [] }
+            environment: environment, registry: Self.registry(reporting: [])
         ).evaluate(executionMode: .permissionHost)
 
         #expect(healthy.healthy)
-        #expect(healthy.orphanedMessagesPids.isEmpty)
+        #expect(healthy.diagnostic([Int32].self, forKey: "mockOrphans") == [])
         let json = try SmithJSON.encodeToString(healthy, preservingFalseFor: ["healthy"])
-        #expect(!json.contains("orphanedMessagesPids"))
+        #expect(!json.contains("mockOrphans"))
     }
 
     @Test("stop-host still runs orphan cleanup when the host state directory does not exist yet")

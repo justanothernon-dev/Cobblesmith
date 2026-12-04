@@ -62,9 +62,29 @@ struct Watch: CobbleStreamingCommand {
         let interrupt = WatchInterrupt()
         defer { interrupt.restore() }
         let exitCode = try MessagesAsyncBridge.run {
-            try await MessagesHostWiring().watchService.run(watchOptions, emit: emit) { await interrupt.wait() }
+            try await MessagesWarmService().watchService.run(watchOptions, emit: emit) { await interrupt.wait() }
         }
         return exitCode.rawValue
+    }
+}
+
+extension Watch {
+    /// `messages watch` is the one host stream; it joins the registered Messages domain's hooks and runs on
+    /// that domain's warm watch service.
+    static func registerStreamHandler(in registry: DomainRegistry = .shared) {
+        guard var descriptor = registry.descriptor(for: CobbleMessagesDomain.descriptor.id) else { return }
+        descriptor.hostHooks.streamHandler = { request, _, warmService, emit in
+            guard let watch = try Cobble.parseAsRoot(request.arguments) as? Watch else { return nil }
+            guard let service = warmService as? MessagesWarmService else {
+                throw SmithError(code: "unsupported_stream", message: "Unknown host stream.", exitCode: .usageError)
+            }
+            return try await service.watchService.run(watch.watchOptions(), emit: emit) {
+                // The server cancels the handler on peer EOF or host shutdown.
+                let signal = AsyncStream<Void> { _ in }
+                for await _ in signal {}
+            }.rawValue
+        }
+        registry.register(descriptor)
     }
 }
 

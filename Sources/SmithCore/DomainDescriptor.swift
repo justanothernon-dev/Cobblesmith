@@ -52,28 +52,43 @@ public struct DomainDoctorDiagnostic: Sendable, Equatable {
     }
 }
 
-/// Warm Permission Host hooks a registered domain contributes to neutral host startup.
-/// A handler returns `nil` when the request belongs to another domain.
-public struct DomainHostHooks: Sendable {
-    public typealias OneShotHandler = @Sendable (PermissionHostWireRequest, PermissionHostRequestContext)
-        async throws -> PermissionHostWireResponse?
-    public typealias StreamHandler = @Sendable (PermissionHostWireRequest, PermissionHostRequestContext,
-                                                @escaping @Sendable (String) -> Void) async throws -> Int32?
+/// What the Permission Host hands a domain when it builds that domain's warm service: the host-level
+/// services every domain shares, looked up by type so `SmithCore` needs none of their modules.
+public struct WarmHostServiceContext: Sendable {
+    private let services: [ObjectIdentifier: any Sendable]
 
-    public var oneShotHandler: OneShotHandler?
+    public init(sharedServices: [any Sendable] = []) {
+        var services: [ObjectIdentifier: any Sendable] = [:]
+        for service in sharedServices { services[ObjectIdentifier(type(of: service))] = service }
+        self.services = services
+    }
+
+    public func shared<T>(_ type: T.Type = T.self) -> T? {
+        services[ObjectIdentifier(type)] as? T
+    }
+}
+
+/// Permission Host hooks for what differs per domain beyond one-shot commands: streams and host lifecycle.
+/// Hooks that run inside the host receive the domain's own warm service.
+public struct DomainHostHooks: Sendable {
+    /// Returns `nil` when the stream belongs to another domain.
+    public typealias StreamHandler = @Sendable (
+        PermissionHostWireRequest, PermissionHostRequestContext, _ warmService: (any Sendable)?,
+        _ emit: @escaping @Sendable (String) -> Void
+    ) async throws -> Int32?
+
     public var streamHandler: StreamHandler?
-    public var onDispose: (@Sendable () async throws -> Void)?
-    public var onConfigReload: (@Sendable (SmithConfig) -> Void)?
+    public var onDispose: (@Sendable (_ warmService: (any Sendable)?) async throws -> Void)?
+    public var onConfigReload: (@Sendable (SmithConfig, _ warmService: (any Sendable)?) -> Void)?
+    /// Runs in the caller after a verified force-stop, when the host could not dispose itself.
     public var onForceCleanup: (@Sendable () throws -> Void)?
 
     public init(
-        oneShotHandler: OneShotHandler? = nil,
         streamHandler: StreamHandler? = nil,
-        onDispose: (@Sendable () async throws -> Void)? = nil,
-        onConfigReload: (@Sendable (SmithConfig) -> Void)? = nil,
+        onDispose: (@Sendable (_ warmService: (any Sendable)?) async throws -> Void)? = nil,
+        onConfigReload: (@Sendable (SmithConfig, _ warmService: (any Sendable)?) -> Void)? = nil,
         onForceCleanup: (@Sendable () throws -> Void)? = nil
     ) {
-        self.oneShotHandler = oneShotHandler
         self.streamHandler = streamHandler
         self.onDispose = onDispose
         self.onConfigReload = onConfigReload
@@ -92,9 +107,13 @@ public struct DomainDescriptor: Sendable {
     public let authorizePermissions: (@Sendable (DoctorExecutionMode, any SystemEnvironment) throws
         -> [DomainAuthorizeOutcome])?
     public let validateConfig: (@Sendable (Data, URL) throws -> Void)?
-    public let makeWarmService: (@Sendable () -> any Sendable)?
+    /// Reads an idle timeout this domain's config section still carries; the host honours it when the
+    /// top-level `hostIdleTimeout` is unset.
+    public let hostIdleTimeout: (@Sendable (Data) -> String?)?
+    /// Builds the one warm service this domain keeps alive inside the Permission Host.
+    public let makeWarmService: (@Sendable (WarmHostServiceContext) -> any Sendable)?
     public let inspectDiagnostics: (@Sendable (DoctorExecutionMode, any SystemEnvironment) -> [DomainDoctorDiagnostic])?
-    public var hostHooks = DomainHostHooks()
+    public var hostHooks: DomainHostHooks
 
     public init(
         id: String,
@@ -109,10 +128,12 @@ public struct DomainDescriptor: Sendable {
             DoctorExecutionMode, any SystemEnvironment
         ) throws -> [DomainAuthorizeOutcome])? = nil,
         validateConfig: (@Sendable (Data, URL) throws -> Void)? = nil,
-        makeWarmService: (@Sendable () -> any Sendable)? = nil,
+        hostIdleTimeout: (@Sendable (Data) -> String?)? = nil,
+        makeWarmService: (@Sendable (WarmHostServiceContext) -> any Sendable)? = nil,
         inspectDiagnostics: (@Sendable (
             DoctorExecutionMode, any SystemEnvironment
-        ) -> [DomainDoctorDiagnostic])? = nil
+        ) -> [DomainDoctorDiagnostic])? = nil,
+        hostHooks: DomainHostHooks = DomainHostHooks()
     ) {
         self.id = id
         self.writeLane = writeLane
@@ -122,8 +143,10 @@ public struct DomainDescriptor: Sendable {
         self.inspectPermissions = inspectPermissions
         self.authorizePermissions = authorizePermissions
         self.validateConfig = validateConfig
+        self.hostIdleTimeout = hostIdleTimeout
         self.makeWarmService = makeWarmService
         self.inspectDiagnostics = inspectDiagnostics
+        self.hostHooks = hostHooks
     }
 }
 

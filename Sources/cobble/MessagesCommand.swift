@@ -28,12 +28,13 @@ struct Messages: ParsableCommand {
 }
 
 /// Register the `thread` subcommand backed by `MessagesThread` (named to avoid shadowing `Foundation.Thread`).
-private struct ThreadRead: MessagesExtendedReadCommand {
+private struct ThreadRead: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "thread", abstract: MessagesThread.configuration.abstract
     )
     @OptionGroup var arguments: MessagesThread
     var options: CobbleOptions { arguments.options }
+    var route: CommandRoute { .messagesExtendedRead(self, read) }
     var read: @Sendable (MessagesExtendedReadService) async throws -> MessagesReadOutput<ConversationReadItem> {
         arguments.read
     }
@@ -70,42 +71,14 @@ enum MessagesReadVerb: String, Sendable {
     }
 }
 
-protocol MessagesReadCommand: HostedMessagesReadCommand {
-    static var verb: MessagesReadVerb { get }
-    var readOptions: MessagesReadOptions { get }
-}
-
-extension MessagesReadCommand {
-    func read(using host: MessagesHostWiring) async throws -> PermissionHostOneShotResult {
-        let options = readOptions
-        let output = try await host.coordinator.performRead { try await Self.verb.read($0, options: options) }
-        let meta = SmithMeta(
-            command: "messages \(Self.verb.rawValue)",
-            version: SmithCore.version,
-            commit: SmithCore.buildCommit,
-            contactsAccess: output.meta.contactsAccess,
-            partial: output.meta.partial,
-            warnings: output.meta.warnings,
-            nextCursor: output.meta.nextCursor,
-            automatedHidden: output.meta.automatedHidden
-        )
-        let envelope = SmithResponseEnvelope(meta: meta, results: output.results)
-        let text = try SmithJSON.encodeToString(envelope, full: self.options.full)
-        return PermissionHostOneShotResult(
-            exitCode: output.exitCode.rawValue,
-            stdout: Data((text + "\n").utf8),
-            stderr: Data()
-        )
-    }
-}
-
-struct MessagesUnread: MessagesReadCommand {
+struct MessagesUnread: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "unread",
         abstract: "Unread Conversations with their latest Turns."
     )
 
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesRead(self, Self.verb, readOptions) }
     @OptionGroup var window: MessagesWindowOptions
 
     @Flag(help: "Include every unread Conversation, not only the latest 15 or those active within 5 days.")
@@ -131,13 +104,14 @@ struct MessagesUnread: MessagesReadCommand {
     }
 }
 
-struct MessagesRecent: MessagesReadCommand {
+struct MessagesRecent: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "recent",
         abstract: "Recent Conversations, read or unread (15 by default)."
     )
 
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesRead(self, Self.verb, readOptions) }
     @OptionGroup var window: MessagesWindowOptions
 
     @Option(help: "Only Conversations and Turns at or after this time (20m, 12h, 3d, 2w, YYYY-MM-DD, ISO-8601).")
@@ -163,13 +137,14 @@ struct MessagesRecent: MessagesReadCommand {
     }
 }
 
-struct MessagesOwe: MessagesReadCommand {
+struct MessagesOwe: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "owe",
         abstract: "Conversations where someone else sent the newest Message (10 by default)."
     )
 
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesRead(self, Self.verb, readOptions) }
     @OptionGroup var window: MessagesWindowOptions
 
     @Flag(help: "Keep short codes, toll-free numbers, and business senders.")

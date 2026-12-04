@@ -199,7 +199,6 @@ public struct DoctorReport: Codable, Sendable, Equatable, SmithJSONModel {
     public let phoneNumberMetadataReady: Bool
     public let bundledSkills: [String]
     public let domainDiagnostics: [String: Data]
-    public let orphanedMessagesPids: [Int32]
     public let version: String
     public let commit: String
     public let healthy: Bool
@@ -209,7 +208,6 @@ public struct DoctorReport: Codable, Sendable, Equatable, SmithJSONModel {
         snapshot: SystemSnapshot,
         permissions: PermissionSummary? = nil,
         domainDiagnostics: [String: Data] = [:],
-        orphanedMessagesPids: [Int32] = [],
         version: String = SmithCore.version,
         commit: String = SmithCore.buildCommit,
         healthy: Bool,
@@ -225,7 +223,6 @@ public struct DoctorReport: Codable, Sendable, Equatable, SmithJSONModel {
         self.phoneNumberMetadataReady = snapshot.phoneNumberMetadataReady
         self.bundledSkills = snapshot.bundledSkills
         self.domainDiagnostics = domainDiagnostics
-        self.orphanedMessagesPids = orphanedMessagesPids
         self.version = version
         self.commit = commit
         self.healthy = healthy
@@ -247,7 +244,6 @@ public struct DoctorReport: Codable, Sendable, Equatable, SmithJSONModel {
         case permissions
         case phoneNumberMetadataReady
         case bundledSkills
-        case orphanedMessagesPids
         case version
         case commit
         case healthy
@@ -265,7 +261,6 @@ public struct DoctorReport: Codable, Sendable, Equatable, SmithJSONModel {
         permissions = try container.decode(PermissionSummary.self, forKey: .permissions)
         phoneNumberMetadataReady = try container.decode(Bool.self, forKey: .phoneNumberMetadataReady)
         bundledSkills = try container.decodeIfPresent([String].self, forKey: .bundledSkills) ?? []
-        orphanedMessagesPids = try container.decodeIfPresent([Int32].self, forKey: .orphanedMessagesPids) ?? []
         version = try container.decode(String.self, forKey: .version)
         commit = try container.decode(String.self, forKey: .commit)
         healthy = try container.decode(Bool.self, forKey: .healthy)
@@ -295,7 +290,6 @@ public struct DoctorReport: Codable, Sendable, Equatable, SmithJSONModel {
         try container.encode(permissions, forKey: .permissions)
         try container.encode(phoneNumberMetadataReady, forKey: .phoneNumberMetadataReady)
         try container.encode(bundledSkills, forKey: .bundledSkills)
-        try container.encode(orphanedMessagesPids, forKey: .orphanedMessagesPids)
         try container.encode(version, forKey: .version)
         try container.encode(commit, forKey: .commit)
         try container.encode(healthy, forKey: .healthy)

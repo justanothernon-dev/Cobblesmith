@@ -13,10 +13,11 @@ struct ContactsCLI: ParsableCommand {
 
     @OptionGroup var options: CobbleOptions
 
-    fileprivate struct Find: ContactsLeafCommand {
+    fileprivate struct Find: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Search Contact Cards.")
 
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .contacts(self, execute) }
         @Argument(help: "Name, organization, email address, or phone digits.") var query: String
         @Option(help: "Maximum cards per page (default: 25).") var limit: Int?
         @Option(help: "Continue from meta.nextCursor for the same query.") var cursor: String?
@@ -27,10 +28,11 @@ struct ContactsCLI: ParsableCommand {
         }
     }
 
-    fileprivate struct Get: ContactsLeafCommand {
+    fileprivate struct Get: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Read a full Contact Card by ID.")
 
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .contacts(self, execute) }
         @Argument(help: "Contact Card ID.") var id: String
 
         func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsFullCard> {
@@ -38,22 +40,24 @@ struct ContactsCLI: ParsableCommand {
         }
     }
 
-    fileprivate struct Duplicates: ContactsLeafCommand {
+    fileprivate struct Duplicates: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Find phone and email Handles shared by cards.")
 
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .contacts(self, execute) }
 
         func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsDuplicateGroup> {
             try service.duplicates()
         }
     }
 
-    fileprivate struct Create: ContactsWriteCommand {
+    fileprivate struct Create: CobbleCommand {
         static let configuration = CommandConfiguration(
             abstract: "Create a Contact Card after checking for duplicates."
         )
 
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .contacts(self, dryRun: dryRun, execute) }
         @OptionGroup var fields: ContactsScalarOptions
         @Option(help: "Repeatable [label:]phone.") var phone: [String] = []
         @Option(help: "Repeatable [label:]email.") var email: [String] = []
@@ -74,10 +78,11 @@ struct ContactsCLI: ParsableCommand {
         }
     }
 
-    fileprivate struct Update: ContactsWriteCommand {
+    fileprivate struct Update: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Update selected fields on a Contact Card.")
 
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .contacts(self, dryRun: dryRun, execute) }
         @OptionGroup var fields: ContactsScalarOptions
         @Argument(help: "Contact Card ID.") var id: String
         @Option(help: "Repeatable [label:]phone to add.") var addPhone: [String] = []
@@ -104,10 +109,11 @@ struct ContactsCLI: ParsableCommand {
         }
     }
 
-    fileprivate struct Delete: ContactsWriteCommand {
+    fileprivate struct Delete: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Delete a Contact Card by ID and verify removal.")
 
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .contacts(self, dryRun: dryRun, execute) }
         @Argument(help: "Contact Card ID.") var id: String
         @Flag(help: "Show the card to delete without saving.") var dryRun = false
 
@@ -127,30 +133,17 @@ private struct ContactsScalarOptions: ParsableArguments {
     @Option(help: "Contact note. Requires Apple's restricted notes entitlement.") var note: String?
 }
 
-private protocol ContactsLeafCommand: WarmHostCommand {
-    associatedtype Item: Codable & Sendable & Equatable
-
-    func execute(_ service: ContactsService) throws -> ContactsReadOutput<Item>
-}
-
-private protocol ContactsWriteCommand: ContactsLeafCommand, ScopeLevelDeclaring {
-    var dryRun: Bool { get }
-}
-
-extension ContactsWriteCommand {
-    var scopeLevel: String { "rw" }
-    var executionLane: PermissionHostWireRequest.Lane {
-        dryRun ? .concurrent : .writeLane(of: CobbleContactsDomain.descriptor)
-    }
-}
-
-extension ContactsLeafCommand {
-    func rendered(
-        executionMode: DoctorExecutionMode,
-        environment: any SystemEnvironment,
-        host: WarmHostInvocation?
-    ) throws -> PermissionHostOneShotResult {
-        let result = try execute(ContactsService(contactResolver: host?.services.contactResolver))
-        return try render(meta: result.meta, results: result.results, exitCode: result.exitCode)
+private extension CommandRoute {
+    /// A Contacts command over the host's shared contact cache; passing `dryRun` makes it a write.
+    static func contacts<Item: Codable & Sendable & Equatable>(
+        _ command: some CobbleCommand, dryRun: Bool? = nil,
+        _ execute: @escaping (ContactsService) throws -> ContactsReadOutput<Item>
+    ) -> CommandRoute {
+        let body: Body = { _, _, host in
+            let result = try execute(ContactsService(contactResolver: host?.contactResolver))
+            return try command.render(meta: result.meta, results: result.results, exitCode: result.exitCode)
+        }
+        guard let dryRun else { return .host(body) }
+        return .write(to: CobbleContactsDomain.descriptor, dryRun: dryRun, body)
     }
 }

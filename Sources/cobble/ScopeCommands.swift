@@ -12,13 +12,6 @@ struct ScopeCLI: ParsableCommand {
     @OptionGroup var options: CobbleOptions
 }
 
-/// Scope administration runs in-process for the owner; `CommandScope` refuses it to any Scope Token holder.
-protocol ScopeAdminCommand: CobbleCommand {}
-
-extension ScopeAdminCommand {
-    static var permissionRequirement: CommandPermissionRequirement { .zeroPermission }
-}
-
 struct ScopeCreatedResult: Encodable, Sendable {
     let name: String
     let token: String
@@ -107,12 +100,13 @@ enum ScopeMinting {
     }
 }
 
-struct ScopeCreate: ScopeAdminCommand {
+struct ScopeCreate: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "create", abstract: "Create a named scope and print its Scope Token once."
     )
 
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .local(rendered) }
     @Argument(help: "Scope name, such as agent-social.") var name: String
     @Option(help: "Grants as domain:level[:account1|account2], comma-separated.") var allow: String
     @Flag(help: "Replace an existing scope of the same name.") var force = false
@@ -126,12 +120,13 @@ struct ScopeCreate: ScopeAdminCommand {
     }
 }
 
-struct ScopeSetup: ScopeAdminCommand {
+struct ScopeSetup: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "setup", abstract: "Choose each domain's level interactively and print a new Scope Token once."
     )
 
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .local(rendered) }
     @Option(help: "Scope name; prompted when omitted.") var name: String?
     @Flag(help: "Replace an existing scope of the same name.") var force = false
 
@@ -160,12 +155,13 @@ struct ScopeSetup: ScopeAdminCommand {
     }
 }
 
-struct ScopeList: ScopeAdminCommand {
+struct ScopeList: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "list", abstract: "List scope names and grants; tokens are never shown again."
     )
 
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .local(rendered) }
 
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
         -> PermissionHostOneShotResult {
@@ -177,12 +173,13 @@ struct ScopeList: ScopeAdminCommand {
     }
 }
 
-struct ScopeRevoke: ScopeAdminCommand {
+struct ScopeRevoke: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "revoke", abstract: "Remove a scope so its Scope Token stops working."
     )
 
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .local(rendered) }
     @Argument(help: "Scope name to revoke.") var name: String
 
     func rendered(executionMode: DoctorExecutionMode, environment: any SystemEnvironment) throws
