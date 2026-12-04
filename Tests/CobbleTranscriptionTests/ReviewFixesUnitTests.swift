@@ -296,17 +296,21 @@ extension ReviewFixesUnitTests {
         let token = SmithSignalCleanup.register {}
         SmithSignalCleanup.unregister(token)
 
+        let (release, releaseLoad) = AsyncStream<Void>.makeStream()
         let load = CoalescedLoad<String> {
-            try await Task.sleep(for: .milliseconds(80))
+            for await _ in release { break }
             return "loaded"
         }
         let first = Task { try await load.value() }
         let second = Task { try await load.value() }
-        try await Task.sleep(for: .milliseconds(15))
+        while await load.waiterCount < 2 { await Task.yield() }
         first.cancel()
         await #expect(throws: CancellationError.self) {
             _ = try await first.value
         }
+        #expect(await load.waiterCount == 1)
+        #expect(await !load.isFinished)
+        releaseLoad.yield()
         #expect(try await second.value == "loaded")
     }
 
