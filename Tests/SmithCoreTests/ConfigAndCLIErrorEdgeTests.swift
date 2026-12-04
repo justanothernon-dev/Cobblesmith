@@ -5,7 +5,7 @@ import Synchronization
 import Testing
 
 @Suite("Config and CLI error edge cases")
-struct TranscriptionEdgeCaseTests {
+struct ConfigAndCLIErrorEdgeTests {
     @Test("LiveSystemEnvironment checks PhoneNumberKit metadata bundle without trapping")
     func phoneNumberMetadataBundleCheckReturnsFalseForEmptyApp() throws {
         let tempRoot = FileManager.default.temporaryDirectory
