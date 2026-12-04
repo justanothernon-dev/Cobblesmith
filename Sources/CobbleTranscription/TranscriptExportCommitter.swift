@@ -57,7 +57,10 @@ enum TranscriptExportCommitter {
                     }
                     continue
                 }
-                _ = Darwin.unlink(entry.destination.path)
+                if Darwin.unlink(entry.destination.path) != 0 && errno != ENOENT {
+                    let reason = String(cString: strerror(errno))
+                    unrestored.append("\(entry.destination.path) (could not remove the published file: \(reason))")
+                }
             } else if let backup = entry.backup {
                 _ = Darwin.unlink(backup.path)
             }
