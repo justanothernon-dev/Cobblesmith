@@ -61,7 +61,8 @@ public enum RemindersIdentifier {
 
     struct Query {
         let exact: String?
-        private let prefix: String
+        /// Uppercase hex digits, dashes removed; checked to be hex unless `exact` is set.
+        let prefix: String
 
         init(_ raw: String) throws {
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
