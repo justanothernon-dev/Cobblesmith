@@ -61,11 +61,10 @@ extension SQLiteChatStore {
                 throw SmithError(code: "message_not_found", message: "Freshness anchor missing from Conversation.",
                                  exitCode: .notFound, retrySafe: true, hint: "Read the Conversation again.")
             }
-            let formatter = ISO8601DateFormatter()
             return try connection.query(messageSQL, bindings: [.text(conversationId), .integer(anchor)]) { row in
-                let date = Date(timeIntervalSinceReferenceDate: (row.double(at: 1) ?? 0) / 1_000_000_000)
+                let date = MessagesFormatting.cocoaDate(row.int64(at: 1) ?? 0)
                 return SmithErrorMessagePreview(
-                    id: row.string(at: 0) ?? "", timestamp: formatter.string(from: date),
+                    id: row.string(at: 0) ?? "", timestamp: MessagesFormatting.timestampString(date),
                     sender: row.string(at: 2) ?? "", text: row.string(at: 3)
                 )
             }
