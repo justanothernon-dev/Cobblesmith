@@ -239,8 +239,22 @@ extension SchemaCatalog {
                 "command": SchemaBuilder.string(),
                 "complete": SchemaBuilder.boolean(),
                 "partial": SchemaBuilder.boolean(defaultFalse: true),
-                "calendarsRead": SchemaBuilder.array(items: SchemaBuilder.string()),
-                "calendarsSkipped": SchemaBuilder.array(items: SchemaBuilder.string()),
+                "calendarsRead": SchemaBuilder.array(items: SchemaBuilder.object(
+                    properties: [
+                        "id": SchemaBuilder.string(),
+                        "title": SchemaBuilder.string(),
+                        "source": SchemaBuilder.string("Calendar Source.")
+                    ],
+                    required: ["id", "title", "source"]
+                )),
+                "calendarsSkipped": SchemaBuilder.array(items: SchemaBuilder.object(
+                    properties: [
+                        "title": SchemaBuilder.string(),
+                        "source": SchemaBuilder.string("Calendar Source."),
+                        "reason": SchemaBuilder.string()
+                    ],
+                    required: ["title", "reason"]
+                )),
                 "warnings": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
                 "dryRun": SchemaBuilder.boolean(defaultFalse: true)
             ],
