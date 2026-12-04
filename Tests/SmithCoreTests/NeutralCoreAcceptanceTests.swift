@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import Synchronization
 import Testing
 
 @Suite("Neutral SmithCore Acceptance")
@@ -37,13 +38,14 @@ struct NeutralCoreAcceptanceTests {
         }
     }
 
-    @Test("SmithConfig and the wire protocol name no domain")
-    func configAndWireNameNoDomain() throws {
+    @Test("SmithConfig, the descriptor contract and the wire protocol name no domain")
+    func configDescriptorAndWireNameNoDomain() throws {
         let config = try source("SmithConfig.swift").lowercased()
         for word in ["messages", "calendar", "reminders", "contacts", "photos", "mail"] {
             #expect(!config.contains(word), "SmithConfig.swift still names \(word)")
         }
         #expect(try source("SmithConfig.swift").split(separator: "\n", omittingEmptySubsequences: false).count < 300)
+        #expect(!(try source("DomainDescriptor.swift")).contains("oneShotHandler"))
         #expect(!(try source("PermissionHostWireProtocol.swift")).contains("\"messages\""))
     }
 
@@ -70,5 +72,35 @@ struct NeutralCoreAcceptanceTests {
         #expect(try load(#"{"hostIdleTimeout": "5s", "mock_notes": {"idle": "4m"}}"#).resolvedHostIdleSeconds == 5)
         #expect(try load(#"{"mock_notes": {"idle": "never"}}"#).resolvedHostIdleSeconds == nil)
         #expect(try load(#"{"mock_notes": {"other": "x"}}"#).domainConfigs["mock_notes"] != nil)
+    }
+
+    @Test("A warm service is built from the host context and reaches the shared services it was handed")
+    func warmServiceReceivesSharedHostServices() {
+        let descriptor = DomainDescriptor(id: "mock_notes", makeWarmService: { context in
+            context.shared(String.self) ?? "missing"
+        })
+        let context = WarmHostServiceContext(sharedServices: ["hello"])
+        #expect(descriptor.makeWarmService?(context) as? String == "hello")
+        #expect(context.shared(Int.self) == nil)
+        #expect(WarmHostServiceContext().shared(String.self) == nil)
+    }
+
+    @Test("Lifecycle and stream hooks receive the domain's own warm service")
+    func hostHooksReceiveTheWarmService() async throws {
+        let seen = Mutex<[String]>([])
+        let hooks = DomainHostHooks(
+            streamHandler: { _, _, warm, emit in
+                emit(warm as? String ?? "none")
+                return 0
+            },
+            onDispose: { warm in seen.withLock { $0.append("dispose:\(warm as? String ?? "none")") } },
+            onConfigReload: { _, warm in seen.withLock { $0.append("reload:\(warm as? String ?? "none")") } }
+        )
+        let descriptor = DomainDescriptor(id: "mock_notes", makeWarmService: { _ in "warm" }, hostHooks: hooks)
+        let warm = descriptor.makeWarmService?(WarmHostServiceContext())
+
+        descriptor.hostHooks.onConfigReload?(.default, warm)
+        try await descriptor.hostHooks.onDispose?(warm)
+        #expect(seen.withLock { $0 } == ["reload:warm", "dispose:warm"])
     }
 }

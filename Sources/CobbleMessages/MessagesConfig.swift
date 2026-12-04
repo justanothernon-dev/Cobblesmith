@@ -37,9 +37,9 @@ public struct CobbleMessagesConfig: Codable, Sendable, Equatable {
         } catch {
             throw SmithError(
                 code: "invalid_config",
-                message: "Malformed messages configuration at \(url.path): \(error.localizedDescription)",
+                message: "Malformed JSON configuration at \(url.path): \(error.localizedDescription)",
                 exitCode: .usageError,
-                remediation: "Fix the messages section in \(url.path) or remove it to use defaults."
+                remediation: "Fix the JSON syntax in \(url.path) or remove the file to use defaults."
             )
         }
         try SmithDurationParser.validate(messages.writeHostIdleTimeout, key: "messages.writeHostIdleTimeout", at: url)

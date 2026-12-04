@@ -7,18 +7,6 @@ extension PhotoExportVariant: ExpressibleByArgument {}
 extension PhotoAssetScope: ExpressibleByArgument {}
 extension PhotoQuerySort: ExpressibleByArgument {}
 
-protocol PhotosHostCommand: WarmHostCommand {
-    var requiresLocalValidation: Bool { get }
-}
-
-extension PhotosHostCommand {
-    var permissionRequirement: CommandPermissionRequirement {
-        requiresLocalValidation ? .zeroPermission : Self.permissionRequirement
-    }
-
-    var requiresLocalValidation: Bool { false }
-}
-
 struct PhotosCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "photos",
@@ -37,9 +25,10 @@ struct PhotosCLI: ParsableCommand {
         }
     }
 
-    struct Libraries: PhotosHostCommand {
+    struct Libraries: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Discover Photo Library bundles.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .host(rendered) }
         @OptionGroup var selection: LibraryOption
         @Option(help: "Additional directory to search. Repeat for multiple roots.") var searchRoot: [String] = []
 
@@ -53,9 +42,10 @@ struct PhotosCLI: ParsableCommand {
         }
     }
 
-    struct Query: PhotosHostCommand {
+    struct Query: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Find Media Assets in a Photo Library.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .host(rendered) }
         @OptionGroup var selection: LibraryOption
         @Option(help: "Search filenames, titles, captions, keywords, and places.") var text: String?
         @Option(help: "Match a keyword.") var keyword: String?
@@ -100,9 +90,10 @@ struct PhotosCLI: ParsableCommand {
         }
     }
 
-    struct Get: PhotosHostCommand {
+    struct Get: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Read one Media Asset by identifier.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .host(rendered) }
         @OptionGroup var selection: LibraryOption
         @Argument(help: "Media Asset UUID or Photos local identifier.") var id: String
 
@@ -115,11 +106,12 @@ struct PhotosCLI: ParsableCommand {
         }
     }
 
-    struct Albums: PhotosHostCommand {
+    struct Albums: CobbleCommand {
         static let configuration = CommandConfiguration(
             abstract: "List user Albums and iCloud Shared Albums with paths and asset counts."
         )
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .host(rendered) }
         @OptionGroup var selection: LibraryOption
         @Flag(help: "Count hidden assets.") var includeHidden = false
 
@@ -133,7 +125,7 @@ struct PhotosCLI: ParsableCommand {
     }
 }
 
-extension PhotosHostCommand {
+extension CobbleCommand {
     func photosResponse<T>(_ output: PhotosOutput<T>) throws -> PermissionHostOneShotResult {
         try render(meta: output.meta, results: output.results, exitCode: output.exitCode)
     }

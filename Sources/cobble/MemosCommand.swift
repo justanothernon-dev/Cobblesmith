@@ -57,11 +57,12 @@ struct Memos: ParsableCommand {
         }
     }
 
-    struct List: WarmHostCommand {
+    struct List: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "List Voice Memos.")
 
         @OptionGroup var filters: Filters
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .host(rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -73,7 +74,7 @@ struct Memos: ParsableCommand {
         }
     }
 
-    struct Search: WarmHostCommand {
+    struct Search: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Search Voice Memos by title.")
 
         @Argument(help: "Text to find in recording titles.")
@@ -81,6 +82,7 @@ struct Memos: ParsableCommand {
 
         @OptionGroup var filters: Filters
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .host(rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -93,13 +95,14 @@ struct Memos: ParsableCommand {
         }
     }
 
-    struct Transcript: WarmHostCommand {
+    struct Transcript: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Read an embedded Apple transcript.")
 
         @Argument(help: "Recording ID or UUID.")
         var id: String
 
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .host(rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -111,7 +114,7 @@ struct Memos: ParsableCommand {
         }
     }
 
-    struct Export: WarmHostCommand {
+    struct Export: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Copy a recording's original audio file.")
 
         @Argument(help: "Recording ID or UUID.")
@@ -121,6 +124,7 @@ struct Memos: ParsableCommand {
         var out: String
 
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .host(rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,

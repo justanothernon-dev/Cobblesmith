@@ -13,11 +13,12 @@ extension PhotoPersonDetectionKind: ExpressibleByArgument {
 }
 
 extension PhotosCLI {
-    struct People: PhotosHostCommand {
+    struct People: CobbleCommand {
         static let configuration = CommandConfiguration(
             abstract: "List named Persons and optionally unnamed Face Clusters. Export face crops on request."
         )
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .host(rendered).runningLocally(when: requiresLocalValidation) }
         @OptionGroup var selection: LibraryOption
         @Flag(help: "Count hidden assets.") var includeHidden = false
         @Flag(help: "Include unnamed Face Clusters and sort by asset count.") var includeUnnamed = false

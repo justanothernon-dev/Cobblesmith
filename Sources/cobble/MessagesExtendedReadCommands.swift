@@ -3,28 +3,6 @@ import Foundation
 import SmithCore
 import CobbleMessages
 
-protocol MessagesExtendedReadCommand: HostedMessagesReadCommand {
-    associatedtype Item: Codable & Sendable & Equatable
-    var read: @Sendable (MessagesExtendedReadService) async throws -> MessagesReadOutput<Item> { get }
-}
-
-extension MessagesExtendedReadCommand {
-    func read(using host: MessagesHostWiring) async throws -> PermissionHostOneShotResult {
-        let output = try await read(host.extendedReads)
-        let meta = SmithMeta(
-            command: output.meta.command, version: SmithCore.version, commit: SmithCore.buildCommit,
-            contactsAccess: output.meta.contactsAccess, partial: output.meta.partial,
-            partialFailure: output.meta.partialFailure, warnings: output.meta.warnings,
-            nextCursor: output.meta.nextCursor, query: output.meta.query
-        )
-        let envelope = SmithResponseEnvelope(meta: meta, results: output.results)
-        let text = try SmithJSON.encodeToString(envelope, full: options.full)
-        return PermissionHostOneShotResult(
-            exitCode: output.exitCode.rawValue, stdout: Data((text + "\n").utf8), stderr: Data()
-        )
-    }
-}
-
 struct MessagesExtendedWindowOptions: ParsableArguments {
     @Option(help: "Include Messages at or after this time.")
     var since: String?
@@ -39,10 +17,11 @@ struct MessagesExtendedWindowOptions: ParsableArguments {
     var cursor: String?
 }
 
-struct MessagesThread: MessagesExtendedReadCommand {
+struct MessagesThread: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Read Turns in a Conversation.")
 
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesExtendedRead(self, read) }
     @OptionGroup var window: MessagesExtendedWindowOptions
 
     @Argument(help: "Conversation ID, Handle, or Contact Card name.")
@@ -66,10 +45,11 @@ struct MessagesThread: MessagesExtendedReadCommand {
     }
 }
 
-struct Search: MessagesExtendedReadCommand {
+struct Search: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Search Message text across Conversations.")
 
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesExtendedRead(self, read) }
     @OptionGroup var window: MessagesExtendedWindowOptions
 
     @Argument(help: "Case-insensitive text to find.")
@@ -93,10 +73,11 @@ struct Search: MessagesExtendedReadCommand {
     }
 }
 
-struct Who: MessagesExtendedReadCommand {
+struct Who: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Find Conversations for a Contact Card or Handle.")
 
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesExtendedRead(self, read) }
 
     @Argument(help: "Contact Card name or Handle.")
     var query: String

@@ -86,9 +86,9 @@ public struct CobbleCalendarConfig: Codable, Sendable, Equatable {
         } catch {
             throw SmithError(
                 code: "invalid_config",
-                message: "Malformed calendar configuration at \(url.path): \(error.localizedDescription)",
+                message: "Malformed JSON configuration at \(url.path): \(error.localizedDescription)",
                 exitCode: .usageError,
-                remediation: "Fix the calendar section in \(url.path) or remove it to use defaults."
+                remediation: "Fix the JSON syntax in \(url.path) or remove the file to use defaults."
             )
         }
         if let rules = calendar.calendars {

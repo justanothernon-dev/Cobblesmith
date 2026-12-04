@@ -101,7 +101,8 @@ public enum CobbleCalendarDomain {
             }
             return [DomainAuthorizeOutcome(promptedKey: "calendarsPrompted", wasPrompted: shouldPrompt)]
         },
-        validateConfig: CobbleCalendarConfig.validate
+        validateConfig: CobbleCalendarConfig.validate,
+        makeWarmService: { _ in LiveEventKitCalendarStore() }
     )
 
     public static func register(in registry: DomainRegistry = .shared) {

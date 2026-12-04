@@ -5,9 +5,10 @@ import SmithIdentity
 import CobbleReminders
 
 extension RemindersCLI {
-    struct GroupCreate: RemindersWriteCommandProtocol {
+    struct GroupCreate: CobbleCommand {
         static let configuration = CommandConfiguration(commandName: "group-create", abstract: "Create a List Group.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "List Group title.") var title: String
         @Option(help: "Account name.") var account: String?
         @Option(name: .customLong("list"), help: "Initial child Reminder List.") var lists: [String] = []
@@ -17,9 +18,10 @@ extension RemindersCLI {
         }
     }
 
-    struct GroupUpdate: RemindersWriteCommandProtocol {
+    struct GroupUpdate: CobbleCommand {
         static let configuration = CommandConfiguration(commandName: "group-update", abstract: "Update a List Group.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target List Group title or UUID.") var target: String
         @Option(help: "New title.") var title: String?
         @Option(name: .customLong("lists"), parsing: .upToNextOption, help: "Ordered child Reminder Lists.")
@@ -32,9 +34,10 @@ extension RemindersCLI {
         }
     }
 
-    struct GroupReorder: RemindersWriteCommandProtocol {
+    struct GroupReorder: CobbleCommand {
         static let configuration = CommandConfiguration(commandName: "group-reorder", abstract: "Reorder a List Group.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target List Group title or UUID.") var target: String
         @Option(help: "Account name.") var account: String?
         @OptionGroup var placement: PlacementFlags
@@ -46,9 +49,10 @@ extension RemindersCLI {
         }
     }
 
-    struct GroupDelete: RemindersWriteCommandProtocol {
+    struct GroupDelete: CobbleCommand {
         static let configuration = CommandConfiguration(commandName: "group-delete", abstract: "Delete a List Group.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target List Group title or UUID.") var target: String
         @Flag(help: "Delete contained Reminder Lists instead of preserving them.") var deleteLists = false
         @Flag(help: "Required when --delete-lists is set.") var force = false
@@ -110,9 +114,10 @@ extension RemindersCLI {
         )
     }
 
-    struct SLCreate: RemindersWriteCommandProtocol {
+    struct SLCreate: CobbleCommand {
         static let configuration = CommandConfiguration(commandName: "create", abstract: "Create a custom Smart List.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Smart List title.") var title: String
         @Option(help: "Account name.") var account: String?
         @OptionGroup var filter: SmartListFilterFlags
@@ -125,9 +130,10 @@ extension RemindersCLI {
         }
     }
 
-    struct SLUpdate: RemindersWriteCommandProtocol {
+    struct SLUpdate: CobbleCommand {
         static let configuration = CommandConfiguration(commandName: "update", abstract: "Update a custom Smart List.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Smart List title or UUID.") var target: String
         @Option(help: "New title.") var title: String?
         @OptionGroup var filter: SmartListFilterFlags
@@ -141,9 +147,10 @@ extension RemindersCLI {
         }
     }
 
-    struct SLDelete: RemindersWriteCommandProtocol {
+    struct SLDelete: CobbleCommand {
         static let configuration = CommandConfiguration(commandName: "delete", abstract: "Delete a custom Smart List.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Smart List title or UUID.") var target: String
         @Flag(help: "Preview without deleting.") var dryRun = false
         func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
@@ -151,9 +158,10 @@ extension RemindersCLI {
         }
     }
 
-    struct SLPin: RemindersWriteCommandProtocol {
+    struct SLPin: CobbleCommand {
         static let configuration = CommandConfiguration(commandName: "pin", abstract: "Pin a Smart List.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Smart List title or UUID.") var target: String
         @Flag(help: "Preview without pinning.") var dryRun = false
         func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
@@ -161,9 +169,10 @@ extension RemindersCLI {
         }
     }
 
-    struct SLUnpin: RemindersWriteCommandProtocol {
+    struct SLUnpin: CobbleCommand {
         static let configuration = CommandConfiguration(commandName: "unpin", abstract: "Unpin a Smart List.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Smart List title or UUID.") var target: String
         @Flag(help: "Preview without unpinning.") var dryRun = false
         func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
@@ -179,9 +188,10 @@ extension RemindersCLI {
         )
     }
 
-    struct TplCreate: RemindersWriteCommandProtocol {
+    struct TplCreate: CobbleCommand {
         static let configuration = CommandConfiguration(commandName: "create", abstract: "Save a list as a Template.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Template title.") var title: String
         @Option(help: "Source Reminder List title or UUID.") var fromList: String
         @Option(help: "Account name.") var account: String?
@@ -191,9 +201,10 @@ extension RemindersCLI {
         }
     }
 
-    struct TplApply: RemindersWriteCommandProtocol {
+    struct TplApply: CobbleCommand {
         static let configuration = CommandConfiguration(commandName: "apply", abstract: "Create a list from Template.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Template title or UUID.") var target: String
         @Option(help: "New Reminder List title.") var toList: String
         @Option(help: "Account name.") var account: String?
@@ -203,9 +214,10 @@ extension RemindersCLI {
         }
     }
 
-    struct TplDelete: RemindersWriteCommandProtocol {
+    struct TplDelete: CobbleCommand {
         static let configuration = CommandConfiguration(commandName: "delete", abstract: "Delete a Template.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Template title or UUID.") var target: String
         @Flag(help: "Preview without deleting.") var dryRun = false
         func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
@@ -213,9 +225,10 @@ extension RemindersCLI {
         }
     }
 
-    struct Restore: RemindersWriteCommandProtocol {
+    struct Restore: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Restore a Recently Deleted Reminder.")
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Deleted Reminder UUID.") var id: String
         @Option(help: "Destination Reminder List title or UUID.") var toList: String
         @Option(help: "Account name.") var account: String?
@@ -225,15 +238,14 @@ extension RemindersCLI {
         }
     }
 
-    struct ReapSmoke: WarmHostCommand, ScopeLevelDeclaring {
+    struct ReapSmoke: CobbleCommand {
         static let configuration = CommandConfiguration(
             commandName: "reap-smoke",
             abstract: "Remove orphaned cobble-ci-smoke-* disposable test containers.",
             shouldDisplay: false
         )
-        var scopeLevel: String { "rw" }
-        var executionLane: PermissionHostWireRequest.Lane { .writeLane(of: CobbleRemindersDomain.descriptor) }
         @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .write(to: CobbleRemindersDomain.descriptor, dryRun: false, rendered) }
         @Option(help: "Disposable smoke prefix (must begin with cobble-ci-smoke-).")
         var prefix: String = RemindersSmokeReaper.requiredPrefix
 
@@ -242,13 +254,7 @@ extension RemindersCLI {
             environment: any SystemEnvironment,
             host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
-            let config = try host?.context.config ?? SmithConfigLoader.load()
-            let service = RemindersWriteService(
-                actor: host?.services.remindersActor ?? RemindersSerialActor(),
-                contactResolver: host?.services.contactResolver,
-                config: config.reminders
-            )
-            let report = try await service.reapSmokeOrphans(prefix: prefix)
+            let report = try await RemindersCLI.writeService(host).reapSmokeOrphans(prefix: prefix)
             return try render(
                 meta: RemindersMeta(command: "reminders reap-smoke"),
                 results: [report],

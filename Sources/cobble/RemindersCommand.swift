@@ -21,50 +21,49 @@ struct RemindersCLI: ParsableCommand {
     )
 }
 
-protocol RemindersReadCommandProtocol: WarmHostCommand {
-    associatedtype Item: Codable & Sendable & Equatable
-    func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<Item>
-}
+extension CommandRoute {
+    static func remindersRead<Item: Codable & Sendable & Equatable>(
+        _ command: some CobbleCommand,
+        _ execute: @escaping (RemindersReadService) throws -> RemindersReadOutput<Item>
+    ) -> CommandRoute {
+        .host { _, _, host in
+            let result = try execute(RemindersCLI.readService(host))
+            return try command.render(meta: result.meta, results: result.results, exitCode: result.exitCode)
+        }
+    }
 
-extension RemindersReadCommandProtocol {
-    func rendered(
-        executionMode: DoctorExecutionMode,
-        environment: any SystemEnvironment,
-        host: WarmHostInvocation?
-    ) throws -> PermissionHostOneShotResult {
-        let config = try host?.context.config ?? SmithConfigLoader.load()
-        let service = RemindersReadService(
-            actor: host?.services.remindersActor ?? RemindersSerialActor(),
-            config: config.reminders
-        )
-        let result = try execute(service)
-        return try render(meta: result.meta, results: result.results, exitCode: result.exitCode)
+    /// A Reminders write: a dry run stays concurrent, a real write queues on the Reminders Write Lane.
+    static func remindersWrite(
+        _ command: some CobbleCommand, dryRun: Bool,
+        _ execute: @escaping (RemindersWriteService, WarmHostInvocation?) async throws -> RemindersWriteOutput
+    ) -> CommandRoute {
+        .write(to: CobbleRemindersDomain.descriptor, dryRun: dryRun) { _, _, host in
+            let result = try await execute(RemindersCLI.writeService(host), host)
+            return try command.render(meta: result.meta, results: result.results, exitCode: result.exitCode)
+        }
     }
 }
 
-protocol RemindersWriteCommandProtocol: WarmHostCommand, ScopeLevelDeclaring {
-    var dryRun: Bool { get }
-    func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput
-}
-
-extension RemindersWriteCommandProtocol {
-    var scopeLevel: String { "rw" }
-    var executionLane: PermissionHostWireRequest.Lane {
-        dryRun ? .concurrent : .writeLane(of: CobbleRemindersDomain.descriptor)
+extension RemindersCLI {
+    /// Reminders reads on the host's warm serial actor, or a fresh actor in-process.
+    static func readService(_ host: WarmHostInvocation?) throws -> RemindersReadService {
+        RemindersReadService(actor: actor(host), config: try config(host).reminders)
     }
 
-    func rendered(
-        executionMode: DoctorExecutionMode,
-        environment: any SystemEnvironment,
-        host: WarmHostInvocation?
-    ) async throws -> PermissionHostOneShotResult {
-        let config = try host?.context.config ?? SmithConfigLoader.load()
-        let service = RemindersWriteService(
-            actor: host?.services.remindersActor ?? RemindersSerialActor(),
-            contactResolver: host?.services.contactResolver ?? ContactResolver(preferTargetedEmailLookups: false),
-            config: config.reminders
+    /// Reminders writes on the host's warm serial actor and shared contact cache, or fresh ones in-process.
+    static func writeService(_ host: WarmHostInvocation?) throws -> RemindersWriteService {
+        RemindersWriteService(
+            actor: actor(host),
+            contactResolver: host?.contactResolver ?? ContactResolver(preferTargetedEmailLookups: false),
+            config: try config(host).reminders
         )
-        let result = try await execute(service, host: host)
-        return try render(meta: result.meta, results: result.results, exitCode: result.exitCode)
+    }
+
+    private static func actor(_ host: WarmHostInvocation?) -> RemindersSerialActor {
+        host?.service(of: CobbleRemindersDomain.descriptor) ?? RemindersSerialActor()
+    }
+
+    private static func config(_ host: WarmHostInvocation?) throws -> SmithConfig {
+        try host?.context.config ?? SmithConfigLoader.load()
     }
 }

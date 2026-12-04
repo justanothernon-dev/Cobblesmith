@@ -14,9 +14,8 @@ struct SchemaCommand: CobbleCommand {
         abstract: "Emit JSON Schema Draft 2020-12 documents for config, scopes, and command outputs."
     )
 
-    static let permissionRequirement: CommandPermissionRequirement = .zeroPermission
-
     @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .local(rendered) }
 
     @Flag(name: .long, help: "List available schema targets.")
     var list = false

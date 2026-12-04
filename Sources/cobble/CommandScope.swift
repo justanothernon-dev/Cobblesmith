@@ -2,11 +2,6 @@ import ArgumentParser
 import Foundation
 import SmithCore
 
-/// A command on a custom capability ladder names the rung it needs; other commands derive `r` or `rw`.
-protocol ScopeLevelDeclaring {
-    var scopeLevel: String { get }
-}
-
 /// Maps a parsed command onto its domain, capability rung and account for Scope Token and `--direct` checks.
 enum CommandScope {
     /// The registered domain owning this invocation, named by its top-level subcommand.
@@ -20,16 +15,13 @@ enum CommandScope {
     static func accessRequest(
         _ arguments: [String], command parsed: (any ParsableCommand)? = nil, registry: DomainRegistry = .shared
     ) -> ScopeAccessRequest? {
-        guard let command = parsed ?? (try? Cobble.parseAsRoot(arguments)), command is any CobbleCommand,
+        guard let command = (parsed ?? (try? Cobble.parseAsRoot(arguments))) as? any CobbleCommand,
               let descriptor = descriptor(arguments, registry: registry) else { return nil }
-        let declared = (command as? any ScopeLevelDeclaring)?.scopeLevel
-        let isLaneWrite = (command as? any WarmHostCommand)?.executionLane.isSerializedWrite == true
-        let level = declared ?? (isLaneWrite ? "rw" : "r")
-        let mail = command as? any MailReadCommand
-        let account = mail.map { $0.selection.account ?? $0.operation.queryAccount } ?? requestedAccount(arguments)
+        let route = command.route
+        let level = route.scopeLevel ?? (route.lane(.default).isSerializedWrite ? "rw" : "r")
         return ScopeAccessRequest(domainId: descriptor.id, requiredLevel: level,
-                                  requestedAccount: account,
-                                  allowAccountScopedEnumeration: mail != nil || command is any MailBodyIndexCommand)
+                                  requestedAccount: route.scopeAccount ?? requestedAccount(arguments),
+                                  allowAccountScopedEnumeration: route.allowsAccountScopedEnumeration)
     }
 
     /// Applies the caller's `COBBLE_SCOPE_TOKEN` before any routing, so `--direct` cannot bypass it.
@@ -43,17 +35,18 @@ enum CommandScope {
         try ScopePolicyEvaluator.authorize(token: token, document: ScopeStore().load(), request: request)
     }
 
-    static func hostCommand(_ parsed: any ParsableCommand) throws -> any WarmHostCommand {
-        let isMail = parsed is any MailReadCommand || parsed is any MailBodyIndexCommand
-        if isMail, (parsed as? any CobbleCommand)?.options.direct == true {
-            throw SmithError.directNotAllowed(domainId: "mail")
+    /// The route of a command the Permission Host may run for a caller.
+    static func hostRoute(_ parsed: any ParsableCommand, _ arguments: [String]) throws -> CommandRoute {
+        let command = parsed as? any CobbleCommand
+        if command?.options.direct == true, let descriptor = descriptor(arguments), !descriptor.allowDirect {
+            throw SmithError.directNotAllowed(domainId: descriptor.id)
         }
-        guard let command = parsed as? any WarmHostCommand,
-              command.permissionRequirement != .zeroPermission, command.options.direct != true else {
+        guard let command, command.options.direct != true, case let route = command.route, route.isHostServed,
+              route.requirement != .requiresPermissionHost(.streaming) else {
             throw SmithError(code: "unsupported_command", message: "No handler registered for this host command.",
                              exitCode: .usageError)
         }
-        return command
+        return route
     }
 
     static func shouldRunDirect(

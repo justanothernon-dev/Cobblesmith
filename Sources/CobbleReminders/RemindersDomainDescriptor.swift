@@ -58,6 +58,7 @@ public enum CobbleRemindersDomain {
             validateConfig: { rawData, url in
                 try validateConfig(rawData: rawData, url: url)
             },
+            makeWarmService: { _ in RemindersSerialActor() },
             inspectDiagnostics: { _, environment in
                 inspectDiagnostics(environment: environment, healthProvider: healthProvider)
             }
