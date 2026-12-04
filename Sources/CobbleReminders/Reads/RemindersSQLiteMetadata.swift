@@ -1,4 +1,11 @@
 import Foundation
+import SmithSQLite
+
+/// The Reminders a targeted read hydrates, by row key and identifier.
+struct RemindersSQLiteScope {
+    let keys: [Int64]
+    let uuids: [String]
+}
 
 // Interpret reminder-owned Core Data objects by their entity and discovered relationships.
 struct RemindersSQLiteMetadata {
@@ -7,14 +14,24 @@ struct RemindersSQLiteMetadata {
     private let labels: [Int64: RemindersSQLiteRow]
     private let deltaAlerts: [String: [RemindersSQLiteRow]]
 
+    /// With a `scope`, reads only the hashtag labels, early alerts and saved attachments of those Reminders;
+    /// `objects` must then already be limited to rows they own or reference.
     init(
-        database: RemindersSQLiteDatabase, objects: [RemindersSQLiteRow], entities: [Int64: String]
+        database: RemindersSQLiteDatabase, objects: [RemindersSQLiteRow], entities: [Int64: String],
+        scope: RemindersSQLiteScope? = nil
     ) throws {
         objectsByKey = objects.indexedByKey()
-        labels = try database.rows("ZREMCDHASHTAGLABEL", fields: ["Z_PK", "ZNAME"]).indexedByKey()
-        let alerts = try database.rows(
-            "ZREMCDDUEDATEDELTAALERT", fields: ["ZREMINDERIDENTIFIER", "ZDUEDATEDELTAUNIT", "ZDUEDATEDELTACOUNT"],
-            orderBy: ["ZSORTORDER", "Z_PK"]
+        let labelKeys = objects.compactMap { $0.integer("ZHASHTAGLABEL") }.map(SmithSQLiteValue.integer)
+        labels = try Self.rows(database, "ZREMCDHASHTAGLABEL", fields: ["Z_PK", "ZNAME"],
+                               matching: scope.map { _ in [("Z_PK", labelKeys)] }).indexedByKey()
+        let alertIDs = scope.map { scope in
+            [("upper(ZREMINDERIDENTIFIER)", scope.uuids.map { SmithSQLiteValue.text($0.uppercased()) }),
+             ("ZREMINDERIDENTIFIER", scope.uuids.compactMap(Self.uuidBlob).map(SmithSQLiteValue.blob))]
+        }
+        let alerts = try Self.rows(
+            database, "ZREMCDDUEDATEDELTAALERT",
+            fields: ["ZREMINDERIDENTIFIER", "ZDUEDATEDELTAUNIT", "ZDUEDATEDELTACOUNT"],
+            matching: alertIDs, column: "ZREMINDERIDENTIFIER", orderBy: ["ZSORTORDER", "Z_PK"]
         )
         deltaAlerts = Dictionary(grouping: alerts) { row in
             row.uuid("ZREMINDERIDENTIFIER") ?? Self.binaryUUID(row.data("ZREMINDERIDENTIFIER")) ?? ""
@@ -32,9 +49,10 @@ struct RemindersSQLiteMetadata {
             else { continue }
             related[owner, default: [:]][name, default: []].append(row)
         }
-        let savedAttachments = try database.rows(
-            "ZREMCDSAVEDATTACHMENT",
-            fields: ["ZREMINDER", "ZATTACHMENTTYPERAWVALUE", "ZFILENAME", "ZUTI", "ZSHA512SUM", "ZFILESIZE"]
+        let savedAttachments = try Self.rows(
+            database, "ZREMCDSAVEDATTACHMENT",
+            fields: ["ZREMINDER", "ZATTACHMENTTYPERAWVALUE", "ZFILENAME", "ZUTI", "ZSHA512SUM", "ZFILESIZE"],
+            matching: scope.map { [("ZREMINDER", $0.keys.map(SmithSQLiteValue.integer))] }
         )
         for row in savedAttachments {
             guard let owner = row.integer("ZREMINDER") else { continue }
@@ -166,6 +184,27 @@ struct RemindersSQLiteMetadata {
     func messagingHandles(_ row: RemindersSQLiteRow) -> [String] {
         guard let archive = RemindersPropertyArchive(data: row.data("ZCONTACTHANDLES")) else { return [] }
         return archive.strings(for: "phones") + archive.strings(for: "emails")
+    }
+
+    /// All live rows when `matching` is nil; otherwise only rows where some `expression IN (values)` holds.
+    /// A scoped read of a table without `column` (default: the first expression) reads nothing.
+    private static func rows(
+        _ database: RemindersSQLiteDatabase, _ table: String, fields: [String],
+        matching: [(expression: String, values: [SmithSQLiteValue])]?, column: String? = nil,
+        orderBy: [String] = ["Z_PK"]
+    ) throws -> [RemindersSQLiteRow] {
+        guard let matching else { return try database.rows(table, fields: fields, orderBy: orderBy) }
+        let terms = matching.filter { !$0.values.isEmpty }
+        guard let first = terms.first,
+              try database.columns(table).contains(column ?? first.expression) else { return [] }
+        let filter = terms.map { "\($0.expression) IN (\(RemindersSQLiteDatabase.placeholders($0.values.count)))" }
+            .joined(separator: " OR ")
+        return try database.rows(table, fields: fields, filter: filter, bindings: terms.flatMap(\.values),
+                                 orderBy: orderBy)
+    }
+
+    private static func uuidBlob(_ uuid: String) -> Data? {
+        UUID(uuidString: uuid).map { value in withUnsafeBytes(of: value.uuid) { Data($0) } }
     }
 
     private func rows(_ key: Int64, _ entity: String) -> [RemindersSQLiteRow] {

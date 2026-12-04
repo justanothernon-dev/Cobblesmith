@@ -46,6 +46,12 @@ extension MessagesAdvancedWriteService {
         if runtime.isScreenLocked() { throw MessagesWriteShared.screenLockedError() }
     }
 
+    /// Run before each Messages action: a target abandoned by its batch timeout must not start another one.
+    func readyForAction() throws {
+        try Task.checkCancellation()
+        try requireUnlocked()
+    }
+
     func metadata(_ verb: String, dryRun: Bool?) -> SmithMeta {
         .init(command: "messages \(verb)", dryRun: dryRun ?? config.messages.defaultDryRun)
     }
@@ -136,7 +142,7 @@ extension MessagesAdvancedWriteService {
                     if meta.dryRun {
                         return .init(conversationId: target, status: "dry_run", hint: "Would run \(meta.command).")
                     }
-                    try requireUnlocked()
+                    try readyForAction()
                     do {
                         return try await dispatch(target)
                     } catch {

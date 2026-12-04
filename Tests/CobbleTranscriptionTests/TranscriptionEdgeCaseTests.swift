@@ -5,8 +5,8 @@ import SmithCore
 import SQLite3
 import Testing
 
-@Suite("Transcription Review Fixes")
-struct ReviewFixesUnitTests {
+@Suite("Transcription edge cases")
+struct TranscriptionEdgeCaseTests {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -119,7 +119,7 @@ struct ReviewFixesUnitTests {
         try Data("CONCURRENT-WRITER".utf8).write(to: foreignTemp)
         let staleIdentity = TranscriptExportCommitter.fileIdentity(of: jsonTarget)
         _ = Darwin.rename(foreignTemp.path, jsonTarget.path)
-        TranscriptExportCommitter.rollback([
+        try TranscriptExportCommitter.rollback([
             TranscriptExportCommitter.CommittedFile(
                 destination: jsonTarget, backup: concurrentBackup, publishedIdentity: staleIdentity
             )
@@ -193,7 +193,7 @@ struct ReviewFixesUnitTests {
     }
 }
 
-extension ReviewFixesUnitTests {
+extension TranscriptionEdgeCaseTests {
     @Test("transcribeFile delegates to batch pipeline and honors export options and startOffset")
     func transcribeFileHonorsExportAndStartOffset() async throws {
         let dir = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-single-delegate")
@@ -296,17 +296,21 @@ extension ReviewFixesUnitTests {
         let token = SmithSignalCleanup.register {}
         SmithSignalCleanup.unregister(token)
 
+        let (release, releaseLoad) = AsyncStream<Void>.makeStream()
         let load = CoalescedLoad<String> {
-            try await Task.sleep(for: .milliseconds(80))
+            for await _ in release { break }
             return "loaded"
         }
         let first = Task { try await load.value() }
         let second = Task { try await load.value() }
-        try await Task.sleep(for: .milliseconds(15))
+        while await load.waiterCount < 2 { await Task.yield() }
         first.cancel()
         await #expect(throws: CancellationError.self) {
             _ = try await first.value
         }
+        #expect(await load.waiterCount == 1)
+        #expect(await !load.isFinished)
+        releaseLoad.yield()
         #expect(try await second.value == "loaded")
     }
 

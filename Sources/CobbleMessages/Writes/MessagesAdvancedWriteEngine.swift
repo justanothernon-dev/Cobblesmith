@@ -49,6 +49,7 @@ public final class FixtureMessagesAdvancedWriteEngine: MessagesAdvancedWriteEngi
     private var unreadQueues: [String: [Bool]]
     private var failingTargets: [String: SmithError]
     private let stalledTargets: Set<String>
+    private let lateReadReceiptTargets: [String: Duration]
     private var actionLogValue: [String] = []
     private var lastReplyRootValue: String?
     private var lastReactionKeyValue: String?
@@ -63,7 +64,8 @@ public final class FixtureMessagesAdvancedWriteEngine: MessagesAdvancedWriteEngi
         replyOutcome: EngineReplyOutcome = EngineReplyOutcome(confirmed: true, messageId: "reply-1"),
         unreadQueues: [String: [Bool]] = [:],
         failingTargets: [String: SmithError] = [:],
-        stalledTargets: Set<String> = []
+        stalledTargets: Set<String> = [],
+        lateReadReceiptTargets: [String: Duration] = [:]
     ) {
         self.base = base
         self.messages = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
@@ -71,6 +73,7 @@ public final class FixtureMessagesAdvancedWriteEngine: MessagesAdvancedWriteEngi
         self.unreadQueues = unreadQueues
         self.failingTargets = failingTargets
         self.stalledTargets = stalledTargets
+        self.lateReadReceiptTargets = lateReadReceiptTargets
     }
 
     public func setReplyOutcome(_ outcome: EngineReplyOutcome) {
@@ -99,6 +102,14 @@ public final class FixtureMessagesAdvancedWriteEngine: MessagesAdvancedWriteEngi
         try lock.withLock {
             actionLogValue.append("sendReadReceipt:\(conversationId)")
             if let err = failingTargets[conversationId] { throw err }
+        }
+        if let delay = lateReadReceiptTargets[conversationId] {
+            // Ignores cancellation and returns late, like an SDK call that cannot be interrupted.
+            await withCheckedContinuation { (resume: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(Int(delay / .milliseconds(1)))) {
+                    resume.resume()
+                }
+            }
         }
         try await base.sendReadReceipt(conversationId: conversationId)
     }

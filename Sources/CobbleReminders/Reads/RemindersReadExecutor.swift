@@ -14,8 +14,13 @@ struct RemindersReadExecutor {
         _ command: String, options: RemindersReadOptions, window: RemindersWindowEvaluator? = nil,
         query: String? = nil, identifier: String? = nil
     ) throws -> RemindersReadOutput<ReminderRecord> {
+        // Parse the identifier first so the SQLite read hydrates only the Reminders it can match.
+        let target = try identifier.map(RemindersIdentifier.Query.init)
+        // Hidden Lists are dropped before the target is resolved, so only the one visible match is hydrated.
+        let visibleList: ((ReminderListRecord) -> Bool)? = options.list == nil
+            ? { [policy] in Self.isInScope($0, options: options, policy: policy) } : nil
         let source = try read(.reminders, includeCompleted: options.includeCompleted || identifier != nil,
-                              window: window)
+                              window: window, target: target, visibleList: visibleList)
         let lists = try scopedLists(source.snapshot.lists, options: options)
         let listIDs = Set(lists.map(\.id))
         let visible = source.snapshot.reminders.filter { listIDs.contains($0.listId) }.unique(by: \.id)
@@ -138,10 +143,12 @@ struct RemindersReadExecutor {
 
     private func read(
         _ content: RemindersSQLiteReader.Content, sqliteOnly: Bool = false, includeCompleted: Bool = false,
-        window: RemindersWindowEvaluator? = nil
+        window: RemindersWindowEvaluator? = nil, target: RemindersIdentifier.Query? = nil,
+        visibleList: ((ReminderListRecord) -> Bool)? = nil
     ) throws -> RemindersReadSource {
         let grants = permissions?()
-        let attempted = (grants?.fullDiskAccess ?? .granted) == .granted ? sqlite(content, window: window) : nil
+        let attempted = (grants?.fullDiskAccess ?? .granted) == .granted
+            ? sqlite(content, window: window, target: target, visibleList: visibleList) : nil
         if let attempted,
            !attempted.storesRead.isEmpty || (attempted.directoryReadable && attempted.storesSkipped.isEmpty) {
             return attempted
@@ -180,7 +187,8 @@ struct RemindersReadExecutor {
     }
 
     private func sqlite(
-        _ content: RemindersSQLiteReader.Content, window: RemindersWindowEvaluator?
+        _ content: RemindersSQLiteReader.Content, window: RemindersWindowEvaluator?,
+        target: RemindersIdentifier.Query?, visibleList: ((ReminderListRecord) -> Bool)?
     ) -> RemindersReadSource {
         var source = RemindersReadSource(snapshot: .init(), fidelity: .sqliteFull)
         guard let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
@@ -191,7 +199,9 @@ struct RemindersReadExecutor {
         for store in stores {
             do {
                 let reader = RemindersSQLiteReader(url: directory.appendingPathComponent(store), dates: dates)
-                source.snapshot.merge(try reader.read(content, window: window))
+                source.snapshot.merge(try reader.read(
+                    content, window: window, target: target, visibleList: visibleList
+                ))
                 source.storesRead.append(store)
             } catch {
                 if source.firstError == nil { source.firstError = error }
@@ -217,11 +227,15 @@ extension RemindersReadExecutor {
     ) throws -> [ReminderListRecord] {
         let lists = lists.unique(by: \.id)
         if let target = options.list { return [try policy.resolve(target, account: options.account, in: lists)] }
-        return lists.filter {
-            !policy.isExcluded($0)
-                && (options.allLists || policy.allows($0))
-                && RemindersAccessPolicy.matchesAccount(options.account, name: $0.account)
-        }
+        return lists.filter { Self.isInScope($0, options: options, policy: policy) }
+    }
+
+    private static func isInScope(
+        _ list: ReminderListRecord, options: RemindersReadOptions, policy: RemindersAccessPolicy
+    ) -> Bool {
+        !policy.isExcluded(list)
+            && (options.allLists || policy.allows(list))
+            && RemindersAccessPolicy.matchesAccount(options.account, name: list.account)
     }
 
     private func matchesOptions(_ record: ReminderRecord, options: RemindersReadOptions) -> Bool {

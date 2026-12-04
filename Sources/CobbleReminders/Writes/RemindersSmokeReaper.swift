@@ -140,7 +140,7 @@ public extension RemindersWriteService {
     ) async throws -> RemindersSmokeReapReport {
         let writes = publicWrites
         guard let privateStore = writes.privateStore else {
-            throw RemindersPhase0.privateWriteUnavailable(["reapSmokeOrphans"])
+            throw RemindersChecks.privateWriteUnavailable(["reapSmokeOrphans"])
         }
         return try await RemindersSmokeReaper.reapOrphans(
             prefix: prefix,

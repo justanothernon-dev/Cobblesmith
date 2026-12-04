@@ -9,7 +9,7 @@ extension RemindersWriteService {
         appearance: ReminderListAppearanceInput? = nil,
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        let name = try RemindersPhase0.title(title)
+        let name = try RemindersChecks.title(title)
         try ReminderAppearanceCatalog.validate(appearance)
         let writes = publicWrites
         let data = try await writes.filterData(filter)
@@ -32,9 +32,9 @@ extension RemindersWriteService {
         appearance: ReminderListAppearanceInput? = nil,
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        let name = try newTitle.map(RemindersPhase0.title)
+        let name = try newTitle.map(RemindersChecks.title)
         guard name != nil || filter != nil || appearance != nil else {
-            throw RemindersPhase0.usage("no_changes", "Pass a title, appearance or filter.")
+            throw RemindersChecks.usage("no_changes", "Pass a title, appearance or filter.")
         }
         try ReminderAppearanceCatalog.validate(appearance)
         let writes = publicWrites

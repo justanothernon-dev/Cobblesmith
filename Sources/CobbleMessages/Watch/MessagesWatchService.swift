@@ -176,8 +176,7 @@ private actor WatchSession {
             }
         }
         if shouldStop() { return false }
-        let probe = try? service.contactResolver.resolveHandles(["contacts-access-probe"]).first
-        let access = probe?.contactsAccess ?? .denied
+        let access = service.contactResolver.authorizationStatus()
         if access != .granted {
             warn("contacts_degraded", "Contacts access is \(access.rawValue): participants carry Handles without "
                 + "names and --chat cannot match Contact names. Run cobble authorize to grant it.")

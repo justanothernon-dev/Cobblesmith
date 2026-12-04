@@ -61,7 +61,8 @@ public enum RemindersIdentifier {
 
     struct Query {
         let exact: String?
-        private let prefix: String
+        /// Uppercase hex digits, dashes removed; checked to be hex unless `exact` is set.
+        let prefix: String
 
         init(_ raw: String) throws {
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -74,7 +75,7 @@ public enum RemindersIdentifier {
             }
         }
 
-        private func matches(_ raw: String?) -> Bool {
+        func matches(_ raw: String?) -> Bool {
             guard let raw, let uuid = normalizeUUID(raw) else { return false }
             if let exact { return uuid == exact }
             return uuid.replacingOccurrences(of: "-", with: "").hasPrefix(prefix)

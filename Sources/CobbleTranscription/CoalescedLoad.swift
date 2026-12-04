@@ -12,6 +12,7 @@ actor CoalescedLoad<Value: Sendable> {
     }
 
     var isFinished: Bool { outcome != nil }
+    var waiterCount: Int { waiters.count }
 
     func value() async throws -> Value {
         try Task.checkCancellation()

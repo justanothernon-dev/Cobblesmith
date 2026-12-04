@@ -178,6 +178,13 @@ let targets: [Target] = [
         plugins: lint
     ),
     .testTarget(
+        name: "CobbleSchemaContractTests",
+        dependencies: [
+            "SmithCore", "SmithIdentity", "CobbleCalendar", "CobbleContacts", "CobbleMessages", "SmithTestSupport"
+        ],
+        plugins: lint
+    ),
+    .testTarget(
         name: "CobbleMailTests",
         dependencies: ["CobbleMail", "SmithIdentity", "SmithCore", "SmithSQLite", "SmithTestSupport"],
         linkerSettings: [

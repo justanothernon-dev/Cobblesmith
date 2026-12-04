@@ -10,22 +10,30 @@ final class RemindersSQLiteDatabase {
     private static let schemaStatus: Int32 = 17
 
     private let connection: SmithSQLiteConnection
+    private let trace: ((String) -> Void)?
 
-    private init(connection: SmithSQLiteConnection) {
+    private init(connection: SmithSQLiteConnection, trace: ((String) -> Void)?) {
         self.connection = connection
+        self.trace = trace
     }
 
-    static func withSnapshot<T>(url: URL, _ body: (RemindersSQLiteDatabase) throws -> T) throws -> T {
+    /// `trace` receives each SQL statement before it runs, so tests can check which rows a read asks for.
+    static func withSnapshot<T>(
+        url: URL, trace: ((String) -> Void)? = nil, _ body: (RemindersSQLiteDatabase) throws -> T
+    ) throws -> T {
         do {
-            return try SmithSQLiteDatabase.withSnapshot(at: url.path, policy: policy) { try body(Self(connection: $0)) }
+            return try SmithSQLiteDatabase.withSnapshot(at: url.path, policy: policy) {
+                try body(Self(connection: $0, trace: trace))
+            }
         } catch let error as SmithSQLiteError {
             throw translate(error)
         }
     }
 
     @discardableResult
-    func query(_ sql: String) throws -> [RemindersSQLiteRow] {
-        try connection.query(sql) { row in
+    func query(_ sql: String, bindings: [SmithSQLiteValue] = []) throws -> [RemindersSQLiteRow] {
+        trace?(sql)
+        return try connection.query(sql, bindings: bindings) { row in
             var values: [String: RemindersSQLiteValue] = [:]
             for (index, name) in row.columnNames.enumerated() {
                 switch row.value(at: index) {
@@ -44,8 +52,10 @@ final class RemindersSQLiteDatabase {
         try connection.columns(in: table)
     }
 
+    /// Live rows of `table`, optionally narrowed by `filter`, a SQL condition whose `?` placeholders take `bindings`.
     func rows(
-        _ table: String, fields: [String], orderBy: [String] = ["Z_PK"], required: Bool = false
+        _ table: String, fields: [String], filter: String? = nil, bindings: [SmithSQLiteValue] = [],
+        orderBy: [String] = ["Z_PK"], required: Bool = false
     ) throws -> [RemindersSQLiteRow] {
         let available = try columns(table)
         guard !available.isEmpty else {
@@ -54,10 +64,18 @@ final class RemindersSQLiteDatabase {
         }
         let selected = fields.filter(available.contains)
         guard !selected.isEmpty else { return [] }
-        let live = available.contains("ZMARKEDFORDELETION") ? " WHERE COALESCE(ZMARKEDFORDELETION, 0) = 0" : ""
+        var conditions = available.contains("ZMARKEDFORDELETION") ? ["COALESCE(ZMARKEDFORDELETION, 0) = 0"] : []
+        if let filter { conditions.append("(\(filter))") }
+        let clause = conditions.isEmpty ? "" : " WHERE " + conditions.joined(separator: " AND ")
         let order = orderBy.filter(available.contains).joined(separator: ", ")
         let ordering = order.isEmpty ? "" : " ORDER BY \(order)"
-        return try query("SELECT \(selected.joined(separator: ", ")) FROM \(table)\(live)\(ordering)")
+        return try query("SELECT \(selected.joined(separator: ", ")) FROM \(table)\(clause)\(ordering)",
+                         bindings: bindings)
+    }
+
+    /// `count` comma-separated `?` placeholders for an `IN (...)` list.
+    static func placeholders(_ count: Int) -> String {
+        Array(repeating: "?", count: count).joined(separator: ", ")
     }
 
     func entityIDs() throws -> [Int64: String] {

@@ -15,7 +15,7 @@ enum RichLinkValidator {
     ]
 
     static func validate(_ value: String) throws -> String {
-        let error = RemindersPhase0.usage("invalid_url", "Use a public web URL or an app link.")
+        let error = RemindersChecks.usage("invalid_url", "Use a public web URL or an app link.")
         guard value.rangeOfCharacter(from: .controlCharacters) == nil,
             !value.contains(where: { $0.isWhitespace || $0 == "\\" }),
             let url = URL(string: value), let scheme = url.scheme?.lowercased(),

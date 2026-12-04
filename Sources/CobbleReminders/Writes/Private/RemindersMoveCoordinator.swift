@@ -13,20 +13,20 @@ extension RemindersPublicWriteCoordinator {
         let source = try await scopedList(target.listId)
         let destination = try await scopedList(request.toList, account: request.toAccount)
         guard source.id != destination.id else {
-            throw RemindersPhase0.usage("same_list_move", "The Reminder is already in '\(destination.title)'.")
+            throw RemindersChecks.usage("same_list_move", "The Reminder is already in '\(destination.title)'.")
         }
-        guard let privateStore else { throw RemindersPhase0.privateWriteUnavailable(["move"]) }
+        guard let privateStore else { throw RemindersChecks.privateWriteUnavailable(["move"]) }
         return try await run { store in
             try privateStore.preflightCapabilities(.coreStoreReads)
             let item = try privateStore.checkedDetails(resolved.nativeRecord)
             let from = try privateStore.listDetails(source)
             let dest = try privateStore.listDetails(destination)
             guard let account = from.accountId ?? from.account, account == (dest.accountId ?? dest.account) else {
-                throw RemindersPhase0.usage("cross_account_move_unsupported", "Choose a list in the same account.")
+                throw RemindersChecks.usage("cross_account_move_unsupported", "Choose a list in the same account.")
             }
             let shared = from.shared || dest.shared || item.assignment != nil
             guard !shared || request.allowCopy else {
-                throw RemindersPhase0.usage(
+                throw RemindersChecks.usage(
                     "allow_copy_required", "Moving a shared or assigned item needs --allow-copy.")
             }
             let clone = shared || item.parentId != nil || !item.subtasks.isEmpty || item.openSubtaskCount > 0
@@ -163,7 +163,7 @@ extension RemindersPublicWriteCoordinator {
         // Native ordering compares native sibling UUIDs, so the anchor leaves here as its native identifier.
         guard sibling.id != item, let anchor = try privateStore?.checkedDetails(sibling),
               anchor.id != item, anchor.parentId == parent else {
-            throw RemindersPhase0.usage("invalid_placement", "Choose a different sibling in the same list.")
+            throw RemindersChecks.usage("invalid_placement", "Choose a different sibling in the same list.")
         }
         return .init(beforeId: placement.beforeId != nil ? anchor.id : nil,
                      afterId: placement.afterId != nil ? anchor.id : nil)

@@ -1,4 +1,5 @@
 import Foundation
+import SmithSQLite
 
 struct RemindersReadSnapshot {
     var lists: [ReminderListRecord] = []
@@ -25,14 +26,27 @@ struct RemindersSQLiteReader {
 
     private let url: URL
     private let dates: RemindersReadDates
+    private let trace: ((String) -> Void)?
 
-    init(url: URL, dates: RemindersReadDates) {
+    init(url: URL, dates: RemindersReadDates, trace: ((String) -> Void)? = nil) {
         self.url = url
         self.dates = dates
+        self.trace = trace
     }
 
-    func read(_ content: Content, window: RemindersWindowEvaluator?) throws -> RemindersReadSnapshot {
-        try RemindersSQLiteDatabase.withSnapshot(url: url) { try read(content, window: window, database: $0) }
+    /// With a `target`, reads only the Reminders it identifies. `visibleList`, when given, drops matches in
+    /// hidden Lists before resolving the target, so only a single visible match is hydrated in full;
+    /// several visible matches come back as identifier-and-title records for the caller to report as ambiguous.
+    func read(
+        _ content: Content, window: RemindersWindowEvaluator?, target: RemindersIdentifier.Query? = nil,
+        visibleList: ((ReminderListRecord) -> Bool)? = nil
+    ) throws -> RemindersReadSnapshot {
+        try RemindersSQLiteDatabase.withSnapshot(url: url, trace: trace) { database in
+            if content == .reminders, window == nil, let target {
+                return try readTarget(target, visibleList: visibleList, database: database)
+            }
+            return try read(content, window: window, database: database)
+        }
     }
 
     private func read(
@@ -77,7 +91,7 @@ struct RemindersSQLiteReader {
         return try database.rows("ZREMCDOBJECT", fields: fields)
     }
 
-    private func reminderFields(_ content: Content) -> [String] {
+    func reminderFields(_ content: Content) -> [String] {
         let counts = ["Z_PK", "ZLIST", "ZCOMPLETED"]
         guard content == .reminders else { return counts }
         return counts + [
@@ -87,7 +101,7 @@ struct RemindersSQLiteReader {
         ]
     }
 
-    private func makeRecords(
+    func makeRecords(
         _ rows: [RemindersSQLiteRow], containers: RemindersSQLiteContainers, metadata: RemindersSQLiteMetadata,
         included: Set<Int64>?
     ) -> [ReminderRecord] {
@@ -126,12 +140,16 @@ struct RemindersSQLiteReader {
         })
 
         // Inline open Subtasks are shown on matching parents even when the child's own due date is outside the window.
+        return withOpenSubtasks(matching, reminders: reminders)
+    }
+
+    private func withOpenSubtasks(_ parents: Set<Int64>, reminders: [RemindersSQLiteRow]) -> Set<Int64> {
         let children = reminders.compactMap { row -> Int64? in
-            guard !row.flag("ZCOMPLETED"), let parent = row.integer("ZPARENTREMINDER"), matching.contains(parent)
+            guard !row.flag("ZCOMPLETED"), let parent = row.integer("ZPARENTREMINDER"), parents.contains(parent)
             else { return nil }
             return row.key
         }
-        return matching.union(children)
+        return parents.union(children)
     }
 
     private func makeRecord(
@@ -190,8 +208,8 @@ struct RemindersSQLiteReader {
     }
 
     static let relationshipColumns = ["ZREMINDER"] + (1...9).map { "ZREMINDER\($0)" }
-    private static let sectionFields = ["Z_PK", "ZLIST", "ZTEMPLATE", "ZCKIDENTIFIER", "ZDISPLAYNAME"]
-    private static let listFields = [
+    static let sectionFields = ["Z_PK", "ZLIST", "ZTEMPLATE", "ZCKIDENTIFIER", "ZDISPLAYNAME"]
+    static let listFields = [
         "Z_PK", "Z_ENT", "ZACCOUNT", "ZNAME", "ZCKIDENTIFIER", "ZISGROUP", "ZPARENTLIST", "ZCOLOR",
         "ZBADGEEMBLEM", "ZISPINNEDBYCURRENTUSER", "ZPINNEDDATE", "ZSHARINGSTATUS", "ZSMARTLISTTYPE", "ZFILTERDATA",
         "ZMEMBERSHIPSOFREMINDERSINSECTIONSASDATA", "ZREMINDERIDSMERGEABLEORDERING_V2_JSON",

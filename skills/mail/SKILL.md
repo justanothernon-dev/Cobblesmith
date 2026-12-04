@@ -10,7 +10,7 @@ description: Reads and searches Apple Mail Accounts, Mailboxes, Emails, Email Th
 ## Verbs (Phase 1 read-only)
 
 - **Inventory:** `accounts`, `mailboxes` (and `mailboxes get <mailbox>`) — returns physical (`kind: "physical"`) and server-synced label (`kind: "label"`) Mailboxes with Apple Mail's trigger-maintained `totalCount` and `unreadCount`.
-- **Metadata triage (never opens `.emlx` files):** `search <query>`, `threads`, `drafts list`.
+- **Metadata triage:** `search <query>`, `threads`, `drafts list`. Searches made only of operators, single words, and phrases of up to two words never open `.emlx` files; a quoted phrase of three or more words, or a keyword longer than 20 characters, opens each candidate's local `.emlx` to confirm the match.
 - **Body reads (reads local `.emlx` / `.partial.emlx`):** `get <email-id>`, `read <query>`, `thread <thread-id>`, `drafts get <draft-id>`. Pass `--wrap-untrusted` to fence untrusted Email bodies against prompt injection.
 - **Cached attachments:** `attachments save <email-id> --out <path> [--name <filename>] [--part <part-id>]` — extracts inline `.emlx` parts or cached local attachment files via atomic writes, refusing protected Apple containers and symlink escapes.
 - **Local full-body search index:** `index status`, `index sync`, `index rebuild` — maintains a Cobblesmith-owned, Keychain-keyed contentless SQLite FTS5 index (`0600`, excluded from backups, zero readable text on disk) over locally downloaded `.emlx` files.
@@ -30,7 +30,7 @@ description: Reads and searches Apple Mail Accounts, Mailboxes, Emails, Email Th
 - **People & subjects:** `from:<name-or-handle>`, `to:<name-or-handle>` (uses shared **Contact Resolution** when Contacts access is granted), `subject:<text>`.
 - **Dates (Unix 1970 seconds):** `after:YYYY-MM-DD`, `before:YYYY-MM-DD`, `newer_than:<n><d|w|m|y>`, `older_than:<n><d|w|m|y>`.
 - **Containers & scope:** `mailbox:<path>`, `label:<path>` (alias for `mailbox:`, querying physical Mailboxes and server-synced `labels` joins), `account:<alias>`, and `-in:trash` (place `--` before `-in:trash` so the flag parser treats it as a query token).
-- **Full-body keywords:** Bare words and `"quoted phrases"` query the local contentless FTS5 index and intersect candidate row IDs with permitted Mail Accounts inside `Envelope Index`. Run `cobble mail index sync` first if body search returns empty before initial indexing.
+- **Full-body keywords:** Bare words and `"quoted phrases"` query the local contentless FTS5 index and intersect candidate row IDs with permitted Mail Accounts inside `Envelope Index`. Before the index covers the selected Mail Accounts, body search fails with `mail_body_index_not_ready` (`retrySafe: true`): run `cobble mail index sync`, then search again. `mail read --limit` counts only Emails whose body confirms the phrase.
 - **Fail-fast unknown operators:** Any unsupported `key:value` operator exits `2` with `unsupported_search_operator` pointing to Mail.app or a provider-native mail connector instead of returning a silent zero-hit.
 
 ## Identifiers, download state, and error recovery

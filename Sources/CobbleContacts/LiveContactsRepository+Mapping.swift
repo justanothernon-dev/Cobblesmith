@@ -126,10 +126,13 @@ extension LiveContactsRepository {
         return ContactsPostalAddress(
             label: displayLabel(entry.label), street: value.street, city: value.city,
             state: value.state, postalCode: value.postalCode, country: value.country,
-            isoCountryCode: value.isoCountryCode, subLocality: value.subLocality,
-            subAdministrativeArea: value.subAdministrativeArea
+            isoCountryCode: nonEmpty(value.isoCountryCode), subLocality: nonEmpty(value.subLocality),
+            subAdministrativeArea: nonEmpty(value.subAdministrativeArea)
         )
     }
+
+    /// `CNPostalAddress` reports an unset optional sub-field as `""`; the model spells that `nil`.
+    private static func nonEmpty(_ value: String) -> String? { value.isEmpty ? nil : value }
 
     private static func nativeAddress(_ entry: ContactsPostalAddress) -> CNLabeledValue<CNPostalAddress> {
         let value = CNMutablePostalAddress()

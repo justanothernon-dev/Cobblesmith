@@ -29,7 +29,12 @@ extension ContactsService {
         }
         let id = try repository.createContact(card)
         invalidateAfterWrite()
-        return output("create", try readback("create", id: id))
+        let saved = try readback("create", id: id)
+        let mismatches = Set(saved.changedFields(from: card))
+        if request.suppliedFields.contains(where: mismatches.contains) {
+            throw ContactsErrors.unverifiedWrite("create", id: id)
+        }
+        return output("create", saved)
     }
 
     public func update(_ request: ContactsUpdateRequest) throws -> ContactsReadOutput<ContactsUpdateReceipt> {
@@ -154,6 +159,19 @@ extension ContactsService {
     }
 }
 
+private extension ContactsCreateRequest {
+    /// Fields the caller set, compared on readback. System-derived fields such as the display name are not.
+    var suppliedFields: [ContactsField] {
+        let supplied: [(ContactsField, Bool)] = [
+            (.givenName, givenName != nil), (.familyName, familyName != nil), (.nickname, nickname != nil),
+            (.organizationName, organizationName != nil), (.jobTitle, jobTitle != nil),
+            (.birthday, birthday != nil), (.phones, !phones.isEmpty), (.emails, !emails.isEmpty),
+            (.urls, !urls.isEmpty), (.addresses, !addresses.isEmpty), (.note, note != nil)
+        ]
+        return supplied.compactMap { field, isSet in isSet ? field : nil }
+    }
+}
+
 private extension ContactsUpdateRequest {
     var hasMutation: Bool {
         [givenName, familyName, nickname, organizationName, jobTitle, birthday, note].contains { $0 != nil }
@@ -177,18 +195,34 @@ extension ContactsFullCard {
             (.birthday, birthday != before.birthday),
             (.phones, normalizedPhoneKeys(phones) != normalizedPhoneKeys(before.phones)),
             (.emails, normalizedEmailKeys(emails) != normalizedEmailKeys(before.emails)),
-            (.urls, urls != before.urls),
-            (.addresses, addresses != before.addresses),
+            (.urls, normalizedURLKeys(urls) != normalizedURLKeys(before.urls)),
+            (.addresses, addresses.map(\.comparable) != before.addresses.map(\.comparable)),
             (.note, note != before.note)
         ]
         return comparisons.compactMap { field, changed in changed ? field : nil }
     }
 
+    // Labels compare case-insensitively: Apple Contacts stores a built-in label such as `WORK` as its native
+    // constant and reads it back as `work`.
     private func normalizedPhoneKeys(_ list: [ContactsLabeledPhone]) -> [String] {
-        list.map { "\($0.label ?? ""):\($0.normalized)" }
+        list.map { "\(labelKey($0.label)):\($0.normalized)" }
     }
 
     private func normalizedEmailKeys(_ list: [ContactsLabeledValue]) -> [String] {
-        list.map { "\($0.label ?? ""):\($0.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())" }
+        list.map { "\(labelKey($0.label)):\($0.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())" }
+    }
+
+    private func normalizedURLKeys(_ list: [ContactsLabeledValue]) -> [String] {
+        list.map { "\(labelKey($0.label)):\($0.value)" }
+    }
+}
+
+private func labelKey(_ label: String?) -> String { (label ?? "").lowercased() }
+
+private extension ContactsPostalAddress {
+    /// Treats an unset optional sub-field and an empty one alike, and labels case-insensitively.
+    var comparable: [String] {
+        [labelKey(label), street, city, state, postalCode, country,
+         isoCountryCode ?? "", subLocality ?? "", subAdministrativeArea ?? ""]
     }
 }

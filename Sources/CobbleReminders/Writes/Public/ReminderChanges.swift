@@ -39,7 +39,7 @@ enum ReminderChanges {
             ("title", spec.title), ("list", listTitle ?? "default list"), ("notes", spec.notes),
             ("due", spec.due?.formatted), ("start", spec.start?.formatted), ("priority", spec.priority),
             ("alarms", spec.alarms.isEmpty ? nil : spec.alarms.map(describe).joined(separator: "; ")),
-            ("repeat", spec.recurrence.map(RemindersPhase0.describe))
+            ("repeat", spec.recurrence.map(RemindersChecks.describe))
         ]
         return fields.compactMap { field in field.1.map { ReminderFieldChange(field: field.0, after: $0) } }
     }
@@ -60,7 +60,7 @@ enum ReminderChanges {
         let oldPlace = before.alarms.first { $0.kind == "location" }.map(describe)
         add("location", oldPlace, spec.replaceLocationAlarm.map(describe),
             when: spec.replaceLocationAlarm != nil || spec.clearLocation)
-        add("repeat", before.recurrence.map(RemindersPhase0.describe), spec.recurrence.map(RemindersPhase0.describe),
+        add("repeat", before.recurrence.map(RemindersChecks.describe), spec.recurrence.map(RemindersChecks.describe),
             when: spec.recurrence != nil || spec.clearRecurrence)
         return changes
     }

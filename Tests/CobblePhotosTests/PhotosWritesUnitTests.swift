@@ -82,9 +82,29 @@ extension CobblePhotosSuite.PhotosWritesUnitTests {
             try await service.addAlbumMembers(album: "review/batch", assetIDs: ["ASSET", "ABSENT"])
         }
         #expect(engine.appliedMutationsLog.isEmpty)
-        #expect(try engine.fetchAlbums().first?.memberAssetIds == [])
+        #expect(try engine.fetchAlbumMembers(albumID: "ALBUM") == [])
         let receipt = try await service.addAlbumMembers(album: "review/batch", assetIDs: ["ASSET"], dryRun: true)
         #expect(receipt.results.first?.addedIds == ["ASSET"])
-        #expect(try engine.fetchAlbums().first?.memberAssetIds == [])
+        #expect(try engine.fetchAlbumMembers(albumID: "ALBUM") == [])
+    }
+
+    @Test("Album membership changes enumerate members of the target Album only")
+    func membershipFetchesTargetAlbumOnly() async throws {
+        let root = try Stage2WritesSupport.makeTempDir(prefix: "cobble-album-target")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, config) = try Stage2WritesSupport.makeSystemLibrary(in: root)
+        let engine = FixturePhotosLibraryEngine(
+            assets: [PhotoEngineAssetRecord(id: "ASSET-1"), PhotoEngineAssetRecord(id: "ASSET-2")],
+            albums: [
+                PhotoEngineAlbumRecord(id: "TARGET", title: "Trip", memberAssetIds: ["ASSET-2"]),
+                PhotoEngineAlbumRecord(id: "OTHER", title: "Other", memberAssetIds: ["ASSET-1"])
+            ]
+        )
+        let service = Stage2WritesSupport.makeService(config: config, engine: engine)
+        let receipt = try await service.addAlbumMembers(album: "Trip", assetIDs: ["ASSET-1", "ASSET-2"])
+        #expect(receipt.results.first?.addedIds == ["ASSET-1"])
+        #expect(receipt.results.first?.alreadyPresentIds == ["ASSET-2"])
+        #expect(engine.memberFetches == ["TARGET", "TARGET"])
+        #expect(try engine.fetchAlbumMembers(albumID: "TARGET") == ["ASSET-2", "ASSET-1"])
     }
 }

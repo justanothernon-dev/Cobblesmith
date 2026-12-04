@@ -7,8 +7,8 @@ import SmithTestSupport
 import SQLite3
 import Testing
 
-@Suite("Messages Round 1 Review Fixes")
-struct MessagesReviewFixesUnitTests {
+@Suite("Messages write and watch edge cases")
+struct MessagesWriteAndWatchEdgeTests {
     @Test func newOnExistingSingleChatRequiresOutgoingReadback() async throws {
         let chatID = "iMessage;-;recipient@example.invalid"
         let noChange = FixtureMessagesWriteEngine(
@@ -161,7 +161,7 @@ struct MessagesReviewFixesUnitTests {
     }
 }
 
-extension MessagesReviewFixesUnitTests {
+extension MessagesWriteAndWatchEdgeTests {
     @Test func multipartPaginationExtremeDatesStickerRemovalAndMidBatchPermission() async throws {
         let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let chatID = "iMessage;-;peer@example.invalid"

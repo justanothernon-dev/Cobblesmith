@@ -16,11 +16,11 @@ struct RemindersPublicWriteCoordinator: Sendable {
     func create(_ request: ReminderCreateRequest) async throws -> RemindersWriteOutput {
         let privateFields = request.privateFields
         guard privateFields.isEmpty || privateStore != nil else {
-            throw RemindersPhase0.privateWriteUnavailable(privateFields)
+            throw RemindersChecks.privateWriteUnavailable(privateFields)
         }
-        let title = try RemindersPhase0.title(request.title)
-        let priority = try RemindersPhase0.priority(request.priority)
-        let schedule = try RemindersPhase0.schedule(ReminderScheduleInput(
+        let title = try RemindersChecks.title(request.title)
+        let priority = try RemindersChecks.priority(request.priority)
+        let schedule = try RemindersChecks.schedule(ReminderScheduleInput(
             due: request.due, start: request.start, alarms: request.alarms, recurrence: request.recurrence,
             recurrenceUntil: request.recurrenceUntil, recurrenceCount: request.recurrenceCount
         ), now: now(), timeZone: timeZone)
@@ -50,15 +50,15 @@ struct RemindersPublicWriteCoordinator: Sendable {
     func update(_ request: ReminderUpdateRequest) async throws -> RemindersWriteOutput {
         let privateFields = request.privateFields
         guard privateFields.isEmpty || privateStore != nil else {
-            throw RemindersPhase0.privateWriteUnavailable(privateFields)
+            throw RemindersChecks.privateWriteUnavailable(privateFields)
         }
-        let priority = try RemindersPhase0.priority(request.priority)
-        let newTitle = try request.newTitle.map(RemindersPhase0.title)
+        let priority = try RemindersChecks.priority(request.priority)
+        let newTitle = try request.newTitle.map(RemindersChecks.title)
         try validatePreAccessUpdate(request)
         try await requireAccess()
         let resolved = try await resolveTarget(request)
         let target = resolved.nativeRecord
-        let schedule = try RemindersPhase0.schedule(ReminderScheduleInput(
+        let schedule = try RemindersChecks.schedule(ReminderScheduleInput(
             due: request.due, clearDue: request.clearDue, start: request.start, alarms: request.alarms,
             recurrence: request.recurrence, recurrenceUntil: request.recurrenceUntil,
             recurrenceCount: request.recurrenceCount, clearRecurrence: request.clearRecurrence,
@@ -77,7 +77,7 @@ struct RemindersPublicWriteCoordinator: Sendable {
         let changes = publicChanges + ReminderChanges.privateUpdate(plan, contact: request.messagingContact,
                                                                     before: beforeState)
         guard !changes.isEmpty || plan != nil else {
-            throw RemindersPhase0.usage("no_changes", "Pass at least one field to change.")
+            throw RemindersChecks.usage("no_changes", "Pass at least one field to change.")
         }
         let draft = ReminderReceiptDraft(
             action: "update", title: newTitle ?? target.title, list: nil, schedule: schedule,
@@ -119,7 +119,7 @@ extension RemindersPublicWriteCoordinator {
     func resolveLocation(_ input: ReminderLocationInput?) async throws -> ReminderAlarmRecord? {
         guard let input else { return nil }
         try LocationInputGuard.validate(input)
-        return RemindersPhase0.locationAlarm(try await geocoder.resolveGeofence(input))
+        return RemindersChecks.locationAlarm(try await geocoder.resolveGeofence(input))
     }
 
     func resolveTarget(_ request: ReminderUpdateRequest) async throws -> ResolvedReminderTarget {
@@ -175,7 +175,7 @@ extension RemindersPublicWriteCoordinator {
     }
 
     private func validatePreAccessUpdate(_ request: ReminderUpdateRequest) throws {
-        try RemindersPhase0.conflict([
+        try RemindersChecks.conflict([
             (request.due != nil, request.clearDue), (request.start != nil, request.clearStart),
             (request.notes != nil, request.clearNotes), (request.recurrence != nil, request.clearRecurrence),
             (request.location != nil, request.clearLocation), (request.location != nil, request.clearAlarms),
@@ -184,7 +184,7 @@ extension RemindersPublicWriteCoordinator {
         if let location = request.location { try LocationInputGuard.validate(location) }
         if let due = request.due { _ = try RemindersDateParser.parse(due, now: now(), timeZone: timeZone) }
         if let start = request.start { _ = try RemindersDateParser.parse(start, now: now(), timeZone: timeZone) }
-        for alarm in request.alarms { _ = try RemindersPhase0.alarm(alarm, now: now(), timeZone: timeZone) }
+        for alarm in request.alarms { _ = try RemindersChecks.alarm(alarm, now: now(), timeZone: timeZone) }
         if let recurrence = request.recurrence {
             _ = try RecurrenceBuilder.parse(
                 recurrence, until: request.recurrenceUntil, count: request.recurrenceCount, timeZone: timeZone

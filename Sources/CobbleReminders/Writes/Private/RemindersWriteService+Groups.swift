@@ -8,7 +8,7 @@ extension RemindersWriteService {
         lists: [String] = [],
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        let title = try RemindersPhase0.title(title)
+        let title = try RemindersChecks.title(title)
         let writes = publicWrites
         try await writes.requireAccess()
         let ids = try await writes.listIds(lists, account: account)
@@ -25,9 +25,9 @@ extension RemindersWriteService {
         orderedLists: [String]? = nil,
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        let name = try newTitle.map(RemindersPhase0.title)
+        let name = try newTitle.map(RemindersChecks.title)
         guard name != nil || orderedLists != nil else {
-            throw RemindersPhase0.usage("no_changes", "Pass a change.")
+            throw RemindersChecks.usage("no_changes", "Pass a change.")
         }
         let writes = publicWrites
         try await writes.requireAccess()
@@ -37,7 +37,7 @@ extension RemindersWriteService {
                                           dryRun: dryRun) { store, result in
             var group = try writes.group(target, in: store)
             if let ordered, Set(group.childListIds) != Set(ordered) {
-                throw RemindersPhase0.usage("invalid_order", "Include every child list exactly once.")
+                throw RemindersChecks.usage("invalid_order", "Include every child list exactly once.")
             }
             if dryRun {
                 let order = ordered ?? group.childListIds
@@ -103,7 +103,7 @@ extension RemindersPublicWriteCoordinator {
         let lists = try await run { try $0.lists() }
         let ids = try names.map { try policy.resolve($0, account: account, in: lists).id }
         guard Set(ids).count == ids.count else {
-            throw RemindersPhase0.usage("duplicate_list", "Duplicate child list.")
+            throw RemindersChecks.usage("duplicate_list", "Duplicate child list.")
         }
         return ids
     }

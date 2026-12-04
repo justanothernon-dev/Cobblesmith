@@ -28,7 +28,7 @@ private final class SecondItemRuntimeErrorWriteEngine: MessagesWriteEngine, @unc
     func dispose() async throws {}
 }
 
-struct MessagesRound3FixesUnitTests {
+struct MessagesSearchAndBatchEdgeTests {
     @Test func multiChatJoinDeduplicationPreservesRawSQLHitLimit() throws {
         let searchDB = FileManager.default.temporaryDirectory
             .appendingPathComponent("cobble-r3-\(UUID().uuidString).sqlite")

@@ -5,16 +5,16 @@ import SmithCore
 // Copyright (c) 2026 RemCTL contributors.
 enum SmartListFilterEncoder {
     static var invalid: SmithError {
-        RemindersPhase0.usage("invalid_smart_list_filter", "Unsupported or conflicting Smart List filter.")
+        RemindersChecks.usage("invalid_smart_list_filter", "Unsupported or conflicting Smart List filter.")
     }
 
     static func validatePreAccess(_ spec: ReminderSmartListFilterInput) throws {
         guard ["all", "any"].contains(spec.match), spec.includeLists.count <= 1, spec.excludeLists.isEmpty,
             !spec.untagged, spec.relativeRange == nil, spec.flagged != false
         else { throw invalid }
-        _ = try RemindersPhase0.priority(spec.priority)
+        _ = try RemindersChecks.priority(spec.priority)
         for tag in spec.tags {
-            _ = try RemindersPhase0.title(tag.trimmingCharacters(in: .init(charactersIn: "#")))
+            _ = try RemindersChecks.title(tag.trimmingCharacters(in: .init(charactersIn: "#")))
         }
         _ = try dateFilter(spec)
         if let time = spec.timeOfDay {
@@ -39,10 +39,10 @@ enum SmartListFilterEncoder {
         var data: [String: Any] = [:]
         let operation = spec.match == "all" ? "and" : "or"
         data["flagged"] = spec.flagged
-        if let priority = try RemindersPhase0.priority(spec.priority) { data["priorities"] = [priority] }
+        if let priority = try RemindersChecks.priority(spec.priority) { data["priorities"] = [priority] }
         if !spec.tags.isEmpty {
             let names = try spec.tags.map {
-                try RemindersPhase0.title($0.trimmingCharacters(in: .init(charactersIn: "#")))
+                try RemindersChecks.title($0.trimmingCharacters(in: .init(charactersIn: "#")))
             }
             data["hashtags"] = ["hashtags": ["include": names, "exclude": [], "operation": operation]]
         }

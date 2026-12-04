@@ -132,8 +132,23 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
         return PhotoPreviewRenderResult(jpegData: Data([0xFF, 0xD8, 0xFF, 0xD9]), degraded: false)
     }
 
+    private(set) var memberFetches: [String] = []
+
+    /// Lightweight listing, like the live engine: membership is fetched per Album.
     func fetchAlbums() throws -> [PhotoEngineAlbumRecord] {
-        lock.withLock { Array(albumsByID.values).sorted { $0.id < $1.id } }
+        lock.withLock {
+            albumsByID.values.sorted { $0.id < $1.id }.map {
+                PhotoEngineAlbumRecord(id: $0.id, title: $0.title, folderPath: $0.folderPath,
+                                       isEditableUserAlbum: $0.isEditableUserAlbum)
+            }
+        }
+    }
+
+    func fetchAlbumMembers(albumID: String) throws -> [String]? {
+        lock.withLock {
+            memberFetches.append(albumID)
+            return albumsByID[albumID]?.memberAssetIds
+        }
     }
 
     func createAssets(units: [PhotoCreationUnitInput], targetAlbumID: String?) async throws -> [String] {

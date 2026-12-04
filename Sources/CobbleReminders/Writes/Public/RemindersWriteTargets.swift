@@ -12,13 +12,13 @@ enum RemindersWriteTargets {
         in items: [ReminderRecord]
     ) throws -> ReminderRecord {
         if id != nil && title != nil {
-            throw RemindersPhase0.usage("conflicting_flags", "Pass either a Reminder identifier or --title, not both.")
+            throw RemindersChecks.usage("conflicting_flags", "Pass either a Reminder identifier or --title, not both.")
         }
         if let id {
             return try reminder(id: id, in: items)
         }
         guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
-            throw RemindersPhase0.usage("target_required", "Pass a Reminder identifier or --title.")
+            throw RemindersChecks.usage("target_required", "Pass a Reminder identifier or --title.")
         }
         let matches = items.filter {
             $0.completed == completedState && $0.title == title && (listId == nil || $0.listId == listId)

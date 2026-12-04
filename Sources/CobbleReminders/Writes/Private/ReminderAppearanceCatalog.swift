@@ -26,13 +26,13 @@ enum ReminderAppearanceCatalog {
 
     static func validate(_ input: ReminderListAppearanceInput?) throws {
         guard let input else { return }
-        _ = try RemindersPhase0.color(input.color)
+        _ = try RemindersChecks.color(input.color)
         if let emblem = input.emblem, !emblems.contains(emblem) || input.emoji != nil {
-            throw RemindersPhase0.usage("invalid_emblem", "Select one official emblem or an emoji badge.")
+            throw RemindersChecks.usage("invalid_emblem", "Select one official emblem or an emoji badge.")
         }
         if let emoji = input.emoji,
             emoji.count != 1 || !emoji.unicodeScalars.contains(where: { $0.properties.isEmoji }) {
-            throw RemindersPhase0.usage("invalid_emoji", "Supply one emoji for the list badge.")
+            throw RemindersChecks.usage("invalid_emoji", "Supply one emoji for the list badge.")
         }
     }
 }

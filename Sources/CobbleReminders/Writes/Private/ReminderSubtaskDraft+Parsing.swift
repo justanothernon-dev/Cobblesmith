@@ -19,7 +19,7 @@ public extension ReminderSubtaskDraft {
             let fields: Set<String> = ["title", "notes", "due", "priority", "flagged", "tags"]
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   Set(object.keys).isSubset(of: fields) else {
-                throw RemindersPhase0.usage("invalid_subtask", "Unknown Subtask field.")
+                throw RemindersChecks.usage("invalid_subtask", "Unknown Subtask field.")
             }
             let child = try JSONDecoder().decode(Child.self, from: data)
             return ReminderSubtaskDraft(title: child.title, notes: child.notes, due: child.due,

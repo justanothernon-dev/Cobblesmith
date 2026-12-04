@@ -20,6 +20,9 @@ struct MailSearchQuery {
         try self.init(parsedTokens: try Self.tokens(text), now: now)
     }
 
+    /// Search operators whose values may span several words, in one CLI argument or across text tokens.
+    private static let multiWordFields: Set<String> = ["subject", "from", "to", "label", "mailbox", "account"]
+
     /// Preserves separate CLI arguments so `subject:Invoice refund` stays a subject filter plus a body keyword.
     init(arguments: [String], now: Date = Date()) throws {
         let parsed: [Token]
@@ -30,8 +33,7 @@ struct MailSearchQuery {
                 if argument.contains(":"), !argument.hasPrefix("\"") {
                     let parts = argument.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
                     let key = parts[0].lowercased()
-                    let knownMultiWord: Set<String> = ["subject", "from", "to", "label", "mailbox", "account"]
-                    if knownMultiWord.contains(key), !argument.contains("\"") {
+                    if Self.multiWordFields.contains(key), !argument.contains("\"") {
                         return [(argument, false)]
                     }
                 }
@@ -119,7 +121,6 @@ struct MailSearchQuery {
     // A new operator always ends the preceding value, including an unsupported operator.
     // A quoted phrase also ends it, so a phrase after a field value still searches Email bodies.
     private static func joinedTextValues(_ tokens: [Token]) -> [Token] {
-        let textFields: Set<String> = ["subject", "from", "to", "label", "mailbox", "account"]
         var terms: [Token] = []
         var acceptsWords = false
         for (token, phrase) in tokens {
@@ -128,7 +129,7 @@ struct MailSearchQuery {
             } else {
                 terms.append((token, phrase))
                 let field = token.prefix { $0 != ":" }.lowercased()
-                acceptsWords = !phrase && token.contains(":") && textFields.contains(field)
+                acceptsWords = !phrase && token.contains(":") && multiWordFields.contains(field)
             }
         }
         return terms

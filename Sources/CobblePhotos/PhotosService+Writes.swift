@@ -24,7 +24,7 @@ extension PhotosService {
                 }
                 let canonicalIDs = ids.map(PhotosLibraryIdentityBridge.assetUUID)
                 if let album {
-                    try verifyMembership(canonicalIDs, albumID: album.id, adding: true)
+                    try verifyMembership(canonicalIDs, album: album, adding: true)
                 }
                 created = Dictionary(uniqueKeysWithValues: zip(pending.map(\.primary.url), canonicalIDs))
             }
@@ -114,7 +114,10 @@ extension PhotosService {
             let album = try resolveAlbum(query)
             let assets = try requireAssets(ids)
             let wanted = assets.map(\.id)
-            let members = Set(album.memberAssetIds)
+            guard let current = try libraryEngine.fetchAlbumMembers(albumID: album.localIdentifier) else {
+                throw PhotosErrorTranslator.missing(query)
+            }
+            let members = Set(current)
             let present = wanted.filter { members.contains($0) }
             let absent = wanted.filter { !members.contains($0) }
             let changes = adding ? absent : present
@@ -126,7 +129,7 @@ extension PhotosService {
                 } else {
                     try await libraryEngine.removeAssets(localIDs, fromAlbumID: album.localIdentifier)
                 }
-                try verifyMembership(wanted, albumID: album.id, adding: adding)
+                try verifyMembership(wanted, album: album, adding: adding)
             }
             return [PhotoAlbumWriteReceipt(action: action, id: album.id, title: album.title,
                                            addedIds: adding ? absent : [], alreadyPresentIds: adding ? present : [],
@@ -135,11 +138,11 @@ extension PhotosService {
         }
     }
 
-    private func verifyMembership(_ ids: [String], albumID: String, adding: Bool) throws {
-        guard let album = try? libraryEngine.fetchAlbums().first(where: { $0.id == albumID }) else {
+    private func verifyMembership(_ ids: [String], album: PhotoEngineAlbumRecord, adding: Bool) throws {
+        guard let current = try? libraryEngine.fetchAlbumMembers(albumID: album.localIdentifier) else {
             throw PhotosErrorTranslator.uncertain("Album membership")
         }
-        let members = Set(album.memberAssetIds)
+        let members = Set(current)
         guard ids.allSatisfy({ members.contains($0) == adding }) else {
             throw PhotosErrorTranslator.uncertain("Album membership")
         }

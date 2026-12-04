@@ -11,9 +11,9 @@ extension RemindersPublicWriteCoordinator {
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
         let extras = try await listExtras(group: group, account: account, appearance: appearance, clear: false)
-        let title = try RemindersPhase0.title(rawTitle)
+        let title = try RemindersChecks.title(rawTitle)
         try policy.requireAllowed(.init(id: "", title: title, account: account))
-        let color = try RemindersPhase0.color(appearance?.color)
+        let color = try RemindersChecks.color(appearance?.color)
         try await requireAccess()
         let badge = appearance?.emoji ?? appearance?.emblem
         let publicChanges = [ReminderFieldChange(field: "title", after: title)]
@@ -41,14 +41,14 @@ extension RemindersPublicWriteCoordinator {
         appearance: ReminderListAppearanceInput? = nil,
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        let title = try newTitle.map(RemindersPhase0.title)
-        let color = try RemindersPhase0.color(appearance?.color)
+        let title = try newTitle.map(RemindersChecks.title)
+        let color = try RemindersChecks.color(appearance?.color)
         try await requireAccess()
         let list = try await scopedList(target, account: account)
         let extras = try await listExtras(group: group, account: list.account, appearance: appearance,
                                           clear: clearGroup)
         guard title != nil || color != nil || extras != nil else {
-            throw RemindersPhase0.usage("no_changes", "Pass a new title or color.")
+            throw RemindersChecks.usage("no_changes", "Pass a new title or color.")
         }
         if let title { try policy.requireAllowed(.init(id: list.id, title: title, account: list.account)) }
         let publicChanges = [

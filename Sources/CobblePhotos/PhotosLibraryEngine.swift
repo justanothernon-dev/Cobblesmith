@@ -59,6 +59,7 @@ public struct PhotoEngineAssetRecord: Sendable, Equatable {
 }
 
 /// Album record surfaced by `PhotosLibraryEngine` for `import --album` and `album`.
+/// `fetchAlbums()` returns lightweight records; read one Album's members with `fetchAlbumMembers(albumID:)`.
 public struct PhotoEngineAlbumRecord: Sendable, Equatable {
     public let id: String
     let localIdentifier: String
@@ -192,6 +193,8 @@ public protocol PhotosLibraryEngine: Sendable {
         timeoutSeconds: Double
     ) async throws -> PhotoPreviewRenderResult
     func fetchAlbums() throws -> [PhotoEngineAlbumRecord]
+    /// Member Media Asset IDs of one Album, including hidden and burst members, or `nil` when it is gone.
+    func fetchAlbumMembers(albumID: String) throws -> [String]?
     func createAssets(
         units: [PhotoCreationUnitInput],
         targetAlbumID: String?
@@ -200,4 +203,10 @@ public protocol PhotosLibraryEngine: Sendable {
     func createUserAlbum(title: String) async throws -> PhotoEngineAlbumRecord
     func addAssets(_ assetIDs: [String], toAlbumID albumID: String) async throws
     func removeAssets(_ assetIDs: [String], fromAlbumID albumID: String) async throws
+}
+
+public extension PhotosLibraryEngine {
+    func fetchAlbumMembers(albumID: String) throws -> [String]? {
+        try fetchAlbums().first { $0.localIdentifier == albumID }?.memberAssetIds
+    }
 }
