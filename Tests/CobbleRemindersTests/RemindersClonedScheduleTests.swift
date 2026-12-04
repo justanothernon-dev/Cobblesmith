@@ -154,6 +154,9 @@ struct RemindersClonedAlarmTests {
         expectMismatch(
             try ScheduleFixture.storage(alarms: source),
             try ScheduleFixture.storage(alarms: copy(snoozeOf: "nowhere")))
+        expectMismatch(
+            try ScheduleFixture.storage(alarms: [AlarmSpec(AlarmSpec.at(hour: 10), snoozeOf: "orphan-a")]),
+            try ScheduleFixture.storage(alarms: [AlarmSpec(AlarmSpec.at(hour: 10), snoozeOf: "orphan-b")]))
     }
 
     @Test("A matching parent cannot vouch for a Subtask whose alarm changed")

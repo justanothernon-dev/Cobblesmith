@@ -17,7 +17,8 @@ static void CRKRequireClass(id object, NSString *name) {
 static NSInvocation *CRKRead(id object, NSString *key, const char *returnTypes) {
     SEL selector = NSSelectorFromString(key);
     NSMethodSignature *signature = [object methodSignatureForSelector:selector];
-    if (!signature || signature.numberOfArguments != 2 || !strchr(returnTypes, signature.methodReturnType[0]))
+    if (!signature || signature.numberOfArguments != 2 || !signature.methodReturnType[0] ||
+        !strchr(returnTypes, signature.methodReturnType[0]))
         CRKUnreadable(key);
     NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
     invocation.selector = selector;
@@ -150,7 +151,7 @@ static NSCountedSet *CRKAlarmDescriptors(id storage, NSArray<NSDictionary *> *tr
         NSString *original = CRKObject(alarm, @"originalAlarmUID", NSString.class);
         id snoozeOf = NSNull.null;
         if (original) {
-            snoozeOf = @"unresolved";
+            snoozeOf = original;
             for (NSDictionary *triggers in triggersByUID) {
                 if (triggers[original]) {
                     snoozeOf = triggers[original];
