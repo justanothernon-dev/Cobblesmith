@@ -192,9 +192,8 @@ extension RemindersPublicWriteCoordinator {
         let nextCommand: String?
         if action == "create" || action == "update" {
             nextCommand = id.isEmpty ? "cobble reminders lists" : "cobble reminders update \(id) ..."
-        } else if action == "move", failed == ["source_cleanup"], let previousId {
-            nextCommand = "cobble reminders delete \(previousId)"
         } else if action == "move" {
+            // Recovery from any uncertain move starts with a read, even when only source cleanup failed.
             let targetId = id.isEmpty ? (previousId ?? "") : id
             nextCommand = targetId.isEmpty ? nil : "cobble reminders get \(targetId)"
         } else {

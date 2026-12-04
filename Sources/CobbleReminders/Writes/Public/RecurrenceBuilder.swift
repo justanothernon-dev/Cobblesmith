@@ -1,16 +1,20 @@
 import Foundation
 import SmithCore
 
-/// Grammar behind `RecurrenceBuilder.parse`.
+/// Ordinal recurrence parser and validator for Reminders write commands.
 ///
 /// `<daily|weekly|monthly|yearly> [xN | every N | interval N] [days]` where days is a comma list of weekdays
 /// (`mon,wed`), ordinal weekdays (`last-fri`, `2nd-mon`, stored as `-1:fri` / `2:mon`), or month days (`1,15`).
-enum RecurrenceGrammar {
+public enum RecurrenceBuilder {
     static let weekdays = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
     private static let frequencies = ["daily", "weekly", "monthly", "yearly"]
 
-    static func parse(_ expression: String, until: String?, count: Int?, timeZone: TimeZone) throws
-        -> ReminderRecurrenceRecord {
+    public static func parse(
+        _ expression: String,
+        until: String? = nil,
+        count: Int? = nil,
+        timeZone: TimeZone = .current
+    ) throws -> ReminderRecurrenceRecord {
         var tokens = expression.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         guard let frequency = tokens.first, frequencies.contains(frequency) else {
             throw invalid(expression, "Start with daily, weekly, monthly, or yearly.")

@@ -3,7 +3,8 @@ import SmithCore
 
 // Native filterData shapes adapted from remctl (MIT License).
 // Copyright (c) 2026 RemCTL contributors.
-enum SmartListFilterEncoder {
+/// UTF-8 JSON and keyed-archive `REMSmartList.filterData` codec and supported-filter validator.
+public enum SmartListFilterCodec {
     static var invalid: SmithError {
         RemindersChecks.usage("invalid_smart_list_filter", "Unsupported or conflicting Smart List filter.")
     }
@@ -32,7 +33,7 @@ enum SmartListFilterEncoder {
         guard hasRule else { throw invalid }
     }
 
-    static func encode(_ spec: ReminderSmartListFilterInput) throws -> Data {
+    public static func encode(_ spec: ReminderSmartListFilterInput) throws -> Data {
         guard ["all", "any"].contains(spec.match), spec.includeLists.count <= 1, spec.excludeLists.isEmpty,
             !spec.untagged, spec.relativeRange == nil, spec.flagged != false
         else { throw invalid }

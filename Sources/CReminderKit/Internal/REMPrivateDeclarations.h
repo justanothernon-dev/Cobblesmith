@@ -12,6 +12,9 @@ id _Nullable CRKFail(CRKErrorOut error, CRKErrorCode code, NSString *message);
 id _Nullable CRKExecuteWithExceptionFirewall(NSError ** _Nullable error,
                                              id _Nullable (^NS_NOESCAPE body)(CRKErrorOut innerError));
 
+// Value comparison of recurrence rules and alarms. Never throws, and returns NO for anything unreadable.
+BOOL CRKScheduleMatches(id _Nullable source, id _Nullable copy);
+
 // Only the operations implementation sees the store. Swift receives immutable DTOs.
 @interface CRKReminderBridge ()
 @property (nonatomic, strong, readonly) id remStore;

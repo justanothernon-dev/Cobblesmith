@@ -1,11 +1,16 @@
 import Foundation
 import SmithCore
 
-/// Deterministic grammar behind `RemindersDateParser.parse`: exact dates, `today`/`tomorrow`, and `+N` offsets.
-enum ReminderDateGrammar {
+/// Deterministic date and time parser for Reminders write commands: exact dates, `today`/`tomorrow`, and `+N`
+/// offsets.
+public enum RemindersDateParser {
     static let gregorian: Calendar = Calendar(identifier: .gregorian)
 
-    static func parse(_ raw: String, now: Date, timeZone: TimeZone) throws -> ParsedReminderDate {
+    public static func parse(
+        _ raw: String,
+        now: Date = Date(),
+        timeZone: TimeZone = .current
+    ) throws -> ParsedReminderDate {
         var calendar = gregorian
         calendar.timeZone = timeZone
         let input = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

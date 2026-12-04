@@ -5,6 +5,7 @@ import CobbleReminders
 
 final class FakePrivateRemindersStore: RemindersPrivateStore, @unchecked Sendable {
     var failMutationError: SmithError?
+    var failClone: (any Error)?
     var missingUrgentCapability = false
     var lastPlan: PrivateReminderMutationPlan?
     var storedSmartListFilterData = Data(#"{"custom":"opaque-preserved"}"#.utf8)
@@ -46,7 +47,8 @@ final class FakePrivateRemindersStore: RemindersPrivateStore, @unchecked Sendabl
         fromListId: String,
         toListId: String
     ) throws -> (newId: String, subtaskMap: [String: String]) {
-        (
+        if let failClone { throw failClone }
+        return (
             newId: "DDDDDDDD-0000-4000-8000-000000000099",
             subtaskMap: ["BBBBBBBB-0000-4000-8000-000000000021": "DDDDDDDD-0000-4000-8000-000000000100"]
         )

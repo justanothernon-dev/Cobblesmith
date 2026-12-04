@@ -2,8 +2,8 @@ import Foundation
 import SmithCore
 
 // Supports the two filter representations observed by remctl (MIT).
-enum SmartListFilterDecoder {
-    static func decode(_ data: Data) throws -> (encoding: String, summary: String) {
+extension SmartListFilterCodec {
+    public static func decode(_ data: Data) throws -> (encoding: String, summary: String) {
         if let summary = summarize(data) { return ("json", summary) }
         if let json = RemindersPropertyArchive(data: data)?.data(for: "data"), let summary = summarize(json) {
             return ("keyed_archive_json", summary)
