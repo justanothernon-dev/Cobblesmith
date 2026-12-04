@@ -31,6 +31,12 @@ private actor SubprocessGate {
 package enum TestProcess {
     private static let gate = SubprocessGate()
 
+    package static func withSlot<Value: Sendable>(
+        _ operation: @Sendable () async throws -> Value
+    ) async rethrows -> Value {
+        try await gate.withSlot(operation)
+    }
+
     package static func run(
         executable: URL, arguments: [String], environment: [String: String]? = nil,
         workingDirectory: URL? = nil, mergeStandardError: Bool = false, standardInput: FileHandle? = nil,

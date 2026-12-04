@@ -22,21 +22,25 @@ struct HostedMessagesTransportTests {
         let arguments = ["messages", "send", "fixture@example.invalid", "--text", "First", "--text", "Second"]
         let overrides = ["HOME": home.path, "COBBLE_MESSAGES_PRIMARY_INSTANCE": "1"]
         let env = ProcessInfo.processInfo.environment.merging(overrides) { _, value in value }
-        async let output = TestProcess.run(executable: binary, arguments: arguments, environment: env,
-                                           workingDirectory: home, timeout: .seconds(10))
-
-        var incoming = pollfd(fd: listener.descriptor, events: Int16(POLLIN), revents: 0)
-        try #require(poll(&incoming, 1, 5000) == 1)
-        let peer = try PermissionHostSocket(owning: accept(listener.descriptor, nil, nil))
-        peer.setTimeouts(sendMilliseconds: 5000, receiveMilliseconds: 5000)
-        let request = try peer.receive(PermissionHostWireRequest.self)
-        if invalidFrame { try peer.send(PermissionHostFrame.line("unexpected stream frame")) }
-        peer.disconnect()
+        let (request, result) = try await TestProcess.withSlot { () async throws
+            -> (PermissionHostWireRequest, TestProcessOutput) in
+            let output = Task.detached {
+                try TestProcess.runSync(executable: binary, arguments: arguments, environment: env,
+                                        workingDirectory: home, timeout: .seconds(10))
+            }
+            var incoming = pollfd(fd: listener.descriptor, events: Int16(POLLIN), revents: 0)
+            try #require(poll(&incoming, 1, 5000) == 1)
+            let peer = try PermissionHostSocket(owning: accept(listener.descriptor, nil, nil))
+            peer.setTimeouts(sendMilliseconds: 5000, receiveMilliseconds: 5000)
+            let request = try peer.receive(PermissionHostWireRequest.self)
+            if invalidFrame { try peer.send(PermissionHostFrame.line("unexpected stream frame")) }
+            peer.disconnect()
+            return (request, try await output.value)
+        }
         #expect(request.kind == .oneShot && request.lane == .serializedWrite(domain: "messages"))
         #expect(request.arguments.contains("--primary-instance"))
         #expect(URL(fileURLWithPath: request.callerCwd).resolvingSymlinksInPath().path
                 == home.resolvingSymlinksInPath().path)
-        let result = try await output
         #expect(result.exitCode == 5)
         let data = Data(result.stdout.utf8)
         let envelope = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])

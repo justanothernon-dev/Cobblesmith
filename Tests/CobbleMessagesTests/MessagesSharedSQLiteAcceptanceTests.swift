@@ -81,7 +81,7 @@ struct MessagesSharedSQLiteAcceptanceTests {
         sqlite3_exec(writer, lockSQL, nil, nil, nil)
         let releaseDone = DispatchSemaphore(value: 0)
         let rawWriter = Int(bitPattern: writer)
-        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(45)) {
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(45)) {
             if let handle = OpaquePointer(bitPattern: rawWriter) {
                 sqlite3_exec(handle, "COMMIT;", nil, nil, nil)
             }
