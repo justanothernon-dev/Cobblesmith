@@ -61,15 +61,12 @@ public enum EngineWatchEvent: Sendable, Equatable {
     case conversationDeleted(conversationId: String)
 }
 
-/// Read-only `ROWID` query seam supporting `--after-rowid` replay and `rowid_reset` detection.
-public protocol MessagesWatchStore: Sendable {
+/// Passive event stream, Message hydration, and row-ID replay for a single Messages database.
+public protocol MessagesWatchEngine: Sendable {
     func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64?
     func currentMaxMessageRowId() throws -> Int64
     func rowsAfter(rowId: Int64, conversationGuids: Set<String>?) throws -> [ReplayRowSnapshot]
-}
 
-/// Live or fixture event stream seam isolating Beeper `EventWatcher` / `ServerEvent` from watch logic.
-public protocol MessagesWatchEngine: Sendable {
     func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
         onWarning: @escaping @Sendable (String, String) -> Void,
@@ -88,11 +85,9 @@ public protocol MessagesWatchEngine: Sendable {
     func conversationSnapshot(conversationId: String) async throws -> EngineConversationSnapshot?
 }
 
-public extension MessagesWatchStore {
-    func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64? { nil }
-}
-
 public extension MessagesWatchEngine {
+    func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64? { nil }
+
     func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
         onWarning: @escaping @Sendable (String, String) -> Void,

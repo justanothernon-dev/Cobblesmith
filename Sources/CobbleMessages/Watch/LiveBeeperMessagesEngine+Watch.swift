@@ -19,6 +19,18 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
         self.chatStore = chatStore
     }
 
+    public func currentMaxMessageRowId() throws -> Int64 {
+        try chatStore.currentMaxMessageRowId()
+    }
+
+    public func rowsAfter(rowId: Int64, conversationGuids: Set<String>?) throws -> [ReplayRowSnapshot] {
+        try chatStore.rowsAfter(rowId: rowId, conversationGuids: conversationGuids)
+    }
+
+    public func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64? {
+        try chatStore.unjoinedMinimumRowId(after: rowId)
+    }
+
     public func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void
     ) async throws -> @Sendable () async -> Void {

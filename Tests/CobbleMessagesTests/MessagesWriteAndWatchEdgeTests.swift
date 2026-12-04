@@ -99,8 +99,7 @@ struct MessagesWriteAndWatchEdgeTests {
             ]
         )
         let service = MessagesWatchService(
-            watchEngine: FixtureMessagesWatchEngine(hydratedMessages: [okMsg]),
-            watchStore: watchStore,
+            watchEngine: FixtureMessagesWatchEngine(store: watchStore, hydratedMessages: [okMsg]),
             readEngine: FixtureMessagesReadEngine(),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
             now: { now }

@@ -47,6 +47,18 @@ public final class MessagesWatchBroadcaster: MessagesWatchEngine, @unchecked Sen
 
     public var subscriberCount: Int { lock.withLock { subscribers.count } }
 
+    public func currentMaxMessageRowId() throws -> Int64 {
+        try upstream.currentMaxMessageRowId()
+    }
+
+    public func rowsAfter(rowId: Int64, conversationGuids: Set<String>?) throws -> [ReplayRowSnapshot] {
+        try upstream.rowsAfter(rowId: rowId, conversationGuids: conversationGuids)
+    }
+
+    public func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64? {
+        try upstream.unjoinedMinimumRowId(after: rowId)
+    }
+
     public func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void
     ) async throws -> @Sendable () async -> Void {

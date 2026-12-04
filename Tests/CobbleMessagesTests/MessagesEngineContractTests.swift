@@ -78,9 +78,8 @@ extension MessagesEngineContractTests {
     }
 
     @Test func watchCheckpointStopsBeforeUnjoinedMessage() async throws {
-        let store = FixtureMessagesWatchStore(maxRowId: 103)
-        store.unjoinedRowId = 101
-        let service = MessagesWatchService(watchEngine: FixtureMessagesWatchEngine(), watchStore: store,
+        let store = FixtureMessagesWatchStore(maxRowId: 103, unjoinedRowId: 101)
+        let service = MessagesWatchService(watchEngine: FixtureMessagesWatchEngine(store: store),
                                            readEngine: FixtureMessagesReadEngine(), contactResolver: resolver)
         let (stream, ready) = AsyncStream.makeStream(of: Void.self)
         _ = try await service.run(.init(afterRowId: 100), emit: { line in
@@ -99,7 +98,7 @@ private struct IndexedReadFixture: MessagesReadEngine {
               senderHandle: "fixture@example.invalid", isFromMe: false, text: "needle")
     }
 
-    func listConversations() async throws -> [EngineConversationSnapshot] { [] }
+    func listConversations() async throws -> [EngineConversationSnapshot] { throw POSIXError(.ENOTSUP) }
     func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] { [] }
     func resolveAttachmentPath(attachmentId: String, srcURL: String?) throws -> AttachmentPathResolution { .init() }
 

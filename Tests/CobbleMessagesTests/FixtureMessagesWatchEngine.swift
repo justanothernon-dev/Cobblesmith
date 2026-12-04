@@ -3,7 +3,8 @@ import SmithCore
 @testable import CobbleMessages
 
 /// Deterministic in-memory `MessagesWatchEngine` for passive NDJSON watch tests.
-final class FixtureMessagesWatchEngine: MessagesWatchEngine, @unchecked Sendable {
+final class FixtureMessagesWatchEngine: WatchEngineFixture, @unchecked Sendable {
+    let store: FixtureMessagesWatchStore
     private let lock = NSLock()
     private var handler: (@Sendable (EngineWatchEvent) -> Void)?
     private var conversations: [String: EngineConversationSnapshot]
@@ -14,10 +15,12 @@ final class FixtureMessagesWatchEngine: MessagesWatchEngine, @unchecked Sendable
     var stopCount: Int { lock.withLock { stopCountValue } }
 
     init(
+        store: FixtureMessagesWatchStore = .init(),
         conversations: [EngineConversationSnapshot] = [],
         hydratedMessages: [EngineMessageSnapshot] = [],
         preReadyEvents: [EngineWatchEvent] = []
     ) {
+        self.store = store
         self.conversations = Dictionary(uniqueKeysWithValues: conversations.map { ($0.id, $0) })
         self.hydratedMessages = Dictionary(uniqueKeysWithValues: hydratedMessages.map { ($0.id, $0) })
         self.preReadyEvents = preReadyEvents

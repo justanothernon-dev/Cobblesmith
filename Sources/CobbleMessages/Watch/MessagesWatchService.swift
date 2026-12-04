@@ -6,20 +6,17 @@ import SmithIdentity
 /// read or unread state is touched, so a consumer resumes with `--after-rowid` from its own last `rowId`.
 public struct MessagesWatchService: Sendable {
     fileprivate let watchEngine: any MessagesWatchEngine
-    fileprivate let watchStore: any MessagesWatchStore
     fileprivate let readEngine: any MessagesReadEngine
     fileprivate let contactResolver: ContactResolver
     fileprivate let now: @Sendable () -> Date
 
     public init(
         watchEngine: any MessagesWatchEngine,
-        watchStore: any MessagesWatchStore,
         readEngine: any MessagesReadEngine,
         contactResolver: ContactResolver = ContactResolver(),
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.watchEngine = watchEngine
-        self.watchStore = watchStore
         self.readEngine = readEngine
         self.contactResolver = contactResolver
         self.now = now
@@ -148,13 +145,13 @@ private actor WatchSession {
     /// Never advances `ready.highWaterRowId` past a row whose replay hydration failed.
     func replayAndAnnounceReady(shouldStop: @Sendable () -> Bool = { false }) async throws -> Bool {
         if shouldStop() { return false }
-        let currentMax = try service.watchStore.currentMaxMessageRowId()
+        let currentMax = try service.watchEngine.currentMaxMessageRowId()
         var highWater = currentMax
         if let afterRowId = options.afterRowId, afterRowId > currentMax {
             warn("rowid_reset", "--after-rowid \(afterRowId) is past the newest Messages ROWID \(currentMax): the "
                 + "database was restored or reset, so nothing was replayed. Resume from highWaterRowId.")
         } else if let afterRowId = options.afterRowId {
-            let rows = try service.watchStore.rowsAfter(rowId: afterRowId, conversationGuids: chatFilter)
+            let rows = try service.watchEngine.rowsAfter(rowId: afterRowId, conversationGuids: chatFilter)
             var checkpoint = afterRowId
             var firstFailureRowId: Int64?
             for row in rows where !replayedRowIds.contains(row.rowId) {
@@ -167,7 +164,7 @@ private actor WatchSession {
                 }
             }
             highWater = firstFailureRowId == nil ? max(currentMax, checkpoint) : checkpoint
-            if let unjoined = try service.watchStore.unjoinedMinimumRowId(after: afterRowId) {
+            if let unjoined = try service.watchEngine.unjoinedMinimumRowId(after: afterRowId) {
                 highWater = min(highWater, unjoined - 1)
             }
         }

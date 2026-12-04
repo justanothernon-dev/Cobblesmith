@@ -3,7 +3,7 @@ import IMessage
 import SmithSQLite
 
 /// Read-only `ROWID` queries behind `cobble messages watch --after-rowid` replay and restore detection.
-extension SQLiteChatStore: MessagesWatchStore {
+extension SQLiteChatStore {
     public func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64? {
         let sql = """
         SELECT MIN(m.ROWID) FROM message m

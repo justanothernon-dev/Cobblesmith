@@ -70,7 +70,7 @@ public struct MessagesWarmService: Sendable {
             watchBroadcaster: watch, contactResolver: contactResolver, runtime: runtime,
             secondaryController: LiveMessagesSecondaryController(engine: writes)
         )
-        watchService = MessagesWatchService(watchEngine: watch, watchStore: store, readEngine: reads,
+        watchService = MessagesWatchService(watchEngine: watch, readEngine: reads,
                                            contactResolver: contactResolver)
     }
 }
