@@ -3,8 +3,8 @@ import Foundation
 import SmithCore
 import Testing
 
-@Suite("Calendar Review Regression Fixes")
-struct CalendarReviewFixesUnitTests {
+@Suite("Calendar edge cases")
+struct CalendarEdgeCaseTests {
     private static let fixedNow = ISO8601DateFormatter().date(from: "2026-12-01T15:00:00Z") ?? Date()
     private static let utc = TimeZone(secondsFromGMT: 0) ?? .current
 

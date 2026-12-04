@@ -5,8 +5,8 @@ import SmithCore
 import SmithIdentity
 import Testing
 
-@Suite("Contacts Review Regression Fixes")
-struct ContactsReviewFixesUnitTests {
+@Suite("Contacts edge cases")
+struct ContactsEdgeCaseTests {
     @Test func compactEnumerationDefersPhoneNormalization() {
         let native = CNMutableContact()
         native.organizationName = "Fixture"

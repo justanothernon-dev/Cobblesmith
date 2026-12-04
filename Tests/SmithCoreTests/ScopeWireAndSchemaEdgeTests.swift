@@ -4,8 +4,8 @@ import SmithCore
 import SmithTestSupport
 import Testing
 
-@Suite("Phase 0 Adversarial Review Regression Tests")
-struct Phase0ReviewFixesUnitTests {
+@Suite("Scope, wire and schema edge cases")
+struct ScopeWireAndSchemaEdgeTests {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

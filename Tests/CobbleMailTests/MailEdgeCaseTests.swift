@@ -4,8 +4,8 @@ import SmithCore
 import SmithIdentity
 import Testing
 
-@Suite("CobbleMail Adversarial Review Regression Fixes")
-struct MailReviewFixesUnitTests {
+@Suite("Mail edge cases")
+struct MailEdgeCaseTests {
     @Test("Attachment export refuses Cobblesmith config, scopes, and Containers destinations")
     func attachmentExportBlocksHostPolicyAndAppleContainers() {
         let home = SmithPaths.homeDirectoryURL()

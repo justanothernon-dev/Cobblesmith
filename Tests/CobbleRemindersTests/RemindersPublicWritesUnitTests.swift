@@ -196,7 +196,7 @@ struct RemindersPublicWritesUnitTests {
 
         let isoSec = try Self.parse("2026-12-05T09:30:45Z")
         #expect(isoSec.components.second == 45 && isoSec.formatted == "2026-12-05T09:30:45Z")
-        let dayAlarm = try RemindersPhase0.alarm("tomorrow", now: Self.fixedNow, timeZone: Self.utc)
+        let dayAlarm = try RemindersChecks.alarm("tomorrow", now: Self.fixedNow, timeZone: Self.utc)
         #expect(dayAlarm.kind == "absolute" && dayAlarm.absoluteDate == "2026-12-02T09:00:00Z")
 
         let partialBatch = try await Self.service(store).setCompleted(

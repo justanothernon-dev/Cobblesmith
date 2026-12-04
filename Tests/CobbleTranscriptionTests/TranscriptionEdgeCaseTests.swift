@@ -5,8 +5,8 @@ import SmithCore
 import SQLite3
 import Testing
 
-@Suite("Transcription Review Fixes")
-struct ReviewFixesUnitTests {
+@Suite("Transcription edge cases")
+struct TranscriptionEdgeCaseTests {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -193,7 +193,7 @@ struct ReviewFixesUnitTests {
     }
 }
 
-extension ReviewFixesUnitTests {
+extension TranscriptionEdgeCaseTests {
     @Test("transcribeFile delegates to batch pipeline and honors export options and startOffset")
     func transcribeFileHonorsExportAndStartOffset() async throws {
         let dir = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-single-delegate")
