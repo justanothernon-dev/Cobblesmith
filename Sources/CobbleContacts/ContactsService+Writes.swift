@@ -29,7 +29,12 @@ extension ContactsService {
         }
         let id = try repository.createContact(card)
         invalidateAfterWrite()
-        return output("create", try readback("create", id: id))
+        let saved = try readback("create", id: id)
+        let mismatches = Set(saved.changedFields(from: card))
+        if request.suppliedFields.contains(where: mismatches.contains) {
+            throw ContactsErrors.unverifiedWrite("create", id: id)
+        }
+        return output("create", saved)
     }
 
     public func update(_ request: ContactsUpdateRequest) throws -> ContactsReadOutput<ContactsUpdateReceipt> {
@@ -151,6 +156,19 @@ extension ContactsService {
             .filter { !$0.isEmpty }.joined(separator: " ")
         let names = [fullName, nickname, organization].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         return names.first { !$0.isEmpty } ?? ""
+    }
+}
+
+private extension ContactsCreateRequest {
+    /// Fields the caller set, compared on readback. System-derived fields such as the display name are not.
+    var suppliedFields: [ContactsField] {
+        let supplied: [(ContactsField, Bool)] = [
+            (.givenName, givenName != nil), (.familyName, familyName != nil), (.nickname, nickname != nil),
+            (.organizationName, organizationName != nil), (.jobTitle, jobTitle != nil),
+            (.birthday, birthday != nil), (.phones, !phones.isEmpty), (.emails, !emails.isEmpty),
+            (.urls, !urls.isEmpty), (.addresses, !addresses.isEmpty), (.note, note != nil)
+        ]
+        return supplied.compactMap { field, isSet in isSet ? field : nil }
     }
 }
 
