@@ -23,8 +23,8 @@ struct ReminderSchedule: Sendable {
     let recurrence: ReminderRecurrenceRecord?
 }
 
-/// Pure Phase 0 validation helpers for public Reminders writes.
-enum RemindersPhase0 {
+/// Pure pre-write validation helpers (Phase 0) shared by public and private Reminders writes.
+enum RemindersChecks {
     static func schedule(_ input: ReminderScheduleInput, now: Date, timeZone: TimeZone) throws -> ReminderSchedule {
         let due = try input.due.map { try RemindersDateParser.parse($0, now: now, timeZone: timeZone) }
         let start = try input.start.map { try RemindersDateParser.parse($0, now: now, timeZone: timeZone) }

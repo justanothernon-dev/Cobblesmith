@@ -40,9 +40,9 @@ extension RemindersPublicWriteCoordinator {
         change: (ReminderRecord) -> ReminderFieldChange,
         perform: @escaping BatchStep
     ) async throws -> RemindersWriteOutput {
-        try RemindersPhase0.conflict([(!request.targets.isEmpty, request.matchTitle != nil)], request.action)
+        try RemindersChecks.conflict([(!request.targets.isEmpty, request.matchTitle != nil)], request.action)
         guard !request.targets.isEmpty || request.matchTitle != nil else {
-            throw RemindersPhase0.usage("target_required", "Pass at least one Reminder identifier or --title.")
+            throw RemindersChecks.usage("target_required", "Pass at least one Reminder identifier or --title.")
         }
         try await requireAccess()
         let resolved = try await resolveBatch(request)

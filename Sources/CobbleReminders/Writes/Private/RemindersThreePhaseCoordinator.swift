@@ -37,7 +37,7 @@ extension RemindersPublicWriteCoordinator {
             return try await scopedList(id, account: request.account)
         }
         guard config?.lists == nil, config?.excludeLists?.isEmpty != false, request.account == nil else {
-            throw RemindersPhase0.usage("list_required", "Specify a destination Reminder List.")
+            throw RemindersChecks.usage("list_required", "Specify a destination Reminder List.")
         }
         return nil
     }
@@ -232,13 +232,13 @@ extension ReminderPlacementSpec {
         throws -> ReminderPlacementSpec {
         guard let raw = beforeId ?? afterId else { return self }
         let anchor = try RemindersPublicWriteCoordinator.match(raw, in: records, id: id, title: title)[keyPath: id]
-        guard anchor != target else { throw RemindersPhase0.usage("invalid_placement", "Choose a different sibling.") }
+        guard anchor != target else { throw RemindersChecks.usage("invalid_placement", "Choose a different sibling.") }
         return .init(beforeId: beforeId == nil ? nil : anchor, afterId: afterId == nil ? nil : anchor)
     }
 
     func validate() throws {
         guard [first, last, beforeId != nil, afterId != nil].filter({ $0 }).count == 1 else {
-            throw RemindersPhase0.usage("invalid_placement", "Select exactly one of first, last, before or after.")
+            throw RemindersChecks.usage("invalid_placement", "Select exactly one of first, last, before or after.")
         }
     }
 }

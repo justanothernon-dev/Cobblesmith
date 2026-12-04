@@ -8,7 +8,7 @@ extension RemindersWriteService {
         account: String? = nil,
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        let name = try RemindersPhase0.title(title)
+        let name = try RemindersChecks.title(title)
         let writes = publicWrites
         try await writes.requireAccess()
         let list = try await writes.scopedList(fromList, account: account)
@@ -25,7 +25,7 @@ extension RemindersWriteService {
         account: String? = nil,
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
-        let name = try RemindersPhase0.title(newListTitle)
+        let name = try RemindersChecks.title(newListTitle)
         let writes = publicWrites
         try writes.policy.requireAllowed(.init(id: "", title: name, account: account))
         return try await writes.container("template apply", capability: .templates,
@@ -54,7 +54,7 @@ extension RemindersWriteService {
         dryRun: Bool = false
     ) async throws -> RemindersWriteOutput {
         guard let uuid = RemindersIdentifier.normalizeUUID(id) else {
-            throw RemindersPhase0.usage("invalid_identifier", "Supply the deleted Reminder UUID.")
+            throw RemindersChecks.usage("invalid_identifier", "Supply the deleted Reminder UUID.")
         }
         let writes = publicWrites
         try await writes.requireAccess()

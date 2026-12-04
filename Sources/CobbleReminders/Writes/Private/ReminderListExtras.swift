@@ -12,9 +12,9 @@ extension RemindersPublicWriteCoordinator {
     func listExtras(group: String?, account: String?, appearance: ReminderListAppearanceInput?, clear: Bool)
         async throws -> ReminderListExtras? {
         try ReminderAppearanceCatalog.validate(appearance)
-        try RemindersPhase0.conflict([(group != nil, clear)], "list group")
+        try RemindersChecks.conflict([(group != nil, clear)], "list group")
         guard group != nil || clear || appearance?.emblem != nil || appearance?.emoji != nil else { return nil }
-        guard let privateStore else { throw RemindersPhase0.privateWriteUnavailable(["list appearance or group"]) }
+        guard let privateStore else { throw RemindersChecks.privateWriteUnavailable(["list appearance or group"]) }
         try await requireAccess()
         let destinationGroup = try await run { _ in
             try privateStore.preflightCapabilities([.coreStoreReads, .listsAndGroups])

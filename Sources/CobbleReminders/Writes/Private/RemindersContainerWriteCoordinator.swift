@@ -28,7 +28,7 @@ extension RemindersPublicWriteCoordinator {
     )
         async throws -> RemindersWriteOutput {
         try await requireAccess()
-        guard let privateStore else { throw RemindersPhase0.privateWriteUnavailable([action]) }
+        guard let privateStore else { throw RemindersChecks.privateWriteUnavailable([action]) }
         return try await actor.runSynchronously {
             do {
                 try privateStore.preflightCapabilities(capability.union(.coreStoreReads))
@@ -45,13 +45,13 @@ extension RemindersPublicWriteCoordinator {
         _ action: String, title: String? = nil, target: String? = nil, scope: (String, String?),
         placement: ReminderPlacementSpec? = nil, dryRun: Bool
     ) async throws -> RemindersWriteOutput {
-        let name = try title.map(RemindersPhase0.title)
+        let name = try title.map(RemindersChecks.title)
         try placement?.validate()
         try await requireAccess()
         let listId = try await scopedList(scope.0, account: scope.1).id
         return try await container(action, capability: .sections, dryRun: dryRun) { store, result in
             guard let target else {
-                guard let name else { throw RemindersPhase0.usage("title_required", "Pass a section title.") }
+                guard let name else { throw RemindersChecks.usage("title_required", "Pass a section title.") }
                 let section = dryRun ? nil : try store.createSection(title: name, listId: listId)
                 return result.receipt(id: section?.id, title: name)
             }

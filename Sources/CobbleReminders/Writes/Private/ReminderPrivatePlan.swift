@@ -56,13 +56,13 @@ extension PrivateReminderMutationPlan {
 
     private static func tagNames(_ tags: [String]) throws -> [String] {
         try tags.map { raw in
-            try RemindersPhase0.title(String(raw.drop(while: { $0 == "#" })))
+            try RemindersChecks.title(String(raw.drop(while: { $0 == "#" })))
         }
     }
 
     mutating func validate(hasDue: Bool, now: Date, zone: TimeZone) throws {
         try placement?.validate()
-        try RemindersPhase0.conflict(
+        try RemindersChecks.conflict(
             [
                 (sectionId != nil, clearSection), (parentId != nil, promoteToTopLevel),
                 (assignShareeId != nil, clearAssignment),
@@ -77,7 +77,7 @@ extension PrivateReminderMutationPlan {
             guard hasDue, Int(earlyReminder.prefix(while: \.isNumber)) != nil,
                   earlyReminder.range(of: #"^[1-9][0-9]*(m|h|d|w|mo)$"#, options: .regularExpression) != nil
             else {
-                throw RemindersPhase0.usage(
+                throw RemindersChecks.usage(
                     "invalid_early_reminder", "An Early Reminder needs a due date and offset.")
             }
         }
@@ -92,8 +92,8 @@ extension PrivateReminderMutationPlan {
         subtasks = try subtasks.map { child in
             let due = try child.due.map { try RemindersDateParser.parse($0, now: now, timeZone: zone).formatted }
             return .init(
-                title: try RemindersPhase0.title(child.title), notes: child.notes, due: due,
-                priority: try RemindersPhase0.priority(child.priority),
+                title: try RemindersChecks.title(child.title), notes: child.notes, due: due,
+                priority: try RemindersChecks.priority(child.priority),
                 flagged: child.flagged, tags: try Self.tagNames(child.tags))
         }
     }
@@ -113,7 +113,7 @@ struct ReminderImageInput: Equatable, Sendable {
             let width = info[kCGImagePropertyPixelWidth] as? Int,
             let height = info[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0
         else {
-            throw RemindersPhase0.usage("invalid_image", "Expected a readable local image file.")
+            throw RemindersChecks.usage("invalid_image", "Expected a readable local image file.")
         }
         data = bytes
         uti = type
@@ -128,7 +128,7 @@ extension RemindersPublicWriteCoordinator {
         target: ReminderRecord?
     ) async throws -> PrivateReminderMutationPlan? {
         guard !fields.isEmpty else { return nil }
-        guard let privateStore else { throw RemindersPhase0.privateWriteUnavailable(fields) }
+        guard let privateStore else { throw RemindersChecks.privateWriteUnavailable(fields) }
         var input = raw
         if let contact {
             let handles = try messagingHandles(contact)
@@ -147,7 +147,7 @@ extension RemindersPublicWriteCoordinator {
             if let assign = plan.assignShareeId {
                 let sharees = try privateStore.sharees(listId: plan.listId)
                 guard let origin = sharees.first(where: \.currentUser) else {
-                    throw RemindersPhase0.usage("sharee_required", "No current user on this shared list.")
+                    throw RemindersChecks.usage("sharee_required", "No current user on this shared list.")
                 }
                 let addressed = sharees.filter { sharee in
                     sharee.address?.replacingOccurrences(of: "mailto:", with: "").caseInsensitiveCompare(assign)
@@ -183,12 +183,12 @@ extension RemindersPublicWriteCoordinator {
                 parent.listId == plan.listId,
                 plan.subtasks.isEmpty, existing?.subtasks.isEmpty != false, (existing?.openSubtaskCount ?? 0) == 0
             else {
-                throw RemindersPhase0.usage("subtask_depth", "A parent must be top-level in the same list.")
+                throw RemindersChecks.usage("subtask_depth", "A parent must be top-level in the same list.")
             }
             plan.parentId = parent.id
         }
         if !plan.subtasks.isEmpty && existing?.parentId != nil && !plan.promoteToTopLevel {
-            throw RemindersPhase0.usage("subtask_depth", "A Subtask cannot own Subtasks.")
+            throw RemindersChecks.usage("subtask_depth", "A Subtask cannot own Subtasks.")
         }
         if let placement = plan.placement {
             plan.placement = try normalizedPlacement(placement, item: target?.id, parent: plan.parentId,
@@ -204,11 +204,11 @@ extension RemindersPublicWriteCoordinator {
             return phone ? ([handle], []) : ([], [handle])
         }
         guard let contactResolver else {
-            throw RemindersPhase0.usage("handle_required", "Supply a phone or email.")
+            throw RemindersChecks.usage("handle_required", "Supply a phone or email.")
         }
         let card = try contactResolver.resolveByName(contact)
         guard !card.phoneHandles.isEmpty || !card.emailHandles.isEmpty else {
-            throw RemindersPhase0.usage("handle_required", "This contact has no phone or email.")
+            throw RemindersChecks.usage("handle_required", "This contact has no phone or email.")
         }
         return (card.phoneHandles, card.emailHandles)
     }
