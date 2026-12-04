@@ -87,6 +87,10 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
         try PhotoKitWriteDriver.fetchAlbums()
     }
 
+    public func fetchAlbumMembers(albumID: String) throws -> [String]? {
+        PhotoKitWriteDriver.fetchAlbumMembers(localIdentifier: albumID)
+    }
+
     public func createAssets(units: [PhotoCreationUnitInput], targetAlbumID: String?) async throws -> [String] {
         try await PhotoKitWriteDriver.createAssets(units: units, targetAlbumID: targetAlbumID)
     }

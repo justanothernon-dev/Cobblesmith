@@ -11,14 +11,21 @@ extension PhotoKitWriteDriver {
         return (0..<collections.count).map { albumRecord(collections.object(at: $0)) }
     }
 
-    private static func albumRecord(_ album: PHAssetCollection) -> PhotoEngineAlbumRecord {
+    /// Members of the one Album with this local identifier, including hidden and burst Media Assets.
+    static func fetchAlbumMembers(localIdentifier: String) -> [String]? {
+        guard let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [localIdentifier],
+                                                                  options: nil).firstObject else { return nil }
         let options = PHFetchOptions()
         options.includeHiddenAssets = true
         options.includeAllBurstAssets = true
         let members = PHAsset.fetchAssets(in: album, options: options)
-        let ids = (0..<members.count).map {
+        return (0..<members.count).map {
             PhotosLibraryIdentityBridge.assetUUID(members.object(at: $0).localIdentifier)
         }
+    }
+
+    /// Identity, title, folder path and editability only: membership is fetched per Album.
+    private static func albumRecord(_ album: PHAssetCollection) -> PhotoEngineAlbumRecord {
         var path: [String] = []
         var child: PHCollection = album
         while let folder = PHCollectionList.fetchCollectionListsContaining(child, options: nil).firstObject,
@@ -31,7 +38,7 @@ extension PhotoKitWriteDriver {
                                       folderPath: path.isEmpty ? nil : path.reversed().joined(separator: "/"),
                                       isEditableUserAlbum: album.assetCollectionSubtype == .albumRegular
                                         && album.canPerform(.addContent) && album.canPerform(.removeContent),
-                                      memberAssetIds: ids, localIdentifier: album.localIdentifier)
+                                      localIdentifier: album.localIdentifier)
     }
 
     static func collection(_ id: String, operation: PHCollectionEditOperation) throws -> PHAssetCollection {
