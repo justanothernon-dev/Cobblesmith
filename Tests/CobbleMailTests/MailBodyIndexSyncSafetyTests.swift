@@ -62,4 +62,33 @@ struct MailBodyIndexSyncSafetyTests {
                                                          pendingCount: 0))
         }
     }
+
+    @Test("Orphaned sidecars beside an absent index are removed before a fresh index is created")
+    func orphanedSidecarsAreRemovedBeforeCreate() throws {
+        let root = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("cbl-idx-orphan-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let url = root.appendingPathComponent("mail/body-index.sqlite")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var staleInodes: [String: ino_t] = [:]
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let path = url.path + suffix
+            try Data("stale sidecar".utf8).write(to: URL(fileURLWithPath: path))
+            // A second link keeps the stale inode alive so a fresh file can never reuse its number.
+            #expect(link(path, root.appendingPathComponent("keep\(suffix)").path) == 0)
+            var info = stat()
+            #expect(lstat(path, &info) == 0)
+            staleInodes[suffix] = info.st_ino
+        }
+
+        let index = MailBodyIndex(url: url, key: Self.key)
+        try index.update(storeVersion: "V10") { _ in
+            for (suffix, inode) in staleInodes {
+                var info = stat()
+                if lstat(url.path + suffix, &info) == 0 { #expect(info.st_ino != inode, "\(suffix) survived") }
+            }
+        }
+        #expect(index.status() == MailBodyIndexStatus(present: true, storeVersion: "V10", watermarkRowId: 0,
+                                                     pendingCount: 0))
+    }
 }

@@ -89,7 +89,7 @@ struct MailBodyIndex: Sendable {
         let expectedIdentity = storeIdentity ?? storeVersion
         let inspection = resetAll ? .mismatch
             : try inspect(storeVersion: storeVersion, storeIdentity: expectedIdentity, tokens: tokens)
-        if inspection == .mismatch { try remove() }
+        if inspection != .current { try remove() }
         if !FileManager.default.fileExists(atPath: url.path) {
             let descriptor = open(url.path, O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
             guard descriptor >= 0 else { throw MailBodyIndexError.unavailable }
@@ -114,9 +114,10 @@ struct MailBodyIndex: Sendable {
         return result
     }
 
-    /// Removes every index file, failing before the index is reopened if any file stays behind.
+    /// Removes every index file, sidecars first so a partial failure never leaves them beside a fresh index,
+    /// failing before the index is reopened if any file stays behind.
     func remove() throws {
-        for suffix in ["", "-wal", "-shm", "-journal"] where unlink(url.path + suffix) != 0 && errno != ENOENT {
+        for suffix in ["-wal", "-shm", "-journal", ""] where unlink(url.path + suffix) != 0 && errno != ENOENT {
             throw MailBodyIndexError.unavailable
         }
     }
