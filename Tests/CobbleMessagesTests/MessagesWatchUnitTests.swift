@@ -119,6 +119,20 @@ struct MessagesWatchUnitTests {
         #expect(engine.stopCount == 1)
     }
 
+    @Test("ready reads the Contacts grant directly without enumerating Contact Cards")
+    func readyReadsContactsGrantDirectly() async throws {
+        for status in [ContactsAccessStatus.granted, .denied] {
+            let contacts = FixtureContactStore(status: status)
+            let options = MessagesWatchOptions(debounceMilliseconds: 5)
+            let frames = try await Self.run(engine: Self.engine(hydrated: []), options: options, contacts: contacts) {}
+            let ready = try #require(frames.first { ($0["type"] as? String) == "ready" })
+            #expect(ready["contactsAccess"] as? String == status.rawValue)
+            let degraded = frames.contains { ($0["code"] as? String) == "contacts_degraded" }
+            #expect(degraded == (status != .granted))
+            #expect(contacts.enumerateCallCount == 0)
+        }
+    }
+
     @Test("Live arrivals of replayed Messages are dropped while new buffered and live Messages still arrive")
     func liveHandoffDeduplication() async throws {
         let store = FixtureMessagesWatchStore(maxRowId: 12, rows: [
@@ -204,15 +218,17 @@ struct MessagesWatchUnitTests {
         engine: FixtureMessagesWatchEngine,
         store: FixtureMessagesWatchStore = FixtureMessagesWatchStore(maxRowId: 100),
         options: MessagesWatchOptions,
+        contacts: FixtureContactStore = FixtureContactStore(status: .granted, cards: [
+            ContactCard(id: "c-1", displayName: "Avery Example", phoneHandles: ["+14155550911"])
+        ]),
         live: @escaping @Sendable () -> Void
     ) async throws -> [[String: Any]] {
         let now = fixedNow
-        let card = ContactCard(id: "c-1", displayName: "Avery Example", phoneHandles: ["+14155550911"])
         let service = MessagesWatchService(
             watchEngine: engine,
             watchStore: store,
             readEngine: FixtureMessagesReadEngine(conversations: conversations),
-            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted, cards: [card])),
+            contactResolver: ContactResolver(store: contacts),
             now: { now }
         )
         let lines = LineBox()
