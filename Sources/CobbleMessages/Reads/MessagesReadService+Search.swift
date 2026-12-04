@@ -22,11 +22,11 @@ extension MessagesReadService {
         let selection = SearchSelection(
             query: options.query, window: window, sender: sender, mediaOnly: options.mediaOnly
         )
-        let matches: (hits: [Hit], warnings: [String])
+        let matches: (hits: [FastSearchHit], warnings: [String])
         if let fast = try await engine.fastSearch(FastSearchRequest(
-                selection: selection, target: target?.conversation, filter: filter, limit: limit
+            selection: selection, target: target?.conversation, filter: filter, limit: limit
         )) {
-            matches = (fast.hits.map { Hit(conversation: $0.conversation, message: $0.message) }, fast.warnings)
+            matches = (fast.hits, fast.warnings)
         } else {
             let indexed = try indexedCandidates(filter)
             matches = try await searchMessages(selection, target: target?.conversation, indexed: indexed)
@@ -47,11 +47,6 @@ extension MessagesReadService {
         )
     }
 
-    private struct Hit {
-        let conversation: EngineConversationSnapshot
-        let message: EngineMessageSnapshot
-    }
-
     private struct IndexedCandidates {
         let messageIDs: Set<String>
         var conversationIDs: Set<String>?
@@ -67,7 +62,7 @@ extension MessagesReadService {
 
     private func searchMessages(
         _ selection: SearchSelection, target: EngineConversationSnapshot?, indexed: IndexedCandidates?
-    ) async throws -> (hits: [Hit], warnings: [String]) {
+    ) async throws -> (hits: [FastSearchHit], warnings: [String]) {
         guard indexed?.messageIDs.isEmpty != true else { return ([], []) }
         var warnings: [String] = []
         let conversations: [EngineConversationSnapshot]
@@ -81,7 +76,7 @@ extension MessagesReadService {
         } else {
             conversations = try await engine.listConversations()
         }
-        var hits: [Hit] = []
+        var hits: [FastSearchHit] = []
         for conversation in conversations {
             let loaded = await load(conversation)
             let eligible = loaded.messages.filter {
@@ -92,7 +87,7 @@ extension MessagesReadService {
                 guard message.decodeError == nil,
                       message.text?.range(of: selection.query, options: .caseInsensitive) != nil
                 else { return nil }
-                return Hit(conversation: conversation, message: message)
+                return FastSearchHit(conversation: conversation, message: message)
             }
         }
         hits.sort { MessagesCursor(message: $0.message).precedes(MessagesCursor(message: $1.message)) }
@@ -101,7 +96,7 @@ extension MessagesReadService {
         return (hits.filter { seen.insert($0.message.id).inserted }, warnings)
     }
 
-    private func renderHits(_ hits: [Hit], attachmentWarnings: inout [String]) throws -> [SearchHitItem] {
+    private func renderHits(_ hits: [FastSearchHit], attachmentWarnings: inout [String]) throws -> [SearchHitItem] {
         let renderer = MessagesReadRendering(engine: engine)
         let participants = hits.map { renderer.participants($0.conversation, messages: [$0.message]) }
         let names = try participantNames(participants.flatMap { $0 })

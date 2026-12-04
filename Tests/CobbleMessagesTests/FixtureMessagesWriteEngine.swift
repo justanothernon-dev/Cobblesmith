@@ -25,7 +25,11 @@ final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable
     private var disposeCountValue = 0
     private var sendDelayMilliseconds: Int
 
-    var readback: (@Sendable (String, String) throws -> String?)?
+    private var markUnreadCallsValue: [String] = []
+    var markUnreadCalls: [String] { lock.withLock { markUnreadCallsValue } }
+
+    private let readback: (@Sendable (String, String) throws -> String?)?
+    private var createdText: String?
 
     var sendCalls: [RecordedSendCall] { lock.withLock { sendCallsValue } }
     var readReceiptCalls: [String] { lock.withLock { readReceiptCallsValue } }
@@ -38,8 +42,10 @@ final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable
         readReceiptError: (any Error)? = nil,
         unseenByConversation: [String: [SmithErrorMessagePreview]] = [:],
         matchingSnapshotsQueue: [[ParticipantConversationSnapshot]] = [[]],
-        sendDelayMilliseconds: Int = 0
+        sendDelayMilliseconds: Int = 0,
+        readback: (@Sendable (String, String) throws -> String?)? = nil
     ) {
+        self.readback = readback
         self.sendOutcomes = sendOutcomes
         self.createThreadOutcome = createThreadOutcome
         self.unreadByConversation = unreadByConversation
@@ -75,9 +81,18 @@ final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable
         }
     }
 
+    func markAsUnread(conversationId: String) async throws {
+        lock.withLock {
+            markUnreadCallsValue.append(conversationId)
+            unreadByConversation[conversationId] = true
+        }
+    }
+
     func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome {
-        _ = (handles, text)
-        return lock.withLock { createThreadOutcome }
+        lock.withLock {
+            createdText = text
+            return createThreadOutcome
+        }
     }
 
     func sendReadReceipt(conversationId: String) async throws {
@@ -121,7 +136,7 @@ final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable
 
 extension FixtureMessagesWriteEngine {
     func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
-        guard let readback else { return true }
+        guard let readback else { return lock.withLock { createdText == expectedText } }
         return try readback(conversationId, messageId) == expectedText
     }
 }

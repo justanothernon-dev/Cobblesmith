@@ -9,12 +9,12 @@ struct MessagesEngineContractTests {
     private let chat = "iMessage;-;fixture@example.invalid"
     private let resolver = ContactResolver(store: FixtureContactStore())
 
-    @Test(arguments: ["requested", "different"])
+    @Test(arguments: ["requested", "different", "unavailable"])
     func creationRequiresMatchingContent(_ readback: String) async throws {
-        let engine = FixtureMessagesWriteEngine(createThreadOutcome: .conversation(conversationId: chat,
-                                                                                  sentMessageId: "out"))
-        engine.readback = { conversation, message in
-            conversation == chat && message == "out" ? readback : nil
+        let outcome = EngineCreateThreadOutcome.conversation(conversationId: chat, sentMessageId: "out")
+        let engine = FixtureMessagesWriteEngine(createThreadOutcome: outcome) { id, message in
+            if readback == "unavailable" { throw POSIXError(.EIO) }
+            return id == chat && message == "out" ? readback : nil
         }
         let service = MessagesWriteService(writeEngine: engine, readEngine: FixtureMessagesReadEngine(),
                                            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime())
@@ -54,6 +54,17 @@ extension MessagesEngineContractTests {
         let output = try await service.markUnread(.init(targets: [chat], dryRun: false))
         #expect(output.results.first?.status == "verified")
         #expect(engine.actionLog == (unread ? [] : ["markAsUnread:\(chat)"]))
+    }
+
+    @Test func markUnreadWithoutAnIdempotentAdapterDispatchesEvenWhenUnread() async throws {
+        let engine = FixtureMessagesWriteEngine(unreadByConversation: [chat: true])
+        let service = MessagesAdvancedWriteService(
+            writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [.init(id: chat)]),
+            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime()
+        )
+        let output = try await service.markUnread(.init(targets: [chat], dryRun: false))
+        #expect(output.results.first?.status == "verified")
+        #expect(engine.markUnreadCalls == [chat])
     }
 
     @Test func boundedHistoryAndSearchUseEngineResults() async throws {
