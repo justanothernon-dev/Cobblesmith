@@ -33,7 +33,8 @@ struct MessagesCoreReadsUnitTests {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("cobble-unit-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
         try Data(#"{"messages":{"writeHostIdleTimeout":"5 minutes"}}"#.utf8).write(to: url)
-        let error = #expect(throws: SmithError.self) { _ = try SmithConfigLoader.load(from: url) }
+        let registry = DomainRegistry(descriptors: [CobbleMessagesDomain.descriptor])
+        let error = #expect(throws: SmithError.self) { _ = try SmithConfigLoader.load(from: url, registry: registry) }
         #expect(error?.code == "invalid_config")
         #expect(error?.exitCode == .usageError)
     }

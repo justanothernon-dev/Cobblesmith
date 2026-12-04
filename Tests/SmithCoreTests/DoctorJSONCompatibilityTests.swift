@@ -42,7 +42,7 @@ struct DoctorJSONCompatibilityTests {
 
         #expect(json["orphanedMessagesPids"] as? [Int] == [41_001])
         #expect(json["healthy"] as? Bool == false)
-        #expect((json["remediations"] as? [String])?.contains(step) == true)
+        #expect(json["remediations"] as? [String] == [step])
     }
 
     @Test("With no orphans the key stays an empty list in --full output and drops from compact output")

@@ -92,6 +92,9 @@ public struct DomainDescriptor: Sendable {
     public let authorizePermissions: (@Sendable (DoctorExecutionMode, any SystemEnvironment) throws
         -> [DomainAuthorizeOutcome])?
     public let validateConfig: (@Sendable (Data, URL) throws -> Void)?
+    /// Reads an idle timeout this domain's config section still carries; the host honours it when the
+    /// top-level `hostIdleTimeout` is unset.
+    public let hostIdleTimeout: (@Sendable (Data) -> String?)?
     public let makeWarmService: (@Sendable () -> any Sendable)?
     public let inspectDiagnostics: (@Sendable (DoctorExecutionMode, any SystemEnvironment) -> [DomainDoctorDiagnostic])?
     public var hostHooks = DomainHostHooks()
@@ -109,6 +112,7 @@ public struct DomainDescriptor: Sendable {
             DoctorExecutionMode, any SystemEnvironment
         ) throws -> [DomainAuthorizeOutcome])? = nil,
         validateConfig: (@Sendable (Data, URL) throws -> Void)? = nil,
+        hostIdleTimeout: (@Sendable (Data) -> String?)? = nil,
         makeWarmService: (@Sendable () -> any Sendable)? = nil,
         inspectDiagnostics: (@Sendable (
             DoctorExecutionMode, any SystemEnvironment
@@ -122,6 +126,7 @@ public struct DomainDescriptor: Sendable {
         self.inspectPermissions = inspectPermissions
         self.authorizePermissions = authorizePermissions
         self.validateConfig = validateConfig
+        self.hostIdleTimeout = hostIdleTimeout
         self.makeWarmService = makeWarmService
         self.inspectDiagnostics = inspectDiagnostics
     }

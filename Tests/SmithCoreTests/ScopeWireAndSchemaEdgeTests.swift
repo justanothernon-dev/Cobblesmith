@@ -58,7 +58,7 @@ struct ScopeWireAndSchemaEdgeTests {
             PermissionHostWireRequest.Lane.self,
             from: Data("\"serializedWrite\"".utf8)
         )
-        #expect(decodedV1Write == .serializedWrite(domain: "messages"))
+        #expect(decodedV1Write == .serializedWrite)
         let domainLane = PermissionHostWireRequest.Lane.serializedWrite(domain: "calendar")
         let roundTrip = try JSONDecoder().decode(
             PermissionHostWireRequest.Lane.self,

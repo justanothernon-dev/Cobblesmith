@@ -65,7 +65,9 @@ struct CalendarEdgeCaseTests {
         let url = dir.appendingPathComponent("config.json")
         try Data(#"{"calendar":{"calendars":[]}}"#.utf8).write(to: url)
         do {
-            _ = try SmithConfigLoader.load(from: url)
+            _ = try SmithConfigLoader.load(
+                from: url, registry: DomainRegistry(descriptors: [CobbleCalendarDomain.descriptor])
+            )
             Issue.record("Expected invalid_config for empty calendar.calendars")
         } catch let error as SmithError {
             #expect(error.code == "invalid_config")

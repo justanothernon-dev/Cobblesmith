@@ -46,7 +46,9 @@ struct CalendarPermissionConfigUnitTests {
         try Data(json.utf8).write(to: path)
         defer { try? FileManager.default.removeItem(at: path) }
         do {
-            _ = try SmithConfigLoader.load(from: path)
+            _ = try SmithConfigLoader.load(
+                from: path, registry: DomainRegistry(descriptors: [CobbleCalendarDomain.descriptor])
+            )
             Issue.record("Expected invalid_config")
         } catch let error as SmithError {
             #expect(error.code == "invalid_config")

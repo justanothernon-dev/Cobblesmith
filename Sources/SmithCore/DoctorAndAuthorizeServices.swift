@@ -4,16 +4,13 @@ import Foundation
 public struct DoctorService: Sendable {
     private let environment: any SystemEnvironment
     private let registry: DomainRegistry
-    private let orphanedMessagesProvider: (@Sendable () -> [Int32])?
 
     public init(
         environment: any SystemEnvironment = LiveSystemEnvironment(),
-        registry: DomainRegistry = .shared,
-        orphanedMessagesProvider: (@Sendable () -> [Int32])? = nil
+        registry: DomainRegistry = .shared
     ) {
         self.environment = environment
         self.registry = registry
-        self.orphanedMessagesProvider = orphanedMessagesProvider
     }
 
     public func evaluate(executionMode: DoctorExecutionMode) throws -> DoctorReport {
@@ -34,14 +31,10 @@ public struct DoctorService: Sendable {
             ))
         }
 
-        let sortedOrphans = Array(collected.orphanedPIDs).sorted()
-        remediations.append(contentsOf: Self.orphanRemediations(sortedOrphans))
-
         return DoctorReport(
             snapshot: snapshot,
             permissions: permissions,
             domainDiagnostics: collected.domainDiagnostics,
-            orphanedMessagesPids: sortedOrphans,
             healthy: collected.allProbesHealthy && remediations.isEmpty,
             remediations: remediations
         )
@@ -51,7 +44,6 @@ public struct DoctorService: Sendable {
         var allProbesHealthy = true
         var probedKeys: Set<String> = []
         var domainDiagnostics: [String: Data] = [:]
-        var orphanedPIDs: Set<Int32> = []
         var remediations: [String] = []
     }
 
@@ -59,7 +51,7 @@ public struct DoctorService: Sendable {
         executionMode: DoctorExecutionMode,
         permissions: inout PermissionSummary
     ) -> CollectedDomainState {
-        var state = CollectedDomainState(orphanedPIDs: Set(orphanedMessagesProvider?() ?? []))
+        var state = CollectedDomainState()
         for descriptor in registry.allDescriptors() {
             for probe in descriptor.inspectPermissions(executionMode, environment) {
                 permissions[probe.key] = probe.status
@@ -69,13 +61,7 @@ public struct DoctorService: Sendable {
             }
             guard let inspectDiagnostics = descriptor.inspectDiagnostics else { continue }
             for diagnostic in inspectDiagnostics(executionMode, environment) {
-                if diagnostic.key == "orphanedMessagesPids",
-                   let payload = diagnostic.payload,
-                   let decoded = try? JSONDecoder().decode([Int32].self, from: payload) {
-                    state.orphanedPIDs.formUnion(decoded)
-                } else if let payload = diagnostic.payload {
-                    state.domainDiagnostics[diagnostic.key] = payload
-                }
+                if let payload = diagnostic.payload { state.domainDiagnostics[diagnostic.key] = payload }
                 state.remediations.append(contentsOf: diagnostic.remediations)
             }
         }
@@ -91,13 +77,6 @@ public struct DoctorService: Sendable {
             steps.append("Reinstall cobble with its PhoneNumberKit metadata bundle.")
         }
         return steps
-    }
-
-    private static func orphanRemediations(_ sortedOrphans: [Int32]) -> [String] {
-        guard !sortedOrphans.isEmpty else { return [] }
-        let list = sortedOrphans.map(String.init).joined(separator: ", ")
-        let noun = sortedOrphans.count == 1 ? "process" : "processes"
-        return ["Found orphaned hidden Messages \(noun) (PID \(list)). Run cobble stop-host to reclaim."]
     }
 
     private static func contactsFallbackRemediations(

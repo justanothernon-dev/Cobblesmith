@@ -57,6 +57,7 @@ struct CalendarReadsAcceptanceTests {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
+        let registry = DomainRegistry(descriptors: [CobbleCalendarDomain.descriptor])
         let validURL = dir.appendingPathComponent("valid.json")
         let validJSON = """
         {
@@ -70,7 +71,7 @@ struct CalendarReadsAcceptanceTests {
         }
         """
         try Data(validJSON.utf8).write(to: validURL)
-        let loaded = try SmithConfigLoader.load(from: validURL)
+        let loaded = try SmithConfigLoader.load(from: validURL, registry: registry)
         #expect(loaded.calendar?.calendars?.count == 2)
         #expect(loaded.calendar?.calendars?.first?.days == [.mon, .tue, .wed, .thu, .fri])
         #expect(loaded.calendar?.defaultCalendar == CobbleCalendarDefaultTarget(title: "Personal", source: "iCloud"))
@@ -85,7 +86,7 @@ struct CalendarReadsAcceptanceTests {
             let url = dir.appendingPathComponent("bad-\(idx).json")
             try Data(payload.utf8).write(to: url)
             do {
-                _ = try SmithConfigLoader.load(from: url)
+                _ = try SmithConfigLoader.load(from: url, registry: registry)
                 Issue.record("Expected invalid_config for case \(idx)")
             } catch let err as SmithError {
                 #expect(err.code == "invalid_config")

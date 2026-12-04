@@ -5,12 +5,10 @@ import Testing
 
 @Suite("Unified Warm Permission Host Socket Acceptance")
 struct UnifiedPermissionHostAcceptanceTests {
-    @Test("Config supports hostIdleTimeout, secondaryIdleTimeout, primaryInstance, fallbacks, 0s, never, validation")
-    func configDualWarmthTimersFallbackAndValidation() throws {
+    @Test("Config supports hostIdleTimeout, writeHostIdleSeconds fallback, 0s, never, validation")
+    func configHostIdleTimerFallbackAndValidation() throws {
         let defaults = SmithConfig.default
         #expect(defaults.resolvedHostIdleSeconds == 7200)
-        #expect(defaults.messages.resolvedSecondaryIdleSeconds == 1800)
-        #expect(defaults.messages.primaryInstance == false)
         #expect(SmithDurationParser.idleTimeoutSeconds("0s")?.seconds == 0)
         #expect(SmithDurationParser.idleTimeoutSeconds("never")?.seconds == nil)
         #expect(SmithDurationParser.idleTimeoutSeconds("-5s") == nil)
@@ -19,28 +17,16 @@ struct UnifiedPermissionHostAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let fallbackURL = dir.appendingPathComponent("fallback.json")
-        try Data(#"{"writeHostIdleSeconds": 90, "messages": {"writeHostIdleTimeout": "4m"}}"#.utf8)
-            .write(to: fallbackURL)
-        let fallback = try SmithConfigLoader.load(from: fallbackURL)
-        #expect(fallback.resolvedHostIdleSeconds == 240)
-        #expect(fallback.messages.resolvedSecondaryIdleSeconds == 1800)
+        try Data(#"{"writeHostIdleSeconds": 90}"#.utf8).write(to: fallbackURL)
+        #expect(try SmithConfigLoader.load(from: fallbackURL).resolvedHostIdleSeconds == 90)
 
         let overrideURL = dir.appendingPathComponent("override.json")
-        let overrideJSON = """
-        {"hostIdleTimeout":"0s","writeHostIdleSeconds":90,
-         "messages":{"writeHostIdleTimeout":"4m","secondaryIdleTimeout":"never","primaryInstance":true}}
-        """
-        try Data(overrideJSON.utf8).write(to: overrideURL)
-        let overridden = try SmithConfigLoader.load(from: overrideURL)
-        #expect(overridden.resolvedHostIdleSeconds == 0)
-        #expect(overridden.messages.resolvedSecondaryIdleSeconds == nil)
-        #expect(overridden.messages.primaryInstance == true)
+        try Data(#"{"hostIdleTimeout":"0s","writeHostIdleSeconds":90}"#.utf8).write(to: overrideURL)
+        #expect(try SmithConfigLoader.load(from: overrideURL).resolvedHostIdleSeconds == 0)
 
         for badJSON in [
             #"{"hostIdleTimeout": "-5s"}"#,
-            #"{"hostIdleTimeout": "5 minutes"}"#,
-            #"{"messages": {"secondaryIdleTimeout": "forever"}}"#,
-            #"{"messages": {"secondaryIdleTimeout": "0"}}"#
+            #"{"hostIdleTimeout": "5 minutes"}"#
         ] {
             let badURL = dir.appendingPathComponent("bad-\(UUID().uuidString.prefix(6)).json")
             try Data(badJSON.utf8).write(to: badURL)

@@ -104,19 +104,20 @@ struct MessagesReadsContractAcceptanceTests {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
+        let registry = DomainRegistry(descriptors: [CobbleMessagesDomain.descriptor])
         let cfgURL = tempDir.appendingPathComponent("config.json")
         let cfgJSON = """
         {"messages":{"autoMarkRead":false,"defaultDryRun":true,"writeHostIdleTimeout":"30m"}}
         """
         try Data(cfgJSON.utf8).write(to: cfgURL)
-        let loaded = try SmithConfigLoader.load(from: cfgURL)
+        let loaded = try SmithConfigLoader.load(from: cfgURL, registry: registry)
         #expect(loaded.messages.autoMarkRead == false)
         #expect(loaded.messages.defaultDryRun == true)
         #expect(loaded.resolvedWriteHostIdleSeconds == 1800)
 
         let neverURL = tempDir.appendingPathComponent("never.json")
         try Data(#"{"messages":{"writeHostIdleTimeout":"never"}}"#.utf8).write(to: neverURL)
-        #expect(try SmithConfigLoader.load(from: neverURL).resolvedWriteHostIdleSeconds == nil)
+        #expect(try SmithConfigLoader.load(from: neverURL, registry: registry).resolvedWriteHostIdleSeconds == nil)
 
         let overridden = loaded.applyingOverrides(autoMarkRead: true, defaultDryRun: false)
         #expect(overridden.messages.autoMarkRead == true)
@@ -125,7 +126,7 @@ struct MessagesReadsContractAcceptanceTests {
         let badDurationURL = tempDir.appendingPathComponent("bad.json")
         try Data(#"{"messages":{"writeHostIdleTimeout":"forever-ish"}}"#.utf8).write(to: badDurationURL)
         #expect(throws: SmithError.self) {
-            _ = try SmithConfigLoader.load(from: badDurationURL)
+            _ = try SmithConfigLoader.load(from: badDurationURL, registry: registry)
         }
     }
 

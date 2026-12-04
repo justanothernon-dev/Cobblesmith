@@ -14,7 +14,9 @@ public struct PermissionHostWireRequest: Codable, Sendable {
             if let single = try? decoder.singleValueContainer(), let raw = try? single.decode(String.self) {
                 switch raw {
                 case "concurrent": self = .concurrent
-                case "serializedWrite": self = .serializedWrite(domain: "messages")
+                // A v1 caller named no domain; its build commit never matches, so the host only ever replies
+                // with a mismatch and this lane is never run.
+                case "serializedWrite": self = .serializedWrite
                 default:
                     throw DecodingError.dataCorruptedError(in: single, debugDescription: "Unknown lane \(raw)")
                 }
