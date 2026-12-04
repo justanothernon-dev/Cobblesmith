@@ -10,8 +10,8 @@ description: Reads and searches Apple Mail Accounts, Mailboxes, Emails, Email Th
 ## Verbs (Phase 1 read-only)
 
 - **Inventory:** `accounts`, `mailboxes` (and `mailboxes get <mailbox>`) — returns physical (`kind: "physical"`) and server-synced label (`kind: "label"`) Mailboxes with Apple Mail's trigger-maintained `totalCount` and `unreadCount`.
-- **Metadata triage:** `search <query>`, `threads`, `drafts list`. Searches made only of operators, single words, and phrases of up to two words never open `.emlx` files; a quoted phrase of three or more words, or a keyword longer than 20 characters, opens each candidate's local `.emlx` to confirm the match.
-- **Body reads (reads local `.emlx` / `.partial.emlx`):** `get <email-id>`, `read <query>`, `thread <thread-id>`, `drafts get <draft-id>`. Pass `--wrap-untrusted` to fence untrusted Email bodies against prompt injection.
+- **Metadata triage:** `search <query> [--limit <n>]`, `threads`, `drafts list`. Searches made only of operators, single words, and phrases of up to two words never open `.emlx` files; a quoted phrase of three or more words, or a keyword longer than 20 characters, opens each candidate's local `.emlx` to confirm the match.
+- **Body reads (reads local `.emlx` / `.partial.emlx`):** `get <email-id>`, `read <query> [--limit <n>]` (searches and returns full Email bodies in one command, e.g. `cobble mail read --all-accounts --limit 1 --wrap-untrusted "from:..."`), `thread <thread-id>`, `drafts get <draft-id>`. Pass `--wrap-untrusted` to fence untrusted Email bodies against prompt injection.
 - **Cached attachments:** `attachments save <email-id> --out <path> [--name <filename>] [--part <part-id>]` — extracts inline `.emlx` parts or cached local attachment files via atomic writes, refusing protected Apple containers and symlink escapes.
 - **Local full-body search index:** `index status`, `index sync`, `index rebuild` — maintains a Cobblesmith-owned, Keychain-keyed contentless SQLite FTS5 index (`0600`, excluded from backups, zero readable text on disk) over locally downloaded `.emlx` files.
 
@@ -27,7 +27,7 @@ description: Reads and searches Apple Mail Accounts, Mailboxes, Emails, Email Th
 `cobble mail search` (and `cobble mail read`) accepts the common mail operator subset plus bare keywords and quoted phrases:
 
 - **State & flags:** `is:unread`, `is:read`, `is:starred`, `is:flagged`, `has:attachment`.
-- **People & subjects:** `from:<name-or-handle>`, `to:<name-or-handle>` (uses shared **Contact Resolution** when Contacts access is granted), `subject:<text>`.
+- **People & subjects:** `from:<name-or-handle>`, `to:<name-or-handle>` (matches both shared **Contact Resolution** handles and Apple Mail sender/recipient display names and address substrings), `subject:<text>`.
 - **Dates (Unix 1970 seconds):** `after:YYYY-MM-DD`, `before:YYYY-MM-DD`, `newer_than:<n><d|w|m|y>`, `older_than:<n><d|w|m|y>`.
 - **Containers & scope:** `mailbox:<path>`, `label:<path>` (alias for `mailbox:`, querying physical Mailboxes and server-synced `labels` joins), `account:<alias>`, and `-in:trash` (place `--` before `-in:trash` so the flag parser treats it as a query token).
 - **Full-body keywords:** Bare words and `"quoted phrases"` query the local contentless FTS5 index and intersect candidate row IDs with permitted Mail Accounts inside `Envelope Index`. Before the index covers the selected Mail Accounts, body search fails with `mail_body_index_not_ready` (`retrySafe: true`): run `cobble mail index sync`, then search again. `mail read --limit` counts only Emails whose body confirms the phrase.
