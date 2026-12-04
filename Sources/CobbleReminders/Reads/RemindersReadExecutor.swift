@@ -14,8 +14,10 @@ struct RemindersReadExecutor {
         _ command: String, options: RemindersReadOptions, window: RemindersWindowEvaluator? = nil,
         query: String? = nil, identifier: String? = nil
     ) throws -> RemindersReadOutput<ReminderRecord> {
+        // Parse the identifier first so the SQLite read hydrates only the Reminders it can match.
+        let target = try identifier.map(RemindersIdentifier.Query.init)
         let source = try read(.reminders, includeCompleted: options.includeCompleted || identifier != nil,
-                              window: window)
+                              window: window, target: target)
         let lists = try scopedLists(source.snapshot.lists, options: options)
         let listIDs = Set(lists.map(\.id))
         let visible = source.snapshot.reminders.filter { listIDs.contains($0.listId) }.unique(by: \.id)
@@ -138,10 +140,11 @@ struct RemindersReadExecutor {
 
     private func read(
         _ content: RemindersSQLiteReader.Content, sqliteOnly: Bool = false, includeCompleted: Bool = false,
-        window: RemindersWindowEvaluator? = nil
+        window: RemindersWindowEvaluator? = nil, target: RemindersIdentifier.Query? = nil
     ) throws -> RemindersReadSource {
         let grants = permissions?()
-        let attempted = (grants?.fullDiskAccess ?? .granted) == .granted ? sqlite(content, window: window) : nil
+        let attempted = (grants?.fullDiskAccess ?? .granted) == .granted
+            ? sqlite(content, window: window, target: target) : nil
         if let attempted,
            !attempted.storesRead.isEmpty || (attempted.directoryReadable && attempted.storesSkipped.isEmpty) {
             return attempted
@@ -180,7 +183,8 @@ struct RemindersReadExecutor {
     }
 
     private func sqlite(
-        _ content: RemindersSQLiteReader.Content, window: RemindersWindowEvaluator?
+        _ content: RemindersSQLiteReader.Content, window: RemindersWindowEvaluator?,
+        target: RemindersIdentifier.Query?
     ) -> RemindersReadSource {
         var source = RemindersReadSource(snapshot: .init(), fidelity: .sqliteFull)
         guard let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
@@ -191,7 +195,7 @@ struct RemindersReadExecutor {
         for store in stores {
             do {
                 let reader = RemindersSQLiteReader(url: directory.appendingPathComponent(store), dates: dates)
-                source.snapshot.merge(try reader.read(content, window: window))
+                source.snapshot.merge(try reader.read(content, window: window, target: target))
                 source.storesRead.append(store)
             } catch {
                 if source.firstError == nil { source.firstError = error }

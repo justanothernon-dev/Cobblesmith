@@ -31,12 +31,17 @@ struct RemindersSQLiteReader {
         self.dates = dates
     }
 
-    func read(_ content: Content, window: RemindersWindowEvaluator?) throws -> RemindersReadSnapshot {
-        try RemindersSQLiteDatabase.withSnapshot(url: url) { try read(content, window: window, database: $0) }
+    func read(
+        _ content: Content, window: RemindersWindowEvaluator?, target: RemindersIdentifier.Query? = nil
+    ) throws -> RemindersReadSnapshot {
+        try RemindersSQLiteDatabase.withSnapshot(url: url) {
+            try read(content, window: window, target: target, database: $0)
+        }
     }
 
     private func read(
-        _ content: Content, window: RemindersWindowEvaluator?, database: RemindersSQLiteDatabase
+        _ content: Content, window: RemindersWindowEvaluator?, target: RemindersIdentifier.Query?,
+        database: RemindersSQLiteDatabase
     ) throws -> RemindersReadSnapshot {
         let entities = try database.entityIDs()
         let lists = try database.rows("ZREMCDBASELIST", fields: Self.listFields, required: true)
@@ -53,6 +58,7 @@ struct RemindersSQLiteReader {
         case .reminders:
             let metadata = try RemindersSQLiteMetadata(database: database, objects: objects, entities: entities)
             let included = window.map { candidateKeys(for: $0, reminders: reminders, metadata: metadata) }
+                ?? target.map { targetKeys($0, reminders: reminders) }
             snapshot.reminders = makeRecords(reminders, containers: containers, metadata: metadata, included: included)
         case .smartLists:
             snapshot.smartLists = containers.smartLists()
@@ -126,12 +132,22 @@ struct RemindersSQLiteReader {
         })
 
         // Inline open Subtasks are shown on matching parents even when the child's own due date is outside the window.
+        return withOpenSubtasks(matching, reminders: reminders)
+    }
+
+    /// The identified Reminders, picked from lightweight row IDs before any record is hydrated.
+    private func targetKeys(_ target: RemindersIdentifier.Query, reminders: [RemindersSQLiteRow]) -> Set<Int64> {
+        let matching = Set(reminders.compactMap { row in target.matches(row.uuid) ? row.key : nil })
+        return withOpenSubtasks(matching, reminders: reminders)
+    }
+
+    private func withOpenSubtasks(_ parents: Set<Int64>, reminders: [RemindersSQLiteRow]) -> Set<Int64> {
         let children = reminders.compactMap { row -> Int64? in
-            guard !row.flag("ZCOMPLETED"), let parent = row.integer("ZPARENTREMINDER"), matching.contains(parent)
+            guard !row.flag("ZCOMPLETED"), let parent = row.integer("ZPARENTREMINDER"), parents.contains(parent)
             else { return nil }
             return row.key
         }
-        return matching.union(children)
+        return parents.union(children)
     }
 
     private func makeRecord(
