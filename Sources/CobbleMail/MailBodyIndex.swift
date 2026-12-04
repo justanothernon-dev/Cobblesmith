@@ -87,11 +87,9 @@ struct MailBodyIndex: Sendable {
         let tokens = MailBodyTokens(key: key)
         try prepareDirectory()
         let expectedIdentity = storeIdentity ?? storeVersion
-        let current = try? read {
-            try State($0, accountIDs: nil).matches(storeVersion: storeVersion,
-                                                   storeIdentity: expectedIdentity, tokens: tokens)
-        }
-        if resetAll || current != true { remove() }
+        let inspection = resetAll ? .mismatch
+            : try inspect(storeVersion: storeVersion, storeIdentity: expectedIdentity, tokens: tokens)
+        if inspection == .mismatch { try remove() }
         if !FileManager.default.fileExists(atPath: url.path) {
             let descriptor = open(url.path, O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
             guard descriptor >= 0 else { throw MailBodyIndexError.unavailable }
@@ -116,9 +114,36 @@ struct MailBodyIndex: Sendable {
         return result
     }
 
-    func remove() {
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            try? FileManager.default.removeItem(atPath: url.path + suffix)
+    /// Removes every index file, failing before the index is reopened if any file stays behind.
+    func remove() throws {
+        for suffix in ["", "-wal", "-shm", "-journal"] where unlink(url.path + suffix) != 0 && errno != ENOENT {
+            throw MailBodyIndexError.unavailable
+        }
+    }
+
+    private enum Inspection { case absent, current, mismatch }
+
+    /// Tells a missing index apart from a confirmed identity, key or schema mismatch. Failing to read the
+    /// metadata is neither: it throws so a temporary fault never removes a usable index.
+    private func inspect(storeVersion: String, storeIdentity: String, tokens: MailBodyTokens) throws -> Inspection {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            guard errno == ENOENT else { throw MailBodyIndexError.unavailable }
+            return .absent
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw MailBodyIndexError.unavailable }
+        do {
+            return try SmithSQLiteDatabase.withSnapshot(at: url.path) { database in
+                let tables = try database.query(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
+                ) { $0.int(at: 0) ?? 0 }
+                guard tables.first == 1 else { return .mismatch }
+                let state = try State(database, accountIDs: nil, countingPending: false)
+                return state.matches(storeVersion: storeVersion, storeIdentity: storeIdentity, tokens: tokens)
+                    ? .current : .mismatch
+            }
+        } catch {
+            throw MailBodyIndexError.unavailable
         }
     }
 
@@ -217,13 +242,15 @@ struct MailBodyIndex: Sendable {
         private let scopedAccounts: Set<String>?
         private(set) var pending = 0
 
-        init(_ database: SmithSQLiteConnection, accountIDs: [String]?) throws {
+        init(_ database: SmithSQLiteConnection, accountIDs: [String]?, countingPending: Bool = true) throws {
             var values: [String: SmithSQLiteValue] = [:]
             try database.forEachRow("SELECT key, value FROM meta") { row in
                 if let key = row.string(at: 0) { values[key] = row.value(at: 1) }
             }
             self.values = values
-            if let accountIDs {
+            if !countingPending {
+                scopedAccounts = nil
+            } else if let accountIDs {
                 let normalized = Set(accountIDs.map(MailBodyIndex.accountKey))
                 scopedAccounts = normalized
                 let json = try JSONEncoder().encode(Array(normalized))
