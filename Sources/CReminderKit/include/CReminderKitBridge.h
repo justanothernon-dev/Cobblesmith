@@ -462,4 +462,11 @@ NS_SWIFT_NAME(CRKReminderBridge)
 
 @end
 
+@interface CRKReminderBridge (CRKScheduleComparison)
+/// Verifies by value that a cloned Reminder kept every recurrence rule and alarm of its source.
+/// Per-copy identifiers and ordering are ignored. Anything unreadable or unrecognized fails verification.
++ (BOOL)verifyClonedScheduleOfStorage:(id)copy matchesSourceStorage:(id)source error:(NSError **)error
+    NS_SWIFT_NAME(verifyClonedSchedule(_:matchesSource:));
+@end
+
 NS_ASSUME_NONNULL_END

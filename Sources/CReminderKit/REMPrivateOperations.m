@@ -1184,10 +1184,7 @@ static void CRKVerifyCopy(id original, CRKReminderDTO *source, id copy, CRKRemin
     for (NSString *key in @[ @"startDateComponents", @"dueDateComponents" ]) {
         CRKExpect(CRKEqual(CRKGet([original storage], key), CRKGet([copy storage], key)), @"cloned schedule");
     }
-    CRKExpect([CRKGet([original storage], @"recurrenceRules") count] ==
-                      [CRKGet([copy storage], @"recurrenceRules") count] &&
-                  [CRKGet([original storage], @"alarms") count] == [CRKGet([copy storage], @"alarms") count],
-              @"cloned schedule");
+    CRKExpect(CRKScheduleMatches([original storage], [copy storage]), @"cloned schedule");
 }
 
 static id CRKClone(id store, NSString *uuid, NSString *sourceUUID, NSString *destinationUUID) {
