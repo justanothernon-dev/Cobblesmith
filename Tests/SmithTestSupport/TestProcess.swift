@@ -66,32 +66,38 @@ package enum TestProcess {
         process.standardOutput = stdout
         process.standardError = stderr
         try process.run()
-        guard waitForExit(process, timeout: timeout) else {
-            stop(process)
-            throw POSIXError(.ETIMEDOUT)
-        }
+        let pid = process.processIdentifier
+        let group = getpgid(pid) == pid || (getpgid(pid) == -1 && kill(-pid, 0) == 0)
+        let finished = wait(timeout: timeout) { !process.isRunning }
+        stop(process, group: group)
+        guard finished else { throw POSIXError(.ETIMEDOUT) }
         return try TestProcessOutput(exitCode: process.terminationStatus, stdout: read(stdout),
                                      stderr: mergeStandardError ? "" : read(stderr))
     }
 
-    static func waitForExit(_ process: Process, timeout: Duration) -> Bool {
+    private static func wait(timeout: Duration, until finished: () -> Bool) -> Bool {
         let deadline = ContinuousClock.now + timeout
-        while process.isRunning && ContinuousClock.now < deadline {
+        while !finished() && ContinuousClock.now < deadline {
             Thread.sleep(forTimeInterval: 0.01)
         }
-        return !process.isRunning
+        return finished()
     }
 
     static func stop(_ process: Process) {
         guard process.isRunning else { return }
-        let pid = process.processIdentifier
-        let group = getpgid(pid) == pid
-        let target = group ? -pid : pid
+        stop(process, group: getpgid(process.processIdentifier) == process.processIdentifier)
+    }
+
+    private static func stop(_ process: Process, group: Bool) {
+        let target = group ? -process.processIdentifier : process.processIdentifier
+        func finished() -> Bool {
+            !process.isRunning && (!group || (kill(target, 0) == -1 && errno == ESRCH))
+        }
+        guard !finished() else { return }
         kill(target, SIGTERM)
-        _ = waitForExit(process, timeout: .milliseconds(250))
-        if process.isRunning || (group && kill(target, 0) == 0) {
+        if !wait(timeout: .milliseconds(250), until: finished) {
             kill(target, SIGKILL)
-            _ = waitForExit(process, timeout: .seconds(2))
+            _ = wait(timeout: .seconds(2), until: finished)
         }
     }
 
