@@ -14,14 +14,16 @@ struct MessagesReadsContractAcceptanceTests {
             .deletingLastPathComponent()
     }
 
-    @Test("Package links beeper/platform-imessage 0.26.2 in CobbleMessages while CLI avoids Beeper imports")
+    @Test("Package pins beeper/platform-imessage exactly in CobbleMessages while CLI avoids Beeper imports")
     func packageManifestLinksBeeperOnlyInCobbleMessages() throws {
         let manifest = try String(
             contentsOf: repoRoot.appendingPathComponent("Package.swift"),
             encoding: .utf8
         )
-        #expect(manifest.contains("https://github.com/beeper/platform-imessage"))
-        #expect(manifest.contains("0.26.2"))
+        // The ADR records version-specific first-open behaviour, so the pin stays exact and matches the resolution.
+        let beeper = PackagePins.exactRequirement(for: "https://github.com/beeper/platform-imessage", in: manifest)
+        #expect(beeper != nil)
+        #expect(beeper == (try PackagePins.resolvedVersion(identity: "platform-imessage", repoRoot: repoRoot)))
         #expect(manifest.contains("\"CobbleMessages\""))
         #expect(manifest.contains("\"CobbleMessagesTests\""))
         #expect(manifest.contains("name: \"IMessage\""))

@@ -12,15 +12,18 @@ struct CoreFoundationAcceptanceTests {
             .deletingLastPathComponent()
     }
 
-    @Test("Package.swift uses swift-tools-version 6.2, macOS 27 floor, PhoneNumberKit 5.0.15, CI uses xcode-27")
+    @Test("Package.swift uses tools 6.2, a macOS 27 floor and an exact resolved PhoneNumberKit pin; CI uses xcode-27")
     func packageManifestStaysSlimAndUpgraded() throws {
         let manifestURL = repoRoot.appendingPathComponent("Package.swift")
         let manifest = try String(contentsOf: manifestURL, encoding: .utf8)
 
         #expect(manifest.hasPrefix("// swift-tools-version: 6.2"))
         #expect(manifest.contains(#".macOS("27.0")"#))
-        #expect(manifest.contains("https://github.com/PhoneNumberKit/PhoneNumberKit"))
-        #expect(manifest.contains("5.0.15"))
+        let phoneNumberKit = PackagePins.exactRequirement(
+            for: "https://github.com/PhoneNumberKit/PhoneNumberKit", in: manifest
+        )
+        #expect(phoneNumberKit != nil)
+        #expect(phoneNumberKit == (try PackagePins.resolvedVersion(identity: "phonenumberkit", repoRoot: repoRoot)))
         #expect(manifest.contains("SwiftLintBuildToolPlugin"))
 
         let ciURL = repoRoot.appendingPathComponent(".github/workflows/ci.yml")
