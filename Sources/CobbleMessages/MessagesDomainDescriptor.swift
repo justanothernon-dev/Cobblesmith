@@ -55,7 +55,6 @@ public enum CobbleMessagesDomain {
 /// Host's warm service, or a fresh set for a single in-process run.
 public struct MessagesWarmService: Sendable {
     public let coordinator: MessagesHostCoordinator
-    public let extendedReads: MessagesExtendedReadService
     public let watchService: MessagesWatchService
 
     public init(
@@ -63,17 +62,13 @@ public struct MessagesWarmService: Sendable {
         runtime: LiveWriteHostRuntime = LiveWriteHostRuntime()
     ) {
         let store = SQLiteChatStore()
-        let reads = LiveBeeperMessagesEngine(chatStore: store)
+        let reads = LiveBeeperMessagesEngine(chatStore: store, extendedHistory: true)
         let writes = LiveBeeperMessagesWriteEngine(chatStore: store, runtime: runtime)
         let watch = MessagesWatchBroadcaster(upstream: LiveBeeperMessagesWatchEngine(chatStore: store))
         coordinator = MessagesHostCoordinator(
-            readEngine: reads, writeEngine: writes, writeReadEngine: writes,
+            readEngine: reads, indexStore: store, writeEngine: writes, writeReadEngine: writes,
             watchBroadcaster: watch, contactResolver: contactResolver, runtime: runtime,
             secondaryController: LiveMessagesSecondaryController(engine: writes)
-        )
-        extendedReads = MessagesExtendedReadService(
-            engine: LiveBeeperMessagesEngine(chatStore: store, extendedHistory: true),
-            indexStore: store, contactResolver: contactResolver
         )
         watchService = MessagesWatchService(watchEngine: watch, watchStore: store, readEngine: reads,
                                            contactResolver: contactResolver)

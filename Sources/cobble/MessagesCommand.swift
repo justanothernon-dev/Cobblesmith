@@ -34,8 +34,8 @@ private struct ThreadRead: CobbleCommand {
     )
     @OptionGroup var arguments: MessagesThread
     var options: CobbleOptions { arguments.options }
-    var route: CommandRoute { .messagesExtendedRead(self, read) }
-    var read: @Sendable (MessagesExtendedReadService) async throws -> MessagesReadOutput<ConversationReadItem> {
+    var route: CommandRoute { .messagesRead(self, read) }
+    var read: @Sendable (MessagesReadService) async throws -> MessagesReadOutput<ConversationReadItem> {
         arguments.read
     }
 }
@@ -78,7 +78,10 @@ struct MessagesUnread: CobbleCommand {
     )
 
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesRead(self, Self.verb, readOptions) }
+    var route: CommandRoute {
+        let options = readOptions
+        return .messagesRead(self) { try await Self.verb.read($0, options: options) }
+    }
     @OptionGroup var window: MessagesWindowOptions
 
     @Flag(help: "Include every unread Conversation, not only the latest 15 or those active within 5 days.")
@@ -111,7 +114,10 @@ struct MessagesRecent: CobbleCommand {
     )
 
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesRead(self, Self.verb, readOptions) }
+    var route: CommandRoute {
+        let options = readOptions
+        return .messagesRead(self) { try await Self.verb.read($0, options: options) }
+    }
     @OptionGroup var window: MessagesWindowOptions
 
     @Option(help: "Only Conversations and Turns at or after this time (20m, 12h, 3d, 2w, YYYY-MM-DD, ISO-8601).")
@@ -144,7 +150,10 @@ struct MessagesOwe: CobbleCommand {
     )
 
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesRead(self, Self.verb, readOptions) }
+    var route: CommandRoute {
+        let options = readOptions
+        return .messagesRead(self) { try await Self.verb.read($0, options: options) }
+    }
     @OptionGroup var window: MessagesWindowOptions
 
     @Flag(help: "Keep short codes, toll-free numbers, and business senders.")

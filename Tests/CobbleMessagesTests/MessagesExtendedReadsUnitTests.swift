@@ -76,7 +76,7 @@ struct MessagesExtendedReadsUnitTests {
             message("reply", row: 2, age: 20, selfSent: true),
             message("follow-up", row: 3, age: 10)
         ]
-        let service = MessagesExtendedReadService(
+        let service = MessagesReadService(
             engine: FixtureMessagesReadEngine(conversations: [chat], messagesByConversation: [chat.id: messages]),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { Self.stamp }
@@ -140,7 +140,7 @@ private extension MessagesExtendedReadsUnitTests {
 
     func makeService(
         contacts: ContactsAccessStatus = .granted, includeFailures: Bool = false
-    ) -> MessagesExtendedReadService {
+    ) -> MessagesReadService {
         let alpha = EngineConversationSnapshot(
             id: "chat-alpha", participants: [EngineParticipantSnapshot(handle: Self.handle)]
         )
@@ -158,7 +158,7 @@ private extension MessagesExtendedReadsUnitTests {
                 senderHandle: Self.handle, isFromMe: false, decodeError: error
             ))
         }
-        return MessagesExtendedReadService(
+        return MessagesReadService(
             engine: FixtureMessagesReadEngine(
                 conversations: [alpha, beta], messagesByConversation: [alpha.id: messages]
             ),

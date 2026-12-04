@@ -21,7 +21,7 @@ struct MessagesThread: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Read Turns in a Conversation.")
 
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesExtendedRead(self, read) }
+    var route: CommandRoute { .messagesRead(self, read) }
     @OptionGroup var window: MessagesExtendedWindowOptions
 
     @Argument(help: "Conversation ID, Handle, or Contact Card name.")
@@ -36,7 +36,7 @@ struct MessagesThread: CobbleCommand {
     @Flag(help: "Return all Messages within the requested time bounds.")
     var all = false
 
-    var read: @Sendable (MessagesExtendedReadService) async throws -> MessagesReadOutput<ConversationReadItem> {
+    var read: @Sendable (MessagesReadService) async throws -> MessagesReadOutput<ConversationReadItem> {
         let query = MessagesThreadOptions(
             target: target, lines: lines, since: window.since, before: window.before,
             all: all, from: window.from, contextSince: contextSince, cursor: window.cursor
@@ -49,7 +49,7 @@ struct Search: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Search Message text across Conversations.")
 
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesExtendedRead(self, read) }
+    var route: CommandRoute { .messagesRead(self, read) }
     @OptionGroup var window: MessagesExtendedWindowOptions
 
     @Argument(help: "Case-insensitive text to find.")
@@ -64,7 +64,7 @@ struct Search: CobbleCommand {
     @Option(help: "Maximum results per page (default: 10).")
     var limit: Int?
 
-    var read: @Sendable (MessagesExtendedReadService) async throws -> MessagesReadOutput<SearchHitItem> {
+    var read: @Sendable (MessagesReadService) async throws -> MessagesReadOutput<SearchHitItem> {
         let query = MessagesSearchOptions(
             query: query, inTarget: inTarget, from: window.from, since: window.since,
             before: window.before, mediaOnly: mediaOnly, limit: limit, cursor: window.cursor
@@ -77,12 +77,12 @@ struct Who: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Find Conversations for a Contact Card or Handle.")
 
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesExtendedRead(self, read) }
+    var route: CommandRoute { .messagesRead(self, read) }
 
     @Argument(help: "Contact Card name or Handle.")
     var query: String
 
-    var read: @Sendable (MessagesExtendedReadService) async throws -> MessagesReadOutput<WhoConversationItem> {
+    var read: @Sendable (MessagesReadService) async throws -> MessagesReadOutput<WhoConversationItem> {
         let query = query
         return { try await $0.who(query: query) }
     }

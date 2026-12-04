@@ -58,11 +58,11 @@ extension MessagesEngineContractTests {
 
     @Test func boundedHistoryAndSearchUseEngineResults() async throws {
         let engine = IndexedReadFixture(id: chat)
-        let recent = try await MessagesReadService(engine: engine, contactResolver: resolver).recent()
+        let service = MessagesReadService(engine: engine, contactResolver: resolver)
+        let recent = try await service.recent()
         #expect(recent.meta.warnings.contains("listing-warning"))
         #expect(recent.results.first?.turns.first?.messages.first?.id == "bounded")
-        let search = try await MessagesExtendedReadService(engine: engine, contactResolver: resolver)
-            .search(.init(query: "needle", limit: 3))
+        let search = try await service.search(.init(query: "needle", limit: 3))
         #expect(search.results.first?.message.id == "bounded")
     }
 

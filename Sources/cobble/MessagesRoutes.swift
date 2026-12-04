@@ -11,40 +11,17 @@ extension Messages {
 }
 
 extension CommandRoute {
-    /// `unread`, `recent` and `owe`: passive Conversation reads.
-    static func messagesRead(
-        _ command: some CobbleCommand, _ verb: MessagesReadVerb, _ options: MessagesReadOptions
-    ) -> CommandRoute {
-        .host { _, _, host in
-            let output = try await Messages.service(host).coordinator.performRead {
-                try await verb.read($0, options: options)
-            }
-            let meta = SmithMeta(
-                command: "messages \(verb.rawValue)",
-                version: SmithCore.version,
-                commit: SmithCore.buildCommit,
-                contactsAccess: output.meta.contactsAccess,
-                partial: output.meta.partial,
-                warnings: output.meta.warnings,
-                nextCursor: output.meta.nextCursor,
-                automatedHidden: output.meta.automatedHidden
-            )
-            return try command.render(meta: meta, results: output.results, exitCode: output.exitCode)
-        }
-    }
-
-    /// `thread`, `search` and `who`: reads over extended history and the search index.
-    static func messagesExtendedRead<Item: Codable & Sendable & Equatable>(
+    static func messagesRead<Item: Codable & Sendable & Equatable>(
         _ command: some CobbleCommand,
-        _ read: @escaping @Sendable (MessagesExtendedReadService) async throws -> MessagesReadOutput<Item>
+        _ read: @escaping @Sendable (MessagesReadService) async throws -> MessagesReadOutput<Item>
     ) -> CommandRoute {
         .host { _, _, host in
-            let output = try await read(Messages.service(host).extendedReads)
+            let output = try await Messages.service(host).coordinator.performRead(read)
             let meta = SmithMeta(
                 command: output.meta.command, version: SmithCore.version, commit: SmithCore.buildCommit,
                 contactsAccess: output.meta.contactsAccess, partial: output.meta.partial,
                 partialFailure: output.meta.partialFailure, warnings: output.meta.warnings,
-                nextCursor: output.meta.nextCursor, query: output.meta.query
+                nextCursor: output.meta.nextCursor, automatedHidden: output.meta.automatedHidden, query: output.meta.query
             )
             return try command.render(meta: meta, results: output.results, exitCode: output.exitCode)
         }

@@ -121,7 +121,8 @@ public final class MessagesWatchBroadcaster: MessagesWatchEngine, @unchecked Sen
         try await upstream.hydrateMessage(conversationId: conversationId, messageGuid: messageGuid)
     }
 
-    public func hydrateMultipartMessages(conversationId: String, messageGuid: String) async throws -> [EngineMessageSnapshot] {
+    public func hydrateMultipartMessages(conversationId: String, messageGuid: String) async throws
+        -> [EngineMessageSnapshot] {
         try await upstream.hydrateMultipartMessages(conversationId: conversationId, messageGuid: messageGuid)
     }
 
@@ -134,7 +135,7 @@ public final class MessagesWatchBroadcaster: MessagesWatchEngine, @unchecked Sen
 public final class MessagesHostCoordinator: @unchecked Sendable {
     public let watchBroadcaster: MessagesWatchBroadcaster
     public let contactResolver: ContactResolver
-    private let readEngine: any MessagesReadEngine
+    private let reads: MessagesReadService
     private let writeEngine: any MessagesWriteEngine
     private let runtime: any WriteHostRuntime
     private let secondaryController: any MessagesSecondaryController
@@ -149,6 +150,7 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
 
     public init(
         readEngine: any MessagesReadEngine,
+        indexStore: (any MessagesExtendedReadStore)? = nil,
         writeEngine: any MessagesWriteEngine,
         writeReadEngine: (any MessagesReadEngine)? = nil,
         watchBroadcaster: MessagesWatchBroadcaster,
@@ -157,7 +159,7 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
         secondaryController: any MessagesSecondaryController,
         config: SmithConfig = .default
     ) {
-        self.readEngine = readEngine
+        reads = MessagesReadService(engine: readEngine, indexStore: indexStore, contactResolver: contactResolver)
         self.writeEngine = writeEngine
         self.writeReadEngine = writeReadEngine ?? readEngine
         self.watchBroadcaster = watchBroadcaster
@@ -210,8 +212,7 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
     public func performRead<Value: Sendable>(
         _ operation: @Sendable (MessagesReadService) async throws -> Value
     ) async throws -> Value {
-        let service = MessagesReadService(engine: readEngine, contactResolver: contactResolver)
-        return try await operation(service)
+        try await operation(reads)
     }
 
     public func performWrite<Value: Sendable>(

@@ -173,7 +173,7 @@ extension MessagesWriteAndWatchEdgeTests {
             EngineMessageSnapshot(id: "M-1_1", rowId: 42, threadId: chatID, timestamp: now,
                                   senderHandle: "peer@example.invalid", isFromMe: false, text: "Part 1")
         ]
-        let ext = MessagesExtendedReadService(
+        let ext = MessagesReadService(
             engine: FixtureMessagesReadEngine(conversations: [.init(id: chatID)],
                                               messagesByConversation: [chatID: parts]),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
@@ -240,7 +240,7 @@ extension MessagesWriteAndWatchEdgeTests {
         #expect(missing?.code == "message_not_found" && missing?.exitCode == .notFound)
 
         let err = ConversationInlineError(code: "messages_load_failed", message: "boom")
-        let whoSvc = MessagesExtendedReadService(
+        let whoSvc = MessagesReadService(
             engine: FixtureMessagesReadEngine(conversations: [
                 .init(id: chatID, participants: [.init(handle: "peer@example.invalid")], loadError: err)
             ]),
