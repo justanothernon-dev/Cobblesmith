@@ -30,7 +30,7 @@ public struct VoiceMemosService: Sendable {
         ))
     }
 
-    public func transcript(for id: String) async throws -> VoiceMemoTranscriptResult {
+    public func transcript(for id: String, view: OutputView = .full) async throws -> VoiceMemoTranscriptResult {
         let record = try await store.recording(matchingID: id)
         guard record.isLocal else { throw Self.iCloudOnly(id: id) }
         guard let result = try await store.embeddedTranscript(for: record.id) else {

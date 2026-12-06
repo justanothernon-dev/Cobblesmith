@@ -49,20 +49,26 @@ public struct VoiceMemoListFilter: Sendable, Equatable {
     public let since: Date?
     public let includeDeleted: Bool
     public let limit: Int?
+    public let all: Bool
     public let query: String?
+    public let view: OutputView
 
     public init(
         folder: String? = nil,
         since: Date? = nil,
         includeDeleted: Bool = false,
         limit: Int? = nil,
-        query: String? = nil
+        all: Bool = false,
+        query: String? = nil,
+        view: OutputView = .summary
     ) {
         self.folder = folder
         self.since = since
         self.includeDeleted = includeDeleted
         self.limit = limit
+        self.all = all
         self.query = query
+        self.view = view
     }
 }
 

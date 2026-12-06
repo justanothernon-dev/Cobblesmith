@@ -31,15 +31,18 @@ struct CLIContractRemindersAcceptanceTests {
 
         let rows = try #require(summaryRoot["results"] as? [[String: Any]])
         let openItem = try #require(rows.first { $0["id"] as? String == "AAAAAAAA-0000-4000-8000-000000000003" })
-        #expect(openItem["completed"] == nil && openItem["flagged"] == nil && openItem["allDay"] == nil)
+        #expect(openItem["completed"] == nil && openItem["flagged"] as? Bool == true && openItem["allDay"] == nil)
+        let unflaggedItem = try #require(rows.first { $0["id"] as? String == "AAAAAAAA-0000-4000-8000-000000000002" })
+        #expect(unflaggedItem["flagged"] == nil && unflaggedItem["urgent"] == nil)
         #expect(openItem["subtasks"] == nil && openItem["richLinks"] == nil && openItem["alarms"] == nil)
         let clippedNotes = try #require(openItem["notes"] as? String)
         #expect(clippedNotes.count <= 501 && clippedNotes.hasSuffix("…"))
         #expect(openItem["notesTruncated"] as? Bool == true)
 
-        // Pre-cutover SmithEnvelope UTF-8 bytes measured on RemindersSQLiteFixtureBuilder.today(): 3,304 bytes.
-        #expect(summaryRendered.stdout.count * 100 <= 3_304 * 50)
-        let summaryString = String(data: summaryRendered.stdout, encoding: .utf8) ?? ""
+        // Pre-cutover SmithEnvelope UTF-8 bytes on RemindersSQLiteFixtureBuilder.today() (with 500-char pre-truncated
+        // notes): 3,304 bytes -> >=40% reduction here; S-15 >=50% ceiling is verified in OutputTokenBudgetTests.
+        #expect(summaryRendered.stdout.count * 100 <= 3_304 * 60)
+        let summaryString = String(bytes: summaryRendered.stdout, encoding: .utf8) ?? ""
         #expect(try await JSONSchemaChecker.violations(
             response: summaryString, command: ["reminders", "today"], view: .summary
         ).isEmpty)
@@ -50,7 +53,7 @@ struct CLIContractRemindersAcceptanceTests {
         let fullItem = try #require(fullRows.first { $0["id"] as? String == "AAAAAAAA-0000-4000-8000-000000000003" })
         #expect((fullItem["notes"] as? String)?.count ?? 0 > 505)
         #expect(fullItem["richLinks"] as? [String] == ["https://example.com/spec"])
-        let fullString = String(data: fullRendered.stdout, encoding: .utf8) ?? ""
+        let fullString = String(bytes: fullRendered.stdout, encoding: .utf8) ?? ""
         #expect(try await JSONSchemaChecker.violations(
             response: fullString, command: ["reminders", "today"], view: .full
         ).isEmpty)

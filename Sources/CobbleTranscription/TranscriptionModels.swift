@@ -92,6 +92,7 @@ public struct TranscriptionOptions: Sendable, Equatable {
     public let outDir: String?
     public let spillThreshold: Int
     public let cacheDirectoryURL: URL?
+    public let view: OutputView
 
     public init(
         includeWords: Bool = false,
@@ -102,7 +103,8 @@ public struct TranscriptionOptions: Sendable, Equatable {
         outPath: String? = nil,
         outDir: String? = nil,
         spillThreshold: Int = TranscriptionOptions.defaultSpillThreshold,
-        cacheDirectoryURL: URL? = nil
+        cacheDirectoryURL: URL? = nil,
+        view: OutputView = .summary
     ) {
         self.includeWords = includeWords
         self.offline = offline
@@ -113,6 +115,7 @@ public struct TranscriptionOptions: Sendable, Equatable {
         self.outDir = outDir
         self.spillThreshold = spillThreshold
         self.cacheDirectoryURL = cacheDirectoryURL
+        self.view = view
     }
 }
 
