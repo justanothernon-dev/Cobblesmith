@@ -13,7 +13,8 @@ public struct VoiceMemosService: Sendable {
     public func list(filter: VoiceMemoListFilter = .init()) async throws -> [VoiceMemoSummary] {
         try await store.listRecordings(filter: filter).map { record in
             VoiceMemoSummary(
-                id: record.id, uniqueId: record.uniqueId, title: record.title, date: record.date,
+                id: record.id, uniqueId: filter.view == .full ? record.uniqueId : nil,
+                title: record.title, date: record.date,
                 duration: record.duration, folder: record.folder, deleted: record.isDeleted, local: record.isLocal,
                 hasEmbeddedTranscript: record.hasEmbeddedTranscript
             )
@@ -22,11 +23,20 @@ public struct VoiceMemosService: Sendable {
 
     public func search(
         query: String,
-        filter: VoiceMemoListFilter = .init()
+        limit: Int? = VoiceMemoListFilter.defaultLimit,
+        all: Bool = false,
+        view: OutputView = .summary
+    ) async throws -> [VoiceMemoSummary] {
+        try await search(query: query, filter: VoiceMemoListFilter(limit: limit, all: all, view: view))
+    }
+
+    public func search(
+        query: String,
+        filter: VoiceMemoListFilter
     ) async throws -> [VoiceMemoSummary] {
         try await list(filter: VoiceMemoListFilter(
             folder: filter.folder, since: filter.since, includeDeleted: filter.includeDeleted,
-            limit: filter.limit, query: query
+            limit: filter.limit, all: filter.all, query: query, view: filter.view
         ))
     }
 
@@ -43,7 +53,7 @@ public struct VoiceMemosService: Sendable {
         }
         return VoiceMemoTranscriptResult(
             id: result.id, title: result.title, source: "apple_tsrp", locale: result.locale,
-            text: result.text, segments: result.segments
+            text: result.text, segments: view == .full ? (result.segments ?? []) : nil
         )
     }
 

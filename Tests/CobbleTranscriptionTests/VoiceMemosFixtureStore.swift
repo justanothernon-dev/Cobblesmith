@@ -35,7 +35,7 @@ final class FixtureVoiceMemosStore: VoiceMemosStore, @unchecked Sendable {
             let needle = Self.normalize(query)
             matches = matches.filter { Self.normalize($0.title).contains(needle) }
         }
-        if let limit = filter.limit, limit > 0 {
+        if !filter.all, let limit = filter.limit, limit > 0 {
             matches = Array(matches.prefix(limit))
         }
         return matches

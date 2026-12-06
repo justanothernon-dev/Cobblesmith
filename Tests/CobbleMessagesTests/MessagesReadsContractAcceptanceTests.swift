@@ -41,8 +41,8 @@ struct MessagesReadsContractAcceptanceTests {
         }
     }
 
-    @Test("Additive SmithCore meta fields, empty-array turns preservation, and error newMessages encode cleanly")
-    func additiveSmithCoreMetaAndErrorPayloadsEncodeCleanly() throws {
+    @Test("Messages outcomes preserve coverage warnings, empty turns, and fatal error previews")
+    func messagesOutcomesAndErrorPayloadsEncodeCleanly() throws {
         let item = ConversationReadItem(
             id: "iMessage;-;+14155550101",
             type: "single",
@@ -50,29 +50,19 @@ struct MessagesReadsContractAcceptanceTests {
             participants: [MessageParticipant(handle: "+14155550101", name: "Alex Rivera")],
             turns: []
         )
-        let meta = SmithMeta(
-            command: "messages unread",
-            contactsAccess: "granted",
-            partial: true,
-            warnings: ["One conversation could not be decoded."],
-            nextCursor: "opaque-token",
-            automatedHidden: 2,
-            query: "invoice",
-            dryRun: true
+        let page = SmithPage(
+            outcome: SmithOutcome(nextCursor: "opaque-token", warnings: ["One conversation could not be decoded."]),
+            extras: MessagesOutcomeExtras(automatedHidden: 2, contactsAccess: "granted"),
+            results: [item]
         )
-        let encoded = try SmithJSON.encode(
-            SmithResponseEnvelope(meta: meta, results: [item]),
-            preservingEmptyArraysFor: ["turns"]
-        )
+        let encoded = try SmithRenderer.renderList(page).stdout
         let root = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
-        let metaObj = root?["meta"] as? [String: Any]
         let first = (root?["results"] as? [[String: Any]])?.first
 
-        #expect(metaObj?["partial"] as? Bool == true)
-        #expect(metaObj?["nextCursor"] as? String == "opaque-token")
-        #expect(metaObj?["automatedHidden"] as? Int == 2)
-        #expect(metaObj?["query"] as? String == "invoice")
-        #expect(metaObj?["dryRun"] as? Bool == true)
+        #expect(root?["nextCursor"] as? String == "opaque-token")
+        #expect(root?["automatedHidden"] as? Int == 2)
+        #expect(root?["warnings"] as? [String] == ["One conversation could not be decoded."])
+        #expect(root?["contactsAccess"] == nil)
         #expect((first?["turns"] as? [Any])?.isEmpty == true)
         #expect(first?["windowEmpty"] as? Bool == true)
 
@@ -89,7 +79,7 @@ struct MessagesReadsContractAcceptanceTests {
             retrySafe: true,
             newMessages: [preview]
         )
-        let errData = try SmithJSON.encode(SmithErrorEnvelope(error: guardError))
+        let errData = SmithRenderer.renderError(guardError).stdout
         let errObj = (try JSONSerialization.jsonObject(with: errData) as? [String: Any])?["error"] as? [String: Any]
         let unseen = errObj?["newMessages"] as? [[String: Any]]
         #expect(unseen?.count == 1)

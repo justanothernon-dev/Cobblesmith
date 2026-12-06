@@ -338,7 +338,7 @@ extension TranscriptExporter {
         let contents = try render(item, format: target.format)
         try FileManager.default.createDirectory(at: stagingParent, withIntermediateDirectories: true)
         let tempURL = stagingParent.appendingPathComponent(".cobble-export-\(UUID().uuidString).tmp")
-        try Data(contents.utf8).write(to: tempURL, options: .withoutOverwriting)
+        try contents.write(to: tempURL, options: .withoutOverwriting)
         return TranscriptExportCommitter.StagedFile(temp: tempURL, destination: resolvedDestination)
     }
 
@@ -353,10 +353,10 @@ extension TranscriptExporter {
         let uniqueID = UUID().uuidString.lowercased()
         let url = directory.appendingPathComponent("\(stem)-\(uniqueID).json")
         try ensureSafeWriteDestination(url, protectedRoots: protectedRoots)
-        let json = try encodeItemJSON(item) + "\n"
+        let json = try encodeItemJSON(item)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try Data(json.utf8).write(to: url, options: .withoutOverwriting)
+            try json.write(to: url, options: .withoutOverwriting)
         } catch {
             throw SmithError(
                 code: "export_failed",
@@ -367,21 +367,24 @@ extension TranscriptExporter {
         return url
     }
 
-    private static func encodeItemJSON(_ item: TranscriptionResultItem) throws -> String {
-        try SmithJSON.encodeToString(item)
+    private static func encodeItemJSON(_ item: TranscriptionResultItem) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(item) + Data("\n".utf8)
     }
 
-    private static func render(_ item: TranscriptionResultItem, format: TranscriptExportFormat) throws -> String {
+    private static func render(_ item: TranscriptionResultItem, format: TranscriptExportFormat) throws -> Data {
         let segments = item.segments ?? []
         switch format {
         case .json, .all:
-            return try encodeItemJSON(item) + "\n"
+            return try encodeItemJSON(item)
         case .txt:
-            return renderTXT(text: item.text ?? "", segments: segments)
+            return Data(renderTXT(text: item.text ?? "", segments: segments).utf8)
         case .srt:
-            return renderSRT(segments: segments)
+            return Data(renderSRT(segments: segments).utf8)
         case .vtt:
-            return renderVTT(segments: segments)
+            return Data(renderVTT(segments: segments).utf8)
         }
     }
 

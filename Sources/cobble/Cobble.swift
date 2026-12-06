@@ -37,7 +37,7 @@ struct Cobble: CobbleCommand {
 
     @OptionGroup var options: CobbleOptions
 
-    var route: CommandRoute { .local { _, _ in try response([String]()) } }
+    var route: CommandRoute { .local { _, _ in try renderPage(SmithPage(results: [String]())) } }
 
     static func main() async {
         SubprocessRunnerRegistry.register(LiveSubprocessRunner())

@@ -86,8 +86,16 @@ public struct SmithErrorPayload: Codable, Sendable, Equatable {
     public let nextCommand: String?
     public let candidates: [SmithCandidate]?
     public let newMessages: [SmithErrorMessagePreview]?
-    public let version: String?
-    public let commit: String?
+    public private(set) var version: String?
+    public private(set) var commit: String?
+
+    /// Inline errors carry the failure details. Build info is reserved for fatal error output.
+    public var withoutBuildInfo: Self {
+        var payload = self
+        payload.version = nil
+        payload.commit = nil
+        return payload
+    }
 
     public init(
         code: String,
@@ -178,9 +186,7 @@ public struct SmithError: Error, LocalizedError, Sendable, Equatable {
 }
 
 /// Top-level JSON envelope for fatal command errors: `{"error": {...}}`.
-public struct SmithErrorEnvelope: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = ["local"]
-
+public struct SmithErrorEnvelope: Codable, Sendable, Equatable {
     public let error: SmithErrorPayload
 
     public init(error: SmithErrorPayload) {

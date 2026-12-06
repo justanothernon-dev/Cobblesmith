@@ -4,13 +4,13 @@ import Testing
 
 @Suite("Core Foundation Unit Tests")
 struct CoreFoundationUnitTests {
-    @Test("JSON compaction preserves zero numbers while omitting false booleans")
-    func jsonCompactionPreservesZeroNumbers() throws {
+    @Test("Foundation encoding preserves zero numbers and omits absent flags")
+    func encoderPreservesZeroNumbers() throws {
         struct MetricItem: Codable, Sendable {
             let id: String
             let unreadCount: Int
             let score: Double
-            let isMuted: Bool
+            let isMuted: Bool?
             let isPinned: Bool
         }
 
@@ -18,27 +18,19 @@ struct CoreFoundationUnitTests {
             id: "conv-1",
             unreadCount: 0,
             score: 0.0,
-            isMuted: false,
+            isMuted: nil,
             isPinned: true
         )
-        let envelope = SmithResponseEnvelope(
-            meta: SmithMeta(command: "conversations.list", partialFailure: false),
-            results: [item]
-        )
+        let data = try JSONEncoder().encode(item)
+        let first = try JSONSerialization.jsonObject(with: data) as? [String: Any]
 
-        let data = try SmithJSON.encode(envelope)
-        let raw = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let meta = raw?["meta"] as? [String: Any]
-        let first = (raw?["results"] as? [[String: Any]])?.first
-
-        #expect(meta?["partialFailure"] == nil)
         #expect(first?["unreadCount"] as? Int == 0)
         #expect(first?["score"] as? Double == 0.0)
         #expect(first?["isMuted"] == nil)
         #expect(first?["isPinned"] as? Bool == true)
     }
 
-    @Test("Error envelope includes structured candidates and nextCommand while compacting empty handles")
+    @Test("Fatal errors preserve structured candidates, empty handles, and meaningful retrySafe false")
     func errorEnvelopeEncodesCandidatesAndNextCommand() throws {
         let candidates = [
             SmithCandidate(id: "card-1", displayName: "Jordan Taylor", handles: ["+14155550111"]),
@@ -52,17 +44,17 @@ struct CoreFoundationUnitTests {
             candidates: candidates
         )
 
-        let data = try SmithJSON.encode(SmithErrorEnvelope(error: err))
+        let data = SmithRenderer.renderError(err).stdout
         let raw = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let errObj = raw?["error"] as? [String: Any]
         let encodedCandidates = errObj?["candidates"] as? [[String: Any]]
 
         #expect(errObj?["code"] as? String == "ambiguous_target")
         #expect(errObj?["nextCommand"] as? String == "cobble messages send --to +14155550111")
-        #expect(errObj?["retrySafe"] == nil)
+        #expect(errObj?["retrySafe"] as? Bool == false)
         #expect(encodedCandidates?.count == 2)
         #expect(encodedCandidates?[0]["handles"] as? [String] == ["+14155550111"])
-        #expect(encodedCandidates?[1]["handles"] == nil)
+        #expect((encodedCandidates?[1]["handles"] as? [String])?.isEmpty == true)
     }
 
     @Test("Config loader fills defaults for partial JSON and reports invalid_config on malformed JSON")

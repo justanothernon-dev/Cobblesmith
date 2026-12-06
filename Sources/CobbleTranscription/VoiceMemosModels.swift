@@ -45,6 +45,8 @@ public struct VoiceMemoRecord: Sendable, Equatable {
 
 /// Filter criteria for `cobble memos list` and `cobble memos search`.
 public struct VoiceMemoListFilter: Sendable, Equatable {
+    public static let defaultLimit = 25
+
     public let folder: String?
     public let since: Date?
     public let includeDeleted: Bool
@@ -57,7 +59,7 @@ public struct VoiceMemoListFilter: Sendable, Equatable {
         folder: String? = nil,
         since: Date? = nil,
         includeDeleted: Bool = false,
-        limit: Int? = nil,
+        limit: Int? = VoiceMemoListFilter.defaultLimit,
         all: Bool = false,
         query: String? = nil,
         view: OutputView = .summary
@@ -73,15 +75,14 @@ public struct VoiceMemoListFilter: Sendable, Equatable {
 }
 
 /// Compact summary item returned by `cobble memos list` and `cobble memos search`.
-public struct VoiceMemoSummary: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = ["local"]
+public struct VoiceMemoSummary: Codable, Sendable, Equatable {
     public let id: String
     public let uniqueId: String?
     public let title: String
     public let date: Date?
     public let duration: Double?
     public let folder: String?
-    public let deleted: Bool
+    public let deleted: Bool?
     public let local: Bool
     public let hasEmbeddedTranscript: Bool?
 
@@ -102,22 +103,21 @@ public struct VoiceMemoSummary: Codable, Sendable, Equatable, SmithJSONModel {
         self.date = date
         self.duration = duration
         self.folder = folder
-        self.deleted = deleted
+        self.deleted = deleted ? true : nil
         self.local = local
         self.hasEmbeddedTranscript = hasEmbeddedTranscript
     }
 }
 
 /// Embedded Apple Voice Memos transcript tagged explicitly with `"source": "apple_tsrp"`.
-public struct VoiceMemoTranscriptResult: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedEmptyKeys: Set<String> = ["text", "segments"]
+public struct VoiceMemoTranscriptResult: Codable, Sendable, Equatable {
     public let id: String
     public let title: String?
     public let source: String
     public let locale: String?
     public let text: String
     public let characters: Int
-    public let segments: [TranscriptSegment]
+    public let segments: [TranscriptSegment]?
 
     public init(
         id: String,
@@ -125,7 +125,7 @@ public struct VoiceMemoTranscriptResult: Codable, Sendable, Equatable, SmithJSON
         source: String = "apple_tsrp",
         locale: String? = nil,
         text: String,
-        segments: [TranscriptSegment] = []
+        segments: [TranscriptSegment]? = []
     ) {
         self.id = id
         self.title = title

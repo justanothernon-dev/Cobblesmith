@@ -123,34 +123,49 @@ enum SchemaCatalog {
     }
 
     private static func errorSchema() -> JSONValue {
-        let payload = SchemaBuilder.object(
-            properties: [
-                "code": SchemaBuilder.string("Machine-readable error code."),
-                "message": SchemaBuilder.string("Human-readable error message."),
-                "missingPermission": SchemaBuilder.string(),
-                "status": SchemaBuilder.string(),
-                "responsibleBundle": SchemaBuilder.string(),
-                "remediation": SchemaBuilder.string(),
-                "retrySafe": SchemaBuilder.boolean("Whether retrying the request is safe.", defaultFalse: true),
-                "hint": SchemaBuilder.string(),
-                "nextCommand": SchemaBuilder.string(),
-                "version": SchemaBuilder.string("Cobblesmith CLI version."),
-                "commit": SchemaBuilder.string("Build commit identifier."),
-                "candidates": SchemaBuilder.array(items: SchemaBuilder.object(properties: [
-                    "id": SchemaBuilder.string(),
-                    "displayName": SchemaBuilder.string(),
-                    "handles": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
-                    "local": SchemaBuilder.boolean()
-                ]))
-            ],
-            required: ["code", "message"]
-        )
         return SchemaBuilder.document(
             id: "error",
             title: "Cobblesmith Error Envelope",
             description: "Top-level error JSON emitted on fatal non-zero CLI exits.",
-            properties: ["error": payload],
+            properties: ["error": errorPayloadSchema(includeBuildInfo: true)],
             required: ["error"]
+        )
+    }
+
+    static func errorPayloadSchema(includeBuildInfo: Bool) -> JSONValue {
+        var properties: [String: JSONValue] = [
+            "code": SchemaBuilder.string("Machine-readable error code."),
+            "message": SchemaBuilder.string("Human-readable error message."),
+            "missingPermission": SchemaBuilder.string(),
+            "status": SchemaBuilder.string(),
+            "responsibleBundle": SchemaBuilder.string(),
+            "remediation": SchemaBuilder.string(),
+            "retrySafe": SchemaBuilder.boolean("Whether retrying the request is safe."),
+            "hint": SchemaBuilder.string(),
+            "nextCommand": SchemaBuilder.string(),
+            "candidates": SchemaBuilder.array(items: SchemaBuilder.object(properties: [
+                "id": SchemaBuilder.string(),
+                "displayName": SchemaBuilder.string(),
+                "handles": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
+                "title": SchemaBuilder.string(),
+                "source": SchemaBuilder.string(),
+                "date": SchemaBuilder.string(),
+                "duration": SchemaBuilder.number(),
+                "local": SchemaBuilder.boolean()
+            ])),
+            "newMessages": SchemaBuilder.array(items: SchemaBuilder.object(properties: [
+                "id": SchemaBuilder.string(), "at": SchemaBuilder.string(),
+                "sender": SchemaBuilder.string(), "text": SchemaBuilder.string()
+            ]))
+        ]
+        if includeBuildInfo {
+            properties["version"] = SchemaBuilder.string("Cobblesmith CLI version.")
+            properties["commit"] = SchemaBuilder.string("Build commit identifier.")
+        }
+        return SchemaBuilder.object(
+            properties: properties,
+            required: ["code", "message"],
+            additionalProperties: includeBuildInfo ? nil : .bool(false)
         )
     }
 

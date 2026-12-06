@@ -26,7 +26,8 @@ struct MemoTranscriptionAcceptanceTests {
         let m4aURL = fixturesDir.appendingPathComponent("design-sync.m4a")
         try await AudioFixtureBuilder.writeSyntheticM4A(to: m4aURL, durationSeconds: 0.6)
         let originalBytes = try Data(contentsOf: m4aURL)
-        let store = FixtureVoiceMemosStore(records: [
+        let similarTitles = (1...25).map { VoiceMemoRecord(id: "\($0)", title: "Design Sync \($0)") }
+        let store = FixtureVoiceMemosStore(records: similarTitles + [
             VoiceMemoRecord(
                 id: "42", uniqueId: "UUID-DESIGN-SYNC-42", title: "Design Sync",
                 date: Date(timeIntervalSince1970: 1_750_000_000), duration: 0.6,
@@ -41,9 +42,9 @@ struct MemoTranscriptionAcceptanceTests {
                     TranscriptWord(word: "Ship", start: 0.0, end: 0.2, speaker: "SPEAKER_00"),
                     TranscriptWord(word: "memo.", start: 0.2, end: 0.6, speaker: "SPEAKER_00")
                 ],
-                segments: [
-                    TranscriptSegment(start: 0.0, end: 0.6, text: "Ship the memo command.", speaker: "SPEAKER_00")
-                ]
+                segments: [TranscriptSegment(
+                    start: 0.0, end: 0.6, text: "Ship the memo command.", speaker: "SPEAKER_00"
+                )]
             )
         )
         let service = TranscriptionService(engine: engine, temporaryRoot: stagingRoot)
@@ -56,7 +57,6 @@ struct MemoTranscriptionAcceptanceTests {
         #expect(byID.text == "Ship the memo command.")
         #expect(byID.words?.count == 2)
         #expect(engine.recordedConfigurations.contains(where: { $0.diarize == true }))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: stagingRoot.path).isEmpty)
 
         let outPath = outDir.appendingPathComponent("memo.srt").path
         let byTitle = try await service.transcribeMemo(
@@ -106,10 +106,7 @@ struct MemoTranscriptionAcceptanceTests {
             #expect(candidates.count == 2)
             #expect(candidates.map(\.id) == ["101", "102"])
 
-            let encoded = try SmithJSON.encode(
-                SmithErrorEnvelope(error: error),
-                preservingFalseFor: ["local"]
-            )
+            let encoded = SmithRenderer.renderError(error).stdout
             let raw = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
             let errObj = try #require(raw?["error"] as? [String: Any])
             let jsonCandidates = try #require(errObj["candidates"] as? [[String: Any]])

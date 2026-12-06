@@ -44,15 +44,15 @@ struct CoreFoundationAcceptanceTests {
         #expect(!SmithCore.buildCommit.isEmpty)
     }
 
-    @Test("Success envelope encodes plain {meta, results} JSON and compacts empty or default-false fields")
-    func successEnvelopeCompactsEmptyAndDefaultFalseFields() throws {
+    @Test("A rendered page omits absent fields and preserves explicit empty strings and collections")
+    func pagePreservesExplicitEmptyValues() throws {
         struct SampleResult: Codable, Sendable, Equatable {
             let id: String
             let displayName: String
             let emptyNote: String
             let optionalTag: String?
             let emptyItems: [String]
-            let isPinned: Bool
+            let isPinned: Bool?
             let isUnread: Bool
         }
 
@@ -62,12 +62,11 @@ struct CoreFoundationAcceptanceTests {
             emptyNote: "",
             optionalTag: nil,
             emptyItems: [],
-            isPinned: false,
+            isPinned: nil,
             isUnread: true
         )
-        let meta = SmithMeta(command: "sample.list", warnings: [])
-        let envelope = SmithResponseEnvelope(meta: meta, results: [item])
-        let jsonData = try SmithJSON.encode(envelope)
+        let page = SmithPage(outcome: SmithOutcome(warnings: []), results: [item])
+        let jsonData = try SmithRenderer.renderList(page).stdout
         let jsonString = String(data: jsonData, encoding: .utf8) ?? ""
 
         #expect(!jsonString.contains("@context"))
@@ -75,33 +74,25 @@ struct CoreFoundationAcceptanceTests {
         #expect(!jsonString.contains("@graph"))
 
         let raw = try JSONSerialization.jsonObject(with: jsonData) as? [String: Any]
-        let metaObj = raw?["meta"] as? [String: Any]
         let resultsArr = raw?["results"] as? [[String: Any]]
 
-        #expect(metaObj?["command"] as? String == "sample.list")
-        #expect(metaObj?["warnings"] == nil)
+        #expect(raw?.keys.sorted() == ["results"])
         #expect(resultsArr?.count == 1)
 
         let encodedItem = resultsArr?.first
         #expect(encodedItem?["id"] as? String == "card-1")
         #expect(encodedItem?["displayName"] as? String == "Alex Rivera")
         #expect(encodedItem?["isUnread"] as? Bool == true)
-        #expect(encodedItem?["emptyNote"] == nil)
+        #expect(encodedItem?["emptyNote"] as? String == "")
         #expect(encodedItem?["optionalTag"] == nil)
-        #expect(encodedItem?["emptyItems"] == nil)
+        #expect((encodedItem?["emptyItems"] as? [Any])?.isEmpty == true)
         #expect(encodedItem?["isPinned"] == nil)
 
-        let emptyEnvelope = SmithResponseEnvelope<SampleResult>(
-            meta: SmithMeta(command: "sample.empty"),
-            results: []
-        )
-        let emptyRaw = try JSONSerialization.jsonObject(
-            with: SmithJSON.encode(emptyEnvelope)
-        ) as? [String: Any]
-        #expect((emptyRaw?["results"] as? [Any])?.isEmpty == true)
+        let empty = try SmithRenderer.renderList(SmithPage(results: [SampleResult]()))
+        #expect(empty.stdout == Data("{\"results\":[]}\n".utf8))
     }
 
-    @Test("Fatal error envelope encodes plain {error} JSON with compacted optional fields")
+    @Test("Fatal error rendering preserves explicit values and adds build info")
     func errorEnvelopeEncodesStructuredPayload() throws {
         let err = SmithError(
             code: "permission_denied",
@@ -114,7 +105,7 @@ struct CoreFoundationAcceptanceTests {
             hint: ""
         )
 
-        let jsonData = try SmithJSON.encode(SmithErrorEnvelope(error: err.payload))
+        let jsonData = SmithRenderer.renderError(err).stdout
         let raw = try JSONSerialization.jsonObject(with: jsonData) as? [String: Any]
         let errObj = raw?["error"] as? [String: Any]
 
@@ -124,7 +115,9 @@ struct CoreFoundationAcceptanceTests {
         #expect(errObj?["missingPermission"] as? String == "contacts")
         #expect(errObj?["status"] as? String == "denied")
         #expect(errObj?["retrySafe"] as? Bool == true)
-        #expect(errObj?["hint"] == nil)
+        #expect(errObj?["hint"] as? String == "")
+        #expect(errObj?["version"] as? String == SmithCore.version)
+        #expect(errObj?["commit"] as? String == SmithCore.buildCommit)
         #expect(errObj?["candidates"] == nil)
     }
 

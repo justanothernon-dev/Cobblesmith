@@ -8,6 +8,7 @@ struct Transcribe: CobbleCommand {
         commandName: "transcribe",
         abstract: "Transcribe local audio and video files, or a Voice Memo, on-device."
     )
+    static let defaultView: OutputView = .summary
 
     @Argument(help: "Local WAV, M4A, QTA, CAF, MP4, or MOV files.")
     var files: [String] = []
@@ -36,6 +37,7 @@ struct Transcribe: CobbleCommand {
     @Option(help: "Export directory for one or more input files.")
     var outDir: String?
 
+    @OptionGroup var viewOptions: CobbleViewOptions
     @OptionGroup var options: CobbleOptions
     /// Reading Voice Memos needs the Permission Host's grants; local files stay zero-permission.
     var route: CommandRoute { .host(rendered).runningLocally(when: memo == nil) }
@@ -62,19 +64,20 @@ struct Transcribe: CobbleCommand {
             inline: inline,
             format: format,
             outPath: out.map { WarmHostInvocation.resolvePath($0, host: host) },
-            outDir: outDir.map { WarmHostInvocation.resolvePath($0, host: host) }
+            outDir: outDir.map { WarmHostInvocation.resolvePath($0, host: host) },
+            view: viewOptions.view ?? Self.defaultView
         )
         if let memo {
             let item = try await service.transcribeMemo(
                 matching: memo, store: LiveTSRPVoiceMemosStore(), options: transcriptionOptions
             )
-            return try response([item])
+            return try renderPage(SmithPage(results: [item]))
         }
         let batch = try await service.transcribeBatch(
             urls: files.map { URL(fileURLWithPath: $0) },
             options: transcriptionOptions
         )
-        return try response(batch.items, partialFailure: batch.partialFailure)
+        return try renderPage(SmithPage(results: batch.items, hasBatchPartialFailure: batch.partialFailure))
     }
 }
 

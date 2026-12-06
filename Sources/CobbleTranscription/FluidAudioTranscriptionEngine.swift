@@ -10,7 +10,10 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
     private var pendingManagers: [Bool: CoalescedLoad<AsrManager>] = [:]
     private var pendingDiarizers: [Bool: CoalescedLoad<OfflineDiarizer>] = [:]
 
-    public init() {}
+    public init() {
+        // Keep CLI stderr empty while FluidAudio continues to log through Unified Logging.
+        AppLogger.mirrorsToConsole = false
+    }
 
     public func prepare(configuration: EngineConfiguration) async throws {
         _ = try await manager(configuration: configuration)
