@@ -1,7 +1,7 @@
 import Foundation
 import SmithCore
 
-/// Read-path fidelity indicator reported in `RemindersMeta`.
+/// Read-path fidelity indicator reported in `RemindersOutcomeExtras` when non-default.
 public enum RemindersReadFidelity: String, Codable, Sendable, Equatable {
     case sqliteFull = "sqlite_full"
     case eventKitLimited = "eventkit_limited"
@@ -21,92 +21,22 @@ public struct RemindersWindowBounds: Codable, Sendable, Equatable {
     }
 }
 
-/// Envelope metadata emitted by `cobble reminders` commands.
-public struct RemindersMeta: Codable, Sendable, Equatable {
-    public let command: String
-    public let version: String?
-    public let commit: String?
+/// Domain-specific line-1 outcome extras emitted by `cobble reminders` read commands.
+public struct RemindersOutcomeExtras: SmithDomainOutcomeExtras, Codable {
     public let fidelity: RemindersReadFidelity?
-    public let storesRead: [String]
-    public let storesSkipped: [String]
-    public let partial: Bool
-    public let partialFailure: Bool
-    public let warnings: [String]
-    public let nextCursor: String?
-    public let query: String?
+    public let storesSkipped: [String]?
     public let window: RemindersWindowBounds?
-    public let dryRun: Bool
 
     public init(
-        command: String,
-        version: String? = SmithCore.version,
-        commit: String? = SmithCore.buildCommit,
         fidelity: RemindersReadFidelity? = nil,
-        storesRead: [String] = [],
-        storesSkipped: [String] = [],
-        partial: Bool = false,
-        partialFailure: Bool = false,
-        warnings: [String] = [],
-        nextCursor: String? = nil,
-        query: String? = nil,
-        window: RemindersWindowBounds? = nil,
-        dryRun: Bool = false
+        storesSkipped: [String]? = nil,
+        window: RemindersWindowBounds? = nil
     ) {
-        self.command = command
-        self.version = version
-        self.commit = commit
-        self.fidelity = fidelity
-        self.storesRead = storesRead
-        self.storesSkipped = storesSkipped
-        self.partial = partial
-        self.partialFailure = partialFailure
-        self.warnings = warnings
-        self.nextCursor = nextCursor
-        self.query = query
+        self.fidelity = fidelity == .sqliteFull ? nil : fidelity
+        self.storesSkipped = storesSkipped.flatMap { $0.isEmpty ? nil : $0 }
         self.window = window
-        self.dryRun = dryRun
     }
 }
-
-/// Typed read result wrapper emitted by `RemindersReadService`.
-public struct RemindersReadOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable, SmithRenderablePage {
-    public let meta: RemindersMeta
-    public let results: [Item]
-    public let exitCode: SmithExitCode
-
-    public init(meta: RemindersMeta, results: [Item], exitCode: SmithExitCode = .success) {
-        self.meta = meta
-        self.results = results
-        self.exitCode = exitCode
-    }
-
-    public func renderOutcomePage() throws -> PermissionHostOneShotResult {
-        let json = try SmithJSON.encodeToString(SmithEnvelope(meta: meta, results: results))
-        return PermissionHostOneShotResult(exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8))
-    }
-}
-
-/// Shared `SmithJSONModel` preservation rules for all `cobble reminders` read record types.
-public protocol RemindersReadJSONModel: SmithJSONModel {}
-
-public extension RemindersReadJSONModel {
-    static var preservedFalseKeys: Set<String> {
-        ["partial", "completed", "flagged", "urgent", "notesTruncated", "verified", "allDay", "pinned", "shared",
-         "currentUser"]
-    }
-
-    static var preservedEmptyArrayKeys: Set<String> { ["subtasks"] }
-}
-
-extension ReminderRecord: RemindersReadJSONModel {}
-extension ReminderListRecord: RemindersReadJSONModel {}
-extension ReminderGroupRecord: RemindersReadJSONModel {}
-extension ReminderSectionSummary: RemindersReadJSONModel {}
-extension ReminderTagRecord: RemindersReadJSONModel {}
-extension ReminderSmartListRecord: RemindersReadJSONModel {}
-extension ReminderTemplateRecord: RemindersReadJSONModel {}
-extension DeletedReminderRecord: RemindersReadJSONModel {}
-extension ReminderShareeRecord: RemindersReadJSONModel {}
 
 /// Summary of a Section inside a Reminder List or Template.
 public struct ReminderSectionSummary: Codable, Sendable, Equatable {
@@ -173,10 +103,10 @@ public struct ReminderEarlyAlertRecord: Codable, Sendable, Equatable {
 public struct ReminderRecurrenceRecord: Codable, Sendable, Equatable {
     public let frequency: String
     public let interval: Int
-    public let daysOfWeek: [String]
-    public let daysOfMonth: [Int]
-    public let monthsOfYear: [Int]
-    public let setPositions: [Int]
+    public let daysOfWeek: [String]?
+    public let daysOfMonth: [Int]?
+    public let monthsOfYear: [Int]?
+    public let setPositions: [Int]?
     public let count: Int?
     public let endDate: String?
 
@@ -192,10 +122,10 @@ public struct ReminderRecurrenceRecord: Codable, Sendable, Equatable {
     ) {
         self.frequency = frequency
         self.interval = interval
-        self.daysOfWeek = daysOfWeek
-        self.daysOfMonth = daysOfMonth
-        self.monthsOfYear = monthsOfYear
-        self.setPositions = setPositions
+        self.daysOfWeek = daysOfWeek.isEmpty ? nil : daysOfWeek
+        self.daysOfMonth = daysOfMonth.isEmpty ? nil : daysOfMonth
+        self.monthsOfYear = monthsOfYear.isEmpty ? nil : monthsOfYear
+        self.setPositions = setPositions.isEmpty ? nil : setPositions
         self.count = count
         self.endDate = endDate
     }
@@ -240,7 +170,7 @@ public struct ReminderShareeRecord: Codable, Sendable, Equatable {
     public let address: String?
     public let status: Int?
     public let accessLevel: Int?
-    public let currentUser: Bool
+    public let currentUser: Bool?
 
     public init(
         id: String,
@@ -255,7 +185,7 @@ public struct ReminderShareeRecord: Codable, Sendable, Equatable {
         self.address = address
         self.status = status
         self.accessLevel = accessLevel
-        self.currentUser = currentUser
+        self.currentUser = currentUser ? true : nil
     }
 }
 
@@ -283,12 +213,12 @@ public struct ReminderAssignmentRecord: Codable, Sendable, Equatable {
 public struct ReminderSubtaskSummary: Codable, Sendable, Equatable {
     public let id: String
     public let title: String
-    public let completed: Bool
+    public let completed: Bool?
     public let dueDate: String?
-    public let allDay: Bool
+    public let allDay: Bool?
     public let priority: String?
-    public let flagged: Bool
-    public let tags: [String]
+    public let flagged: Bool?
+    public let tags: [String]?
 
     public init(
         id: String,
@@ -302,11 +232,11 @@ public struct ReminderSubtaskSummary: Codable, Sendable, Equatable {
     ) {
         self.id = id
         self.title = title
-        self.completed = completed
+        self.completed = completed ? true : nil
         self.dueDate = dueDate
-        self.allDay = allDay
-        self.priority = priority
-        self.flagged = flagged
-        self.tags = tags
+        self.allDay = allDay ? true : nil
+        self.priority = priority == "none" ? nil : priority
+        self.flagged = flagged ? true : nil
+        self.tags = tags.isEmpty ? nil : tags
     }
 }

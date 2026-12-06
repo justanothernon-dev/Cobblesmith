@@ -49,7 +49,7 @@ struct RemindersWindowEvaluator {
 
     func matchingDate(_ record: ReminderRecord) -> Date? {
         guard let date = record.dueDate.flatMap(dates.parse),
-              contains(date, allDay: record.allDay, completed: record.completed) else { return nil }
+              contains(date, allDay: record.allDay == true, completed: record.completed == true) else { return nil }
         return date
     }
 

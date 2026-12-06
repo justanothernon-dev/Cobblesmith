@@ -28,7 +28,7 @@ public final class LiveEventKitRemindersStore: RemindersPublicStore, @unchecked 
             return store.calendars(for: .reminder).map { calendar in
                 let id = RemindersIdentifier.normalizeUUID(calendar.calendarIdentifier) ?? calendar.calendarIdentifier
                 let items = byList[id] ?? []
-                let completed = items.count(where: \.completed)
+                let completed = items.count { $0.completed == true }
                 return EventKitReminderMapping.listRecord(
                     from: calendar, openCount: items.count - completed, completedCount: completed
                 )

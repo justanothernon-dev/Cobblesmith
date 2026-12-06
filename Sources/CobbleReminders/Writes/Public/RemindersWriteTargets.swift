@@ -21,7 +21,7 @@ enum RemindersWriteTargets {
             throw RemindersChecks.usage("target_required", "Pass a Reminder identifier or --title.")
         }
         let matches = items.filter {
-            $0.completed == completedState && $0.title == title && (listId == nil || $0.listId == listId)
+            ($0.completed == true) == completedState && $0.title == title && (listId == nil || $0.listId == listId)
         }
         let stateLabel = completedState ? "completed" : "open"
         guard let first = matches.first else {

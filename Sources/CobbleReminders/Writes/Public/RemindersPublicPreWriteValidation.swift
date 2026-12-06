@@ -130,7 +130,7 @@ enum RemindersChecks {
     static func describe(_ rule: ReminderRecurrenceRecord) -> String {
         var parts = [rule.frequency]
         if rule.interval > 1 { parts.append("x\(rule.interval)") }
-        let days = rule.daysOfWeek + rule.daysOfMonth.map(String.init)
+        let days = (rule.daysOfWeek ?? []) + (rule.daysOfMonth ?? []).map(String.init)
         if !days.isEmpty { parts.append(days.joined(separator: ",")) }
         if let count = rule.count { parts.append("count \(count)") }
         if let end = rule.endDate { parts.append("until \(end)") }

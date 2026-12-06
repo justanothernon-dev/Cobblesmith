@@ -7,7 +7,7 @@ extension RemindersWriteService {
         account: String? = nil,
         lists: [String] = [],
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         let title = try RemindersChecks.title(title)
         let writes = publicWrites
         try await writes.requireAccess()
@@ -24,7 +24,7 @@ extension RemindersWriteService {
         newTitle: String? = nil,
         orderedLists: [String]? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         let name = try newTitle.map(RemindersChecks.title)
         guard name != nil || orderedLists != nil else {
             throw RemindersChecks.usage("no_changes", "Pass a change.")
@@ -36,19 +36,20 @@ extension RemindersWriteService {
         return try await writes.container("group-update", capability: .listsAndGroups,
                                           dryRun: dryRun) { store, result in
             var group = try writes.group(target, in: store)
-            if let ordered, Set(group.childListIds) != Set(ordered) {
+            let existingIds = group.childListIds ?? []
+            if let ordered, Set(existingIds) != Set(ordered) {
                 throw RemindersChecks.usage("invalid_order", "Include every child list exactly once.")
             }
             if dryRun {
-                let order = ordered ?? group.childListIds
+                let order = ordered ?? existingIds
                 var changes = name.map { [ReminderFieldChange(field: "title", before: group.title, after: $0)] } ?? []
                 if ordered != nil {
-                    changes.append(.order("childListIds", before: group.childListIds, after: order))
+                    changes.append(.order("childListIds", before: existingIds, after: order))
                 }
                 return result.receipt(id: group.id, title: name ?? group.title, order: order, changes: changes)
             }
             group = try store.updateGroupMetadata(group, title: name, ordered: ordered)
-            return result.receipt(id: group.id, title: name ?? group.title, order: group.childListIds)
+            return result.receipt(id: group.id, title: name ?? group.title, order: group.childListIds ?? [])
         }
     }
 
@@ -57,7 +58,7 @@ extension RemindersWriteService {
         account: String? = nil,
         placement: ReminderPlacementSpec,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         try placement.validate()
         let writes = publicWrites
         return try await writes.container("group-reorder", capability: .listsAndGroups,
@@ -81,7 +82,7 @@ extension RemindersWriteService {
         deleteLists: Bool = false,
         force: Bool = false,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         guard !deleteLists || force else {
             throw SmithError(
                 code: "force_required", message: "Deleting child lists requires --force.",
@@ -117,7 +118,7 @@ extension RemindersPublicWriteCoordinator {
         let group = try Self.match(target, in: groups, id: \.id, title: \.title)
         if policy.restrictsLists {
             let lists = try store.lists()
-            for child in group.childListIds { _ = try policy.resolve(child, account: nil, in: lists) }
+            for child in group.childListIds ?? [] { _ = try policy.resolve(child, account: nil, in: lists) }
         }
         return group
     }

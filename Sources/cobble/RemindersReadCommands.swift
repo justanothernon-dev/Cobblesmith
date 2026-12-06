@@ -13,18 +13,18 @@ extension RemindersCLI {
         @Flag(help: "Filter to flagged Reminders only.") var flagged = false
         @Flag(help: "Include completed Reminders.") var completed = false
         @Flag(help: "Omit inline Reminder notes.") var noNotes = false
-        @Flag(help: "Include full untruncated Reminder notes.") var fullNotes = false
         @Flag(help: "Collapse inline open Subtasks to openSubtaskCount.") var noSubtasks = false
         @Option(help: "Maximum Reminders per page (default: 25).") var limit: Int?
-        @Option(help: "Resume from meta.nextCursor.") var cursor: String?
+        @Option(help: "Resume from nextCursor.") var cursor: String?
         @Flag(help: "Return all matching Reminders in one page.") var all = false
+        @OptionGroup var viewOptions: CobbleViewOptions
 
-        func readOptions(beforeTodayOnly: Bool = false) -> RemindersReadOptions {
+        func readOptions(defaultView: OutputView = .summary, beforeTodayOnly: Bool = false) -> RemindersReadOptions {
             RemindersReadOptions(
                 list: list, account: account, allLists: allLists, section: section, tag: tag,
                 flaggedOnly: flagged, includeCompleted: completed, includeNotes: !noNotes,
-                fullNotes: fullNotes, includeSubtasks: !noSubtasks, beforeTodayOnly: beforeTodayOnly,
-                limit: limit, cursor: cursor, all: all
+                includeSubtasks: !noSubtasks, beforeTodayOnly: beforeTodayOnly,
+                limit: limit, cursor: cursor, all: all, view: viewOptions.view ?? defaultView
             )
         }
     }
@@ -34,7 +34,7 @@ extension RemindersCLI {
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
         @OptionGroup var flags: ReadFlags
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderRecord> {
+        func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
             try service.today(options: flags.readOptions())
         }
     }
@@ -44,7 +44,7 @@ extension RemindersCLI {
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
         @OptionGroup var flags: ReadFlags
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderRecord> {
+        func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
             try service.tomorrow(options: flags.readOptions())
         }
     }
@@ -54,7 +54,7 @@ extension RemindersCLI {
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
         @OptionGroup var flags: ReadFlags
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderRecord> {
+        func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
             try service.week(options: flags.readOptions())
         }
     }
@@ -65,7 +65,7 @@ extension RemindersCLI {
         var route: CommandRoute { .remindersRead(self, execute) }
         @OptionGroup var flags: ReadFlags
         @Argument(help: "Number of days starting today.") var days: Int = 7
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderRecord> {
+        func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
             try service.upcoming(days: days, options: flags.readOptions())
         }
     }
@@ -76,7 +76,7 @@ extension RemindersCLI {
         var route: CommandRoute { .remindersRead(self, execute) }
         @OptionGroup var flags: ReadFlags
         @Flag(help: "Restrict to Reminders due strictly before today.") var beforeToday = false
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderRecord> {
+        func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
             try service.overdue(options: flags.readOptions(beforeTodayOnly: beforeToday))
         }
     }
@@ -88,7 +88,7 @@ extension RemindersCLI {
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
         @OptionGroup var flags: ReadFlags
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderRecord> {
+        func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
             try service.nowWindow(options: flags.readOptions())
         }
     }
@@ -100,7 +100,7 @@ extension RemindersCLI {
         @OptionGroup var flags: ReadFlags
         @Option(help: "Start date or timestamp.") var from: String
         @Option(name: .customLong("to"), help: "End date or timestamp.") var end: String
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderRecord> {
+        func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
             try service.due(from: from, to: end, options: flags.readOptions())
         }
     }
@@ -110,7 +110,7 @@ extension RemindersCLI {
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
         @OptionGroup var flags: ReadFlags
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderRecord> {
+        func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
             try service.list(options: flags.readOptions())
         }
     }
@@ -118,10 +118,11 @@ extension RemindersCLI {
     struct Get: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Read full Reminder details.")
         @OptionGroup var options: CobbleOptions
+        @OptionGroup var viewOptions: CobbleViewOptions
         var route: CommandRoute { .remindersRead(self, execute) }
         @Argument(help: "Reminder UUID, URI, or unambiguous >=8-char hex prefix.") var id: String
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderRecord> {
-            try service.get(id: id)
+        func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
+            try service.get(id: id, view: viewOptions.view ?? .full)
         }
     }
 
@@ -131,7 +132,7 @@ extension RemindersCLI {
         var route: CommandRoute { .remindersRead(self, execute) }
         @OptionGroup var flags: ReadFlags
         @Argument(help: "Text to find.") var query: String
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderRecord> {
+        func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
             try service.search(query: query, options: flags.readOptions())
         }
     }
@@ -141,7 +142,7 @@ extension RemindersCLI {
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
         @Flag(help: "Include lists hidden by configured rules.") var allLists = false
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderListRecord> {
+        func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderListRecord> {
             try service.lists(includeAll: allLists)
         }
     }
@@ -150,7 +151,7 @@ extension RemindersCLI {
         static let configuration = CommandConfiguration(abstract: "List Reminder List Groups.")
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderGroupRecord> {
+        func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderGroupRecord> {
             try service.groups()
         }
     }
@@ -161,7 +162,9 @@ extension RemindersCLI {
         var route: CommandRoute { .remindersRead(self, execute) }
         @Argument(help: "Reminder List title or UUID.") var list: String
         @Option(help: "Account name.") var account: String?
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderSectionSummary> {
+        func execute(
+            _ service: RemindersReadService
+        ) throws -> SmithPage<RemindersOutcomeExtras, ReminderSectionSummary> {
             try service.sections(list: list, account: account)
         }
     }
@@ -170,7 +173,7 @@ extension RemindersCLI {
         static let configuration = CommandConfiguration(abstract: "List synced Reminder tags and counts.")
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderTagRecord> {
+        func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderTagRecord> {
             try service.tags()
         }
     }
@@ -178,18 +181,24 @@ extension RemindersCLI {
     struct SmartLists: CobbleCommand {
         static let configuration = CommandConfiguration(commandName: "smart-lists", abstract: "List Smart Lists.")
         @OptionGroup var options: CobbleOptions
+        @OptionGroup var viewOptions: CobbleViewOptions
         var route: CommandRoute { .remindersRead(self, execute) }
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderSmartListRecord> {
-            try service.smartLists()
+        func execute(
+            _ service: RemindersReadService
+        ) throws -> SmithPage<RemindersOutcomeExtras, ReminderSmartListRecord> {
+            try service.smartLists(view: viewOptions.view ?? .summary)
         }
     }
 
     struct Templates: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "List Reminder Templates.")
         @OptionGroup var options: CobbleOptions
+        @OptionGroup var viewOptions: CobbleViewOptions
         var route: CommandRoute { .remindersRead(self, execute) }
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderTemplateRecord> {
-            try service.templates()
+        func execute(
+            _ service: RemindersReadService
+        ) throws -> SmithPage<RemindersOutcomeExtras, ReminderTemplateRecord> {
+            try service.templates(view: viewOptions.view ?? .summary)
         }
     }
 
@@ -197,7 +206,9 @@ extension RemindersCLI {
         static let configuration = CommandConfiguration(abstract: "List recoverable Recently Deleted Reminders.")
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<DeletedReminderRecord> {
+        func execute(
+            _ service: RemindersReadService
+        ) throws -> SmithPage<RemindersOutcomeExtras, DeletedReminderRecord> {
             try service.deleted()
         }
     }
@@ -208,7 +219,9 @@ extension RemindersCLI {
         var route: CommandRoute { .remindersRead(self, execute) }
         @Argument(help: "Reminder List title or UUID.") var list: String
         @Option(help: "Account name.") var account: String?
-        func execute(_ service: RemindersReadService) throws -> RemindersReadOutput<ReminderShareeRecord> {
+        func execute(
+            _ service: RemindersReadService
+        ) throws -> SmithPage<RemindersOutcomeExtras, ReminderShareeRecord> {
             try service.sharees(list: list, account: account)
         }
     }
@@ -225,12 +238,14 @@ extension RemindersCLI {
             environment: any SystemEnvironment,
             host: WarmHostInvocation?
         ) throws -> PermissionHostOneShotResult {
-            let output = try RemindersCLI.readService(host).export(format: format, options: flags.readOptions())
+            let output = try RemindersCLI.readService(host).export(
+                format: format, options: flags.readOptions(defaultView: .full)
+            )
             if output.format.lowercased() == "csv", let csv = output.csvText {
-                let warnings = output.meta.warnings.map { "warning: \($0)\n" }.joined()
+                let warnings = (output.page.outcome.warnings ?? []).map { "warning: \($0)\n" }.joined()
                 return .init(exitCode: 0, stdout: Data(csv.utf8), stderr: Data(warnings.utf8))
             }
-            return try render(meta: output.meta, results: output.records, exitCode: .success)
+            return try renderPage(output.page)
         }
     }
 }

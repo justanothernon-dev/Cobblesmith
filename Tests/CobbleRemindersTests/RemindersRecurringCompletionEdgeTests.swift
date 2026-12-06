@@ -31,15 +31,14 @@ struct RemindersRecurringCompletionEdgeTests {
         let service = RemindersWriteService(publicStore: publicStore, privateStore: FakePrivateRemindersStore())
         let output = try await service.setCompleted(targets: [original.id], completed: true)
         let receipt = try #require(output.results.first)
-        #expect(output.exitCode == .success && receipt.status == "verified")
-        #expect(receipt.id == original.id && receipt.reminder?.completed == false)
+        #expect(output.resolvedExitCode == .success && receipt.status == "verified")
+        #expect(receipt.id == original.id && receipt.reminder?.completed == nil)
         #expect(receipt.changes == [.init(field: "due", before: original.dueDate, after: next.dueDate)])
-        let json = try SmithJSON.encode(SmithEnvelope(meta: output.meta, results: output.results),
-                                         preservingFalseFor: RemindersWriteOutput.preservedFalseKeys)
+        let json = try SmithRenderer.renderList(output).stdout
         let envelope = try #require(try JSONSerialization.jsonObject(with: json) as? [String: Any])
         let results = try #require(envelope["results"] as? [[String: Any]])
         let reminder = try #require(results.first?["reminder"] as? [String: Any])
-        #expect(reminder["completed"] as? Bool == false)
+        #expect(reminder["completed"] == nil)
     }
 
     @Test func unchangedBackwardAndMissingDatesCannotVerifyCompletion() {

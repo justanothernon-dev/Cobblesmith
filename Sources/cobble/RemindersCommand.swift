@@ -22,24 +22,22 @@ struct RemindersCLI: ParsableCommand {
 }
 
 extension CommandRoute {
-    static func remindersRead<Item: Codable & Sendable & Equatable>(
+    static func remindersRead<Item: Encodable & Sendable>(
         _ command: some CobbleCommand,
-        _ execute: @escaping (RemindersReadService) throws -> RemindersReadOutput<Item>
+        _ execute: @escaping (RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, Item>
     ) -> CommandRoute {
         .host { _, _, host in
-            let result = try execute(RemindersCLI.readService(host))
-            return try command.render(meta: result.meta, results: result.results, exitCode: result.exitCode)
+            try command.renderPage(execute(RemindersCLI.readService(host)))
         }
     }
 
     /// A Reminders write: a dry run stays concurrent, a real write queues on the Reminders Write Lane.
     static func remindersWrite(
         _ command: some CobbleCommand, dryRun: Bool,
-        _ execute: @escaping (RemindersWriteService, WarmHostInvocation?) async throws -> RemindersWriteOutput
+        _ execute: @escaping (RemindersWriteService, WarmHostInvocation?) async throws -> RemindersWritePage
     ) -> CommandRoute {
         .write(to: CobbleRemindersDomain.descriptor, dryRun: dryRun) { _, _, host in
-            let result = try await execute(RemindersCLI.writeService(host), host)
-            return try command.render(meta: result.meta, results: result.results, exitCode: result.exitCode)
+            try command.renderPage(await execute(RemindersCLI.writeService(host), host))
         }
     }
 }

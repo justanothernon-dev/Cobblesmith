@@ -11,7 +11,6 @@ public struct RemindersReadOptions: Sendable, Equatable {
     public let flaggedOnly: Bool
     public let includeCompleted: Bool
     public let includeNotes: Bool
-    public let fullNotes: Bool
     public let includeSubtasks: Bool
     public let beforeTodayOnly: Bool
     public let limit: Int?
@@ -28,7 +27,6 @@ public struct RemindersReadOptions: Sendable, Equatable {
         flaggedOnly: Bool = false,
         includeCompleted: Bool = false,
         includeNotes: Bool = true,
-        fullNotes: Bool = false,
         includeSubtasks: Bool = true,
         beforeTodayOnly: Bool = false,
         limit: Int? = nil,
@@ -44,7 +42,6 @@ public struct RemindersReadOptions: Sendable, Equatable {
         self.flaggedOnly = flaggedOnly
         self.includeCompleted = includeCompleted
         self.includeNotes = includeNotes
-        self.fullNotes = fullNotes
         self.includeSubtasks = includeSubtasks
         self.beforeTodayOnly = beforeTodayOnly
         self.limit = limit

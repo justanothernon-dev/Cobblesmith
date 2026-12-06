@@ -3,6 +3,7 @@ import CobbleContacts
 @testable import CobbleMail
 import CobbleMessages
 import CobblePhotos
+import CobbleReminders
 import Foundation
 import SmithCore
 import SmithIdentity
@@ -174,7 +175,110 @@ extension SchemaContractTests {
             ]])
             return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
         }
-    ] + contactsCases
+    ] + contactsCases + remindersCases
+
+    private static var remindersCases: [Case] {
+        [
+            Case(schema: ["reminders", "today"], view: .summary) {
+                let page = SmithPage(
+                    extras: RemindersOutcomeExtras(
+                        window: RemindersWindowBounds(
+                            kind: "today", start: "2026-12-05T00:00:00Z", end: "2026-12-06T00:00:00Z"
+                        )
+                    ),
+                    results: [ReminderRecord(
+                        id: "AAAAAAAA-0000-4000-8000-000000000003", title: "Draft brief", listId: "L-1",
+                        listTitle: "Studio Ops", account: "iCloud",
+                        section: ReminderSectionSummary(id: "S-1", title: "Morning"),
+                        dueDate: "2026-12-05T15:00:00Z", urgent: true, notes: "Clipped text…",
+                        notesTruncated: true, tags: ["launch"], openSubtaskCount: 2
+                    )]
+                )
+                return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+            },
+            Case(schema: ["reminders", "today"], view: .full) {
+                let page = SmithPage(
+                    extras: RemindersOutcomeExtras(
+                        window: RemindersWindowBounds(
+                            kind: "today", start: "2026-12-05T00:00:00Z", end: "2026-12-06T00:00:00Z"
+                        )
+                    ),
+                    results: [ReminderRecord(
+                        id: "AAAAAAAA-0000-4000-8000-000000000003", title: "Draft brief", listId: "L-1",
+                        listTitle: "Studio Ops", account: "iCloud",
+                        section: ReminderSectionSummary(id: "S-1", title: "Morning"),
+                        dueDate: "2026-12-05T15:00:00Z", urgent: true, notes: "Full note text.",
+                        url: "https://example.com/spec", richLinks: ["https://example.com/spec"], tags: ["launch"],
+                        subtasks: [ReminderSubtaskSummary(id: "S-2", title: "Subtask")], openSubtaskCount: 1,
+                        deepLink: "x-apple-reminderkit://REMCDReminder/AAAAAAAA-0000-4000-8000-000000000003"
+                    )]
+                )
+                return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+            },
+            Case(schema: ["reminders", "lists"]) {
+                let page = SmithPage(
+                    extras: RemindersOutcomeExtras(),
+                    results: [ReminderListRecord(
+                        id: "L-1", title: "Studio Ops", account: "iCloud", pinned: true, openCount: 3, completedCount: 1
+                    )]
+                )
+                return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+            },
+            Case(schema: ["reminders", "smart-lists"], view: .summary) {
+                let page = SmithPage(
+                    extras: RemindersOutcomeExtras(),
+                    results: [ReminderSmartListRecord(
+                        id: "SL-1", title: "Today", kind: "built_in", smartListType: "today", pinned: true
+                    )]
+                )
+                return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+            },
+            Case(schema: ["reminders", "smart-lists"], view: .full) {
+                let page = SmithPage(
+                    extras: RemindersOutcomeExtras(),
+                    results: [ReminderSmartListRecord(
+                        id: "SL-1", title: "Launch Radar", kind: "custom", smartListType: "custom",
+                        filterEncoding: "json", filterSummary: "tag: launch"
+                    )]
+                )
+                return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+            },
+            Case(schema: ["reminders", "templates"], view: .summary) {
+                let page = SmithPage(
+                    extras: RemindersOutcomeExtras(),
+                    results: [ReminderTemplateRecord(id: "T-1", title: "Release", sectionCount: 2, itemCount: 4)]
+                )
+                return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+            },
+            Case(schema: ["reminders", "templates"], view: .full) {
+                let page = SmithPage(
+                    extras: RemindersOutcomeExtras(),
+                    results: [ReminderTemplateRecord(
+                        id: "T-1", title: "Release", sectionCount: 1, itemCount: 1,
+                        sections: [ReminderSectionSummary(id: "S-1", title: "Prep")], itemTitles: ["Cut tag"]
+                    )]
+                )
+                return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+            },
+            Case(schema: ["reminders", "complete"]) {
+                let page = SmithPage(
+                    results: [
+                        ReminderWriteReceipt(
+                            action: "complete", status: "verified", id: "AAAAAAAA-0000-4000-8000-000000000010",
+                            title: "Draft brief", listId: "L-1", listTitle: "Studio Ops"
+                        ),
+                        ReminderWriteReceipt(
+                            action: "complete", status: "uncertain", id: "BBBBBBBB-0000-4000-8000-000000000011",
+                            retrySafe: false, committedFields: [], failedFields: ["completed"],
+                            error: ReminderInlineError(code: "reminders_write_uncertain", message: "Readback failed.")
+                        )
+                    ],
+                    hasBatchPartialFailure: true
+                )
+                return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+            }
+        ]
+    }
 
     private static var contactsCases: [Case] {
         OutputView.allCases.flatMap { view in

@@ -9,7 +9,7 @@ extension RemindersPublicWriteCoordinator {
         group: String? = nil,
         appearance: ReminderListAppearanceInput? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         let extras = try await listExtras(group: group, account: account, appearance: appearance, clear: false)
         let title = try RemindersChecks.title(rawTitle)
         try policy.requireAllowed(.init(id: "", title: title, account: account))
@@ -40,7 +40,7 @@ extension RemindersPublicWriteCoordinator {
         clearGroup: Bool = false,
         appearance: ReminderListAppearanceInput? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         let title = try newTitle.map(RemindersChecks.title)
         let color = try RemindersChecks.color(appearance?.color)
         try await requireAccess()
@@ -79,7 +79,7 @@ extension RemindersPublicWriteCoordinator {
         account: String? = nil,
         force: Bool = false,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         try await requireAccess()
         let policy = policy
         let changes = [ReminderFieldChange(field: "deleted", before: "false", after: "true")]

@@ -16,7 +16,7 @@ extension RemindersCLI {
         @Option(name: [.long, .customLong("to-section")], help: "Destination Section.") var section: String?
         @Flag(help: "Allow clone-and-delete across shared lists or active assignees.") var allowCopy = false
         @Flag(help: "Preview without moving.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.move(ReminderMoveRequest(
                 targetId: id, matchTitle: title, fromList: fromList, toList: toList,
                 toAccount: account, toSection: section, allowCopy: allowCopy, dryRun: dryRun
@@ -33,7 +33,7 @@ extension RemindersCLI {
         @Option(help: "Scope --title lookup to this Reminder List.") var list: String?
         @OptionGroup var placement: PlacementFlags
         @Flag(help: "Preview without reordering.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.reorder(ReminderReorderRequest(
                 targetId: id, matchTitle: title, list: list, placement: placement.spec, dryRun: dryRun
             ))
@@ -49,7 +49,7 @@ extension RemindersCLI {
         @Option(help: "Parent List Group title or UUID.") var group: String?
         @OptionGroup var appearance: AppearanceFlags
         @Flag(help: "Preview without creating.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.createList(
                 title: title, account: account, group: group, appearance: appearance.input, dryRun: dryRun
             )
@@ -67,7 +67,7 @@ extension RemindersCLI {
         @Flag(help: "Remove from parent List Group.") var noGroup = false
         @OptionGroup var appearance: AppearanceFlags
         @Flag(help: "Preview without saving.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.updateList(
                 target: target, account: account, newTitle: title, group: group,
                 clearGroup: noGroup, appearance: appearance.input, dryRun: dryRun
@@ -83,7 +83,7 @@ extension RemindersCLI {
         @Option(help: "Account name.") var account: String?
         @Flag(help: "Required when deleting a non-empty Reminder List.") var force = false
         @Flag(help: "Preview without deleting.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.deleteList(target: target, account: account, force: force, dryRun: dryRun)
         }
     }
@@ -95,7 +95,7 @@ extension RemindersCLI {
         @Argument(help: "Target Reminder List title or UUID.") var target: String
         @Option(help: "Account name.") var account: String?
         @Flag(help: "Preview without pinning.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.setListPinned(target: target, account: account, pinned: true, dryRun: dryRun)
         }
     }
@@ -107,7 +107,7 @@ extension RemindersCLI {
         @Argument(help: "Target Reminder List title or UUID.") var target: String
         @Option(help: "Account name.") var account: String?
         @Flag(help: "Preview without unpinning.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.setListPinned(target: target, account: account, pinned: false, dryRun: dryRun)
         }
     }
@@ -120,7 +120,7 @@ extension RemindersCLI {
         @Option(help: "Reminder List title or UUID.") var list: String
         @Option(help: "Account name.") var account: String?
         @Flag(help: "Preview without creating.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.createSection(title: title, list: list, account: account, dryRun: dryRun)
         }
     }
@@ -134,7 +134,7 @@ extension RemindersCLI {
         @Option(help: "New Section title.") var title: String
         @Option(help: "Account name.") var account: String?
         @Flag(help: "Preview without renaming.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.renameSection(
                 target: target, list: list, newTitle: title, account: account, dryRun: dryRun
             )
@@ -149,7 +149,7 @@ extension RemindersCLI {
         @Option(help: "Reminder List title or UUID.") var list: String
         @Option(help: "Account name.") var account: String?
         @Flag(help: "Preview without deleting.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.deleteSection(target: target, list: list, account: account, dryRun: dryRun)
         }
     }
@@ -163,7 +163,7 @@ extension RemindersCLI {
         @Option(help: "Account name.") var account: String?
         @OptionGroup var placement: PlacementFlags
         @Flag(help: "Preview without reordering.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.reorderSection(
                 target: target, list: list, placement: placement.spec, account: account, dryRun: dryRun
             )

@@ -35,10 +35,11 @@ struct RemindersReadAndPreviewEdgeTests {
         """)
         let service = RemindersReadService(storesDirectory: fixture.storesDir, permissions: { (.granted, .denied) })
         let item = try #require(try service.get(id: "AAAAAAAA-0000-4000-8000-000000000007").results.first)
-        #expect(item.attachments.count == 2)
-        let valid = try #require(item.attachments.first { $0.filename == "stage-diagram.png" })
+        let attachments = item.attachments ?? []
+        #expect(attachments.count == 2)
+        let valid = try #require(attachments.first { $0.filename == "stage-diagram.png" })
         #expect(valid.verified && valid.path == fixture.validAttachmentPath && valid.kind == "image")
-        let tampered = try #require(item.attachments.first { $0.filename == "tampered.png" })
+        let tampered = try #require(attachments.first { $0.filename == "tampered.png" })
         #expect(!tampered.verified && tampered.path == nil)
     }
 
@@ -70,8 +71,8 @@ struct RemindersReadAndPreviewEdgeTests {
         let preview = try await service.updateGroup(target: "Projects", newTitle: "Queue",
                                                     orderedLists: ["Ideas", "Tasks"], dryRun: true)
         let receipt = try #require(preview.results.first)
-        #expect(receipt.changes.contains(.init(field: "childListIds", before: "L-1, L-2", after: "L-2, L-1")))
-        #expect(receipt.changes.contains(.init(field: "title", before: "Projects", after: "Queue")))
+        #expect(receipt.changes?.contains(.init(field: "childListIds", before: "L-1, L-2", after: "L-2, L-1")) == true)
+        #expect(receipt.changes?.contains(.init(field: "title", before: "Projects", after: "Queue")) == true)
         #expect(receipt.orderedIds == ["L-2", "L-1"])
     }
 }

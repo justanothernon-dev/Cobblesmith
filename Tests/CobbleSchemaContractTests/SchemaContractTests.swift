@@ -3,6 +3,7 @@ import CobbleContacts
 @testable import CobbleMail
 import CobbleMessages
 import CobblePhotos
+import CobbleReminders
 import Foundation
 import SmithCore
 import SmithIdentity

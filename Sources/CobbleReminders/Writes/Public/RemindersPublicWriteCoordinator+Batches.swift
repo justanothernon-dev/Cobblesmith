@@ -13,9 +13,9 @@ struct ReminderBatchRequest: Sendable {
 extension RemindersPublicWriteCoordinator {
     typealias BatchStep = @Sendable (any RemindersPublicStore, String, ReminderRecord) throws -> ReminderWriteReceipt
 
-    func setCompleted(_ request: ReminderBatchRequest, completed: Bool) async throws -> RemindersWriteOutput {
+    func setCompleted(_ request: ReminderBatchRequest, completed: Bool) async throws -> RemindersWritePage {
         try await batch(request, change: { item in
-            ReminderFieldChange(field: "completed", before: String(item.completed), after: String(completed))
+            ReminderFieldChange(field: "completed", before: String(item.completed == true), after: String(completed))
         }, perform: { store, writeId, item in
             let readback = try store.setCompletedWithReadback(id: writeId, completed: completed, previous: item)
             let updated = readback.saved.merging(privateFields: readback.saved, nativeId: item.id)
@@ -24,7 +24,7 @@ extension RemindersPublicWriteCoordinator {
         })
     }
 
-    func delete(_ request: ReminderBatchRequest) async throws -> RemindersWriteOutput {
+    func delete(_ request: ReminderBatchRequest) async throws -> RemindersWritePage {
         try await batch(request, change: { _ in
             ReminderFieldChange(field: "deleted", before: "false", after: "true")
         }, perform: { store, writeId, canonical in
@@ -39,7 +39,7 @@ extension RemindersPublicWriteCoordinator {
         _ request: ReminderBatchRequest,
         change: (ReminderRecord) -> ReminderFieldChange,
         perform: @escaping BatchStep
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         try RemindersChecks.conflict([(!request.targets.isEmpty, request.matchTitle != nil)], request.action)
         guard !request.targets.isEmpty || request.matchTitle != nil else {
             throw RemindersChecks.usage("target_required", "Pass at least one Reminder identifier or --title.")

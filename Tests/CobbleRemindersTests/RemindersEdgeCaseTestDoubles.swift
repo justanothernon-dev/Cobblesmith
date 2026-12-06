@@ -27,7 +27,7 @@ final class SplitIdentityPrivateStore: RemindersPrivateStore, @unchecked Sendabl
         return ReminderRecord(
             id: nativeByAlias[item.id] ?? item.id, title: item.title, listId: item.listId,
             listTitle: item.listTitle, parentId: item.parentId, dueDate: item.dueDate,
-            subtasks: item.subtasks, openSubtaskCount: item.openSubtaskCount
+            subtasks: item.subtasks ?? [], openSubtaskCount: item.openSubtaskCount ?? 0
         )
     }
 
