@@ -44,10 +44,28 @@ public struct ReminderSectionSummary: Codable, Sendable, Equatable {
     public let title: String
     public let listId: String?
 
+    private enum CodingKeys: String, CodingKey { case id, title, listId }
+
     public init(id: String, title: String, listId: String? = nil) {
         self.id = id
         self.title = title
-        self.listId = listId
+        self.listId = listId?.isEmpty == true ? nil : listId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try box.decode(String.self, forKey: .id),
+            title: try box.decodeIfPresent(String.self, forKey: .title) ?? "",
+            listId: try box.decodeIfPresent(String.self, forKey: .listId)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(id, forKey: .id)
+        if !title.isEmpty { try box.encode(title, forKey: .title) }
+        if let listId, !listId.isEmpty { try box.encode(listId, forKey: .listId) }
     }
 }
 
@@ -192,20 +210,20 @@ public struct ReminderShareeRecord: Codable, Sendable, Equatable {
 /// Shared-list assignment summary on a Reminder.
 public struct ReminderAssignmentRecord: Codable, Sendable, Equatable {
     public let assigneeId: String
-    public let assigneeName: String
+    public let assigneeName: String?
     public let originatorId: String?
     public let originatorName: String?
 
     public init(
         assigneeId: String,
-        assigneeName: String,
+        assigneeName: String? = nil,
         originatorId: String? = nil,
         originatorName: String? = nil
     ) {
         self.assigneeId = assigneeId
-        self.assigneeName = assigneeName
-        self.originatorId = originatorId
-        self.originatorName = originatorName
+        self.assigneeName = assigneeName?.isEmpty == true ? nil : assigneeName
+        self.originatorId = originatorId?.isEmpty == true ? nil : originatorId
+        self.originatorName = originatorName?.isEmpty == true ? nil : originatorName
     }
 }
 

@@ -130,8 +130,9 @@ struct MailQueries {
         let direction = ascending ? "ASC" : "DESC"
         return try query("""
         SELECT b.account, b.account_id, b.path, m.rowid AS id, m.flags, m.date_received,
-               coalesce(m.subject_prefix, '') || s.subject AS subject, a.address AS sender, a.comment AS sender_name,
-               g.message_id_header AS header, su.summary,
+               nullif(coalesce(m.subject_prefix, '') || coalesce(s.subject, ''), '') AS subject,
+               a.address AS sender, nullif(a.comment, '') AS sender_name,
+               g.message_id_header AS header, nullif(su.summary, '') AS summary,
                (SELECT json_group_array(json_object('handle', raddr.address, 'name', nullif(raddr.comment, ''))
                                         ORDER BY r.type, r.position)
                 FROM recipients r JOIN addresses raddr ON raddr.rowid = r.address WHERE r.message = m.rowid) AS people

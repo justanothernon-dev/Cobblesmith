@@ -40,6 +40,19 @@ public struct MailParticipant: Codable, Sendable {
         case handle
         case displayName = "name"
     }
+
+    init(handle: String, displayName: String? = nil) {
+        self.handle = handle
+        self.displayName = displayName?.isEmpty == true ? nil : displayName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            handle: try box.decode(String.self, forKey: .handle),
+            displayName: try box.decodeIfPresent(String.self, forKey: .displayName)
+        )
+    }
 }
 
 public struct MailEmailItem: Encodable, Sendable {
@@ -67,11 +80,49 @@ public struct MailEmailItem: Encodable, Sendable {
     var bodyDownloaded: Bool?
     var bodyState: MailBodyState?
 
+    init(
+        rowID: Int64,
+        accountID: String,
+        mailboxPath: String,
+        account: String,
+        emailId: String,
+        internetMessageId: String? = nil,
+        subject: String? = nil,
+        summary: String? = nil,
+        summaryTruncated: Bool? = nil,
+        dateReceived: Date?,
+        unread: Bool?,
+        flagged: Bool?,
+        sender: MailParticipant? = nil,
+        recipients: [MailParticipant]? = nil,
+        body: String? = nil,
+        bodyDownloaded: Bool? = nil,
+        bodyState: MailBodyState? = nil
+    ) {
+        self.rowID = rowID
+        self.accountID = accountID
+        self.mailboxPath = mailboxPath
+        self.account = account
+        self.emailId = emailId
+        self.internetMessageId = internetMessageId?.isEmpty == true ? nil : internetMessageId
+        self.subject = subject?.isEmpty == true ? nil : subject
+        self.summary = summary?.isEmpty == true ? nil : summary
+        self.summaryTruncated = summaryTruncated
+        self.dateReceived = dateReceived
+        self.unread = unread
+        self.flagged = flagged
+        self.sender = sender
+        self.recipients = recipients
+        self.body = body
+        self.bodyDownloaded = bodyDownloaded
+        self.bodyState = bodyState
+    }
+
     mutating func selectSummary() {
         internetMessageId = nil
         if let summary {
             let preview = SmithTextTruncation.truncate(summary, maxCharacters: 160)
-            self.summary = preview.text
+            self.summary = preview.text.isEmpty ? nil : preview.text
             summaryTruncated = preview.truncated ? true : nil
         }
     }

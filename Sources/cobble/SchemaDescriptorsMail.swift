@@ -98,11 +98,11 @@ extension SchemaCatalog {
         let attachment = Field.object(properties: [
             "account": Field.string(), "emailId": Field.string(), "name": Field.string(),
             "part": Field.string(), "path": Field.string(), "bytesWritten": Field.integer()
-        ], required: ["account", "emailId", "part", "path", "bytesWritten"])
+        ], required: ["account", "emailId", "part", "path", "bytesWritten"], additionalProperties: .bool(false))
         let mailbox = Field.object(properties: [
             "account": Field.string(), "path": Field.string(), "kind": Field.string(enumValues: ["physical", "label"]),
             "totalCount": Field.integer(), "unreadCount": Field.integer()
-        ], required: ["account", "path", "kind", "totalCount", "unreadCount"])
+        ], required: ["account", "path", "kind", "totalCount", "unreadCount"], additionalProperties: .bool(false))
         let account = Field.object(
             properties: ["account": Field.string(), "accountId": Field.string(),
                          "addresses": Field.array(items: Field.string())],
@@ -111,7 +111,7 @@ extension SchemaCatalog {
         let thread = Field.object(properties: [
             "account": Field.string(), "threadId": Field.string(), "emailCount": Field.integer(),
             "newestDateReceived": Field.string()
-        ], required: ["account", "threadId", "emailCount"])
+        ], required: ["account", "threadId", "emailCount"], additionalProperties: .bool(false))
         return ["accounts": account, "mailboxes": mailbox, "mailboxes.get": mailbox,
                 "threads": thread, "attachments.save": attachment]
     }

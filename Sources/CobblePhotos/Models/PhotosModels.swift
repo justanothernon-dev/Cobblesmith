@@ -329,15 +329,15 @@ extension PhotoAssetSummary {
         try fields.encodeIfPresent(width, forKey: .width)
         try fields.encodeIfPresent(height, forKey: .height)
         if let duration, duration > 0 { try fields.encode(duration, forKey: .duration) }
-        try fields.encodeIfPresent(title, forKey: .title)
-        try fields.encodeIfPresent(caption, forKey: .caption)
+        try fields.encodeIfPresent(nonEmpty(title), forKey: .title)
+        try fields.encodeIfPresent(nonEmpty(caption), forKey: .caption)
         if isFavorite { try fields.encode(true, forKey: .isFavorite) }
         if isEdited { try fields.encode(true, forKey: .isEdited) }
         if isBurst { try fields.encode(true, forKey: .isBurst) }
         if scope != .personal { try fields.encode(scope, forKey: .scope) }
         try fields.encodeIfPresent(originalFileSize, forKey: .originalFileSize)
         guard view == .full else { return }
-        try fields.encodeIfPresent(uti, forKey: .uti)
+        try fields.encodeIfPresent(nonEmpty(uti), forKey: .uti)
         if !keywords.isEmpty { try fields.encode(keywords, forKey: .keywords) }
         try fields.encodeIfPresent(rating, forKey: .rating)
         if isHidden { try fields.encode(true, forKey: .isHidden) }

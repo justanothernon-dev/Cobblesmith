@@ -11,7 +11,8 @@ extension SchemaCatalog {
                 "envHint": SchemaBuilder.string(),
                 "domains": SchemaBuilder.anyObject()
             ],
-            required: ["name", "token", "createdAt", "envHint", "domains"]
+            required: ["name", "token", "createdAt", "envHint", "domains"],
+            additionalProperties: .bool(false)
         )
         return SchemaBuilder.listResponse(
             id: "scope.create", title: "cobble scope create Output",
@@ -26,7 +27,8 @@ extension SchemaCatalog {
                 "createdAt": SchemaBuilder.string(),
                 "domains": SchemaBuilder.anyObject()
             ],
-            required: ["name", "createdAt", "domains"]
+            required: ["name", "createdAt", "domains"],
+            additionalProperties: .bool(false)
         )
         return SchemaBuilder.listResponse(
             id: "scope.list", title: "cobble scope list Output",
@@ -37,7 +39,8 @@ extension SchemaCatalog {
     static func scopeRevokeSchema() -> JSONValue {
         let item = SchemaBuilder.object(
             properties: ["name": SchemaBuilder.string(), "revoked": SchemaBuilder.boolean()],
-            required: ["name", "revoked"]
+            required: ["name", "revoked"],
+            additionalProperties: .bool(false)
         )
         return SchemaBuilder.listResponse(
             id: "scope.revoke", title: "cobble scope revoke Output",
@@ -208,7 +211,7 @@ extension SchemaCatalog {
             properties: [
                 "id": SchemaBuilder.string(), "title": SchemaBuilder.string(), "listId": SchemaBuilder.string()
             ],
-            required: ["id", "title"], additionalProperties: .bool(false)
+            required: ["id"], additionalProperties: .bool(false)
         )
     }
 

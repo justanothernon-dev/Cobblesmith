@@ -1,6 +1,6 @@
 import CobbleCalendar
 @testable import CobbleMail
-import CobbleMessages
+@testable import CobbleMessages
 import CobblePhotos
 import CobbleReminders
 import Foundation
@@ -165,6 +165,65 @@ struct ReviewerVerifierFixesAcceptanceTests {
         #expect(try await JSONSchemaChecker.violations(
             response: calSummaryGet, command: ["calendar", "get"], view: .summary
         ).isEmpty)
+    }
+
+    @Test("Photos people detectionKind enum and empty-string sentinels across Mail, Reminders, Watch, and Photos")
+    func roundTwoSchemaEnumAndEmptyStringSentinelOmission() async throws {
+        // 1. Photos people schema accepts dog/cat/unknown detectionKind & omits empty fullName
+        let peopleJSON = try Self.renderPhotos([
+            PhotoPersonInfo(id: "P-DOG", displayName: "Biscuit", fullName: "", detectionKind: .dog, assetCount: 9),
+            PhotoPersonInfo(id: "P-CAT", displayName: "Mochi", detectionKind: .cat, assetCount: 4),
+            PhotoPersonInfo(
+                id: "P-UNK", displayName: "Cluster 3", detectionKind: .unknown, assetCount: 2, isNamed: false
+            )
+        ])
+        let firstPerson = try Self.firstResult(of: peopleJSON)
+        #expect(firstPerson["fullName"] == nil)
+        #expect(try await JSONSchemaChecker.violations(response: peopleJSON, command: ["photos", "people"]).isEmpty)
+
+        // 2. Mail unnamed sender, empty subject, and empty summary omit ""
+        var mailItem = MailEmailItem(
+            rowID: 1, accountID: "A1", mailboxPath: "INBOX", account: "Personal", emailId: "V10:1",
+            subject: "", summary: "", dateReceived: nil, unread: true, flagged: nil,
+            sender: MailParticipant(handle: "archive@example.test", displayName: "")
+        )
+        mailItem.selectSummary()
+        let mailPage = MailReadResult.emails(SmithPage(extras: MailOutcomeExtras(), results: [mailItem]))
+        let mailData = try mailPage.render().stdout
+        let mailObj = try Self.firstResult(of: String(bytes: mailData, encoding: .utf8) ?? "")
+        let senderObj = try #require(mailObj["sender"] as? [String: Any])
+        #expect(senderObj["name"] == nil && mailObj["subject"] == nil && mailObj["summary"] == nil)
+
+        // 3. Reminders assignment and section omit empty-string names/titles
+        let reminder = ReminderRecord(
+            id: "REM-1", title: "Review PR", listId: "L-1", listTitle: "Work",
+            section: ReminderSectionSummary(id: "SEC-1", title: ""),
+            assignment: ReminderAssignmentRecord(assigneeId: "SH-1", assigneeName: "")
+        )
+        let remData = try SmithRenderer.makeEncoder().encode(reminder)
+        let remObj = try #require(try JSONSerialization.jsonObject(with: remData) as? [String: Any])
+        let assignObj = try #require(remObj["assignment"] as? [String: Any])
+        let secObj = try #require(remObj["section"] as? [String: Any])
+        #expect(assignObj["assigneeName"] == nil && secObj["title"] == nil)
+
+        // 4. Messages watch conversationUpdate normalizes empty patch title ("") to nil
+        let watchEvent = LiveBeeperMessagesWatchEngine.conversationUpdate(
+            id: "iMessage;+;chat8888", patch: ["title": "", "isPinned": true]
+        )
+        if case let .conversationUpdated(_, _, _, pinned, title) = watchEvent {
+            #expect(pinned == true && title == nil)
+        } else {
+            Issue.record("Expected .conversationUpdated watch event")
+        }
+
+        // 5. Photos get omits empty originalFilename, title, caption, and timezoneName
+        let detailJSON = try Self.renderPhotos([PhotoAssetDetail(
+            id: "ASSET-EMPTY", filename: "IMG_0099.HEIC", originalFilename: "",
+            mediaKind: "image", timezoneName: "", title: "", caption: "", view: .summary
+        )])
+        let detailObj = try Self.firstResult(of: detailJSON)
+        #expect(detailObj["originalFilename"] == nil && detailObj["title"] == nil)
+        #expect(detailObj["caption"] == nil && detailObj["timezoneName"] == nil)
     }
 
     private static func renderPhotos<T: Encodable & Sendable>(_ items: [T]) throws -> String {

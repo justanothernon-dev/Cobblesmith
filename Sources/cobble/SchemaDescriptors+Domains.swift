@@ -144,7 +144,10 @@ extension SchemaCatalog {
             "error": SchemaBuilder.anyObject()
         ]
         properties.merge(participantsProperty(view: view)) { $1 }
-        let item = SchemaBuilder.object(properties: properties, required: ["id", "type", "participantCount", "turns"])
+        let item = SchemaBuilder.object(
+            properties: properties, required: ["id", "type", "participantCount", "turns"],
+            additionalProperties: .bool(false)
+        )
         return SchemaBuilder.listResponse(
             id: "messages.\(verb)",
             title: "cobble messages \(verb) Output",
@@ -161,7 +164,9 @@ extension SchemaCatalog {
             "message": messageItemSchema(view: view)
         ]
         properties.merge(participantsProperty(view: view)) { $1 }
-        let item = SchemaBuilder.object(properties: properties, required: ["conversationId", "message"])
+        let item = SchemaBuilder.object(
+            properties: properties, required: ["conversationId", "message"], additionalProperties: .bool(false)
+        )
         return SchemaBuilder.listResponse(
             id: "messages.search",
             title: "cobble messages search Output",
@@ -183,7 +188,9 @@ extension SchemaCatalog {
             "error": SchemaBuilder.anyObject()
         ]
         properties.merge(participantsProperty(view: view)) { $1 }
-        let item = SchemaBuilder.object(properties: properties, required: ["id", "type", "participantCount"])
+        let item = SchemaBuilder.object(
+            properties: properties, required: ["id", "type", "participantCount"], additionalProperties: .bool(false)
+        )
         return SchemaBuilder.listResponse(
             id: "messages.who",
             title: "cobble messages who Output",
@@ -294,18 +301,14 @@ extension SchemaCatalog {
 
     private static func calendarSchema(verb: String, view: OutputView) -> JSONValue {
         let calendarRef = SchemaBuilder.object(
-            properties: [
-                "id": SchemaBuilder.string(),
-                "title": SchemaBuilder.string(),
-                "source": SchemaBuilder.string("Calendar Source.")
-            ],
-            required: ["id", "title", "source"]
+            properties: ["id": SchemaBuilder.string(), "title": SchemaBuilder.string(),
+                         "source": SchemaBuilder.string("Calendar Source.")],
+            required: ["id", "title", "source"], additionalProperties: .bool(false)
         )
         let extras: [String: JSONValue] = [
             "window": SchemaBuilder.object(
                 properties: ["from": SchemaBuilder.string(), "to": SchemaBuilder.string()],
-                required: ["from", "to"],
-                description: "Searched window on windowed reads."
+                required: ["from", "to"], description: "Searched window on windowed reads."
             ),
             "calendarsRead": SchemaBuilder.array(
                 items: calendarRef,
@@ -313,12 +316,9 @@ extension SchemaCatalog {
             ),
             "calendarsSkipped": SchemaBuilder.array(
                 items: SchemaBuilder.object(
-                    properties: [
-                        "title": SchemaBuilder.string(),
-                        "source": SchemaBuilder.string("Calendar Source."),
-                        "reason": SchemaBuilder.string()
-                    ],
-                    required: ["title", "reason"]
+                    properties: ["title": SchemaBuilder.string(), "source": SchemaBuilder.string("Calendar Source."),
+                                 "reason": SchemaBuilder.string()],
+                    required: ["title", "reason"], additionalProperties: .bool(false)
                 ),
                 description: "Calendars not read, with the reason. Omitted when none."
             )

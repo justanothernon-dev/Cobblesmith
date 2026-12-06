@@ -184,7 +184,7 @@ extension SchemaCatalog {
             properties: [
                 "id": SchemaBuilder.string(), "displayName": SchemaBuilder.string(),
                 "fullName": SchemaBuilder.string(),
-                "detectionKind": SchemaBuilder.string(enumValues: ["human", "pet"]),
+                "detectionKind": SchemaBuilder.string(enumValues: ["human", "dog", "cat", "pet", "unknown"]),
                 "isFavorite": SchemaBuilder.boolean(defaultFalse: true),
                 "favoriteOrder": SchemaBuilder.integer(),
                 "assetCount": SchemaBuilder.integer(), "isNamed": SchemaBuilder.boolean(),

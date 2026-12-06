@@ -202,7 +202,8 @@ public struct MailReader {
         let body = MailBody(content: message?.content, partial: message?.partial == true)
         if operation.requiresSingleEmail, message == nil { throw MailLocalError.bodyMissing }
         var updated = email
-        updated.subject = message?.content.subject ?? updated.subject.map(MailMIMEText.header)
+        let resolvedSubject = message?.content.subject ?? updated.subject.map(MailMIMEText.header)
+        updated.subject = resolvedSubject?.isEmpty == true ? nil : resolvedSubject
         updated.body = operation.wrapsBody ? body.text.map(MailBody.fenced) : body.text
         if updated.body != nil { updated.summary = nil }
         updated.bodyState = body.state

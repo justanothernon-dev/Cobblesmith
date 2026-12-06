@@ -236,7 +236,9 @@ private actor WatchSession {
         case let .conversationUpdated(conversationId, unread, muted, pinned, title):
             members[conversationId] = nil
             var patch = frame(.conversationUpdated, conversationId)
-            (patch.unread, patch.muted, patch.pinned, patch.title) = (unread, muted, pinned, title)
+            (patch.unread, patch.muted, patch.pinned, patch.title) = (
+                unread, muted, pinned, MessagesReadRendering.nonEmptyTitle(title)
+            )
             await debounce(patch)
         case let .conversationDeleted(conversationId):
             await flush(conversationId)

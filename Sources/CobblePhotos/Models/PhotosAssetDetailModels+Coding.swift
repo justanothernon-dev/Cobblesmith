@@ -1,6 +1,11 @@
 import Foundation
 import SmithCore
 
+func nonEmpty(_ value: String?) -> String? {
+    guard let value, !value.isEmpty else { return nil }
+    return value
+}
+
 extension PhotoPersonInfo: Codable {
     private enum CodingKeys: String, CodingKey {
         case id, displayName, fullName, detectionKind, isFavorite, favoriteOrder
@@ -29,13 +34,13 @@ extension PhotoPersonInfo: Codable {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(id, forKey: .id)
         try box.encode(displayName, forKey: .displayName)
-        try box.encodeIfPresent(fullName, forKey: .fullName)
+        try box.encodeIfPresent(nonEmpty(fullName), forKey: .fullName)
         try box.encode(detectionKind, forKey: .detectionKind)
         if isFavorite { try box.encode(true, forKey: .isFavorite) }
         try box.encodeIfPresent(favoriteOrder, forKey: .favoriteOrder)
         try box.encode(assetCount, forKey: .assetCount)
         try box.encode(isNamed, forKey: .isNamed)
-        try box.encodeIfPresent(verifiedType, forKey: .verifiedType)
+        try box.encodeIfPresent(nonEmpty(verifiedType), forKey: .verifiedType)
         if let sampleAssetIds, !sampleAssetIds.isEmpty { try box.encode(sampleAssetIds, forKey: .sampleAssetIds) }
         if let exportedCrops, !exportedCrops.isEmpty { try box.encode(exportedCrops, forKey: .exportedCrops) }
         try box.encodeIfPresent(skippedDuplicates, forKey: .skippedDuplicates)
@@ -66,15 +71,15 @@ extension PhotoPlaceInfo: Codable {
 
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
-        try box.encodeIfPresent(name, forKey: .name)
-        try box.encodeIfPresent(addressString, forKey: .addressString)
-        try box.encodeIfPresent(subLocality, forKey: .subLocality)
-        try box.encodeIfPresent(locality, forKey: .locality)
-        try box.encodeIfPresent(subAdministrativeArea, forKey: .subAdministrativeArea)
-        try box.encodeIfPresent(administrativeArea, forKey: .administrativeArea)
-        try box.encodeIfPresent(postalCode, forKey: .postalCode)
-        try box.encodeIfPresent(country, forKey: .country)
-        try box.encodeIfPresent(isoCountryCode, forKey: .isoCountryCode)
+        try box.encodeIfPresent(nonEmpty(name), forKey: .name)
+        try box.encodeIfPresent(nonEmpty(addressString), forKey: .addressString)
+        try box.encodeIfPresent(nonEmpty(subLocality), forKey: .subLocality)
+        try box.encodeIfPresent(nonEmpty(locality), forKey: .locality)
+        try box.encodeIfPresent(nonEmpty(subAdministrativeArea), forKey: .subAdministrativeArea)
+        try box.encodeIfPresent(nonEmpty(administrativeArea), forKey: .administrativeArea)
+        try box.encodeIfPresent(nonEmpty(postalCode), forKey: .postalCode)
+        try box.encodeIfPresent(nonEmpty(country), forKey: .country)
+        try box.encodeIfPresent(nonEmpty(isoCountryCode), forKey: .isoCountryCode)
         if isHome { try box.encode(true, forKey: .isHome) }
     }
 }
@@ -117,9 +122,9 @@ extension PhotoShareParticipant: Codable {
 
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
-        try box.encodeIfPresent(name, forKey: .name)
-        try box.encodeIfPresent(email, forKey: .email)
-        try box.encodeIfPresent(phone, forKey: .phone)
+        try box.encodeIfPresent(nonEmpty(name), forKey: .name)
+        try box.encodeIfPresent(nonEmpty(email), forKey: .email)
+        try box.encodeIfPresent(nonEmpty(phone), forKey: .phone)
         try box.encode(role, forKey: .role)
         if isCurrentUser { try box.encode(true, forKey: .isCurrentUser) }
     }
@@ -144,8 +149,8 @@ extension PhotoSharedComment: Codable {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(id, forKey: .id)
         try box.encode(isLike, forKey: .isLike)
-        try box.encodeIfPresent(text, forKey: .text)
-        try box.encodeIfPresent(author, forKey: .author)
+        try box.encodeIfPresent(nonEmpty(text), forKey: .text)
+        try box.encodeIfPresent(nonEmpty(author), forKey: .author)
         if isMine { try box.encode(true, forKey: .isMine) }
         try box.encodeIfPresent(createdAt, forKey: .createdAt)
     }
@@ -213,7 +218,7 @@ extension PhotoAssetDetail: Codable {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(id, forKey: .id)
         try box.encode(filename, forKey: .filename)
-        if let originalFilename, originalFilename != filename {
+        if let originalFilename = nonEmpty(originalFilename), originalFilename != filename {
             try box.encode(originalFilename, forKey: .originalFilename)
         }
         try box.encode(mediaKind, forKey: .mediaKind)
@@ -221,18 +226,18 @@ extension PhotoAssetDetail: Codable {
         try box.encodeIfPresent(creationDate, forKey: .creationDate)
         try box.encodeIfPresent(modificationDate, forKey: .modificationDate)
         try box.encodeIfPresent(addedDate, forKey: .addedDate)
-        try box.encodeIfPresent(timezoneName, forKey: .timezoneName)
+        try box.encodeIfPresent(nonEmpty(timezoneName), forKey: .timezoneName)
         try box.encodeIfPresent(timezoneOffsetSeconds, forKey: .timezoneOffsetSeconds)
         try box.encodeIfPresent(width, forKey: .width)
         try box.encodeIfPresent(height, forKey: .height)
         try box.encodeIfPresent(orientation, forKey: .orientation)
         try box.encodeIfPresent(duration, forKey: .duration)
-        try box.encodeIfPresent(title, forKey: .title)
-        try box.encodeIfPresent(caption, forKey: .caption)
+        try box.encodeIfPresent(nonEmpty(title), forKey: .title)
+        try box.encodeIfPresent(nonEmpty(caption), forKey: .caption)
         if isFavorite { try box.encode(true, forKey: .isFavorite) }
         if isEdited { try box.encode(true, forKey: .isEdited) }
         if !albums.isEmpty { try box.encode(albums, forKey: .albums) }
-        if let burstId {
+        if let burstId = nonEmpty(burstId) {
             try box.encode(burstId, forKey: .burstId)
             try box.encode(isBurstPick, forKey: .isBurstPick)
         }
@@ -241,7 +246,7 @@ extension PhotoAssetDetail: Codable {
     }
 
     private func encodeFullFields(into box: inout KeyedEncodingContainer<CodingKeys>) throws {
-        try box.encodeIfPresent(uti, forKey: .uti)
+        try box.encodeIfPresent(nonEmpty(uti), forKey: .uti)
         if !keywords.isEmpty { try box.encode(keywords, forKey: .keywords) }
         try box.encodeIfPresent(rating, forKey: .rating)
         if isHidden { try box.encode(true, forKey: .isHidden) }
