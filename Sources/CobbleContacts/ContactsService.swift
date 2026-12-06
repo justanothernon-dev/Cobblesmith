@@ -21,7 +21,7 @@ public struct ContactsService: Sendable {
     public func find(
         query: String,
         options: ContactsFindOptions = ContactsFindOptions()
-    ) throws -> ContactsReadOutput<ContactsCompactCard> {
+    ) throws -> SmithPage<ContactsOutcomeExtras, ContactsCompactCard> {
         try requirePermission()
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let page = try ContactsPage(options: options, query: search)
@@ -39,23 +39,23 @@ public struct ContactsService: Sendable {
         let start = min(page.offset, matches.count)
         let end = start + min(page.limit, matches.count - start)
         let next = end < matches.count ? try page.cursor(at: end) : nil
-        let meta = ContactsMeta(
-            command: "contacts find", contactsAccess: ContactsAccessStatus.granted.rawValue,
-            query: query, total: matches.count, truncated: next != nil, nextCursor: next
+        let results = matches[start..<end].map { card in
+            card.projected(view: options.view, phones: normalizedPhones(card.phones))
+        }
+        return SmithPage(
+            outcome: SmithOutcome(nextCursor: next, total: matches.count),
+            extras: ContactsOutcomeExtras(),
+            results: results
         )
-        return ContactsReadOutput(meta: meta, results: matches[start..<end].map { card in
-            var normalized = card
-            normalized.phones = normalizedPhones(card.phones)
-            return normalized
-        })
     }
 
-    public func get(id: String) throws -> ContactsReadOutput<ContactsFullCard> {
+    public func get(id: String, view: OutputView = .full) throws -> SmithPage<ContactsOutcomeExtras, ContactsFullCard> {
         try requirePermission()
-        return output("get", try existingCard(id: id))
+        let card = try existingCard(id: id, includeNotes: view == .full)
+        return output(view == .full ? card : card.summary)
     }
 
-    public func duplicates() throws -> ContactsReadOutput<ContactsDuplicateGroup> {
+    public func duplicates() throws -> SmithPage<ContactsOutcomeExtras, ContactsDuplicateGroup> {
         try requirePermission()
         let cards = try repository.fetchHandleCards()
         var groups: [Handle: [String: ContactsDuplicateMember]] = [:]
@@ -73,11 +73,7 @@ public struct ContactsService: Sendable {
                 }
                 return ContactsDuplicateGroup(handle: handle.value, kind: handle.kind.rawValue, contacts: sorted)
             }
-        let meta = ContactsMeta(
-            command: "contacts duplicates", contactsAccess: ContactsAccessStatus.granted.rawValue,
-            cardsScanned: cards.count
-        )
-        return ContactsReadOutput(meta: meta, results: duplicates)
+        return SmithPage(extras: ContactsOutcomeExtras(cardsScanned: cards.count), results: duplicates)
     }
 
     func requirePermission() throws {
@@ -85,8 +81,8 @@ public struct ContactsService: Sendable {
         guard status == .granted else { throw ContactsErrors.permissionRequired(status) }
     }
 
-    func existingCard(id: String) throws -> ContactsFullCard {
-        let includeNotes = repository.hasNotesEntitlement()
+    func existingCard(id: String, includeNotes: Bool = true) throws -> ContactsFullCard {
+        let includeNotes = includeNotes && repository.hasNotesEntitlement()
         guard var card = try repository.fetchContact(id: id, includeNotes: includeNotes) else {
             throw ContactsErrors.notFound(id)
         }
@@ -97,11 +93,8 @@ public struct ContactsService: Sendable {
         return card
     }
 
-    func output<Item>(_ command: String, _ result: Item, dryRun: Bool = false) -> ContactsReadOutput<Item> {
-        let meta = ContactsMeta(
-            command: "contacts \(command)", contactsAccess: ContactsAccessStatus.granted.rawValue, dryRun: dryRun
-        )
-        return ContactsReadOutput(meta: meta, results: [result])
+    func output<Item>(_ result: Item, dryRun: Bool = false) -> SmithPage<ContactsOutcomeExtras, Item> {
+        SmithPage(outcome: SmithOutcome(dryRun: dryRun), extras: ContactsOutcomeExtras(), results: [result])
     }
 
     func invalidateAfterWrite() {

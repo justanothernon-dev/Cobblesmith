@@ -22,7 +22,7 @@ struct ContactsAcceptanceTests {
         }
     }
 
-    @Test("find matches multi-field and normalized phone digits and paginates at 25 with total, truncated, and --all")
+    @Test("find matches multi-field and normalized phone digits and paginates at 25 with total, a cursor, and --all")
     func findMultiFieldNormalizedDigitsAndPagination() throws {
         let service = ContactsService(repository: FixtureContactsRepository(cards: ContactsFixtures.bulkPlusAlex()))
 
@@ -33,19 +33,17 @@ struct ContactsAcceptanceTests {
 
         let page1 = try service.find(query: "Example")
         #expect(page1.results.count == 25)
-        #expect(page1.meta.total == 30)
-        #expect(page1.meta.truncated == true)
-        let cursor = try #require(page1.meta.nextCursor)
+        #expect(page1.outcome.total == 30)
+        let cursor = try #require(page1.outcome.nextCursor)
 
         let page2 = try service.find(query: "Example", options: ContactsFindOptions(cursor: cursor))
         #expect(page2.results.count == 5)
-        #expect(page2.meta.total == 30)
-        #expect(page2.meta.truncated == false)
-        #expect(page2.meta.nextCursor == nil)
+        #expect(page2.outcome.total == 30)
+        #expect(page2.outcome.nextCursor == nil)
 
         let allOut = try service.find(query: "Example", options: ContactsFindOptions(all: true))
         #expect(allOut.results.count == 30)
-        #expect(allOut.meta.truncated == false)
+        #expect(allOut.outcome.nextCursor == nil)
     }
 
     @Test("get returns full Contact Card with E.164 phones and omits note cleanly without restricted entitlement")
@@ -60,16 +58,22 @@ struct ContactsAcceptanceTests {
         #expect(fetched.note == nil)
 
         let entitledRepo = FixtureContactsRepository(hasNotesEntitlement: true, cards: [card])
-        let entitledNote = try ContactsService(repository: entitledRepo).get(id: "card-full").results.first?.note
+        let entitledService = ContactsService(repository: entitledRepo)
+        let entitledNote = try entitledService.get(id: "card-full").results.first?.note
         #expect(entitledNote == "Private note that requires restricted entitlement")
+
+        let summary = try #require(try entitledService.get(id: "card-full", view: .summary).results.first)
+        #expect(summary.id == fetched.id && summary.displayName == fetched.displayName)
+        #expect(summary.phones.first?.normalized == "+12125550142")
+        #expect(summary.note == nil && summary.addresses.isEmpty && summary.groups.isEmpty)
     }
 
-    @Test("duplicates groups cards sharing normalized phone or email Handle and reports meta.cardsScanned")
+    @Test("duplicates groups cards sharing normalized phone or email Handle and reports cardsScanned")
     func duplicatesGroupsSharedHandles() throws {
         let out = try ContactsService(
             repository: FixtureContactsRepository(cards: ContactsFixtures.duplicateCards())
         ).duplicates()
-        #expect(out.meta.cardsScanned == 4)
+        #expect(out.extras.cardsScanned == 4)
         #expect(out.results.count == 2)
         #expect(out.results.contains {
             $0.kind == "phone" && $0.handle == "+14155550111" && $0.contacts.count == 2
@@ -116,7 +120,7 @@ struct ContactsAcceptanceTests {
             phones: [ContactsLabeledValue(label: "mobile", value: "(415) 555-0188")],
             allowDuplicate: true, dryRun: true
         ))
-        #expect(preview.meta.dryRun == true)
+        #expect(preview.outcome.dryRun == true)
         #expect(repo.mutationCount == 0)
 
         let created = try service.create(ContactsCreateRequest(
@@ -124,7 +128,7 @@ struct ContactsAcceptanceTests {
             phones: [ContactsLabeledValue(label: "mobile", value: "(415) 555-0177")],
             emails: [ContactsLabeledValue(label: "work", value: "taylor@example.com")]
         ))
-        #expect(created.exitCode == .success)
+        #expect(created.resolvedExitCode == .success)
         #expect(created.results.first?.phones.first?.normalized == "+14155550177")
         #expect(repo.mutationCount == 1)
     }
@@ -145,7 +149,7 @@ struct ContactsAcceptanceTests {
             addEmails: [ContactsLabeledValue(label: "work", value: "samira@cedar.example")],
             dryRun: true
         ))
-        #expect(dryUpdate.meta.dryRun == true)
+        #expect(dryUpdate.outcome.dryRun == true)
         #expect(dryUpdate.results.first?.before.phones.count == 1)
         #expect(dryUpdate.results.first?.after.phones.count == 2)
         #expect(dryUpdate.results.first?.after.organizationName == "Cedar Works")
@@ -169,7 +173,7 @@ struct ContactsAcceptanceTests {
         }
 
         let dryDel = try service.delete(id: "c-upd", dryRun: true)
-        #expect(dryDel.meta.dryRun == true)
+        #expect(dryDel.outcome.dryRun == true)
         #expect(dryDel.results.first?.deleted == false)
         #expect(repo.allCards.count == 1)
 
@@ -186,6 +190,13 @@ struct ContactsAcceptanceTests {
         for verb in ["find", "get", "duplicates", "create", "update", "delete"] {
             #expect(help.stdout.contains(verb), "Missing verb \(verb) in cobble contacts --help")
         }
+
+        for verb in ["find", "get"] {
+            let viewHelp = try await TestCLI.run(binary, ["contacts", verb, "--help"])
+            #expect(viewHelp.exitCode == 0 && viewHelp.stdout.contains("--view"))
+        }
+        let badView = try await TestCLI.run(binary, ["contacts", "get", "card-1", "--view", "verbose"])
+        #expect(badView.exitCode == SmithExitCode.usageError.rawValue)
 
         let missingHomeURL = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cbl-missing-con-\(UUID().uuidString.prefix(8))", isDirectory: true)
