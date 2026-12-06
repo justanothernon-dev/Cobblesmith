@@ -118,7 +118,7 @@ public struct MessagesNewOptions: Sendable, Equatable {
 }
 
 /// Output returned by Messages write commands carrying envelope metadata, receipts, and exit code.
-public struct MessagesWriteOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable {
+public struct MessagesWriteOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable, SmithRenderablePage {
     public let meta: SmithMeta
     public let results: [Item]
     public let exitCode: SmithExitCode
@@ -131,5 +131,10 @@ public struct MessagesWriteOutput<Item: Codable & Sendable & Equatable>: Sendabl
         self.meta = meta
         self.results = results
         self.exitCode = exitCode
+    }
+
+    public func renderOutcomePage() throws -> PermissionHostOneShotResult {
+        let json = try SmithJSON.encodeToString(SmithResponseEnvelope(meta: meta, results: results))
+        return PermissionHostOneShotResult(exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8))
     }
 }

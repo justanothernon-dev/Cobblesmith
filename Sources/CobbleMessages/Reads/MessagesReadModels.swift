@@ -181,7 +181,7 @@ public struct ConversationReadItem: Codable, Sendable, Equatable, SmithJSONModel
 }
 
 /// Result of a read command carrying envelope metadata, items, and honest exit status.
-public struct MessagesReadOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable {
+public struct MessagesReadOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable, SmithRenderablePage {
     public let meta: SmithMeta
     public let results: [Item]
     public let exitCode: SmithExitCode
@@ -194,5 +194,10 @@ public struct MessagesReadOutput<Item: Codable & Sendable & Equatable>: Sendable
         self.meta = meta
         self.results = results
         self.exitCode = exitCode
+    }
+
+    public func renderOutcomePage() throws -> PermissionHostOneShotResult {
+        let json = try SmithJSON.encodeToString(SmithResponseEnvelope(meta: meta, results: results))
+        return PermissionHostOneShotResult(exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8))
     }
 }

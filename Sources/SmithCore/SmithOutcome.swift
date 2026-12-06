@@ -92,3 +92,14 @@ public struct SmithPage<Extras: SmithDomainOutcomeExtras, Item: Encodable & Send
         hasBatchPartialFailure ? .runtimeOrUncertainFailure : .success
     }
 }
+
+/// Uniform rendering hook allowing locked acceptance tests to render domain pages via `SmithRenderer`.
+public protocol SmithRenderablePage: Sendable {
+    func renderOutcomePage() throws -> PermissionHostOneShotResult
+}
+
+extension SmithPage: SmithRenderablePage {
+    public func renderOutcomePage() throws -> PermissionHostOneShotResult {
+        try SmithRenderer.renderList(self)
+    }
+}

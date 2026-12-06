@@ -178,7 +178,7 @@ struct RemindersReadsAcceptanceTests {
     }
 }
 
-private final class CountingFallbackReader: RemindersEventKitFallbackReading, @unchecked Sendable {
+final class CountingFallbackReader: RemindersEventKitFallbackReading, @unchecked Sendable {
     var callCount = 0
     func fetchLists() throws -> [ReminderListRecord] {
         callCount += 1
@@ -193,7 +193,7 @@ private final class CountingFallbackReader: RemindersEventKitFallbackReading, @u
     }
 }
 
-private final class CountingDeletedReader: RemindersDeletedReading, @unchecked Sendable {
+final class CountingDeletedReader: RemindersDeletedReading, @unchecked Sendable {
     var callCount = 0
     func fetchDeletedReminders() throws -> [DeletedReminderRecord] {
         callCount += 1

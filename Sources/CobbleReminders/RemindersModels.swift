@@ -69,7 +69,7 @@ public struct RemindersMeta: Codable, Sendable, Equatable {
 }
 
 /// Typed read result wrapper emitted by `RemindersReadService`.
-public struct RemindersReadOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable {
+public struct RemindersReadOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable, SmithRenderablePage {
     public let meta: RemindersMeta
     public let results: [Item]
     public let exitCode: SmithExitCode
@@ -78,6 +78,11 @@ public struct RemindersReadOutput<Item: Codable & Sendable & Equatable>: Sendabl
         self.meta = meta
         self.results = results
         self.exitCode = exitCode
+    }
+
+    public func renderOutcomePage() throws -> PermissionHostOneShotResult {
+        let json = try SmithJSON.encodeToString(SmithEnvelope(meta: meta, results: results))
+        return PermissionHostOneShotResult(exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8))
     }
 }
 

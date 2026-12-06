@@ -17,6 +17,7 @@ public struct RemindersReadOptions: Sendable, Equatable {
     public let limit: Int?
     public let cursor: String?
     public let all: Bool
+    public let view: OutputView
 
     public init(
         list: String? = nil,
@@ -32,7 +33,8 @@ public struct RemindersReadOptions: Sendable, Equatable {
         beforeTodayOnly: Bool = false,
         limit: Int? = nil,
         cursor: String? = nil,
-        all: Bool = false
+        all: Bool = false,
+        view: OutputView = .summary
     ) {
         self.list = list
         self.account = account
@@ -48,6 +50,7 @@ public struct RemindersReadOptions: Sendable, Equatable {
         self.limit = limit
         self.cursor = cursor
         self.all = all
+        self.view = view
     }
 }
 

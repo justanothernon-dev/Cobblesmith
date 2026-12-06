@@ -91,10 +91,36 @@ public struct MailThreadItem: Encodable, Sendable {
     let newestDateReceived: Date?
 }
 
-public enum MailReadResult: Sendable {
+public enum MailReadResult: Sendable, SmithRenderablePage {
     case attachment(MailResponseMeta, [MailAttachmentReceipt])
     case accounts(MailResponseMeta, [MailAccountItem])
     case mailboxes(MailResponseMeta, [MailboxItem])
     case emails(MailResponseMeta, [MailEmailItem])
     case threads(MailResponseMeta, [MailThreadItem])
+
+    public func render() throws -> PermissionHostOneShotResult {
+        switch self {
+        case let .attachment(meta, items):
+            return try Self.legacyEnvelope(meta: meta, results: items)
+        case let .accounts(meta, items):
+            return try Self.legacyEnvelope(meta: meta, results: items)
+        case let .mailboxes(meta, items):
+            return try Self.legacyEnvelope(meta: meta, results: items)
+        case let .emails(meta, items):
+            return try Self.legacyEnvelope(meta: meta, results: items)
+        case let .threads(meta, items):
+            return try Self.legacyEnvelope(meta: meta, results: items)
+        }
+    }
+
+    public func renderOutcomePage() throws -> PermissionHostOneShotResult {
+        try render()
+    }
+
+    private static func legacyEnvelope<Item: Encodable & Sendable>(
+        meta: MailResponseMeta, results: [Item]
+    ) throws -> PermissionHostOneShotResult {
+        let json = try SmithJSON.encodeToString(SmithEnvelope(meta: meta, results: results))
+        return PermissionHostOneShotResult(exitCode: 0, stdout: Data((json + "\n").utf8))
+    }
 }

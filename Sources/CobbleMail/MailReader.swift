@@ -35,16 +35,28 @@ public struct MailReader {
     let config: SmithConfig
     let rule: ScopeDomainRule?
     let contacts: MailContacts
+    public var now: @Sendable () -> Date
     var bodyIndex = MailBodyIndex.live()
     var locate: () throws -> MailIndex = MailIndex.locate
 
-    public init(config: SmithConfig, rule: ScopeDomainRule?, resolver: ContactResolver) {
+    public init(
+        config: SmithConfig,
+        rule: ScopeDomainRule?,
+        resolver: ContactResolver,
+        now: @escaping @Sendable () -> Date = Date.init
+    ) {
         self.config = config
         self.rule = rule
         contacts = MailContacts(resolver: resolver)
+        self.now = now
     }
 
-    public func read(_ operation: MailOperation, account: String?, allAccounts: Bool) throws -> MailReadResult {
+    public func read(
+        _ operation: MailOperation,
+        account: String?,
+        allAccounts: Bool,
+        view: OutputView? = nil
+    ) throws -> MailReadResult {
         let query = try operation.searchArguments.map { try MailSearchQuery(arguments: $0) } ?? MailSearchQuery()
         let requested = [account].compactMap { $0 } + query.accounts
         let (accounts, index) = try MailAccounts.resolve(

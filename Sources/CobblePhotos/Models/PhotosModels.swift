@@ -71,7 +71,7 @@ public struct PhotosMeta: Codable, Sendable, Equatable, SmithJSONModel {
 }
 
 /// Typed output returned by `PhotosService` operations.
-public struct PhotosOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable {
+public struct PhotosOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable, SmithRenderablePage {
     public let meta: PhotosMeta
     package var preservedFalseKeys: Set<String> {
         ["isSystemLibrary", "isBurstPick", "exists", "degraded", "dryRun", "retrySafe",
@@ -85,6 +85,11 @@ public struct PhotosOutput<Item: Codable & Sendable & Equatable>: Sendable, Equa
         self.meta = meta
         self.results = results
         self.exitCode = exitCode
+    }
+
+    public func renderOutcomePage() throws -> PermissionHostOneShotResult {
+        let json = try SmithJSON.encodeToString(SmithEnvelope(meta: meta, results: results))
+        return PermissionHostOneShotResult(exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8))
     }
 }
 

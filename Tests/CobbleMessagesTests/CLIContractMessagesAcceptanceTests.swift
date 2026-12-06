@@ -1,0 +1,227 @@
+import CobbleMessages
+import Foundation
+import SmithCore
+import SmithIdentity
+import SmithTestSupport
+import Synchronization
+import Testing
+
+@Suite("CLI Output Contract Messages & Watch Acceptance (S-06, S-07, S-10, S-11, S-14, S-15)")
+struct CLIContractMessagesAcceptanceTests {
+    private static let fixedNow = ISO8601DateFormatter().date(from: "2026-12-01T14:00:00Z") ?? Date()
+
+    @Test("S-10 & S-15: messages owe 26-person untitled group trims summary, groups reactions, and hits >=65% budget")
+    func messagesOweGroupSummaryFullAndByteBudget() async throws {
+        let fixture = Self.makeUntitled26GroupFixture()
+        let service = MessagesReadService(
+            engine: fixture.engine,
+            contactResolver: ContactResolver(store: fixture.contactStore),
+            now: { Self.fixedNow }
+        )
+
+        let summaryPage = try await service.owe(MessagesReadOptions(view: .summary))
+        let summaryResult = try summaryPage.renderOutcomePage()
+        #expect(summaryResult.exitCode == 0 && summaryResult.stderr.isEmpty)
+        let summaryRoot = try #require(
+            try JSONSerialization.jsonObject(with: summaryResult.stdout) as? [String: Any]
+        )
+        #expect(summaryRoot["meta"] == nil && summaryRoot["partial"] == nil)
+        let summaryItem = try #require((summaryRoot["results"] as? [[String: Any]])?.first)
+        #expect(summaryItem["participantCount"] as? Int == 26)
+        #expect(summaryItem["title"] == nil)
+        #expect(summaryItem["label"] as? String == "Sam Patel, Jordan Kim, Alex A01, +22")
+        #expect(summaryItem["latestMessageId"] as? String == "msg-group-2")
+        #expect(summaryItem["participants"] == nil)
+
+        let firstTurn = try #require((summaryItem["turns"] as? [[String: Any]])?.first)
+        #expect(firstTurn["at"] == nil && firstTurn["sender"] == nil)
+        let turnFrom = try #require(firstTurn["from"] as? [String: Any])
+        #expect(turnFrom["handle"] as? String == "+14155550101" && turnFrom["name"] as? String == "Jordan Kim")
+
+        let firstMsg = try #require((firstTurn["messages"] as? [[String: Any]])?.first)
+        let grouped = try #require((firstMsg["reactions"] as? [[String: Any]])?.first)
+        #expect(grouped["emoji"] as? String == "😂" && grouped["count"] as? Int == 3)
+        #expect((grouped["senders"] as? [String])?.count == 3)
+
+        let attachment = try #require((firstMsg["attachments"] as? [[String: Any]])?.first)
+        #expect(attachment["path"] == nil && attachment["mime"] == nil && attachment["fileSize"] == nil)
+        #expect(attachment["fileName"] as? String == "agenda.pdf")
+
+        // Pre-cutover SmithResponseEnvelope UTF-8 bytes on this 26-member untitled group fixture: 2,520 bytes.
+        #expect(summaryResult.stdout.count * 100 <= 2_520 * 35)
+        let summaryText = String(data: summaryResult.stdout, encoding: .utf8) ?? ""
+        #expect(try await JSONSchemaChecker.violations(
+            response: summaryText, command: ["messages", "owe"], view: .summary
+        ).isEmpty)
+
+        let fullPage = try await service.owe(MessagesReadOptions(view: .full))
+        let fullResult = try fullPage.renderOutcomePage()
+        let fullRoot = try #require(try JSONSerialization.jsonObject(with: fullResult.stdout) as? [String: Any])
+        let fullItem = try #require((fullRoot["results"] as? [[String: Any]])?.first)
+        #expect((fullItem["participants"] as? [[String: Any]])?.count == 26)
+        let fullTurns = fullItem["turns"] as? [[String: Any]]
+        let fullMsgs = fullTurns?.first?["messages"] as? [[String: Any]]
+        let fullAttach = (fullMsgs?.first?["attachments"] as? [[String: Any]])?.first
+        #expect(fullAttach?["path"] as? String == "/tmp/agenda.pdf")
+        let fullText = String(data: fullResult.stdout, encoding: .utf8) ?? ""
+        #expect(try await JSONSchemaChecker.violations(
+            response: fullText, command: ["messages", "owe"], view: .full
+        ).isEmpty)
+    }
+
+    @Test("S-06 & S-07: Degraded Contacts read exits 0 with warnings; batch partial write failure exits 5")
+    func degradedContactsExitsZeroAndBatchPartialWriteExitsFive() async throws {
+        let fixture = Self.makeUntitled26GroupFixture()
+        let degradedService = MessagesReadService(
+            engine: fixture.engine,
+            contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
+            now: { Self.fixedNow }
+        )
+        let degradedPage = try await degradedService.owe(MessagesReadOptions(view: .summary))
+        let rendered = try degradedPage.renderOutcomePage()
+        #expect(rendered.exitCode == 0)
+        let root = try #require(try JSONSerialization.jsonObject(with: rendered.stdout) as? [String: Any])
+        #expect(root["contactsAccess"] as? String == "denied")
+        #expect((root["warnings"] as? [String])?.isEmpty == false)
+        #expect(root["partial"] == nil)
+
+        let chatID = "iMessage;-;+14155550931"
+        let readEngine = FixtureMessagesReadEngine(conversations: [
+            EngineConversationSnapshot(
+                id: chatID, rowId: 1, participants: [EngineParticipantSnapshot(handle: "+14155550931")]
+            )
+        ])
+        let advService = MessagesAdvancedWriteService(
+            writeEngine: FixtureMessagesAdvancedWriteEngine(),
+            readEngine: readEngine,
+            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
+            runtime: FixtureSecondaryMessagesRuntime()
+        )
+        let batchPage = try await advService.markRead(
+            MessagesBatchTargetOptions(targets: [chatID, "iMessage;-;+14155559999"])
+        )
+        let batchRendered = try batchPage.renderOutcomePage()
+        #expect(batchRendered.exitCode == SmithExitCode.runtimeOrUncertainFailure.rawValue)
+        let batchObj = try JSONSerialization.jsonObject(with: batchRendered.stdout)
+        let batchRoot = try #require(batchObj as? [String: Any])
+        #expect(batchRoot["results"] != nil && batchRoot["error"] == nil && batchRoot["partial"] == nil)
+    }
+
+    @Test("S-11 & S-14: messages watch emits MessageParticipant on message/reaction frames without participants array")
+    func watchFramesUseParticipantAndGroupedReactions() async throws {
+        let chatID = "iMessage;-;+14155550901"
+        let conv = EngineConversationSnapshot(
+            id: chatID, rowId: 1, timestamp: Self.fixedNow,
+            participants: [EngineParticipantSnapshot(handle: "+14155550901")]
+        )
+        let store = FixtureContactStore(status: .granted, cards: [
+            ContactCard(id: "c-1", displayName: "Alex Jordan", phoneHandles: ["+14155550901"])
+        ])
+        let watchEngine = FixtureMessagesWatchEngine(store: .init(maxRowId: 10), conversations: [conv])
+        let service = MessagesWatchService(
+            watchEngine: watchEngine,
+            readEngine: FixtureMessagesReadEngine(conversations: [conv]),
+            contactResolver: ContactResolver(store: store),
+            now: { Self.fixedNow }
+        )
+        let collected = Mutex<[String]>([])
+        _ = try await service.run(
+            MessagesWatchOptions(debounceMilliseconds: 5),
+            emit: { line in collected.withLock { $0.append(line) } },
+            waitUntilCancelled: {
+                watchEngine.sendLiveEvent(.messageUpserted(
+                    conversationId: chatID,
+                    message: EngineMessageSnapshot(
+                        id: "m-watch-1", rowId: 11, threadId: chatID, timestamp: Self.fixedNow,
+                        senderHandle: "+14155550901", isFromMe: false, text: "Live ping",
+                        reactions: [
+                            EngineReactionSnapshot(reactionKey: "😂", participantHandle: "+14155550901", isEmoji: true)
+                        ]
+                    )
+                ))
+                watchEngine.sendLiveEvent(.reactionUpserted(
+                    conversationId: chatID, messageId: "m-watch-1",
+                    reaction: EngineReactionSnapshot(reactionKey: "👍", participantHandle: "+14155550901", isEmoji: true)
+                ))
+                watchEngine.sendLiveEvent(.conversationUpdated(
+                    conversationId: chatID, unread: true, muted: false, pinned: false, title: nil
+                ))
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        )
+        let snapshotLines = collected.withLock { $0 }
+        try await Self.assertWatchFramesAndSchemas(snapshotLines)
+    }
+
+    private static func assertWatchFramesAndSchemas(_ snapshotLines: [String]) async throws {
+        for line in snapshotLines {
+            #expect(try await JSONSchemaChecker.violations(response: line, command: ["messages", "watch"]).isEmpty)
+        }
+        let decoded = try snapshotLines.compactMap {
+            try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        }
+        let msgFrame = try #require(decoded.first { $0["type"] as? String == "message.upserted" })
+        #expect(msgFrame["participants"] == nil)
+        let msgObj = try #require(msgFrame["message"] as? [String: Any])
+        #expect((msgObj["from"] as? [String: Any])?["name"] as? String == "Alex Jordan")
+        #expect(((msgObj["reactions"] as? [[String: Any]])?.first)?["count"] as? Int == 1)
+
+        let reactFrame = try #require(decoded.first { $0["type"] as? String == "reaction.upserted" })
+        #expect(reactFrame["participants"] == nil)
+        let reactObj = try #require(reactFrame["reaction"] as? [String: Any])
+        #expect((reactObj["sender"] as? [String: Any])?["name"] as? String == "Alex Jordan")
+
+        let convFrame = try #require(decoded.first { $0["type"] as? String == "conversation.updated" })
+        #expect(convFrame["participants"] != nil)
+    }
+
+    private static func makeUntitled26GroupFixture() -> (
+        engine: FixtureMessagesReadEngine, contactStore: FixtureContactStore
+    ) {
+        let chatID = "iMessage;+;chat260001"
+        var participants: [EngineParticipantSnapshot] = [
+            EngineParticipantSnapshot(handle: "+14155550000", isSelf: true),
+            EngineParticipantSnapshot(handle: "+14155550101"),
+            EngineParticipantSnapshot(handle: "+14155550102")
+        ]
+        var cards: [ContactCard] = [
+            ContactCard(id: "c-jordan", displayName: "Jordan Kim", phoneHandles: ["+14155550101"]),
+            ContactCard(id: "c-sam", displayName: "Sam Patel", phoneHandles: ["+14155550102"])
+        ]
+        for idx in 1...23 {
+            let suffix = String(format: "%02d", idx)
+            let handle = "+141555502\(suffix)"
+            participants.append(EngineParticipantSnapshot(handle: handle))
+            cards.append(ContactCard(id: "c-silent-\(suffix)", displayName: "Alex A\(suffix)", phoneHandles: [handle]))
+        }
+        let conv = EngineConversationSnapshot(
+            id: chatID, rowId: 1, type: "group", title: nil,
+            timestamp: fixedNow.addingTimeInterval(-60), isUnread: true, unreadCount: 2, participants: participants
+        )
+        let messages = [
+            EngineMessageSnapshot(
+                id: "msg-group-1", rowId: 1, threadId: chatID, timestamp: fixedNow.addingTimeInterval(-120),
+                senderHandle: "+14155550101", isFromMe: false, text: "Draft deck attached",
+                attachments: [
+                    EngineAttachmentSnapshot(
+                        id: "att-1", type: "file", srcURL: "file:///tmp/agenda.pdf",
+                        mimeType: "application/pdf", fileName: "agenda.pdf", fileSize: 42_000
+                    )
+                ],
+                reactions: [
+                    EngineReactionSnapshot(reactionKey: "😂", participantHandle: "+14155550102", isEmoji: true),
+                    EngineReactionSnapshot(reactionKey: "😂", participantHandle: "+14155550201", isEmoji: true),
+                    EngineReactionSnapshot(reactionKey: "😂", participantHandle: "+14155550202", isEmoji: true)
+                ]
+            ),
+            EngineMessageSnapshot(
+                id: "msg-group-2", rowId: 2, threadId: chatID, timestamp: fixedNow.addingTimeInterval(-60),
+                senderHandle: "+14155550102", isFromMe: false, text: "Can you confirm?"
+            )
+        ]
+        let engine = FixtureMessagesReadEngine(
+            conversations: [conv], messagesByConversation: [chatID: messages]
+        )
+        return (engine, FixtureContactStore(status: .granted, cards: cards))
+    }
+}

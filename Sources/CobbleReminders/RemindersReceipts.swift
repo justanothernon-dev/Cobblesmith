@@ -277,7 +277,7 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable, SmithJSONModel
 }
 
 /// Typed write output carrying `RemindersMeta`, `ReminderWriteReceipt` items, and CLI exit code.
-public struct RemindersWriteOutput: Sendable, Equatable {
+public struct RemindersWriteOutput: Sendable, Equatable, SmithRenderablePage {
     public static let preservedFalseKeys: Set<String> = ["dryRun", "deleted", "retrySafe", "completed"]
 
     public let meta: RemindersMeta
@@ -288,5 +288,10 @@ public struct RemindersWriteOutput: Sendable, Equatable {
         self.meta = meta
         self.results = results
         self.exitCode = exitCode
+    }
+
+    public func renderOutcomePage() throws -> PermissionHostOneShotResult {
+        let json = try SmithJSON.encodeToString(SmithEnvelope(meta: meta, results: results))
+        return PermissionHostOneShotResult(exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8))
     }
 }

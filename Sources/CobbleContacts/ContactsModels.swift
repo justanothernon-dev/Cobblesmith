@@ -251,16 +251,18 @@ public struct ContactsFindOptions: Sendable, Equatable {
     public let limit: Int?
     public let cursor: String?
     public let all: Bool
+    public let view: OutputView
 
-    public init(limit: Int? = nil, cursor: String? = nil, all: Bool = false) {
+    public init(limit: Int? = nil, cursor: String? = nil, all: Bool = false, view: OutputView = .summary) {
         self.limit = limit
         self.cursor = cursor
         self.all = all
+        self.view = view
     }
 }
 
 /// Output envelope for Contacts read commands.
-public struct ContactsReadOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable {
+public struct ContactsReadOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable, SmithRenderablePage {
     public let meta: ContactsMeta
     public let results: [Item]
     public let exitCode: SmithExitCode
@@ -269,6 +271,11 @@ public struct ContactsReadOutput<Item: Codable & Sendable & Equatable>: Sendable
         self.meta = meta
         self.results = results
         self.exitCode = exitCode
+    }
+
+    public func renderOutcomePage() throws -> PermissionHostOneShotResult {
+        let json = try SmithJSON.encodeToString(SmithEnvelope(meta: meta, results: results))
+        return PermissionHostOneShotResult(exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8))
     }
 }
 

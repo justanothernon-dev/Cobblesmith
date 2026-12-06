@@ -10,6 +10,7 @@ public struct CalendarReadOptions: Sendable, Equatable {
     public let limit: Int?
     public let cursor: String?
     public let all: Bool
+    public let view: OutputView
 
     public init(
         calendars: [String] = [],
@@ -18,7 +19,8 @@ public struct CalendarReadOptions: Sendable, Equatable {
         includeNotes: Bool = false,
         limit: Int? = nil,
         cursor: String? = nil,
-        all: Bool = false
+        all: Bool = false,
+        view: OutputView = .summary
     ) {
         self.calendars = calendars
         self.source = source
@@ -27,11 +29,12 @@ public struct CalendarReadOptions: Sendable, Equatable {
         self.limit = limit
         self.cursor = cursor
         self.all = all
+        self.view = view
     }
 }
 
 /// Output envelope and exit code produced by Calendar read operations.
-public struct CalendarReadOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable {
+public struct CalendarReadOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable, SmithRenderablePage {
     public let meta: CalendarMeta
     public let results: [Item]
     public let exitCode: SmithExitCode
@@ -40,6 +43,11 @@ public struct CalendarReadOutput<Item: Codable & Sendable & Equatable>: Sendable
         self.meta = meta
         self.results = results
         self.exitCode = exitCode
+    }
+
+    public func renderOutcomePage() throws -> PermissionHostOneShotResult {
+        let json = try SmithJSON.encodeToString(SmithEnvelope(meta: meta, results: results))
+        return PermissionHostOneShotResult(exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8))
     }
 }
 
