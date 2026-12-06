@@ -163,13 +163,13 @@ struct CLIContractFoundationAcceptanceTests {
         let doctorSummary = try DoctorService(environment: env, registry: emptyRegistry)
             .evaluate(executionMode: .permissionHost, view: .summary)
         let doctorBytes = try SmithRenderer.renderSingleton(doctorSummary).stdout.count
-        // Pre-cutover SmithResponseEnvelope UTF-8 bytes on healthyHost: 1,092 bytes.
+        // Pre-cutover legacy envelope UTF-8 bytes on healthyHost: 1,092 bytes.
         #expect(doctorBytes * 100 <= 1_092 * 50, "Expected >=50% reduction, got \(doctorBytes) vs 1092")
 
         let authReport = try AuthorizeService(environment: env, registry: emptyRegistry)
             .authorize(executionMode: .permissionHost)
         let authBytes = try SmithRenderer.renderSingleton(authReport).stdout.count
-        // Pre-cutover SmithResponseEnvelope UTF-8 bytes on healthyHost authorize: 642 bytes.
+        // Pre-cutover legacy envelope UTF-8 bytes on healthyHost authorize: 642 bytes.
         #expect(authBytes * 100 <= 642 * 60, "Expected >=40% reduction, got \(authBytes) vs 642")
     }
 

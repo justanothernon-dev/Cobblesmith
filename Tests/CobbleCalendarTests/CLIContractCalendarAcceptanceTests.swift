@@ -29,7 +29,7 @@ struct CLIContractCalendarAcceptanceTests {
         #expect(firstSummary["notes"] == nil && firstSummary["url"] == nil)
         #expect(firstSummary["title"] as? String == "Architecture Sync")
 
-        // Pre-cutover SmithEnvelope UTF-8 bytes measured on this 4-event week fixture: 1,236 bytes.
+        // Pre-cutover legacy envelope UTF-8 bytes measured on this 4-event week fixture: 1,236 bytes.
         #expect(summaryRendered.stdout.count * 100 <= 1_236 * 70)
         let summaryString = String(data: summaryRendered.stdout, encoding: .utf8) ?? ""
         #expect(try await JSONSchemaChecker.violations(

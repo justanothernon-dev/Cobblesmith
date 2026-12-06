@@ -39,7 +39,7 @@ struct CLIContractRemindersAcceptanceTests {
         #expect(clippedNotes.count <= 501 && clippedNotes.hasSuffix("…"))
         #expect(openItem["notesTruncated"] as? Bool == true)
 
-        // Pre-cutover SmithEnvelope UTF-8 bytes on RemindersSQLiteFixtureBuilder.today() (with 500-char pre-truncated
+        // Pre-cutover legacy envelope UTF-8 bytes on RemindersSQLiteFixtureBuilder.today() (500-char pre-truncated
         // notes): 3,304 bytes -> >=40% reduction here; S-15 >=50% ceiling is verified in OutputTokenBudgetTests.
         #expect(summaryRendered.stdout.count * 100 <= 3_304 * 60)
         let summaryString = String(bytes: summaryRendered.stdout, encoding: .utf8) ?? ""

@@ -47,7 +47,7 @@ struct CLIContractMessagesAcceptanceTests {
         #expect(attachment["path"] == nil && attachment["mime"] == nil && attachment["fileSize"] == nil)
         #expect(attachment["fileName"] as? String == "agenda.pdf")
 
-        // Pre-cutover SmithResponseEnvelope UTF-8 bytes on this 26-member untitled group fixture: 2,520 bytes.
+        // Pre-cutover legacy envelope UTF-8 bytes on this 26-member untitled group fixture: 2,520 bytes.
         #expect(summaryResult.stdout.count * 100 <= 2_520 * 35)
         let summaryText = String(data: summaryResult.stdout, encoding: .utf8) ?? ""
         #expect(try await JSONSchemaChecker.violations(

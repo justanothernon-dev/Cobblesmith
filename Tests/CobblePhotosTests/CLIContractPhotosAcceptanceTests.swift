@@ -36,7 +36,7 @@ extension CobblePhotosSuite {
             #expect(firstSummary["rating"] == nil && firstSummary["location"] == nil)
             #expect(firstSummary["isHidden"] == nil && firstSummary["burstCount"] == nil)
 
-            // Pre-cutover SmithEnvelope UTF-8 bytes measured on this 4-asset System Photo Library query: 2,036 bytes.
+            // Pre-cutover legacy envelope UTF-8 bytes measured on this 4-asset System Photo Library query: 2,036 bytes.
             #expect(summaryRendered.stdout.count * 100 <= 2_036 * 70)
             let summaryString = String(data: summaryRendered.stdout, encoding: .utf8) ?? ""
             #expect(try await JSONSchemaChecker.violations(

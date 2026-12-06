@@ -8,6 +8,8 @@ Earlier `cobble` commands emitted a single-line `{"meta":{...},"results":[...]}`
 
 Cobblesmith adopts a single rendering boundary (`SmithRenderer`) and unified outcome model (`SmithOutcome` + `SmithPage`) across all one-shot CLI commands:
 
+![Cobblesmith single-JSON output contract and SmithRenderer channel routing](../diagrams/cli-output-contract.svg)
+
 1. **One-item-per-line single JSON on `stdout` (lists, lookups, writes):** Line 1 opens `{`, emits any non-default `SmithOutcome` (`nextCursor`, `warnings`, `total`, `dryRun`) and domain extra keys in alphabetical order, and ends with `"results":[`. Lines 2..N+1 emit one minified sorted-key JSON item per line, followed by `]}\n`. Empty results collapse to `{"results":[]}\n` (or `{<line-1-keys>,"results":[]}\n`). `stderr` stays empty.
 2. **Flat singletons and fatal error identity:** True singletons (`doctor`, `authorize`, `stop-host`, and `mail index status|sync|rebuild`) render as flat minified sorted-key JSON objects without a `results` wrapper and never declare a top-level `"error"` key. Fatal errors render as `{"error":{...}}\n` with build `version` and `commit` populated on the top-level fatal payload (omitted from inline per-item errors and successful list/lookup/write responses).
 3. **Foundation-native compaction:** Direct `JSONEncoder` encoding (`.iso8601`, `[.sortedKeys, .withoutEscapingSlashes]`) replaces global `JSONSerialization` tree compaction. Omit-when-false flags are modeled as `Bool?` (`nil` when false), while meaningful falses stay non-optional `Bool` so `false` is emitted natively without global key-name leakage.
@@ -28,4 +30,4 @@ Cobblesmith adopts a single rendering boundary (`SmithRenderer`) and unified out
 - `cobble doctor` defaults to `summary` (keeping `version`, `commit`, `healthy`, permissions, remediations, and diagnostics) and reveals `bundleIdentifier`, `appBundlePath`, `signingIdentity`, `entitlements`, and `bundledSkills` under `--view full`.
 - `cobble authorize` emits flat `{manualSteps?, newlyGranted?, ok, permissions, prompted?}` while preserving all nine distinct macOS TCC states (`granted`, `not_determined`, `denied`, `restricted`, `write_only`, `limited`, `add_only`, `on_demand`, `unknown`).
 - Scripts branching on exit `5` inspect the root JSON key: `"error"` indicates a fatal abort, while `"results"` indicates a batch partial failure with per-item **Write Receipts**.
-- Legacy `SmithMeta`, `SmithEnvelope`, `SmithResponseEnvelope`, and `SmithJSONModel` remain as a temporary compile bridge during the sequential domain cutover and are removed once all domains migrate.
+- Legacy `SmithMeta`, `SmithEnvelope`, `SmithResponseEnvelope`, and `SmithJSONModel` global tree compaction have been deleted across all modules and tests.
