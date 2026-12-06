@@ -16,6 +16,13 @@ struct MessagesReadRendering {
         return handles
     }
 
+    static func nonEmptyTitle(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
     func conversation(
         _ snapshot: EngineConversationSnapshot,
         groups: [[EngineMessageSnapshot]],
@@ -30,7 +37,7 @@ struct MessagesReadRendering {
         return ConversationReadItem(
             id: snapshot.id,
             type: snapshot.type,
-            title: snapshot.title,
+            title: Self.nonEmptyTitle(snapshot.title),
             label: label(snapshot, speakers: groups.compactMap { $0.last.flatMap(speaker) }),
             participantCount: snapshot.participants.isEmpty ? members.count : snapshot.participants.count,
             latestMessageId: turns.last?.messages.last?.id,
@@ -78,7 +85,7 @@ struct MessagesReadRendering {
     /// Derived only for untitled group Conversations: speakers newest first, then everyone else by name,
     /// up to three names plus a `+N` remainder. A real title is never invented.
     func label(_ snapshot: EngineConversationSnapshot, speakers chronological: [String]) -> String? {
-        guard snapshot.type == "group", snapshot.title?.isEmpty != false else { return nil }
+        guard snapshot.type == "group", Self.nonEmptyTitle(snapshot.title) == nil else { return nil }
         let others = snapshot.participants.filter { !$0.isSelf }.map(\.handle)
         var ordered: [String] = []
         for handle in chronological.reversed() where !ordered.contains(handle) { ordered.append(handle) }

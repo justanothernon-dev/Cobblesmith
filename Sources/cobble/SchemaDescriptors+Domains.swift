@@ -349,17 +349,17 @@ extension SchemaCatalog {
         case "create", "update", "delete":
             return SchemaBuilder.object(
                 properties: [
-                    "action": SchemaBuilder.string(), "dryRun": SchemaBuilder.boolean(),
+                    "action": SchemaBuilder.string(), "dryRun": SchemaBuilder.boolean(defaultFalse: true),
                     "deleted": SchemaBuilder.boolean("Present on delete receipts."),
                     "span": SchemaBuilder.string(), "calendar": SchemaBuilder.string(),
                     "calendarId": SchemaBuilder.string(), "source": SchemaBuilder.string(),
                     "start": SchemaBuilder.string(), "end": SchemaBuilder.string(),
                     "startWeekday": SchemaBuilder.string(), "endWeekday": SchemaBuilder.string(),
                     "event": SchemaBuilder.anyObject(),
-                    "changes": SchemaBuilder.array(items: SchemaBuilder.anyObject()),
-                    "existingAttendees": SchemaBuilder.array(items: SchemaBuilder.anyObject())
+                    "changes": SchemaBuilder.array(items: SchemaBuilder.anyObject(), defaultEmpty: true),
+                    "existingAttendees": SchemaBuilder.array(items: SchemaBuilder.anyObject(), defaultEmpty: true)
                 ],
-                required: ["action", "dryRun", "calendar", "calendarId", "source", "changes", "existingAttendees"],
+                required: ["action", "calendar", "calendarId", "source"],
                 additionalProperties: .bool(false)
             )
         default:
@@ -377,22 +377,21 @@ extension SchemaCatalog {
             "isRecurring": SchemaBuilder.boolean("True only for recurring Events.")
         ]
         var required = ["id", "title", "start", "end", "calendar", "source"]
-        if isDetail {
-            properties["recurrence"] = SchemaBuilder.anyObject()
-            properties["organizer"] = SchemaBuilder.anyObject()
-            properties["alarms"] = SchemaBuilder.array(items: SchemaBuilder.anyObject())
-            properties["attendees"] = SchemaBuilder.array(items: SchemaBuilder.anyObject())
-        } else {
+        if !isDetail {
             properties["attendeeCount"] = SchemaBuilder.integer("Present only when the Event has attendees.")
         }
-        if isDetail || full {
+        if full {
             properties["calendarId"] = SchemaBuilder.string()
             properties["availability"] = SchemaBuilder.string()
-            required.append("calendarId")
-        }
-        if full {
             properties["notes"] = SchemaBuilder.string()
             properties["url"] = SchemaBuilder.string()
+            required.append("calendarId")
+            if isDetail {
+                properties["recurrence"] = SchemaBuilder.anyObject()
+                properties["organizer"] = SchemaBuilder.anyObject()
+                properties["alarms"] = SchemaBuilder.array(items: SchemaBuilder.anyObject(), defaultEmpty: true)
+                properties["attendees"] = SchemaBuilder.array(items: SchemaBuilder.anyObject(), defaultEmpty: true)
+            }
         }
         return SchemaBuilder.object(properties: properties, required: required, additionalProperties: .bool(false))
     }

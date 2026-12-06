@@ -18,7 +18,7 @@ struct OutputTokenBudgetTests {
         static let messagesOweBytes = 2_043
         static let mailSearchBytes = 1_915
         static let calendarWeekBytes = 818
-        static let remindersTodayBytes = 985
+        static let remindersTodayBytes = 2_060
         static let photosQueryBytes = 731
     }
 
@@ -171,88 +171,61 @@ struct OutputTokenBudgetTests {
         )
     }
 
-    @Test("Reminders today meets >=50% post-cutover UTF-8 byte reduction ceiling")
+    @Test("Reminders today summary uses at most 50% of the golden baseline bytes on the same Reminders")
     func remindersTodayMeetsPostCutoverCeiling() throws {
-        let longNote = String(repeating: "Confirm shipping address and attach invoice copy. ", count: 14)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let preBytes = try encoder.encode(RemindersBudgetBaseline.preCutoverToday(longNote: longNote)).count
-
-        let clipped = SmithTextTruncation.truncate(longNote, maxCharacters: 500)
-        let postCutoverSummary = SmithPage(
-            extras: RemindersOutcomeExtras(
-                window: RemindersWindowBounds(
-                    kind: "today", start: "2026-12-05T00:00:00Z", end: "2026-12-05T23:59:59Z"
-                )
-            ),
-            results: [
-                ReminderRecord(
-                    id: "rem-101", title: "Submit expense report", listId: "list-work", listTitle: "Work",
-                    account: "iCloud", dueDate: "2026-12-05T17:00:00Z", notes: clipped.text,
-                    notesTruncated: clipped.truncated, openSubtaskCount: 2
-                ),
-                ReminderRecord(
-                    id: "rem-102", title: "Dry cleaning pickup", listId: "list-personal", listTitle: "Personal",
-                    account: "iCloud", dueDate: "2026-12-05", allDay: true, flagged: true,
-                    notes: "Pick up dry cleaning before 6 PM."
-                )
-            ]
+        let data = try Data(contentsOf: Self.fixturesDirectory.appendingPathComponent("reminders-today.json"))
+        let fixture = try JSONDecoder().decode(RemindersTodayBaseline.self, from: data)
+        let page = SmithPage(
+            extras: RemindersOutcomeExtras(window: fixture.meta.window),
+            results: fixture.results.map(\.summaryRecord)
         )
-        let postBytes = try SmithRenderer.renderList(postCutoverSummary).stdout.count
+        let postBytes = try SmithRenderer.renderList(page).stdout.count
         #expect(
-            postBytes * 100 <= preBytes * 50,
-            "Expected reminders today summary <=50% of \(preBytes) pre-cutover bytes, got \(postBytes)"
+            postBytes * 100 <= Baseline.remindersTodayBytes * 50,
+            "Expected reminders today <=50% of \(Baseline.remindersTodayBytes) bytes, got \(postBytes)"
         )
     }
 }
 
-private enum RemindersBudgetBaseline {
-    static func preCutoverToday(longNote: String) -> JSONValue {
-        let storeFile = "Data-11111111-2222-3333-4444-555555555555.sqlite"
-        let subtask1: JSONValue = .object([
-            "allDay": .bool(false), "completed": .bool(false), "flagged": .bool(false),
-            "id": .string("sub-101"), "title": .string("Attach hotel folio PDF")
-        ])
-        let subtask2: JSONValue = .object([
-            "allDay": .bool(false), "completed": .bool(false), "flagged": .bool(false),
-            "id": .string("sub-102"), "title": .string("Confirm cost center code")
-        ])
-        return .object([
-            "meta": .object([
-                "command": .string("reminders today"), "commit": .string("dev"), "fidelity": .string("sqlite_full"),
-                "partial": .bool(false), "storesRead": .array([.string(storeFile)]), "version": .string("0.1.0"),
-                "window": .object([
-                    "end": .string("2026-12-05T23:59:59Z"), "kind": .string("today"),
-                    "start": .string("2026-12-05T00:00:00Z")
-                ])
-            ]),
-            "results": .array([
-                .object([
-                    "account": .string("iCloud"), "allDay": .bool(false), "completed": .bool(false),
-                    "deepLink": .string("x-apple-reminderkit://REMCDReminder/rem-101"),
-                    "dueDate": .string("2026-12-05T17:00:00Z"), "flagged": .bool(false), "id": .string("rem-101"),
-                    "listId": .string("list-work"), "listTitle": .string("Work"), "notes": .string(longNote),
-                    "notesTruncated": .bool(false), "openSubtaskCount": .int(2),
-                    "richLinks": .array([.string("https://example.com/expenses/101")]),
-                    "subtasks": .array([subtask1, subtask2]), "title": .string("Submit expense report"),
-                    "urgent": .bool(false), "url": .string("https://example.com/expenses/101"),
-                    "alarms": .array([.object(["kind": .string("relative"), "relativeOffsetSeconds": .int(-900)])])
-                ]),
-                .object([
-                    "account": .string("iCloud"), "allDay": .bool(true), "completed": .bool(false),
-                    "deepLink": .string("x-apple-reminderkit://REMCDReminder/rem-102"),
-                    "dueDate": .string("2026-12-05"), "flagged": .bool(true), "id": .string("rem-102"),
-                    "listId": .string("list-personal"), "listTitle": .string("Personal"),
-                    "notes": .string("Pick up dry cleaning before 6 PM."), "notesTruncated": .bool(false),
-                    "openSubtaskCount": .int(0), "subtasks": .array([]),
-                    "title": .string("Dry cleaning pickup"), "urgent": .bool(false),
-                    "alarms": .array([.object([
-                        "absoluteDate": .string("2026-12-05T09:00:00Z"), "kind": .string("absolute")
-                    ])])
-                ])
-            ])
-        ])
+private struct RemindersTodayBaseline: Decodable {
+    struct Meta: Decodable {
+        let window: RemindersWindowBounds
     }
+
+    struct Item: Decodable {
+        let id: String
+        let title: String
+        let listId: String
+        let listTitle: String
+        let account: String?
+        let dueDate: String?
+        let allDay: Bool
+        let flagged: Bool
+        let urgent: Bool
+        let notes: String?
+        let openSubtaskCount: Int
+
+        var summaryRecord: ReminderRecord {
+            let clipped = notes.map { SmithTextTruncation.truncate($0, maxCharacters: 500) }
+            return ReminderRecord(
+                id: id,
+                title: title,
+                listId: listId,
+                listTitle: listTitle,
+                account: account,
+                dueDate: dueDate,
+                allDay: allDay,
+                flagged: flagged,
+                urgent: urgent,
+                notes: clipped?.text,
+                notesTruncated: clipped?.truncated ?? false,
+                openSubtaskCount: openSubtaskCount
+            )
+        }
+    }
+
+    let meta: Meta
+    let results: [Item]
 }
 
 private struct MailSearchBaseline: Decodable {

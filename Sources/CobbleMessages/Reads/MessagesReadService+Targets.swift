@@ -23,7 +23,8 @@ extension MessagesReadService {
         let renderer = MessagesReadRendering(engine: engine, names: resolved.names, view: view)
         let items = ordered.map { conversation in
             WhoConversationItem(
-                id: conversation.id, type: conversation.type, title: conversation.title,
+                id: conversation.id, type: conversation.type,
+                title: MessagesReadRendering.nonEmptyTitle(conversation.title),
                 label: renderer.label(conversation, speakers: []),
                 participantCount: conversation.participants.count,
                 participants: view == .full ? renderer.participants(conversation) : nil,
@@ -73,7 +74,11 @@ extension MessagesReadService {
         guard let match = matches.first else { throw Self.conversationNotFound }
         guard matches.count == 1 else {
             let candidates = matches.sorted { $0.id < $1.id }.map {
-                SmithCandidate(id: $0.id, displayName: $0.title ?? $0.id, handles: $0.participants.map(\.handle))
+                SmithCandidate(
+                    id: $0.id,
+                    displayName: MessagesReadRendering.nonEmptyTitle($0.title) ?? $0.id,
+                    handles: $0.participants.map(\.handle)
+                )
             }
             throw SmithError(
                 code: "ambiguous_target", message: "Multiple Conversations matched the target.",

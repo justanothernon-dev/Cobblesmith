@@ -20,7 +20,7 @@ public struct DoctorService: Sendable {
         var remediations = permissions.baseManualSteps(for: settingsTarget, includeOnDemandAutomation: false)
         remediations.append(contentsOf: Self.snapshotRemediations(snapshot))
 
-        let collected = collectDomainState(executionMode: executionMode, permissions: &permissions)
+        let collected = collectDomainState(executionMode: executionMode, view: view, permissions: &permissions)
         remediations.append(contentsOf: collected.remediations)
 
         if !collected.probedKeys.contains("contacts"), permissions["contacts"] != nil {
@@ -50,6 +50,7 @@ public struct DoctorService: Sendable {
 
     private func collectDomainState(
         executionMode: DoctorExecutionMode,
+        view: OutputView,
         permissions: inout PermissionSummary
     ) -> CollectedDomainState {
         var state = CollectedDomainState()
@@ -61,7 +62,7 @@ public struct DoctorService: Sendable {
                 state.remediations.append(contentsOf: probe.doctorRemediations)
             }
             guard let inspectDiagnostics = descriptor.inspectDiagnostics else { continue }
-            for diagnostic in inspectDiagnostics(executionMode, environment) {
+            for diagnostic in inspectDiagnostics(executionMode, environment, view) {
                 if let payload = diagnostic.payload { state.domainDiagnostics[diagnostic.key] = payload }
                 state.remediations.append(contentsOf: diagnostic.remediations)
             }

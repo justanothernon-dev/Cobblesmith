@@ -178,6 +178,34 @@ public struct CalendarParticipant: Codable, Sendable, Equatable {
         self.contactId = contactId
         self.displayName = displayName
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, email, status, role, isCurrentUser, contactId, displayName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            name: try box.decodeIfPresent(String.self, forKey: .name),
+            email: try box.decodeIfPresent(String.self, forKey: .email),
+            status: try box.decodeIfPresent(String.self, forKey: .status),
+            role: try box.decodeIfPresent(String.self, forKey: .role),
+            isCurrentUser: try box.decodeIfPresent(Bool.self, forKey: .isCurrentUser) ?? false,
+            contactId: try box.decodeIfPresent(String.self, forKey: .contactId),
+            displayName: try box.decodeIfPresent(String.self, forKey: .displayName)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(name, forKey: .name)
+        try box.encodeIfPresent(email, forKey: .email)
+        try box.encodeIfPresent(status, forKey: .status)
+        try box.encodeIfPresent(role, forKey: .role)
+        if isCurrentUser { try box.encode(true, forKey: .isCurrentUser) }
+        try box.encodeIfPresent(contactId, forKey: .contactId)
+        try box.encodeIfPresent(displayName, forKey: .displayName)
+    }
 }
 
 /// Raw Event or Occurrence record returned by `CalendarStore`.
@@ -307,7 +335,7 @@ public struct CalendarEventDetail: Codable, Sendable, Equatable, Identifiable {
     public let end: String
     public let allDay: Bool?
     public let calendar: String
-    public let calendarId: String
+    public let calendarId: String?
     public let source: String
     public let location: String?
     public let notes: String?
@@ -326,7 +354,7 @@ public struct CalendarEventDetail: Codable, Sendable, Equatable, Identifiable {
         end: String,
         allDay: Bool = false,
         calendar: String,
-        calendarId: String,
+        calendarId: String? = nil,
         source: String,
         location: String? = nil,
         notes: String? = nil,

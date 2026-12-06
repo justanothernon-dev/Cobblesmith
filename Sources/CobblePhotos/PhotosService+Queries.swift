@@ -193,7 +193,7 @@ private struct PhotoDetailSnapshot {
             albums: asset.albums, persons: full ? persons : [], searchLabels: full ? labels : nil,
             sharedComments: full ? (sharedComments?.decoded() ?? []) : [],
             resources: full ? resources : [], exif: full ? exif : nil, burstId: asset.burstId,
-            isBurstPick: asset.isBurstPick, burstMemberIds: asset.burstMemberIds
+            isBurstPick: asset.isBurstPick, burstMemberIds: full ? asset.burstMemberIds : [], view: view
         )
         return PhotoPage(items: [detail], total: 1, warnings: warnings)
     }

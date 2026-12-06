@@ -112,7 +112,9 @@ public struct DomainDescriptor: Sendable {
     public let hostIdleTimeout: (@Sendable (Data) -> String?)?
     /// Builds the one warm service this domain keeps alive inside the Permission Host.
     public let makeWarmService: (@Sendable (WarmHostServiceContext) -> any Sendable)?
-    public let inspectDiagnostics: (@Sendable (DoctorExecutionMode, any SystemEnvironment) -> [DomainDoctorDiagnostic])?
+    public let inspectDiagnostics: (
+        @Sendable (DoctorExecutionMode, any SystemEnvironment, OutputView) -> [DomainDoctorDiagnostic]
+    )?
     public var hostHooks: DomainHostHooks
 
     public init(
@@ -135,6 +137,14 @@ public struct DomainDescriptor: Sendable {
         ) -> [DomainDoctorDiagnostic])? = nil,
         hostHooks: DomainHostHooks = DomainHostHooks()
     ) {
+        let wrappedDiagnostics: (
+            @Sendable (DoctorExecutionMode, any SystemEnvironment, OutputView) -> [DomainDoctorDiagnostic]
+        )?
+        if let inspectDiagnostics {
+            wrappedDiagnostics = { mode, env, _ in inspectDiagnostics(mode, env) }
+        } else {
+            wrappedDiagnostics = nil
+        }
         self.id = id
         self.writeLane = writeLane
         self.capabilityLevels = capabilityLevels
@@ -145,7 +155,41 @@ public struct DomainDescriptor: Sendable {
         self.validateConfig = validateConfig
         self.hostIdleTimeout = hostIdleTimeout
         self.makeWarmService = makeWarmService
-        self.inspectDiagnostics = inspectDiagnostics
+        self.inspectDiagnostics = wrappedDiagnostics
+        self.hostHooks = hostHooks
+    }
+
+    public init(
+        id: String,
+        writeLane: String? = nil,
+        capabilityLevels: [String] = ["r", "rw"],
+        allowDirect: Bool = true,
+        requiresScopedAccounts: Bool = false,
+        inspectPermissions: @escaping @Sendable (
+            DoctorExecutionMode, any SystemEnvironment
+        ) -> [DomainPermissionProbe] = { _, _ in [] },
+        authorizePermissions: (@Sendable (
+            DoctorExecutionMode, any SystemEnvironment
+        ) throws -> [DomainAuthorizeOutcome])? = nil,
+        validateConfig: (@Sendable (Data, URL) throws -> Void)? = nil,
+        hostIdleTimeout: (@Sendable (Data) -> String?)? = nil,
+        makeWarmService: (@Sendable (WarmHostServiceContext) -> any Sendable)? = nil,
+        inspectDiagnosticsWithView: (@Sendable (
+            DoctorExecutionMode, any SystemEnvironment, OutputView
+        ) -> [DomainDoctorDiagnostic])?,
+        hostHooks: DomainHostHooks = DomainHostHooks()
+    ) {
+        self.id = id
+        self.writeLane = writeLane
+        self.capabilityLevels = capabilityLevels
+        self.requiresScopedAccounts = requiresScopedAccounts
+        self.allowDirect = allowDirect
+        self.inspectPermissions = inspectPermissions
+        self.authorizePermissions = authorizePermissions
+        self.validateConfig = validateConfig
+        self.hostIdleTimeout = hostIdleTimeout
+        self.makeWarmService = makeWarmService
+        self.inspectDiagnostics = inspectDiagnosticsWithView
         self.hostHooks = hostHooks
     }
 }

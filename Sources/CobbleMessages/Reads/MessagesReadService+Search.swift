@@ -101,7 +101,8 @@ extension MessagesReadService {
                 hit.message, includeSender: true, attachmentWarnings: &attachmentWarnings
             )
             items.append(SearchHitItem(
-                conversationId: hit.conversation.id, conversationTitle: hit.conversation.title,
+                conversationId: hit.conversation.id,
+                conversationTitle: MessagesReadRendering.nonEmptyTitle(hit.conversation.title),
                 participants: view == .full ? renderer.participants(hit.conversation, messages: [hit.message]) : nil,
                 message: renderedMessage
             ))

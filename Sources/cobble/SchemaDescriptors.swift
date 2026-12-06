@@ -182,6 +182,7 @@ enum SchemaCatalog {
                 additionalProperties: SchemaBuilder.string()
             ),
             "mail": mailDiagnosticSchema,
+            "remindersRuntimeHealth": remindersRuntimeHealthSchema(view: view),
             "phoneNumberMetadataReady": SchemaBuilder.boolean(),
             "orphanedMessagesPids": SchemaBuilder.array(items: SchemaBuilder.integer(), defaultEmpty: true),
             "version": SchemaBuilder.string(),

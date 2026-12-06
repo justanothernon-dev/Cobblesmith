@@ -280,4 +280,24 @@ extension SchemaCatalog {
             required: ["action", "status"], additionalProperties: .bool(false)
         )
     }
+
+    static func remindersRuntimeHealthSchema(view: OutputView) -> JSONValue {
+        var props: [String: JSONValue] = [
+            "frameworkLoaded": SchemaBuilder.boolean(),
+            "capabilities": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
+            "missingRequired": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
+            "missingOptional": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
+            "remStoreInstantiated": SchemaBuilder.boolean(),
+            "saveCalled": SchemaBuilder.boolean()
+        ]
+        if view == .full {
+            props["frameworkPath"] = SchemaBuilder.string()
+            props["probes"] = SchemaBuilder.array(items: SchemaBuilder.anyObject(), defaultEmpty: true)
+        }
+        return SchemaBuilder.object(
+            properties: props,
+            required: ["frameworkLoaded", "remStoreInstantiated", "saveCalled"],
+            additionalProperties: .bool(false)
+        )
+    }
 }

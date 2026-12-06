@@ -144,6 +144,36 @@ public struct PhotoImportReceipt: Codable, Sendable, Equatable {
         self.matchKind = matchKind
         self.dryRun = dryRun
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case status, unitKind, sourcePaths, id, albumId, duplicateOf, matchKind, dryRun
+    }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            status: try box.decode(PhotoImportStatus.self, forKey: .status),
+            unitKind: try box.decode(String.self, forKey: .unitKind),
+            sourcePaths: try box.decodeIfPresent([String].self, forKey: .sourcePaths) ?? [],
+            id: try box.decodeIfPresent(String.self, forKey: .id),
+            albumId: try box.decodeIfPresent(String.self, forKey: .albumId),
+            duplicateOf: try box.decodeIfPresent(String.self, forKey: .duplicateOf),
+            matchKind: try box.decodeIfPresent(PhotoDuplicateMatchKind.self, forKey: .matchKind),
+            dryRun: try box.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(status, forKey: .status)
+        try box.encode(unitKind, forKey: .unitKind)
+        if !sourcePaths.isEmpty { try box.encode(sourcePaths, forKey: .sourcePaths) }
+        try box.encodeIfPresent(id, forKey: .id)
+        try box.encodeIfPresent(albumId, forKey: .albumId)
+        try box.encodeIfPresent(duplicateOf, forKey: .duplicateOf)
+        try box.encodeIfPresent(matchKind, forKey: .matchKind)
+        if dryRun { try box.encode(true, forKey: .dryRun) }
+    }
 }
 
 /// Snapshot of mutable Media Asset fields before and after `cobble photos edit`.
@@ -172,6 +202,34 @@ public struct PhotoEditableSnapshot: Codable, Sendable, Equatable {
         self.caption = caption
         self.rating = rating
         self.keywords = keywords
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case isFavorite, isHidden, creationDate, location, caption, rating, keywords
+    }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            isFavorite: try box.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false,
+            isHidden: try box.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false,
+            creationDate: try box.decodeIfPresent(Date.self, forKey: .creationDate),
+            location: try box.decodeIfPresent(PhotoCoordinate.self, forKey: .location),
+            caption: try box.decodeIfPresent(String.self, forKey: .caption),
+            rating: try box.decodeIfPresent(Int.self, forKey: .rating),
+            keywords: try box.decodeIfPresent([String].self, forKey: .keywords) ?? []
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        if isFavorite { try box.encode(true, forKey: .isFavorite) }
+        if isHidden { try box.encode(true, forKey: .isHidden) }
+        try box.encodeIfPresent(creationDate, forKey: .creationDate)
+        try box.encodeIfPresent(location, forKey: .location)
+        try box.encodeIfPresent(caption, forKey: .caption)
+        try box.encodeIfPresent(rating, forKey: .rating)
+        if !keywords.isEmpty { try box.encode(keywords, forKey: .keywords) }
     }
 }
 
@@ -249,6 +307,28 @@ public struct PhotoEditReceipt: Codable, Sendable, Equatable, Identifiable {
         self.before = before
         self.after = after
     }
+
+    private enum CodingKeys: String, CodingKey { case id, dryRun, changedFields, before, after }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try box.decode(String.self, forKey: .id),
+            dryRun: try box.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false,
+            changedFields: try box.decodeIfPresent([String].self, forKey: .changedFields) ?? [],
+            before: try box.decode(PhotoEditableSnapshot.self, forKey: .before),
+            after: try box.decode(PhotoEditableSnapshot.self, forKey: .after)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(id, forKey: .id)
+        if dryRun { try box.encode(true, forKey: .dryRun) }
+        if !changedFields.isEmpty { try box.encode(changedFields, forKey: .changedFields) }
+        try box.encode(before, forKey: .before)
+        try box.encode(after, forKey: .after)
+    }
 }
 
 /// Write Receipt for `cobble photos album <create|add|remove>`.
@@ -280,5 +360,35 @@ public struct PhotoAlbumWriteReceipt: Codable, Sendable, Equatable, Identifiable
         self.removedIds = removedIds
         self.notPresentIds = notPresentIds
         self.dryRun = dryRun
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case action, id, title, addedIds, alreadyPresentIds, removedIds, notPresentIds, dryRun
+    }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            action: try box.decode(String.self, forKey: .action),
+            id: try box.decode(String.self, forKey: .id),
+            title: try box.decode(String.self, forKey: .title),
+            addedIds: try box.decodeIfPresent([String].self, forKey: .addedIds) ?? [],
+            alreadyPresentIds: try box.decodeIfPresent([String].self, forKey: .alreadyPresentIds) ?? [],
+            removedIds: try box.decodeIfPresent([String].self, forKey: .removedIds) ?? [],
+            notPresentIds: try box.decodeIfPresent([String].self, forKey: .notPresentIds) ?? [],
+            dryRun: try box.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(action, forKey: .action)
+        try box.encode(id, forKey: .id)
+        try box.encode(title, forKey: .title)
+        if !addedIds.isEmpty { try box.encode(addedIds, forKey: .addedIds) }
+        if !alreadyPresentIds.isEmpty { try box.encode(alreadyPresentIds, forKey: .alreadyPresentIds) }
+        if !removedIds.isEmpty { try box.encode(removedIds, forKey: .removedIds) }
+        if !notPresentIds.isEmpty { try box.encode(notPresentIds, forKey: .notPresentIds) }
+        if dryRun { try box.encode(true, forKey: .dryRun) }
     }
 }

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 340" width="880" height="340" role="img" aria-labelledby="diagram-title diagram-desc">
   <title id="diagram-title">Cobblesmith single-JSON output contract and SmithRenderer channel routing</title>
-  <desc id="diagram-desc">Domain commands pass typed SmithPage or singleton models and --view summary or full into SmithRenderer, which emits one-item-per-line JSON lists or flat singletons on stdout with empty stderr, and writes structured fatal errors to stderr with zero stdout bytes.</desc>
+  <desc id="diagram-desc">Domain commands pass typed SmithPage or singleton models and --view summary or full into SmithRenderer, which emits one-item-per-line JSON lists or flat singletons on stdout with empty stderr, and writes structured fatal error JSON to stdout with non-zero exit codes.</desc>
   <style>
     :root {
       --bg: #f8fafc;
@@ -142,12 +142,12 @@
   <text x="558" y="191" class="mono">{"commit":"...","healthy":true,"permissions":{...}}</text>
   <text x="558" y="210" class="sub">doctor · authorize · stop-host · mail index (no results[])</text>
 
-  <!-- Right Bottom: Fatal Error on stderr -->
+  <!-- Right Bottom: Fatal Error on stdout -->
   <path d="M 452 222 L 534 282" class="lane-err" marker-end="url(#arr-err)" />
   <rect x="542" y="244" width="316" height="74" class="err-box" />
-  <text x="558" y="267" class="label">3. Fatal Abort (stderr, 0B stdout)</text>
-  <text x="558" y="287" class="mono">{"error":{"code":"not_found","version":"0.2.0",...}}</text>
-  <text x="558" y="305" class="sub">exit 1..4 or whole-command 5 · build stamp only here</text>
+  <text x="558" y="267" class="label">3. Fatal Abort (stdout, empty stderr)</text>
+  <text x="558" y="287" class="mono">{"error":{"code":"not_found","version":"0.1.0",...}}</text>
+  <text x="558" y="305" class="sub">exit 2..5 or 10 · includes version &amp; commit</text>
 
   <!-- Animated routing packets -->
   <circle cx="0" cy="0" r="4.5" class="pkt-list anim-list" />

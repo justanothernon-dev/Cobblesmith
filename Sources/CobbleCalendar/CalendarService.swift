@@ -238,10 +238,12 @@ public struct CalendarService: Sendable {
             id: OccurrenceResolver.id(for: record), title: record.title,
             start: CalendarReadWindow.timestamp(record.startDate, in: timeZone),
             end: CalendarReadWindow.timestamp(record.endDate, in: timeZone), allDay: record.allDay,
-            calendar: record.calendarTitle, calendarId: record.calendarId, source: record.source,
+            calendar: record.calendarTitle, calendarId: full ? record.calendarId : nil, source: record.source,
             location: record.location, notes: full ? record.notes : nil, url: full ? record.url : nil,
-            availability: record.availability?.rawValue, isRecurring: record.canonicalOccurrenceStart != nil,
-            alarms: record.alarms, recurrence: record.recurrence, organizer: record.organizer, attendees: attendees
+            availability: full ? record.availability?.rawValue : nil,
+            isRecurring: record.canonicalOccurrenceStart != nil,
+            alarms: full ? record.alarms : [], recurrence: full ? record.recurrence : nil,
+            organizer: full ? record.organizer : nil, attendees: full ? attendees : []
         )
     }
 }
