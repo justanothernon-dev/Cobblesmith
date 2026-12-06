@@ -11,27 +11,27 @@ public struct ReminderRecord: Codable, Sendable, Equatable {
     public let section: ReminderSectionSummary?
     public let parentId: String?
     public let parentTitle: String?
-    public let completed: Bool
+    public let completed: Bool?
     public let completionDate: String?
     public let dueDate: String?
     public let startDate: String?
-    public let allDay: Bool
+    public let allDay: Bool?
     public let priority: String?
-    public let flagged: Bool
-    public let urgent: Bool
+    public let flagged: Bool?
+    public let urgent: Bool?
     public let notes: String?
-    public let notesTruncated: Bool
+    public let notesTruncated: Bool?
     public let url: String?
-    public let richLinks: [String]
-    public let tags: [String]
-    public let subtasks: [ReminderSubtaskSummary]
-    public let openSubtaskCount: Int
-    public let earlyReminders: [ReminderEarlyAlertRecord]
-    public let alarms: [ReminderAlarmRecord]
+    public let richLinks: [String]?
+    public let tags: [String]?
+    public let subtasks: [ReminderSubtaskSummary]?
+    public let openSubtaskCount: Int?
+    public let earlyReminders: [ReminderEarlyAlertRecord]?
+    public let alarms: [ReminderAlarmRecord]?
     public let recurrence: ReminderRecurrenceRecord?
-    public let messagingHandles: [String]
+    public let messagingHandles: [String]?
     public let assignment: ReminderAssignmentRecord?
-    public let attachments: [ReminderAttachmentRecord]
+    public let attachments: [ReminderAttachmentRecord]?
     public let deepLink: String?
 
     public init(
@@ -74,27 +74,27 @@ public struct ReminderRecord: Codable, Sendable, Equatable {
         self.section = section
         self.parentId = parentId
         self.parentTitle = parentTitle
-        self.completed = completed
+        self.completed = completed ? true : nil
         self.completionDate = completionDate
         self.dueDate = dueDate
         self.startDate = startDate
-        self.allDay = allDay
-        self.priority = priority
-        self.flagged = flagged
-        self.urgent = urgent
+        self.allDay = allDay ? true : nil
+        self.priority = priority == "none" ? nil : priority
+        self.flagged = flagged ? true : nil
+        self.urgent = urgent ? true : nil
         self.notes = notes
-        self.notesTruncated = notesTruncated
+        self.notesTruncated = notesTruncated ? true : nil
         self.url = url
-        self.richLinks = richLinks
-        self.tags = tags
-        self.subtasks = subtasks
-        self.openSubtaskCount = openSubtaskCount
-        self.earlyReminders = earlyReminders
-        self.alarms = alarms
+        self.richLinks = richLinks.isEmpty ? nil : richLinks
+        self.tags = tags.isEmpty ? nil : tags
+        self.subtasks = subtasks.isEmpty ? nil : subtasks
+        self.openSubtaskCount = openSubtaskCount > 0 ? openSubtaskCount : nil
+        self.earlyReminders = earlyReminders.isEmpty ? nil : earlyReminders
+        self.alarms = alarms.isEmpty ? nil : alarms
         self.recurrence = recurrence
-        self.messagingHandles = messagingHandles
+        self.messagingHandles = messagingHandles.isEmpty ? nil : messagingHandles
         self.assignment = assignment
-        self.attachments = attachments
+        self.attachments = attachments.isEmpty ? nil : attachments
         self.deepLink = deepLink
     }
 }
@@ -109,11 +109,11 @@ public struct ReminderListRecord: Codable, Sendable, Equatable {
     public let groupTitle: String?
     public let color: String?
     public let emblem: String?
-    public let pinned: Bool
-    public let shared: Bool
+    public let pinned: Bool?
+    public let shared: Bool?
     public let openCount: Int
     public let completedCount: Int
-    public let sections: [ReminderSectionSummary]
+    public let sections: [ReminderSectionSummary]?
 
     public init(
         id: String,
@@ -138,11 +138,11 @@ public struct ReminderListRecord: Codable, Sendable, Equatable {
         self.groupTitle = groupTitle
         self.color = color
         self.emblem = emblem
-        self.pinned = pinned
-        self.shared = shared
+        self.pinned = pinned ? true : nil
+        self.shared = shared ? true : nil
         self.openCount = openCount
         self.completedCount = completedCount
-        self.sections = sections
+        self.sections = sections.isEmpty ? nil : sections
     }
 }
 
@@ -152,8 +152,8 @@ public struct ReminderGroupRecord: Codable, Sendable, Equatable {
     public let title: String
     public let account: String?
     public let accountId: String?
-    public let childListIds: [String]
-    public let childListTitles: [String]
+    public let childListIds: [String]?
+    public let childListTitles: [String]?
     public let openCount: Int
 
     public init(
@@ -169,8 +169,8 @@ public struct ReminderGroupRecord: Codable, Sendable, Equatable {
         self.title = title
         self.account = account
         self.accountId = accountId
-        self.childListIds = childListIds
-        self.childListTitles = childListTitles
+        self.childListIds = childListIds.isEmpty ? nil : childListIds
+        self.childListTitles = childListTitles.isEmpty ? nil : childListTitles
         self.openCount = openCount
     }
 }
@@ -197,7 +197,7 @@ public struct ReminderSmartListRecord: Codable, Sendable, Equatable {
     public let account: String?
     public let color: String?
     public let emblem: String?
-    public let pinned: Bool
+    public let pinned: Bool?
     public let filterEncoding: String?
     public let filterSummary: String?
 
@@ -220,7 +220,7 @@ public struct ReminderSmartListRecord: Codable, Sendable, Equatable {
         self.account = account
         self.color = color
         self.emblem = emblem
-        self.pinned = pinned
+        self.pinned = pinned ? true : nil
         self.filterEncoding = filterEncoding
         self.filterSummary = filterSummary
     }
@@ -235,8 +235,8 @@ public struct ReminderTemplateRecord: Codable, Sendable, Equatable {
     public let emblem: String?
     public let sectionCount: Int
     public let itemCount: Int
-    public let sections: [ReminderSectionSummary]
-    public let itemTitles: [String]
+    public let sections: [ReminderSectionSummary]?
+    public let itemTitles: [String]?
 
     public init(
         id: String,
@@ -256,8 +256,8 @@ public struct ReminderTemplateRecord: Codable, Sendable, Equatable {
         self.emblem = emblem
         self.sectionCount = sectionCount
         self.itemCount = itemCount
-        self.sections = sections
-        self.itemTitles = itemTitles
+        self.sections = sections.isEmpty ? nil : sections
+        self.itemTitles = itemTitles.isEmpty ? nil : itemTitles
     }
 }
 
@@ -294,16 +294,20 @@ public struct DeletedReminderRecord: Codable, Sendable, Equatable {
 }
 
 /// Export payload returned by `cobble reminders export`.
-public struct RemindersExportOutput: Sendable, Equatable {
+public struct RemindersExportOutput: Sendable {
     public let format: String
-    public let meta: RemindersMeta
-    public let records: [ReminderRecord]
+    public let page: SmithPage<RemindersOutcomeExtras, ReminderRecord>
     public let csvText: String?
 
-    public init(format: String, meta: RemindersMeta, records: [ReminderRecord], csvText: String? = nil) {
+    public var records: [ReminderRecord] { page.results }
+
+    public init(
+        format: String,
+        page: SmithPage<RemindersOutcomeExtras, ReminderRecord>,
+        csvText: String? = nil
+    ) {
         self.format = format
-        self.meta = meta
-        self.records = records
+        self.page = page
         self.csvText = csvText
     }
 }

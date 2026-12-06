@@ -13,14 +13,14 @@ public struct DoctorService: Sendable {
         self.registry = registry
     }
 
-    public func evaluate(executionMode: DoctorExecutionMode) throws -> DoctorReport {
+    public func evaluate(executionMode: DoctorExecutionMode, view: OutputView = .summary) throws -> DoctorReport {
         let snapshot = environment.inspectSnapshot(executionMode: executionMode)
         var permissions = snapshot.permissions
         let settingsTarget = executionMode == .permissionHost ? "Cobblesmith.app" : "the app that launched cobble"
         var remediations = permissions.baseManualSteps(for: settingsTarget, includeOnDemandAutomation: false)
         remediations.append(contentsOf: Self.snapshotRemediations(snapshot))
 
-        let collected = collectDomainState(executionMode: executionMode, permissions: &permissions)
+        let collected = collectDomainState(executionMode: executionMode, view: view, permissions: &permissions)
         remediations.append(contentsOf: collected.remediations)
 
         if !collected.probedKeys.contains("contacts"), permissions["contacts"] != nil {
@@ -36,7 +36,8 @@ public struct DoctorService: Sendable {
             permissions: permissions,
             domainDiagnostics: collected.domainDiagnostics,
             healthy: collected.allProbesHealthy && remediations.isEmpty,
-            remediations: remediations
+            remediations: remediations,
+            view: view
         )
     }
 
@@ -49,6 +50,7 @@ public struct DoctorService: Sendable {
 
     private func collectDomainState(
         executionMode: DoctorExecutionMode,
+        view: OutputView,
         permissions: inout PermissionSummary
     ) -> CollectedDomainState {
         var state = CollectedDomainState()
@@ -60,7 +62,7 @@ public struct DoctorService: Sendable {
                 state.remediations.append(contentsOf: probe.doctorRemediations)
             }
             guard let inspectDiagnostics = descriptor.inspectDiagnostics else { continue }
-            for diagnostic in inspectDiagnostics(executionMode, environment) {
+            for diagnostic in inspectDiagnostics(executionMode, environment, view) {
                 if let payload = diagnostic.payload { state.domainDiagnostics[diagnostic.key] = payload }
                 state.remediations.append(contentsOf: diagnostic.remediations)
             }
@@ -166,11 +168,25 @@ public struct AuthorizeService: Sendable {
         manualSteps.append(contentsOf: after.baseManualSteps(for: settingsTarget, includeOnDemandAutomation: true))
 
         return AuthorizeReport(
-            before: before,
-            after: after,
-            prompted: prompted,
+            permissions: after,
+            newlyGranted: Self.newlyGrantedKeys(before: before, after: after),
+            prompted: Self.promptedDomainNames(from: prompted),
             manualSteps: manualSteps
         )
+    }
+
+    private static func newlyGrantedKeys(before: PermissionSummary, after: PermissionSummary) -> [String] {
+        after.entries.compactMap { key, afterState in
+            afterState == "granted" && before[key] != "granted" ? key : nil
+        }.sorted()
+    }
+
+    private static func promptedDomainNames(from prompted: [String: Bool]) -> [String] {
+        let suffix = "Prompted"
+        return Array(Set(prompted.compactMap { key, wasPrompted -> String? in
+            guard wasPrompted else { return nil }
+            return key.hasSuffix(suffix) ? String(key.dropLast(suffix.count)) : key
+        })).sorted()
     }
 }
 

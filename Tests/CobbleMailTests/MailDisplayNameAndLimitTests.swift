@@ -50,26 +50,26 @@ struct MailDisplayNameAndLimitTests {
                                 resolver: ContactResolver(store: FixtureContactStore(cards: [])))
         reader.locate = { env.index }
 
-        guard case let .emails(_, fromName) = try reader.read(.search("from:Elena"), account: "personal",
+        guard case let .emails(fromName) = try reader.read(.search("from:Elena"), account: "personal",
                                                               allAccounts: false) else {
             Issue.record("Expected email results")
             return
         }
-        #expect(fromName.map(\.rowID) == [102, 101])
+        #expect(fromName.results.map(\.rowID) == [102, 101])
 
-        guard case let .emails(_, fromDomain) = try reader.read(.search("from:harbour.example"), account: "personal",
+        guard case let .emails(fromDomain) = try reader.read(.search("from:harbour.example"), account: "personal",
                                                                 allAccounts: false) else {
             Issue.record("Expected email results")
             return
         }
-        #expect(fromDomain.map(\.rowID) == [102, 101])
+        #expect(fromDomain.results.map(\.rowID) == [102, 101])
 
-        guard case let .emails(_, toName) = try reader.read(.search("to:Marcus"), account: "personal",
+        guard case let .emails(toName) = try reader.read(.search("to:Marcus"), account: "personal",
                                                             allAccounts: false) else {
             Issue.record("Expected email results")
             return
         }
-        #expect(toName.map(\.rowID) == [102])
+        #expect(toName.results.map(\.rowID) == [102])
     }
 
     @Test("from: display-name fallback works even when Contacts access is denied")
@@ -80,12 +80,12 @@ struct MailDisplayNameAndLimitTests {
                                 resolver: ContactResolver(store: FixtureContactStore(status: .denied)))
         reader.locate = { env.index }
 
-        guard case let .emails(_, matches) = try reader.read(.search("from:Elena"), account: "personal",
+        guard case let .emails(matches) = try reader.read(.search("from:Elena"), account: "personal",
                                                              allAccounts: false) else {
             Issue.record("Expected email results")
             return
         }
-        #expect(matches.map(\.rowID) == [102, 101])
+        #expect(matches.results.map(\.rowID) == [102, 101])
     }
 
     @Test("from: still rejects ambiguous Contact Cards without guessing")
@@ -113,15 +113,83 @@ struct MailDisplayNameAndLimitTests {
                                 resolver: ContactResolver(store: FixtureContactStore(cards: [])))
         reader.locate = { env.index }
 
-        guard case let .emails(_, limited) = try reader.read(.search(["from:Elena"], limit: 1), account: "personal",
+        guard case let .emails(limited) = try reader.read(.search(["from:Elena"], limit: 1), account: "personal",
                                                              allAccounts: false) else {
             Issue.record("Expected email results")
             return
         }
-        #expect(limited.map(\.rowID) == [102])
+        #expect(limited.results.map(\.rowID) == [102])
 
         #expect(throws: SmithError.self) {
             _ = try reader.read(.search(["from:Elena"], limit: 0), account: "personal", allAccounts: false)
         }
+    }
+
+    @Test("Mail search and threads cap at 25, respect --all, and reject invalid limits")
+    func cliListLimits() async throws {
+        let env = try makeFixture()
+        defer { env.fixture.cleanup() }
+        let inbox = try env.fixture.addMailbox(accountID: Self.accountID, path: "Archive")
+        let date = Date(timeIntervalSince1970: 1_783_000_000)
+        for number in 1...27 {
+            try env.fixture.addEmail(SyntheticEmailSpec(
+                subject: "Archive item \(number)", senderAddress: "archive@example.test", toAddresses: [],
+                dateReceived: date.addingTimeInterval(Double(number)), mailboxID: inbox,
+                conversationID: Int64(200 + number), writeEmlxFile: false
+            ))
+        }
+        try env.fixture.writeConfig(["mail": ["accounts": ["personal": ["accountId": Self.accountID]]]])
+        let harness = try await MailHostFixture.start(home: env.fixture.homeURL)
+        defer { harness.stop() }
+
+        for verb in ["search", "threads"] {
+            let command = ["mail", verb, "--account", "personal"]
+            let query = verb == "search" ? ["is:unread"] : []
+            let capped = try await harness.run(command + query, scopeToken: nil)
+            #expect(capped.exitCode == 0 && capped.stderr.isEmpty)
+            let cappedItems = try decodeResults(capped.stdout)
+            #expect(cappedItems.count == 25)
+
+            let all = try await harness.run(command + ["--limit", "1", "--all"] + query, scopeToken: nil)
+            #expect(all.exitCode == 0 && all.stderr.isEmpty)
+            let allItems = try decodeResults(all.stdout)
+            #expect(allItems.count == 30)
+            if verb == "threads" {
+                #expect(allItems.first?["threadId"] as? String == "227")
+            } else {
+                #expect(allItems.first?["subject"] as? String == "Archive item 27")
+                #expect(allItems.first?["recipients"] == nil)
+            }
+
+            let invalid = try await harness.run(command + ["--limit", "0", "--all"] + query, scopeToken: nil)
+            #expect(invalid.exitCode == SmithExitCode.usageError.rawValue)
+            #expect((try decodeError(invalid.stdout))["message"] is String)
+        }
+    }
+
+    @Test("The newest Email can keep the index fresh through exactly 3600 seconds")
+    func freshnessUsesNewestEmailAtThreshold() throws {
+        let env = try makeFixture()
+        defer { env.fixture.cleanup() }
+        let newest = Date(timeIntervalSince1970: 1_782_000_300)
+        for suffix in ["", "-wal"] {
+            try FileManager.default.setAttributes([.modificationDate: newest.addingTimeInterval(-600)],
+                                                  ofItemAtPath: env.index.url.path + suffix)
+        }
+        var reader = MailReader(config: env.config, rule: nil,
+                                resolver: ContactResolver(store: FixtureContactStore(cards: [])),
+                                now: { newest.addingTimeInterval(3_600) })
+        reader.locate = { env.index }
+        let operation = MailOperation.search("subject:no-match")
+        let fresh = try reader.read(operation, account: "personal", allAccounts: false).render()
+        #expect(fresh.stdout == Data("{\"results\":[]}\n".utf8))
+
+        reader.now = { newest.addingTimeInterval(3_601) }
+        let stale = try reader.read(operation, account: "personal", allAccounts: false).render()
+        let root = try decodeMailResponse(try #require(String(data: stale.stdout, encoding: .utf8)))
+        #expect(stale.exitCode == 0 && stale.stderr.isEmpty)
+        #expect(root["syncedAt"] as? String == newest.ISO8601Format())
+        #expect(root["newestDateReceived"] as? String == newest.ISO8601Format())
+        #expect(root["warnings"] as? [String] == ["Mail index last updated at \(newest.ISO8601Format()) (>1h ago)."])
     }
 }

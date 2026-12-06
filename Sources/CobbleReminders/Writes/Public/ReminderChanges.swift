@@ -25,8 +25,12 @@ struct ReminderReceiptDraft: Sendable {
 /// Field diffs reported on Reminder Write Receipts.
 enum ReminderChanges {
     static func completion(_ requested: Bool, before: ReminderRecord, saved: ReminderRecord) -> [ReminderFieldChange] {
-        if saved.completed == requested {
-            return [.init(field: "completed", before: String(before.completed), after: String(saved.completed))]
+        if (saved.completed == true) == requested {
+            return [.init(
+                field: "completed",
+                before: String(before.completed == true),
+                after: String(saved.completed == true)
+            )]
         }
         return [
             ReminderFieldChange(field: "due", before: before.dueDate, after: saved.dueDate),
@@ -54,10 +58,11 @@ enum ReminderChanges {
         add("due", before.dueDate, spec.due?.formatted, when: spec.due != nil || spec.clearDue)
         add("start", before.startDate, spec.start?.formatted, when: spec.start != nil || spec.clearStart)
         add("priority", before.priority, spec.priority, when: spec.priority != nil)
-        let oldAlarms = before.alarms.filter { $0.kind != "location" }.map(describe).joined(separator: "; ")
+        let beforeAlarms = before.alarms ?? []
+        let oldAlarms = beforeAlarms.filter { $0.kind != "location" }.map(describe).joined(separator: "; ")
         add("alarms", oldAlarms, spec.replaceDateAlarms.map { $0.map(describe).joined(separator: "; ") },
             when: spec.replaceDateAlarms != nil || spec.clearAlarms)
-        let oldPlace = before.alarms.first { $0.kind == "location" }.map(describe)
+        let oldPlace = beforeAlarms.first { $0.kind == "location" }.map(describe)
         add("location", oldPlace, spec.replaceLocationAlarm.map(describe),
             when: spec.replaceLocationAlarm != nil || spec.clearLocation)
         add("repeat", before.recurrence.map(RemindersChecks.describe), spec.recurrence.map(RemindersChecks.describe),
@@ -89,21 +94,23 @@ enum ReminderChanges {
         before: ReminderRecord
     ) -> [ReminderFieldChange] {
         guard let plan else { return [] }
+        let beforeTags = before.tags ?? []
+        let beforeLinks = before.richLinks ?? []
         let entries: [ReminderFieldChange?] = [
-            diff("flagged", String(before.flagged), plan.flagged.map(String.init), when: plan.flagged != nil),
-            diff("urgent", String(before.urgent), plan.urgent.map(String.init), when: plan.urgent != nil),
-            diff("earlyReminder", before.earlyReminders.first?.label, plan.earlyReminder,
+            diff("flagged", String(before.flagged == true), plan.flagged.map(String.init), when: plan.flagged != nil),
+            diff("urgent", String(before.urgent == true), plan.urgent.map(String.init), when: plan.urgent != nil),
+            diff("earlyReminder", (before.earlyReminders ?? []).first?.label, plan.earlyReminder,
                  when: plan.earlyReminder != nil || plan.clearEarlyReminder),
             diff("section", before.section?.title ?? before.section?.id, plan.sectionId,
                  when: plan.sectionId != nil || plan.clearSection),
             diff("parent", before.parentId, plan.parentId, when: plan.parentId != nil || plan.promoteToTopLevel),
-            diff("tags", joined(before.tags), previewTags(plan, before: before.tags), when: hasTagEdit(plan)),
-            diff("urls", joined(before.richLinks), previewURLs(plan, before: before.richLinks), when: hasURLEdit(plan)),
+            diff("tags", joined(beforeTags), previewTags(plan, before: beforeTags), when: hasTagEdit(plan)),
+            diff("urls", joined(beforeLinks), previewURLs(plan, before: beforeLinks), when: hasURLEdit(plan)),
             diff("images", nil, "\(plan.imagePaths.count) image(s)", when: !plan.imagePaths.isEmpty),
             diff("subtasks", nil, "\(plan.subtasks.count) subtask(s)", when: !plan.subtasks.isEmpty),
             diff("assign", before.assignment?.assigneeId, plan.assignShareeId,
                  when: plan.assignShareeId != nil || plan.clearAssignment),
-            diff("messagingContact", joined(before.messagingHandles), contact,
+            diff("messagingContact", joined(before.messagingHandles ?? []), contact,
                  when: contact != nil || plan.clearMessagingContact)
         ]
         return entries.compactMap { $0 }

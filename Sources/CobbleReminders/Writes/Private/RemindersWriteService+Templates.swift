@@ -7,7 +7,7 @@ extension RemindersWriteService {
         fromList: String,
         account: String? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         let name = try RemindersChecks.title(title)
         let writes = publicWrites
         try await writes.requireAccess()
@@ -24,7 +24,7 @@ extension RemindersWriteService {
         newListTitle: String,
         account: String? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         let name = try RemindersChecks.title(newListTitle)
         let writes = publicWrites
         try writes.policy.requireAllowed(.init(id: "", title: name, account: account))
@@ -37,7 +37,7 @@ extension RemindersWriteService {
         }
     }
 
-    public func deleteTemplate(target: String, dryRun: Bool = false) async throws -> RemindersWriteOutput {
+    public func deleteTemplate(target: String, dryRun: Bool = false) async throws -> RemindersWritePage {
         try await publicWrites.container("template delete", capability: .templates,
                                           dryRun: dryRun) { store, result in
             let row = try RemindersPublicWriteCoordinator.match(
@@ -52,7 +52,7 @@ extension RemindersWriteService {
         toList: String,
         account: String? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         guard let uuid = RemindersIdentifier.normalizeUUID(id) else {
             throw RemindersChecks.usage("invalid_identifier", "Supply the deleted Reminder UUID.")
         }

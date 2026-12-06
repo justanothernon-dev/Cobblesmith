@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 340" width="880" height="340" role="img" aria-labelledby="diagram-title diagram-desc">
+  <title id="diagram-title">Cobblesmith single-JSON output contract and SmithRenderer channel routing</title>
+  <desc id="diagram-desc">Domain commands pass typed SmithPage or singleton models and --view summary or full into SmithRenderer, which emits one-item-per-line JSON lists or flat singletons on stdout with empty stderr, and writes structured fatal error JSON to stdout with non-zero exit codes.</desc>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+      --list: #0284c7;
+      --list-bg: #f0f9ff;
+      --list-border: #7dd3fc;
+      --single: #059669;
+      --single-bg: #ecfdf5;
+      --single-border: #6ee7b7;
+      --err: #dc2626;
+      --err-bg: #fef2f2;
+      --err-border: #fca5a5;
+      --code-bg: #f1f5f9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --border: #334155;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --list: #38bdf8;
+        --list-bg: #082f49;
+        --list-border: #0284c7;
+        --single: #34d399;
+        --single-bg: #064e3b;
+        --single-border: #059669;
+        --err: #f87171;
+        --err-bg: #450a0a;
+        --err-border: #dc2626;
+        --code-bg: #020617;
+      }
+    }
+    .canvas { fill: var(--bg); rx: 12px; }
+    .box { fill: var(--card); stroke: var(--border); stroke-width: 1.5; rx: 8px; }
+    .list-box { fill: var(--list-bg); stroke: var(--list-border); stroke-width: 1.5; rx: 8px; }
+    .single-box { fill: var(--single-bg); stroke: var(--single-border); stroke-width: 1.5; rx: 8px; }
+    .err-box { fill: var(--err-bg); stroke: var(--err-border); stroke-width: 1.5; rx: 8px; }
+    .pill { fill: var(--code-bg); stroke: var(--border); stroke-width: 1; rx: 5px; }
+    .label { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--text); font-size: 13px; font-weight: 600; }
+    .sub { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--muted); font-size: 11.2px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: var(--text); font-size: 11px; }
+    .lane-in { stroke: var(--muted); stroke-width: 1.8; fill: none; }
+    .lane-list { stroke: var(--list); stroke-width: 2; fill: none; }
+    .lane-single { stroke: var(--single); stroke-width: 2; fill: none; }
+    .lane-err { stroke: var(--err); stroke-width: 2; fill: none; }
+    .pkt-list { fill: var(--list); }
+    .pkt-single { fill: var(--single); }
+    .pkt-err { fill: var(--err); }
+    @keyframes routeList {
+      0%, 8% { transform: translate(452px, 118px); opacity: 0; }
+      18% { opacity: 1; }
+      72% { transform: translate(536px, 76px); opacity: 1; }
+      84%, 100% { transform: translate(536px, 76px); opacity: 0; }
+    }
+    @keyframes routeSingle {
+      0%, 28% { transform: translate(452px, 170px); opacity: 0; }
+      38% { opacity: 1; }
+      84% { transform: translate(536px, 190px); opacity: 1; }
+      94%, 100% { transform: translate(536px, 190px); opacity: 0; }
+    }
+    @keyframes routeErr {
+      0%, 48% { transform: translate(452px, 222px); opacity: 0; }
+      58% { opacity: 1; }
+      92% { transform: translate(536px, 282px); opacity: 1; }
+      100% { transform: translate(536px, 282px); opacity: 0; }
+    }
+    .anim-list { animation: routeList 5.4s ease-in-out infinite; }
+    .anim-single { animation: routeSingle 5.4s ease-in-out infinite; }
+    .anim-err { animation: routeErr 5.4s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .anim-list, .anim-single, .anim-err { animation: none; opacity: 0; }
+    }
+  </style>
+
+  <defs>
+    <marker id="arr-in" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted)" />
+    </marker>
+    <marker id="arr-list" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--list)" />
+    </marker>
+    <marker id="arr-single" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--single)" />
+    </marker>
+    <marker id="arr-err" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--err)" />
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="880" height="340" class="canvas" />
+
+  <!-- Left: Domain Services + View Selection -->
+  <rect x="22" y="44" width="204" height="252" class="box" />
+  <text x="38" y="70" class="label">Domain Services &amp; CLI</text>
+  <text x="38" y="89" class="sub">Unified detail &amp; native types</text>
+  <rect x="38" y="104" width="172" height="58" class="pill" />
+  <text x="48" y="123" class="mono">--view summary | full</text>
+  <text x="48" y="140" class="sub">Lists default summary</text>
+  <text x="48" y="154" class="sub">Lookups default full</text>
+  <rect x="38" y="174" width="172" height="54" class="pill" />
+  <text x="48" y="193" class="mono">Bool? vs Bool</text>
+  <text x="48" y="211" class="sub">No global tree compaction</text>
+  <rect x="38" y="240" width="172" height="42" class="pill" />
+  <text x="48" y="258" class="mono">cobble schema [--view]</text>
+  <text x="48" y="274" class="sub">Draft 2020-12 contract</text>
+
+  <path d="M 226 170 L 268 170" class="lane-in" marker-end="url(#arr-in)" />
+
+  <!-- Center: SmithRenderer -->
+  <rect x="276" y="82" width="176" height="176" class="box" />
+  <text x="292" y="108" class="label">SmithRenderer</text>
+  <text x="292" y="127" class="sub">Single rendering boundary</text>
+  <rect x="292" y="142" width="144" height="98" class="pill" />
+  <text x="302" y="162" class="mono">SmithOutcome</text>
+  <text x="302" y="180" class="mono">SmithPage&lt;E, T&gt;</text>
+  <text x="302" y="199" class="sub">Sorted keys, ISO-8601</text>
+  <text x="302" y="215" class="sub">Owns exit code 0 / 5</text>
+  <text x="302" y="231" class="sub">Empty stderr on 0 &amp; 5</text>
+
+  <!-- Right Top: One-Item-Per-Line Lists & Writes -->
+  <path d="M 452 118 L 534 76" class="lane-list" marker-end="url(#arr-list)" />
+  <rect x="542" y="22" width="316" height="114" class="list-box" />
+  <text x="558" y="45" class="label">1. List, Lookup &amp; Write Page (stdout)</text>
+  <text x="558" y="64" class="mono">{"total":12,"warnings":[...],"results":[</text>
+  <text x="558" y="81" class="mono">  {"id":"1",...},</text>
+  <text x="558" y="98" class="mono">  {"id":"2",...}</text>
+  <text x="558" y="114" class="mono">]}</text>
+  <text x="615" y="114" class="sub">exit 0 (clean/warn) · exit 5 (partial batch)</text>
+
+  <!-- Right Middle: Flat Singletons -->
+  <path d="M 452 170 L 534 190" class="lane-single" marker-end="url(#arr-single)" />
+  <rect x="542" y="148" width="316" height="84" class="single-box" />
+  <text x="558" y="171" class="label">2. Flat Singleton (stdout, exit 0)</text>
+  <text x="558" y="191" class="mono">{"commit":"...","healthy":true,"permissions":{...}}</text>
+  <text x="558" y="210" class="sub">doctor · authorize · stop-host · mail index (no results[])</text>
+
+  <!-- Right Bottom: Fatal Error on stdout -->
+  <path d="M 452 222 L 534 282" class="lane-err" marker-end="url(#arr-err)" />
+  <rect x="542" y="244" width="316" height="74" class="err-box" />
+  <text x="558" y="267" class="label">3. Fatal Abort (stdout, empty stderr)</text>
+  <text x="558" y="287" class="mono">{"error":{"code":"not_found","version":"0.1.0",...}}</text>
+  <text x="558" y="305" class="sub">exit 2..5 or 10 · includes version &amp; commit</text>
+
+  <!-- Animated routing packets -->
+  <circle cx="0" cy="0" r="4.5" class="pkt-list anim-list" />
+  <circle cx="0" cy="0" r="4.5" class="pkt-single anim-single" />
+  <circle cx="0" cy="0" r="4.5" class="pkt-err anim-err" />
+</svg>

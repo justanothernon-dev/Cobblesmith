@@ -82,7 +82,7 @@ struct DiarizationAcceptanceTests {
 
         let diarizedItem = try await service.transcribeFile(
             at: wavURL,
-            options: TranscriptionOptions(includeWords: true, diarize: true)
+            options: TranscriptionOptions(includeWords: true, diarize: true, view: .full)
         )
         let diarizedJSON = try encodeEnvelope(diarizedItem)
         let diarizedRaw = try #require(String(data: diarizedJSON, encoding: .utf8))
@@ -139,7 +139,7 @@ struct DiarizationAcceptanceTests {
     }
 
     private func encodeEnvelope(_ item: TranscriptionResultItem) throws -> Data {
-        try SmithJSON.encode(SmithResponseEnvelope(meta: SmithMeta(command: "transcribe"), results: [item]))
+        try SmithRenderer.renderList(SmithPage(results: [item])).stdout
     }
 }
 

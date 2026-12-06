@@ -84,7 +84,7 @@ public struct ContactsCompactCard: Codable, Sendable, Equatable, Identifiable {
     public let familyName: String
     public let nickname: String
     public let organizationName: String
-    public internal(set) var phones: [ContactsLabeledPhone]
+    public let phones: [ContactsLabeledPhone]
     public let emails: [ContactsLabeledValue]
 
     public init(
@@ -203,46 +203,12 @@ public struct ContactsDuplicateGroup: Codable, Sendable, Equatable {
     }
 }
 
-/// Response metadata emitted by `cobble contacts` subcommands.
-public struct ContactsMeta: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = ["truncated", "deleted"]
-    public static let preservedEmptyArrayKeys: Set<String> = ["changedFields"]
-    public let command: String
-    public let version: String?
-    public let commit: String?
-    public let contactsAccess: String?
-    public let query: String?
-    public let total: Int?
-    public let truncated: Bool?
-    public let nextCursor: String?
+/// Extra outcome field emitted by `cobble contacts duplicates`.
+public struct ContactsOutcomeExtras: SmithDomainOutcomeExtras, Codable {
     public let cardsScanned: Int?
-    public let warnings: [String]
-    public let dryRun: Bool
 
-    public init(
-        command: String,
-        version: String? = SmithCore.version,
-        commit: String? = SmithCore.buildCommit,
-        contactsAccess: String? = nil,
-        query: String? = nil,
-        total: Int? = nil,
-        truncated: Bool? = nil,
-        nextCursor: String? = nil,
-        cardsScanned: Int? = nil,
-        warnings: [String] = [],
-        dryRun: Bool = false
-    ) {
-        self.command = command
-        self.version = version
-        self.commit = commit
-        self.contactsAccess = contactsAccess
-        self.query = query
-        self.total = total
-        self.truncated = truncated
-        self.nextCursor = nextCursor
+    public init(cardsScanned: Int? = nil) {
         self.cardsScanned = cardsScanned
-        self.warnings = warnings
-        self.dryRun = dryRun
     }
 }
 
@@ -251,44 +217,30 @@ public struct ContactsFindOptions: Sendable, Equatable {
     public let limit: Int?
     public let cursor: String?
     public let all: Bool
+    public let view: OutputView
 
-    public init(limit: Int? = nil, cursor: String? = nil, all: Bool = false) {
+    public init(limit: Int? = nil, cursor: String? = nil, all: Bool = false, view: OutputView = .summary) {
         self.limit = limit
         self.cursor = cursor
         self.all = all
-    }
-}
-
-/// Output envelope for Contacts read commands.
-public struct ContactsReadOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable {
-    public let meta: ContactsMeta
-    public let results: [Item]
-    public let exitCode: SmithExitCode
-
-    public init(meta: ContactsMeta, results: [Item], exitCode: SmithExitCode = .success) {
-        self.meta = meta
-        self.results = results
-        self.exitCode = exitCode
+        self.view = view
     }
 }
 
 /// Structured result emitted by `cobble contacts update` (before/after diff on dry-run; verified card on commit).
 public struct ContactsUpdateReceipt: Codable, Sendable, Equatable {
     public let id: String
-    public let dryRun: Bool
     public let changedFields: [String]
     public let before: ContactsFullCard
     public let after: ContactsFullCard
 
     public init(
         id: String,
-        dryRun: Bool = false,
         changedFields: [String],
         before: ContactsFullCard,
         after: ContactsFullCard
     ) {
         self.id = id
-        self.dryRun = dryRun
         self.changedFields = changedFields
         self.before = before
         self.after = after
@@ -299,18 +251,25 @@ public struct ContactsUpdateReceipt: Codable, Sendable, Equatable {
 public struct ContactsDeleteReceipt: Codable, Sendable, Equatable {
     public let id: String
     public let displayName: String
-    public let dryRun: Bool
     public let deleted: Bool
 
-    public init(id: String, displayName: String, dryRun: Bool = false, deleted: Bool) {
+    public init(id: String, displayName: String, deleted: Bool) {
         self.id = id
         self.displayName = displayName
-        self.dryRun = dryRun
         self.deleted = deleted
     }
 }
 
 extension ContactsCompactCard {
+    func projected(view: OutputView, phones: [ContactsLabeledPhone]) -> Self {
+        let full = view == .full
+        return Self(
+            id: id, displayName: displayName, givenName: full ? givenName : "", familyName: full ? familyName : "",
+            nickname: nickname, organizationName: organizationName,
+            phones: full ? phones : phones.map(\.withoutRedundantValue), emails: emails
+        )
+    }
+
     init(_ card: ContactCard) {
         self.init(
             id: card.id, displayName: card.displayName, givenName: card.givenName, familyName: card.familyName,
@@ -320,5 +279,20 @@ extension ContactsCompactCard {
             },
             emails: card.labeledEmails.map { ContactsLabeledValue(label: $0.label, value: $0.value) }
         )
+    }
+}
+
+extension ContactsFullCard {
+    var summary: Self {
+        Self(
+            id: id, displayName: displayName, nickname: nickname, organizationName: organizationName,
+            phones: phones.map(\.withoutRedundantValue), emails: emails
+        )
+    }
+}
+
+private extension ContactsLabeledPhone {
+    var withoutRedundantValue: Self {
+        value == normalized ? Self(label: label, value: "", normalized: normalized) : self
     }
 }

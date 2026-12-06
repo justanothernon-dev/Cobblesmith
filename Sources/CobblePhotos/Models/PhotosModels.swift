@@ -27,64 +27,19 @@ public struct PhotoLibraryInfo: Codable, Sendable, Equatable {
     }
 }
 
-/// Envelope metadata emitted by `cobble photos` subcommands.
-public struct PhotosMeta: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = [
-        "isSystemLibrary", "isBurstPick", "exists", "degraded", "dryRun", "retrySafe",
-        "flashFired", "downloadedFromCloud", "isShared"
-    ]
-    public static let preservedEmptyArrayKeys: Set<String> = ["results"]
-    public let command: String
-    public let version: String?
-    public let commit: String?
+/// A rendered-ready Photos page: shared run outcome plus `PhotosOutcomeExtras`.
+public typealias PhotosResult<Item: Encodable & Sendable> = SmithPage<PhotosOutcomeExtras, Item>
+
+/// Photos-specific line-1 outcome keys merged beside `SmithOutcome`.
+public struct PhotosOutcomeExtras: SmithDomainOutcomeExtras, Codable {
+    /// Set only when a read targets an explicit non-system `--library`; `nil` for the System Photo Library.
     public let libraryPath: String?
-    public let isSystemLibrary: Bool?
-    public let total: Int?
-    public let nextCursor: String?
-    public let warnings: [String]
-    public let dryRun: Bool
+    /// Set on `photos duplicates`.
     public let totalReclaimableBytes: Int64?
 
-    public init(
-        command: String,
-        version: String? = SmithCore.version,
-        commit: String? = SmithCore.buildCommit,
-        libraryPath: String? = nil,
-        isSystemLibrary: Bool? = nil,
-        total: Int? = nil,
-        nextCursor: String? = nil,
-        warnings: [String] = [],
-        dryRun: Bool = false,
-        totalReclaimableBytes: Int64? = nil
-    ) {
-        self.command = command
-        self.version = version
-        self.commit = commit
+    public init(libraryPath: String? = nil, totalReclaimableBytes: Int64? = nil) {
         self.libraryPath = libraryPath
-        self.isSystemLibrary = isSystemLibrary
-        self.total = total
-        self.nextCursor = nextCursor
-        self.warnings = warnings
-        self.dryRun = dryRun
         self.totalReclaimableBytes = totalReclaimableBytes
-    }
-}
-
-/// Typed output returned by `PhotosService` operations.
-public struct PhotosOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable {
-    public let meta: PhotosMeta
-    package var preservedFalseKeys: Set<String> {
-        ["isSystemLibrary", "isBurstPick", "exists", "degraded", "dryRun", "retrySafe",
-         "flashFired", "downloadedFromCloud", "isShared"]
-    }
-
-    public let results: [Item]
-    public let exitCode: SmithExitCode
-
-    public init(meta: PhotosMeta, results: [Item], exitCode: SmithExitCode = .success) {
-        self.meta = meta
-        self.results = results
-        self.exitCode = exitCode
     }
 }
 
@@ -148,6 +103,13 @@ public struct PhotoAlbumInfo: Codable, Sendable, Equatable, Identifiable {
     public let participants: [PhotoShareParticipant]
     public let commentCount: Int?
     public let likeCount: Int?
+    /// Detail level used when encoding; `summary` omits `folderPath` and `participants`.
+    public var view: OutputView = .summary
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, kind, folderPath, path, assetCount, startDate, endDate, owner, participants
+        case commentCount, likeCount
+    }
 
     public init(
         id: String,
@@ -181,6 +143,45 @@ public struct PhotoAlbumInfo: Codable, Sendable, Equatable, Identifiable {
         self.participants = participants
         self.commentCount = commentCount
         self.likeCount = likeCount
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        id = try fields.decode(String.self, forKey: .id)
+        title = try fields.decode(String.self, forKey: .title)
+        kind = try fields.decode(PhotoAlbumKind.self, forKey: .kind)
+        folderPath = try fields.decodeIfPresent(String.self, forKey: .folderPath)
+        path = try fields.decode(String.self, forKey: .path)
+        assetCount = try fields.decode(Int.self, forKey: .assetCount)
+        startDate = try fields.decodeIfPresent(Date.self, forKey: .startDate)
+        endDate = try fields.decodeIfPresent(Date.self, forKey: .endDate)
+        owner = try fields.decodeIfPresent(String.self, forKey: .owner)
+        participants = try fields.decodeIfPresent([PhotoShareParticipant].self, forKey: .participants) ?? []
+        commentCount = try fields.decodeIfPresent(Int.self, forKey: .commentCount)
+        likeCount = try fields.decodeIfPresent(Int.self, forKey: .likeCount)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(id, forKey: .id)
+        try fields.encode(title, forKey: .title)
+        try fields.encode(kind, forKey: .kind)
+        try fields.encode(path, forKey: .path)
+        try fields.encode(assetCount, forKey: .assetCount)
+        try fields.encodeIfPresent(startDate, forKey: .startDate)
+        try fields.encodeIfPresent(endDate, forKey: .endDate)
+        try fields.encodeIfPresent(owner, forKey: .owner)
+        try fields.encodeIfPresent(commentCount, forKey: .commentCount)
+        try fields.encodeIfPresent(likeCount, forKey: .likeCount)
+        guard view == .full else { return }
+        try fields.encodeIfPresent(folderPath, forKey: .folderPath)
+        if !participants.isEmpty { try fields.encode(participants, forKey: .participants) }
+    }
+
+    public func with(view: OutputView) -> Self {
+        var copy = self
+        copy.view = view
+        return copy
     }
 }
 
@@ -222,8 +223,16 @@ public struct PhotoAssetSummary: Codable, Sendable, Equatable, Identifiable {
     public let burstCount: Int?
     public let location: PhotoCoordinate?
     public let scope: PhotoAssetScope
-    public let isShared: Bool
     public let originalFileSize: Int64?
+    /// Detail level used when encoding; `summary` omits `uti`, `keywords`, `rating`, `isHidden`,
+    /// `burstCount` and `location`.
+    public var view: OutputView = .summary
+
+    enum CodingKeys: String, CodingKey {
+        case id, filename, originalFilename, mediaKind, uti, subtypes, creationDate, width, height, duration
+        case title, caption, keywords, rating, isFavorite, isHidden, isEdited, isBurst, burstCount, location
+        case scope, originalFileSize
+    }
 
     public init(
         id: String,
@@ -270,8 +279,13 @@ public struct PhotoAssetSummary: Codable, Sendable, Equatable, Identifiable {
         self.burstCount = burstCount
         self.location = location
         self.scope = scope
-        self.isShared = scope.isShared
         self.originalFileSize = originalFileSize
+    }
+
+    public func with(view: OutputView) -> Self {
+        var copy = self
+        copy.view = view
+        return copy
     }
 }
 extension PhotoAssetSummary {
@@ -282,32 +296,68 @@ extension PhotoAssetSummary {
         originalFilename = try fields.decodeIfPresent(String.self, forKey: .originalFilename)
         mediaKind = try fields.decode(String.self, forKey: .mediaKind)
         uti = try fields.decodeIfPresent(String.self, forKey: .uti)
-        subtypes = try fields.decode([String].self, forKey: .subtypes)
+        subtypes = try fields.decodeIfPresent([String].self, forKey: .subtypes) ?? []
         creationDate = try fields.decodeIfPresent(Date.self, forKey: .creationDate)
         width = try fields.decodeIfPresent(Int.self, forKey: .width)
         height = try fields.decodeIfPresent(Int.self, forKey: .height)
         duration = try fields.decodeIfPresent(Double.self, forKey: .duration)
         title = try fields.decodeIfPresent(String.self, forKey: .title)
         caption = try fields.decodeIfPresent(String.self, forKey: .caption)
-        keywords = try fields.decode([String].self, forKey: .keywords)
+        keywords = try fields.decodeIfPresent([String].self, forKey: .keywords) ?? []
         rating = try fields.decodeIfPresent(Int.self, forKey: .rating)
-        isFavorite = try fields.decode(Bool.self, forKey: .isFavorite)
-        isHidden = try fields.decode(Bool.self, forKey: .isHidden)
-        isEdited = try fields.decode(Bool.self, forKey: .isEdited)
-        isBurst = try fields.decode(Bool.self, forKey: .isBurst)
+        isFavorite = try fields.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
+        isHidden = try fields.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
+        isEdited = try fields.decodeIfPresent(Bool.self, forKey: .isEdited) ?? false
+        isBurst = try fields.decodeIfPresent(Bool.self, forKey: .isBurst) ?? false
         burstCount = try fields.decodeIfPresent(Int.self, forKey: .burstCount)
         location = try fields.decodeIfPresent(PhotoCoordinate.self, forKey: .location)
         scope = try fields.decodeIfPresent(PhotoAssetScope.self, forKey: .scope) ?? .personal
-        isShared = try fields.decodeIfPresent(Bool.self, forKey: .isShared) ?? scope.isShared
         originalFileSize = try fields.decodeIfPresent(Int64.self, forKey: .originalFileSize)
+        view = uti != nil || location != nil || !keywords.isEmpty ? .full : .summary
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(id, forKey: .id)
+        try fields.encode(filename, forKey: .filename)
+        if let originalFilename, !originalFilename.isEmpty, originalFilename != filename {
+            try fields.encode(originalFilename, forKey: .originalFilename)
+        }
+        try fields.encode(mediaKind, forKey: .mediaKind)
+        if !subtypes.isEmpty { try fields.encode(subtypes, forKey: .subtypes) }
+        try fields.encodeIfPresent(creationDate, forKey: .creationDate)
+        try fields.encodeIfPresent(width, forKey: .width)
+        try fields.encodeIfPresent(height, forKey: .height)
+        if let duration, duration > 0 { try fields.encode(duration, forKey: .duration) }
+        try fields.encodeIfPresent(nonEmpty(title), forKey: .title)
+        try fields.encodeIfPresent(nonEmpty(caption), forKey: .caption)
+        if isFavorite { try fields.encode(true, forKey: .isFavorite) }
+        if isEdited { try fields.encode(true, forKey: .isEdited) }
+        if isBurst { try fields.encode(true, forKey: .isBurst) }
+        if scope != .personal { try fields.encode(scope, forKey: .scope) }
+        try fields.encodeIfPresent(originalFileSize, forKey: .originalFileSize)
+        guard view == .full else { return }
+        try fields.encodeIfPresent(nonEmpty(uti), forKey: .uti)
+        if !keywords.isEmpty { try fields.encode(keywords, forKey: .keywords) }
+        try fields.encodeIfPresent(rating, forKey: .rating)
+        if isHidden { try fields.encode(true, forKey: .isHidden) }
+        try fields.encodeIfPresent(burstCount, forKey: .burstCount)
+        try fields.encodeIfPresent(location, forKey: .location)
     }
 
     init(row: PhotoSQLRow) throws {
         guard let uuid = row.string("ZUUID"), let filename = row.string("ZFILENAME"),
-              let scope = row.string("assetScope").flatMap(PhotoAssetScope.init(rawValue:)),
-              let json = row.string("keywords"),
-              let keywords = try? JSONDecoder().decode([String].self, from: Data(json.utf8)) else {
+              let scope = row.string("assetScope").flatMap(PhotoAssetScope.init(rawValue:)) else {
             throw PhotosSchemaResolver.unsupported("Could not decode Media Asset metadata.")
+        }
+        let keywords: [String]
+        if let json = row.string("keywords") {
+            guard let decoded = try? JSONDecoder().decode([String].self, from: Data(json.utf8)) else {
+                throw PhotosSchemaResolver.unsupported("Could not decode Media Asset metadata.")
+            }
+            keywords = decoded
+        } else {
+            keywords = []
         }
         let mediaKind = switch row.integer("ZKIND") {
         case 0: "image"

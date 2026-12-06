@@ -29,8 +29,7 @@ enum WatchInboxItem: Sendable {
 
 /// One NDJSON line. `replayed` is `true` on a replayed Message and a count on `ready`; `message` is the
 /// Message on Message events and the explanation on `warning`.
-struct WatchFrame: Encodable, SmithJSONModel {
-    static let preservedFalseKeys: Set<String> = ["unread", "muted", "pinned"]
+struct WatchFrame: Encodable {
     enum Value: Encodable {
         case flag(Bool)
         case count(Int)
@@ -90,12 +89,16 @@ final class WatchStopFlag: @unchecked Sendable {
 }
 
 enum WatchFrameMapper {
-    static func messageItem(_ message: EngineMessageSnapshot, readEngine: any MessagesReadEngine) -> MessageItem {
+    static func messageItem(
+        _ message: EngineMessageSnapshot, readEngine: any MessagesReadEngine, names: [String: String]
+    ) -> MessageItem {
         MessageItem(
             id: message.id, timestamp: MessagesFormatting.timestampString(message.timestamp),
-            sender: message.senderHandle, text: message.text,
+            from: MessageParticipant(handle: message.senderHandle, name: names[message.senderHandle],
+                                     isSelf: message.isFromMe),
+            text: message.text,
             attachments: message.attachments.map { attachmentItem($0, readEngine: readEngine) },
-            reactions: message.reactions.map(reactionItem),
+            reactions: MessagesReadRendering.groupReactions(message.reactions, names: names),
             threadRootId: message.linkedMessageId,
             editedAt: message.editedTimestamp.map(MessagesFormatting.timestampString),
             isDeleted: message.isDeleted
@@ -113,10 +116,15 @@ enum WatchFrameMapper {
         )
     }
 
-    static func reactionItem(_ reaction: EngineReactionSnapshot) -> MessageReactionItem {
+    static func reactionItem(_ reaction: EngineReactionSnapshot, names: [String: String]) -> MessageReactionItem {
         MessageReactionItem(
             emoji: MessagesFormatting.emoji(forReactionKey: reaction.reactionKey, isEmoji: reaction.isEmoji),
-            sender: reaction.participantHandle
+            sender: MessageParticipant(handle: reaction.participantHandle, name: names[reaction.participantHandle])
         )
+    }
+
+    /// One NDJSON line: sorted keys, ISO-8601 dates, and no HTML-style escaping of slashes.
+    static func encode(_ frame: WatchFrame) -> String? {
+        (try? SmithRenderer.makeEncoder().encode(frame)).flatMap { String(bytes: $0, encoding: .utf8) }
     }
 }

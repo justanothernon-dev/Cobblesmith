@@ -35,30 +35,40 @@ public struct RemindersReadService: Sendable {
         )
     }
 
-    public func today(options: RemindersReadOptions = .init()) throws -> RemindersReadOutput<ReminderRecord> {
+    public func today(
+        options: RemindersReadOptions = .init()
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
         try window(.days(kind: "today", offset: 0, count: 1), options: options)
     }
 
-    public func tomorrow(options: RemindersReadOptions = .init()) throws -> RemindersReadOutput<ReminderRecord> {
+    public func tomorrow(
+        options: RemindersReadOptions = .init()
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
         try window(.days(kind: "tomorrow", offset: 1, count: 1), options: options)
     }
 
-    public func week(options: RemindersReadOptions = .init()) throws -> RemindersReadOutput<ReminderRecord> {
+    public func week(
+        options: RemindersReadOptions = .init()
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
         try window(.days(kind: "week", offset: 0, count: 7), options: options)
     }
 
     public func upcoming(
         days: Int,
         options: RemindersReadOptions = .init()
-    ) throws -> RemindersReadOutput<ReminderRecord> {
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
         try window(.days(kind: "upcoming", offset: 0, count: days), options: options)
     }
 
-    public func overdue(options: RemindersReadOptions = .init()) throws -> RemindersReadOutput<ReminderRecord> {
+    public func overdue(
+        options: RemindersReadOptions = .init()
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
         try window(.overdue(beforeTodayOnly: options.beforeTodayOnly), options: options)
     }
 
-    public func nowWindow(options: RemindersReadOptions = .init()) throws -> RemindersReadOutput<ReminderRecord> {
+    public func nowWindow(
+        options: RemindersReadOptions = .init()
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
         try window(.now, options: options)
     }
 
@@ -66,67 +76,82 @@ public struct RemindersReadService: Sendable {
         from: String,
         to endBound: String,
         options: RemindersReadOptions = .init()
-    ) throws -> RemindersReadOutput<ReminderRecord> {
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
         try window(.due(from: from, end: endBound), options: options)
     }
 
-    public func list(options: RemindersReadOptions = .init()) throws -> RemindersReadOutput<ReminderRecord> {
+    public func list(
+        options: RemindersReadOptions = .init()
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
         try executor.reminders("list", options: options)
     }
 
-    public func get(id identifier: String) throws -> RemindersReadOutput<ReminderRecord> {
-        try executor.reminders("get", options: .init(includeCompleted: true, fullNotes: true), identifier: identifier)
+    public func get(
+        id identifier: String,
+        view: OutputView = .full
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
+        try executor.reminders("get", options: .init(includeCompleted: true, view: view), identifier: identifier)
     }
 
     public func search(
         query: String,
         options: RemindersReadOptions = .init()
-    ) throws -> RemindersReadOutput<ReminderRecord> {
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
         try executor.reminders("search", options: options, query: query)
     }
 
-    public func lists(includeAll: Bool = false) throws -> RemindersReadOutput<ReminderListRecord> {
+    public func lists(includeAll: Bool = false) throws -> SmithPage<RemindersOutcomeExtras, ReminderListRecord> {
         try executor.lists(includeAll: includeAll)
     }
 
-    public func groups() throws -> RemindersReadOutput<ReminderGroupRecord> {
+    public func groups() throws -> SmithPage<RemindersOutcomeExtras, ReminderGroupRecord> {
         try executor.groups()
     }
 
-    public func sections(list: String, account: String? = nil) throws -> RemindersReadOutput<ReminderSectionSummary> {
+    public func sections(
+        list: String,
+        account: String? = nil
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderSectionSummary> {
         try executor.sections(list: list, account: account)
     }
 
-    public func tags() throws -> RemindersReadOutput<ReminderTagRecord> {
+    public func tags() throws -> SmithPage<RemindersOutcomeExtras, ReminderTagRecord> {
         try executor.tags()
     }
 
-    public func smartLists() throws -> RemindersReadOutput<ReminderSmartListRecord> {
-        try executor.smartLists()
+    public func smartLists(
+        view: OutputView = .summary
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderSmartListRecord> {
+        try executor.smartLists(view: view)
     }
 
-    public func templates() throws -> RemindersReadOutput<ReminderTemplateRecord> {
-        try executor.templates()
+    public func templates(
+        view: OutputView = .summary
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderTemplateRecord> {
+        try executor.templates(view: view)
     }
 
-    public func deleted() throws -> RemindersReadOutput<DeletedReminderRecord> {
+    public func deleted() throws -> SmithPage<RemindersOutcomeExtras, DeletedReminderRecord> {
         try executor.deleted()
     }
 
-    public func sharees(list: String, account: String? = nil) throws -> RemindersReadOutput<ReminderShareeRecord> {
+    public func sharees(
+        list: String,
+        account: String? = nil
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderShareeRecord> {
         try executor.sharees(list: list, account: account)
     }
 
     public func export(
         format: String = "json",
-        options: RemindersReadOptions = .init()
+        options: RemindersReadOptions = .init(view: .full)
     ) throws -> RemindersExportOutput {
         try executor.export(format: format, options: options)
     }
 
     private func window(
         _ request: RemindersWindowEvaluator.Request, options: RemindersReadOptions
-    ) throws -> RemindersReadOutput<ReminderRecord> {
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
         let window = try RemindersWindowEvaluator(request, now: now(), dates: dates)
         return try executor.reminders(window.bounds.kind, options: options, window: window)
     }
@@ -163,11 +188,11 @@ public struct RemindersWriteService: Sendable {
         self.now = now
     }
 
-    public func create(_ request: ReminderCreateRequest) async throws -> RemindersWriteOutput {
+    public func create(_ request: ReminderCreateRequest) async throws -> RemindersWritePage {
         try await publicWrites.create(request)
     }
 
-    public func update(_ request: ReminderUpdateRequest) async throws -> RemindersWriteOutput {
+    public func update(_ request: ReminderUpdateRequest) async throws -> RemindersWritePage {
         try await publicWrites.update(request)
     }
 
@@ -177,7 +202,7 @@ public struct RemindersWriteService: Sendable {
         list: String? = nil,
         completed: Bool,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         try await publicWrites.setCompleted(ReminderBatchRequest(
             action: completed ? "complete" : "uncomplete", targets: targets, matchTitle: matchTitle, list: list,
             dryRun: dryRun
@@ -189,17 +214,17 @@ public struct RemindersWriteService: Sendable {
         matchTitle: String? = nil,
         list: String? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         try await publicWrites.delete(ReminderBatchRequest(
             action: "delete", targets: targets, matchTitle: matchTitle, list: list, dryRun: dryRun
         ))
     }
 
-    public func move(_ request: ReminderMoveRequest) async throws -> RemindersWriteOutput {
+    public func move(_ request: ReminderMoveRequest) async throws -> RemindersWritePage {
         try await publicWrites.move(request)
     }
 
-    public func reorder(_ request: ReminderReorderRequest) async throws -> RemindersWriteOutput {
+    public func reorder(_ request: ReminderReorderRequest) async throws -> RemindersWritePage {
         try await publicWrites.reorder(request)
     }
 
@@ -209,7 +234,7 @@ public struct RemindersWriteService: Sendable {
         group: String? = nil,
         appearance: ReminderListAppearanceInput? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         try await publicWrites.createList(
             title: title, account: account, group: group, appearance: appearance, dryRun: dryRun
         )
@@ -223,7 +248,7 @@ public struct RemindersWriteService: Sendable {
         clearGroup: Bool = false,
         appearance: ReminderListAppearanceInput? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         try await publicWrites.updateList(
             target: target, account: account, newTitle: newTitle, group: group, clearGroup: clearGroup,
             appearance: appearance, dryRun: dryRun
@@ -235,7 +260,7 @@ public struct RemindersWriteService: Sendable {
         account: String? = nil,
         force: Bool = false,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         try await publicWrites.deleteList(target: target, account: account, force: force, dryRun: dryRun)
     }
 

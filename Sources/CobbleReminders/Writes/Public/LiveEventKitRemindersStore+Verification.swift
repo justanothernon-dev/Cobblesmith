@@ -7,7 +7,7 @@ extension LiveEventKitRemindersStore {
         guard saved.id == before.id, saved.listId == before.listId else {
             throw unverified(before.id, detail: "completion readback returned a different Reminder or list")
         }
-        if saved.completed == completed { return }
+        if (saved.completed == true) == completed { return }
 
         // A recurring occurrence can be completed while the same Reminder is already open for its next date.
         let dates = RemindersReadDates(timeZone: .current)
@@ -15,7 +15,7 @@ extension LiveEventKitRemindersStore {
             guard let earlier = old.flatMap(dates.parse), let later = new.flatMap(dates.parse) else { return false }
             return later > earlier
         }
-        guard completed, !before.completed, before.recurrence != nil,
+        guard completed, before.completed != true, before.recurrence != nil,
               advanced(before.dueDate, saved.dueDate) || advanced(before.startDate, saved.startDate) else {
             throw unverified(before.id, detail: "completion state did not persist")
         }
@@ -32,7 +32,7 @@ extension LiveEventKitRemindersStore {
             && matchesDate(draft.due, actual: persisted.dueDateComponents)
             && matchesDate(draft.start, actual: persisted.startDateComponents)
             && record.recurrence == draft.recurrence
-            && containsAlarms(draft.alarms, in: record.alarms)
+            && containsAlarms(draft.alarms, in: record.alarms ?? [])
         if !matches { throw unverified(record.id, detail: "created fields differed on readback") }
     }
 
@@ -79,16 +79,17 @@ extension LiveEventKitRemindersStore {
     }
 
     private func verifyUpdatedAlarms(_ mutation: PublicReminderUpdateSpec, record: ReminderRecord) throws {
-        if mutation.clearAlarms && !record.alarms.isEmpty {
+        let alarms = record.alarms ?? []
+        if mutation.clearAlarms && !alarms.isEmpty {
             throw unverified(record.id, detail: "cleared alarms remained on readback")
         }
-        if let dateAlarms = mutation.replaceDateAlarms, !containsAlarms(dateAlarms, in: record.alarms) {
+        if let dateAlarms = mutation.replaceDateAlarms, !containsAlarms(dateAlarms, in: alarms) {
             throw unverified(record.id, detail: "date alarms differed on readback")
         }
-        if mutation.clearLocation && record.alarms.contains(where: { $0.kind == "location" }) {
+        if mutation.clearLocation && alarms.contains(where: { $0.kind == "location" }) {
             throw unverified(record.id, detail: "cleared location remained on readback")
         }
-        if let location = mutation.replaceLocationAlarm, !containsAlarms([location], in: record.alarms) {
+        if let location = mutation.replaceLocationAlarm, !containsAlarms([location], in: alarms) {
             throw unverified(record.id, detail: "location alarm differed on readback")
         }
     }

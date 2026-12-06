@@ -294,7 +294,7 @@ extension LiveBeeperMessagesEngine {
             id: thread.id,
             rowId: stableRowId(thread.id),
             type: thread.type.rawValue,
-            title: thread.title,
+            title: MessagesReadRendering.nonEmptyTitle(thread.title),
             timestamp: thread.timestamp.map(date(milliseconds:)),
             isUnread: thread.isUnread,
             unreadCount: thread.unreadCount ?? 0,

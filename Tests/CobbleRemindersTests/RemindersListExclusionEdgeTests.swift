@@ -72,7 +72,7 @@ struct RemindersListExclusionEdgeTests {
             _ = try await writes.restore(id: Self.unknownOrigin, toList: "Studio Ops")
         } throws: { ($0 as? SmithError)?.exitCode == .permissionOrGuardBlocked }
         let restored = try await writes.restore(id: "66666666-6666-4666-8666-666666666666", toList: "Studio Ops")
-        #expect(restored.exitCode == .success)
+        #expect(restored.resolvedExitCode == .success)
 
         let unscoped = RemindersReadService(
             permissions: { (.granted, .granted) }, deletedReader: StubDeletedRemindersReader(records: Self.trash)

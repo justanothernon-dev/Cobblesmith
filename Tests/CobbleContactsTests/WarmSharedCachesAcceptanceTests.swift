@@ -140,7 +140,7 @@ struct WarmSharedCachesAcceptanceTests {
         ))
         let stdout = String(data: doctorOverSocket.stdout, encoding: .utf8) ?? ""
         #expect(doctorOverSocket.exitCode == 0)
-        #expect(stdout.contains(#""command":"doctor""#))
+        #expect(!stdout.contains(#""meta""#) && !stdout.contains(#""results""#))
         #expect(stdout.contains(#""executionMode":"permission_host""#))
 
         _ = try await client.stopHostAsync()

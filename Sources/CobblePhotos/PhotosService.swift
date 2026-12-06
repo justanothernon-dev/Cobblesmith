@@ -62,6 +62,7 @@ public struct PhotosQueryRequest: Sendable, Equatable {
     public let minBytes: Int64?
     public let maxBytes: Int64?
     public let sort: PhotoQuerySort
+    public let view: OutputView
 
     public init(
         libraryPath: String? = nil,
@@ -88,7 +89,8 @@ public struct PhotosQueryRequest: Sendable, Equatable {
         shared: Bool? = nil,
         minBytes: Int64? = nil,
         maxBytes: Int64? = nil,
-        sort: PhotoQuerySort = .date
+        sort: PhotoQuerySort = .date,
+        view: OutputView = .summary
     ) {
         self.libraryPath = libraryPath
         self.from = from
@@ -115,6 +117,7 @@ public struct PhotosQueryRequest: Sendable, Equatable {
         self.minBytes = minBytes
         self.maxBytes = maxBytes
         self.sort = sort
+        self.view = view
     }
 }
 
@@ -133,7 +136,7 @@ public struct PhotosService: Sendable {
 
     public func libraries(
         searchRoots: [String] = [], libraryPath: String? = nil
-    ) throws -> PhotosOutput<PhotoLibraryInfo> {
+    ) throws -> PhotosResult<PhotoLibraryInfo> {
         let library = libraryPath.map { PhotosLibraryIdentityBridge.canonical(URL(fileURLWithPath: $0)) }
         if let library, library.pathExtension.lowercased() != "photoslibrary" {
             throw SmithError(code: "invalid_library_path", message: "Specify a .photoslibrary bundle.",
@@ -142,19 +145,23 @@ public struct PhotosService: Sendable {
         let discovery = PhotosLibraryDiscovery(config: discoveryConfig)
         let found = try discovery.discover(searchRoots: searchRoots, library: library)
         let selected = found.first { $0.path == library?.path }
-        let meta = PhotosMeta(command: "photos libraries", libraryPath: selected?.path,
-                              isSystemLibrary: selected?.isSystemLibrary, total: found.count)
-        return PhotosOutput(meta: meta, results: found)
+        let explicit = selected.flatMap { $0.isSystemLibrary ? nil : $0.path }
+        return SmithPage(
+            outcome: SmithOutcome(total: found.count),
+            extras: PhotosOutcomeExtras(libraryPath: explicit),
+            results: found
+        )
     }
 
     public func albums(
         libraryPath: String? = nil,
-        includeHidden: Bool = false
-    ) throws -> PhotosOutput<PhotoAlbumInfo> {
+        includeHidden: Bool = false,
+        view: OutputView = .summary
+    ) throws -> PhotosResult<PhotoAlbumInfo> {
         try read(libraryPath: libraryPath, command: "photos albums") { catalog, _ in
             try catalog.albums(includeHidden: includeHidden, includeParticipants: true)
         } finish: { albums, _ in
-            PhotoPage(items: albums.map { $0.decoded() }, total: albums.count)
+            PhotoPage(items: albums.map { $0.decoded().with(view: view) }, total: albums.count)
         }
     }
 
@@ -197,19 +204,19 @@ public struct PhotosService: Sendable {
         return canonicalSystem
     }
 
-    func read<T>(
+    func read<T: Encodable & Sendable>(
         libraryPath: String?,
         command: String,
         _ body: (PhotosCatalog, URL) throws -> PhotoPage<T>
-    ) throws -> PhotosOutput<T> {
+    ) throws -> PhotosResult<T> {
         try read(libraryPath: libraryPath, command: command, snapshot: body) { page, _ in page }
     }
 
-    func read<Snapshot, Item>(
+    func read<Snapshot, Item: Encodable & Sendable>(
         libraryPath: String?, command: String,
         snapshot: (PhotosCatalog, URL) throws -> Snapshot,
         finish: (Snapshot, URL) throws -> PhotoPage<Item>
-    ) throws -> PhotosOutput<Item> {
+    ) throws -> PhotosResult<Item> {
         let system = PhotosLibraryDiscovery(config: discoveryConfig).systemLibrary
         guard let url = libraryPath.map({ URL(fileURLWithPath: $0) }) ?? system else {
             throw SmithError(code: "not_found", message: "System Photo Library not found. Specify --library.",
@@ -220,16 +227,10 @@ public struct PhotosService: Sendable {
             try snapshot(PhotosCatalog(store: store), library)
         }
         let page = try finish(captured, library)
-        return PhotosOutput(
-            meta: PhotosMeta(
-                command: command,
-                libraryPath: library.path,
-                isSystemLibrary: library.path == system?.path,
-                total: page.total,
-                nextCursor: page.nextCursor,
-                warnings: page.warnings,
-                totalReclaimableBytes: page.totalReclaimableBytes
-            ),
+        let explicit = libraryPath != nil && library.path != system?.path ? library.path : nil
+        return SmithPage(
+            outcome: SmithOutcome(nextCursor: page.nextCursor, warnings: page.warnings, total: page.total),
+            extras: PhotosOutcomeExtras(libraryPath: explicit, totalReclaimableBytes: page.totalReclaimableBytes),
             results: page.items
         )
     }

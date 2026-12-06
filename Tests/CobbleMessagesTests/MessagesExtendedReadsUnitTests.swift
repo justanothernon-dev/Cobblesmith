@@ -51,7 +51,7 @@ struct MessagesExtendedReadsUnitTests {
             target: "(202) 555-0101", lines: 1, before: "1h", from: "target"
         ))
         #expect(first.results.flatMap(\.turns).flatMap(\.messages).map(\.id) == ["same-later"])
-        let cursor = try #require(first.meta.nextCursor)
+        let cursor = try #require(first.outcome.nextCursor)
         let second = try await service.thread(MessagesThreadOptions(
             target: "(202) 555-0101", lines: 1, before: "1h", from: "target", cursor: cursor
         ))
@@ -66,7 +66,7 @@ struct MessagesExtendedReadsUnitTests {
         ])
         let all = try await service.thread(MessagesThreadOptions(target: "chat-alpha", all: true))
         #expect(all.results.first?.turns.first?.messages.first?.id == "archived")
-        #expect(all.meta.nextCursor == nil)
+        #expect(all.outcome.nextCursor == nil)
     }
 
     @Test func threadSenderFilterPreservesTurnsSeparatedByAnotherSpeaker() async throws {
@@ -87,22 +87,21 @@ struct MessagesExtendedReadsUnitTests {
 
     @Test func searchRendersStandaloneSenderReactionAndAttachmentAndDeduplicatesParticipants() async throws {
         let result = try await makeService().search(MessagesSearchOptions(
-            query: "RECEIPT", inTarget: "chat-alpha", from: "target", mediaOnly: true
+            query: "RECEIPT", inTarget: "chat-alpha", from: "target", mediaOnly: true, view: .full
         ))
         let hit = try #require(result.results.first)
         #expect(result.results.count == 1)
-        #expect(hit.message.sender == Self.handle)
-        #expect(hit.message.reactions == [MessageReactionItem(emoji: "👍", sender: Self.handle)])
-        #expect(hit.message.attachments.first?.path == "/tmp/sample-receipt.pdf")
-        #expect(hit.participants.map(\.id) == [Self.handle])
+        #expect(hit.message.from?.handle == Self.handle)
+        #expect(hit.message.reactions == [MessageReactionGroup(count: 1, emoji: "👍", senders: [Self.handle])])
+        #expect(hit.message.attachments?.first?.path == "/tmp/sample-receipt.pdf")
+        #expect(hit.participants?.map(\.id) == [Self.handle])
     }
 
     @Test func searchReportsDecodeAndConversationFailuresAlongsideResults() async throws {
         let service = makeService(includeFailures: true)
         let result = try await service.search(MessagesSearchOptions(query: "receipt"))
-        #expect(result.exitCode == .runtimeOrUncertainFailure)
-        #expect(result.meta.partial && result.meta.partialFailure)
-        #expect(result.meta.warnings.count == 2)
+        #expect(result.resolvedExitCode == .success)
+        #expect(result.outcome.warnings?.count == 2)
         #expect(result.results.map(\.message.id) == ["latest", "same-later", "same-earlier", "archived"])
     }
 
@@ -130,7 +129,7 @@ struct MessagesExtendedReadsUnitTests {
         #expect(denied?.exitCode == .permissionOrGuardBlocked)
         let found = try await service.who(query: "202-555-0101")
         #expect(found.results.map(\.id) == ["chat-alpha"])
-        #expect(found.meta.contactsAccess == "denied")
+        #expect(found.extras.contactsAccess == "denied")
     }
 }
 

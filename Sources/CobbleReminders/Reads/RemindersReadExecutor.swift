@@ -13,7 +13,7 @@ struct RemindersReadExecutor {
     func reminders(
         _ command: String, options: RemindersReadOptions, window: RemindersWindowEvaluator? = nil,
         query: String? = nil, identifier: String? = nil
-    ) throws -> RemindersReadOutput<ReminderRecord> {
+    ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
         // Parse the identifier first so the SQLite read hydrates only the Reminders it can match.
         let target = try identifier.map(RemindersIdentifier.Query.init)
         // Hidden Lists are dropped before the target is resolved, so only the one visible match is hydrated.
@@ -28,7 +28,7 @@ struct RemindersReadExecutor {
             let candidates = visible.map { SmithCandidate(id: $0.id, displayName: $0.title) }
             let uuid = try RemindersIdentifier.resolveTarget(identifier, candidates: candidates)
             return output(
-                visible.filter { $0.id == uuid }, source: source, command: command, options: options,
+                visible.filter { $0.id == uuid }, source: source, options: options,
                 children: openChildren(visible)
             )
         }
@@ -44,31 +44,31 @@ struct RemindersReadExecutor {
             let matching = Set(matches.map(\.id))
             matches.removeAll { record in
                 guard let parent = record.parentId else { return false }
-                return record.completed ? false : matching.contains(parent)
+                return record.completed == true ? false : matching.contains(parent)
             }
         }
         let (page, cursor) = try paginate(matches, options: options, export: command == "export")
         return output(
-            page, source: source, command: command, options: options, children: openChildren(visible),
-            cursor: cursor, query: query, window: window?.bounds
+            page, source: source, options: options, children: openChildren(visible),
+            cursor: cursor, window: window?.bounds
         )
     }
 
-    func lists(includeAll: Bool) throws -> RemindersReadOutput<ReminderListRecord> {
+    func lists(includeAll: Bool) throws -> SmithPage<RemindersOutcomeExtras, ReminderListRecord> {
         let source = try read(.lists)
         let lists = source.snapshot.lists.unique(by: \.id).filter {
             !policy.isExcluded($0) && (includeAll || policy.allows($0))
         }
-        return source.output(lists, command: "lists")
+        return source.output(lists)
     }
 
-    func groups() throws -> RemindersReadOutput<ReminderGroupRecord> {
+    func groups() throws -> SmithPage<RemindersOutcomeExtras, ReminderGroupRecord> {
         let source = try read(.lists, sqliteOnly: true)
         let lists = source.snapshot.lists.unique(by: \.id).filter(policy.allows)
         let byId = Dictionary(uniqueKeysWithValues: lists.map { ($0.id, $0) })
         let byGroup = Dictionary(grouping: lists, by: \.groupId)
         let groups = source.snapshot.groups.unique(by: \.id).map { group in
-            let ordered = group.childListIds.compactMap { byId[$0] }
+            let ordered = (group.childListIds ?? []).compactMap { byId[$0] }
             let orderedSet = Set(ordered.map(\.id))
             let members = ordered + (byGroup[group.id] ?? []).filter { !orderedSet.contains($0.id) }
             return ReminderGroupRecord(
@@ -77,48 +77,63 @@ struct RemindersReadExecutor {
                 openCount: members.reduce(0) { $0 + $1.openCount }
             )
         }
-        return source.output(groups, command: "groups")
+        return source.output(groups)
     }
 
-    func sections(list: String, account: String?) throws -> RemindersReadOutput<ReminderSectionSummary> {
+    func sections(list: String, account: String?) throws -> SmithPage<RemindersOutcomeExtras, ReminderSectionSummary> {
         let source = try read(.lists, sqliteOnly: true)
         let target = try policy.resolve(list, account: account, in: source.snapshot.lists.unique(by: \.id))
-        return source.output(target.sections, command: "sections")
+        return source.output(target.sections ?? [])
     }
 
-    func tags() throws -> RemindersReadOutput<ReminderTagRecord> {
+    func tags() throws -> SmithPage<RemindersOutcomeExtras, ReminderTagRecord> {
         let source = try read(.reminders, sqliteOnly: true)
         let listIDs = Set(source.snapshot.lists.filter(policy.allows).map(\.id))
         var totals: [String: Int] = [:]
         var open: [String: Int] = [:]
         for record in source.snapshot.reminders.unique(by: \.id) where listIDs.contains(record.listId) {
-            for tag in record.tags {
+            for tag in record.tags ?? [] {
                 totals[tag, default: 0] += 1
-                if !record.completed { open[tag, default: 0] += 1 }
+                if record.completed != true { open[tag, default: 0] += 1 }
             }
         }
         let tags = totals.keys.sorted().map { ReminderTagRecord(name: $0, openCount: open[$0] ?? 0,
                                                                 totalCount: totals[$0] ?? 0) }
-        return source.output(tags, command: "tags")
+        return source.output(tags)
     }
 
-    func smartLists() throws -> RemindersReadOutput<ReminderSmartListRecord> {
+    func smartLists(view: OutputView = .summary) throws -> SmithPage<RemindersOutcomeExtras, ReminderSmartListRecord> {
         let source = try read(.smartLists, sqliteOnly: true)
-        return source.output(source.snapshot.smartLists.unique(by: \.id), command: "smart-lists")
+        let rows = source.snapshot.smartLists.unique(by: \.id).map { row in
+            guard view == .summary else { return row }
+            return ReminderSmartListRecord(
+                id: row.id, title: row.title, kind: row.kind, smartListType: row.smartListType,
+                account: row.account, color: row.color, emblem: row.emblem, pinned: row.pinned == true,
+                filterEncoding: nil, filterSummary: row.filterSummary
+            )
+        }
+        return source.output(rows)
     }
 
-    func templates() throws -> RemindersReadOutput<ReminderTemplateRecord> {
+    func templates(view: OutputView = .summary) throws -> SmithPage<RemindersOutcomeExtras, ReminderTemplateRecord> {
         let source = try read(.templates, sqliteOnly: true)
-        return source.output(source.snapshot.templates.unique(by: \.id), command: "templates")
+        let rows = source.snapshot.templates.unique(by: \.id).map { row in
+            guard view == .summary else { return row }
+            return ReminderTemplateRecord(
+                id: row.id, title: row.title, account: row.account, color: row.color, emblem: row.emblem,
+                sectionCount: row.sectionCount, itemCount: row.itemCount, sections: [], itemTitles: []
+            )
+        }
+        return source.output(rows)
     }
 
-    func sharees(list: String, account: String?) throws -> RemindersReadOutput<ReminderShareeRecord> {
+    func sharees(list: String, account: String?) throws -> SmithPage<RemindersOutcomeExtras, ReminderShareeRecord> {
         let source = try read(.sharees, sqliteOnly: true)
         let target = try policy.resolve(list, account: account, in: source.snapshot.lists.unique(by: \.id))
-        return source.output((source.snapshot.sharees[target.id] ?? []).unique(by: \.id), command: "sharees")
+        return source.output((source.snapshot.sharees[target.id] ?? []).unique(by: \.id))
     }
 
-    func deleted() throws -> RemindersReadOutput<DeletedReminderRecord> {
+    func deleted() throws -> SmithPage<RemindersOutcomeExtras, DeletedReminderRecord> {
         guard (permissions?().reminders ?? CobbleRemindersDomain.authorizationStatus()) == .granted else {
             throw Self.remindersRequired()
         }
@@ -127,7 +142,7 @@ struct RemindersReadExecutor {
             try (reader ?? LiveDeletedRemindersReader()).fetchDeletedReminders()
         }
         let visible = records.filter(policy.allowsDeleted)
-        return .init(meta: .init(command: "deleted", fidelity: .reminderKitDeleted), results: visible)
+        return SmithPage(extras: RemindersOutcomeExtras(fidelity: .reminderKitDeleted), results: visible)
     }
 
     func export(format: String, options: RemindersReadOptions) throws -> RemindersExportOutput {
@@ -136,9 +151,8 @@ struct RemindersReadExecutor {
             throw SmithError(code: "invalid_format", message: "Export format must be json or csv.",
                               exitCode: .usageError)
         }
-        let output = try reminders("export", options: options)
-        return .init(format: format, meta: output.meta, records: output.results,
-                     csvText: format == "csv" ? Self.csv(output.results) : nil)
+        let page = try reminders("export", options: options)
+        return .init(format: format, page: page, csvText: format == "csv" ? Self.csv(page.results) : nil)
     }
 
     private func read(
@@ -239,31 +253,32 @@ extension RemindersReadExecutor {
     }
 
     private func matchesOptions(_ record: ReminderRecord, options: RemindersReadOptions) -> Bool {
-        if record.completed && !options.includeCompleted { return false }
-        if options.flaggedOnly && !record.flagged { return false }
+        if record.completed == true && !options.includeCompleted { return false }
+        if options.flaggedOnly && record.flagged != true { return false }
         if let section = options.section {
             guard let actual = record.section,
                   RemindersAccessPolicy.matches(section, title: actual.title, id: actual.id) else { return false }
         }
         if let tag = options.tag {
             let name = tag.hasPrefix("#") ? String(tag.dropFirst()) : tag
-            return record.tags.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+            return (record.tags ?? []).contains { $0.caseInsensitiveCompare(name) == .orderedSame }
         }
         return true
     }
 
     private func matchesQuery(_ query: String, record: ReminderRecord) -> Bool {
-        let fields = [record.title, record.notes, record.url].compactMap { $0 } + record.tags + record.richLinks
+        let fields = [record.title, record.notes, record.url].compactMap { $0 }
+            + (record.tags ?? []) + (record.richLinks ?? [])
         return fields.contains { $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
 
     private func openChildren(_ records: [ReminderRecord]) -> [String: [ReminderSubtaskSummary]] {
         var children: [String: [ReminderSubtaskSummary]] = [:]
-        for record in records where !record.completed {
+        for record in records where record.completed != true {
             guard let parent = record.parentId else { continue }
             children[parent, default: []].append(.init(
-                id: record.id, title: record.title, dueDate: record.dueDate, allDay: record.allDay,
-                priority: record.priority, flagged: record.flagged, tags: record.tags
+                id: record.id, title: record.title, dueDate: record.dueDate, allDay: record.allDay == true,
+                priority: record.priority, flagged: record.flagged == true, tags: record.tags ?? []
             ))
         }
         return children
@@ -292,32 +307,50 @@ extension RemindersReadExecutor {
     }
 
     private func output(
-        _ page: [ReminderRecord], source: RemindersReadSource, command: String, options: RemindersReadOptions,
-        children: [String: [ReminderSubtaskSummary]], cursor: String? = nil, query: String? = nil,
+        _ page: [ReminderRecord], source: RemindersReadSource, options: RemindersReadOptions,
+        children: [String: [ReminderSubtaskSummary]], cursor: String? = nil,
         window: RemindersWindowBounds? = nil
-    ) -> RemindersReadOutput<ReminderRecord> {
-        let resolver = page.contains { !$0.attachments.isEmpty } && source.fidelity == .sqliteFull
+    ) -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
+        let isSummary = options.view == .summary
+        let resolver = !isSummary && page.contains { !($0.attachments ?? []).isEmpty } && source.fidelity == .sqliteFull
             ? RemindersAttachmentResolver(storesDirectory: directory) : nil
         let records = page.map { record in
-            let notes = options.includeNotes ? record.notes : nil
-            let truncated = command != "export" && !options.fullNotes && notes.map { $0.count > 500 } == true
             let subtasks = children[record.id] ?? []
+            if isSummary {
+                var projectedNotes: String?
+                var notesTruncated = false
+                if options.includeNotes, let rawNotes = record.notes {
+                    let result = SmithTextTruncation.truncate(rawNotes, maxCharacters: 500)
+                    projectedNotes = result.text
+                    notesTruncated = result.truncated
+                }
+                let summarySection = record.section.map { ReminderSectionSummary(id: $0.id, title: $0.title) }
+                return ReminderRecord(
+                    id: record.id, title: record.title, listId: record.listId, listTitle: record.listTitle,
+                    account: record.account, section: summarySection, parentId: record.parentId,
+                    parentTitle: record.parentTitle, completed: record.completed == true, dueDate: record.dueDate,
+                    allDay: record.allDay == true, priority: record.priority, flagged: record.flagged == true,
+                    urgent: record.urgent == true, notes: projectedNotes, notesTruncated: notesTruncated,
+                    tags: record.tags ?? [], openSubtaskCount: subtasks.count
+                )
+            }
+            let notes = options.includeNotes ? record.notes : nil
+            let attachments = record.attachments ?? []
             return ReminderRecord(
                 id: record.id, title: record.title, listId: record.listId, listTitle: record.listTitle,
                 account: record.account, section: record.section, parentId: record.parentId,
-                parentTitle: record.parentTitle, completed: record.completed, completionDate: record.completionDate,
-                dueDate: record.dueDate, startDate: record.startDate, allDay: record.allDay, priority: record.priority,
-                flagged: record.flagged, urgent: record.urgent,
-                notes: truncated ? notes.map { String($0.prefix(500)) } : notes, notesTruncated: truncated,
-                url: record.url, richLinks: record.richLinks, tags: record.tags,
+                parentTitle: record.parentTitle, completed: record.completed == true,
+                completionDate: record.completionDate, dueDate: record.dueDate, startDate: record.startDate,
+                allDay: record.allDay == true, priority: record.priority, flagged: record.flagged == true,
+                urgent: record.urgent == true, notes: notes, notesTruncated: false, url: record.url,
+                richLinks: record.richLinks ?? [], tags: record.tags ?? [],
                 subtasks: options.includeSubtasks ? subtasks : [], openSubtaskCount: subtasks.count,
-                earlyReminders: record.earlyReminders, alarms: record.alarms, recurrence: record.recurrence,
-                messagingHandles: record.messagingHandles, assignment: record.assignment,
-                attachments: resolver.map { record.attachments.map($0.verify) } ?? record.attachments,
-                deepLink: record.deepLink
+                earlyReminders: record.earlyReminders ?? [], alarms: record.alarms ?? [], recurrence: record.recurrence,
+                messagingHandles: record.messagingHandles ?? [], assignment: record.assignment,
+                attachments: resolver.map { attachments.map($0.verify) } ?? attachments, deepLink: record.deepLink
             )
         }
-        return source.output(records, command: command, cursor: cursor, query: query, window: window)
+        return source.output(records, cursor: cursor, window: window)
     }
 
 }
@@ -328,8 +361,8 @@ extension RemindersReadExecutor {
         let lines = records.map { record in
             let fields = [
                 record.id, record.title, record.listId, record.listTitle, record.account ?? "",
-                String(record.completed), record.dueDate ?? "", String(record.allDay), record.priority ?? "",
-                String(record.flagged), record.notes ?? "", record.parentId ?? ""
+                String(record.completed == true), record.dueDate ?? "", String(record.allDay == true),
+                record.priority ?? "", String(record.flagged == true), record.notes ?? "", record.parentId ?? ""
             ]
             return fields.map { "\"\($0.replacingOccurrences(of: "\"", with: "\"\""))\"" }.joined(separator: ",")
         }
@@ -347,13 +380,11 @@ private struct RemindersReadSource {
     var firstError: (any Error)?
 
     func output<Item: Codable & Sendable & Equatable>(
-        _ results: [Item], command: String, cursor: String? = nil, query: String? = nil,
-        window: RemindersWindowBounds? = nil
-    ) -> RemindersReadOutput<Item> {
-        .init(
-            meta: .init(command: command, fidelity: fidelity, storesRead: storesRead, storesSkipped: storesSkipped,
-                        partial: fidelity == .eventKitLimited || !storesSkipped.isEmpty, warnings: warnings,
-                        nextCursor: cursor, query: query, window: window),
+        _ results: [Item], cursor: String? = nil, window: RemindersWindowBounds? = nil
+    ) -> SmithPage<RemindersOutcomeExtras, Item> {
+        SmithPage(
+            outcome: SmithOutcome(nextCursor: cursor, warnings: warnings),
+            extras: RemindersOutcomeExtras(fidelity: fidelity, storesSkipped: storesSkipped, window: window),
             results: results
         )
     }

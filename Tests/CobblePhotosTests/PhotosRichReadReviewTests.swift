@@ -50,8 +50,7 @@ extension CobblePhotosSuite.PhotosRichReadReviewTests {
     func selectedLibrary() throws {
         try withLibrary { library, _, service in
             let output = try service.libraries(libraryPath: library.path)
-            #expect(output.meta.libraryPath == library.resolvingSymlinksInPath().path)
-            #expect(output.meta.isSystemLibrary == false)
+            #expect(output.extras.libraryPath == library.resolvingSymlinksInPath().path)
             #expect(output.results.map(\.path) == [library.resolvingSymlinksInPath().path])
             #expect(output.results.first?.modelVersion == SyntheticPhotosSchemaBand.band261.modelVersion)
         }

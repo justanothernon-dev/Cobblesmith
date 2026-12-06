@@ -30,12 +30,12 @@ struct RemindersSplitIdentityEdgeTests {
         let publicStore = fixture.publicStore
         let service = fixture.service
         let updated = try await service.update(.init(targetId: "eeeeeeee-0000", newTitle: "Via native prefix"))
-        #expect(updated.exitCode == .success)
+        #expect(updated.resolvedExitCode == .success)
         #expect(updated.results.first?.id == Self.scheduledNative)
         #expect(publicStore.items[Self.scheduled]?.title == "Via native prefix")
 
         let completed = try await service.setCompleted(targets: ["EEEEEEEE", Self.scheduled], completed: true)
-        #expect(completed.exitCode == .success && completed.results.count == 1)
+        #expect(completed.resolvedExitCode == .success && completed.results.count == 1)
         #expect(completed.results.first?.id == Self.scheduledNative)
         #expect(publicStore.items[Self.scheduled]?.completed == true)
     }
@@ -84,7 +84,7 @@ struct RemindersSplitIdentityEdgeTests {
         let batch = try await service.setCompleted(targets: ["BBBBBBBB", Self.duplicate], completed: true)
         #expect(batch.results.map(\.status) == ["failed", "verified"])
         #expect(batch.results.first?.error?.code == "ambiguous_target")
-        #expect(publicStore.items[Self.child]?.completed == false)
+        #expect(publicStore.items[Self.child]?.completed == nil)
     }
 
     @Test("Parent and ordering anchors given as native prefixes reach the private plan as native identifiers")
@@ -93,19 +93,19 @@ struct RemindersSplitIdentityEdgeTests {
         let privateStore = fixture.privateStore
         let service = fixture.service
         let subtask = try await service.create(.init(title: "Nested step", parentId: "EEEEEEEE"))
-        #expect(subtask.exitCode == .success)
+        #expect(subtask.resolvedExitCode == .success)
         #expect(privateStore.lastPlan?.parentId == Self.scheduledNative)
 
         let placed = try await service.create(.init(
             title: "Placed step", list: "Studio Ops", placement: .init(beforeId: "EEEEEEEE")
         ))
-        #expect(placed.exitCode == .success)
+        #expect(placed.resolvedExitCode == .success)
         #expect(privateStore.lastPlan?.placement?.beforeId == Self.scheduledNative)
 
         let reordered = try await service.reorder(.init(
             targetId: Self.duplicate, placement: .init(afterId: Self.scheduled)
         ))
-        #expect(reordered.exitCode == .success)
+        #expect(reordered.resolvedExitCode == .success)
         #expect(privateStore.lastReorderPlacement?.afterId == Self.scheduledNative)
 
         await #expect {
@@ -120,7 +120,7 @@ struct RemindersSplitIdentityEdgeTests {
         let service = fixture.service
         let moved = try await service.move(.init(targetId: Self.duplicate, toList: "Errands"))
         let receipt = try #require(moved.results.first)
-        #expect(moved.exitCode == .success && receipt.moveMethod == "in_place")
+        #expect(moved.resolvedExitCode == .success && receipt.moveMethod == "in_place")
         #expect(receipt.id == Self.duplicateNative && receipt.reminder?.id == Self.duplicateNative)
         #expect(receipt.listId == Self.errands)
 
@@ -133,7 +133,7 @@ struct RemindersSplitIdentityEdgeTests {
         }
         let unverified = try await failingService.move(.init(targetId: Self.duplicate, toList: "Errands"))
         let uncertain = try #require(unverified.results.first)
-        #expect(unverified.exitCode == .runtimeOrUncertainFailure && uncertain.status == "uncertain")
+        #expect(unverified.resolvedExitCode == .runtimeOrUncertainFailure && uncertain.status == "uncertain")
         #expect(uncertain.id == Self.duplicateNative && uncertain.retrySafe == false)
         #expect(uncertain.committedFields == ["move"] && uncertain.failedFields == ["readback"])
         #expect(privateStore.detailsCalls > 0)
@@ -169,7 +169,7 @@ struct RemindersSplitIdentityEdgeTests {
         fixture.privateStore.failIdentityReadback = true
         let output = try await fixture.service.create(.init(title: "Fixture", list: "Errands", flagged: true))
         let receipt = try #require(output.results.first)
-        #expect(receipt.status == "uncertain" && receipt.failedFields.contains("flagged"))
+        #expect(receipt.status == "uncertain" && receipt.failedFields?.contains("flagged") == true)
         #expect(receipt.id == nil && receipt.nextCommand == "cobble reminders lists")
         #expect(fixture.publicStore.createdCount == 1 && fixture.privateStore.lastPlan == nil)
     }

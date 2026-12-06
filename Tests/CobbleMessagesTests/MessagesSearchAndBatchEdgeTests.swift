@@ -120,7 +120,7 @@ struct MessagesSearchAndBatchEdgeTests {
             runtime: FixtureSecondaryMessagesRuntime()
         )
         let out = try await svc.send(.init(target: chatID, texts: ["First", "Second", "Third"]))
-        #expect(out.exitCode == .runtimeOrUncertainFailure)
+        #expect(out.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(out.results.map(\.status) == ["verified", "uncertain", "not_sent"])
         #expect(out.results[0].sentMessageId == "verified-item-1")
         #expect(out.results[1].retrySafe == false)

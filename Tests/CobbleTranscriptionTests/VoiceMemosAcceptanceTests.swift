@@ -53,13 +53,11 @@ struct VoiceMemosAcceptanceTests {
         #expect(filtered[0].local == true)
         #expect(filtered[1].local == false)
 
-        let encoded = try SmithJSON.encode(
-            SmithResponseEnvelope(meta: SmithMeta(command: "memos.list"), results: filtered),
-            preservingFalseFor: ["local"]
-        )
+        let encoded = try SmithRenderer.renderList(SmithPage(results: filtered)).stdout
         let raw = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
         let items = try #require(raw?["results"] as? [[String: Any]])
         #expect(items[1]["local"] as? Bool == false)
+        #expect(items[1]["hasEmbeddedTranscript"] == nil)
 
         let deletedOnly = try await service.list(filter: VoiceMemoListFilter(includeDeleted: true, limit: 10))
         #expect(deletedOnly.map(\.id) == ["4"])
@@ -78,6 +76,24 @@ struct VoiceMemosAcceptanceTests {
 
         let matches = try await service.search(query: "cafe resume")
         #expect(matches.map(\.id) == ["10"])
+    }
+
+    @Test("Search defaults to 25 matches and forwards explicit limits, --all, and view")
+    func searchLimitAndView() async throws {
+        let records = (1...30).map {
+            VoiceMemoRecord(id: "\($0)", uniqueId: "recording-\($0)", title: "Field recording \($0)")
+        }
+        let service = VoiceMemosService(store: FixtureVoiceMemosStore(records: records))
+
+        let summary = try await service.search(query: "Field")
+        #expect(summary.count == 25)
+        #expect(summary.allSatisfy { $0.uniqueId == nil })
+        let full = try await service.search(query: "Field", limit: 2, view: .full)
+        #expect(full.map(\.uniqueId) == ["recording-1", "recording-2"])
+        let all = try await service.search(query: "Field", limit: 2, all: true)
+        #expect(all.count == records.count)
+        let list = try await service.list(filter: .init(all: true))
+        #expect(list.count == records.count)
     }
 
     @Test("transcript returns Apple embedded transcript tagged apple_tsrp and fails icloud_only when absent")

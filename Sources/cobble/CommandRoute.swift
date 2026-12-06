@@ -3,15 +3,19 @@ import Foundation
 import SmithCore
 import SmithIdentity
 
+extension OutputView: ExpressibleByArgument {}
+
 struct CobbleOptions: ParsableArguments {
     @Flag(
         inversion: .prefixedNo,
         help: "Run directly in-process instead of routing through the Permission Host."
     )
     var direct: Bool?
+}
 
-    @Flag(help: "Emit full JSON including false booleans and empty collections.")
-    var full = false
+struct CobbleViewOptions: ParsableArguments {
+    @Option(help: "Output detail view (summary or full).")
+    var view: OutputView?
 }
 
 /// Every `cobble` subcommand: its flags plus the one route that says how it reaches its domain.
@@ -107,32 +111,17 @@ struct CommandRoute {
 }
 
 extension CobbleCommand {
-    func render<Meta, Item>(
-        meta: Meta, results: [Item], exitCode: SmithExitCode
-    ) throws -> PermissionHostOneShotResult where Meta: Encodable & Sendable, Item: Encodable & Sendable {
-        let json = try SmithJSON.encodeToString(SmithEnvelope(meta: meta, results: results), full: options.full)
-        return PermissionHostOneShotResult(
-            exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8), stderr: Data()
-        )
+    func renderPage<Extras: SmithDomainOutcomeExtras, Item: Encodable & Sendable>(
+        _ page: SmithPage<Extras, Item>
+    ) throws -> PermissionHostOneShotResult {
+        try SmithRenderer.renderList(page)
     }
 
-    func response<Item: Encodable & Sendable>(
-        _ results: [Item],
-        commandName: String? = nil,
-        contactsAccess: ContactsAccessStatus? = nil,
-        partialFailure: Bool = false
+    func renderSingleton<Value: Encodable & Sendable>(
+        _ value: Value,
+        exitCode: SmithExitCode = .success
     ) throws -> PermissionHostOneShotResult {
-        let meta = SmithMeta(
-            command: commandName ?? Self.configuration.commandName ?? "cobble",
-            version: SmithCore.version,
-            commit: SmithCore.buildCommit,
-            contactsAccess: contactsAccess?.rawValue,
-            partialFailure: partialFailure
-        )
-        let envelope = SmithResponseEnvelope(meta: meta, results: results)
-        let output = try SmithJSON.encodeToString(envelope, full: options.full)
-        let exitCode = partialFailure ? SmithExitCode.genericFailure.rawValue : SmithExitCode.success.rawValue
-        return PermissionHostOneShotResult(exitCode: exitCode, stdout: Data((output + "\n").utf8), stderr: Data())
+        try SmithRenderer.renderSingleton(value, exitCode: exitCode)
     }
 }
 

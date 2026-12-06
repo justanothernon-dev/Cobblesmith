@@ -44,7 +44,9 @@ struct PhotosCLI: ParsableCommand {
 
     struct Query: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Find Media Assets in a Photo Library.")
+        static let defaultView: OutputView = .summary
         @OptionGroup var options: CobbleOptions
+        @OptionGroup var viewOptions: CobbleViewOptions
         var route: CommandRoute { .host(rendered) }
         @OptionGroup var selection: LibraryOption
         @Option(help: "Search filenames, titles, captions, keywords, and places.") var text: String?
@@ -85,14 +87,17 @@ struct PhotosCLI: ParsableCommand {
                 favorite: favorite, edited: edited, burst: burst, near: near, radiusKm: radiusKm,
                 includeHidden: includeHidden, includeBurstMembers: includeBurstMembers,
                 limit: limit, cursor: cursor, all: all,
-                scope: scope, shared: shared, minBytes: minBytes, maxBytes: maxBytes, sort: sort
+                scope: scope, shared: shared, minBytes: minBytes, maxBytes: maxBytes, sort: sort,
+                view: viewOptions.view ?? Self.defaultView
             )))
         }
     }
 
     struct Get: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Read one Media Asset by identifier.")
+        static let defaultView: OutputView = .full
         @OptionGroup var options: CobbleOptions
+        @OptionGroup var viewOptions: CobbleViewOptions
         var route: CommandRoute { .host(rendered) }
         @OptionGroup var selection: LibraryOption
         @Argument(help: "Media Asset UUID or Photos local identifier.") var id: String
@@ -102,7 +107,9 @@ struct PhotosCLI: ParsableCommand {
             environment: any SystemEnvironment,
             host: WarmHostInvocation?
         ) throws -> PermissionHostOneShotResult {
-            try photosResponse(PhotosService().get(id: id, libraryPath: selection.path(host)))
+            try photosResponse(PhotosService().get(
+                id: id, libraryPath: selection.path(host), view: viewOptions.view ?? Self.defaultView
+            ))
         }
     }
 
@@ -110,7 +117,9 @@ struct PhotosCLI: ParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "List user Albums and iCloud Shared Albums with paths and asset counts."
         )
+        static let defaultView: OutputView = .summary
         @OptionGroup var options: CobbleOptions
+        @OptionGroup var viewOptions: CobbleViewOptions
         var route: CommandRoute { .host(rendered) }
         @OptionGroup var selection: LibraryOption
         @Flag(help: "Count hidden assets.") var includeHidden = false
@@ -120,13 +129,16 @@ struct PhotosCLI: ParsableCommand {
             environment: any SystemEnvironment,
             host: WarmHostInvocation?
         ) throws -> PermissionHostOneShotResult {
-            try photosResponse(PhotosService().albums(libraryPath: selection.path(host), includeHidden: includeHidden))
+            try photosResponse(PhotosService().albums(
+                libraryPath: selection.path(host), includeHidden: includeHidden,
+                view: viewOptions.view ?? Self.defaultView
+            ))
         }
     }
 }
 
 extension CobbleCommand {
-    func photosResponse<T>(_ output: PhotosOutput<T>) throws -> PermissionHostOneShotResult {
-        try render(meta: output.meta, results: output.results, exitCode: output.exitCode)
+    func photosResponse<T: Encodable & Sendable>(_ output: PhotosResult<T>) throws -> PermissionHostOneShotResult {
+        try renderPage(output)
     }
 }

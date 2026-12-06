@@ -1,17 +1,13 @@
 import Foundation
 import SmithCore
 
-public struct MailResponseMeta: Encodable, Sendable {
-    let command: String
-    let version = SmithCore.version
-    let commit = SmithCore.buildCommit
-    /// Absent only for `mail index status`, which never opens Mail's own store.
-    let indexFreshness: MailIndexFreshness?
+public struct MailOutcomeExtras: SmithDomainOutcomeExtras {
+    public var syncedAt: Date?
+    public var newestDateReceived: Date?
 }
 
 /// What `mail index` and `cobble doctor` report about the local full-body search index.
-public struct MailBodyIndexStatus: Encodable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = ["present"]
+public struct MailBodyIndexStatus: Encodable, Sendable, Equatable {
     static let absent = Self(present: false, storeVersion: nil, watermarkRowId: nil, pendingCount: nil)
 
     let present: Bool
@@ -25,7 +21,7 @@ public struct MailBodyIndexStatus: Encodable, Sendable, Equatable, SmithJSONMode
 public struct MailAccountItem: Encodable, Sendable {
     let account: String
     let accountId: String
-    let addresses: [String]
+    let addresses: [String]?
 }
 
 public struct MailboxItem: Encodable, Sendable {
@@ -39,12 +35,30 @@ public struct MailboxItem: Encodable, Sendable {
 public struct MailParticipant: Codable, Sendable {
     let handle: String
     var displayName: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case handle
+        case displayName = "name"
+    }
+
+    init(handle: String, displayName: String? = nil) {
+        self.handle = handle
+        self.displayName = displayName?.isEmpty == true ? nil : displayName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            handle: try box.decode(String.self, forKey: .handle),
+            displayName: try box.decodeIfPresent(String.self, forKey: .displayName)
+        )
+    }
 }
 
-public struct MailEmailItem: Encodable, Sendable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = ["read", "flagged", "bodyDownloaded"]
+public struct MailEmailItem: Encodable, Sendable {
     private enum CodingKeys: String, CodingKey {
-        case account, emailId, internetMessageId, subject, summary, dateReceived, read, flagged, sender, recipients
+        case account, emailId, internetMessageId, subject, summary, summaryTruncated, dateReceived
+        case unread, flagged, sender, recipients
         case body, bodyDownloaded, bodyState
     }
 
@@ -53,17 +67,65 @@ public struct MailEmailItem: Encodable, Sendable, SmithJSONModel {
     let mailboxPath: String
     let account: String
     let emailId: String
-    let internetMessageId: String?
+    var internetMessageId: String?
     var subject: String?
-    let summary: String?
+    var summary: String?
+    var summaryTruncated: Bool?
     let dateReceived: Date?
-    let read: Bool
-    let flagged: Bool
+    let unread: Bool?
+    let flagged: Bool?
     var sender: MailParticipant?
-    var recipients: [MailParticipant]
+    var recipients: [MailParticipant]?
     var body: String?
     var bodyDownloaded: Bool?
     var bodyState: MailBodyState?
+
+    init(
+        rowID: Int64,
+        accountID: String,
+        mailboxPath: String,
+        account: String,
+        emailId: String,
+        internetMessageId: String? = nil,
+        subject: String? = nil,
+        summary: String? = nil,
+        summaryTruncated: Bool? = nil,
+        dateReceived: Date?,
+        unread: Bool?,
+        flagged: Bool?,
+        sender: MailParticipant? = nil,
+        recipients: [MailParticipant]? = nil,
+        body: String? = nil,
+        bodyDownloaded: Bool? = nil,
+        bodyState: MailBodyState? = nil
+    ) {
+        self.rowID = rowID
+        self.accountID = accountID
+        self.mailboxPath = mailboxPath
+        self.account = account
+        self.emailId = emailId
+        self.internetMessageId = internetMessageId?.isEmpty == true ? nil : internetMessageId
+        self.subject = subject?.isEmpty == true ? nil : subject
+        self.summary = summary?.isEmpty == true ? nil : summary
+        self.summaryTruncated = summaryTruncated
+        self.dateReceived = dateReceived
+        self.unread = unread
+        self.flagged = flagged
+        self.sender = sender
+        self.recipients = recipients
+        self.body = body
+        self.bodyDownloaded = bodyDownloaded
+        self.bodyState = bodyState
+    }
+
+    mutating func selectSummary() {
+        internetMessageId = nil
+        if let summary {
+            let preview = SmithTextTruncation.truncate(summary, maxCharacters: 160)
+            self.summary = preview.text.isEmpty ? nil : preview.text
+            summaryTruncated = preview.truncated ? true : nil
+        }
+    }
 }
 
 enum MailBodyState: String, Encodable, Sendable {
@@ -91,10 +153,24 @@ public struct MailThreadItem: Encodable, Sendable {
     let newestDateReceived: Date?
 }
 
-public enum MailReadResult: Sendable {
-    case attachment(MailResponseMeta, [MailAttachmentReceipt])
-    case accounts(MailResponseMeta, [MailAccountItem])
-    case mailboxes(MailResponseMeta, [MailboxItem])
-    case emails(MailResponseMeta, [MailEmailItem])
-    case threads(MailResponseMeta, [MailThreadItem])
+public enum MailReadResult: Sendable, SmithRenderablePage {
+    case attachment(SmithPage<MailOutcomeExtras, MailAttachmentReceipt>)
+    case accounts(SmithPage<MailOutcomeExtras, MailAccountItem>)
+    case mailboxes(SmithPage<MailOutcomeExtras, MailboxItem>)
+    case emails(SmithPage<MailOutcomeExtras, MailEmailItem>)
+    case threads(SmithPage<MailOutcomeExtras, MailThreadItem>)
+
+    public func render() throws -> PermissionHostOneShotResult {
+        switch self {
+        case let .attachment(page): return try SmithRenderer.renderList(page)
+        case let .accounts(page): return try SmithRenderer.renderList(page)
+        case let .mailboxes(page): return try SmithRenderer.renderList(page)
+        case let .emails(page): return try SmithRenderer.renderList(page)
+        case let .threads(page): return try SmithRenderer.renderList(page)
+        }
+    }
+
+    public func renderOutcomePage() throws -> PermissionHostOneShotResult {
+        try render()
+    }
 }

@@ -40,7 +40,7 @@ struct CalendarParticipantLookupTests {
         let service = service()
         let id = try #require(service.search(query: "Meeting").results.first?.id)
         let detail = try #require(service.get(id: id).results.first)
-        #expect(detail.attendees.map(\.contactId) == ["one", nil, nil])
+        #expect((detail.attendees ?? []).map(\.contactId) == ["one", nil, nil])
         #expect(contacts.enumerateCallCount == 0)
     }
 }

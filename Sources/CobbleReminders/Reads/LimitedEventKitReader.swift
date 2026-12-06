@@ -25,7 +25,7 @@ struct LimitedEventKitReader: RemindersEventKitFallbackReading {
         let lists = calendars.compactMap { calendar -> ReminderListRecord? in
             guard let uuid = Self.listID(calendar) else { return nil }
             let items = byList[uuid] ?? []
-            let completed = items.count(where: \.completed)
+            let completed = items.count { $0.completed == true }
             let account = calendar.source
             return .init(
                 id: uuid, title: calendar.title, account: account?.title,

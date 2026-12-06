@@ -236,7 +236,9 @@ private actor WatchSession {
         case let .conversationUpdated(conversationId, unread, muted, pinned, title):
             members[conversationId] = nil
             var patch = frame(.conversationUpdated, conversationId)
-            (patch.unread, patch.muted, patch.pinned, patch.title) = (unread, muted, pinned, title)
+            (patch.unread, patch.muted, patch.pinned, patch.title) = (
+                unread, muted, pinned, MessagesReadRendering.nonEmptyTitle(title)
+            )
             await debounce(patch)
         case let .conversationDeleted(conversationId):
             await flush(conversationId)
@@ -289,10 +291,8 @@ private actor WatchSession {
         guard passes(type, conversationId) else { return }
         var upserted = frame(type, conversationId)
         (upserted.rowId, upserted.replayed) = (rowId > 0 ? rowId : nil, replayed ? .flag(true) : nil)
-        upserted.message = .item(item(message))
-        let extra = [MessageParticipant(handle: message.senderHandle, isSelf: message.isFromMe)]
-            + message.reactions.map { MessageParticipant(handle: $0.participantHandle) }
-        upserted.participants = await participants(conversationId, including: extra)
+        let named = names(for: [message.senderHandle] + message.reactions.map(\.participantHandle))
+        upserted.message = .item(WatchFrameMapper.messageItem(message, readEngine: service.readEngine, names: named))
         write(upserted)
     }
 
@@ -312,9 +312,7 @@ private actor WatchSession {
         guard passes(type, conversationId) else { return }
         var reacted = frame(type, conversationId)
         reacted.messageId = messageId
-        reacted.reaction = reactionItem(reaction)
-        let sender = [MessageParticipant(handle: reaction.participantHandle)]
-        reacted.participants = await participants(conversationId, including: sender)
+        reacted.reaction = WatchFrameMapper.reactionItem(reaction, names: names(for: [reaction.participantHandle]))
         write(reacted)
     }
 
@@ -329,20 +327,18 @@ private actor WatchSession {
             members[conversationId] = seen?.map { MessageParticipant(handle: $0.handle, isSelf: $0.isSelf) }
         }
         let everyone = SmithDeduplication.deduplicate((members[conversationId] ?? []) + extra)
-        let resolved = (try? service.contactResolver.resolveHandles(everyone.map(\.handle))) ?? []
+        let named = names(for: everyone.map(\.handle))
+        return everyone.map { MessageParticipant(handle: $0.handle, name: named[$0.handle], isSelf: $0.isSelf == true) }
+    }
+
+    /// Names are resolved on every event so a Contacts edit shows up on the next line.
+    private func names(for handles: [String]) -> [String: String] {
+        let resolved = (try? service.contactResolver.resolveHandles(handles)) ?? []
         var names: [String: String] = [:]
         for resolution in resolved {
             names[resolution.rawHandle] = resolution.contact?.displayName
         }
-        return everyone.map { MessageParticipant(handle: $0.handle, name: names[$0.handle], isSelf: $0.isSelf) }
-    }
-
-    private func item(_ message: EngineMessageSnapshot) -> MessageItem {
-        WatchFrameMapper.messageItem(message, readEngine: service.readEngine)
-    }
-
-    private func reactionItem(_ reaction: EngineReactionSnapshot) -> MessageReactionItem {
-        WatchFrameMapper.reactionItem(reaction)
+        return names
     }
 
     private func warn(_ code: String, _ message: String) {
@@ -365,6 +361,6 @@ private actor WatchSession {
     }
 
     private func write(_ frame: WatchFrame) {
-        if let line = try? SmithJSON.encodeToString(frame, full: options.full) { emit(line) }
+        if let line = WatchFrameMapper.encode(frame) { emit(line) }
     }
 }

@@ -175,8 +175,8 @@ struct MessagesWatchUnitTests {
             }
             let upserts = Self.frames(frames, ofType: "message.upserted")
             #expect(upserts.compactMap { $0["conversationId"] as? String } == [Self.chatA], "\(target)")
-            let names = (upserts.first?["participants"] as? [[String: Any]])?.compactMap { $0["name"] as? String }
-            #expect(names == ["Avery Example"])
+            let sender = (upserts.first?["message"] as? [String: Any])?["from"] as? [String: Any]
+            #expect(sender?["name"] as? String == "Avery Example")
         }
         let engine = Self.engine()
         let error = await #expect(throws: SmithError.self) {

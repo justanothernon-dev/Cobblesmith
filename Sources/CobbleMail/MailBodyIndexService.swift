@@ -21,10 +21,7 @@ public struct MailBodyIndexService {
         self.rule = rule
     }
 
-    public func run(
-        _ operation: MailBodyIndexOperation
-    ) throws -> (meta: MailResponseMeta, status: MailBodyIndexStatus) {
-        let command = "mail index " + operation.rawValue
+    public func run(_ operation: MailBodyIndexOperation) throws -> MailBodyIndexStatus {
         if operation == .status {
             let scopedIDs: [String]?
             if let rule {
@@ -33,7 +30,7 @@ public struct MailBodyIndexService {
             } else {
                 scopedIDs = nil
             }
-            return (MailResponseMeta(command: command, indexFreshness: nil), bodyIndex.status(accountIDs: scopedIDs))
+            return bodyIndex.status(accountIDs: scopedIDs)
         }
         let (accounts, index) = try MailAccounts.resolve(
             config: config, rule: rule, selection: .init(requested: [], all: true, listing: true), locate: locate
@@ -49,8 +46,7 @@ public struct MailBodyIndexService {
             }
             try sync(accounts, from: index, into: writer)
         }
-        let meta = MailResponseMeta(command: command, indexFreshness: index.freshness(newest: nil))
-        return (meta, bodyIndex.status(accountIDs: scopedAccountIDs))
+        return bodyIndex.status(accountIDs: scopedAccountIDs)
     }
 
     private func sync(_ accounts: MailAccounts, from index: MailIndex, into writer: MailBodyIndexWriter) throws {

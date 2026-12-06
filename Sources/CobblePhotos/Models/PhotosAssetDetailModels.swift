@@ -72,11 +72,7 @@ public struct PhotoExportedFaceCrop: Codable, Sendable, Equatable {
 }
 
 /// Named Person or unnamed Face Cluster returned by `cobble photos people`.
-public struct PhotoPersonInfo: Codable, Sendable, Equatable, Identifiable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = [
-        "isSystemLibrary", "isFavorite", "isNamed", "degraded", "downloadedFromCloud"
-    ]
-    public static let preservedEmptyArrayKeys: Set<String> = ["results", "sampleAssetIds", "exportedCrops"]
+public struct PhotoPersonInfo: Sendable, Equatable, Identifiable {
     public let id: String
     public let displayName: String
     public let fullName: String?
@@ -155,7 +151,7 @@ public struct PhotoDetectedPerson: Codable, Sendable, Equatable {
 }
 
 /// Locally decoded reverse-geocoded place hierarchy from `ZREVERSELOCATIONDATA`.
-public struct PhotoPlaceInfo: Codable, Sendable, Equatable {
+public struct PhotoPlaceInfo: Sendable, Equatable {
     public let name: String?
     public let addressString: String?
     public let subLocality: String?
@@ -193,7 +189,7 @@ public struct PhotoPlaceInfo: Codable, Sendable, Equatable {
 }
 
 /// Search-index scene and landmark labels read from `psi.sqlite` (macOS 26) or `leo.sqlite` (macOS 27).
-public struct PhotoSearchLabels: Codable, Sendable, Equatable {
+public struct PhotoSearchLabels: Sendable, Equatable {
     public let labels: [String]
     public let richLabels: [String]
     public let landmarks: [String]
@@ -206,7 +202,7 @@ public struct PhotoSearchLabels: Codable, Sendable, Equatable {
 }
 
 /// Participant in an iCloud Shared Album (`ZSHARE` / `ZSHAREPARTICIPANT`).
-public struct PhotoShareParticipant: Codable, Sendable, Equatable {
+public struct PhotoShareParticipant: Sendable, Equatable {
     public let name: String?
     public let email: String?
     public let phone: String?
@@ -229,7 +225,7 @@ public struct PhotoShareParticipant: Codable, Sendable, Equatable {
 }
 
 /// Like or comment entry on an iCloud Shared Album Media Asset (`ZCLOUDSHAREDCOMMENT`).
-public struct PhotoSharedComment: Codable, Sendable, Equatable, Identifiable {
+public struct PhotoSharedComment: Sendable, Equatable, Identifiable {
     public let id: String
     public let isLike: Bool
     public let text: String?
@@ -285,7 +281,7 @@ public struct PhotoResourceItem: Codable, Sendable, Equatable {
 }
 
 /// Full Media Asset record returned by `cobble photos get <id>`.
-public struct PhotoAssetDetail: Codable, Sendable, Equatable, Identifiable {
+public struct PhotoAssetDetail: Sendable, Equatable, Identifiable {
     public let id: String
     public let filename: String
     public let originalFilename: String?
@@ -319,6 +315,7 @@ public struct PhotoAssetDetail: Codable, Sendable, Equatable, Identifiable {
     public let burstId: String?
     public let isBurstPick: Bool
     public let burstMemberIds: [String]
+    public let view: OutputView
 
     public init(
         id: String,
@@ -353,7 +350,8 @@ public struct PhotoAssetDetail: Codable, Sendable, Equatable, Identifiable {
         exif: PhotoEXIFInfo? = nil,
         burstId: String? = nil,
         isBurstPick: Bool = false,
-        burstMemberIds: [String] = []
+        burstMemberIds: [String] = [],
+        view: OutputView = .full
     ) {
         self.id = id
         self.filename = filename
@@ -388,5 +386,6 @@ public struct PhotoAssetDetail: Codable, Sendable, Equatable, Identifiable {
         self.burstId = burstId
         self.isBurstPick = isBurstPick
         self.burstMemberIds = burstMemberIds
+        self.view = view
     }
 }

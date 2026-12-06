@@ -55,10 +55,10 @@ struct CalendarReadsUnitTests {
         )
         let service = CalendarService(store: store, timeZone: .gmt)
         let partial = try service.events(from: "2026-03-08", to: "2026-03-08")
-        #expect(partial.meta.calendarsRead.map(\.id) == [Self.studio.id])
-        #expect(partial.meta.complete == false)
-        #expect(partial.meta.partial)
-        #expect(partial.exitCode != .success)
+        #expect(partial.extras.calendarsRead?.map(\.id) == [Self.studio.id])
+        #expect(partial.extras.calendarsSkipped?.map(\.title) == [Self.shared.title])
+        #expect(partial.outcome.warnings?.isEmpty == false)
+        #expect(partial.resolvedExitCode == .success)
         try expectError("calendar_read_failed", exit: .runtimeOrUncertainFailure) {
             _ = try service.today(options: CalendarReadOptions(calendars: ["Studio"], source: "Shared"))
         }
@@ -74,15 +74,17 @@ struct CalendarReadsUnitTests {
             config: config, timeZone: .gmt, now: { Self.iso("2026-03-08T12:00:00Z") }
         )
         let skipped = try service.today()
-        #expect(skipped.exitCode == .success)
-        #expect(skipped.meta.complete == true)
-        #expect(skipped.meta.calendarsSkipped.count == 1)
-        #expect(skipped.meta.calendarsRead.isEmpty)
+        #expect(skipped.resolvedExitCode == .success)
+        #expect(skipped.outcome.warnings == nil)
+        #expect(skipped.extras.calendarsSkipped?.count == 1)
+        #expect(skipped.extras.calendarsRead == nil)
 
-        let selected = try service.today(options: CalendarReadOptions(calendars: ["Studio"], source: "Local"))
-        #expect(selected.meta.calendarsRead.map(\.id) == [Self.studio.id])
-        let all = try service.today(options: CalendarReadOptions(allCalendars: true))
-        #expect(Set(all.meta.calendarsRead.map(\.id)) == [Self.studio.id, Self.shared.id])
+        let selected = try service.today(
+            options: CalendarReadOptions(calendars: ["Studio"], source: "Local", view: .full)
+        )
+        #expect(selected.extras.calendarsRead?.map(\.id) == [Self.studio.id])
+        let all = try service.today(options: CalendarReadOptions(allCalendars: true, view: .full))
+        #expect(Set(all.extras.calendarsRead?.map(\.id) ?? []) == [Self.studio.id, Self.shared.id])
     }
 
     @Test("Search reports exact default month bounds and applies pagination after matching")
@@ -95,13 +97,12 @@ struct CalendarReadsUnitTests {
             timeZone: .gmt, now: { Self.iso("2026-03-08T12:00:00Z") }
         )
         let first = try service.search(query: "studio", options: CalendarReadOptions(limit: 1))
-        #expect(first.meta.query == "studio")
-        #expect(first.meta.window == CalendarWindowMeta(from: "2025-09-08T12:00:00Z", to: "2026-09-08T12:00:00Z"))
+        #expect(first.extras.window == CalendarWindowMeta(from: "2025-09-08T12:00:00Z", to: "2026-09-08T12:00:00Z"))
         #expect(first.results.map(\.title) == ["Studio A"])
-        let cursor = try #require(first.meta.nextCursor)
+        let cursor = try #require(first.outcome.nextCursor)
         let rest = try service.search(query: "studio", options: CalendarReadOptions(cursor: cursor, all: true))
         #expect(rest.results.map(\.title) == ["Studio B"])
-        #expect(rest.meta.nextCursor == nil)
+        #expect(rest.outcome.nextCursor == nil)
     }
 
     @Test("Detached occurrence ID retains the original date even when another occurrence starts at the moved time")

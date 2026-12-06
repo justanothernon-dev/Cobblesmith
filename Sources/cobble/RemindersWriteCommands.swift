@@ -76,7 +76,7 @@ extension RemindersCLI {
         @OptionGroup var placement: PlacementFlags
         @Flag(help: "Preview without saving.") var dryRun = false
 
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             let resolvedImages = images.map { WarmHostInvocation.resolvePath($0, host: host) }
             let parsedSubtasks = try subtasks.map(ReminderSubtaskDraft.parse)
             return try await service.create(ReminderCreateRequest(
@@ -138,7 +138,7 @@ extension RemindersCLI {
         @Flag(help: "Clear When Messaging trigger.") var clearMessagingContact = false
         @Flag(help: "Preview without saving.") var dryRun = false
 
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             let resolvedImages = images.map { WarmHostInvocation.resolvePath($0, host: host) }
             return try await service.update(ReminderUpdateRequest(
                 targetId: id, matchTitle: title, list: list, account: account, newTitle: newTitle, notes: notes,
@@ -165,7 +165,7 @@ extension RemindersCLI {
         @Option(help: "Exact open Reminder title when omitting IDs.") var title: String?
         @Option(help: "Scope --title lookup to this Reminder List.") var list: String?
         @Flag(help: "Preview without saving.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.setCompleted(targets: ids, matchTitle: title, list: list, completed: true, dryRun: dryRun)
         }
     }
@@ -178,7 +178,7 @@ extension RemindersCLI {
         @Option(help: "Exact Reminder title when omitting IDs.") var title: String?
         @Option(help: "Scope --title lookup to this Reminder List.") var list: String?
         @Flag(help: "Preview without saving.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.setCompleted(
                 targets: ids, matchTitle: title, list: list, completed: false, dryRun: dryRun
             )
@@ -193,7 +193,7 @@ extension RemindersCLI {
         @Option(help: "Exact open Reminder title when omitting IDs.") var title: String?
         @Option(help: "Scope --title lookup to this Reminder List.") var list: String?
         @Flag(help: "Preview without deleting.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.delete(targets: ids, matchTitle: title, list: list, dryRun: dryRun)
         }
     }

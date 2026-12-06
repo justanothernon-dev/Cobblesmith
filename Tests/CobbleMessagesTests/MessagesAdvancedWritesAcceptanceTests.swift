@@ -31,7 +31,7 @@ struct MessagesAdvancedWritesAcceptanceTests {
         let verified = try await service.reply(MessagesReplyOptions(
             target: chatID, messageId: "msg-nested", text: "Nested answer"
         ))
-        #expect(verified.exitCode == .success)
+        #expect(verified.resolvedExitCode == .success)
         #expect(fixture.engine.lastReplyRoot == "msg-root")
         #expect(verified.results.first?.status == "verified")
         #expect(verified.results.first?.targetMessageId == "msg-nested")
@@ -44,7 +44,7 @@ struct MessagesAdvancedWritesAcceptanceTests {
         let badLink = try await service.reply(MessagesReplyOptions(
             target: chatID, messageId: "msg-nested", text: "Bad link"
         ))
-        #expect(badLink.exitCode == .runtimeOrUncertainFailure)
+        #expect(badLink.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(badLink.results.first?.status == "uncertain")
         #expect(badLink.results.first?.warning == "reply_thread_mismatch")
         #expect(badLink.results.first?.retrySafe == false)
@@ -58,7 +58,7 @@ struct MessagesAdvancedWritesAcceptanceTests {
         let reported = try await service.reply(MessagesReplyOptions(
             target: chatID, messageId: "msg-nested", text: "Reported mismatch"
         ))
-        #expect(reported.exitCode == .runtimeOrUncertainFailure)
+        #expect(reported.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(reported.results.first?.status == "uncertain")
         #expect(reported.results.first?.warning == "reply_thread_mismatch")
         #expect(reported.results.first?.retrySafe == false)
@@ -73,27 +73,27 @@ struct MessagesAdvancedWritesAcceptanceTests {
         let stdReact = try await service.react(MessagesReactionOptions(
             target: chatID, messageId: "msg-root", reaction: "heart"
         ))
-        #expect(stdReact.exitCode == .success && stdReact.results.first?.status == "verified")
+        #expect(stdReact.resolvedExitCode == .success && stdReact.results.first?.status == "verified")
 
         let customReact = try await service.react(MessagesReactionOptions(
             target: chatID, messageId: "msg-root", reaction: "🔥"
         ))
-        #expect(customReact.exitCode == .success && fixture.engine.lastReactionKey == "🔥")
+        #expect(customReact.resolvedExitCode == .success && fixture.engine.lastReactionKey == "🔥")
 
         let unreactOut = try await service.unreact(MessagesReactionOptions(
             target: chatID, messageId: "msg-root", reaction: "🔥"
         ))
-        #expect(unreactOut.exitCode == .success)
+        #expect(unreactOut.resolvedExitCode == .success)
 
         let editOut = try await service.edit(MessagesEditOptions(
             target: chatID, messageId: "msg-root", text: "Fixed typo"
         ))
-        #expect(editOut.exitCode == .success && editOut.results.first?.status == "verified")
+        #expect(editOut.resolvedExitCode == .success && editOut.results.first?.status == "verified")
 
         let undoOut = try await service.undoSend(MessagesUndoSendOptions(
             target: chatID, messageId: "msg-root"
         ))
-        #expect(undoOut.exitCode == .success && undoOut.results.first?.status == "verified")
+        #expect(undoOut.resolvedExitCode == .success && undoOut.results.first?.status == "verified")
 
         let guards: [@Sendable () async throws -> Void] = [
             { _ = try await service.react(
@@ -124,7 +124,7 @@ struct MessagesAdvancedWritesAcceptanceTests {
             unreadQueues: [chat1: [true, true, false]]
         )
         let ladderOk = try await clearedFixture.service.markRead(MessagesBatchTargetOptions(targets: [chat1]))
-        #expect(ladderOk.exitCode == .success && ladderOk.results.first?.status == "verified")
+        #expect(ladderOk.resolvedExitCode == .success && ladderOk.results.first?.status == "verified")
         #expect(clearedFixture.engine.actionLog == [
             "sendReadReceipt:\(chat1)",
             "openConversation:\(chat1)",
@@ -139,7 +139,7 @@ struct MessagesAdvancedWritesAcceptanceTests {
             unreadQueues: [chat1: [true, true, true]]
         )
         let ladderStuck = try await stuckFixture.service.markRead(MessagesBatchTargetOptions(targets: [chat1]))
-        #expect(ladderStuck.exitCode == .runtimeOrUncertainFailure)
+        #expect(ladderStuck.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(ladderStuck.results.first?.status == "uncertain")
 
         // Multi-target mute continues past failure on chat1 and succeeds on chat2, exiting non-zero.
@@ -148,19 +148,19 @@ struct MessagesAdvancedWritesAcceptanceTests {
             failingTargets: [chat1: SmithError(code: "mute_failed", message: "Could not mute")]
         )
         let batchMute = try await partialFixture.service.mute(MessagesBatchTargetOptions(targets: [chat1, chat2]))
-        #expect(batchMute.exitCode != .success)
+        #expect(batchMute.resolvedExitCode != .success)
         #expect(batchMute.results.count == 2)
         #expect(batchMute.results[0].error != nil)
         #expect(batchMute.results[1].status == "verified")
 
         let unmuteOut = try await clearedFixture.service.unmute(MessagesBatchTargetOptions(targets: [chat2]))
-        #expect(unmuteOut.exitCode == .success)
+        #expect(unmuteOut.resolvedExitCode == .success)
 
         let unreadOut = try await clearedFixture.service.markUnread(MessagesBatchTargetOptions(targets: [chat2]))
-        #expect(unreadOut.exitCode == .success)
+        #expect(unreadOut.resolvedExitCode == .success)
 
         let notifyOut = try await clearedFixture.service.notifyAnyway(MessagesNotifyAnywayOptions(target: chat1))
-        #expect(notifyOut.exitCode == .success && notifyOut.results.first?.status == "verified")
+        #expect(notifyOut.resolvedExitCode == .success && notifyOut.results.first?.status == "verified")
     }
 
     @Test("cobble messages CLI exposes all 10 Wave C write verbs and enforces reply --file --text exit 2")

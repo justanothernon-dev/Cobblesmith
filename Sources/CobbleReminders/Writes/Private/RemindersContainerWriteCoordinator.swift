@@ -26,7 +26,7 @@ extension RemindersPublicWriteCoordinator {
         _ action: String, capability: ReminderKitCapabilities, dryRun: Bool,
         _ body: @escaping @Sendable (any RemindersPrivateStore, ContainerReceipt) throws -> ReminderWriteReceipt
     )
-        async throws -> RemindersWriteOutput {
+        async throws -> RemindersWritePage {
         try await requireAccess()
         guard let privateStore else { throw RemindersChecks.privateWriteUnavailable([action]) }
         return try await actor.runSynchronously {
@@ -44,7 +44,7 @@ extension RemindersPublicWriteCoordinator {
     func section(
         _ action: String, title: String? = nil, target: String? = nil, scope: (String, String?),
         placement: ReminderPlacementSpec? = nil, dryRun: Bool
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         let name = try title.map(RemindersChecks.title)
         try placement?.validate()
         try await requireAccess()

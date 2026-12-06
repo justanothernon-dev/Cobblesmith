@@ -132,7 +132,7 @@ struct LocalTranscriptionAcceptanceTests {
         }
     }
 
-    @Test("TranscriptionService returns single text field without words by default and includes words with --words")
+    @Test("Transcription defaults to summary and word timing is independent of --view full")
     func serviceShapesInlineTranscriptWithOptionalWords() async throws {
         let fixturesDir = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-svc-fixtures")
         let stagingRoot = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-svc-staging")
@@ -165,7 +165,7 @@ struct LocalTranscriptionAcceptanceTests {
         #expect(compact["text"] as? String == "Hello from Cobblesmith.")
         #expect(compact["characters"] as? Int == "Hello from Cobblesmith.".count)
         #expect((compact["duration"] as? Double ?? 0) > 0.3)
-        #expect((compact["segments"] as? [[String: Any]])?.count == 1)
+        #expect(compact["segments"] == nil)
         #expect(compact["words"] == nil)
 
         let withWords = try await encodeFirstResult(
@@ -174,6 +174,11 @@ struct LocalTranscriptionAcceptanceTests {
         let wordEntries = withWords["words"] as? [[String: Any]]
         #expect(wordEntries?.count == 3)
         #expect(wordEntries?.first?["word"] as? String == "Hello")
+        #expect(withWords["segments"] == nil)
+
+        let full = try await encodeFirstResult(service.transcribeFile(at: wavURL, options: .init(view: .full)))
+        #expect((full["segments"] as? [[String: Any]])?.count == 1)
+        #expect(full["words"] == nil)
     }
 
     @Test("Offline flag propagates to TranscriptionEngine and surfaces uncached offline errors cleanly")
@@ -259,8 +264,8 @@ struct LocalTranscriptionAcceptanceTests {
     }
 
     private func encodeFirstResult(_ item: TranscriptionResultItem) throws -> [String: Any] {
-        let envelope = SmithResponseEnvelope(meta: SmithMeta(command: "transcribe"), results: [item])
-        let json = try JSONSerialization.jsonObject(with: SmithJSON.encode(envelope)) as? [String: Any]
+        let data = try SmithRenderer.renderList(SmithPage(results: [item])).stdout
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         return try #require((json?["results"] as? [[String: Any]])?.first)
     }
 }

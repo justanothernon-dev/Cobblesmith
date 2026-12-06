@@ -3,7 +3,9 @@ import SmithCore
 import SmithIdentity
 
 extension MessagesReadService {
-    public func who(query: String) async throws -> MessagesReadOutput<WhoConversationItem> {
+    public func who(
+        query: String, view: OutputView = .summary
+    ) async throws -> SmithPage<MessagesOutcomeExtras, WhoConversationItem> {
         let handles = try targetHandles(query)
         let conversations: [EngineConversationSnapshot]
         var warnings: [String] = []
@@ -16,14 +18,16 @@ extension MessagesReadService {
             let keys = Set(handles.flatMap(MessagesHandle.keys))
             conversations = try await engine.listConversations().filter { Self.matches($0, handleKeys: keys) }
         }
-        let renderer = MessagesReadRendering(engine: engine)
         let ordered = MessagesReadService.newestFirst(conversations, options: MessagesReadOptions())
-        let participants = ordered.map { renderer.participants($0) }
-        let names = try participantNames(participants.flatMap { $0 })
-        let items = zip(ordered, participants).map { conversation, recipients in
+        let resolved = resolveNames(ordered.flatMap { MessagesReadRendering.handles($0, messages: []) })
+        let renderer = MessagesReadRendering(engine: engine, names: resolved.names, view: view)
+        let items = ordered.map { conversation in
             WhoConversationItem(
-                id: conversation.id, type: conversation.type, title: conversation.title,
-                participants: recipients.map { $0.named(names[$0.handle]) },
+                id: conversation.id, type: conversation.type,
+                title: MessagesReadRendering.nonEmptyTitle(conversation.title),
+                label: renderer.label(conversation, speakers: []),
+                participantCount: conversation.participants.count,
+                participants: view == .full ? renderer.participants(conversation) : nil,
                 lastMessageAt: conversation.timestamp.map(MessagesFormatting.timestampString),
                 unread: conversation.isUnread || conversation.isMarkedUnread,
                 error: conversation.loadError
@@ -32,13 +36,7 @@ extension MessagesReadService {
         warnings += ordered.compactMap { conversation in
             conversation.loadError.map { Self.warning(conversation.id, error: $0) }
         }
-        return output(
-            items,
-            meta: SmithMeta(
-                command: "messages who", contactsAccess: contactResolver.authorizationStatus().rawValue,
-                partial: !warnings.isEmpty, warnings: warnings
-            )
-        )
+        return readPage(items, nextCursor: nil, warnings: warnings, contactsAccess: resolved.access)
     }
 
     struct Target {
@@ -76,7 +74,11 @@ extension MessagesReadService {
         guard let match = matches.first else { throw Self.conversationNotFound }
         guard matches.count == 1 else {
             let candidates = matches.sorted { $0.id < $1.id }.map {
-                SmithCandidate(id: $0.id, displayName: $0.title ?? $0.id, handles: $0.participants.map(\.handle))
+                SmithCandidate(
+                    id: $0.id,
+                    displayName: MessagesReadRendering.nonEmptyTitle($0.title) ?? $0.id,
+                    handles: $0.participants.map(\.handle)
+                )
             }
             throw SmithError(
                 code: "ambiguous_target", message: "Multiple Conversations matched the target.",
@@ -120,11 +122,16 @@ extension MessagesReadService {
         }
     }
 
-    func participantNames(_ participants: [MessageParticipant]) throws -> [String: String] {
-        let handles = SmithDeduplication.deduplicate(participants.map(\.handle), by: \.self)
-        return try contactResolver.resolveHandles(handles).reduce(into: [:]) { names, resolution in
+    /// Resolves display names for Handles; a degraded Contacts grant yields no names and its status.
+    func resolveNames(_ handles: [String]) -> (names: [String: String], access: String) {
+        let unique = SmithDeduplication.deduplicate(handles, by: \.self)
+        let resolutions = (try? contactResolver.resolveHandles(unique)) ?? []
+        var names: [String: String] = [:]
+        for resolution in resolutions {
             names[resolution.rawHandle] = resolution.contact?.displayName
         }
+        let access = resolutions.first?.contactsAccess.rawValue ?? contactResolver.authorizationStatus().rawValue
+        return (names, access)
     }
 
     static func readWarnings(
@@ -140,11 +147,19 @@ extension MessagesReadService {
         "Conversation \(conversationID) could not be read (\(error.code)): \(error.message)"
     }
 
-    func output<Item>(
-        _ items: [Item], meta: SmithMeta
-    ) -> MessagesReadOutput<Item> where Item: Codable & Sendable & Equatable {
-        MessagesReadOutput(
-            meta: meta, results: items, exitCode: meta.partial ? .runtimeOrUncertainFailure : .success
+    /// A read page: coverage gaps (failed Conversations, degraded Contacts) are warnings on line 1 and exit 0.
+    func readPage<Item: Encodable & Sendable>(
+        _ items: [Item], nextCursor: String?, warnings: [String], contactsAccess: String, automatedHidden: Int? = nil
+    ) -> SmithPage<MessagesOutcomeExtras, Item> {
+        var warnings = warnings
+        if contactsAccess != "granted" {
+            warnings.append("Contacts access is \(contactsAccess): participants carry Handles without names. "
+                + "Run cobble authorize to grant it.")
+        }
+        return SmithPage(
+            outcome: SmithOutcome(nextCursor: nextCursor, warnings: warnings),
+            extras: MessagesOutcomeExtras(automatedHidden: automatedHidden, contactsAccess: contactsAccess),
+            results: items
         )
     }
 

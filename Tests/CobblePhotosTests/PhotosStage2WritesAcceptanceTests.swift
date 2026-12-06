@@ -21,7 +21,7 @@ extension CobblePhotosSuite.PhotosStage2WritesAcceptanceTests {
         let dryRun = try await service.importAssets(PhotosImportRequest(
             paths: incoming.passedPaths, album: "Summer Review", dryRun: true
         ))
-        #expect(dryRun.meta.dryRun == true)
+        #expect(dryRun.outcome.dryRun == true)
         #expect(engine.createdUnitsLog.isEmpty)
         #expect(dryRun.results.filter { $0.status == .skipped && $0.matchKind == .sha256 }.count == 1)
         #expect(dryRun.results.filter { $0.status == .skipped && $0.matchKind == .metadata }.count == 1)

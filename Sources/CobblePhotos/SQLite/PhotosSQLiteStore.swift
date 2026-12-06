@@ -150,7 +150,14 @@ struct PhotosCatalog {
     }
 
     var assetProjection: String {
-        """
+        assetProjection(view: .full)
+    }
+
+    func assetProjection(view: OutputView) -> String {
+        let keywordsSQL = view == .full
+            ? "(SELECT json_group_array(title) FROM (SELECT DISTINCT k.ZTITLE AS title \(keywords) ORDER BY title))"
+            : "NULL"
+        return """
         SELECT a.ZUUID, a.ZFILENAME, a.ZKIND, a.ZKINDSUBTYPE, \(schema.utiProjection) AS uti,
                \(schema.rawAlternatePredicate) AS hasRawAlternate,
                a.ZWIDTH, a.ZHEIGHT, a.ZORIENTATION, a.ZDURATION, a.ZDATECREATED, a.ZMODIFICATIONDATE,
@@ -160,8 +167,7 @@ struct PhotosCatalog {
                \(PhotosModelConstants.originalFileSize),
                x.ZORIGINALFILENAME, x.ZTITLE, x.ZCAMERACAPTUREDEVICE, x.ZTIMEZONENAME, x.ZTIMEZONEOFFSET,
                d.ZLONGDESCRIPTION, \(schema.ratingProjection) AS rating, a.Z_PK,
-               (SELECT json_group_array(title) FROM (SELECT DISTINCT k.ZTITLE AS title \(keywords) ORDER BY title))
-                 AS keywords,
+               \(keywordsSQL) AS keywords,
                CASE WHEN a.ZAVALANCHEUUID IS NOT NULL THEN
                  (SELECT count(*) FROM ZASSET b WHERE b.ZAVALANCHEUUID = a.ZAVALANCHEUUID AND b.ZTRASHEDSTATE = 0)
                END AS burstCount

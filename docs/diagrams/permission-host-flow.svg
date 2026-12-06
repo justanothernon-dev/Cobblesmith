@@ -84,7 +84,7 @@
   <text x="50" y="126" class="mono">PermissionHostClient</text>
   <text x="50" y="145" class="sub">Checks policy &amp; --direct</text>
   <rect x="40" y="176" width="164" height="78" class="pill" />
-  <text x="50" y="196" class="mono">{meta, results}</text>
+  <text x="50" y="196" class="mono">{total?, results} / flat</text>
   <text x="50" y="214" class="mono">{error} + exit 0..10</text>
   <text x="50" y="233" class="sub">Compacted JSON stdout</text>
   <text x="50" y="248" class="sub">or NDJSON watch stream</text>

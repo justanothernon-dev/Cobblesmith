@@ -52,7 +52,7 @@ extension MessagesAdvancedWriteService {
         try requireUnlocked()
     }
 
-    func metadata(_ verb: String, dryRun: Bool?) -> SmithMeta {
+    func metadata(_ verb: String, dryRun: Bool?) -> MessagesWriteMeta {
         .init(command: "messages \(verb)", dryRun: dryRun ?? config.messages.defaultDryRun)
     }
 
@@ -70,9 +70,9 @@ extension MessagesAdvancedWriteService {
     }
 
     func single(
-        _ meta: SmithMeta, target raw: String, message: String? = nil, cleanupEnabled: Bool? = nil,
+        _ meta: MessagesWriteMeta, target raw: String, message: String? = nil, cleanupEnabled: Bool? = nil,
         dispatch: (String) async throws -> Void
-    ) async throws -> MessagesWriteOutput<WriteReceiptItem> {
+    ) async throws -> MessagesWritePage {
         let target = try await conversation(raw)
         if let message {
             guard let found = try await writeEngine.lookupMessage(conversationId: target, messageId: message),
@@ -91,7 +91,7 @@ extension MessagesAdvancedWriteService {
         } catch {
             if MessagesWriteShared.isPreDispatchPermissionOrGuard(error) { throw error }
             return .init(meta: meta, results: [uncertain(meta, target, message, error)],
-                         exitCode: .runtimeOrUncertainFailure)
+                         partialFailure: true)
         }
         let result = await cleanup(target, enabled: cleanupEnabled ?? false)
         return .init(meta: meta, results: [.init(conversationId: target, status: "verified", targetMessageId: message,
@@ -99,7 +99,7 @@ extension MessagesAdvancedWriteService {
                                                  warning: result.warning)])
     }
 
-    private func uncertain(_ meta: SmithMeta, _ target: String, _ message: String?, _ error: Error)
+    private func uncertain(_ meta: MessagesWriteMeta, _ target: String, _ message: String?, _ error: Error)
         -> WriteReceiptItem {
         let verb = meta.command.split(separator: " ").last ?? "write"
         let warning = "\(verb.replacingOccurrences(of: "-", with: "_"))_unconfirmed"
@@ -126,14 +126,14 @@ extension MessagesAdvancedWriteService {
     func batch(
         _ verb: String, _ options: MessagesBatchTargetOptions,
         dispatch: @escaping @Sendable (String) async throws -> WriteReceiptItem
-    ) async throws -> MessagesWriteOutput<WriteReceiptItem> {
+    ) async throws -> MessagesWritePage {
         guard !options.targets.isEmpty else {
             throw SmithError(code: "usage_error", message: "Specify at least one target.", exitCode: .usageError)
         }
         let meta = metadata(verb, dryRun: options.dryRun)
         if !meta.dryRun { try requireUnlocked() }
         var receipts: [WriteReceiptItem] = []
-        var code = SmithExitCode.success
+        var partial = false
         for raw in options.targets {
             if Task.isCancelled { break }
             do {
@@ -151,7 +151,7 @@ extension MessagesAdvancedWriteService {
                     }
                 }
                 receipts.append(receipt)
-                if receipt.status == "uncertain" { code = .runtimeOrUncertainFailure }
+                if receipt.status == "uncertain" { partial = true }
             } catch {
                 let failure = error as? SmithError ?? SmithError(code: "lookup_failed",
                                                                    message: error.localizedDescription)
@@ -159,10 +159,10 @@ extension MessagesAdvancedWriteService {
                     conversationId: raw, status: "failed", retrySafe: failure.retrySafe, hint: failure.hint,
                     error: .init(code: failure.code, message: failure.message), candidates: failure.candidates
                 ))
-                if code == .success { code = failure.exitCode }
+                partial = true
             }
         }
-        return .init(meta: meta, results: receipts, exitCode: code)
+        return .init(meta: meta, results: receipts, partialFailure: partial)
     }
 
     // A structured task group would join a wedged SDK call before returning its timeout.

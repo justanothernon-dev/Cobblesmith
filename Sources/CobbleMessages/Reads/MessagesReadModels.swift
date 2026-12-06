@@ -1,28 +1,53 @@
 import Foundation
 import SmithCore
 
-/// A deduplicated Conversation participant referenced by `sender` Handle from Turns and Reactions.
+/// A deduplicated Conversation participant referenced by Handle from Turns, Messages, and Reactions.
 public struct MessageParticipant: Codable, Sendable, Equatable, Identifiable {
     public var id: String { handle }
     public let handle: String
     public let name: String?
-    public let isSelf: Bool
+    /// `true` for the signed-in user; `nil` (omitted) for everyone else.
+    public let isSelf: Bool?
 
     public init(handle: String, name: String? = nil, isSelf: Bool = false) {
         self.handle = handle
         self.name = name
-        self.isSelf = isSelf
+        self.isSelf = isSelf ? true : nil
     }
 }
 
-/// A Reaction attached to a Message using its actual Unicode emoji character.
+/// Line-1 keys `cobble messages` reads emit beside `SmithOutcome` only when non-default.
+public struct MessagesOutcomeExtras: SmithDomainOutcomeExtras, Codable {
+    public let automatedHidden: Int?
+    public let contactsAccess: String?
+
+    public init(automatedHidden: Int? = nil, contactsAccess: String? = nil) {
+        self.automatedHidden = (automatedHidden ?? 0) > 0 ? automatedHidden : nil
+        self.contactsAccess = contactsAccess == "granted" ? nil : contactsAccess
+    }
+}
+
+/// One Reaction as emitted by `messages watch` frames: the emoji and who sent it.
 public struct MessageReactionItem: Codable, Sendable, Equatable {
     public let emoji: String
-    public let sender: String
+    public let sender: MessageParticipant
 
-    public init(emoji: String, sender: String) {
+    public init(emoji: String, sender: MessageParticipant) {
         self.emoji = emoji
         self.sender = sender
+    }
+}
+
+/// Identical Reactions on one Message grouped under their emoji, with sender names (Handle fallback).
+public struct MessageReactionGroup: Codable, Sendable, Equatable {
+    public let count: Int
+    public let emoji: String
+    public let senders: [String]
+
+    public init(count: Int, emoji: String, senders: [String]) {
+        self.count = count
+        self.emoji = emoji
+        self.senders = senders
     }
 }
 
@@ -34,8 +59,8 @@ public struct MessageAttachmentItem: Codable, Sendable, Equatable {
     public let mime: String?
     public let fileName: String?
     public let fileSize: Int64?
-    public let voiceNote: Bool
-    public let loading: Bool
+    public let voiceNote: Bool?
+    public let loading: Bool?
 
     public init(
         id: String,
@@ -53,8 +78,15 @@ public struct MessageAttachmentItem: Codable, Sendable, Equatable {
         self.mime = mime
         self.fileName = fileName
         self.fileSize = fileSize
-        self.voiceNote = voiceNote
-        self.loading = loading
+        self.voiceNote = voiceNote ? true : nil
+        self.loading = loading ? true : nil
+    }
+
+    /// The `summary` view keeps what identifies an attachment and drops path, MIME type, and size.
+    func summarized() -> MessageAttachmentItem {
+        MessageAttachmentItem(
+            id: id, type: type, fileName: fileName, voiceNote: voiceNote == true, loading: loading == true
+        )
     }
 }
 
@@ -62,18 +94,19 @@ public struct MessageAttachmentItem: Codable, Sendable, Equatable {
 public struct MessageItem: Codable, Sendable, Equatable {
     public let id: String
     public let timestamp: String
-    public let sender: String?
+    /// Set outside a Turn (search hits and watch frames); a Turn carries the sender once.
+    public let from: MessageParticipant?
     public let text: String?
-    public let attachments: [MessageAttachmentItem]
-    public let reactions: [MessageReactionItem]
+    public let attachments: [MessageAttachmentItem]?
+    public let reactions: [MessageReactionGroup]?
     public let threadRootId: String?
     public let editedAt: String?
-    public let isDeleted: Bool
+    public let isDeleted: Bool?
 
     private enum CodingKeys: String, CodingKey {
         case id
         case timestamp = "at"
-        case sender
+        case from
         case text
         case attachments
         case reactions
@@ -85,41 +118,33 @@ public struct MessageItem: Codable, Sendable, Equatable {
     public init(
         id: String,
         timestamp: String,
-        sender: String? = nil,
+        from: MessageParticipant? = nil,
         text: String? = nil,
         attachments: [MessageAttachmentItem] = [],
-        reactions: [MessageReactionItem] = [],
+        reactions: [MessageReactionGroup] = [],
         threadRootId: String? = nil,
         editedAt: String? = nil,
         isDeleted: Bool = false
     ) {
         self.id = id
         self.timestamp = timestamp
-        self.sender = sender
+        self.from = from
         self.text = text
-        self.attachments = attachments
-        self.reactions = reactions
+        self.attachments = attachments.isEmpty ? nil : attachments
+        self.reactions = reactions.isEmpty ? nil : reactions
         self.threadRootId = threadRootId
         self.editedAt = editedAt
-        self.isDeleted = isDeleted
+        self.isDeleted = isDeleted ? true : nil
     }
 }
 
 /// A contiguous sequence of Messages from one sender inside a Conversation.
 public struct MessageTurn: Codable, Sendable, Equatable {
-    public let sender: String
-    public let timestamp: String
+    public let from: MessageParticipant
     public let messages: [MessageItem]
 
-    private enum CodingKeys: String, CodingKey {
-        case sender
-        case timestamp = "at"
-        case messages
-    }
-
-    public init(sender: String, timestamp: String, messages: [MessageItem]) {
-        self.sender = sender
-        self.timestamp = timestamp
+    public init(from: MessageParticipant, messages: [MessageItem]) {
+        self.from = from
         self.messages = messages
     }
 }
@@ -136,18 +161,20 @@ public struct ConversationInlineError: Codable, Sendable, Equatable {
 }
 
 /// Unified Conversation read item shared by `unread`, `recent`, `owe`, and `thread`.
-public struct ConversationReadItem: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedEmptyArrayKeys: Set<String> = ["turns"]
+public struct ConversationReadItem: Codable, Sendable, Equatable {
     public let id: String
     public let type: String
     public let title: String?
-    public let unread: Bool
+    public let label: String?
+    public let participantCount: Int
+    public let latestMessageId: String?
+    public let unread: Bool?
     public let unreadCount: Int?
-    public let markedUnread: Bool
-    public let reactionOnly: Bool
-    public let automated: Bool
-    public let windowEmpty: Bool
-    public let participants: [MessageParticipant]
+    public let markedUnread: Bool?
+    public let reactionOnly: Bool?
+    public let automated: Bool?
+    public let windowEmpty: Bool?
+    public let participants: [MessageParticipant]?
     public let turns: [MessageTurn]
     public let error: ConversationInlineError?
 
@@ -155,44 +182,33 @@ public struct ConversationReadItem: Codable, Sendable, Equatable, SmithJSONModel
         id: String,
         type: String,
         title: String? = nil,
+        label: String? = nil,
+        participantCount: Int = 0,
+        latestMessageId: String? = nil,
         unread: Bool = false,
         unreadCount: Int? = nil,
         markedUnread: Bool = false,
         reactionOnly: Bool = false,
         automated: Bool = false,
         windowEmpty: Bool = false,
-        participants: [MessageParticipant] = [],
+        participants: [MessageParticipant]? = nil,
         turns: [MessageTurn] = [],
         error: ConversationInlineError? = nil
     ) {
         self.id = id
         self.type = type
         self.title = title
-        self.unread = unread
+        self.label = label
+        self.participantCount = participantCount
+        self.latestMessageId = latestMessageId
+        self.unread = unread ? true : nil
         self.unreadCount = unreadCount
-        self.markedUnread = markedUnread
-        self.reactionOnly = reactionOnly
-        self.automated = automated
-        self.windowEmpty = windowEmpty
+        self.markedUnread = markedUnread ? true : nil
+        self.reactionOnly = reactionOnly ? true : nil
+        self.automated = automated ? true : nil
+        self.windowEmpty = windowEmpty ? true : nil
         self.participants = participants
         self.turns = turns
         self.error = error
-    }
-}
-
-/// Result of a read command carrying envelope metadata, items, and honest exit status.
-public struct MessagesReadOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable {
-    public let meta: SmithMeta
-    public let results: [Item]
-    public let exitCode: SmithExitCode
-
-    public init(
-        meta: SmithMeta,
-        results: [Item],
-        exitCode: SmithExitCode = .success
-    ) {
-        self.meta = meta
-        self.results = results
-        self.exitCode = exitCode
     }
 }

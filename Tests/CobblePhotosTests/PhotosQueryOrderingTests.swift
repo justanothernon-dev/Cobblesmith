@@ -39,7 +39,7 @@ extension CobblePhotosSuite.PhotosSchemaResolverTests {
             let expected = band.isMacOS27OrNewer
                 ? ["personal", "shared_album", "shared_album", "syndicated", "shared_album", "syndicated"]
                 : ["personal", "shared_album", "shared_album", "syndicated", "personal", "personal"]
-            #expect(assets.compactMap { $0["scope"] as? String } == expected)
+            #expect(assets.map { $0["scope"] as? String ?? "personal" } == expected)
         }
     }
 
@@ -83,7 +83,7 @@ extension CobblePhotosSuite.PhotosSchemaResolverTests {
             let page = try queryJSON(bundle, ["--sort", "size", "--limit", "1"] + filters + cursorArguments)
             let assets = try #require(page["results"] as? [[String: Any]])
             #expect(assets.compactMap { $0["id"] as? String } == [id])
-            let meta = try #require(page["meta"] as? [String: Any])
+            let meta = page
             #expect(meta["total"] as? Int == expected.count)
             if index < expected.count - 1 {
                 cursorArguments = ["--cursor", try #require(meta["nextCursor"] as? String)]

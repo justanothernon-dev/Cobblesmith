@@ -62,10 +62,15 @@ extension CobblePhotosSuite.PhotosStage1AcceptanceTests {
             let auth = try AuthorizeService(environment: env, registry: registry)
                 .authorize(executionMode: .permissionHost)
             if status == .notDetermined {
-                #expect(env.requestPhotosCallCount == 1 && auth.photosPrompted == true && auth.after.photos == .granted)
+                #expect(
+                    env.requestPhotosCallCount == 1
+                        && auth.prompted.contains("photos")
+                        && auth.newlyGranted.contains("photos")
+                        && auth.permissions.photos == .granted
+                )
                 #expect(!auth.manualSteps.contains { $0.localizedCaseInsensitiveContains("photos") })
             } else {
-                #expect(env.requestPhotosCallCount == 0 && auth.photosPrompted == false)
+                #expect(env.requestPhotosCallCount == 0 && !auth.prompted.contains("photos"))
                 #expect(auth.manualSteps.contains { $0.localizedCaseInsensitiveContains("photos") })
             }
         }

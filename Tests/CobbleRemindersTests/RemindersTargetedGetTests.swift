@@ -34,7 +34,7 @@ struct RemindersTargetedGetTests {
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         let service = RemindersReadService(storesDirectory: fixture.storesDir, permissions: { (.granted, .denied) })
         let parent = try #require(try service.get(id: "AAAAAAAA-0000-4000-8000-000000000004").results.first)
-        #expect(parent.subtasks.map(\.id) == ["BBBBBBBB-0000-4000-8000-000000000001"])
+        #expect(parent.subtasks?.map(\.id) == ["BBBBBBBB-0000-4000-8000-000000000001"])
         let completed = try service.get(id: "BBBBBBBB-0000-4000-8000-000000000002").results
         #expect(completed.map(\.completed) == [true])
         let ambiguous = try #require(throws: SmithError.self) { try service.get(id: "BBBBBBBB") }
@@ -96,7 +96,7 @@ struct RemindersTargetedGetTests {
         #expect(record.notes == String(repeating: "Actionable step detail. ", count: 26))
         #expect(record.tags == ["launch"])
         #expect(record.richLinks == ["https://example.com/spec"])
-        #expect(record.earlyReminders.map(\.label) == ["1 hour before"])
+        #expect(record.earlyReminders?.map(\.label) == ["1 hour before"])
     }
 
     @Test func prefixReadHydratesAttachments() throws {
@@ -104,7 +104,7 @@ struct RemindersTargetedGetTests {
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         let (records, statements) = try traced("AAAAAAAA000040008000000000000007", in: fixture)
         expectTargeted(statements)
-        #expect(records.first?.attachments.map(\.filename) == ["stage-diagram.png", "tampered.png", "huge.png"])
+        #expect(records.first?.attachments?.map(\.filename) == ["stage-diagram.png", "tampered.png", "huge.png"])
     }
 
     @Test func ambiguousPrefixHydratesNothingAndHiddenListsDoNotCount() throws {
@@ -134,7 +134,7 @@ struct RemindersTargetedGetTests {
         )
         let limited = try fallback.get(id: "AAAAAAAA-0000-4000-8000-000000000003")
         #expect(limited.results.map(\.title) == ["Send draft before 3pm"])
-        #expect(limited.meta.fidelity == .eventKitLimited)
+        #expect(limited.extras.fidelity == .eventKitLimited)
     }
 }
 

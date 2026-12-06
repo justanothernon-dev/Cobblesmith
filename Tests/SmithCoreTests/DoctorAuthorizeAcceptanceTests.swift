@@ -83,17 +83,20 @@ struct DoctorAuthorizeAcceptanceTests {
         let env = FixtureSystemEnvironment(
             snapshot: initialSnapshot,
             isInteractiveTTY: true,
-            contactsAfterPrompt: .granted
+            contactsAfterPrompt: .granted,
+            accessibilityAfterPrompt: .granted
         )
         let report = try AuthorizeService(environment: env).authorize(executionMode: .permissionHost)
 
         #expect(env.requestContactsCallCount == 1)
-        #expect(report.contactsPrompted == true)
+        #expect(report.prompted.contains("contacts"))
         #expect(env.requestAccessibilityCallCount == 1)
-        #expect(report.accessibilityPrompted == true)
-        #expect(report.after.accessibility == .granted)
-        #expect(report.before.contacts == .notDetermined)
-        #expect(report.after.contacts == .granted)
+        #expect(report.prompted.contains("accessibility"))
+        #expect(report.permissions.accessibility == .granted)
+        #expect(report.permissions.contacts == .granted)
+        #expect(report.newlyGranted.contains("contacts"))
+        #expect(report.newlyGranted.contains("accessibility"))
+        #expect(report.isOk == false)
         #expect(!report.manualSteps.isEmpty)
     }
 
@@ -142,14 +145,19 @@ struct DoctorAuthorizeAcceptanceTests {
         let directJSON = try JSONSerialization.jsonObject(
             with: Data(directRun.stdout.utf8)
         ) as? [String: Any]
-        let meta = directJSON?["meta"] as? [String: Any]
-        let results = directJSON?["results"] as? [[String: Any]]
-        #expect(meta?["command"] as? String == "doctor")
-        #expect(results?.first?["executionMode"] as? String == "direct")
-        #expect(results?.first?["version"] as? String == SmithCore.version)
-        #expect(results?.first?["phoneNumberMetadataReady"] as? Bool == true)
+        #expect(directJSON?["meta"] == nil && directJSON?["results"] == nil)
+        #expect(directJSON?["executionMode"] as? String == "direct")
+        #expect(directJSON?["version"] as? String == SmithCore.version)
+        #expect(directJSON?["phoneNumberMetadataReady"] as? Bool == true)
 
-        let missingHostEnv = ["COBBLE_APP_BUNDLE": "/tmp/nonexistent-\(UUID().uuidString)/Cobblesmith.app"]
+        let missingHomeURL = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("cbl-missing-doc-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: missingHomeURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: missingHomeURL) }
+        let missingHostEnv = [
+            "HOME": missingHomeURL.path,
+            "COBBLE_APP_BUNDLE": "/tmp/nonexistent-\(UUID().uuidString)/Cobblesmith.app"
+        ]
         let missingHostRun = try await DoctorCLITestRunner.run(
             executable: binaryURL,
             arguments: ["doctor"],

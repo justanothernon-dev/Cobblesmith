@@ -6,40 +6,27 @@ public struct CalendarReadOptions: Sendable, Equatable {
     public let calendars: [String]
     public let source: String?
     public let allCalendars: Bool
-    public let includeNotes: Bool
     public let limit: Int?
     public let cursor: String?
     public let all: Bool
+    public let view: OutputView
 
     public init(
         calendars: [String] = [],
         source: String? = nil,
         allCalendars: Bool = false,
-        includeNotes: Bool = false,
         limit: Int? = nil,
         cursor: String? = nil,
-        all: Bool = false
+        all: Bool = false,
+        view: OutputView = .summary
     ) {
         self.calendars = calendars
         self.source = source
         self.allCalendars = allCalendars
-        self.includeNotes = includeNotes
         self.limit = limit
         self.cursor = cursor
         self.all = all
-    }
-}
-
-/// Output envelope and exit code produced by Calendar read operations.
-public struct CalendarReadOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable {
-    public let meta: CalendarMeta
-    public let results: [Item]
-    public let exitCode: SmithExitCode
-
-    public init(meta: CalendarMeta, results: [Item], exitCode: SmithExitCode = .success) {
-        self.meta = meta
-        self.results = results
-        self.exitCode = exitCode
+        self.view = view
     }
 }
 
@@ -229,7 +216,50 @@ public struct CalendarWriteReceipt: Codable, Sendable, Equatable {
         self.changes = changes
         self.existingAttendees = existingAttendees
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case action, dryRun, deleted, span, calendar, calendarId, source
+        case start, end, startWeekday, endWeekday, event, changes, existingAttendees
+    }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            action: try box.decode(String.self, forKey: .action),
+            dryRun: try box.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false,
+            deleted: try box.decodeIfPresent(Bool.self, forKey: .deleted),
+            span: try box.decodeIfPresent(String.self, forKey: .span),
+            calendar: try box.decode(String.self, forKey: .calendar),
+            calendarId: try box.decode(String.self, forKey: .calendarId),
+            source: try box.decode(String.self, forKey: .source),
+            start: try box.decodeIfPresent(String.self, forKey: .start),
+            end: try box.decodeIfPresent(String.self, forKey: .end),
+            startWeekday: try box.decodeIfPresent(String.self, forKey: .startWeekday),
+            endWeekday: try box.decodeIfPresent(String.self, forKey: .endWeekday),
+            event: try box.decodeIfPresent(CalendarEventDetail.self, forKey: .event),
+            changes: try box.decodeIfPresent([CalendarFieldChange].self, forKey: .changes) ?? [],
+            existingAttendees: try box.decodeIfPresent([CalendarParticipant].self, forKey: .existingAttendees) ?? []
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(action, forKey: .action)
+        if dryRun { try box.encode(true, forKey: .dryRun) }
+        try box.encodeIfPresent(deleted, forKey: .deleted)
+        try box.encodeIfPresent(span, forKey: .span)
+        try box.encode(calendar, forKey: .calendar)
+        try box.encode(calendarId, forKey: .calendarId)
+        try box.encode(source, forKey: .source)
+        try box.encodeIfPresent(start, forKey: .start)
+        try box.encodeIfPresent(end, forKey: .end)
+        try box.encodeIfPresent(startWeekday, forKey: .startWeekday)
+        try box.encodeIfPresent(endWeekday, forKey: .endWeekday)
+        try box.encodeIfPresent(event, forKey: .event)
+        if !changes.isEmpty { try box.encode(changes, forKey: .changes) }
+        if !existingAttendees.isEmpty { try box.encode(existingAttendees, forKey: .existingAttendees) }
+    }
 }
 
-/// Output envelope and exit code produced by Calendar write operations.
-public typealias CalendarWriteOutput = CalendarReadOutput<CalendarWriteReceipt>
+/// Page produced by Calendar write operations.
+public typealias CalendarWriteOutput = CalendarPage<CalendarWriteReceipt>

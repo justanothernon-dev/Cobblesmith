@@ -24,10 +24,7 @@ struct TranscriptionEdgeCaseTests {
             segments: [],
             words: []
         )
-        let data = try SmithJSON.encode(
-            SmithResponseEnvelope(meta: SmithMeta(command: "transcribe"), results: [silent]),
-            preservingEmptyFor: ["text", "segments", "words"]
-        )
+        let data = try SmithRenderer.renderList(SmithPage(results: [silent])).stdout
         let raw = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let first = try #require((raw?["results"] as? [[String: Any]])?.first)
         #expect(first["text"] as? String == "")

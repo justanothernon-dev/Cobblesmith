@@ -7,7 +7,7 @@ extension RemindersWriteService {
         account: String? = nil,
         pinned: Bool,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         let writes = publicWrites
         try await writes.requireAccess()
         let list = try await writes.scopedList(target, account: account)
@@ -25,7 +25,7 @@ extension RemindersWriteService {
         list: String,
         account: String? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         try await publicWrites.section(
             "section-create", title: title, target: nil, scope: (list, account), placement: nil, dryRun: dryRun)
     }
@@ -36,7 +36,7 @@ extension RemindersWriteService {
         newTitle: String,
         account: String? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         try await publicWrites.section(
             "section-rename", title: newTitle, target: target, scope: (list, account), placement: nil,
             dryRun: dryRun)
@@ -47,7 +47,7 @@ extension RemindersWriteService {
         list: String,
         account: String? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         try await publicWrites.section(
             "section-delete", title: nil, target: target, scope: (list, account), placement: nil, dryRun: dryRun)
     }
@@ -58,7 +58,7 @@ extension RemindersWriteService {
         placement: ReminderPlacementSpec,
         account: String? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         try await publicWrites.section(
             "section-reorder", title: nil, target: target, scope: (list, account), placement: placement,
             dryRun: dryRun)

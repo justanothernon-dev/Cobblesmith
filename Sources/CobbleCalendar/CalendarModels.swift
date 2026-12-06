@@ -24,8 +24,7 @@ public enum CalendarSpan: String, Codable, Sendable, Equatable, CaseIterable {
 }
 
 /// Metadata for a readable Calendar inside a Calendar Source.
-public struct CalendarInfo: Codable, Sendable, Equatable, Identifiable, SmithJSONModel {
-    public static let preservedEmptyArrayKeys: Set<String> = ["calendarsRead", "calendarsSkipped"]
+public struct CalendarInfo: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let title: String
     public let source: String
@@ -33,7 +32,7 @@ public struct CalendarInfo: Codable, Sendable, Equatable, Identifiable, SmithJSO
     public let writable: Bool
     public let type: String
     public let colorHex: String?
-    public let isDefault: Bool
+    public let isDefault: Bool?
 
     public init(
         id: String,
@@ -52,11 +51,11 @@ public struct CalendarInfo: Codable, Sendable, Equatable, Identifiable, SmithJSO
         self.writable = writable
         self.type = type
         self.colorHex = colorHex
-        self.isDefault = isDefault
+        self.isDefault = isDefault ? true : nil
     }
 }
 
-/// Compact Calendar reference reported in `meta.calendarsRead`.
+/// Compact Calendar reference reported in `calendarsRead`.
 public struct CalendarSummaryRef: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let title: String
@@ -69,7 +68,7 @@ public struct CalendarSummaryRef: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// Skipped Calendar rule reported in `meta.calendarsSkipped`.
+/// Skipped Calendar rule reported in `calendarsSkipped`.
 public struct CalendarSkippedRef: Codable, Sendable, Equatable {
     public let title: String
     public let source: String?
@@ -82,7 +81,7 @@ public struct CalendarSkippedRef: Codable, Sendable, Equatable {
     }
 }
 
-/// Searched or queried window reported in `meta.window`.
+/// Searched or queried window reported in `window`.
 public struct CalendarWindowMeta: Codable, Sendable, Equatable {
     public let from: String
     public let end: String
@@ -98,56 +97,26 @@ public struct CalendarWindowMeta: Codable, Sendable, Equatable {
     }
 }
 
-/// Response metadata emitted by `cobble calendar` subcommands.
-public struct CalendarMeta: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = ["complete", "writable", "deleted"]
-    public let command: String
-    public let version: String?
-    public let commit: String?
-    public let calendarsAccess: String?
-    public let contactsAccess: String?
+/// Calendar-specific line-1 keys emitted beside `SmithOutcome` before `"results":[`.
+public struct CalendarOutcomeExtras: SmithDomainOutcomeExtras, Codable {
     public let window: CalendarWindowMeta?
-    public let calendarsRead: [CalendarSummaryRef]
-    public let calendarsSkipped: [CalendarSkippedRef]
-    public let complete: Bool?
-    public let partial: Bool
-    public let warnings: [String]
-    public let nextCursor: String?
-    public let query: String?
-    public let dryRun: Bool
+    public let calendarsSkipped: [CalendarSkippedRef]?
+    public let calendarsRead: [CalendarSummaryRef]?
 
+    /// Empty arrays collapse to `nil` so clean reads omit them.
     public init(
-        command: String,
-        version: String? = SmithCore.version,
-        commit: String? = SmithCore.buildCommit,
-        calendarsAccess: String? = nil,
-        contactsAccess: String? = nil,
         window: CalendarWindowMeta? = nil,
-        calendarsRead: [CalendarSummaryRef] = [],
         calendarsSkipped: [CalendarSkippedRef] = [],
-        complete: Bool? = nil,
-        partial: Bool = false,
-        warnings: [String] = [],
-        nextCursor: String? = nil,
-        query: String? = nil,
-        dryRun: Bool = false
+        calendarsRead: [CalendarSummaryRef]? = nil
     ) {
-        self.command = command
-        self.version = version
-        self.commit = commit
-        self.calendarsAccess = calendarsAccess
-        self.contactsAccess = contactsAccess
         self.window = window
+        self.calendarsSkipped = calendarsSkipped.isEmpty ? nil : calendarsSkipped
         self.calendarsRead = calendarsRead
-        self.calendarsSkipped = calendarsSkipped
-        self.complete = complete
-        self.partial = partial
-        self.warnings = warnings
-        self.nextCursor = nextCursor
-        self.query = query
-        self.dryRun = dryRun
     }
 }
+
+/// Page returned by every Calendar read and write, rendered through `SmithRenderer`.
+public typealias CalendarPage<Item: Encodable & Sendable> = SmithPage<CalendarOutcomeExtras, Item>
 
 /// Alarm attached to a Calendar Event, reported relative to the start and with its absolute time when set.
 public struct CalendarAlarm: Codable, Sendable, Equatable {
@@ -208,6 +177,34 @@ public struct CalendarParticipant: Codable, Sendable, Equatable {
         self.isCurrentUser = isCurrentUser
         self.contactId = contactId
         self.displayName = displayName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, email, status, role, isCurrentUser, contactId, displayName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            name: try box.decodeIfPresent(String.self, forKey: .name),
+            email: try box.decodeIfPresent(String.self, forKey: .email),
+            status: try box.decodeIfPresent(String.self, forKey: .status),
+            role: try box.decodeIfPresent(String.self, forKey: .role),
+            isCurrentUser: try box.decodeIfPresent(Bool.self, forKey: .isCurrentUser) ?? false,
+            contactId: try box.decodeIfPresent(String.self, forKey: .contactId),
+            displayName: try box.decodeIfPresent(String.self, forKey: .displayName)
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(name, forKey: .name)
+        try box.encodeIfPresent(email, forKey: .email)
+        try box.encodeIfPresent(status, forKey: .status)
+        try box.encodeIfPresent(role, forKey: .role)
+        if isCurrentUser { try box.encode(true, forKey: .isCurrentUser) }
+        try box.encodeIfPresent(contactId, forKey: .contactId)
+        try box.encodeIfPresent(displayName, forKey: .displayName)
     }
 }
 
@@ -279,20 +276,19 @@ public struct CalendarEventRecord: Codable, Sendable, Equatable {
     }
 }
 
-/// Compact Event record returned by list and search commands.
-public struct CalendarEventSummary: Codable, Sendable, Equatable, Identifiable, SmithJSONModel {
-    public static let preservedEmptyArrayKeys: Set<String> = ["calendarsRead", "calendarsSkipped"]
+/// Compact Event record returned by list and search commands (`full` adds the detail keys).
+public struct CalendarEventSummary: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let title: String
     public let start: String
     public let end: String
-    public let allDay: Bool
+    public let allDay: Bool?
     public let calendar: String
-    public let calendarId: String
+    public let calendarId: String?
     public let source: String
     public let location: String?
     public let availability: String?
-    public let isRecurring: Bool
+    public let isRecurring: Bool?
     public let attendeeCount: Int?
     public let url: String?
     public let notes: String?
@@ -304,7 +300,7 @@ public struct CalendarEventSummary: Codable, Sendable, Equatable, Identifiable, 
         end: String,
         allDay: Bool = false,
         calendar: String,
-        calendarId: String,
+        calendarId: String? = nil,
         source: String,
         location: String? = nil,
         availability: String? = nil,
@@ -317,39 +313,39 @@ public struct CalendarEventSummary: Codable, Sendable, Equatable, Identifiable, 
         self.title = title
         self.start = start
         self.end = end
-        self.allDay = allDay
+        self.allDay = allDay ? true : nil
         self.calendar = calendar
         self.calendarId = calendarId
         self.source = source
         self.location = location
         self.availability = availability
-        self.isRecurring = isRecurring
-        self.attendeeCount = attendeeCount
+        self.isRecurring = isRecurring ? true : nil
+        self.attendeeCount = attendeeCount == 0 ? nil : attendeeCount
         self.url = url
         self.notes = notes
     }
 }
 
 /// Full Event record returned by `cobble calendar get <id>` and verified writes.
-public struct CalendarEventDetail: Codable, Sendable, Equatable, Identifiable, SmithJSONModel {
-    public static let preservedEmptyArrayKeys: Set<String> = ["calendarsRead", "calendarsSkipped"]
+/// Empty `alarms` and `attendees` and false flags are omitted from the wire.
+public struct CalendarEventDetail: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let title: String
     public let start: String
     public let end: String
-    public let allDay: Bool
+    public let allDay: Bool?
     public let calendar: String
-    public let calendarId: String
+    public let calendarId: String?
     public let source: String
     public let location: String?
     public let notes: String?
     public let url: String?
     public let availability: String?
-    public let isRecurring: Bool
-    public let alarms: [CalendarAlarm]
+    public let isRecurring: Bool?
+    public let alarms: [CalendarAlarm]?
     public let recurrence: CalendarRecurrence?
     public let organizer: CalendarParticipant?
-    public let attendees: [CalendarParticipant]
+    public let attendees: [CalendarParticipant]?
 
     public init(
         id: String,
@@ -358,7 +354,7 @@ public struct CalendarEventDetail: Codable, Sendable, Equatable, Identifiable, S
         end: String,
         allDay: Bool = false,
         calendar: String,
-        calendarId: String,
+        calendarId: String? = nil,
         source: String,
         location: String? = nil,
         notes: String? = nil,
@@ -374,7 +370,7 @@ public struct CalendarEventDetail: Codable, Sendable, Equatable, Identifiable, S
         self.title = title
         self.start = start
         self.end = end
-        self.allDay = allDay
+        self.allDay = allDay ? true : nil
         self.calendar = calendar
         self.calendarId = calendarId
         self.source = source
@@ -382,10 +378,10 @@ public struct CalendarEventDetail: Codable, Sendable, Equatable, Identifiable, S
         self.notes = notes
         self.url = url
         self.availability = availability
-        self.isRecurring = isRecurring
-        self.alarms = alarms
+        self.isRecurring = isRecurring ? true : nil
+        self.alarms = alarms.isEmpty ? nil : alarms
         self.recurrence = recurrence
         self.organizer = organizer
-        self.attendees = attendees
+        self.attendees = attendees.isEmpty ? nil : attendees
     }
 }

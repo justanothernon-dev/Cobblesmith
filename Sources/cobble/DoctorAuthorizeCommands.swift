@@ -8,8 +8,10 @@ struct Doctor: CobbleCommand {
         commandName: "doctor",
         abstract: "Inspect signing, privacy grants, and installed resources without prompting."
     )
+    static let defaultView: OutputView = .summary
 
     @OptionGroup var options: CobbleOptions
+    @OptionGroup var viewOptions: CobbleViewOptions
     var route: CommandRoute { .host(rendered) }
 
     func rendered(
@@ -17,11 +19,12 @@ struct Doctor: CobbleCommand {
         environment: any SystemEnvironment,
         host: WarmHostInvocation?
     ) throws -> PermissionHostOneShotResult {
+        let view = viewOptions.view ?? Self.defaultView
         let report = try DoctorService(
             environment: environment,
             registry: .shared
-        ).evaluate(executionMode: executionMode)
-        return try response([report], contactsAccess: report.permissions.contacts)
+        ).evaluate(executionMode: executionMode, view: view)
+        return try renderSingleton(report)
     }
 }
 
@@ -53,6 +56,6 @@ struct Authorize: CobbleCommand {
             }
             report = try service.authorize(executionMode: executionMode)
         }
-        return try response([report], contactsAccess: report.after.contacts)
+        return try renderSingleton(report)
     }
 }

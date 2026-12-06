@@ -182,7 +182,7 @@ extension LiveBeeperMessagesWatchEngine {
             unread: (patch["isUnread"] as? Bool) ?? (patch["isMarkedUnread"] as? Bool),
             muted: muted,
             pinned: patch["isPinned"] as? Bool,
-            title: patch["title"] as? String
+            title: MessagesReadRendering.nonEmptyTitle(patch["title"] as? String)
         )
     }
 

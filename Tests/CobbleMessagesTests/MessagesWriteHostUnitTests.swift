@@ -35,7 +35,7 @@ struct MessagesWriteHostUnitTests {
                                           readEngine: FixtureMessagesReadEngine(),
                                           runtime: FixtureSecondaryMessagesRuntime())
         let output = try await service.createConversation(.init(recipients: ["test@example.invalid"], text: "Hello"))
-        #expect(output.exitCode == .runtimeOrUncertainFailure)
+        #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(output.results.first?.retrySafe == false)
         #expect(output.results.first?.warning == "create_thread_unconfirmed")
     }
@@ -48,10 +48,10 @@ struct MessagesWriteHostUnitTests {
             runtime: FixtureSecondaryMessagesRuntime(),
             config: .init(messages: .init(autoMarkRead: false, defaultDryRun: true))
         )
-        #expect(try await service.send(.init(target: target, texts: ["Preview"])).meta.dryRun)
+        #expect(try await service.send(.init(target: target, texts: ["Preview"])).outcome.dryRun == true)
         #expect(engine.sendCalls.isEmpty)
         let sent = try await service.send(.init(target: target, texts: ["First"], dryRun: false))
-        #expect(sent.exitCode == .success && engine.readReceiptCalls.isEmpty)
+        #expect(sent.resolvedExitCode == .success && engine.readReceiptCalls.isEmpty)
         let cleanup = try await service.send(.init(target: target, texts: ["Next"], dryRun: false, markRead: true))
         #expect(cleanup.results.first?.markedRead == true && engine.readReceiptCalls == [target])
     }
@@ -67,7 +67,7 @@ struct MessagesWriteHostUnitTests {
                                           runtime: FixtureSecondaryMessagesRuntime())
         let result = try await service.createConversation(.init(recipients: ["user@example.invalid"], text: "Hello"))
         let receipt = try #require(result.results.first)
-        #expect(result.exitCode == .success && receipt.status == "verified")
+        #expect(result.resolvedExitCode == .success && receipt.status == "verified")
         #expect(receipt.created == false && receipt.sentMessageId == "new")
         #expect(receipt.markedRead == true && engine.readReceiptCalls == [chat])
     }

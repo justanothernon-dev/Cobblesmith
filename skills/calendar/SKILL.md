@@ -14,10 +14,10 @@ Use `cobble calendar <verb> --help` for flags. Calendar reads and writes require
 ## Read Events
 
 - `calendars` lists each **Calendar**, its **Calendar Source**, and whether it is writable. `events --from <date-or-time> --to <date-or-time>` takes inclusive local dates (`YYYY-MM-DD`) or ISO-8601 timestamps with offsets or `Z`.
-- `today`, `tomorrow`, `week`, `next <N>`, and `past <N>` use local day boundaries. `week` covers seven days starting today, `next` includes today, and `past` ends before today. `search <query>` matches title, location, notes, and organizer or attendee names and email addresses. Its default window is six months either side of now. Override with `--from` or `--to` up to a four-year window. Check `meta.window` for the resolved bounds.
-- List and search output omits notes unless you pass `--notes`. Use `get <id>` for full **Event** details, including attendees, organizer, alarms, recurrence, and notes. Attendee **Contact Resolution** adds card names when Contacts access is granted. Attendee details remain readable without that grant.
+- `today`, `tomorrow`, `week`, `next <N>`, and `past <N>` use local day boundaries. `week` covers seven days starting today, `next` includes today, and `past` ends before today. `search <query>` matches title, location, notes, and organizer or attendee names and email addresses. Its default window is six months either side of now. Override with `--from` or `--to` up to a four-year window. Line 1 carries `window` with the resolved bounds.
+- List and search output defaults to `--view summary` (`id`, `title`, `start`, `end`, `calendar`, `source`, plus `location`, `allDay`, `isRecurring`, and `attendeeCount` when set). Pass `--view full` to add `calendarId`, `availability`, `url`, and `notes`. `get <id>` defaults to `--view full` and returns full **Event** details, including attendees, organizer, alarms, recurrence, and notes. Attendee **Contact Resolution** adds card names when Contacts access is granted. Attendee details remain readable without that grant.
 - Copy the returned `id` verbatim for `get`, `update`, or `delete`. A recurring or detached **Occurrence** has an opaque composite ID that identifies its original scheduled start and can carry its moved start. Use that ID to target the intended date.
-- Lists default to 25 Events per page. Continue with `--cursor` using `meta.nextCursor` and the same filters and window, or use `--all` for all remaining Events. `--all-calendars` controls Calendar selection.
+- Lists default to 25 Events per page. Continue with `--cursor` using the line-1 `nextCursor` and the same filters and window, or use `--all` for all remaining Events. `--all-calendars` controls Calendar selection.
 
 ## Check Calendar coverage
 
@@ -34,7 +34,7 @@ Optional `~/.config/cobble/config.json` settings:
 
 Each read rule has a `title`, optional `source`, and optional `days` using `mon` through `sun`. A weekday rule selects the entire Calendar if any allowed weekday intersects the window. Repeat `--calendar <title>` to override these rules, using `--source <name>` to qualify the titles, or use `--all-calendars` on its own for the entire inventory. Without explicit filters or configured read rules, all Calendars are queried. `defaultCalendar` can also be a title string.
 
-Inspect `meta.calendarsRead` and `meta.calendarsSkipped` to see coverage. An intentional weekday skip can still yield `meta.complete: true`. When some selected Calendars fail to resolve or read, usable results carry `meta.complete: false`, `meta.partial: true`, and `meta.warnings` with exit `5`. If none were read and a failure occurred, the command returns a fatal `{error}` instead. Qualify or fix the affected selections before treating an empty period as free.
+Clean reads emit no coverage keys. `calendarsSkipped` lists Calendars a weekday rule left out. When some selected Calendars fail to resolve or read, the usable results still exit `0`, and line 1 carries `warnings`, `calendarsSkipped` (with the failure reason), and `calendarsRead`. `--view full` always adds `calendarsRead`. If none were read and a failure occurred, the command returns a fatal `{error}` instead. Check line 1 for `warnings` before treating an empty period as free, and qualify or fix the affected selections.
 
 ## Preview and write
 

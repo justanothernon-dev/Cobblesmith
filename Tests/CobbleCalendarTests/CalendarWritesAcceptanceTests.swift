@@ -65,7 +65,7 @@ struct CalendarWritesAcceptanceTests {
             repeatCount: 4,
             dryRun: true
         ))
-        #expect(dryRun.meta.dryRun == true)
+        #expect(dryRun.outcome.dryRun == true)
         #expect(dryRun.results.first?.startWeekday == "Wednesday")
         #expect(dryRun.results.first?.source == "Fastmail")
         #expect(store.mutations.isEmpty)
@@ -90,9 +90,9 @@ struct CalendarWritesAcceptanceTests {
             repeatFrequency: .weekly,
             repeatCount: 4
         ))
-        #expect(committed.exitCode == .success)
+        #expect(committed.resolvedExitCode == .success)
         #expect(committed.results.first?.event?.title == "Architecture Review")
-        #expect(committed.results.first?.event?.alarms.count == 2)
+        #expect(committed.results.first?.event?.alarms?.count == 2)
         #expect(committed.results.first?.event?.recurrence?.frequency == .weekly)
         #expect(committed.results.first?.event?.recurrence?.occurrenceCount == 4)
         #expect(store.mutations.count == 1)
@@ -162,7 +162,7 @@ struct CalendarWritesAcceptanceTests {
             clearAlarms: true,
             dryRun: true
         ))
-        #expect(preview.meta.dryRun == true)
+        #expect(preview.outcome.dryRun == true)
         #expect(preview.results.first?.startWeekday == "Tuesday")
         #expect(preview.results.first?.existingAttendees.count == 1)
         #expect(preview.results.first?.changes.isEmpty == false)
@@ -176,7 +176,7 @@ struct CalendarWritesAcceptanceTests {
             clearAlarms: true
         ))
         #expect(moved.results.first?.event?.calendar == "Team")
-        #expect(moved.results.first?.event?.alarms.isEmpty == true)
+        #expect(moved.results.first?.event?.alarms == nil)
         #expect(store.mutations.count == 1)
     }
 
@@ -215,7 +215,7 @@ struct CalendarWritesAcceptanceTests {
         #expect(store.allEvents.filter { $0.title == "Standup" }.count == 2)
 
         let dryDelete = try service.delete(CalendarDeleteRequest(id: secondOccurrenceID, span: .future, dryRun: true))
-        #expect(dryDelete.meta.dryRun == true)
+        #expect(dryDelete.outcome.dryRun == true)
         #expect(dryDelete.results.first?.deleted == false)
         #expect(store.allEvents.count == 3)
 

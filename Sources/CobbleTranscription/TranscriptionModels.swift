@@ -31,9 +31,8 @@ public struct TranscriptSegment: Codable, Sendable, Equatable {
     }
 }
 
-/// One non-polymorphic result item emitted inside `cobble transcribe`'s `{meta, results}` array.
-public struct TranscriptionResultItem: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedEmptyKeys: Set<String> = ["text", "segments", "words"]
+/// One result item emitted in the `cobble transcribe` results array.
+public struct TranscriptionResultItem: Codable, Sendable, Equatable {
     public let file: String
     public let memoId: String?
     public let title: String?
@@ -66,7 +65,7 @@ public struct TranscriptionResultItem: Codable, Sendable, Equatable, SmithJSONMo
         self.segments = segments
         self.words = words
         self.saved = saved
-        self.error = error
+        self.error = error?.withoutBuildInfo
     }
 }
 
@@ -92,6 +91,7 @@ public struct TranscriptionOptions: Sendable, Equatable {
     public let outDir: String?
     public let spillThreshold: Int
     public let cacheDirectoryURL: URL?
+    public let view: OutputView
 
     public init(
         includeWords: Bool = false,
@@ -102,7 +102,8 @@ public struct TranscriptionOptions: Sendable, Equatable {
         outPath: String? = nil,
         outDir: String? = nil,
         spillThreshold: Int = TranscriptionOptions.defaultSpillThreshold,
-        cacheDirectoryURL: URL? = nil
+        cacheDirectoryURL: URL? = nil,
+        view: OutputView = .summary
     ) {
         self.includeWords = includeWords
         self.offline = offline
@@ -113,6 +114,7 @@ public struct TranscriptionOptions: Sendable, Equatable {
         self.outDir = outDir
         self.spillThreshold = spillThreshold
         self.cacheDirectoryURL = cacheDirectoryURL
+        self.view = view
     }
 }
 

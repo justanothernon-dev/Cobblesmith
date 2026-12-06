@@ -15,6 +15,8 @@ struct CalendarCLI: ParsableCommand {
     )
 
     struct Filters: ParsableArguments {
+        static let defaultView: OutputView = .summary
+
         @Option(name: .customLong("calendar"), help: "Calendar title. Repeat to select more than one Calendar.")
         var calendars: [String] = []
 
@@ -24,22 +26,21 @@ struct CalendarCLI: ParsableCommand {
         @Flag(help: "Read every Calendar, overriding configured Calendar rules.")
         var allCalendars = false
 
-        @Flag(name: .customLong("notes"), help: "Include Event notes.")
-        var includeNotes = false
-
         @Option(help: "Maximum Events per page (default: 25).")
         var limit: Int?
 
-        @Option(help: "Resume from meta.nextCursor.")
+        @Option(help: "Resume from nextCursor.")
         var cursor: String?
 
         @Flag(help: "Return all remaining Events in one page.")
         var all = false
 
+        @OptionGroup var viewOptions: CobbleViewOptions
+
         var readOptions: CalendarReadOptions {
             CalendarReadOptions(
-                calendars: calendars, source: source, allCalendars: allCalendars, includeNotes: includeNotes,
-                limit: limit, cursor: cursor, all: all
+                calendars: calendars, source: source, allCalendars: allCalendars,
+                limit: limit, cursor: cursor, all: all, view: viewOptions.view ?? Self.defaultView
             )
         }
     }
@@ -49,7 +50,7 @@ struct CalendarCLI: ParsableCommand {
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .calendar(self, execute) }
 
-        func execute(_ service: CalendarService) throws -> CalendarReadOutput<CalendarInfo> {
+        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarInfo> {
             try service.calendars()
         }
     }
@@ -64,7 +65,7 @@ struct CalendarCLI: ParsableCommand {
         @Option(name: .customLong("to"), help: "Inclusive local end date or ISO-8601 timestamp.")
         var end: String
 
-        func execute(_ service: CalendarService) throws -> CalendarReadOutput<CalendarEventSummary> {
+        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
             try service.events(from: from, to: end, options: filters.readOptions)
         }
     }
@@ -75,7 +76,7 @@ struct CalendarCLI: ParsableCommand {
         var route: CommandRoute { .calendar(self, execute) }
         @OptionGroup var filters: Filters
 
-        func execute(_ service: CalendarService) throws -> CalendarReadOutput<CalendarEventSummary> {
+        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
             try service.today(options: filters.readOptions)
         }
     }
@@ -86,7 +87,7 @@ struct CalendarCLI: ParsableCommand {
         var route: CommandRoute { .calendar(self, execute) }
         @OptionGroup var filters: Filters
 
-        func execute(_ service: CalendarService) throws -> CalendarReadOutput<CalendarEventSummary> {
+        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
             try service.tomorrow(options: filters.readOptions)
         }
     }
@@ -97,7 +98,7 @@ struct CalendarCLI: ParsableCommand {
         var route: CommandRoute { .calendar(self, execute) }
         @OptionGroup var filters: Filters
 
-        func execute(_ service: CalendarService) throws -> CalendarReadOutput<CalendarEventSummary> {
+        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
             try service.week(options: filters.readOptions)
         }
     }
@@ -110,7 +111,7 @@ struct CalendarCLI: ParsableCommand {
         @Argument(help: "Number of days including today.")
         var days: Int
 
-        func execute(_ service: CalendarService) throws -> CalendarReadOutput<CalendarEventSummary> {
+        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
             try service.next(days: days, options: filters.readOptions)
         }
     }
@@ -123,7 +124,7 @@ struct CalendarCLI: ParsableCommand {
         @Argument(help: "Number of days before today.")
         var days: Int
 
-        func execute(_ service: CalendarService) throws -> CalendarReadOutput<CalendarEventSummary> {
+        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
             try service.past(days: days, options: filters.readOptions)
         }
     }
@@ -142,7 +143,7 @@ struct CalendarCLI: ParsableCommand {
         @Option(name: .customLong("to"), help: "End date or ISO-8601 timestamp (default: six months ahead).")
         var end: String?
 
-        func execute(_ service: CalendarService) throws -> CalendarReadOutput<CalendarEventSummary> {
+        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
             try service.search(query: query, from: from, to: end, options: filters.readOptions)
         }
     }
@@ -151,24 +152,26 @@ struct CalendarCLI: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Read full Event details.")
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .calendar(self, execute) }
+        static let defaultView: OutputView = .full
+        @OptionGroup var viewOptions: CobbleViewOptions
         @Argument(help: "Event or Occurrence ID from Calendar results.")
         var id: String
 
-        func execute(_ service: CalendarService) throws -> CalendarReadOutput<CalendarEventDetail> {
-            try service.get(id: id)
+        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventDetail> {
+            try service.get(id: id, view: viewOptions.view ?? Self.defaultView)
         }
     }
 }
 
 extension CommandRoute {
     /// A Calendar command; passing `dryRun` makes it a write on Calendar's Write Lane.
-    static func calendar<Item: Codable & Sendable & Equatable>(
+    static func calendar<Item: Encodable & Sendable>(
         _ command: some CobbleCommand, dryRun: Bool? = nil,
-        _ execute: @escaping (CalendarService) throws -> CalendarReadOutput<Item>
+        _ execute: @escaping (CalendarService) throws -> CalendarPage<Item>
     ) -> CommandRoute {
         let body: Body = { _, _, host in
             let result = try execute(CalendarCLI.service(host))
-            return try command.render(meta: result.meta, results: result.results, exitCode: result.exitCode)
+            return try command.renderPage(result)
         }
         guard let dryRun else { return .host(body) }
         return .write(to: CobbleCalendarDomain.descriptor, dryRun: dryRun, body)

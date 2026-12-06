@@ -1,0 +1,96 @@
+import CobbleReminders
+import Foundation
+import SmithCore
+import SmithTestSupport
+import Testing
+
+@Suite("CLI Output Contract Reminders Acceptance (S-05, S-06, S-07, S-13, S-14, S-15)")
+struct CLIContractRemindersAcceptanceTests {
+    private static let fixedNow = ISO8601DateFormatter().date(from: "2026-12-01T14:20:00Z") ?? Date()
+    private static let utc = TimeZone(secondsFromGMT: 0) ?? .current
+
+    @Test("S-05, S-13, S-14 & S-15: Reminders summary omits false fields, truncates notes, and hits >=50% budget")
+    func remindersSummaryFullAndByteBudget() async throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        let service = RemindersReadService(
+            storesDirectory: fixture.storesDir,
+            timeZone: Self.utc,
+            now: { Self.fixedNow },
+            permissions: { (.granted, .granted) },
+            fallbackReader: CountingFallbackReader(),
+            deletedReader: CountingDeletedReader()
+        )
+
+        let summaryRendered = try (service.today(options: RemindersReadOptions(view: .summary))).renderOutcomePage()
+        #expect(summaryRendered.exitCode == 0 && summaryRendered.stderr.isEmpty)
+        let summaryRoot = try #require(
+            try JSONSerialization.jsonObject(with: summaryRendered.stdout) as? [String: Any]
+        )
+        #expect(summaryRoot["meta"] == nil && summaryRoot["storesRead"] == nil && summaryRoot["fidelity"] == nil)
+
+        let rows = try #require(summaryRoot["results"] as? [[String: Any]])
+        let openItem = try #require(rows.first { $0["id"] as? String == "AAAAAAAA-0000-4000-8000-000000000003" })
+        #expect(openItem["completed"] == nil && openItem["flagged"] as? Bool == true && openItem["allDay"] == nil)
+        let unflaggedItem = try #require(rows.first { $0["id"] as? String == "AAAAAAAA-0000-4000-8000-000000000002" })
+        #expect(unflaggedItem["flagged"] == nil && unflaggedItem["urgent"] == nil)
+        #expect(openItem["subtasks"] == nil && openItem["richLinks"] == nil && openItem["alarms"] == nil)
+        let clippedNotes = try #require(openItem["notes"] as? String)
+        #expect(clippedNotes.count <= 501 && clippedNotes.hasSuffix("…"))
+        #expect(openItem["notesTruncated"] as? Bool == true)
+
+        // Pre-cutover legacy envelope UTF-8 bytes on RemindersSQLiteFixtureBuilder.today() (500-char pre-truncated
+        // notes): 3,304 bytes -> >=40% reduction here; S-15 >=50% ceiling is verified in OutputTokenBudgetTests.
+        #expect(summaryRendered.stdout.count * 100 <= 3_304 * 60)
+        let summaryString = String(bytes: summaryRendered.stdout, encoding: .utf8) ?? ""
+        #expect(try await JSONSchemaChecker.violations(
+            response: summaryString, command: ["reminders", "today"], view: .summary
+        ).isEmpty)
+
+        let fullRendered = try (service.today(options: RemindersReadOptions(view: .full))).renderOutcomePage()
+        let fullRoot = try #require(try JSONSerialization.jsonObject(with: fullRendered.stdout) as? [String: Any])
+        let fullRows = try #require(fullRoot["results"] as? [[String: Any]])
+        let fullItem = try #require(fullRows.first { $0["id"] as? String == "AAAAAAAA-0000-4000-8000-000000000003" })
+        #expect((fullItem["notes"] as? String)?.count ?? 0 > 505)
+        #expect(fullItem["richLinks"] as? [String] == ["https://example.com/spec"])
+        let fullString = String(bytes: fullRendered.stdout, encoding: .utf8) ?? ""
+        #expect(try await JSONSchemaChecker.violations(
+            response: fullString, command: ["reminders", "today"], view: .full
+        ).isEmpty)
+    }
+
+    @Test("S-06 & S-07: eventkit_limited read exits 0 with fidelity/warnings; batch partial write exits 5")
+    func eventKitFallbackExitsZeroAndBatchPartialWriteExitsFive() async throws {
+        let missingDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let ekOnly = RemindersReadService(
+            storesDirectory: missingDir,
+            timeZone: Self.utc,
+            now: { Self.fixedNow },
+            permissions: { (.denied, .granted) },
+            fallbackReader: CountingFallbackReader(),
+            deletedReader: CountingDeletedReader()
+        )
+        let degradedRendered = try (ekOnly.today()).renderOutcomePage()
+        #expect(degradedRendered.exitCode == 0)
+        let degradedRoot = try #require(
+            try JSONSerialization.jsonObject(with: degradedRendered.stdout) as? [String: Any]
+        )
+        #expect(degradedRoot["fidelity"] as? String == "eventkit_limited")
+        #expect((degradedRoot["warnings"] as? [String])?.isEmpty == false)
+        #expect(degradedRoot["partial"] == nil)
+
+        let writeService = RemindersWriteService(
+            publicStore: FakePublicRemindersStore(),
+            geocoder: FakeGeocoder(),
+            timeZone: Self.utc,
+            now: { Self.fixedNow }
+        )
+        let batchRendered = try (await writeService.setCompleted(
+                targets: ["AAAAAAAA-0000-4000-8000-000000000010", "FFFFFFFF-0000-4000-8000-999999999999"],
+                completed: true
+            )).renderOutcomePage()
+        #expect(batchRendered.exitCode == SmithExitCode.runtimeOrUncertainFailure.rawValue)
+        let batchRoot = try #require(try JSONSerialization.jsonObject(with: batchRendered.stdout) as? [String: Any])
+        #expect(batchRoot["results"] != nil && batchRoot["error"] == nil && batchRoot["partial"] == nil)
+    }
+}

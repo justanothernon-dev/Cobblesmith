@@ -28,7 +28,7 @@ extension RemindersPublicWriteCoordinator {
         _ action: String, changes: [ReminderFieldChange], publicFields: [String], extras: ReminderListExtras?,
         publicWrite: @escaping @Sendable (any RemindersPublicStore) throws -> ReminderListRecord
     )
-        async throws -> RemindersWriteOutput {
+        async throws -> RemindersWritePage {
         try await run { store in
             var pending: [String] = []
             if let extras {

@@ -18,7 +18,7 @@ struct RemindersMoveRecoveryTests {
         let output = try await service.move(ReminderMoveRequest(targetId: Self.parent, toList: "Errands"))
 
         let receipt = try #require(output.results.first)
-        #expect(output.exitCode == .runtimeOrUncertainFailure)
+        #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(receipt.status == "uncertain" && receipt.retrySafe == false)
         #expect(receipt.id == Self.clone && receipt.previousId == Self.parent)
         #expect(receipt.committedFields == ["clone"] && receipt.failedFields == ["source_cleanup"])
@@ -42,7 +42,7 @@ struct RemindersMoveRecoveryTests {
         let output = try await service.move(ReminderMoveRequest(targetId: Self.parent, toList: "Errands"))
 
         let receipt = try #require(output.results.first)
-        #expect(output.exitCode == .runtimeOrUncertainFailure)
+        #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(receipt.status == "uncertain" && receipt.retrySafe == false)
         #expect(receipt.id == Self.clone && receipt.previousId == Self.parent)
         #expect(receipt.committedFields.isEmpty && receipt.failedFields == ["clone"])

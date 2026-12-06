@@ -116,7 +116,7 @@ struct ScopeCreate: CobbleCommand {
         -> PermissionHostOneShotResult {
         let domains = try ScopeMinting.parseGrants(allow)
         let created = try ScopeMinting.mint(name: name, domains: domains, replace: force || replace)
-        return try response([created], commandName: "scope.create")
+        return try renderPage(SmithPage(results: [created]))
     }
 }
 
@@ -146,7 +146,7 @@ struct ScopeSetup: CobbleCommand {
             )
         }
         let created = try ScopeMinting.mint(name: scopeName, domains: domains, replace: force)
-        return try response([created], commandName: "scope.setup")
+        return try renderPage(SmithPage(results: [created]))
     }
 
     private func prompt(_ label: String) -> String {
@@ -169,7 +169,7 @@ struct ScopeList: CobbleCommand {
         let listed = scopes.keys.sorted().compactMap { name in
             scopes[name].map { ScopeListedResult(name: name, createdAt: $0.createdAt, domains: $0.domains) }
         }
-        return try response(listed, commandName: "scope.list")
+        return try renderPage(SmithPage(results: listed))
     }
 }
 
@@ -189,6 +189,6 @@ struct ScopeRevoke: CobbleCommand {
                 throw SmithError(code: "not_found", message: "No scope named \(name).", exitCode: .notFound)
             }
         }
-        return try response([ScopeRevokedResult(name: name, revoked: true)], commandName: "scope.revoke")
+        return try renderPage(SmithPage(results: [ScopeRevokedResult(name: name, revoked: true)]))
     }
 }

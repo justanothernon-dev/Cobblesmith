@@ -17,7 +17,7 @@ extension CobblePhotosSuite.PhotosDuplicatesAcceptanceTests {
             let run = try PhotosCLITestHelper.run(["photos", "duplicates", "--library", bundle.path, "--direct"])
             #expect(run.exitCode == 0, "duplicates failed: \(run.stdout) \(run.stderr)")
             let json = try PhotosCLITestHelper.parseJSON(run.stdout)
-            let meta = try #require(json["meta"] as? [String: Any])
+            let meta = json
             let groups = try #require(json["results"] as? [[String: Any]])
             #expect(groups.count == 3)
             #expect((meta["totalReclaimableBytes"] as? NSNumber)?.int64Value == 18_500_000)
@@ -65,7 +65,7 @@ extension CobblePhotosSuite.PhotosDuplicatesAcceptanceTests {
                 + DuplicatesFixture.extraIDs(confirmed)
         )
         #expect(confirmedIDs == Set([DuplicatesFixture.hashCopy1ID, DuplicatesFixture.hashCopy2ID]))
-        let hashMeta = try #require(hashJSON["meta"] as? [String: Any])
+        let hashMeta = hashJSON
         let warnings = hashMeta["warnings"] as? [String] ?? []
         let unverified = confirmed["unverifiedAssetIds"] as? [String] ?? []
         #expect(!warnings.isEmpty || unverified.contains(DuplicatesFixture.hashOffloadedID))

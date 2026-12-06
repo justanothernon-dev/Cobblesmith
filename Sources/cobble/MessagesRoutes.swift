@@ -11,20 +11,13 @@ extension Messages {
 }
 
 extension CommandRoute {
-    static func messagesRead<Item: Codable & Sendable & Equatable>(
+    static func messagesRead<Item: Encodable & Sendable>(
         _ command: some CobbleCommand,
-        _ read: @escaping @Sendable (MessagesReadService) async throws -> MessagesReadOutput<Item>
+        _ read: @escaping @Sendable (MessagesReadService) async throws -> SmithPage<MessagesOutcomeExtras, Item>
     ) -> CommandRoute {
         .host { _, _, host in
-            let output = try await Messages.service(host).coordinator.performRead(read)
-            let meta = SmithMeta(
-                command: output.meta.command, version: SmithCore.version, commit: SmithCore.buildCommit,
-                contactsAccess: output.meta.contactsAccess, partial: output.meta.partial,
-                partialFailure: output.meta.partialFailure, warnings: output.meta.warnings,
-                nextCursor: output.meta.nextCursor, automatedHidden: output.meta.automatedHidden,
-                query: output.meta.query
-            )
-            return try command.render(meta: meta, results: output.results, exitCode: output.exitCode)
+            let page = try await Messages.service(host).coordinator.performRead(read)
+            return try command.renderPage(page)
         }
     }
 
@@ -34,9 +27,8 @@ extension CommandRoute {
         _ command: some CobbleCommand, _ flags: MessagesWriteFlags,
         _ action: @escaping (_ callerCwd: String) throws -> WriteAction
     ) -> CommandRoute {
-        let full = command.options.full
         func invocation(_ config: SmithConfig, _ cwd: String) throws -> WriteInvocation {
-            try WriteInvocation(action(cwd), flags: flags, config: config, full: full)
+            try WriteInvocation(action(cwd), flags: flags, config: config)
         }
         return CommandRoute(
             requirement: .zeroPermission,

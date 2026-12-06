@@ -1,8 +1,6 @@
 import ArgumentParser
-import Foundation
 import CobbleContacts
 import SmithCore
-import SmithIdentity
 
 struct ContactsCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -16,27 +14,36 @@ struct ContactsCLI: ParsableCommand {
     fileprivate struct Find: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Search Contact Cards.")
 
+        static let defaultView: OutputView = .summary
+
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .contacts(self, execute) }
+        @OptionGroup var viewOptions: CobbleViewOptions
+        var route: CommandRoute { .contacts(execute) }
         @Argument(help: "Name, organization, email address, or phone digits.") var query: String
         @Option(help: "Maximum cards per page (default: 25).") var limit: Int?
-        @Option(help: "Continue from meta.nextCursor for the same query.") var cursor: String?
+        @Option(help: "Continue from nextCursor for the same query.") var cursor: String?
         @Flag(help: "Return all matching cards.") var all = false
 
-        func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsCompactCard> {
-            try service.find(query: query, options: ContactsFindOptions(limit: limit, cursor: cursor, all: all))
+        func execute(_ service: ContactsService) throws -> SmithPage<ContactsOutcomeExtras, ContactsCompactCard> {
+            let view = viewOptions.view ?? Self.defaultView
+            return try service.find(query: query, options: ContactsFindOptions(
+                limit: limit, cursor: cursor, all: all, view: view
+            ))
         }
     }
 
     fileprivate struct Get: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Read a full Contact Card by ID.")
 
+        static let defaultView: OutputView = .full
+
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .contacts(self, execute) }
+        @OptionGroup var viewOptions: CobbleViewOptions
+        var route: CommandRoute { .contacts(execute) }
         @Argument(help: "Contact Card ID.") var id: String
 
-        func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsFullCard> {
-            try service.get(id: id)
+        func execute(_ service: ContactsService) throws -> SmithPage<ContactsOutcomeExtras, ContactsFullCard> {
+            try service.get(id: id, view: viewOptions.view ?? Self.defaultView)
         }
     }
 
@@ -44,9 +51,9 @@ struct ContactsCLI: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Find phone and email Handles shared by cards.")
 
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .contacts(self, execute) }
+        var route: CommandRoute { .contacts(execute) }
 
-        func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsDuplicateGroup> {
+        func execute(_ service: ContactsService) throws -> SmithPage<ContactsOutcomeExtras, ContactsDuplicateGroup> {
             try service.duplicates()
         }
     }
@@ -57,7 +64,7 @@ struct ContactsCLI: ParsableCommand {
         )
 
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .contacts(self, dryRun: dryRun, execute) }
+        var route: CommandRoute { .contacts(dryRun: dryRun, execute) }
         @OptionGroup var fields: ContactsScalarOptions
         @Option(help: "Repeatable [label:]phone.") var phone: [String] = []
         @Option(help: "Repeatable [label:]email.") var email: [String] = []
@@ -66,7 +73,7 @@ struct ContactsCLI: ParsableCommand {
         @Flag(help: "Allow a phone or email already used by another card.") var allowDuplicate = false
         @Flag(help: "Validate and preview the card without saving.") var dryRun = false
 
-        func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsFullCard> {
+        func execute(_ service: ContactsService) throws -> SmithPage<ContactsOutcomeExtras, ContactsFullCard> {
             try service.create(ContactsCreateRequest(
                 givenName: fields.givenName, familyName: fields.familyName, nickname: fields.nickname,
                 organizationName: fields.organization, jobTitle: fields.jobTitle, birthday: fields.birthday,
@@ -82,7 +89,7 @@ struct ContactsCLI: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Update selected fields on a Contact Card.")
 
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .contacts(self, dryRun: dryRun, execute) }
+        var route: CommandRoute { .contacts(dryRun: dryRun, execute) }
         @OptionGroup var fields: ContactsScalarOptions
         @Argument(help: "Contact Card ID.") var id: String
         @Option(help: "Repeatable [label:]phone to add.") var addPhone: [String] = []
@@ -96,7 +103,7 @@ struct ContactsCLI: ParsableCommand {
         var removeAddress: [String] = []
         @Flag(help: "Show the before and after cards without saving.") var dryRun = false
 
-        func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsUpdateReceipt> {
+        func execute(_ service: ContactsService) throws -> SmithPage<ContactsOutcomeExtras, ContactsUpdateReceipt> {
             try service.update(ContactsUpdateRequest(
                 id: id, givenName: fields.givenName, familyName: fields.familyName, nickname: fields.nickname,
                 organizationName: fields.organization, jobTitle: fields.jobTitle, birthday: fields.birthday,
@@ -113,11 +120,11 @@ struct ContactsCLI: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Delete a Contact Card by ID and verify removal.")
 
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .contacts(self, dryRun: dryRun, execute) }
+        var route: CommandRoute { .contacts(dryRun: dryRun, execute) }
         @Argument(help: "Contact Card ID.") var id: String
         @Flag(help: "Show the card to delete without saving.") var dryRun = false
 
-        func execute(_ service: ContactsService) throws -> ContactsReadOutput<ContactsDeleteReceipt> {
+        func execute(_ service: ContactsService) throws -> SmithPage<ContactsOutcomeExtras, ContactsDeleteReceipt> {
             try service.delete(id: id, dryRun: dryRun)
         }
     }
@@ -135,13 +142,13 @@ private struct ContactsScalarOptions: ParsableArguments {
 
 private extension CommandRoute {
     /// A Contacts command over the host's shared contact cache; passing `dryRun` makes it a write.
-    static func contacts<Item: Codable & Sendable & Equatable>(
-        _ command: some CobbleCommand, dryRun: Bool? = nil,
-        _ execute: @escaping (ContactsService) throws -> ContactsReadOutput<Item>
+    static func contacts<Item: Encodable & Sendable>(
+        dryRun: Bool? = nil,
+        _ execute: @escaping (ContactsService) throws -> SmithPage<ContactsOutcomeExtras, Item>
     ) -> CommandRoute {
         let body: Body = { _, _, host in
             let result = try execute(ContactsService(contactResolver: host?.contactResolver))
-            return try command.render(meta: result.meta, results: result.results, exitCode: result.exitCode)
+            return try SmithRenderer.renderList(result)
         }
         guard let dryRun else { return .host(body) }
         return .write(to: CobbleContactsDomain.descriptor, dryRun: dryRun, body)

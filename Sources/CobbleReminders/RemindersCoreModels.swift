@@ -1,4 +1,5 @@
 import Foundation
+import SmithCore
 
 /// Read-only authorization state for Apple Reminders access without triggering OS prompts.
 public enum RemindersAccessStatus: String, Codable, Sendable, Equatable {
@@ -64,6 +65,49 @@ public struct RemindersRuntimeHealth: Codable, Sendable, Equatable {
         self.remStoreInstantiated = remStoreInstantiated
         self.saveCalled = saveCalled
         self.probes = probes
+    }
+
+    public func with(view: OutputView) -> Self {
+        guard view == .summary else { return self }
+        return Self(
+            frameworkLoaded: frameworkLoaded,
+            frameworkPath: nil,
+            capabilities: capabilities,
+            missingRequired: missingRequired,
+            missingOptional: missingOptional,
+            remStoreInstantiated: remStoreInstantiated,
+            saveCalled: saveCalled,
+            probes: []
+        )
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case frameworkLoaded, frameworkPath, capabilities, missingRequired, missingOptional
+        case remStoreInstantiated, saveCalled, probes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        frameworkLoaded = try box.decode(Bool.self, forKey: .frameworkLoaded)
+        frameworkPath = try box.decodeIfPresent(String.self, forKey: .frameworkPath)
+        capabilities = try box.decodeIfPresent([String].self, forKey: .capabilities) ?? []
+        missingRequired = try box.decodeIfPresent([String].self, forKey: .missingRequired) ?? []
+        missingOptional = try box.decodeIfPresent([String].self, forKey: .missingOptional) ?? []
+        remStoreInstantiated = try box.decodeIfPresent(Bool.self, forKey: .remStoreInstantiated) ?? false
+        saveCalled = try box.decodeIfPresent(Bool.self, forKey: .saveCalled) ?? false
+        probes = try box.decodeIfPresent([RemindersSelectorProbe].self, forKey: .probes) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(frameworkLoaded, forKey: .frameworkLoaded)
+        try box.encodeIfPresent(frameworkPath, forKey: .frameworkPath)
+        if !capabilities.isEmpty { try box.encode(capabilities, forKey: .capabilities) }
+        if !missingRequired.isEmpty { try box.encode(missingRequired, forKey: .missingRequired) }
+        if !missingOptional.isEmpty { try box.encode(missingOptional, forKey: .missingOptional) }
+        try box.encode(remStoreInstantiated, forKey: .remStoreInstantiated)
+        try box.encode(saveCalled, forKey: .saveCalled)
+        if !probes.isEmpty { try box.encode(probes, forKey: .probes) }
     }
 }
 

@@ -69,7 +69,7 @@ extension CobblePhotosSuite.PhotosExportUnitTests {
         let output = try await service.export(PhotosExportRequest(ids: [Self.assetUUID], outputPath: outDir.path))
         let file = try #require(output.results.first?.files.first)
         #expect(output.results.first?.files.map(\.role) == ["photo"])
-        #expect(output.meta.isSystemLibrary == true)
+        #expect(output.extras.libraryPath == nil)
         let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
         #expect(mode == 0o600)
 

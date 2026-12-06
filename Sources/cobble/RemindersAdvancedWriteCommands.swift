@@ -13,7 +13,7 @@ extension RemindersCLI {
         @Option(help: "Account name.") var account: String?
         @Option(name: .customLong("list"), help: "Initial child Reminder List.") var lists: [String] = []
         @Flag(help: "Preview without creating.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.createGroup(title: title, account: account, lists: lists, dryRun: dryRun)
         }
     }
@@ -27,7 +27,7 @@ extension RemindersCLI {
         @Option(name: .customLong("lists"), parsing: .upToNextOption, help: "Ordered child Reminder Lists.")
         var lists: [String] = []
         @Flag(help: "Preview without saving.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.updateGroup(
                 target: target, newTitle: title, orderedLists: lists.isEmpty ? nil : lists, dryRun: dryRun
             )
@@ -42,7 +42,7 @@ extension RemindersCLI {
         @Option(help: "Account name.") var account: String?
         @OptionGroup var placement: PlacementFlags
         @Flag(help: "Preview without reordering.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.reorderGroup(
                 target: target, account: account, placement: placement.spec, dryRun: dryRun
             )
@@ -57,7 +57,7 @@ extension RemindersCLI {
         @Flag(help: "Delete contained Reminder Lists instead of preserving them.") var deleteLists = false
         @Flag(help: "Required when --delete-lists is set.") var force = false
         @Flag(help: "Preview without deleting.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.deleteGroup(target: target, deleteLists: deleteLists, force: force, dryRun: dryRun)
         }
     }
@@ -123,7 +123,7 @@ extension RemindersCLI {
         @OptionGroup var filter: SmartListFilterFlags
         @OptionGroup var appearance: AppearanceFlags
         @Flag(help: "Preview without creating.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.createSmartList(
                 title: title, account: account, filter: filter.filterInput, appearance: appearance.input, dryRun: dryRun
             )
@@ -139,7 +139,7 @@ extension RemindersCLI {
         @OptionGroup var filter: SmartListFilterFlags
         @OptionGroup var appearance: AppearanceFlags
         @Flag(help: "Preview without saving.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.updateSmartList(
                 target: target, newTitle: title, filter: filter.hasAnyFilter ? filter.filterInput : nil,
                 appearance: appearance.input, dryRun: dryRun
@@ -153,7 +153,7 @@ extension RemindersCLI {
         var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Smart List title or UUID.") var target: String
         @Flag(help: "Preview without deleting.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.deleteSmartList(target: target, dryRun: dryRun)
         }
     }
@@ -164,7 +164,7 @@ extension RemindersCLI {
         var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Smart List title or UUID.") var target: String
         @Flag(help: "Preview without pinning.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.setSmartListPinned(target: target, pinned: true, dryRun: dryRun)
         }
     }
@@ -175,7 +175,7 @@ extension RemindersCLI {
         var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Smart List title or UUID.") var target: String
         @Flag(help: "Preview without unpinning.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.setSmartListPinned(target: target, pinned: false, dryRun: dryRun)
         }
     }
@@ -196,7 +196,7 @@ extension RemindersCLI {
         @Option(help: "Source Reminder List title or UUID.") var fromList: String
         @Option(help: "Account name.") var account: String?
         @Flag(help: "Preview without saving.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.createTemplate(title: title, fromList: fromList, account: account, dryRun: dryRun)
         }
     }
@@ -209,7 +209,7 @@ extension RemindersCLI {
         @Option(help: "New Reminder List title.") var toList: String
         @Option(help: "Account name.") var account: String?
         @Flag(help: "Preview without creating.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.applyTemplate(target: target, newListTitle: toList, account: account, dryRun: dryRun)
         }
     }
@@ -220,7 +220,7 @@ extension RemindersCLI {
         var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
         @Argument(help: "Target Template title or UUID.") var target: String
         @Flag(help: "Preview without deleting.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.deleteTemplate(target: target, dryRun: dryRun)
         }
     }
@@ -233,7 +233,7 @@ extension RemindersCLI {
         @Option(help: "Destination Reminder List title or UUID.") var toList: String
         @Option(help: "Account name.") var account: String?
         @Flag(help: "Preview without restoring.") var dryRun = false
-        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWriteOutput {
+        func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.restore(id: id, toList: toList, account: account, dryRun: dryRun)
         }
     }
@@ -255,11 +255,7 @@ extension RemindersCLI {
             host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             let report = try await RemindersCLI.writeService(host).reapSmokeOrphans(prefix: prefix)
-            return try render(
-                meta: RemindersMeta(command: "reminders reap-smoke"),
-                results: [report],
-                exitCode: .success
-            )
+            return try renderPage(SmithPage(results: [report]))
         }
     }
 }

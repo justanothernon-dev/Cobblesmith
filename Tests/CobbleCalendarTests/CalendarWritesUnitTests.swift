@@ -62,7 +62,7 @@ struct CalendarWritesUnitTests {
         let saved = try service.create(.init(
             title: "Planning", start: start, end: end, alarms: ["0m", "-15m", "1h", "1d"]
         ))
-        #expect(saved.results.first?.event?.alarms.map(\.relativeOffsetSeconds) == [0, -900, -3600, -86400])
+        #expect(saved.results.first?.event?.alarms?.map(\.relativeOffsetSeconds) == [0, -900, -3600, -86400])
     }
 
     @Test("Recurrence requires a frequency and a single valid end condition")

@@ -47,8 +47,9 @@ struct MailQueries {
     func accountItems() throws -> [MailAccountItem] {
         try query("SELECT DISTINCT account, account_id FROM boxes ORDER BY account") {
             let alias = $0.string("account") ?? ""
+            let addresses = addressesByAlias[alias] ?? []
             return MailAccountItem(account: alias, accountId: $0.string("account_id") ?? "",
-                                   addresses: addressesByAlias[alias] ?? [])
+                                   addresses: addresses.isEmpty ? nil : addresses)
         }
     }
 
@@ -73,13 +74,13 @@ struct MailQueries {
         }
     }
 
-    func threads() throws -> [MailThreadItem] {
+    func threads(limit: Int?) throws -> [MailThreadItem] {
         try query("""
         SELECT account, CASE WHEN conversation_id != 0 THEN CAST(conversation_id AS TEXT)
                ELSE 'email:' || m.rowid END AS thread_id, COUNT(*) AS emails, MAX(date_received) AS newest
         FROM boxes JOIN messages m ON m.mailbox = box_id WHERE (flags & 2) = 0
-        GROUP BY account, thread_id ORDER BY newest DESC, account, thread_id
-        """) { row in
+        GROUP BY account, thread_id ORDER BY newest DESC, account, thread_id LIMIT ?
+        """, [.integer(Int64(limit ?? -1))]) { row in
             MailThreadItem(account: row.string("account") ?? "", threadId: row.string("thread_id") ?? "",
                            emailCount: row.int("emails") ?? 0,
                            newestDateReceived: row.double("newest").map(Date.init(timeIntervalSince1970:)))
@@ -110,7 +111,7 @@ struct MailQueries {
                 rowID: row.int64("id") ?? 0, accountID: row.string("account_id") ?? "",
                 mailboxPath: row.string("path") ?? "", account: row.string("account") ?? "", emailId: "",
                 internetMessageId: row.string("header").map(MailMessageContent.normalizedMessageID),
-                subject: nil, summary: nil, dateReceived: nil, read: false, flagged: false, recipients: []
+                subject: nil, summary: nil, dateReceived: nil, unread: nil, flagged: nil, recipients: nil
             )
         }
     }
@@ -129,9 +130,10 @@ struct MailQueries {
         let direction = ascending ? "ASC" : "DESC"
         return try query("""
         SELECT b.account, b.account_id, b.path, m.rowid AS id, m.flags, m.date_received,
-               coalesce(m.subject_prefix, '') || s.subject AS subject, a.address AS sender, a.comment AS sender_name,
-               g.message_id_header AS header, su.summary,
-               (SELECT json_group_array(json_object('handle', raddr.address, 'displayName', nullif(raddr.comment, ''))
+               nullif(coalesce(m.subject_prefix, '') || coalesce(s.subject, ''), '') AS subject,
+               a.address AS sender, nullif(a.comment, '') AS sender_name,
+               g.message_id_header AS header, nullif(su.summary, '') AS summary,
+               (SELECT json_group_array(json_object('handle', raddr.address, 'name', nullif(raddr.comment, ''))
                                         ORDER BY r.type, r.position)
                 FROM recipients r JOIN addresses raddr ON raddr.rowid = r.address WHERE r.message = m.rowid) AS people
         FROM boxes b JOIN messages m ON m.mailbox = b.box_id
@@ -150,11 +152,11 @@ struct MailQueries {
                 internetMessageId: row.string("header").map(MailMessageContent.normalizedMessageID),
                 subject: row.string("subject"), summary: row.string("summary"),
                 dateReceived: row.double("date_received").map(Date.init(timeIntervalSince1970:)),
-                read: flags & 1 != 0, flagged: flags & 16 != 0,
+                unread: flags & 1 == 0 ? true : nil, flagged: flags & 16 != 0 ? true : nil,
                 sender: row.string("sender").map {
                     MailParticipant(handle: $0, displayName: row.string("sender_name"))
                 },
-                recipients: participants
+                recipients: participants.isEmpty ? nil : participants
             )
         }
     }

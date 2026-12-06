@@ -8,7 +8,7 @@ extension RemindersWriteService {
         filter: ReminderSmartListFilterInput,
         appearance: ReminderListAppearanceInput? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         let name = try RemindersChecks.title(title)
         try ReminderAppearanceCatalog.validate(appearance)
         let writes = publicWrites
@@ -31,7 +31,7 @@ extension RemindersWriteService {
         filter: ReminderSmartListFilterInput? = nil,
         appearance: ReminderListAppearanceInput? = nil,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         let name = try newTitle.map(RemindersChecks.title)
         guard name != nil || filter != nil || appearance != nil else {
             throw RemindersChecks.usage("no_changes", "Pass a title, appearance or filter.")
@@ -52,7 +52,7 @@ extension RemindersWriteService {
         }
     }
 
-    public func deleteSmartList(target: String, dryRun: Bool = false) async throws -> RemindersWriteOutput {
+    public func deleteSmartList(target: String, dryRun: Bool = false) async throws -> RemindersWritePage {
         let writes = publicWrites
         return try await writes.container("smart-list delete", capability: .smartLists,
                                           dryRun: dryRun) { store, result in
@@ -66,7 +66,7 @@ extension RemindersWriteService {
         target: String,
         pinned: Bool,
         dryRun: Bool = false
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         let writes = publicWrites
         let action = pinned ? "smart-list pin" : "smart-list unpin"
         return try await writes.container(action, capability: .smartLists, dryRun: dryRun) { store, result in

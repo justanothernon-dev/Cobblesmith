@@ -178,14 +178,15 @@ struct BatchAndExportAcceptanceTests {
         #expect(try Data(contentsOf: wavURL) == originalBytes)
     }
 
-    @Test("cobble transcribe CLI exposes export/inline flags and reports partialFailure on multi-file batch failure")
-    func cliExposesBatchFlagsAndPartialFailureEnvelope() async throws {
+    @Test("cobble transcribe exits 5 with per-file errors when a batch fails")
+    func cliExposesBatchFlagsAndExitFiveResults() async throws {
         let binaryURL = try await AudioFixtureBuilder.locateCobbleExecutable(repoRoot: repoRoot)
         let helpRun = try await AudioFixtureBuilder.runProcess(
             executable: binaryURL, arguments: ["transcribe", "--help"]
         )
         #expect(helpRun.exitCode == 0)
         #expect(helpRun.stdout.contains("--inline"))
+        #expect(helpRun.stdout.contains("--view"))
         #expect(helpRun.stdout.contains("--format"))
         #expect(helpRun.stdout.contains("--out"))
         #expect(helpRun.stdout.contains("--out-dir"))
@@ -203,14 +204,16 @@ struct BatchAndExportAcceptanceTests {
 
         let batchRun = try await AudioFixtureBuilder.runProcess(
             executable: binaryURL,
-            arguments: ["transcribe", bad1.path, bad2.path],
+            arguments: ["transcribe", "--view", "full", bad1.path, bad2.path],
             environment: env
         )
-        #expect(batchRun.exitCode != 0)
+        #expect(batchRun.exitCode == SmithExitCode.runtimeOrUncertainFailure.rawValue)
+        #expect(batchRun.stderr.isEmpty)
         let payload = try JSONSerialization.jsonObject(with: Data(batchRun.stdout.utf8)) as? [String: Any]
-        let meta = payload?["meta"] as? [String: Any]
         let results = payload?["results"] as? [[String: Any]]
-        #expect(meta?["partialFailure"] as? Bool == true)
+        #expect(payload?.keys.sorted() == ["results"])
+        #expect((results?.first?["error"] as? [String: Any])?["version"] == nil)
+        #expect((results?.first?["error"] as? [String: Any])?["commit"] == nil)
         #expect(results?.count == 2)
         #expect((results?[0]["error"] as? [String: Any])?["code"] as? String == "unsupported_media")
         #expect((results?[1]["error"] as? [String: Any])?["code"] as? String == "unsupported_media")

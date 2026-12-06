@@ -86,6 +86,24 @@ public struct SmithErrorPayload: Codable, Sendable, Equatable {
     public let nextCommand: String?
     public let candidates: [SmithCandidate]?
     public let newMessages: [SmithErrorMessagePreview]?
+    public private(set) var version: String?
+    public private(set) var commit: String?
+
+    /// Inline errors carry the failure details. Build info is reserved for fatal error output.
+    public var withoutBuildInfo: Self {
+        var payload = self
+        payload.version = nil
+        payload.commit = nil
+        return payload
+    }
+
+    /// Populates build `version` and `commit` on top-level fatal error payloads when absent.
+    public func withBuildInfo(version: String, commit: String) -> Self {
+        var payload = self
+        payload.version = payload.version ?? version
+        payload.commit = payload.commit ?? commit
+        return payload
+    }
 
     public init(
         code: String,
@@ -98,7 +116,9 @@ public struct SmithErrorPayload: Codable, Sendable, Equatable {
         hint: String? = nil,
         nextCommand: String? = nil,
         candidates: [SmithCandidate]? = nil,
-        newMessages: [SmithErrorMessagePreview]? = nil
+        newMessages: [SmithErrorMessagePreview]? = nil,
+        version: String? = nil,
+        commit: String? = nil
     ) {
         self.code = code
         self.message = message
@@ -111,6 +131,8 @@ public struct SmithErrorPayload: Codable, Sendable, Equatable {
         self.nextCommand = nextCommand
         self.candidates = candidates
         self.newMessages = newMessages
+        self.version = version
+        self.commit = commit
     }
 }
 
@@ -172,9 +194,7 @@ public struct SmithError: Error, LocalizedError, Sendable, Equatable {
 }
 
 /// Top-level JSON envelope for fatal command errors: `{"error": {...}}`.
-public struct SmithErrorEnvelope: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = ["local"]
-
+public struct SmithErrorEnvelope: Codable, Sendable, Equatable {
     public let error: SmithErrorPayload
 
     public init(error: SmithErrorPayload) {

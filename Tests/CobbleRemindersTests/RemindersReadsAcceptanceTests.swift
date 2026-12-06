@@ -24,8 +24,8 @@ struct RemindersReadsAcceptanceTests {
             deletedReader: deleted
         )
         let listsOut = try fdaOnly.lists()
-        #expect(listsOut.exitCode == .success)
-        #expect(listsOut.meta.fidelity == .sqliteFull && listsOut.meta.partial == false)
+        #expect(listsOut.resolvedExitCode == .success)
+        #expect(listsOut.extras.fidelity == nil && listsOut.outcome.warnings == nil)
         #expect(fallback.callCount == 0 && deleted.callCount == 0)
         #expect(throws: SmithError.self) { _ = try fdaOnly.deleted() }
     }
@@ -44,8 +44,8 @@ struct RemindersReadsAcceptanceTests {
             deletedReader: deleted
         )
         let degraded = try ekOnly.today()
-        #expect(degraded.exitCode == .success && degraded.meta.partial == true)
-        #expect(degraded.meta.fidelity == .eventKitLimited && !degraded.meta.warnings.isEmpty)
+        #expect(degraded.resolvedExitCode == .success)
+        #expect(degraded.extras.fidelity == .eventKitLimited && degraded.outcome.warnings?.isEmpty == false)
         #expect(fallback.callCount > 0)
         #expect(try ekOnly.deleted().results.count == 1)
 
@@ -113,42 +113,54 @@ struct RemindersReadsAcceptanceTests {
 
         let todayItems = try service.today().results
         let draftItem = todayItems.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000003" }
-        #expect(draftItem?.notes?.count == 500 && draftItem?.notesTruncated == true)
+        #expect((draftItem?.notes?.count ?? 0) <= 501 && draftItem?.notes?.hasSuffix("…") == true)
+        #expect(draftItem?.notesTruncated == true)
         #expect(draftItem?.section?.title == "Morning" && draftItem?.tags == ["launch"])
-        #expect(draftItem?.richLinks == ["https://example.com/spec"] && draftItem?.urgent == true)
+        #expect(draftItem?.richLinks == nil && draftItem?.urgent == true)
 
         let lighting = todayItems.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000004" }
-        #expect(lighting?.subtasks.map(\.title) == ["Check dimmer pack"] && lighting?.openSubtaskCount == 1)
+        #expect(lighting?.subtasks == nil && lighting?.openSubtaskCount == 1)
 
-        let collapsed = try service.today(options: .init(includeNotes: false, includeSubtasks: false)).results
+        let fullTodayItems = try service.today(options: .init(view: .full)).results
+        let fullDraft = fullTodayItems.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000003" }
+        #expect(fullDraft?.richLinks == ["https://example.com/spec"] && fullDraft?.notesTruncated == nil)
+        let fullLighting = fullTodayItems.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000004" }
+        #expect(fullLighting?.subtasks?.map(\.title) == ["Check dimmer pack"] && fullLighting?.openSubtaskCount == 1)
+
+        let collapsed = try service.today(
+            options: .init(includeNotes: false, includeSubtasks: false, view: .full)
+        ).results
         #expect(collapsed.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000003" }?.notes == nil)
-        #expect(collapsed.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000004" }?.subtasks.isEmpty == true)
+        #expect(collapsed.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000004" }?.subtasks == nil)
 
         let fullDetail = try service.get(id: "aaaaaaaa-0000-4000-8000-000000000003").results.first
         #expect(fullDetail?.id == "AAAAAAAA-0000-4000-8000-000000000003")
-        #expect((fullDetail?.notes?.count ?? 0) > 500 && fullDetail?.notesTruncated == false)
+        #expect((fullDetail?.notes?.count ?? 0) > 500 && fullDetail?.notesTruncated == nil)
 
         let rehearsal = try service.get(id: "AAAAAAAA-0000-4000-8000-000000000007").results.first
-        let verifiedAtt = rehearsal?.attachments.first { $0.filename == "stage-diagram.png" }
-        let tamperedAtt = rehearsal?.attachments.first { $0.filename == "tampered.png" }
-        let hugeAtt = rehearsal?.attachments.first { $0.filename == "huge.png" }
+        let verifiedAtt = rehearsal?.attachments?.first { $0.filename == "stage-diagram.png" }
+        let tamperedAtt = rehearsal?.attachments?.first { $0.filename == "tampered.png" }
+        let hugeAtt = rehearsal?.attachments?.first { $0.filename == "huge.png" }
         #expect(verifiedAtt?.verified == true && verifiedAtt?.path == fixture.validAttachmentPath)
         #expect(tamperedAtt?.verified == false && tamperedAtt?.path == nil)
         #expect(hugeAtt?.verified == false && hugeAtt?.path == nil)
 
         let page1 = try service.list(options: .init(list: "Backlog"))
-        #expect(page1.results.count == 25 && page1.meta.nextCursor != nil)
-        let page2 = try service.list(options: .init(list: "Backlog", cursor: page1.meta.nextCursor))
-        #expect(page2.results.count == 1 && page2.meta.nextCursor == nil)
+        #expect(page1.results.count == 25 && page1.outcome.nextCursor != nil)
+        let page2 = try service.list(options: .init(list: "Backlog", cursor: page1.outcome.nextCursor))
+        #expect(page2.results.count == 1 && page2.outcome.nextCursor == nil)
         #expect(try service.list(options: .init(list: "Backlog", all: true)).results.count == 26)
         #expect(try service.search(query: "cafe").results.map(\.title).contains("Draft Café budget"))
         #expect(try service.groups().results.first?.title == "Work")
         #expect(try service.sections(list: "Studio Ops").results.map(\.title) == ["Morning", "Deep Work"])
         #expect(try service.tags().results.map(\.name).sorted() == ["finance", "launch"])
-        #expect(try service.smartLists().results.count == 3)
-        #expect(try service.templates().results.first?.sectionCount == 2)
+        let smartSummary = try service.smartLists().results
+        #expect(smartSummary.count == 3 && smartSummary.allSatisfy { $0.filterEncoding == nil })
+        let tplSummary = try service.templates().results
+        #expect(tplSummary.first?.sectionCount == 2 && tplSummary.first?.sections == nil)
+        #expect(try service.templates(view: .full).results.first?.sections?.isEmpty == false)
         #expect(try service.sharees(list: "Studio Ops").results.count == 2)
-        let csvOut = try service.export(format: "csv", options: .init(list: "Backlog")).csvText
+        let csvOut = try service.export(format: "csv", options: .init(list: "Backlog", view: .full)).csvText
         #expect(csvOut?.contains("Backlog task 26") == true)
     }
 
@@ -178,7 +190,7 @@ struct RemindersReadsAcceptanceTests {
     }
 }
 
-private final class CountingFallbackReader: RemindersEventKitFallbackReading, @unchecked Sendable {
+final class CountingFallbackReader: RemindersEventKitFallbackReading, @unchecked Sendable {
     var callCount = 0
     func fetchLists() throws -> [ReminderListRecord] {
         callCount += 1
@@ -193,7 +205,7 @@ private final class CountingFallbackReader: RemindersEventKitFallbackReading, @u
     }
 }
 
-private final class CountingDeletedReader: RemindersDeletedReading, @unchecked Sendable {
+final class CountingDeletedReader: RemindersDeletedReading, @unchecked Sendable {
     var callCount = 0
     func fetchDeletedReminders() throws -> [DeletedReminderRecord] {
         callCount += 1

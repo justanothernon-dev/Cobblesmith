@@ -40,13 +40,10 @@ struct MessagesCoreReadsUnitTests {
         #expect(error?.exitCode == .usageError)
     }
 
-    @Test("Listed empty arrays survive encoding while unlisted empties, nulls and false are omitted")
+    @Test("Empty turns survive encoding alongside omitted participants and flags")
     func emptyArrayPreservation() throws {
-        let item = ConversationReadItem(id: "chat-1", type: "single", participants: [], turns: [])
-        let data = try SmithJSON.encode(
-            SmithResponseEnvelope(meta: SmithMeta(command: "test"), results: [item]),
-            preservingEmptyArraysFor: ["turns"]
-        )
+        let item = ConversationReadItem(id: "chat-1", type: "single", turns: [])
+        let data = try SmithRenderer.renderList(SmithPage(results: [item])).stdout
         let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let first = (root?["results"] as? [[String: Any]])?.first
         #expect((first?["turns"] as? [Any])?.isEmpty == true)
@@ -109,8 +106,8 @@ struct MessagesCoreReadsUnitTests {
         let engine = FixtureMessagesReadEngine(conversations: [marked, reacted])
         let output = try await Self.service(engine).unread(MessagesReadOptions(skipReactionOnly: true))
         #expect(output.results.map(\.id) == ["chat-marked"])
-        #expect(output.results[0].markedUnread)
-        #expect(!output.results[0].reactionOnly)
+        #expect(output.results[0].markedUnread == true)
+        #expect(output.results[0].reactionOnly == nil)
     }
 
     @Test("A Reaction action after the other party's Message does not make self the last speaker")
@@ -132,7 +129,7 @@ struct MessagesCoreReadsUnitTests {
         let old = [Self.message("old", in: chat.id, minutesAgo: 60 * 24 * 3, fromMe: false)]
         let engine = FixtureMessagesReadEngine(conversations: [chat], messagesByConversation: [chat.id: old])
         let output = try await Self.service(engine).recent(MessagesReadOptions(contextSince: "1d"))
-        #expect(output.results[0].windowEmpty)
+        #expect(output.results[0].windowEmpty == true)
         #expect(output.results[0].turns.isEmpty)
     }
 

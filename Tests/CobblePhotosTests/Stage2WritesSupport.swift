@@ -101,7 +101,7 @@ enum Stage2WritesSupport {
         let preview = try await service.editAssets(PhotosEditRequest(
             ids: [assetID], favorite: true, caption: "Evening Pier", rating: 5, addKeywords: ["pier"], dryRun: true
         ))
-        #expect(preview.meta.dryRun == true && engine.appliedMutationsLog.isEmpty)
+        #expect(preview.outcome.dryRun == true && engine.appliedMutationsLog.isEmpty)
         #expect(preview.results.first?.after.caption == "Evening Pier")
 
         let committed = try await service.editAssets(PhotosEditRequest(

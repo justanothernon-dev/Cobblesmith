@@ -13,14 +13,16 @@ struct MessagesExtendedWindowOptions: ParsableArguments {
     @Option(help: "Filter by sender: me, others, or target.")
     var from: String?
 
-    @Option(help: "Opaque meta.nextCursor value from the previous page.")
+    @Option(help: "Opaque nextCursor value from the previous page.")
     var cursor: String?
 }
 
 struct MessagesThread: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Read Turns in a Conversation.")
+    static let defaultView: OutputView = .full
 
     @OptionGroup var options: CobbleOptions
+    @OptionGroup var viewOptions: CobbleViewOptions
     var route: CommandRoute { .messagesRead(self, read) }
     @OptionGroup var window: MessagesExtendedWindowOptions
 
@@ -36,10 +38,11 @@ struct MessagesThread: CobbleCommand {
     @Flag(help: "Return all Messages within the requested time bounds.")
     var all = false
 
-    var read: @Sendable (MessagesReadService) async throws -> MessagesReadOutput<ConversationReadItem> {
+    var read: @Sendable (MessagesReadService) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         let query = MessagesThreadOptions(
             target: target, lines: lines, since: window.since, before: window.before,
-            all: all, from: window.from, contextSince: contextSince, cursor: window.cursor
+            all: all, from: window.from, contextSince: contextSince, cursor: window.cursor,
+            view: viewOptions.view ?? Self.defaultView
         )
         return { try await $0.thread(query) }
     }
@@ -47,8 +50,10 @@ struct MessagesThread: CobbleCommand {
 
 struct Search: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Search Message text across Conversations.")
+    static let defaultView: OutputView = .summary
 
     @OptionGroup var options: CobbleOptions
+    @OptionGroup var viewOptions: CobbleViewOptions
     var route: CommandRoute { .messagesRead(self, read) }
     @OptionGroup var window: MessagesExtendedWindowOptions
 
@@ -64,10 +69,11 @@ struct Search: CobbleCommand {
     @Option(help: "Maximum results per page (default: 10).")
     var limit: Int?
 
-    var read: @Sendable (MessagesReadService) async throws -> MessagesReadOutput<SearchHitItem> {
+    var read: @Sendable (MessagesReadService) async throws -> SmithPage<MessagesOutcomeExtras, SearchHitItem> {
         let query = MessagesSearchOptions(
             query: query, inTarget: inTarget, from: window.from, since: window.since,
-            before: window.before, mediaOnly: mediaOnly, limit: limit, cursor: window.cursor
+            before: window.before, mediaOnly: mediaOnly, limit: limit, cursor: window.cursor,
+            view: viewOptions.view ?? Self.defaultView
         )
         return { try await $0.search(query) }
     }
@@ -75,15 +81,18 @@ struct Search: CobbleCommand {
 
 struct Who: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Find Conversations for a Contact Card or Handle.")
+    static let defaultView: OutputView = .summary
 
     @OptionGroup var options: CobbleOptions
+    @OptionGroup var viewOptions: CobbleViewOptions
     var route: CommandRoute { .messagesRead(self, read) }
 
     @Argument(help: "Contact Card name or Handle.")
     var query: String
 
-    var read: @Sendable (MessagesReadService) async throws -> MessagesReadOutput<WhoConversationItem> {
+    var read: @Sendable (MessagesReadService) async throws -> SmithPage<MessagesOutcomeExtras, WhoConversationItem> {
         let query = query
-        return { try await $0.who(query: query) }
+        let view = viewOptions.view ?? Self.defaultView
+        return { try await $0.who(query: query, view: view) }
     }
 }

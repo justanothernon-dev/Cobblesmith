@@ -5,7 +5,7 @@ import SQLite3
 import Testing
 
 extension CobblePhotosSuite.PhotosQueryScopeSizeAcceptanceTests {
-    @Test("Query exposes scope, preserved isShared, and originalFileSize across macOS 26 and 27 schemas")
+    @Test("Query exposes scope, omitted personal scope, and originalFileSize across macOS 26 and 27 schemas")
     func queryExposesScopeIsSharedAndOriginalFileSize() throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-scope-fields")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -198,18 +198,17 @@ private enum ScopeSizeFixture {
             return (id, item)
         })
         let pers = try #require(byID[persID])
-        #expect(pers["scope"] as? String == "personal")
-        #expect(pers["isShared"] as? Bool == false)
+        #expect(pers["scope"] == nil && pers["isShared"] == nil)
         #expect((pers["originalFileSize"] as? NSNumber)?.int64Value == 5_000_000)
 
         let shared = try #require(byID[sharedID])
         #expect(shared["scope"] as? String == "shared_album")
-        #expect(shared["isShared"] as? Bool == true)
+        #expect(shared["isShared"] == nil)
         #expect((shared["originalFileSize"] as? NSNumber)?.int64Value == 2_000_000)
 
         let synd = try #require(byID[syndID])
         #expect(synd["scope"] as? String == "syndicated")
-        #expect(synd["isShared"] as? Bool == true)
+        #expect(synd["isShared"] == nil)
         #expect(synd["originalFileSize"] == nil)
     }
 
@@ -232,7 +231,7 @@ private enum ScopeSizeFixture {
             let run = try PhotosCLITestHelper.run(args)
             #expect(run.exitCode == 0, "Paged query failed: \(run.stdout) \(run.stderr)")
             let json = try PhotosCLITestHelper.parseJSON(run.stdout)
-            let meta = try #require(json["meta"] as? [String: Any])
+            let meta = json
             let items = try #require(json["results"] as? [[String: Any]])
             total = meta["total"] as? Int ?? total
             ids += items.compactMap { $0["id"] as? String }

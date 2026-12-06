@@ -22,12 +22,10 @@ extension CobblePhotosSuite.PhotosStage1CatalogAcceptanceTests {
         #expect(discovered.results.first(where: { $0.path == extCanonical })?.isSystemLibrary == false)
 
         let externalQuery = try service.query(PhotosQueryRequest(libraryPath: fixture.externalLib.path))
-        #expect(externalQuery.meta.libraryPath == extCanonical)
-        #expect(externalQuery.meta.isSystemLibrary == false)
+        #expect(externalQuery.extras.libraryPath == extCanonical)
 
         let systemAlbums = try service.albums()
-        #expect(systemAlbums.meta.libraryPath == sysCanonical)
-        #expect(systemAlbums.meta.isSystemLibrary == true)
+        #expect(systemAlbums.extras.libraryPath == nil)
     }
 
     @Test("Query, get, and albums enforce trashed/hidden/burst rules, nested/cyclic folders, and 25-item pagination")
@@ -45,11 +43,11 @@ extension CobblePhotosSuite.PhotosStage1CatalogAcceptanceTests {
 
         let defaultPage = try service.query(PhotosQueryRequest(libraryPath: bundle.path))
         #expect(defaultPage.results.count == 25)
-        #expect(defaultPage.meta.total == 28)
-        let cursor = try #require(defaultPage.meta.nextCursor)
+        #expect(defaultPage.outcome.total == 28)
+        let cursor = try #require(defaultPage.outcome.nextCursor)
         let secondPage = try service.query(PhotosQueryRequest(libraryPath: bundle.path, cursor: cursor))
         #expect(secondPage.results.count == 3)
-        #expect(secondPage.meta.nextCursor == nil)
+        #expect(secondPage.outcome.nextCursor == nil)
 
         try Stage1CatalogSupport.assertVisibilityAndBurstQueries(service: service, bundlePath: bundle.path)
         try Stage1CatalogSupport.assertGetDetailsAndAlbumHierarchy(service: service, bundle: bundle)
@@ -123,7 +121,7 @@ private enum Stage1CatalogSupport {
         ])
         #expect(cliOut.exitCode == 0)
         let parsed = try JSONSerialization.jsonObject(with: Data(cliOut.stdout.utf8)) as? [String: Any]
-        #expect((parsed?["meta"] as? [String: Any])?["isSystemLibrary"] as? Bool == false)
+        #expect(parsed?["libraryPath"] is String && parsed?["isSystemLibrary"] == nil)
         #expect((parsed?["results"] as? [[String: Any]])?.count == 2)
     }
 

@@ -13,7 +13,7 @@ struct RemindersPublicWriteCoordinator: Sendable {
     let timeZone: TimeZone
     let now: @Sendable () -> Date
 
-    func create(_ request: ReminderCreateRequest) async throws -> RemindersWriteOutput {
+    func create(_ request: ReminderCreateRequest) async throws -> RemindersWritePage {
         let privateFields = request.privateFields
         guard privateFields.isEmpty || privateStore != nil else {
             throw RemindersChecks.privateWriteUnavailable(privateFields)
@@ -47,7 +47,7 @@ struct RemindersPublicWriteCoordinator: Sendable {
         }
     }
 
-    func update(_ request: ReminderUpdateRequest) async throws -> RemindersWriteOutput {
+    func update(_ request: ReminderUpdateRequest) async throws -> RemindersWritePage {
         let privateFields = request.privateFields
         guard privateFields.isEmpty || privateStore != nil else {
             throw RemindersChecks.privateWriteUnavailable(privateFields)
@@ -150,16 +150,14 @@ extension RemindersPublicWriteCoordinator {
         _ receipts: [ReminderWriteReceipt],
         dryRun: Bool,
         exitCode: SmithExitCode = .success
-    ) -> RemindersWriteOutput {
-        let uncertainCount = receipts.count { $0.status == "uncertain" }
-        let failed = receipts.count { $0.status == "failed" } + uncertainCount
-        let meta = RemindersMeta(
-            command: "reminders \(command)", partialFailure: failed > 0 && failed < receipts.count, dryRun: dryRun
+    ) -> RemindersWritePage {
+        let hasFailure = exitCode != .success
+            || receipts.contains { $0.status == "failed" || $0.status == "uncertain" }
+        return SmithPage(
+            outcome: SmithOutcome(dryRun: dryRun ? true : nil),
+            results: receipts,
+            hasBatchPartialFailure: hasFailure
         )
-        let resolvedExit: SmithExitCode = uncertainCount > 0
-            ? .runtimeOrUncertainFailure
-            : (failed > 0 ? .genericFailure : exitCode)
-        return RemindersWriteOutput(meta: meta, results: receipts, exitCode: resolvedExit)
     }
 
     private func enrichedBeforeState(_ target: ReminderRecord, needsPrivate: Bool) async throws -> ReminderRecord {

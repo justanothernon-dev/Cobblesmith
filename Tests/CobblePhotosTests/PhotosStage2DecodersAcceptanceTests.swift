@@ -135,6 +135,6 @@ extension CobblePhotosSuite.PhotosStage2DecodersAcceptanceTests {
         try Stage2DecoderSupport.seedSingleAsset(in: missingSearchBundle, band: .band261, uuid: leoUUID)
         let degradedGet = try service.get(id: leoUUID, libraryPath: missingSearchBundle.path)
         #expect(degradedGet.results.count == 1)
-        #expect(!degradedGet.meta.warnings.isEmpty)
+        #expect(!(degradedGet.outcome.warnings ?? []).isEmpty)
     }
 }

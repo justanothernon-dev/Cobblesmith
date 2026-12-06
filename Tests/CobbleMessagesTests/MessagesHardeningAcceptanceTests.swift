@@ -30,16 +30,16 @@ struct MessagesHardeningAcceptanceTests {
         let service = Self.readService(conversations: conversations)
 
         let defaultOut = try await service.unread(MessagesReadOptions())
-        #expect(defaultOut.exitCode == .success)
+        #expect(defaultOut.resolvedExitCode == .success)
         #expect(defaultOut.results.map(\.id) == ["iMessage;-;+14155550101", "SMS;-;777888"])
-        #expect(defaultOut.meta.automatedHidden == 4)
+        #expect(defaultOut.extras.automatedHidden == 4)
 
         let includedOut = try await service.unread(MessagesReadOptions(includeAutomated: true))
         #expect(includedOut.results.count == 6)
-        #expect(includedOut.meta.automatedHidden == nil)
+        #expect(includedOut.extras.automatedHidden == nil)
 
         let zeroHiddenOut = try await Self.readService(conversations: [conversations[0]]).unread(MessagesReadOptions())
-        #expect(zeroHiddenOut.meta.automatedHidden == nil)
+        #expect(zeroHiddenOut.extras.automatedHidden == nil)
     }
 
     @Test("owe hides automated threads including (smsft), keeps markedUnread, and reports non-zero automatedHidden")
@@ -61,11 +61,11 @@ struct MessagesHardeningAcceptanceTests {
 
         let oweDefault = try await service.owe(MessagesReadOptions())
         #expect(oweDefault.results.map(\.id) == [human.id, markedAuto.id])
-        #expect(oweDefault.meta.automatedHidden == 1)
+        #expect(oweDefault.extras.automatedHidden == 1)
 
         let oweAll = try await service.owe(MessagesReadOptions(includeAutomated: true))
         #expect(oweAll.results.count == 3)
-        #expect(oweAll.meta.automatedHidden == nil)
+        #expect(oweAll.extras.automatedHidden == nil)
     }
 
     @Test("recent keeps automated threads by default and hides them with noAutomated")
@@ -79,11 +79,11 @@ struct MessagesHardeningAcceptanceTests {
 
         let defaultOut = try await service.recent(MessagesReadOptions())
         #expect(defaultOut.results.count == 3)
-        #expect(defaultOut.meta.automatedHidden == nil)
+        #expect(defaultOut.extras.automatedHidden == nil)
 
         let humanOnlyOut = try await service.recent(MessagesReadOptions(noAutomated: true))
         #expect(humanOnlyOut.results.map(\.id) == ["iMessage;-;+14155550101"])
-        #expect(humanOnlyOut.meta.automatedHidden == 2)
+        #expect(humanOnlyOut.extras.automatedHidden == 2)
     }
 
     @Test("Batch verbs time out a stalled target as failed and continue to remaining targets")
@@ -103,7 +103,7 @@ struct MessagesHardeningAcceptanceTests {
         )
 
         let output = try await service.mute(MessagesBatchTargetOptions(targets: [chat1, chat2]))
-        #expect(output.exitCode != .success)
+        #expect(output.resolvedExitCode != .success)
         #expect(output.results.count == 2)
         #expect(output.results[0].conversationId == chat1)
         #expect(output.results[0].status == "failed")

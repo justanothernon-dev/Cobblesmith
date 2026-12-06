@@ -144,9 +144,7 @@ public struct ReminderInlineError: Codable, Sendable, Equatable {
 }
 
 /// Structured Write Receipt returned for Reminder, List, Group, Section, Smart List, and Template mutations.
-public struct ReminderWriteReceipt: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = RemindersWriteOutput.preservedFalseKeys
-    public static let preservedEmptyArrayKeys: Set<String> = ["committedFields"]
+public struct ReminderWriteReceipt: Codable, Sendable, Equatable {
     public let action: String
     public let status: String
     public let id: String?
@@ -155,7 +153,7 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable, SmithJSONModel
     public let listId: String?
     public let listTitle: String?
     public let account: String?
-    public let dryRun: Bool
+    public let dryRun: Bool?
     public let deleted: Bool?
     public let retrySafe: Bool?
     public let moveMethod: String?
@@ -175,8 +173,8 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable, SmithJSONModel
         case warning, hint, nextCommand, error
         case encodedCommittedFields = "committedFields"
     }
-    public let failedFields: [String]
-    public let changes: [ReminderFieldChange]
+    public let failedFields: [String]?
+    public let changes: [ReminderFieldChange]?
     public let reminder: ReminderRecord?
     public let warning: String?
     public let hint: String?
@@ -255,7 +253,7 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable, SmithJSONModel
         self.listId = listId
         self.listTitle = listTitle
         self.account = account
-        self.dryRun = dryRun
+        self.dryRun = dryRun ? true : nil
         self.deleted = deleted
         self.retrySafe = retrySafe
         self.moveMethod = moveMethod
@@ -266,8 +264,8 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable, SmithJSONModel
         self.start = start
         self.startWeekday = startWeekday
         encodedCommittedFields = status == "uncertain" || !committedFields.isEmpty ? committedFields : nil
-        self.failedFields = failedFields
-        self.changes = changes
+        self.failedFields = failedFields.isEmpty ? nil : failedFields
+        self.changes = changes.isEmpty ? nil : changes
         self.reminder = reminder
         self.warning = warning
         self.hint = hint
@@ -276,17 +274,5 @@ public struct ReminderWriteReceipt: Codable, Sendable, Equatable, SmithJSONModel
     }
 }
 
-/// Typed write output carrying `RemindersMeta`, `ReminderWriteReceipt` items, and CLI exit code.
-public struct RemindersWriteOutput: Sendable, Equatable {
-    public static let preservedFalseKeys: Set<String> = ["dryRun", "deleted", "retrySafe", "completed"]
-
-    public let meta: RemindersMeta
-    public let results: [ReminderWriteReceipt]
-    public let exitCode: SmithExitCode
-
-    public init(meta: RemindersMeta, results: [ReminderWriteReceipt], exitCode: SmithExitCode = .success) {
-        self.meta = meta
-        self.results = results
-        self.exitCode = exitCode
-    }
-}
+/// Typed write page returned by `RemindersWriteService`.
+public typealias RemindersWritePage = SmithPage<EmptyOutcomeExtras, ReminderWriteReceipt>

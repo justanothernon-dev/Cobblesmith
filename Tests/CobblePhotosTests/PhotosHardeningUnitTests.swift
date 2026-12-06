@@ -191,9 +191,8 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
 extension CobblePhotosSuite.PhotosHardeningUnitTests {
     @Test func knownFalseJSON() throws {
         func encoded<T>(_ item: T) throws -> [String: Any] where T: Codable & Equatable & Sendable {
-            let output = PhotosOutput(meta: PhotosMeta(command: "photos"), results: [item])
-            let data = try SmithJSON.encode(SmithEnvelope(meta: output.meta, results: output.results),
-                                            preservingFalseFor: output.preservedFalseKeys)
+            let page = SmithPage(results: [item])
+            let data = try SmithRenderer.renderList(page).stdout
             let envelope = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
             return try #require((envelope["results"] as? [[String: Any]])?.first)
         }

@@ -21,10 +21,11 @@ struct MessagesCoreReadsAcceptanceTests {
             now: { now }
         )
 
-        let defaultOut = try await service.unread(MessagesReadOptions())
-        #expect(defaultOut.exitCode == .success)
+        let defaultOut = try await service.unread(MessagesReadOptions(view: .full))
+        #expect(defaultOut.resolvedExitCode == .success)
         #expect(defaultOut.results.count == 18)
-        #expect(defaultOut.results[0].participants.first(where: { $0.handle == "+14155550101" })?.name == "Alex Rivera")
+        let alex = defaultOut.results[0].participants?.first(where: { $0.handle == "+14155550101" })
+        #expect(alex?.name == "Alex Rivera")
         #expect(defaultOut.results[0].turns.count == 2)
         #expect(defaultOut.results[0].turns[0].messages.count == 2)
         #expect(defaultOut.results[0].reactionOnly == true)
@@ -57,12 +58,12 @@ struct MessagesCoreReadsAcceptanceTests {
 
         let recentWindow = try await service.recent(MessagesReadOptions(since: "20m"))
         #expect(recentWindow.results.count == 4)
-        let allAutomated = recentWindow.results.allSatisfy { $0.automated }
+        let allAutomated = recentWindow.results.allSatisfy { $0.automated == true }
         #expect(allAutomated)
 
         let oweDefault = try await service.owe(MessagesReadOptions())
         #expect(oweDefault.results.map(\.id) == [humanChat])
-        #expect(oweDefault.meta.automatedHidden == 4)
+        #expect(oweDefault.extras.automatedHidden == 4)
 
         let oweAll = try await service.owe(MessagesReadOptions(includeAutomated: true))
         #expect(oweAll.results.count == 5)
@@ -76,15 +77,15 @@ struct MessagesCoreReadsAcceptanceTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
             now: { now }
         )
-        let output = try await service.recent(MessagesReadOptions())
+        let output = try await service.recent(MessagesReadOptions(view: .full))
         let rendered = try #require(output.results.first?.turns.first?.messages.first)
 
-        #expect(rendered.reactions.map(\.emoji) == ["❤️", "👍", "👎", "😂", "‼️", "❓", "🔥"])
-        #expect(rendered.attachments.count == 2)
-        #expect(rendered.attachments[0].path == "/tmp/example-photo.png")
-        #expect(rendered.attachments[0].loading == false)
-        #expect(rendered.attachments[1].path == nil)
-        #expect(rendered.attachments[1].loading == true)
+        #expect(rendered.reactions?.map(\.emoji) == ["❤️", "👍", "👎", "😂", "‼️", "❓", "🔥"])
+        #expect(rendered.attachments?.count == 2)
+        #expect(rendered.attachments?[0].path == "/tmp/example-photo.png")
+        #expect(rendered.attachments?[0].loading == nil)
+        #expect(rendered.attachments?[1].path == nil)
+        #expect(rendered.attachments?[1].loading == true)
     }
 
     @Test("Opaque (timestamp, rowId) cursor paginates equal-timestamp bursts with zero skips or duplicates")
@@ -101,7 +102,7 @@ struct MessagesCoreReadsAcceptanceTests {
         for _ in 0..<5 {
             let page = try await service.recent(MessagesReadOptions(limit: 2, cursor: cursor))
             seen.append(contentsOf: page.results.map(\.id))
-            cursor = page.meta.nextCursor
+            cursor = page.outcome.nextCursor
             if cursor == nil { break }
         }
 
@@ -109,7 +110,7 @@ struct MessagesCoreReadsAcceptanceTests {
         #expect(Set(seen).count == 5)
     }
 
-    @Test("Partial batch failures retain readable items and exit non-zero; denied Contacts degrades cleanly")
+    @Test("Partial batch reads keep readable items with line-1 warnings and exit 0; denied Contacts degrades")
     func partialFailureAndDegradedContactsHandling() async throws {
         let now = Self.fixedNow
         let goodChat = "iMessage;-;+14155550601"
@@ -120,10 +121,9 @@ struct MessagesCoreReadsAcceptanceTests {
             now: { now }
         ).recent(MessagesReadOptions())
 
-        #expect(partialOut.exitCode != .success)
-        #expect(partialOut.meta.partial == true)
-        #expect(!partialOut.meta.warnings.isEmpty)
-        #expect(partialOut.meta.contactsAccess == "denied")
+        #expect(partialOut.resolvedExitCode == .success)
+        #expect(partialOut.outcome.warnings?.isEmpty == false)
+        #expect(partialOut.extras.contactsAccess == "denied")
         #expect(partialOut.results.count == 2)
         #expect(partialOut.results.first(where: { $0.id == goodChat })?.turns.count == 1)
         #expect(partialOut.results.first(where: { $0.id == brokenChat })?.error?.code == "decode_failed")
@@ -133,8 +133,9 @@ struct MessagesCoreReadsAcceptanceTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .notDetermined)),
             now: { now }
         ).recent(MessagesReadOptions())
-        #expect(cleanDenied.exitCode == .success)
-        #expect(cleanDenied.meta.contactsAccess == "not_determined")
+        #expect(cleanDenied.resolvedExitCode == .success)
+        #expect(cleanDenied.outcome.warnings?.isEmpty == false)
+        #expect(cleanDenied.extras.contactsAccess == "not_determined")
     }
 }
 

@@ -24,15 +24,20 @@ struct MailBodyIndexAcceptanceTests {
         #expect(directRefused.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         #expect((try decodeError(directRefused.stdout))["code"] as? String == "direct_not_allowed")
 
+        let absent = try await harness.run(["mail", "index", "status"], scopeToken: Self.workToken)
+        #expect(absent.exitCode == 0 && absent.stdout == "{\"present\":false}\n" && absent.stderr.isEmpty)
+
         let beforeDoctor = try await harness.run(["doctor"], scopeToken: nil)
         #expect(beforeDoctor.exitCode == 0)
-        let beforeBodyIdx = ((try decodeResults(beforeDoctor.stdout).first)?["mail"] as? [String: Any])?["bodyIndex"]
-            as? [String: Any]
+        let beforeDoctorObj = try #require(
+            try JSONSerialization.jsonObject(with: Data(beforeDoctor.stdout.utf8)) as? [String: Any]
+        )
+        let beforeBodyIdx = (beforeDoctorObj["mail"] as? [String: Any])?["bodyIndex"] as? [String: Any]
         #expect(beforeBodyIdx?["present"] as? Bool == false)
 
         let syncRun = try await harness.run(["mail", "index", "sync"], scopeToken: Self.bothToken)
         #expect(syncRun.exitCode == 0)
-        let statusItem = try #require(try decodeResults(syncRun.stdout).first)
+        let statusItem = try decodeMailResponse(syncRun.stdout)
         #expect(statusItem["present"] as? Bool == true)
         #expect((statusItem["watermarkRowId"] as? Int ?? 0) >= 903)
         #expect((statusItem["pendingCount"] as? Int ?? 0) == 1)
@@ -45,8 +50,10 @@ struct MailBodyIndexAcceptanceTests {
 
         let afterDoctor = try await harness.run(["doctor"], scopeToken: nil)
         #expect(afterDoctor.exitCode == 0)
-        let afterBodyIdx = ((try decodeResults(afterDoctor.stdout).first)?["mail"] as? [String: Any])?["bodyIndex"]
-            as? [String: Any]
+        let afterDoctorObj = try #require(
+            try JSONSerialization.jsonObject(with: Data(afterDoctor.stdout.utf8)) as? [String: Any]
+        )
+        let afterBodyIdx = (afterDoctorObj["mail"] as? [String: Any])?["bodyIndex"] as? [String: Any]
         #expect(afterBodyIdx?["present"] as? Bool == true)
         #expect((afterBodyIdx?["watermarkRowId"] as? Int ?? 0) >= 903)
         #expect((afterBodyIdx?["pendingCount"] as? Int ?? 0) == 1)
@@ -106,7 +113,7 @@ struct MailBodyIndexAcceptanceTests {
 
         let secondSync = try await harness.run(["mail", "index", "sync"], scopeToken: Self.bothToken)
         #expect(secondSync.exitCode == 0)
-        let secondStatus = try #require(try decodeResults(secondSync.stdout).first)
+        let secondStatus = try decodeMailResponse(secondSync.stdout)
         #expect((secondStatus["pendingCount"] as? Int ?? -1) == 0)
 
         let lateSearch = try await harness.run(
@@ -126,7 +133,7 @@ struct MailBodyIndexAcceptanceTests {
         }
         let v11Sync = try await harness.run(["mail", "index", "sync"], scopeToken: Self.bothToken)
         #expect(v11Sync.exitCode == 0)
-        let v11Status = try #require(try decodeResults(v11Sync.stdout).first)
+        let v11Status = try decodeMailResponse(v11Sync.stdout)
         #expect(v11Status["storeVersion"] as? String == "V11")
 
         let v11Search = try await harness.run(
@@ -233,15 +240,5 @@ private extension MailBodyIndexAcceptanceTests {
                 #expect(lowered.range(of: Data(canary.lowercased().utf8)) == nil, "Found '\(canary)' in \(path)")
             }
         }
-    }
-
-    func decodeResults(_ stdout: String) throws -> [[String: Any]] {
-        let obj = try JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any]
-        return try #require(obj?["results"] as? [[String: Any]])
-    }
-
-    func decodeError(_ stdout: String) throws -> [String: Any] {
-        let obj = try JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any]
-        return try #require(obj?["error"] as? [String: Any])
     }
 }

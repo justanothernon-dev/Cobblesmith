@@ -14,6 +14,7 @@ public struct MessagesReadOptions: Sendable, Equatable {
     public let before: String?
     public let contextSince: String?
     public let cursor: String?
+    public let view: OutputView
 
     public init(
         noGroups: Bool = false,
@@ -25,7 +26,8 @@ public struct MessagesReadOptions: Sendable, Equatable {
         since: String? = nil,
         before: String? = nil,
         contextSince: String? = nil,
-        cursor: String? = nil
+        cursor: String? = nil,
+        view: OutputView = .summary
     ) {
         self.noGroups = noGroups
         self.skipReactionOnly = skipReactionOnly
@@ -37,6 +39,7 @@ public struct MessagesReadOptions: Sendable, Equatable {
         self.before = before
         self.contextSince = contextSince
         self.cursor = cursor
+        self.view = view
     }
 }
 
