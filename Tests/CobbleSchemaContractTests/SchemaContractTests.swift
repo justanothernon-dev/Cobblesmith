@@ -28,13 +28,24 @@ struct SchemaContractTests {
     }
 
     static let cases: [Case] = [
-        Case(schema: ["calendar", "today"]) {
-            let output = try SchemaFixtures.calendarService().today()
-            return try SmithJSON.encodeToString(SmithEnvelope(meta: output.meta, results: output.results), full: true)
+        Case(schema: ["calendar", "today"], view: .summary) {
+            try Self.rendered(SchemaFixtures.calendarService().today())
         },
-        Case(schema: ["calendar", "calendars"]) {
-            let output = try SchemaFixtures.calendarService().calendars()
-            return try SmithJSON.encodeToString(SmithEnvelope(meta: output.meta, results: output.results), full: true)
+        Case(schema: ["calendar", "today"], view: .full) {
+            try Self.rendered(SchemaFixtures.calendarService().today(options: CalendarReadOptions(view: .full)))
+        },
+        Case(schema: ["calendar", "calendars"], view: .summary) {
+            try Self.rendered(SchemaFixtures.calendarService().calendars())
+        },
+        Case(schema: ["calendar", "get"], view: .full) {
+            let service = SchemaFixtures.calendarService()
+            let id = try #require(try service.today().results.first?.id)
+            return try Self.rendered(service.get(id: id))
+        },
+        Case(schema: ["calendar", "delete"], view: .summary) {
+            let service = SchemaFixtures.calendarService()
+            let id = try #require(try service.today().results.first?.id)
+            return try Self.rendered(service.delete(CalendarDeleteRequest(id: id, dryRun: true)))
         },
         Case(schema: ["messages", "unread"]) {
             let item = ConversationReadItem(
@@ -126,11 +137,17 @@ struct SchemaContractTests {
         }
     }
 
-    @Test("The Calendar fixture populates both coverage arrays")
+    @Test("The Calendar fixture reports the skipped Calendar and reads it only in full view")
     func calendarFixtureCoversReadAndSkipped() throws {
-        let meta = try SchemaFixtures.calendarService().today().meta
-        #expect(!meta.calendarsRead.isEmpty)
-        #expect(!meta.calendarsSkipped.isEmpty)
+        let service = SchemaFixtures.calendarService()
+        let summary = try service.today()
+        #expect(summary.extras.calendarsRead == nil)
+        #expect(summary.extras.calendarsSkipped?.isEmpty == false)
+        #expect(try service.today(options: CalendarReadOptions(view: .full)).extras.calendarsRead?.isEmpty == false)
+    }
+
+    static func rendered<Page: SmithRenderablePage>(_ page: Page) throws -> String {
+        try #require(String(bytes: page.renderOutcomePage().stdout, encoding: .utf8))
     }
 }
 

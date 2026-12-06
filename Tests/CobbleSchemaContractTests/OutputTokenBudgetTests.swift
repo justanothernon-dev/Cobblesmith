@@ -1,3 +1,4 @@
+import CobbleCalendar
 import Foundation
 import SmithCore
 import SmithTestSupport
@@ -93,6 +94,41 @@ struct OutputTokenBudgetTests {
         #expect(
             authBytes * 100 <= Baseline.authorizeBytes * 60,
             "Expected authorize <=60% of \(Baseline.authorizeBytes) bytes, got \(authBytes)"
+        )
+    }
+
+    @Test("Calendar week summary meets the post-cutover ceiling (<=70% of the baseline)")
+    func calendarWeekMeetsPostCutoverCeiling() throws {
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        let now = Date(timeIntervalSince1970: 1_796_457_600) // 2026-12-05T08:00:00Z
+        let design = CalendarEventRecord(
+            eventIdentifier: "evt-101", title: "Design Review", startDate: now.addingTimeInterval(21_600),
+            endDate: now.addingTimeInterval(25_200), calendarId: "cal-work", calendarTitle: "Work", source: "iCloud",
+            location: "Conference Room B", notes: "Review architecture diagrams and release checklist."
+        )
+        let travel = CalendarEventRecord(
+            eventIdentifier: "evt-102", title: "Travel Day", startDate: now.addingTimeInterval(86_400),
+            endDate: now.addingTimeInterval(172_800), allDay: true, calendarId: "cal-personal",
+            calendarTitle: "Personal", source: "iCloud", notes: "Flight departs at 09:00.", availability: .free
+        )
+        let service = CalendarService(
+            store: FixtureCalendarStore(calendars: [
+                CalendarInfo(id: "cal-work", title: "Work", source: "iCloud"),
+                CalendarInfo(id: "cal-personal", title: "Personal", source: "iCloud")
+            ], events: [design, travel]),
+            config: CobbleCalendarConfig(calendars: [
+                CobbleCalendarSelectionRule(title: "Work", source: "iCloud"),
+                CobbleCalendarSelectionRule(title: "Personal", source: "iCloud")
+            ]),
+            timeZone: utc,
+            now: { now }
+        )
+        let page = try service.week()
+        #expect(page.results.count == 2)
+        let bytes = try page.renderOutcomePage().stdout.count
+        #expect(
+            bytes * 100 <= Baseline.calendarWeekBytes * 70,
+            "Expected calendar week <=70% of \(Baseline.calendarWeekBytes) bytes, got \(bytes)"
         )
     }
 }
