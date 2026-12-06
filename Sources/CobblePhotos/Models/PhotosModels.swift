@@ -347,10 +347,17 @@ extension PhotoAssetSummary {
 
     init(row: PhotoSQLRow) throws {
         guard let uuid = row.string("ZUUID"), let filename = row.string("ZFILENAME"),
-              let scope = row.string("assetScope").flatMap(PhotoAssetScope.init(rawValue:)),
-              let json = row.string("keywords"),
-              let keywords = try? JSONDecoder().decode([String].self, from: Data(json.utf8)) else {
+              let scope = row.string("assetScope").flatMap(PhotoAssetScope.init(rawValue:)) else {
             throw PhotosSchemaResolver.unsupported("Could not decode Media Asset metadata.")
+        }
+        let keywords: [String]
+        if let json = row.string("keywords") {
+            guard let decoded = try? JSONDecoder().decode([String].self, from: Data(json.utf8)) else {
+                throw PhotosSchemaResolver.unsupported("Could not decode Media Asset metadata.")
+            }
+            keywords = decoded
+        } else {
+            keywords = []
         }
         let mediaKind = switch row.integer("ZKIND") {
         case 0: "image"

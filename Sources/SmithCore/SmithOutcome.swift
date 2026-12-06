@@ -8,10 +8,10 @@ public enum OutputView: String, Codable, Sendable, Equatable, CaseIterable {
 
 /// Shared line-1 run outcome metadata emitted before `"results":[` when non-default.
 public struct SmithOutcome: Codable, Sendable, Equatable {
-    public var nextCursor: String?
-    public var warnings: [String]?
-    public var total: Int?
-    public var dryRun: Bool?
+    public let nextCursor: String?
+    public let warnings: [String]?
+    public let total: Int?
+    public let dryRun: Bool?
 
     public init(
         nextCursor: String? = nil,
@@ -20,32 +20,9 @@ public struct SmithOutcome: Codable, Sendable, Equatable {
         dryRun: Bool? = nil
     ) {
         self.nextCursor = nextCursor
-        if let warnings, !warnings.isEmpty {
-            self.warnings = warnings
-        } else {
-            self.warnings = nil
-        }
+        self.warnings = (warnings?.isEmpty == false) ? warnings : nil
         self.total = total
         self.dryRun = dryRun == true ? true : nil
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case nextCursor
-        case warnings
-        case total
-        case dryRun
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encodeIfPresent(nextCursor, forKey: .nextCursor)
-        if let warnings, !warnings.isEmpty {
-            try container.encode(warnings, forKey: .warnings)
-        }
-        try container.encodeIfPresent(total, forKey: .total)
-        if dryRun == true {
-            try container.encode(true, forKey: .dryRun)
-        }
     }
 }
 

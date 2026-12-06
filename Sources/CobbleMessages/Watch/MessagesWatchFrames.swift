@@ -125,9 +125,6 @@ enum WatchFrameMapper {
 
     /// One NDJSON line: sorted keys, ISO-8601 dates, and no HTML-style escaping of slashes.
     static func encode(_ frame: WatchFrame) -> String? {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return (try? encoder.encode(frame)).flatMap { String(data: $0, encoding: .utf8) }
+        (try? SmithRenderer.makeEncoder().encode(frame)).flatMap { String(bytes: $0, encoding: .utf8) }
     }
 }

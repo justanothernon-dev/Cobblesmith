@@ -43,7 +43,7 @@ extension PhotosService {
         id: String, libraryPath: String? = nil, view: OutputView = .full
     ) throws -> PhotosResult<PhotoAssetDetail> {
         try read(libraryPath: libraryPath, command: "photos get") { catalog, _ in
-            try catalog.captureDetail(uuid: PhotosLibraryIdentityBridge.assetUUID(id))
+            try catalog.captureDetail(uuid: PhotosLibraryIdentityBridge.assetUUID(id), view: view)
         } finish: { captured, library in
             captured.page(library: library, view: view)
         }
@@ -119,9 +119,11 @@ private func searchIndexWarning(_ error: Error) -> String {
 }
 
 private extension PhotosCatalog {
-    func captureDetail(uuid: String) throws -> PhotoDetailSnapshot {
+    func captureDetail(uuid: String, view: OutputView) throws -> PhotoDetailSnapshot {
+        let full = view == .full
+        let placeColumn = full ? schema.placeProjection : "NULL"
         let sql = """
-            \(assetProjection), \(schema.placeProjection) AS placeArchive
+            \(assetProjection(view: view)), \(placeColumn) AS placeArchive
             \(assetJoins) WHERE a.ZUUID = ? COLLATE NOCASE AND a.ZTRASHEDSTATE = 0
             """
         let assets = try store.rows(sql, [uuid]) { row in
@@ -133,14 +135,18 @@ private extension PhotosCatalog {
                     ORDER BY \(PhotosModelConstants.sort)
                     """, [burst]) { $0.string("uuid") }.compactMap { $0 }
             } ?? []
-            let persons = schema.hasPeople
+            let persons = (full && schema.hasPeople)
                 ? try PhotosPeopleAndFacesDecoder(store: store).detections(assetKey: key, asset: row) : []
             let inventory = PhotosResourceInventory(store: store)
+            let comments = full
+                ? try PhotosSharedAlbumReader(store: store, schema: schema).comments(assetKey: key)
+                : nil
             return try PhotoDetailSnapshot(
                 asset: PhotoAssetDetail(row: row, albumPaths: albums.map(\.album.path), burstMembers: members),
                 placeArchive: row.blob("placeArchive"), modelVersion: schema.modelVersion, persons: persons,
-                sharedComments: PhotosSharedAlbumReader(store: store, schema: schema).comments(assetKey: key),
-                resources: inventory.resources(assetKey: key), exif: inventory.exif(assetKey: key)
+                sharedComments: comments,
+                resources: full ? inventory.resources(assetKey: key) : [],
+                exif: full ? inventory.exif(assetKey: key) : nil
             )
         }
         guard let asset = assets.first else {
@@ -156,7 +162,7 @@ private struct PhotoDetailSnapshot {
     let placeArchive: Data?
     let modelVersion: Int
     let persons: [PhotoDetectedPerson]
-    let sharedComments: PhotoSharedCommentsSnapshot
+    let sharedComments: PhotoSharedCommentsSnapshot?
     let resources: [PhotoResourceItem]
     let exif: PhotoEXIFInfo?
 
@@ -164,12 +170,16 @@ private struct PhotoDetailSnapshot {
         let full = view == .full
         let labels: PhotoSearchLabels?
         var warnings: [String] = []
-        do {
-            labels = try PhotosSearchIndexReader(library: library, modelVersion: modelVersion)
-                .labels(for: [asset.id])[asset.id] ?? PhotoSearchLabels()
-        } catch {
+        if full {
+            do {
+                labels = try PhotosSearchIndexReader(library: library, modelVersion: modelVersion)
+                    .labels(for: [asset.id])[asset.id] ?? PhotoSearchLabels()
+            } catch {
+                labels = nil
+                warnings.append(searchIndexWarning(error))
+            }
+        } else {
             labels = nil
-            warnings.append(searchIndexWarning(error))
         }
         let detail = PhotoAssetDetail(
             id: asset.id, filename: asset.filename, originalFilename: asset.originalFilename,
@@ -181,7 +191,7 @@ private struct PhotoDetailSnapshot {
             isEdited: asset.isEdited, location: asset.location,
             place: full ? PhotosReversePlaceUnarchiver.decode(placeArchive) : nil,
             albums: asset.albums, persons: full ? persons : [], searchLabels: full ? labels : nil,
-            sharedComments: full ? sharedComments.decoded() : [],
+            sharedComments: full ? (sharedComments?.decoded() ?? []) : [],
             resources: full ? resources : [], exif: full ? exif : nil, burstId: asset.burstId,
             isBurstPick: asset.isBurstPick, burstMemberIds: asset.burstMemberIds
         )
@@ -203,7 +213,9 @@ extension PhotosCatalog {
         }
         if matchSavedText || request.label != nil || request.place != nil || geo != nil {
             let matchPlace = matchSavedText || request.place != nil
-            let candidates = try captureCandidates(filter, text: text, matchPlace: matchPlace, sort: request.sort)
+            let candidates = try captureCandidates(
+                filter, text: text, matchPlace: matchPlace, sort: request.sort, view: request.view
+            )
             return .rich(candidates, cursor, limit)
         }
         let countSQL = "SELECT count(*) AS total \(assetJoins) WHERE \(filter.sql)"
@@ -211,7 +223,7 @@ extension PhotosCatalog {
         if let cursor { filter.continueAfter(cursor) }
         let pageLimit = request.all || limit == Int.max ? "" : "LIMIT \(limit + 1)"
         let sql = """
-            \(assetProjection) \(assetJoins) WHERE \(filter.sql)
+            \(assetProjection(view: request.view)) \(assetJoins) WHERE \(filter.sql)
             ORDER BY \(request.sort.orderBy) \(pageLimit)
             """
         let entries = try store.rows(sql, filter.arguments) { row in
@@ -224,11 +236,11 @@ extension PhotosCatalog {
     }
 
     private func captureCandidates(
-        _ filter: PhotoFilter, text: PhotoFilter?, matchPlace: Bool, sort: PhotoQuerySort
+        _ filter: PhotoFilter, text: PhotoFilter?, matchPlace: Bool, sort: PhotoQuerySort, view: OutputView
     ) throws -> PhotoQueryCandidates {
         let archive = matchPlace ? schema.placeProjection : "NULL"
         let sql = """
-            \(assetProjection), \(archive) AS placeArchive, \(text?.sql ?? "1") AS matchesText
+            \(assetProjection(view: view)), \(archive) AS placeArchive, \(text?.sql ?? "1") AS matchesText
             \(assetJoins) WHERE \(filter.sql) ORDER BY \(sort.orderBy)
             """
         let entries = try store.rows(sql, (text?.arguments ?? []) + filter.arguments) { row in

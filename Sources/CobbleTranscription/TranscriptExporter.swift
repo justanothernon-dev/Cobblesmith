@@ -368,10 +368,7 @@ extension TranscriptExporter {
     }
 
     private static func encodeItemJSON(_ item: TranscriptionResultItem) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        encoder.dateEncodingStrategy = .iso8601
-        return try encoder.encode(item) + Data("\n".utf8)
+        try SmithRenderer.makeEncoder().encode(item) + Data("\n".utf8)
     }
 
     private static func render(_ item: TranscriptionResultItem, format: TranscriptExportFormat) throws -> Data {

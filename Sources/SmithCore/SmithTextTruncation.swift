@@ -9,11 +9,12 @@ public enum SmithTextTruncation {
         guard maxCharacters > 0 else {
             return ("", !trimmed.isEmpty)
         }
-        guard trimmed.count > maxCharacters else {
+        guard let hardEnd = trimmed.index(
+            trimmed.startIndex, offsetBy: maxCharacters, limitedBy: trimmed.endIndex
+        ), hardEnd < trimmed.endIndex else {
             return (trimmed, false)
         }
 
-        let hardEnd = trimmed.index(trimmed.startIndex, offsetBy: maxCharacters)
         let prefix = trimmed[..<hardEnd]
         let minBoundaryOffset = (maxCharacters * 3) / 4
 

@@ -51,13 +51,6 @@ struct SchemaCommand: CobbleCommand {
             )
         }
 
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(schema)
-        return PermissionHostOneShotResult(
-            exitCode: SmithExitCode.success.rawValue,
-            stdout: data + Data("\n".utf8),
-            stderr: Data()
-        )
+        return try SmithRenderer.renderSingleton(schema)
     }
 }

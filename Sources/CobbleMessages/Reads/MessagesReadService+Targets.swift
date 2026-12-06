@@ -22,12 +22,11 @@ extension MessagesReadService {
         let resolved = resolveNames(ordered.flatMap { MessagesReadRendering.handles($0, messages: []) })
         let renderer = MessagesReadRendering(engine: engine, names: resolved.names, view: view)
         let items = ordered.map { conversation in
-            let members = renderer.participants(conversation)
-            return WhoConversationItem(
+            WhoConversationItem(
                 id: conversation.id, type: conversation.type, title: conversation.title,
                 label: renderer.label(conversation, speakers: []),
                 participantCount: conversation.participants.count,
-                participants: view == .full ? members : nil,
+                participants: view == .full ? renderer.participants(conversation) : nil,
                 lastMessageAt: conversation.timestamp.map(MessagesFormatting.timestampString),
                 unread: conversation.isUnread || conversation.isMarkedUnread,
                 error: conversation.loadError

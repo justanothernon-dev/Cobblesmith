@@ -97,6 +97,14 @@ public struct SmithErrorPayload: Codable, Sendable, Equatable {
         return payload
     }
 
+    /// Populates build `version` and `commit` on top-level fatal error payloads when absent.
+    public func withBuildInfo(version: String, commit: String) -> Self {
+        var payload = self
+        payload.version = payload.version ?? version
+        payload.commit = payload.commit ?? commit
+        return payload
+    }
+
     public init(
         code: String,
         message: String,
