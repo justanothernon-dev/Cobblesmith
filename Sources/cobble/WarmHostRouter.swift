@@ -111,6 +111,6 @@ struct StopPermissionHost: CobbleCommand {
             force: force, onForceCleanup: { try WarmHostRouter.forceCleanup() }
         )
         if restartMessages { try await LiveSecondaryMessagesRuntime.restart() }
-        return try response([result])
+        return try renderSingleton(result)
     }
 }

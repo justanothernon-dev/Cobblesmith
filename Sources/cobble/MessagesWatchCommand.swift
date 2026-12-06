@@ -49,7 +49,7 @@ struct Watch: CobbleStreamingCommand {
             afterRowId: afterRowid,
             eventTypes: try MessagesWatchOptions.parseEventTypes(events),
             debounceMilliseconds: debounceMs,
-            full: options.full
+            full: false
         )
     }
 

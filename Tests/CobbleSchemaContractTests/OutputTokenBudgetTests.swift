@@ -1,0 +1,98 @@
+import Foundation
+import SmithCore
+import SmithTestSupport
+import Testing
+
+/// Tracks pre-cutover UTF-8 byte baselines for all 7 benchmark commands and enforces post-cutover ceilings
+/// as each domain migrates onto `SmithRenderer` and `--view summary`.
+@Suite("CLI Output UTF-8 Token Budget Baselines (S-15)")
+struct OutputTokenBudgetTests {
+    enum Baseline {
+        static let doctorSummaryBytes = 1_135
+        static let authorizeBytes = 584
+        static let messagesOweBytes = 2_043
+        static let mailSearchBytes = 1_915
+        static let calendarWeekBytes = 818
+        static let remindersTodayBytes = 985
+        static let photosQueryBytes = 731
+    }
+
+    private static var fixturesDirectory: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("Fixtures", isDirectory: true)
+    }
+
+    @Test("Golden baseline fixture files exist, parse as valid JSON, and match recorded UTF-8 byte counts")
+    func goldenFixturesMatchRecordedBaselines() throws {
+        let recorded: [(String, Int)] = [
+            ("doctor-summary.json", Baseline.doctorSummaryBytes),
+            ("authorize.json", Baseline.authorizeBytes),
+            ("messages-owe.json", Baseline.messagesOweBytes),
+            ("mail-search.json", Baseline.mailSearchBytes),
+            ("calendar-week.json", Baseline.calendarWeekBytes),
+            ("reminders-today.json", Baseline.remindersTodayBytes),
+            ("photos-query.json", Baseline.photosQueryBytes)
+        ]
+
+        for (fileName, expectedBytes) in recorded {
+            let url = Self.fixturesDirectory.appendingPathComponent(fileName)
+            let data = try Data(contentsOf: url)
+            #expect(data.count == expectedBytes, "Fixture \(fileName) size changed: \(data.count) vs \(expectedBytes)")
+            _ = try JSONSerialization.jsonObject(with: data)
+        }
+    }
+
+    @Test("Platform singletons meet post-cutover byte ceilings (doctor <=50%, authorize <=60%)")
+    func platformSingletonsMeetPostCutoverCeilings() throws {
+        let healthyHost = SystemSnapshot(
+            bundleIdentifier: "dev.cobblesmith.Cobblesmith",
+            appBundlePath: "/Applications/Cobblesmith.app",
+            executionMode: .permissionHost,
+            signatureKind: .localCertificate,
+            signingIdentity: "Cobblesmith Local Code Signing",
+            entitlements: [
+                "com.apple.security.automation.apple-events",
+                "com.apple.security.personal-information.addressbook",
+                "com.apple.security.personal-information.calendars",
+                "com.apple.security.personal-information.photos-library",
+                "com.apple.security.temporary-exception.apple-events",
+                "com.apple.security.cs.allow-unsigned-executable-memory"
+            ],
+            permissions: PermissionSummary(
+                contacts: .notDetermined,
+                calendars: .granted,
+                photos: .granted,
+                fullDiskAccess: .granted,
+                accessibility: .granted,
+                automation: .granted,
+                extra: ["reminders": "granted"]
+            ),
+            phoneNumberMetadataReady: true,
+            bundledSkills: [
+                "calendar", "cobblesmith-setup", "contacts", "mail",
+                "photos", "reminders", "texting", "transcribe"
+            ]
+        )
+        let env = FixtureSystemEnvironment(
+            snapshot: healthyHost, isInteractiveTTY: true, contactsAfterPrompt: .granted
+        )
+        let emptyRegistry = DomainRegistry()
+
+        let doctorSummary = try DoctorService(environment: env, registry: emptyRegistry)
+            .evaluate(executionMode: .permissionHost, view: .summary)
+        let doctorBytes = try SmithRenderer.renderSingleton(doctorSummary).stdout.count
+        #expect(
+            doctorBytes * 100 <= Baseline.doctorSummaryBytes * 50,
+            "Expected doctor <=50% of \(Baseline.doctorSummaryBytes) bytes, got \(doctorBytes)"
+        )
+
+        let authReport = try AuthorizeService(environment: env, registry: emptyRegistry)
+            .authorize(executionMode: .permissionHost)
+        let authBytes = try SmithRenderer.renderSingleton(authReport).stdout.count
+        #expect(
+            authBytes * 100 <= Baseline.authorizeBytes * 60,
+            "Expected authorize <=60% of \(Baseline.authorizeBytes) bytes, got \(authBytes)"
+        )
+    }
+}

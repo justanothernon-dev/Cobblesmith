@@ -34,7 +34,7 @@ extension CommandRoute {
         _ command: some CobbleCommand, _ flags: MessagesWriteFlags,
         _ action: @escaping (_ callerCwd: String) throws -> WriteAction
     ) -> CommandRoute {
-        let full = command.options.full
+        let full = false
         func invocation(_ config: SmithConfig, _ cwd: String) throws -> WriteInvocation {
             try WriteInvocation(action(cwd), flags: flags, config: config, full: full)
         }

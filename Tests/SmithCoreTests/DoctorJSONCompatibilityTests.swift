@@ -28,34 +28,34 @@ struct DoctorJSONCompatibilityTests {
         ])
     }
 
-    private func doctorJSON(_ registry: DomainRegistry, full: Bool) throws -> [String: Any] {
+    private func doctorJSON(_ registry: DomainRegistry, view: OutputView) throws -> [String: Any] {
         let report = try DoctorService(
             environment: FixtureSystemEnvironment(snapshot: Self.snapshot), registry: registry
-        ).evaluate(executionMode: .permissionHost)
-        let text = try SmithJSON.encodeToString(report, full: full)
-        return try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        ).evaluate(executionMode: .permissionHost, view: view)
+        let data = try SmithRenderer.renderSingleton(report).stdout
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
     @Test("A domain's inspectDiagnostics still fills the top-level orphanedMessagesPids doctor key")
     func domainDiagnosticFillsTopLevelOrphanKey() throws {
         let step = "Found orphaned hidden Messages process (PID 41001). Run cobble stop-host to reclaim."
-        let json = try doctorJSON(Self.registry(reporting: [41_001], remediations: [step]), full: false)
+        let json = try doctorJSON(Self.registry(reporting: [41_001], remediations: [step]), view: .summary)
 
         #expect(json["orphanedMessagesPids"] as? [Int] == [41_001])
         #expect(json["healthy"] as? Bool == false)
         #expect(json["remediations"] as? [String] == [step])
     }
 
-    @Test("With no orphans the key stays an empty list in --full output and drops from compact output")
+    @Test("With no orphans the key stays an empty list in --view full and drops from summary output")
     func emptyOrphanListKeepsItsShape() throws {
         let registry = Self.registry(reporting: [])
 
-        let full = try doctorJSON(registry, full: true)
+        let full = try doctorJSON(registry, view: .full)
         #expect((full["orphanedMessagesPids"] as? [Int])?.isEmpty == true)
         #expect(full["healthy"] as? Bool == true)
 
-        let compact = try doctorJSON(registry, full: false)
-        #expect(compact["orphanedMessagesPids"] == nil)
-        #expect(compact["healthy"] as? Bool == true)
+        let summary = try doctorJSON(registry, view: .summary)
+        #expect(summary["orphanedMessagesPids"] == nil)
+        #expect(summary["healthy"] as? Bool == true)
     }
 }

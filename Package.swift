@@ -181,8 +181,10 @@ let targets: [Target] = [
     .testTarget(
         name: "CobbleSchemaContractTests",
         dependencies: [
-            "SmithCore", "SmithIdentity", "CobbleCalendar", "CobbleContacts", "CobbleMessages", "SmithTestSupport"
+            "SmithCore", "SmithIdentity", "CobbleCalendar", "CobbleContacts", "CobbleMail",
+            "CobbleMessages", "CobblePhotos", "CobbleReminders", "SmithTestSupport"
         ],
+        exclude: ["Fixtures"],
         plugins: lint
     ),
     .testTarget(

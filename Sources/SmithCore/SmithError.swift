@@ -86,6 +86,8 @@ public struct SmithErrorPayload: Codable, Sendable, Equatable {
     public let nextCommand: String?
     public let candidates: [SmithCandidate]?
     public let newMessages: [SmithErrorMessagePreview]?
+    public let version: String?
+    public let commit: String?
 
     public init(
         code: String,
@@ -98,7 +100,9 @@ public struct SmithErrorPayload: Codable, Sendable, Equatable {
         hint: String? = nil,
         nextCommand: String? = nil,
         candidates: [SmithCandidate]? = nil,
-        newMessages: [SmithErrorMessagePreview]? = nil
+        newMessages: [SmithErrorMessagePreview]? = nil,
+        version: String? = nil,
+        commit: String? = nil
     ) {
         self.code = code
         self.message = message
@@ -111,6 +115,8 @@ public struct SmithErrorPayload: Codable, Sendable, Equatable {
         self.nextCommand = nextCommand
         self.candidates = candidates
         self.newMessages = newMessages
+        self.version = version
+        self.commit = commit
     }
 }
 

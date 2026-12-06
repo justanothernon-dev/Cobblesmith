@@ -41,8 +41,8 @@ struct RemindersPermissionsUnitTests {
     @Test func deniedPromptReportsOneManualStep() throws {
         let fixture = environment(.notDetermined, interactive: true)
         let report = try AuthorizeService(environment: fixture, registry: registry).authorize(executionMode: .direct)
-        #expect(report.remindersPrompted)
-        #expect(report.after.reminders == .denied)
+        #expect(report.prompted.contains("reminders"))
+        #expect(report.permissions.reminders == .denied)
         #expect(report.manualSteps.count == 1)
         #expect(report.manualSteps.first?.contains("Privacy & Security > Reminders") == true)
     }

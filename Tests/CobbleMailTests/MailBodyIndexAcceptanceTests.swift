@@ -26,8 +26,10 @@ struct MailBodyIndexAcceptanceTests {
 
         let beforeDoctor = try await harness.run(["doctor"], scopeToken: nil)
         #expect(beforeDoctor.exitCode == 0)
-        let beforeBodyIdx = ((try decodeResults(beforeDoctor.stdout).first)?["mail"] as? [String: Any])?["bodyIndex"]
-            as? [String: Any]
+        let beforeDoctorObj = try #require(
+            try JSONSerialization.jsonObject(with: Data(beforeDoctor.stdout.utf8)) as? [String: Any]
+        )
+        let beforeBodyIdx = (beforeDoctorObj["mail"] as? [String: Any])?["bodyIndex"] as? [String: Any]
         #expect(beforeBodyIdx?["present"] as? Bool == false)
 
         let syncRun = try await harness.run(["mail", "index", "sync"], scopeToken: Self.bothToken)
@@ -45,8 +47,10 @@ struct MailBodyIndexAcceptanceTests {
 
         let afterDoctor = try await harness.run(["doctor"], scopeToken: nil)
         #expect(afterDoctor.exitCode == 0)
-        let afterBodyIdx = ((try decodeResults(afterDoctor.stdout).first)?["mail"] as? [String: Any])?["bodyIndex"]
-            as? [String: Any]
+        let afterDoctorObj = try #require(
+            try JSONSerialization.jsonObject(with: Data(afterDoctor.stdout.utf8)) as? [String: Any]
+        )
+        let afterBodyIdx = (afterDoctorObj["mail"] as? [String: Any])?["bodyIndex"] as? [String: Any]
         #expect(afterBodyIdx?["present"] as? Bool == true)
         #expect((afterBodyIdx?["watermarkRowId"] as? Int ?? 0) >= 903)
         #expect((afterBodyIdx?["pendingCount"] as? Int ?? 0) == 1)

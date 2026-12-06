@@ -89,9 +89,8 @@ struct InstallerAcceptanceTests {
         let doctorJSON = try JSONSerialization.jsonObject(
             with: Data(doctorDirect.stdout.utf8)
         ) as? [String: Any]
-        let firstResult = (doctorJSON?["results"] as? [[String: Any]])?.first
-        #expect(firstResult?["executionMode"] as? String == "direct")
-        #expect(firstResult?["phoneNumberMetadataReady"] as? Bool == true)
+        #expect(doctorJSON?["executionMode"] as? String == "direct")
+        #expect(doctorJSON?["phoneNumberMetadataReady"] as? Bool == true)
     }
 
     @Test("Installer preserves foreign symlinks and real folders and honors --no-link-skills")

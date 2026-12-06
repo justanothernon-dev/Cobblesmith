@@ -109,8 +109,7 @@ struct DynamicDomainRegistryAcceptanceTests {
         )
         #expect(output.exitCode == 0)
         let root = try JSONSerialization.jsonObject(with: Data(output.stdout.utf8)) as? [String: Any]
-        let results = root?["results"] as? [[String: Any]]
-        let permissions = results?.first?["permissions"] as? [String: String]
+        let permissions = root?["permissions"] as? [String: String]
         #expect(permissions != nil)
         let requiredKeys: Set<String> = [
             "accessibility", "automation", "calendars", "contacts", "fullDiskAccess", "photos", "reminders"

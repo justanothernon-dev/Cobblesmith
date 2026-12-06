@@ -10,7 +10,7 @@ Judgement calls that code reviewers check in Cobblesmith alongside `AGENTS.md`, 
 ## Human-shaped CLI, JSON, and Shipped Skills
 
 - **Hide macOS and vendor plumbing inside domain modules.** Keep SQLite queries, `PlatformSDK` types, LaunchServices trampolines, and Accessibility details encapsulated behind `Sendable` domain facades. CLI flags, JSON envelopes, and `skills/` descriptions expose only what callers need, using the ubiquitous language in `GLOSSARY.md`.
-- **Preserve meaningful `false` booleans.** `SmithJSON` compacts `false`, `null`, and empty collections by default. Whenever callers inspect a boolean explicitly (such as `healthy`, `markedRead`, `retrySafe`, `wasRunning`, `contactsPrompted`, or `accessibilityPrompted`), declare it in the output model's `SmithJSONModel.preservedFalseKeys` (`Sources/SmithCore/SmithJSON.swift`); the acceptance suite rejects call-site preservation lists such as `preservingFalseFor:`.
+- **Follow the missing-key rule with Foundation-native encoding.** A missing boolean key means `false`. A missing array key means `[]`. A missing optional key means absent (`nil`), never conflated with an explicit empty string (`""`, such as silent-recording `text`). Never omit a `true`-default boolean key. Model omit-when-false flags as `Bool?` (`nil` when false) and meaningful falses as non-optional `Bool` so Foundation `JSONEncoder` emits them natively without global tree compaction.
 - **Keep every tracked file public-safe.** Omit personal names, real Handles, local home paths, private tracker IDs, and private tool references from source files, test titles, fixtures, ADRs, and Shipped Skills.
 
 ## Passive hot paths, locks, and single ownership

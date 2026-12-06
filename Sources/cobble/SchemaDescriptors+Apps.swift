@@ -13,7 +13,7 @@ extension SchemaCatalog {
             ],
             required: ["name", "token", "createdAt", "envHint", "domains"]
         )
-        return SchemaBuilder.envelope(
+        return SchemaBuilder.listResponse(
             id: "scope.create", title: "cobble scope create Output",
             description: "Newly minted Scope Token receipt.", item: item
         )
@@ -28,7 +28,7 @@ extension SchemaCatalog {
             ],
             required: ["name", "createdAt", "domains"]
         )
-        return SchemaBuilder.envelope(
+        return SchemaBuilder.listResponse(
             id: "scope.list", title: "cobble scope list Output",
             description: "Listed scope names and domain grants.", item: item
         )
@@ -39,7 +39,7 @@ extension SchemaCatalog {
             properties: ["name": SchemaBuilder.string(), "revoked": SchemaBuilder.boolean()],
             required: ["name", "revoked"]
         )
-        return SchemaBuilder.envelope(
+        return SchemaBuilder.listResponse(
             id: "scope.revoke", title: "cobble scope revoke Output",
             description: "Scope revocation receipt.", item: item
         )
