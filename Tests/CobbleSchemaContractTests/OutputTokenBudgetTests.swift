@@ -1,4 +1,5 @@
 import CobbleCalendar
+@testable import CobbleMail
 import CobblePhotos
 import Foundation
 import SmithCore
@@ -43,6 +44,18 @@ struct OutputTokenBudgetTests {
             #expect(data.count == expectedBytes, "Fixture \(fileName) size changed: \(data.count) vs \(expectedBytes)")
             _ = try JSONSerialization.jsonObject(with: data)
         }
+    }
+
+    @Test("Mail search summary uses at most 55% of the baseline bytes on the same Emails")
+    func mailSearchMeetsPostCutoverCeiling() throws {
+        let data = try Data(contentsOf: Self.fixturesDirectory.appendingPathComponent("mail-search.json"))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let fixture = try decoder.decode(MailSearchBaseline.self, from: data)
+        let page = MailReadResult.emails(SmithPage(extras: MailOutcomeExtras(), results: fixture.results.map(\.item)))
+        let bytes = try page.render().stdout.count
+        #expect(bytes * 100 <= Baseline.mailSearchBytes * 55,
+                "Expected Mail search <=55% of \(Baseline.mailSearchBytes) bytes, got \(bytes)")
     }
 
     @Test("Platform singletons meet post-cutover byte ceilings (doctor <=50%, authorize <=60%)")
@@ -146,4 +159,39 @@ struct OutputTokenBudgetTests {
             "Expected photos query <=70% of \(Baseline.photosQueryBytes) bytes, got \(bytes)"
         )
     }
+}
+
+private struct MailSearchBaseline: Decodable {
+    struct Participant: Decodable {
+        let handle: String
+        let displayName: String?
+
+        var item: MailParticipant { MailParticipant(handle: handle, displayName: displayName) }
+    }
+
+    struct Email: Decodable {
+        let account: String
+        let emailId: String
+        let internetMessageId: String?
+        let subject: String?
+        let summary: String?
+        let dateReceived: Date?
+        let read: Bool
+        let flagged: Bool
+        let sender: Participant?
+        let recipients: [Participant]?
+
+        var item: MailEmailItem {
+            var email = MailEmailItem(
+                rowID: 0, accountID: "fixture", mailboxPath: "INBOX", account: account, emailId: emailId,
+                internetMessageId: internetMessageId, subject: subject, summary: summary, dateReceived: dateReceived,
+                unread: read ? nil : true, flagged: flagged ? true : nil,
+                sender: sender?.item, recipients: recipients?.map(\.item)
+            )
+            email.selectSummary()
+            return email
+        }
+    }
+
+    let results: [Email]
 }

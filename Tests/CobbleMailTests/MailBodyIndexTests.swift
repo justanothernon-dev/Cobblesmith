@@ -196,7 +196,7 @@ struct MailBodyIndexTests {
         let workRule = ScopeDomainRule(level: "r", accounts: ["work"])
 
         // A work-only sync indexes work Emails and leaves the personal account unindexed.
-        #expect(try store.service(workRule).run(.sync).status == MailBodyIndexStatus(
+        #expect(try store.service(workRule).run(.sync) == MailBodyIndexStatus(
             present: true, storeVersion: "V10", watermarkRowId: 903, pendingCount: 1))
         #expect(try store.search("quantumledger", account: "work", rule: workRule) == ["V10:901"])
         #expect(try store.candidates("velvetlantern").isEmpty)
@@ -204,7 +204,7 @@ struct MailBodyIndexTests {
 
         // The owner's sync adds the personal account. Work-scoped candidates stay empty inside SQLite,
         // while personal-scoped candidates return the personal Email.
-        #expect(try store.service(nil).run(.sync).status.pendingCount == 1)
+        #expect(try store.service(nil).run(.sync).pendingCount == 1)
         #expect(try store.candidates("velvetlantern").isEmpty)
         #expect(try store.candidates("velvetlantern", accountID: ScopedStore.personalID) == [902])
         #expect(try store.search("velvetlantern", account: "work", rule: workRule).isEmpty)
@@ -215,11 +215,11 @@ struct MailBodyIndexTests {
 
         // Mail downloads the pending body: the next sync indexes it and clears the retry.
         try store.writeLateBody(rowID: 903, body: "Late solarbeacon.")
-        #expect(try store.service(workRule).run(.sync).status.pendingCount == 0)
+        #expect(try store.service(workRule).run(.sync).pendingCount == 0)
         #expect(try store.search("solarbeacon", account: "work", rule: workRule) == ["V10:903"])
 
         // A rebuild starts from empty and covers the caller's accounts again.
-        #expect(try store.service(nil).run(.rebuild).status == MailBodyIndexStatus(
+        #expect(try store.service(nil).run(.rebuild) == MailBodyIndexStatus(
             present: true, storeVersion: "V10", watermarkRowId: 903, pendingCount: 0))
         #expect(try store.search("solarbeacon", account: "work", rule: workRule) == ["V10:903"])
     }
@@ -273,9 +273,9 @@ private struct ScopedStore {
                                 resolver: ContactResolver(store: FixtureContactStore(cards: [])))
         reader.bodyIndex = bodyIndex
         reader.locate = { index }
-        guard case let .emails(_, emails) = try reader.read(.search(text), account: account, allAccounts: false)
+        guard case let .emails(emails) = try reader.read(.search(text), account: account, allAccounts: false)
         else { return ["unexpected result"] }
-        return emails.map(\.emailId)
+        return emails.results.map(\.emailId)
     }
 
     /// What the index alone returns for a keyword inside the given Mail Account.

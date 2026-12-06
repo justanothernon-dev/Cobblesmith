@@ -44,9 +44,9 @@ struct MailReadLimitVerificationTests {
         reader.locate = { index }
         func read(limit: Int) throws -> [MailEmailItem] {
             let operation = MailOperation.read(#""alpha beta gamma""#, limit: limit, wrap: false)
-            guard case let .emails(_, emails) = try reader.read(operation, account: "work", allAccounts: false)
+            guard case let .emails(emails) = try reader.read(operation, account: "work", allAccounts: false)
             else { return [] }
-            return emails
+            return emails.results
         }
 
         let one = try read(limit: 1)

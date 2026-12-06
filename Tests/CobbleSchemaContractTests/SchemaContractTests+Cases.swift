@@ -1,0 +1,191 @@
+import CobbleCalendar
+import CobbleContacts
+@testable import CobbleMail
+import CobbleMessages
+import CobblePhotos
+import Foundation
+import SmithCore
+import SmithIdentity
+import SmithTestSupport
+import Testing
+
+extension SchemaContractTests {
+    static let cases: [Case] = [
+        Case(schema: ["calendar", "today"], view: .summary) {
+            try Self.rendered(SchemaFixtures.calendarService().today())
+        },
+        Case(schema: ["calendar", "today"], view: .full) {
+            try Self.rendered(SchemaFixtures.calendarService().today(options: CalendarReadOptions(view: .full)))
+        },
+        Case(schema: ["calendar", "calendars"], view: .summary) {
+            try Self.rendered(SchemaFixtures.calendarService().calendars())
+        },
+        Case(schema: ["calendar", "get"], view: .full) {
+            let service = SchemaFixtures.calendarService()
+            let id = try #require(try service.today().results.first?.id)
+            return try Self.rendered(service.get(id: id))
+        },
+        Case(schema: ["calendar", "delete"], view: .summary) {
+            let service = SchemaFixtures.calendarService()
+            let id = try #require(try service.today().results.first?.id)
+            return try Self.rendered(service.delete(CalendarDeleteRequest(id: id, dryRun: true)))
+        },
+        Case(schema: ["messages", "unread"]) {
+            let item = ConversationReadItem(
+                id: "iMessage;-;+14155550188", type: "single", unread: true, unreadCount: 1,
+                participants: [MessageParticipant(handle: "+14155550188", name: "Sample Person")]
+            )
+            let meta = SmithMeta(command: "messages unread", contactsAccess: "granted", automatedHidden: 0)
+            return try SmithJSON.encodeToString(SmithResponseEnvelope(meta: meta, results: [item]), full: true)
+        },
+        Case(schema: ["mail", "search"], view: .summary) {
+            try SchemaFixtures.mailResponse(view: .summary)
+        },
+        Case(schema: ["mail", "search"], view: .full) {
+            try SchemaFixtures.mailResponse(view: .full)
+        },
+        Case(schema: ["mail", "get"], view: .summary) {
+            try SchemaFixtures.mailResponse(view: .summary)
+        },
+        Case(schema: ["mail", "get"]) {
+            try SchemaFixtures.mailResponse(view: .full, bodyDownloaded: true)
+        },
+        Case(schema: ["mail", "thread"], view: .full) {
+            try SchemaFixtures.mailResponse(view: .full, bodyDownloaded: false)
+        },
+        Case(schema: ["mail", "mailboxes", "get"]) {
+            let mailbox = MailboxItem(account: "work", path: "INBOX", kind: "physical", totalCount: 2, unreadCount: 0)
+            let result = MailReadResult.mailboxes(SmithPage(extras: MailOutcomeExtras(), results: [mailbox]))
+            return try #require(String(bytes: try result.render().stdout, encoding: .utf8))
+        },
+        Case(schema: ["mail", "index", "status"]) {
+            try SchemaFixtures.mailIndexResponse(.absent)
+        },
+        Case(schema: ["mail", "index", "sync"]) {
+            try SchemaFixtures.mailIndexResponse(SchemaFixtures.presentMailIndex)
+        },
+        Case(schema: ["mail", "index", "rebuild"]) {
+            try SchemaFixtures.mailIndexResponse(SchemaFixtures.presentMailIndex)
+        },
+        Case(schema: ["doctor"], view: .summary) {
+            let report = try DoctorService(
+                environment: FixtureSystemEnvironment(snapshot: SchemaFixtures.doctorSnapshot),
+                registry: DomainRegistry()
+            ).evaluate(executionMode: .permissionHost, view: .summary)
+            return try #require(String(bytes: try SmithRenderer.renderSingleton(report).stdout, encoding: .utf8))
+        },
+        Case(schema: ["doctor"], view: .full) {
+            let report = try DoctorService(
+                environment: FixtureSystemEnvironment(snapshot: SchemaFixtures.doctorSnapshot),
+                registry: DomainRegistry()
+            ).evaluate(executionMode: .permissionHost, view: .full)
+            return try #require(String(bytes: try SmithRenderer.renderSingleton(report).stdout, encoding: .utf8))
+        },
+        Case(schema: ["authorize"]) {
+            let env = FixtureSystemEnvironment(
+                snapshot: SchemaFixtures.doctorSnapshot,
+                isInteractiveTTY: true,
+                contactsAfterPrompt: .granted
+            )
+            let report = try AuthorizeService(environment: env, registry: DomainRegistry())
+                .authorize(executionMode: .permissionHost)
+            return try #require(String(bytes: try SmithRenderer.renderSingleton(report).stdout, encoding: .utf8))
+        },
+        Case(schema: ["stop-host"]) {
+            let receipt = PermissionHostStopResult(stopped: true, wasRunning: false, hint: "Already stopped.")
+            return try #require(String(bytes: try SmithRenderer.renderSingleton(receipt).stdout, encoding: .utf8))
+        },
+        Case(schema: ["scope", "create"]) {
+            let page = SmithPage(results: [[
+                "name": JSONValue.string("agent-alpha"),
+                "token": .string("cbl_sample_token"),
+                "createdAt": .string("2026-12-05T14:00:00Z"),
+                "envHint": .string("export COBBLE_SCOPE_TOKEN=cbl_sample_token"),
+                "domains": .object(["contacts": .object(["level": .string("r")])])
+            ]])
+            return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+        },
+        Case(schema: ["scope", "list"]) {
+            let page = SmithPage(results: [[
+                "name": JSONValue.string("agent-alpha"),
+                "createdAt": .string("2026-12-05T14:00:00Z"),
+                "domains": .object(["contacts": .object(["level": .string("r")])])
+            ]])
+            return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+        },
+        Case(schema: ["photos", "query"], view: .summary) {
+            try PhotosSchemaFixtures.render(PhotosSchemaFixtures.assets(view: .summary))
+        },
+        Case(schema: ["photos", "query"], view: .full) {
+            try PhotosSchemaFixtures.render(PhotosSchemaFixtures.assets(view: .full))
+        },
+        Case(schema: ["photos", "albums"], view: .summary) {
+            try PhotosSchemaFixtures.render(PhotosSchemaFixtures.albums(view: .summary))
+        },
+        Case(schema: ["photos", "albums"], view: .full) {
+            try PhotosSchemaFixtures.render(PhotosSchemaFixtures.albums(view: .full))
+        },
+        Case(schema: ["photos", "libraries"]) {
+            try PhotosSchemaFixtures.render([PhotoLibraryInfo(
+                path: "/Volumes/Sample/Archive.photoslibrary", name: "Archive", isSystemLibrary: false
+            )], libraryPath: "/Volumes/Sample/Archive.photoslibrary")
+        },
+        Case(schema: ["photos", "duplicates"], view: .summary) {
+            let assets = PhotosSchemaFixtures.assets(view: .summary)
+            return try PhotosSchemaFixtures.render(
+                [PhotosSchemaFixtures.group(assets, view: .summary)], reclaimable: 42
+            )
+        },
+        Case(schema: ["photos", "duplicates"], view: .full) {
+            let assets = PhotosSchemaFixtures.assets(view: .full)
+            return try PhotosSchemaFixtures.render(
+                [PhotosSchemaFixtures.group(assets, view: .full)], reclaimable: 42
+            )
+        },
+        Case(schema: ["scope", "revoke"]) {
+            let page = SmithPage(results: [[
+                "name": JSONValue.string("agent-alpha"),
+                "revoked": .bool(true)
+            ]])
+            return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+        }
+    ] + contactsCases
+
+    private static var contactsCases: [Case] {
+        OutputView.allCases.flatMap { view in
+            let isFull = view == .full
+            let compact = ContactsCompactCard(
+                id: "card-1", displayName: "Sample Card",
+                givenName: isFull ? "Sample" : "", familyName: isFull ? "Card" : ""
+            )
+            let card = ContactsFullCard(
+                id: "card-1", displayName: "Sample Card", givenName: "Sample", groups: ["Team"]
+            )
+            let summary = ContactsFullCard(id: card.id, displayName: card.displayName)
+            let duplicates = ContactsDuplicateGroup(
+                handle: "sample@fixture.example", kind: "email", contacts: [
+                    ContactsDuplicateMember(id: card.id, displayName: card.displayName),
+                    ContactsDuplicateMember(id: "card-2", displayName: "Other Card")
+                ]
+            )
+            let preview = SmithOutcome(dryRun: true)
+            let pages: [(String, any SmithRenderablePage)] = [
+                ("find", SmithPage(outcome: SmithOutcome(total: 1), results: [compact])),
+                ("get", SmithPage(results: [isFull ? card : summary])),
+                ("duplicates", SmithPage(extras: ContactsOutcomeExtras(cardsScanned: 2), results: [duplicates])),
+                ("create", SmithPage(outcome: preview, results: [card])),
+                ("update", SmithPage(outcome: preview, results: [
+                    ContactsUpdateReceipt(id: card.id, changedFields: [], before: card, after: card)
+                ])),
+                ("delete", SmithPage(outcome: preview, results: [
+                    ContactsDeleteReceipt(id: card.id, displayName: card.displayName, deleted: false)
+                ]))
+            ]
+            return pages.map { verb, page in
+                Case(schema: ["contacts", verb], view: view) {
+                    try #require(String(bytes: try page.renderOutcomePage().stdout, encoding: .utf8))
+                }
+            }
+        }
+    }
+}
