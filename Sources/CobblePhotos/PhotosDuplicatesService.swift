@@ -11,6 +11,7 @@ public struct PhotosDuplicatesRequest: Sendable, Equatable {
     public let includePerceptual: Bool
     public let limit: Int?
     public let all: Bool
+    public let view: OutputView
 
     public init(
         libraryPath: String? = nil,
@@ -20,7 +21,8 @@ public struct PhotosDuplicatesRequest: Sendable, Equatable {
         verifyHash: Bool = false,
         includePerceptual: Bool = false,
         limit: Int? = nil,
-        all: Bool = false
+        all: Bool = false,
+        view: OutputView = .summary
     ) {
         self.libraryPath = libraryPath
         self.scope = scope
@@ -30,6 +32,7 @@ public struct PhotosDuplicatesRequest: Sendable, Equatable {
         self.includePerceptual = includePerceptual
         self.limit = limit
         self.all = all
+        self.view = view
     }
 
     package var hasInvalidBounds: Bool { (minBytes ?? 0) < 0 || pageLimit <= 0 }
@@ -52,6 +55,20 @@ public struct PhotoDuplicateGroup: Codable, Sendable, Equatable {
     public let bytesPerCopy: Int64
     public let reclaimableBytes: Int64
 
+    fileprivate func with(view: OutputView) -> Self {
+        Self(keeper: keeper.with(view: view), extras: extras.map { $0.with(view: view) }, matchKind: matchKind,
+             bytesPerCopy: bytesPerCopy, reclaimableBytes: reclaimableBytes)
+    }
+
+    public init(keeper: PhotoAssetSummary, extras: [PhotoAssetSummary], matchKind: PhotoDuplicatesMatchKind,
+                bytesPerCopy: Int64, reclaimableBytes: Int64) {
+        self.keeper = keeper
+        self.extras = extras
+        self.matchKind = matchKind
+        self.bytesPerCopy = bytesPerCopy
+        self.reclaimableBytes = reclaimableBytes
+    }
+
     fileprivate init(members: [DuplicateCandidate], kind: PhotoDuplicatesMatchKind) {
         let assets = members.sorted(by: DuplicateCandidate.precedes).map(\.asset)
         keeper = assets[0]
@@ -63,7 +80,7 @@ public struct PhotoDuplicateGroup: Codable, Sendable, Equatable {
 }
 
 extension PhotosService {
-    public func duplicates(_ request: PhotosDuplicatesRequest = .init()) throws -> PhotosOutput<PhotoDuplicateGroup> {
+    public func duplicates(_ request: PhotosDuplicatesRequest = .init()) throws -> PhotosResult<PhotoDuplicateGroup> {
         guard !request.hasInvalidBounds else {
             throw invalidQuery("Use a nonnegative --min-bytes and a positive --limit.")
         }
@@ -153,7 +170,7 @@ private struct DuplicateAudit {
             return $0.matchKind.rawValue < $1.matchKind.rawValue
         }
         return PhotoPage(
-            items: request.all ? groups : Array(groups.prefix(request.pageLimit)),
+            items: (request.all ? groups : Array(groups.prefix(request.pageLimit))).map { $0.with(view: request.view) },
             total: groups.count,
             warnings: verified?.warnings ?? [],
             totalReclaimableBytes: groups.reduce(0) { $0 + $1.reclaimableBytes }

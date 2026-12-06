@@ -1,4 +1,5 @@
 import CobbleCalendar
+import CobblePhotos
 import Foundation
 import SmithCore
 import SmithTestSupport
@@ -129,6 +130,20 @@ struct OutputTokenBudgetTests {
         #expect(
             bytes * 100 <= Baseline.calendarWeekBytes * 70,
             "Expected calendar week <=70% of \(Baseline.calendarWeekBytes) bytes, got \(bytes)"
+        )
+    }
+
+    @Test("Photos query summary meets the post-cutover byte ceiling (<=70% of the pre-cutover baseline)")
+    func photosQuerySummaryMeetsCeiling() throws {
+        let page = SmithPage(
+            outcome: SmithOutcome(total: 2),
+            extras: PhotosOutcomeExtras(),
+            results: PhotosSchemaFixtures.assets(view: .summary)
+        )
+        let bytes = try SmithRenderer.renderList(page).stdout.count
+        #expect(
+            bytes * 100 <= Baseline.photosQueryBytes * 70,
+            "Expected photos query <=70% of \(Baseline.photosQueryBytes) bytes, got \(bytes)"
         )
     }
 }

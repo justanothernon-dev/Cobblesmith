@@ -68,7 +68,7 @@ extension PhotosCLI {
             host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             let service = PhotosService()
-            let output: PhotosOutput<PhotoPersonInfo>
+            let output: PhotosResult<PhotoPersonInfo>
             if let request = cropRequest(host: host) {
                 output = try await service.exportPeopleCrops(request)
             } else {
@@ -85,7 +85,7 @@ extension PhotosCLI {
                     samples: samples
                 )
             }
-            return try render(meta: output.meta, results: output.results, exitCode: output.exitCode)
+            return try renderPage(output)
         }
     }
 }

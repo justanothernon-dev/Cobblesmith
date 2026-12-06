@@ -6,7 +6,10 @@ extension PhotosCLI {
     struct Duplicates: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Audit duplicate Media Assets in a Photo Library.")
 
+        static let defaultView: OutputView = .summary
+
         @OptionGroup var options: CobbleOptions
+        @OptionGroup var viewOptions: CobbleViewOptions
         var route: CommandRoute { .host(rendered).runningLocally(when: requiresLocalValidation) }
         @OptionGroup var selection: LibraryOption
         @Option(help: "Asset scope (personal by default, shared_album, or syndicated).")
@@ -31,7 +34,8 @@ extension PhotosCLI {
         private func request(host: WarmHostInvocation?) -> PhotosDuplicatesRequest {
             PhotosDuplicatesRequest(
                 libraryPath: selection.path(host), scope: scope, minBytes: minBytes, includeHidden: includeHidden,
-                verifyHash: verifyHash, includePerceptual: includePerceptual, limit: limit, all: all
+                verifyHash: verifyHash, includePerceptual: includePerceptual, limit: limit, all: all,
+                view: viewOptions.view ?? Self.defaultView
             )
         }
     }

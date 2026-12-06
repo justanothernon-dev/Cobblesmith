@@ -85,7 +85,7 @@ extension PhotosCLI {
                 dryRun: dryRun,
                 libraryPath: selection.path(host)
             ))
-            return try render(meta: output.meta, results: output.results, exitCode: output.exitCode)
+            return try renderPage(output)
         }
     }
 
