@@ -119,7 +119,7 @@ struct MailFoundationAcceptanceTests {
         defer { harness.stop() }
 
         let starred = try await harness.run(
-            ["mail", "search", "--account", "work", "is:starred has:attachment label:Urgent"],
+            ["mail", "search", "--account", "work", "--view", "full", "is:starred has:attachment label:Urgent"],
             scopeToken: Self.workToken
         )
         #expect(starred.exitCode == 0)
@@ -130,6 +130,9 @@ struct MailFoundationAcceptanceTests {
         #expect(starredItems.first?["internetMessageId"] as? String == "work-invoice-1@example.org")
         #expect(starredItems.first?["summary"] as? String == "Invoice summary text")
         #expect(starredItems.first?["account"] as? String == "work")
+        #expect(starredItems.first?["unread"] as? Bool == true)
+        #expect(starredItems.first?["flagged"] as? Bool == true)
+        #expect(starredItems.first?["read"] == nil)
 
         let noTrash = try await harness.run(
             ["mail", "search", "--account", "personal", "--", "-in:trash", "after:2026-01-01"],
@@ -166,9 +169,8 @@ struct MailFoundationAcceptanceTests {
         #expect(threadsRun.exitCode == 0)
         let threads = try decodeResults(threadsRun.stdout)
         #expect(!threads.isEmpty && threads.allSatisfy { $0["account"] as? String == "work" })
-        let freshness = (try decodeMeta(threadsRun.stdout))["indexFreshness"] as? [String: Any]
-        #expect(freshness?["storeVersion"] as? String == "V10")
-        #expect(freshness?["latestTimestamp"] is String && freshness?["newestDateReceived"] is String)
+        let root = try decodeMailResponse(threadsRun.stdout)
+        #expect(Set(root.keys) == ["results"])
 
         let draftsRun = try await harness.run(
             ["mail", "drafts", "list", "--account", "personal"],
@@ -197,7 +199,10 @@ struct MailFoundationAcceptanceTests {
         #expect(mailDiag?["storeVersion"] as? String == "V10")
         #expect(mailDiag?["storePresent"] as? Bool == true && mailDiag?["walMode"] as? Bool == true)
         #expect(mailDiag?["shmPresent"] as? Bool == true)
-        #expect((mailDiag?["indexFreshness"] as? [String: Any])?["newestDateReceived"] is String)
+        let freshness = try #require(mailDiag?["indexFreshness"] as? [String: Any])
+        #expect(Set(freshness.keys) == [
+            "storeVersion", "indexModifiedAt", "walModifiedAt", "latestTimestamp", "newestDateReceived"
+        ])
 
         fixture.simulateCleanMailShutdown()
 
@@ -310,20 +315,5 @@ private extension MailFoundationAcceptanceTests {
             mailboxID: wInbox, read: true, conversationID: 301, internetMessageID: "work-invoice-2@example.org",
             writeEmlxFile: false
         ))
-    }
-
-    func decodeMeta(_ stdout: String) throws -> [String: Any] {
-        let obj = try JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any]
-        return try #require(obj?["meta"] as? [String: Any])
-    }
-
-    func decodeResults(_ stdout: String) throws -> [[String: Any]] {
-        let obj = try JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any]
-        return try #require(obj?["results"] as? [[String: Any]])
-    }
-
-    func decodeError(_ stdout: String) throws -> [String: Any] {
-        let obj = try JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any]
-        return try #require(obj?["error"] as? [String: Any])
     }
 }

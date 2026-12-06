@@ -2,6 +2,7 @@ import Foundation
 import SmithCore
 import SmithTestSupport
 import SQLite3
+import Testing
 
 enum MailFixtureSQL {
     enum Binding {
@@ -227,7 +228,23 @@ enum MailHostFixture {
         env.removeValue(forKey: "COBBLE_APP_BUNDLE")
         env.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
         env["COBBLE_BUILD_COMMIT"] = indexKey == nil ? "mail-acceptance-v2" : "mail-index-acceptance-v2"
-        if let indexKey { env["COBBLE_MAIL_TEST_INDEX_KEY"] = indexKey }
+        if let indexKey {
+            // Fixtures can supply a 256-bit seed. SipHash uses its first 128 bits as the test key.
+            let isSeed = indexKey.count == 64 && indexKey.allSatisfy(\.isHexDigit)
+            env["COBBLE_MAIL_TEST_INDEX_KEY"] = isSeed ? String(indexKey.prefix(32)) : indexKey
+        }
         return try await TestPermissionHost.start(executable: TestCLI.buildIfMissing(), home: home, environment: env)
     }
+}
+
+func decodeMailResponse(_ stdout: String) throws -> [String: Any] {
+    try #require(try JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any])
+}
+
+func decodeResults(_ stdout: String) throws -> [[String: Any]] {
+    try #require(try decodeMailResponse(stdout)["results"] as? [[String: Any]])
+}
+
+func decodeError(_ stdout: String) throws -> [String: Any] {
+    try #require(try decodeMailResponse(stdout)["error"] as? [String: Any])
 }

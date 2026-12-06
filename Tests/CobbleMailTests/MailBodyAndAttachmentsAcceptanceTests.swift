@@ -24,7 +24,16 @@ struct MailBodyAndAttachmentsAcceptanceTests {
         #expect(first["account"] as? String == "work")
         #expect(first["bodyDownloaded"] as? Bool == true)
         #expect(first["bodyState"] as? String == "complete")
+        #expect(first["internetMessageId"] as? String == "work-complete-142529@example.org")
+        #expect(first["summary"] == nil)
         #expect((first["body"] as? String)?.contains("Quarterly numbers attached.") == true)
+
+        let summaryRun = try await harness.run(["mail", "get", "V10:142529", "--view", "summary"],
+                                               scopeToken: Self.workToken)
+        #expect(summaryRun.exitCode == 0 && summaryRun.stderr.isEmpty)
+        let summary = try #require(try decodeResults(summaryRun.stdout).first)
+        #expect(summary["summary"] as? String == "Quarterly numbers preview.")
+        #expect(summary["internetMessageId"] == nil && summary["bodyDownloaded"] == nil && summary["body"] == nil)
 
         let byMessageID = try await harness.run(
             ["mail", "get", "work-complete-142529@example.org", "--wrap-untrusted"],
@@ -105,6 +114,8 @@ struct MailBodyAndAttachmentsAcceptanceTests {
             scopeToken: Self.workToken
         )
         #expect(inlineSave.exitCode == 0)
+        let receipt = try #require(try decodeResults(inlineSave.stdout).first)
+        #expect(receipt["account"] as? String == "work" && receipt["emailId"] as? String == "V10:142529")
         #expect(try String(contentsOf: inlineOut, encoding: .utf8) == "INLINE-BYTES-142529")
 
         let cachedOut = exportDir.appendingPathComponent("cached-report.txt")
@@ -179,6 +190,7 @@ private extension MailBodyAndAttachmentsAcceptanceTests {
             senderAddress: "finance@vendor.example", senderName: "Vendor Finance",
             toAddresses: [("alex.work@example.org", "Alex Work")], dateReceived: base, mailboxID: wInbox,
             read: false, conversationID: 701, internetMessageID: "work-complete-142529@example.org",
+            summary: "Quarterly numbers preview.",
             plainBody: "Quarterly numbers attached.", htmlBody: "<p>Quarterly numbers attached.</p>",
             attachments: [SyntheticAttachment(name: "inline.txt", mimeType: "text/plain",
                                               data: Data("INLINE-BYTES-142529".utf8), cachedOnDisk: true)]
@@ -221,15 +233,5 @@ private extension MailBodyAndAttachmentsAcceptanceTests {
             internetMessageID: "personal-draft-601@example.com",
             plainBody: "Draft body before sending."
         ))
-    }
-
-    func decodeResults(_ stdout: String) throws -> [[String: Any]] {
-        let obj = try JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any]
-        return try #require(obj?["results"] as? [[String: Any]])
-    }
-
-    func decodeError(_ stdout: String) throws -> [String: Any] {
-        let obj = try JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any]
-        return try #require(obj?["error"] as? [String: Any])
     }
 }

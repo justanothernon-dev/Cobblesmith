@@ -53,7 +53,7 @@ extension MailOperation {
         case let .get(id, _), let .draft(id, _): return try Self.target(id, version: version, predicate: &predicate)
         case let .saveAttachment(request):
             return try Self.target(request.emailID, version: version, predicate: &predicate)
-        case let .search(_, limit): return try limit.map(Self.validatedLimit)
+        case let .search(_, limit), let .threads(limit): return try limit.map(Self.validatedLimit)
         case let .read(_, limit, _): return try Self.validatedLimit(limit)
         case let .thread(id, _):
             if id.hasPrefix("email:"), let rowID = Int64(id.dropFirst("email:".count)) {

@@ -5,12 +5,14 @@ description: Reads and searches Apple Mail Accounts, Mailboxes, Emails, Email Th
 
 # Mail
 
-`cobble mail <verb> --help` lists every flag; this file holds the read contract, query grammar, isolation rules, and boundaries that help leaves out. Every command emits one JSON envelope on stdout (`meta` with `indexFreshness` plus `results` on success, or `{"error": {...}}` on failure), routes exclusively through the signed `Cobblesmith.app` Permission Host, and keeps reads strictly passive without launching Mail.app or triggering OS consent prompts.
+`cobble mail <verb> --help` lists every flag. Commands run through the signed `Cobblesmith.app` Permission Host and keep reads passive without launching Mail.app or triggering OS consent prompts. Parse stdout as one JSON document. Lists, lookups, and attachment receipts use a `results` array with one item per line. `index status`, `index sync`, and `index rebuild` return a flat object with `present` and any available `storeVersion`, `watermarkRowId`, and `pendingCount`. Fatal failures return `{"error": {...}}`.
+
+When the Mail index is more than one hour out of date, reads still exit `0` and put `syncedAt`, `newestDateReceived` when known, and `warnings` on the first line. Check `cobble doctor` for the full passive `indexFreshness` diagnostic.
 
 ## Verbs (Phase 1 read-only)
 
 - **Inventory:** `accounts`, `mailboxes` (and `mailboxes get <mailbox>`) — returns physical (`kind: "physical"`) and server-synced label (`kind: "label"`) Mailboxes with Apple Mail's trigger-maintained `totalCount` and `unreadCount`.
-- **Metadata triage:** `search <query> [--limit <n>]`, `threads`, `drafts list`. Searches made only of operators, single words, and phrases of up to two words never open `.emlx` files; a quoted phrase of three or more words, or a keyword longer than 20 characters, opens each candidate's local `.emlx` to confirm the match.
+- **Metadata triage:** `search <query>`, `threads`, `drafts list`. Search and threads return up to 25 rows by default. Use `--limit <n>` or `--all` to change the cap. Searches made only of operators, single words, and phrases of up to two words never open `.emlx` files. A quoted phrase of three or more words, or a keyword longer than 20 characters, opens each candidate's local `.emlx` to confirm the match.
 - **Body reads (reads local `.emlx` / `.partial.emlx`):** `get <email-id>`, `read <query> [--limit <n>]` (searches and returns full Email bodies in one command, e.g. `cobble mail read --all-accounts --limit 1 --wrap-untrusted "from:..."`), `thread <thread-id>`, `drafts get <draft-id>`. Pass `--wrap-untrusted` to fence untrusted Email bodies against prompt injection.
 - **Cached attachments:** `attachments save <email-id> --out <path> [--name <filename>] [--part <part-id>]` — extracts inline `.emlx` parts or cached local attachment files via atomic writes, refusing protected Apple containers and symlink escapes.
 - **Local full-body search index:** `index status`, `index sync`, `index rebuild` — maintains a Cobblesmith-owned, Keychain-keyed contentless SQLite FTS5 index (`0600`, excluded from backups, zero readable text on disk) over locally downloaded `.emlx` files.
@@ -35,8 +37,8 @@ description: Reads and searches Apple Mail Accounts, Mailboxes, Emails, Email Th
 
 ## Identifiers, download state, and error recovery
 
-- **Identifiers:** Emails carry store-scoped `emailId` (such as `V10:42`) and optional RFC `internetMessageId`. `get`, `drafts get`, and `attachments save` accept either form.
-- **Download honesty:** Body reads always serialize `bodyDownloaded` (including `false`) and `bodyState` (`complete`, `partialAttachments`, or `bodyNotDownloaded`). Single-target `get` and `drafts get` fail with `body_not_downloaded` when no `.emlx` file exists on disk; `attachments save` fails with `attachment_not_downloaded` when an attachment is not cached locally.
+- **Identifiers and views:** Emails carry a store-scoped `emailId` such as `V10:42`. `get`, `drafts get`, and `attachments save` accept that ID or the RFC `internetMessageId` available in the `full` view. `search` and `drafts list` default to `summary`, which clips long previews at 160 Characters and marks clipped results with `summaryTruncated: true`. Use `--view full` for the Message-ID and the full preview. Participants have `handle` and optional `name`. Missing `unread` and `flagged` mean `false`, and missing `recipients` means an empty list.
+- **Download honesty:** `get`, `drafts get`, `read`, and `thread` default to `full`. They report `bodyDownloaded` (including `false`) and `bodyState` (`complete`, `partialAttachments`, or `bodyNotDownloaded`). When `body` is present it replaces the preview. `--view summary` returns metadata for those commands. Full single-target `get` and `drafts get` fail with `body_not_downloaded` when no `.emlx` file exists on disk. `attachments save` fails with `attachment_not_downloaded` when an attachment is unavailable locally.
 - **Missing `-shm` (`mail_index_not_ready`, `retrySafe: true`):** When Mail.app is shut down cleanly and `Envelope Index-shm` is absent, reads fail closed rather than falling back to `immutable=1`. Ask the user to open Mail.app so it refreshes the WAL index, or check `cobble doctor` for passive Mail diagnostics (`fullDiskAccess`, `storeVersion`, `storePresent`, `walMode`, `shmPresent`, `indexFreshness`, `bodyIndex`).
 
 ## Explicit boundaries and escape hatch

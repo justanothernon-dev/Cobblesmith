@@ -3,30 +3,27 @@ import SmithCore
 import SmithIdentity
 
 public enum MailOperation: Equatable, Sendable {
-    case accounts, mailboxes(path: String?), search([String], limit: Int? = nil), threads, drafts
+    public static let defaultListLimit = 25
+
+    case accounts, mailboxes(path: String?), drafts
+    case search([String], limit: Int? = Self.defaultListLimit), threads(limit: Int? = Self.defaultListLimit)
 
     case get(String, wrap: Bool), read([String], limit: Int, wrap: Bool), thread(String, wrap: Bool)
     case draft(String, wrap: Bool), saveAttachment(MailAttachmentRequest)
 
-    public static func search(_ text: String, limit: Int? = nil) -> Self { .search([text], limit: limit) }
+    public static func search(_ text: String, limit: Int? = Self.defaultListLimit) -> Self {
+        .search([text], limit: limit)
+    }
     public static func read(_ text: String, limit: Int, wrap: Bool) -> Self { .read([text], limit: limit, wrap: wrap) }
 
     public var queryAccount: String? {
         searchArguments.flatMap { (try? MailSearchQuery(arguments: $0))?.accounts.first }
     }
 
-    var command: String {
+    var defaultView: OutputView {
         switch self {
-        case .accounts: "mail accounts"
-        case let .mailboxes(path): path == nil ? "mail mailboxes" : "mail mailboxes get"
-        case .search: "mail search"
-        case .threads: "mail threads"
-        case .drafts: "mail drafts list"
-        case .get: "mail get"
-        case .read: "mail read"
-        case .thread: "mail thread"
-        case .draft: "mail drafts get"
-        case .saveAttachment: "mail attachments save"
+        case .get, .read, .thread, .draft: .full
+        default: .summary
         }
     }
 }
@@ -35,7 +32,7 @@ public struct MailReader {
     let config: SmithConfig
     let rule: ScopeDomainRule?
     let contacts: MailContacts
-    public var now: @Sendable () -> Date
+    public var now: @Sendable () -> Date = Date.init
     var bodyIndex = MailBodyIndex.live()
     var locate: () throws -> MailIndex = MailIndex.locate
 
@@ -72,40 +69,68 @@ public struct MailReader {
         var verifiedBodies: [Int64: MailLocalMessage] = [:]
         let (result, attachments) = try index.read { database -> (MailReadResult, [MailIndexedAttachment]) in
             let reader = try MailQueries(database: database, accounts: accounts)
-            let meta = MailResponseMeta(command: operation.command, indexFreshness: index.freshness(
-                newest: try reader.newest()
-            ))
+            let (outcome, extras) = freshnessOutcome(index.freshness(newest: try reader.newest()))
+            func page<Item: Encodable & Sendable>(_ items: [Item]) -> SmithPage<MailOutcomeExtras, Item> {
+                SmithPage(outcome: outcome, extras: extras, results: items)
+            }
             switch operation {
-            case .accounts: return (.accounts(meta, try reader.accountItems()), [])
-            case let .mailboxes(path): return (.mailboxes(meta, try reader.mailboxes(path: path)), [])
-            case .threads: return (.threads(meta, try reader.threads()), [])
+            case .accounts: return (.accounts(page(try reader.accountItems())), [])
+            case let .mailboxes(path): return (.mailboxes(page(try reader.mailboxes(path: path))), [])
+            case .threads: return (.threads(page(try reader.threads(limit: limit))), [])
             default:
                 let matched = try Self.matchingEmails(verifying, limit: limit, files: files) { batch, offset in
                     try reader.emails(predicate, version: index.version, ascending: operation.oldestFirst,
                                       limit: batch, offset: offset)
                 }
-                let emails = matched.emails
                 verifiedBodies = matched.bodies
-                if case .saveAttachment = operation, emails.count == 1, let email = emails.first {
-                    return (.emails(meta, emails), try reader.attachments(for: email.rowID))
+                let emailPage = page(matched.emails)
+                if case .saveAttachment = operation, matched.emails.count == 1, let email = matched.emails.first {
+                    return (.emails(emailPage), try reader.attachments(for: email.rowID))
                 }
-                return (.emails(meta, emails), [])
+                return (.emails(emailPage), [])
             }
         }
-        guard case let .emails(meta, emails) = result else { return result }
+        guard case let .emails(page) = result else { return result }
+        let emails = page.results
         if operation.requiresSingleEmail { try Self.requireSingleEmail(emails) }
+        if case let .saveAttachment(request) = operation {
+            let receipt = try files.export(request, email: emails[0], indexed: attachments)
+            return .attachment(SmithPage(outcome: page.outcome, extras: page.extras, results: [receipt]))
+        }
+        let view = view ?? operation.defaultView
+        let selected = try emails.map {
+            try Self.select($0, view: view, operation: operation, files: files, decoded: verifiedBodies[$0.rowID])
+        }
+        return .emails(SmithPage(outcome: page.outcome, extras: page.extras,
+                                 results: try resolveParticipants(in: selected)))
+    }
+
+    private static func select(
+        _ email: MailEmailItem, view: OutputView, operation: MailOperation, files: MailLocalFiles,
+        decoded: MailLocalMessage?
+    ) throws -> MailEmailItem {
+        if view == .summary {
+            var summary = email
+            summary.selectSummary()
+            return summary
+        }
         switch operation {
         case .get, .read, .thread, .draft:
-            let withBodies = try emails.map {
-                try Self.withBody($0, operation: operation, files: files, decoded: verifiedBodies[$0.rowID])
-            }
-            return .emails(meta, try resolveParticipants(in: withBodies))
-        case let .saveAttachment(request):
-            let receipt = try files.export(request, email: emails[0], indexed: attachments)
-            return .attachment(meta, [receipt])
+            return try withBody(email, operation: operation, files: files, decoded: decoded)
         default:
-            return .emails(meta, try resolveParticipants(in: emails))
+            return email
         }
+    }
+
+    private func freshnessOutcome(_ freshness: MailIndexFreshness) -> (SmithOutcome, MailOutcomeExtras) {
+        let latest = [freshness.walModifiedAt, freshness.indexModifiedAt, freshness.newestDateReceived]
+            .compactMap { $0 }.max()
+        guard let latest, now().timeIntervalSince(latest) > 3_600 else {
+            return (SmithOutcome(), MailOutcomeExtras())
+        }
+        let warning = "Mail index last updated at \(latest.ISO8601Format()) (>1h ago)."
+        return (SmithOutcome(warnings: [warning]),
+                MailOutcomeExtras(syncedAt: latest, newestDateReceived: freshness.newestDateReceived))
     }
 
     /// Body matches are filtered by permitted accounts in SQLite, then intersected in Envelope Index.
@@ -179,13 +204,16 @@ public struct MailReader {
         var updated = email
         updated.subject = message?.content.subject ?? updated.subject.map(MailMIMEText.header)
         updated.body = operation.wrapsBody ? body.text.map(MailBody.fenced) : body.text
+        if updated.body != nil { updated.summary = nil }
         updated.bodyState = body.state
         updated.bodyDownloaded = body.downloaded
         return updated
     }
 
     private func resolveParticipants(in emails: [MailEmailItem]) throws -> [MailEmailItem] {
-        let handles = Set(emails.flatMap { [$0.sender?.handle].compactMap { $0 } + $0.recipients.map(\.handle) })
+        let handles = Set(emails.flatMap { email in
+            [email.sender?.handle].compactMap { $0 } + (email.recipients ?? []).map(\.handle)
+        })
         let names = try contacts.displayNames(handles)
         func resolved(_ person: MailParticipant) -> MailParticipant {
             MailParticipant(handle: person.handle, displayName: names[person.handle] ?? person.displayName)
@@ -193,7 +221,7 @@ public struct MailReader {
         return emails.map {
             var email = $0
             email.sender = email.sender.map(resolved)
-            email.recipients = email.recipients.map(resolved)
+            email.recipients = email.recipients?.map(resolved)
             return email
         }
     }

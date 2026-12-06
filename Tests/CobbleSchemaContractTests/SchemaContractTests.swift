@@ -1,4 +1,5 @@
 import CobbleCalendar
+@testable import CobbleMail
 import CobbleMessages
 import Foundation
 import SmithCore
@@ -6,7 +7,7 @@ import SmithIdentity
 import SmithTestSupport
 import Testing
 
-/// Each representative `--full` response must validate against the schema `cobble schema` emits for its
+/// Each representative response must validate against the schema `cobble schema` emits for its
 /// command, so a model field that drifts from its hand-built schema fails CI.
 @Suite("cobble schema matches representative responses")
 struct SchemaContractTests {
@@ -43,6 +44,35 @@ struct SchemaContractTests {
             )
             let meta = SmithMeta(command: "messages unread", contactsAccess: "granted", automatedHidden: 0)
             return try SmithJSON.encodeToString(SmithResponseEnvelope(meta: meta, results: [item]), full: true)
+        },
+        Case(schema: ["mail", "search"], view: .summary) {
+            try SchemaFixtures.mailResponse(view: .summary)
+        },
+        Case(schema: ["mail", "search"], view: .full) {
+            try SchemaFixtures.mailResponse(view: .full)
+        },
+        Case(schema: ["mail", "get"], view: .summary) {
+            try SchemaFixtures.mailResponse(view: .summary)
+        },
+        Case(schema: ["mail", "get"]) {
+            try SchemaFixtures.mailResponse(view: .full, bodyDownloaded: true)
+        },
+        Case(schema: ["mail", "thread"], view: .full) {
+            try SchemaFixtures.mailResponse(view: .full, bodyDownloaded: false)
+        },
+        Case(schema: ["mail", "mailboxes", "get"]) {
+            let mailbox = MailboxItem(account: "work", path: "INBOX", kind: "physical", totalCount: 2, unreadCount: 0)
+            let result = MailReadResult.mailboxes(SmithPage(extras: MailOutcomeExtras(), results: [mailbox]))
+            return try #require(String(data: try result.render().stdout, encoding: .utf8))
+        },
+        Case(schema: ["mail", "index", "status"]) {
+            try SchemaFixtures.mailIndexResponse(.absent)
+        },
+        Case(schema: ["mail", "index", "sync"]) {
+            try SchemaFixtures.mailIndexResponse(SchemaFixtures.presentMailIndex)
+        },
+        Case(schema: ["mail", "index", "rebuild"]) {
+            try SchemaFixtures.mailIndexResponse(SchemaFixtures.presentMailIndex)
         },
         Case(schema: ["doctor"], view: .summary) {
             let report = try DoctorService(
@@ -112,7 +142,9 @@ struct SchemaContractTests {
     @Test("No singleton schema declares a top-level error property")
     func singletonSchemasProhibitTopLevelError() async throws {
         let binary = try await TestCLI.buildIfMissing()
-        for target in [["doctor"], ["doctor", "--view", "full"], ["authorize"], ["stop-host"]] {
+        let platformTargets = [["doctor"], ["doctor", "--view", "full"], ["authorize"], ["stop-host"]]
+        let mailTargets = ["status", "sync", "rebuild"].map { ["mail", "index", $0] }
+        for target in platformTargets + mailTargets {
             let emitted = try await TestProcess.run(
                 executable: binary, arguments: ["schema"] + target, standardInput: .nullDevice
             )
@@ -123,7 +155,19 @@ struct SchemaContractTests {
             let props = schema["properties"] as? [String: Any] ?? [:]
             #expect(props["error"] == nil, "Singleton schema \(target) must not declare top-level error")
             #expect(props["meta"] == nil && props["results"] == nil)
+            if target.first == "mail" {
+                let violations = JSONSchemaChecker.violations(of: ["present": false, "error": [:]], against: schema)
+                #expect(violations == ["$: undeclared property error"])
+            }
         }
+    }
+
+    @Test("The default Mail search schema excludes full-view fields")
+    func mailSearchSummaryRejectsFullResponse() async throws {
+        let violations = try await JSONSchemaChecker.violations(
+            response: SchemaFixtures.mailResponse(view: .full), command: ["mail", "search"]
+        )
+        #expect(violations == ["$.results[0]: undeclared property internetMessageId"])
     }
 
     @Test("The Calendar fixture populates both coverage arrays")
@@ -135,6 +179,33 @@ struct SchemaContractTests {
 }
 
 private enum SchemaFixtures {
+    static let presentMailIndex = MailBodyIndexStatus(
+        present: true, storeVersion: "V10", watermarkRowId: 42, pendingCount: 0
+    )
+
+    static func mailIndexResponse(_ status: MailBodyIndexStatus) throws -> String {
+        try #require(String(data: try SmithRenderer.renderSingleton(status).stdout, encoding: .utf8))
+    }
+
+    static func mailResponse(view: OutputView, bodyDownloaded: Bool? = nil) throws -> String {
+        let date = Date(timeIntervalSince1970: 1_796_133_600)
+        var item = MailEmailItem(
+            rowID: 42, accountID: "fixture", mailboxPath: "INBOX", account: "work", emailId: "V10:42",
+            internetMessageId: "update@example.test", subject: "Status update",
+            summary: bodyDownloaded == true ? nil : String(repeating: "Project update. ", count: 15),
+            dateReceived: date, unread: true, flagged: true,
+            sender: MailParticipant(handle: "sender@example.test", displayName: "Project Desk"), recipients: nil,
+            body: bodyDownloaded == true ? "Status update details" : nil, bodyDownloaded: bodyDownloaded,
+            bodyState: bodyDownloaded.map { $0 ? .complete : .bodyNotDownloaded }
+        )
+        if view == .summary { item.selectSummary() }
+        let result = MailReadResult.emails(SmithPage(
+            outcome: SmithOutcome(warnings: ["Mail index last updated at \(date.ISO8601Format()) (>1h ago)."]),
+            extras: MailOutcomeExtras(syncedAt: date, newestDateReceived: date), results: [item]
+        ))
+        return try #require(String(data: try result.render().stdout, encoding: .utf8))
+    }
+
     static let doctorSnapshot = SystemSnapshot(
         bundleIdentifier: "dev.cobblesmith.Cobblesmith",
         appBundlePath: "/Applications/Cobblesmith.app",
