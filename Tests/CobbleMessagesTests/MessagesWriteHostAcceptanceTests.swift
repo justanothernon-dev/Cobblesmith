@@ -32,7 +32,7 @@ struct MessagesWriteHostAcceptanceTests {
         let dryOut = try await service.send(
             MessagesSendOptions(target: chatID, texts: ["Caption"], filePath: tempFile.path, dryRun: true)
         )
-        #expect(dryOut.exitCode == .success && dryOut.meta.dryRun == true)
+        #expect(dryOut.resolvedExitCode == .success && dryOut.outcome.dryRun == true)
         #expect(dryOut.results.count == 2 && dryOut.results[0].hint != nil)
         #expect(writeEngine.sendCalls.isEmpty)
 
@@ -48,7 +48,7 @@ struct MessagesWriteHostAcceptanceTests {
         let batchOut = try await service.send(
             MessagesSendOptions(target: chatID, texts: ["First text", "Second text"], filePath: tempFile.path)
         )
-        #expect(batchOut.exitCode == .runtimeOrUncertainFailure)
+        #expect(batchOut.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(writeEngine.sendCalls.count == 2)
         #expect(writeEngine.sendCalls[0].filePath == tempFile.path && writeEngine.sendCalls[0].text == nil)
         #expect(writeEngine.sendCalls[1].text == "First text" && writeEngine.sendCalls[1].filePath == nil)
@@ -97,7 +97,7 @@ struct MessagesWriteHostAcceptanceTests {
         let created = try await service.createConversation(
             MessagesNewOptions(recipients: ["Taylor One", "Quinn Two"], text: "Kickoff")
         )
-        #expect(created.exitCode == .success && created.results.first?.status == "verified")
+        #expect(created.resolvedExitCode == .success && created.results.first?.status == "verified")
         #expect(created.results.first?.conversationId == "iMessage;+;chat-group-1")
         #expect(created.results.first?.created == true && created.results.first?.sentMessageId == "m-grp-1")
     }

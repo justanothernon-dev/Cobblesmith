@@ -49,7 +49,7 @@ public struct MessagesAdvancedWriteService: Sendable {
                                                     filePath: options.filePath))
     }
 
-    public func reply(_ options: MessagesReplyOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
+    public func reply(_ options: MessagesReplyOptions) async throws -> MessagesWritePage {
         try Self.validateReply(options)
         let target = try await conversation(options.target)
         guard let message = try await writeEngine.lookupMessage(conversationId: target, messageId: options.messageId),
@@ -79,7 +79,7 @@ public struct MessagesAdvancedWriteService: Sendable {
                                           targetMessageId: options.messageId, threadRootId: root,
                                           warning: "reply_unconfirmed", hint: Self.describeError(error),
                                           nextCommand: MessagesFormatting.threadCommand(for: target))
-            return .init(meta: meta, results: [receipt], exitCode: .runtimeOrUncertainFailure)
+            return .init(meta: meta, results: [receipt], partialFailure: true)
         }
         let mismatch = outcome.reportedErrorMessage != nil || outcome.linkedMessageId != root
         guard !mismatch, outcome.confirmed else {
@@ -90,7 +90,7 @@ public struct MessagesAdvancedWriteService: Sendable {
                                           hint: outcome.reportedErrorMessage
                                               ?? "Check the sent reply link and Thread Root before retrying.",
                                           nextCommand: MessagesFormatting.threadCommand(for: target))
-            return .init(meta: meta, results: [receipt], exitCode: .runtimeOrUncertainFailure)
+            return .init(meta: meta, results: [receipt], partialFailure: true)
         }
         let cleanup = await cleanup(target, enabled: options.markRead)
         return .init(meta: meta, results: [.init(conversationId: target, status: "verified",
@@ -99,16 +99,16 @@ public struct MessagesAdvancedWriteService: Sendable {
                                                  warning: cleanup.warning)])
     }
 
-    public func react(_ options: MessagesReactionOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
+    public func react(_ options: MessagesReactionOptions) async throws -> MessagesWritePage {
         try await reaction(options, adding: true)
     }
 
-    public func unreact(_ options: MessagesReactionOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
+    public func unreact(_ options: MessagesReactionOptions) async throws -> MessagesWritePage {
         try await reaction(options, adding: false)
     }
 
     private func reaction(_ options: MessagesReactionOptions, adding: Bool) async throws
-        -> MessagesWriteOutput<WriteReceiptItem> {
+        -> MessagesWritePage {
         if options.isSticker { throw Self.unsupportedSIPOnError(feature: "Sticker reactions") }
         try Self.requireMessage(options.messageId)
         let key = try Self.reactionKey(options.reaction)
@@ -126,7 +126,7 @@ public struct MessagesAdvancedWriteService: Sendable {
         }
     }
 
-    public func edit(_ options: MessagesEditOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
+    public func edit(_ options: MessagesEditOptions) async throws -> MessagesWritePage {
         if options.richFormat { throw Self.unsupportedSIPOnError(feature: "Rich formatting") }
         if options.effect != nil { throw Self.unsupportedSIPOnError(feature: "Message effects") }
         try Self.requireMessage(options.messageId)
@@ -137,7 +137,7 @@ public struct MessagesAdvancedWriteService: Sendable {
         }
     }
 
-    public func undoSend(_ options: MessagesUndoSendOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
+    public func undoSend(_ options: MessagesUndoSendOptions) async throws -> MessagesWritePage {
         if options.deleteForMe { throw Self.unsupportedSIPOnError(feature: "Delete for me") }
         try Self.requireMessage(options.messageId)
         return try await single(metadata("undo-send", dryRun: options.dryRun), target: options.target,
@@ -147,13 +147,13 @@ public struct MessagesAdvancedWriteService: Sendable {
     }
 
     public func notifyAnyway(_ options: MessagesNotifyAnywayOptions) async throws
-        -> MessagesWriteOutput<WriteReceiptItem> {
+        -> MessagesWritePage {
         try await single(metadata("notify-anyway", dryRun: options.dryRun), target: options.target) { target in
             try await writeEngine.notifyAnyway(conversationId: target)
         }
     }
 
-    public func markRead(_ options: MessagesBatchTargetOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
+    public func markRead(_ options: MessagesBatchTargetOptions) async throws -> MessagesWritePage {
         try await batch("mark-read", options) { target in
             let verified = WriteReceiptItem(conversationId: target, status: "verified", markedRead: true)
             // Beeper also throws on a readback timeout. Recheck the database after each rung.
@@ -189,23 +189,23 @@ public struct MessagesAdvancedWriteService: Sendable {
     }
 
     public func markUnread(_ options: MessagesBatchTargetOptions) async throws
-        -> MessagesWriteOutput<WriteReceiptItem> {
+        -> MessagesWritePage {
         try await batch("mark-unread", options) { target in
             try await writeEngine.markAsUnreadIfNeeded(conversationId: target)
             return .init(conversationId: target, status: "verified")
         }
     }
 
-    public func mute(_ options: MessagesBatchTargetOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
+    public func mute(_ options: MessagesBatchTargetOptions) async throws -> MessagesWritePage {
         try await setMuted(true, options)
     }
 
-    public func unmute(_ options: MessagesBatchTargetOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
+    public func unmute(_ options: MessagesBatchTargetOptions) async throws -> MessagesWritePage {
         try await setMuted(false, options)
     }
 
     private func setMuted(_ muted: Bool, _ options: MessagesBatchTargetOptions) async throws
-        -> MessagesWriteOutput<WriteReceiptItem> {
+        -> MessagesWritePage {
         try await batch(muted ? "mute" : "unmute", options) { target in
             try await writeEngine.setMuted(conversationId: target, muted: muted)
             return .init(conversationId: target, status: "verified")

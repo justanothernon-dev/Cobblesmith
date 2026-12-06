@@ -49,13 +49,13 @@ public struct MessagesWriteService: Sendable {
         return items
     }
 
-    public func send(_ options: MessagesSendOptions) async throws -> MessagesWriteOutput<WriteReceiptItem> {
+    public func send(_ options: MessagesSendOptions) async throws -> MessagesWritePage {
         let items = try Self.items(for: options)
         let target = try await MessagesWriteShared.resolveConversationTarget(
             options.target, readEngine: readEngine, contactResolver: contactResolver
         )
         let dryRun = options.dryRun ?? config.messages.defaultDryRun
-        let meta = SmithMeta(command: "messages send", dryRun: dryRun)
+        let meta = MessagesWriteMeta(command: "messages send", dryRun: dryRun)
         if dryRun {
             return .init(meta: meta, results: items.map {
                 .init(conversationId: target, status: "dry_run", hint: "Would send one \($0.kind).", itemKind: $0.kind)
@@ -78,7 +78,7 @@ public struct MessagesWriteService: Sendable {
                     .init(conversationId: target, status: "not_sent", retrySafe: true, warning: "screen_locked",
                           hint: MessagesWriteShared.screenLockedError().hint, itemKind: $0.kind)
                 }
-                return .init(meta: meta, results: receipts, exitCode: .permissionOrGuardBlocked)
+                return .init(meta: meta, results: receipts, partialFailure: true)
             }
             let receipt: WriteReceiptItem
             do {
@@ -93,22 +93,22 @@ public struct MessagesWriteService: Sendable {
                 receipts += items.dropFirst(index + 1).map {
                     .init(conversationId: target, status: "not_sent", itemKind: $0.kind)
                 }
-                return .init(meta: meta, results: receipts, exitCode: .runtimeOrUncertainFailure)
+                return .init(meta: meta, results: receipts, partialFailure: true)
             }
         }
         return .init(meta: meta, results: receipts)
     }
 
     private func midBatchFailure(
-        _ error: Error, meta: SmithMeta, target: String, prior: [WriteReceiptItem], remaining: [Item]
-    ) -> MessagesWriteOutput<WriteReceiptItem> {
+        _ error: Error, meta: MessagesWriteMeta, target: String, prior: [WriteReceiptItem], remaining: [Item]
+    ) -> MessagesWritePage {
         var receipts = prior
         if let smithError = error as? SmithError, smithError.exitCode == .permissionOrGuardBlocked {
             receipts += remaining.map {
                 .init(conversationId: target, status: "not_sent", retrySafe: true, warning: smithError.code,
                       hint: smithError.remediation ?? smithError.hint ?? smithError.message, itemKind: $0.kind)
             }
-            return .init(meta: meta, results: receipts, exitCode: .permissionOrGuardBlocked)
+            return .init(meta: meta, results: receipts, partialFailure: true)
         }
         if let failedItem = remaining.first {
             receipts.append(.init(
@@ -120,7 +120,7 @@ public struct MessagesWriteService: Sendable {
                 .init(conversationId: target, status: "not_sent", itemKind: $0.kind)
             }
         }
-        return .init(meta: meta, results: receipts, exitCode: .runtimeOrUncertainFailure)
+        return .init(meta: meta, results: receipts, partialFailure: true)
     }
 
     private func dispatch(_ item: Item, to target: String, markRead: Bool?) async throws -> WriteReceiptItem {
@@ -158,7 +158,7 @@ extension MessagesWriteService {
     }
 
     public func createConversation(_ options: MessagesNewOptions) async throws
-        -> MessagesWriteOutput<WriteReceiptItem> {
+        -> MessagesWritePage {
         try Self.validateCreation(options)
         var handles: [String] = []
         for recipient in options.recipients {
@@ -171,7 +171,7 @@ extension MessagesWriteService {
             if !handles.contains(handle) { handles.append(handle) }
         }
         let dryRun = options.dryRun ?? config.messages.defaultDryRun
-        let meta = SmithMeta(command: "messages new", dryRun: dryRun)
+        let meta = MessagesWriteMeta(command: "messages new", dryRun: dryRun)
         if dryRun {
             let hint = "Would send to \(handles.joined(separator: ", "))."
             return .init(meta: meta, results: [.init(status: "dry_run", hint: hint)])
@@ -193,8 +193,8 @@ extension MessagesWriteService {
         handles: Set<String>,
         before: [ParticipantConversationSnapshot],
         options: MessagesNewOptions,
-        meta: SmithMeta
-    ) async -> MessagesWriteOutput<WriteReceiptItem> {
+        meta: MessagesWriteMeta
+    ) async -> MessagesWritePage {
         let match: ParticipantConversationSnapshot?
         let fallbackConversationId: String?
         switch outcome {
@@ -238,12 +238,12 @@ extension MessagesWriteService {
     }
 
     private func unconfirmed(
-        _ meta: SmithMeta, conversationId: String?, hint: String
-    ) -> MessagesWriteOutput<WriteReceiptItem> {
+        _ meta: MessagesWriteMeta, conversationId: String?, hint: String
+    ) -> MessagesWritePage {
         let next = conversationId.map(MessagesFormatting.threadCommand(for:)) ?? "cobble messages recent"
         let receipt = WriteReceiptItem(conversationId: conversationId, status: "uncertain", retrySafe: false,
                                        warning: "create_thread_unconfirmed", hint: hint, nextCommand: next)
-        return .init(meta: meta, results: [receipt], exitCode: .runtimeOrUncertainFailure)
+        return .init(meta: meta, results: [receipt], partialFailure: true)
     }
 
     private func settle(

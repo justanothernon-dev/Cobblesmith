@@ -5,7 +5,7 @@ import SmithIdentity
 extension MessagesReadService {
     public func search(
         _ options: MessagesSearchOptions
-    ) async throws -> MessagesReadOutput<SearchHitItem> {
+    ) async throws -> SmithPage<MessagesOutcomeExtras, SearchHitItem> {
         guard !options.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw Self.usageError("The search query must contain text.")
         }
@@ -34,17 +34,10 @@ extension MessagesReadService {
         let hits = Array(matches.hits.prefix(limit))
         let next = matches.hits.count > limit ? hits.last.map { MessagesCursor(message: $0.message).token } : nil
         var attachmentWarnings: [String] = []
-        let rendered = try renderHits(hits, attachmentWarnings: &attachmentWarnings)
+        let (rendered, access) = renderHits(hits, view: options.view, attachmentWarnings: &attachmentWarnings)
         let targetWarnings = target?.conversation.loadError.map { [$0.message] } ?? []
         let warnings = targetWarnings + matches.warnings + attachmentWarnings
-        return output(
-            rendered,
-            meta: SmithMeta(
-                command: "messages search", contactsAccess: contactResolver.authorizationStatus().rawValue,
-                partial: !warnings.isEmpty, partialFailure: !warnings.isEmpty,
-                warnings: warnings, nextCursor: next, query: options.query
-            )
-        )
+        return readPage(rendered, nextCursor: next, warnings: warnings, contactsAccess: access)
     }
 
     private struct IndexedCandidates {
@@ -96,21 +89,23 @@ extension MessagesReadService {
         return (hits.filter { seen.insert($0.message.id).inserted }, warnings)
     }
 
-    private func renderHits(_ hits: [FastSearchHit], attachmentWarnings: inout [String]) throws -> [SearchHitItem] {
-        let renderer = MessagesReadRendering(engine: engine)
-        let participants = hits.map { renderer.participants($0.conversation, messages: [$0.message]) }
-        let names = try participantNames(participants.flatMap { $0 })
+    private func renderHits(
+        _ hits: [FastSearchHit], view: OutputView, attachmentWarnings: inout [String]
+    ) -> (items: [SearchHitItem], access: String) {
+        let handles = hits.flatMap { MessagesReadRendering.handles($0.conversation, messages: [$0.message]) }
+        let resolved = resolveNames(handles)
+        let renderer = MessagesReadRendering(engine: engine, names: resolved.names, view: view)
         var items: [SearchHitItem] = []
-        for (hit, recipients) in zip(hits, participants) {
+        for hit in hits {
             let renderedMessage = renderer.makeMessage(
                 hit.message, includeSender: true, attachmentWarnings: &attachmentWarnings
             )
             items.append(SearchHitItem(
                 conversationId: hit.conversation.id, conversationTitle: hit.conversation.title,
-                participants: recipients.map { $0.named(names[$0.handle]) },
+                participants: view == .full ? renderer.participants(hit.conversation, messages: [hit.message]) : nil,
                 message: renderedMessage
             ))
         }
-        return items
+        return (items, resolved.access)
     }
 }

@@ -44,7 +44,7 @@ struct UnifiedMessagesHostAcceptanceTests {
         #expect(writeEngine.isSendInFlight)
         writeEngine.releaseSend()
         let writeOut = try await slowWrite
-        #expect(readOut.exitCode == .success && writeOut.exitCode == .success)
+        #expect(readOut.resolvedExitCode == .success && writeOut.resolvedExitCode == .success)
         #expect(secondary.launchCount == 1 && coordinator.isSecondaryActive)
         #expect(contacts.enumerateCallCount <= 1)
         try await coordinator.shutdown()

@@ -2,8 +2,7 @@ import Foundation
 import SmithCore
 
 /// Structured Write Receipt item emitted in `results[]` for Messages write commands.
-public struct WriteReceiptItem: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = ["markedRead", "retrySafe", "created", "wasRunning"]
+public struct WriteReceiptItem: Codable, Sendable, Equatable {
     public let conversationId: String?
     public let status: String
     public let retrySafe: Bool?
@@ -117,24 +116,18 @@ public struct MessagesNewOptions: Sendable, Equatable {
     }
 }
 
-/// Output returned by Messages write commands carrying envelope metadata, receipts, and exit code.
-public struct MessagesWriteOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable, SmithRenderablePage {
-    public let meta: SmithMeta
-    public let results: [Item]
-    public let exitCode: SmithExitCode
+/// The page every Messages write returns: receipts in `results`, exit `5` when any is uncertain or failed.
+public typealias MessagesWritePage = SmithPage<EmptyOutcomeExtras, WriteReceiptItem>
 
-    public init(
-        meta: SmithMeta,
-        results: [Item],
-        exitCode: SmithExitCode = .success
-    ) {
-        self.meta = meta
-        self.results = results
-        self.exitCode = exitCode
-    }
+/// What a write knows about itself before it renders: its verb (for hints) and whether it only previewed.
+struct MessagesWriteMeta: Sendable {
+    let command: String
+    let dryRun: Bool
+}
 
-    public func renderOutcomePage() throws -> PermissionHostOneShotResult {
-        let json = try SmithJSON.encodeToString(SmithResponseEnvelope(meta: meta, results: results))
-        return PermissionHostOneShotResult(exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8))
+extension SmithPage where Extras == EmptyOutcomeExtras {
+    /// A write page: `partialFailure` is any uncertain, failed, or not-sent receipt and exits `5` with `results`.
+    init(meta: MessagesWriteMeta, results: [Item], partialFailure: Bool = false) {
+        self.init(outcome: SmithOutcome(dryRun: meta.dryRun), results: results, hasBatchPartialFailure: partialFailure)
     }
 }

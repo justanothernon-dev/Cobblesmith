@@ -95,4 +95,13 @@ struct OutputTokenBudgetTests {
             "Expected authorize <=60% of \(Baseline.authorizeBytes) bytes, got \(authBytes)"
         )
     }
+
+    @Test("messages owe summary meets the post-cutover byte ceiling (>=65% reduction)")
+    func messagesOweMeetsPostCutoverCeiling() throws {
+        let bytes = try SmithRenderer.renderList(MessagesFixtures.owePage(view: .summary)).stdout.count
+        #expect(
+            bytes * 100 <= Baseline.messagesOweBytes * 35,
+            "Expected messages owe <=35% of \(Baseline.messagesOweBytes) bytes, got \(bytes)"
+        )
+    }
 }

@@ -15,3 +15,7 @@ Cobblesmith supplies Messages operations and a single passive live event stream 
 
 - `cobble messages watch` writes one compact JSON event per line to stdout (emitting a `ready` frame carrying `highWaterRowId` after any `--after-rowid` replay frames and startup warnings, before live events) and stores zero watch state on disk.
 - Live events are treated as low-latency notifications rather than a durable replay log; consumers combine `--after-rowid` (new rows) with timestamped history reads (edits, unsends, and unread changes) to recover cleanly across downtime.
+
+## Changelog
+
+- 2026-12-05: `cobble messages watch` adopts the shared Message shapes from the CLI output contract (ADR 0012). `message.upserted` and `message.updated` carry the Message with `from` (`handle`, `name`, `isSelf` when true) and grouped `reactions` (`count`, `emoji`, `senders`); `reaction.upserted` and `reaction.deleted` carry `reaction: {emoji, sender}`; only `conversation.updated` keeps `participants`. Frames are encoded with the same Foundation `JSONEncoder` as every other command, so default-false Message flags are omitted while `unread`, `muted` and `pinned` keep a meaningful `false` on `conversation.updated`. The frame grammar, the nine event types, `--after-rowid` replay and the consumer-owned state decision are unchanged, and `watch` has no `--view` flag.

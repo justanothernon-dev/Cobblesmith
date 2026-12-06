@@ -36,13 +36,36 @@ struct SchemaContractTests {
             let output = try SchemaFixtures.calendarService().calendars()
             return try SmithJSON.encodeToString(SmithEnvelope(meta: output.meta, results: output.results), full: true)
         },
-        Case(schema: ["messages", "unread"]) {
-            let item = ConversationReadItem(
-                id: "iMessage;-;+14155550188", type: "single", unread: true, unreadCount: 1,
-                participants: [MessageParticipant(handle: "+14155550188", name: "Sample Person")]
+        Case(schema: ["messages", "owe"], view: .summary) { try MessagesFixtures.oweJSON(view: .summary) },
+        Case(schema: ["messages", "owe"], view: .full) { try MessagesFixtures.oweJSON(view: .full) },
+        Case(schema: ["messages", "unread"]) { try MessagesFixtures.oweJSON(view: .summary) },
+        Case(schema: ["messages", "thread"], view: .full) { try MessagesFixtures.oweJSON(view: .full) },
+        Case(schema: ["messages", "mark-read"]) {
+            let page = SmithPage(
+                results: [WriteReceiptItem(conversationId: "iMessage;-;+14155550188", status: "uncertain",
+                                           retrySafe: false, markedRead: false, warning: "mark_read_unconfirmed")],
+                hasBatchPartialFailure: true
             )
-            let meta = SmithMeta(command: "messages unread", contactsAccess: "granted", automatedHidden: 0)
-            return try SmithJSON.encodeToString(SmithResponseEnvelope(meta: meta, results: [item]), full: true)
+            return try #require(String(data: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+        },
+        Case(schema: ["messages", "watch"]) {
+            #"{"conversationId":"c1","highWaterRowId":10,"contactsAccess":"granted","replayed":0,"#
+                + #""timestamp":"2026-12-05T14:00:00Z","type":"ready"}"#
+        },
+        Case(schema: ["messages", "watch"]) {
+            #"{"conversationId":"c1","message":{"at":"2026-12-05T14:00:00Z","#
+                + #""from":{"handle":"+14155550188","name":"Sample Person"},"id":"m1","#
+                + #""reactions":[{"count":1,"emoji":"😂","senders":["Sample Person"]}],"text":"hi"},"#
+                + #""rowId":11,"timestamp":"2026-12-05T14:00:00Z","type":"message.upserted"}"#
+        },
+        Case(schema: ["messages", "watch"]) {
+            #"{"conversationId":"c1","messageId":"m1","#
+                + #""reaction":{"emoji":"👍","sender":{"handle":"+14155550188","name":"Sample Person"}},"#
+                + #""timestamp":"2026-12-05T14:00:00Z","type":"reaction.upserted"}"#
+        },
+        Case(schema: ["messages", "watch"]) {
+            #"{"conversationId":"c1","muted":false,"participants":[{"handle":"+14155550188"}],"pinned":false,"#
+                + #""timestamp":"2026-12-05T14:00:00Z","type":"conversation.updated","unread":true}"#
         },
         Case(schema: ["doctor"], view: .summary) {
             let report = try DoctorService(
@@ -131,6 +154,45 @@ struct SchemaContractTests {
         let meta = try SchemaFixtures.calendarService().today().meta
         #expect(!meta.calendarsRead.isEmpty)
         #expect(!meta.calendarsSkipped.isEmpty)
+    }
+}
+
+/// Invented 26-member untitled group with two speakers and three identical Reactions.
+enum MessagesFixtures {
+    static func oweItem(view: OutputView) -> ConversationReadItem {
+        let first = MessageParticipant(handle: "+14155551001", name: "Member 01")
+        let second = MessageParticipant(handle: "+14155551002", name: "Member 02")
+        let attachment = MessageAttachmentItem(
+            id: "att-101", type: "file", path: view == .full ? "/tmp/agenda.pdf" : nil,
+            mime: view == .full ? "application/pdf" : nil, fileName: "agenda.pdf",
+            fileSize: view == .full ? 184_320 : nil
+        )
+        let turns = [
+            MessageTurn(from: first, messages: [MessageItem(
+                id: "msg-201", timestamp: "2026-12-05T14:10:00Z",
+                text: "Are we still on for the Friday dinner reservation?", attachments: [attachment],
+                reactions: [MessageReactionGroup(
+                    count: 3, emoji: "😂", senders: ["Member 02", "Member 03", "Member 04"]
+                )]
+            )]),
+            MessageTurn(from: second, messages: [MessageItem(
+                id: "msg-202", timestamp: "2026-12-05T14:12:00Z", text: "Yes, table for six at 7:30 PM works for me."
+            )])
+        ]
+        let everyone = view == .full ? [first, second] : nil
+        return ConversationReadItem(
+            id: "iMessage;+;chat900001", type: "group", label: "Member 02, Member 01, Member 03",
+            participantCount: 26, latestMessageId: "msg-202", unread: true, unreadCount: 2,
+            participants: everyone, turns: turns
+        )
+    }
+
+    static func owePage(view: OutputView) -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
+        SmithPage(extras: MessagesOutcomeExtras(), results: [oweItem(view: view)])
+    }
+
+    static func oweJSON(view: OutputView) throws -> String {
+        try #require(String(data: try SmithRenderer.renderList(owePage(view: view)).stdout, encoding: .utf8))
     }
 }
 
