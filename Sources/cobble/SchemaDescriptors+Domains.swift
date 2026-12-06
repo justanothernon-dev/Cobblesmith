@@ -5,17 +5,17 @@ extension SchemaCatalog {
     // MARK: - Messages Targets
 
     static var messagesTargets: [SchemaTargetDescriptor] {
-        let conversationVerbs = ["unread", "recent", "owe", "thread"]
         let writeVerbs = [
             "send", "new", "reply", "react", "unreact", "edit", "undo-send",
             "mark-read", "mark-unread", "mute", "unmute", "notify-anyway"
         ]
-        let reads = conversationVerbs.map { verb in
+        let reads = ["unread", "recent", "owe", "thread"].map { verb in
             SchemaTargetDescriptor(
                 id: "messages.\(verb)",
                 kind: "command",
                 title: "cobble messages \(verb) Output",
-                build: { messagesReadSchema(verb: verb) }
+                defaultView: verb == "thread" ? .full : .summary,
+                build: { messagesReadSchema(verb: verb, view: $0) }
             )
         }
         let searchAndWho = [
@@ -23,12 +23,14 @@ extension SchemaCatalog {
                 id: "messages.search",
                 kind: "command",
                 title: "cobble messages search Output",
+                defaultView: .summary,
                 build: messagesSearchSchema
             ),
             SchemaTargetDescriptor(
                 id: "messages.who",
                 kind: "command",
                 title: "cobble messages who Output",
+                defaultView: .summary,
                 build: messagesWhoSchema
             )
         ]
@@ -49,18 +51,52 @@ extension SchemaCatalog {
         return reads + searchAndWho + writes + [watch]
     }
 
-    private static var messageItemSchema: JSONValue {
+    private static var messagesOutcomeExtras: [String: JSONValue] {
+        [
+            "automatedHidden": SchemaBuilder.integer("Automated Conversations hidden (emitted only when above 0)."),
+            "contactsAccess": SchemaBuilder.string("Contacts access when not granted (omitted when granted).")
+        ]
+    }
+
+    private static func messageAttachmentSchema(view: OutputView) -> JSONValue {
+        var properties: [String: JSONValue] = [
+            "id": SchemaBuilder.string(),
+            "type": SchemaBuilder.string(),
+            "fileName": SchemaBuilder.string(),
+            "voiceNote": SchemaBuilder.boolean(defaultFalse: true),
+            "loading": SchemaBuilder.boolean(defaultFalse: true)
+        ]
+        if view == .full {
+            properties["path"] = SchemaBuilder.string("Local file path.")
+            properties["mime"] = SchemaBuilder.string()
+            properties["fileSize"] = SchemaBuilder.integer()
+        }
+        return SchemaBuilder.object(properties: properties, required: ["id", "type"])
+    }
+
+    private static var reactionGroupSchema: JSONValue {
+        SchemaBuilder.object(
+            properties: [
+                "count": SchemaBuilder.integer(),
+                "emoji": SchemaBuilder.string(),
+                "senders": SchemaBuilder.array(items: SchemaBuilder.string("Sender name, or Handle when unnamed."))
+            ],
+            required: ["count", "emoji", "senders"]
+        )
+    }
+
+    private static func messageItemSchema(view: OutputView) -> JSONValue {
         SchemaBuilder.object(
             properties: [
                 "id": SchemaBuilder.string(),
                 "at": SchemaBuilder.string(),
-                "sender": SchemaBuilder.string(),
+                "from": participantItemSchema,
                 "text": SchemaBuilder.string(),
                 "threadRootId": SchemaBuilder.string(),
                 "editedAt": SchemaBuilder.string(),
                 "isDeleted": SchemaBuilder.boolean(defaultFalse: true),
-                "attachments": SchemaBuilder.array(items: SchemaBuilder.anyObject(), defaultEmpty: true),
-                "reactions": SchemaBuilder.array(items: SchemaBuilder.anyObject(), defaultEmpty: true)
+                "attachments": SchemaBuilder.array(items: messageAttachmentSchema(view: view), defaultEmpty: true),
+                "reactions": SchemaBuilder.array(items: reactionGroupSchema, defaultEmpty: true)
             ],
             required: ["id", "at"]
         )
@@ -77,74 +113,82 @@ extension SchemaCatalog {
         )
     }
 
-    private static func messagesReadSchema(verb: String) -> JSONValue {
+    private static func participantsProperty(view: OutputView) -> [String: JSONValue] {
+        view == .full
+            ? ["participants": SchemaBuilder.array(items: participantItemSchema, description: "Every member.")]
+            : [:]
+    }
+
+    private static func messagesReadSchema(verb: String, view: OutputView) -> JSONValue {
         let turn = SchemaBuilder.object(
             properties: [
-                "sender": SchemaBuilder.string(),
-                "at": SchemaBuilder.string(),
-                "messages": SchemaBuilder.array(items: messageItemSchema)
+                "from": participantItemSchema,
+                "messages": SchemaBuilder.array(items: messageItemSchema(view: view))
             ],
-            required: ["sender", "at", "messages"]
+            required: ["from", "messages"]
         )
-        let item = SchemaBuilder.object(
-            properties: [
-                "id": SchemaBuilder.string("Conversation GUID."),
-                "type": SchemaBuilder.string("dm or group."),
-                "title": SchemaBuilder.string(),
-                "unread": SchemaBuilder.boolean(defaultFalse: true),
-                "unreadCount": SchemaBuilder.integer(),
-                "markedUnread": SchemaBuilder.boolean(defaultFalse: true),
-                "reactionOnly": SchemaBuilder.boolean(defaultFalse: true),
-                "automated": SchemaBuilder.boolean(defaultFalse: true),
-                "windowEmpty": SchemaBuilder.boolean(defaultFalse: true),
-                "participants": SchemaBuilder.array(items: participantItemSchema, defaultEmpty: true),
-                "turns": SchemaBuilder.array(items: turn)
-            ],
-            required: ["id", "type", "turns"]
-        )
-        return SchemaBuilder.envelope(
+        var properties: [String: JSONValue] = [
+            "id": SchemaBuilder.string("Conversation GUID."),
+            "type": SchemaBuilder.string("single or group."),
+            "title": SchemaBuilder.string("Real custom title only."),
+            "label": SchemaBuilder.string("Derived name list for an untitled group."),
+            "participantCount": SchemaBuilder.integer("Members including self."),
+            "latestMessageId": SchemaBuilder.string("Newest Message ID, ready for reply, react, or --expect-latest."),
+            "unread": SchemaBuilder.boolean(defaultFalse: true),
+            "unreadCount": SchemaBuilder.integer(),
+            "markedUnread": SchemaBuilder.boolean(defaultFalse: true),
+            "reactionOnly": SchemaBuilder.boolean(defaultFalse: true),
+            "automated": SchemaBuilder.boolean(defaultFalse: true),
+            "windowEmpty": SchemaBuilder.boolean(defaultFalse: true),
+            "turns": SchemaBuilder.array(items: turn),
+            "error": SchemaBuilder.anyObject()
+        ]
+        properties.merge(participantsProperty(view: view)) { $1 }
+        let item = SchemaBuilder.object(properties: properties, required: ["id", "type", "participantCount", "turns"])
+        return SchemaBuilder.listResponse(
             id: "messages.\(verb)",
             title: "cobble messages \(verb) Output",
-            description: "Messages read envelope for cobble messages \(verb).",
+            description: "Messages read response for cobble messages \(verb) (\(view.rawValue) view).",
+            outcomeExtras: messagesOutcomeExtras,
             item: item
         )
     }
 
-    private static func messagesSearchSchema() -> JSONValue {
-        let item = SchemaBuilder.object(
-            properties: [
-                "conversationId": SchemaBuilder.string(),
-                "conversationTitle": SchemaBuilder.string(),
-                "participants": SchemaBuilder.array(items: participantItemSchema, defaultEmpty: true),
-                "message": messageItemSchema
-            ],
-            required: ["conversationId", "message"]
-        )
-        return SchemaBuilder.envelope(
+    private static func messagesSearchSchema(view: OutputView) -> JSONValue {
+        var properties: [String: JSONValue] = [
+            "conversationId": SchemaBuilder.string(),
+            "conversationTitle": SchemaBuilder.string(),
+            "message": messageItemSchema(view: view)
+        ]
+        properties.merge(participantsProperty(view: view)) { $1 }
+        let item = SchemaBuilder.object(properties: properties, required: ["conversationId", "message"])
+        return SchemaBuilder.listResponse(
             id: "messages.search",
             title: "cobble messages search Output",
-            description: "Matching Message hits returned by cobble messages search.",
+            description: "Matching Message hits returned by cobble messages search (\(view.rawValue) view).",
+            outcomeExtras: messagesOutcomeExtras,
             item: item
         )
     }
 
-    private static func messagesWhoSchema() -> JSONValue {
-        let item = SchemaBuilder.object(
-            properties: [
-                "id": SchemaBuilder.string(),
-                "type": SchemaBuilder.string(),
-                "title": SchemaBuilder.string(),
-                "participants": SchemaBuilder.array(items: participantItemSchema, defaultEmpty: true),
-                "lastMessageAt": SchemaBuilder.string(),
-                "unread": SchemaBuilder.boolean(defaultFalse: true),
-                "error": SchemaBuilder.anyObject()
-            ],
-            required: ["id", "type"]
-        )
-        return SchemaBuilder.envelope(
+    private static func messagesWhoSchema(view: OutputView) -> JSONValue {
+        var properties: [String: JSONValue] = [
+            "id": SchemaBuilder.string(),
+            "type": SchemaBuilder.string(),
+            "title": SchemaBuilder.string(),
+            "label": SchemaBuilder.string("Derived name list for an untitled group."),
+            "participantCount": SchemaBuilder.integer("Members including self."),
+            "lastMessageAt": SchemaBuilder.string(),
+            "unread": SchemaBuilder.boolean(defaultFalse: true),
+            "error": SchemaBuilder.anyObject()
+        ]
+        properties.merge(participantsProperty(view: view)) { $1 }
+        let item = SchemaBuilder.object(properties: properties, required: ["id", "type", "participantCount"])
+        return SchemaBuilder.listResponse(
             id: "messages.who",
             title: "cobble messages who Output",
-            description: "Conversation summaries matching a Contact Card or Handle.",
+            description: "Conversation summaries matching a Contact Card or Handle (\(view.rawValue) view).",
+            outcomeExtras: messagesOutcomeExtras,
             item: item
         )
     }
@@ -155,30 +199,36 @@ extension SchemaCatalog {
                 "conversationId": SchemaBuilder.string(),
                 "status": SchemaBuilder.string(),
                 "sentMessageId": SchemaBuilder.string(),
-                "messageId": SchemaBuilder.string(),
-                "markedRead": SchemaBuilder.boolean(),
-                "muted": SchemaBuilder.boolean(),
-                "unmuted": SchemaBuilder.boolean(),
-                "retrySafe": SchemaBuilder.boolean(),
-                "created": SchemaBuilder.boolean(),
-                "wasRunning": SchemaBuilder.boolean(),
+                "targetMessageId": SchemaBuilder.string(),
+                "threadRootId": SchemaBuilder.string(),
+                "markedRead": SchemaBuilder.boolean("Kept when false: the unread badge was not cleared."),
+                "retrySafe": SchemaBuilder.boolean("Kept when false: do not retry blindly."),
+                "created": SchemaBuilder.boolean("Kept when false: an existing Conversation was used."),
                 "warning": SchemaBuilder.string(),
                 "hint": SchemaBuilder.string(),
-                "nextCommand": SchemaBuilder.string()
+                "nextCommand": SchemaBuilder.string(),
+                "itemKind": SchemaBuilder.string(),
+                "error": SchemaBuilder.anyObject(),
+                "candidates": SchemaBuilder.array(items: SchemaBuilder.anyObject())
             ],
             required: ["status"],
             additionalProperties: .bool(true)
         )
-        return SchemaBuilder.envelope(
+        return SchemaBuilder.listResponse(
             id: "messages.\(verb)",
             title: "cobble messages \(verb) Output",
-            description: "Write receipt envelope for cobble messages \(verb).",
+            description: "Write receipts for cobble messages \(verb); "
+                + "exit 5 with results when any receipt is uncertain or failed.",
             item: item
         )
     }
 
     private static func messagesWatchFrameSchema() -> JSONValue {
-        SchemaBuilder.document(
+        let reaction = SchemaBuilder.object(
+            properties: ["emoji": SchemaBuilder.string(), "sender": participantItemSchema],
+            required: ["emoji", "sender"]
+        )
+        return SchemaBuilder.document(
             id: "messages.watch",
             title: "cobble messages watch Frame",
             description: "NDJSON event frame emitted by cobble messages watch.",
@@ -196,9 +246,17 @@ extension SchemaCatalog {
                 "code": SchemaBuilder.string(),
                 "messageId": SchemaBuilder.string(),
                 "title": SchemaBuilder.string(),
-                "unread": SchemaBuilder.boolean(),
-                "muted": SchemaBuilder.boolean(),
-                "pinned": SchemaBuilder.boolean()
+                "unread": SchemaBuilder.boolean("Kept when false on conversation.updated."),
+                "muted": SchemaBuilder.boolean("Kept when false on conversation.updated."),
+                "pinned": SchemaBuilder.boolean("Kept when false on conversation.updated."),
+                "message": .object(["description": .string(
+                    "Message item on message.upserted/updated (id, at, from, text, reactions, attachments); "
+                        + "explanation text on warning."
+                )]),
+                "reaction": reaction,
+                "participants": SchemaBuilder.array(
+                    items: participantItemSchema, description: "Only on conversation.updated."
+                )
             ],
             required: ["type", "timestamp"],
             additionalProperties: .bool(true)

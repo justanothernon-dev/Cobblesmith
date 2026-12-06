@@ -5,7 +5,7 @@ description: Reads, searches and watches Apple Messages Conversations, and sends
 
 # Texting
 
-`cobble messages <verb> --help` lists every flag; this file holds what the help leaves out. Each command prints one JSON envelope on stdout: `meta` plus `results` on success, `{"error": {...}}` on a fatal error. `watch` prints one JSON object per line instead.
+`cobble messages <verb> --help` lists every flag; this file holds what the help leaves out. Each command prints one JSON document on stdout: line 1 opens it with any non-default run keys (`nextCursor`, `warnings`, `automatedHidden`, `contactsAccess` when not `granted`, `dryRun` when true) before `"results":[`, then one item per line. A fatal error prints `{"error": {...}}` instead. `watch` prints one JSON object per line.
 
 ## Verbs
 
@@ -15,7 +15,15 @@ description: Reads, searches and watches Apple Messages Conversations, and sends
 
 That is the whole surface. For today's activity use `recent --since today`; for the latest Message use `thread <target> --lines 1`. No verb lists Send Later messages or sends at a later time, so tell the user a delayed send has to be arranged outside this CLI.
 
-`unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Use `--include-automated` when looking for a code or business reply. `recent` includes automated senders by default. Use `recent --no-automated` to hide them. A nonzero `meta.automatedHidden` counts hidden Conversations.
+`unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Use `--include-automated` when looking for a code or business reply. `recent` includes automated senders by default. Use `recent --no-automated` to hide them. A line-1 `automatedHidden` counts hidden Conversations (absent when none).
+
+## Reading output
+
+- **Missing keys mean the default.** A missing boolean (`unread`, `markedUnread`, `reactionOnly`, `automated`, `windowEmpty`, `isDeleted`, `voiceNote`, `loading`, `isSelf`) is `false`; a missing `attachments` or `reactions` is empty.
+- **`--view summary|full`.** `owe`, `unread`, `recent`, `search` and `who` default to `summary`: no `participants` list and attachments carry only `id`, `type`, `fileName`, `voiceNote`, `loading`. `thread` defaults to `full`, which adds every member in `participants` and each attachment's `path`, `mime` and `fileSize`. Pass `--view full` on the others when you need a member list or a file path.
+- **Conversations.** `participantCount` counts everyone including the user. `title` appears only when the Conversation has a real title; an untitled group gets a `label` (up to three names, active speakers first, then `+N`). `latestMessageId` is the newest Message, ready for `reply`, `react` or `--expect-latest` without another `thread` read.
+- **Turns and Messages.** Each Turn carries its sender once in `from` (`handle`, `name` when known). Messages outside a Turn (`search` hits, `watch` frames) carry their own `from`. `reactions` are grouped as `{"count", "emoji", "senders"}` with sender names, or Handles when unnamed.
+- **`watch` frames.** `message.*` frames carry the Message with `from` and grouped `reactions`; `reaction.*` frames carry `reaction: {emoji, sender}`; only `conversation.updated` carries `participants`. There is no `--view` on `watch`.
 
 ## Targets and IDs
 
@@ -34,7 +42,7 @@ That is the whole surface. For today's activity use `recent --since today`; for 
 | `5` | Runtime failure or an Uncertain Write | Inspect before any retry (below) |
 | `10` | Ambiguous target | Choose one candidate |
 
-On a read, exit `5` with `meta.partial: true` means some Conversations failed to load (see `meta.warnings`); the other results are still good.
+A read that could only partly cover its source still exits `0`: line 1 carries `warnings` (and `contactsAccess` when Contacts is degraded), and the other results are still good. Exit `5` on a write command means a batch partial failure or an Uncertain Write; its root has `results`, while a fatal error has `error`.
 
 ## Writes
 
@@ -43,12 +51,12 @@ Every write returns a **Write Receipt** per item in `results[]`. Read `status` o
 - `verified`: the write was read back from Messages (for `notify-anyway`, Messages accepted the Focus override action because `chat.db` stores no persisted flag for it). `sentMessageId` is the new Message.
 - `uncertain`: the write reached Messages but could not be proven.
 - `not_sent`: this item was never dispatched, usually because an earlier item stopped the run.
-- `failed`: this target of a multi-target verb (`mark-read`, `mark-unread`, `mute`, `unmute`) failed. Each target has a 15-second timeout. Read its `error` and check the remaining receipts.
+- `failed`: this target of a multi-target verb (`mark-read`, `mark-unread`, `mute`, `unmute`) failed. Each target has a 15-second timeout. Read its `error` and check the remaining receipts. Any `failed` or `uncertain` target exits `5` with every receipt in `results`. A missing `markedRead`, `created` or `retrySafe` is absent, while an explicit `false` is meaningful.
 - `dry_run`: a preview; nothing was dispatched.
 
-**Uncertain Write.** When a write command returns any receipt with `status: "uncertain"` (which exits `5`; partial reads also exit `5` with no write receipts), the Message may already be on the recipient's phone. Run the receipt's `nextCommand` (which shell-quotes Conversation IDs containing `;`, or runs `cobble messages recent` after `new`) and inspect the Conversation before deciding anything. Never retry an Uncertain Write blind: a duplicate text to a real person cannot be reliably taken back. Before concluding an item did not send, confirm the inspection read exited `0` without `meta.partial: true`, pass `--lines 20` or `--all` if newer traffic could push the item past the default two-Turn window, and for `reply` check whether the Message landed on the wrong `threadRootId` (never resend an already-delivered reply; report it to the user instead). Only resend items that a complete exit-`0` read proves are absent.
+**Uncertain Write.** When a write command returns any receipt with `status: "uncertain"` (which exits `5` with `results`), the Message may already be on the recipient's phone. Run the receipt's `nextCommand` (which shell-quotes Conversation IDs containing `;`, or runs `cobble messages recent` after `new`) and inspect the Conversation before deciding anything. Never retry an Uncertain Write blind: a duplicate text to a real person cannot be reliably taken back. Before concluding an item did not send, confirm the inspection read exited `0` with no line-1 `warnings`, pass `--lines 20` or `--all` if newer traffic could push the item past the default two-Turn window, and for `reply` check whether the Message landed on the wrong `threadRootId` (never resend an already-delivered reply; report it to the user instead). Only resend items that a complete exit-`0` read proves are absent.
 
-- **`--dry-run`** resolves the target and returns `dry_run` receipts without dispatching or launching a secondary Messages instance. Use it when the target came from a name or the user has not seen the exact text. `meta.dryRun: true` on a real attempt means the user's config previews by default; pass `--no-dry-run` once they confirm.
+- **`--dry-run`** resolves the target and returns `dry_run` receipts without dispatching or launching a secondary Messages instance. Use it when the target came from a name or the user has not seen the exact text. A line-1 `"dryRun":true` on a real attempt means the user's config previews by default; pass `--no-dry-run` once they confirm.
 - **`--expect-latest <messageId>`** (`send`, `reply`) takes the newest Message you read. If anything incoming arrived after it, the command exits `4` with `new_messages_arrived` and the unseen Messages in `error.newMessages`, and sends nothing. Pass it whenever the draft answers what you read, then re-read and reconsider the draft when it blocks, because the reply may no longer fit.
 - **Ordered send.** `send --file <path> --text A --text B` delivers the file first, then each text in order, as separate Messages with one receipt each. The run stops at the first `uncertain` item and marks the rest `not_sent`.
 - **`reply` sends one item.** `--file` together with `--text` exits `2`; send two `reply` commands, because one threaded reply can carry only one item.
@@ -65,4 +73,4 @@ Cobblesmith works with System Integrity Protection enabled, so actions that woul
 
 ## Contacts access on reads
 
-Reads work without Contacts access and report it in `meta.contactsAccess` (`granted`, `not_determined`, `denied` or `restricted`); `watch` reports it on its `ready` line with a `contacts_degraded` warning. When it is anything but `granted`, participants show as Handles without names, and a name target exits `4` with `contacts_permission_required`. Carry on with Handles or Conversation IDs, and tell the user that running `cobble authorize` in their own interactive terminal restores names (it exits `4` from an agent shell by design).
+Reads work without Contacts access and report it as line-1 `contactsAccess` plus a warning whenever it is not `granted` (`not_determined`, `denied` or `restricted`; absent means granted); `watch` reports it on its `ready` line with a `contacts_degraded` warning. When it is anything but `granted`, participants show as Handles without names, and a name target exits `4` with `contacts_permission_required`. Carry on with Handles or Conversation IDs, and tell the user that running `cobble authorize` in their own interactive terminal restores names (it exits `4` from an agent shell by design).

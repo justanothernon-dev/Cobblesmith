@@ -5,7 +5,7 @@ import SmithIdentity
 extension MessagesReadService {
     public func thread(
         _ options: MessagesThreadOptions
-    ) async throws -> MessagesReadOutput<ConversationReadItem> {
+    ) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         let clock = now()
         let window = try MessageReadWindow(
             since: options.since, before: options.before, cursor: options.cursor, now: clock
@@ -37,20 +37,16 @@ extension MessagesReadService {
             messages.filter { sender.includes($0) && $0.decodeError == nil }
         }.filter { !$0.isEmpty }
         let page = Self.threadPage(turns, limit: limit, all: options.all)
-        let renderer = MessagesReadRendering(engine: engine)
+        let resolved = resolveNames(
+            MessagesReadRendering.handles(loaded.snapshot, messages: page.groups.flatMap { $0 })
+        )
+        let renderer = MessagesReadRendering(engine: engine, names: resolved.names, view: options.view)
         var attachmentWarnings: [String] = []
         let item = renderer.conversation(
             loaded.snapshot, groups: page.groups, error: loaded.error, attachmentWarnings: &attachmentWarnings
         )
-        let names = try participantNames(item.participants)
         let warnings = Self.readWarnings(loaded, messages: withinWindow.filter(sender.includes)) + attachmentWarnings
-        return output(
-            [item.namingParticipants(names)],
-            meta: SmithMeta(
-                command: "messages thread", contactsAccess: contactResolver.authorizationStatus().rawValue,
-                partial: !warnings.isEmpty, warnings: warnings, nextCursor: page.nextCursor
-            )
-        )
+        return readPage([item], nextCursor: page.nextCursor, warnings: warnings, contactsAccess: resolved.access)
     }
 
     private func threadContext(_ options: MessagesThreadOptions, now: Date) throws -> Date? {

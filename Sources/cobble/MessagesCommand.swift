@@ -35,7 +35,7 @@ private struct ThreadRead: CobbleCommand {
     @OptionGroup var arguments: MessagesThread
     var options: CobbleOptions { arguments.options }
     var route: CommandRoute { .messagesRead(self, read) }
-    var read: @Sendable (MessagesReadService) async throws -> MessagesReadOutput<ConversationReadItem> {
+    var read: @Sendable (MessagesReadService) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         arguments.read
     }
 }
@@ -50,7 +50,7 @@ struct MessagesWindowOptions: ParsableArguments {
     @Option(help: "How far back Turns reach (for example 5d, 12h, yesterday, 2026-11-01). Default: 5d.")
     var contextSince: String?
 
-    @Option(help: "Opaque meta.nextCursor value from the previous page.")
+    @Option(help: "Opaque nextCursor value from the previous page.")
     var cursor: String?
 }
 
@@ -62,7 +62,7 @@ enum MessagesReadVerb: String, Sendable {
     func read(
         _ service: MessagesReadService,
         options: MessagesReadOptions
-    ) async throws -> MessagesReadOutput<ConversationReadItem> {
+    ) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         switch self {
         case .unread: try await service.unread(options)
         case .recent: try await service.recent(options)
@@ -78,6 +78,8 @@ struct MessagesUnread: CobbleCommand {
     )
 
     @OptionGroup var options: CobbleOptions
+    @OptionGroup var viewOptions: CobbleViewOptions
+    static let defaultView: OutputView = .summary
     var route: CommandRoute {
         let options = readOptions
         return .messagesRead(self) { try await Self.verb.read($0, options: options) }
@@ -102,7 +104,8 @@ struct MessagesUnread: CobbleCommand {
             includeAutomated: includeAutomated,
             limit: window.limit,
             contextSince: window.contextSince,
-            cursor: window.cursor
+            cursor: window.cursor,
+            view: viewOptions.view ?? Self.defaultView
         )
     }
 }
@@ -114,6 +117,8 @@ struct MessagesRecent: CobbleCommand {
     )
 
     @OptionGroup var options: CobbleOptions
+    @OptionGroup var viewOptions: CobbleViewOptions
+    static let defaultView: OutputView = .summary
     var route: CommandRoute {
         let options = readOptions
         return .messagesRead(self) { try await Self.verb.read($0, options: options) }
@@ -138,7 +143,8 @@ struct MessagesRecent: CobbleCommand {
             since: since,
             before: before,
             contextSince: window.contextSince,
-            cursor: window.cursor
+            cursor: window.cursor,
+            view: viewOptions.view ?? Self.defaultView
         )
     }
 }
@@ -150,6 +156,8 @@ struct MessagesOwe: CobbleCommand {
     )
 
     @OptionGroup var options: CobbleOptions
+    @OptionGroup var viewOptions: CobbleViewOptions
+    static let defaultView: OutputView = .summary
     var route: CommandRoute {
         let options = readOptions
         return .messagesRead(self) { try await Self.verb.read($0, options: options) }
@@ -167,7 +175,8 @@ struct MessagesOwe: CobbleCommand {
             includeAutomated: includeAutomated,
             limit: window.limit,
             contextSince: window.contextSince,
-            cursor: window.cursor
+            cursor: window.cursor,
+            view: viewOptions.view ?? Self.defaultView
         )
     }
 }

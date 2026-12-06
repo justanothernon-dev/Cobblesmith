@@ -16,7 +16,7 @@ struct MessagesExtendedReadsAcceptanceTests {
         let service = ExtendedReadsFixtures.makeThreadService(now: now, contactsStatus: .granted)
 
         let byName = try await service.thread(MessagesThreadOptions(target: "Alex Rivera"))
-        #expect(byName.exitCode == .success)
+        #expect(byName.resolvedExitCode == .success)
         #expect(byName.results.count == 1)
         #expect(byName.results[0].turns.count == 2)
 
@@ -25,7 +25,7 @@ struct MessagesExtendedReadsAcceptanceTests {
         #expect(totalMessages == 1)
 
         let fromMe = try await service.thread(MessagesThreadOptions(target: "+14155550701", all: true, from: "me"))
-        let allFromMe = fromMe.results[0].turns.allSatisfy { $0.sender == "+14155550199" }
+        let allFromMe = fromMe.results[0].turns.allSatisfy { $0.from.handle == "+14155550199" }
         #expect(allFromMe)
 
         let emptyWin = try await service.thread(
@@ -56,14 +56,13 @@ struct MessagesExtendedReadsAcceptanceTests {
         let service = ExtendedReadsFixtures.makeSearchService(now: now, contactsStatus: .denied)
 
         let page1 = try await service.search(MessagesSearchOptions(query: "invoice", limit: 2))
-        #expect(page1.exitCode == .success)
-        #expect(page1.meta.query == "invoice")
-        #expect(page1.meta.contactsAccess == "denied")
+        #expect(page1.resolvedExitCode == .success)
+        #expect(page1.extras.contactsAccess == "denied")
         #expect(page1.results.count == 2)
-        #expect(page1.meta.nextCursor != nil)
+        #expect(page1.outcome.nextCursor != nil)
 
         let page2 = try await service.search(
-            MessagesSearchOptions(query: "invoice", limit: 2, cursor: page1.meta.nextCursor)
+            MessagesSearchOptions(query: "invoice", limit: 2, cursor: page1.outcome.nextCursor)
         )
         let allIDs = page1.results.map(\.message.id) + page2.results.map(\.message.id)
         #expect(allIDs.count == 3)
@@ -71,7 +70,7 @@ struct MessagesExtendedReadsAcceptanceTests {
 
         let mediaOnly = try await service.search(MessagesSearchOptions(query: "invoice", mediaOnly: true))
         #expect(mediaOnly.results.count == 1)
-        #expect(!mediaOnly.results[0].message.attachments.isEmpty)
+        #expect(mediaOnly.results[0].message.attachments?.isEmpty == false)
 
         let scoped = try await service.search(
             MessagesSearchOptions(query: "invoice", inTarget: "iMessage;-;+14155550701", from: "others")
@@ -95,7 +94,7 @@ struct MessagesExtendedReadsAcceptanceTests {
 
         let service = ExtendedReadsFixtures.makeWhoService(sqlStore: sqlStore, contactsStatus: .granted)
         let found = try await service.who(query: "Casey Morgan")
-        #expect(found.exitCode == .success)
+        #expect(found.resolvedExitCode == .success)
         #expect(found.results.count == 30)
 
         do {

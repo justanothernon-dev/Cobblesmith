@@ -5,13 +5,13 @@ import SmithCore
 public struct SearchHitItem: Codable, Sendable, Equatable {
     public let conversationId: String
     public let conversationTitle: String?
-    public let participants: [MessageParticipant]
+    public let participants: [MessageParticipant]?
     public let message: MessageItem
 
     public init(
         conversationId: String,
         conversationTitle: String? = nil,
-        participants: [MessageParticipant] = [],
+        participants: [MessageParticipant]? = nil,
         message: MessageItem
     ) {
         self.conversationId = conversationId
@@ -26,16 +26,20 @@ public struct WhoConversationItem: Codable, Sendable, Equatable {
     public let id: String
     public let type: String
     public let title: String?
-    public let participants: [MessageParticipant]
+    public let label: String?
+    public let participantCount: Int
+    public let participants: [MessageParticipant]?
     public let lastMessageAt: String?
-    public let unread: Bool
+    public let unread: Bool?
     public let error: ConversationInlineError?
 
     public init(
         id: String,
         type: String,
         title: String? = nil,
-        participants: [MessageParticipant] = [],
+        label: String? = nil,
+        participantCount: Int = 0,
+        participants: [MessageParticipant]? = nil,
         lastMessageAt: String? = nil,
         unread: Bool = false,
         error: ConversationInlineError? = nil
@@ -43,9 +47,11 @@ public struct WhoConversationItem: Codable, Sendable, Equatable {
         self.id = id
         self.type = type
         self.title = title
+        self.label = label
+        self.participantCount = participantCount
         self.participants = participants
         self.lastMessageAt = lastMessageAt
-        self.unread = unread
+        self.unread = unread ? true : nil
         self.error = error
     }
 }
@@ -60,6 +66,7 @@ public struct MessagesThreadOptions: Sendable, Equatable {
     public let from: String?
     public let contextSince: String?
     public let cursor: String?
+    public let view: OutputView
 
     public init(
         target: String,
@@ -69,7 +76,8 @@ public struct MessagesThreadOptions: Sendable, Equatable {
         all: Bool = false,
         from: String? = nil,
         contextSince: String? = nil,
-        cursor: String? = nil
+        cursor: String? = nil,
+        view: OutputView = .full
     ) {
         self.target = target
         self.lines = lines
@@ -79,6 +87,7 @@ public struct MessagesThreadOptions: Sendable, Equatable {
         self.from = from
         self.contextSince = contextSince
         self.cursor = cursor
+        self.view = view
     }
 }
 
@@ -92,6 +101,7 @@ public struct MessagesSearchOptions: Sendable, Equatable {
     public let mediaOnly: Bool
     public let limit: Int?
     public let cursor: String?
+    public let view: OutputView
 
     public init(
         query: String,
@@ -101,7 +111,8 @@ public struct MessagesSearchOptions: Sendable, Equatable {
         before: String? = nil,
         mediaOnly: Bool = false,
         limit: Int? = nil,
-        cursor: String? = nil
+        cursor: String? = nil,
+        view: OutputView = .summary
     ) {
         self.query = query
         self.inTarget = inTarget
@@ -111,5 +122,6 @@ public struct MessagesSearchOptions: Sendable, Equatable {
         self.mediaOnly = mediaOnly
         self.limit = limit
         self.cursor = cursor
+        self.view = view
     }
 }

@@ -22,11 +22,11 @@ struct MessagesEngineContractTests {
                                                                 text: "requested", dryRun: false))
         let receipt = try #require(output.results.first)
         if readback == "requested" {
-            #expect(output.exitCode == .success)
+            #expect(output.resolvedExitCode == .success)
             #expect(receipt.status == "verified")
             #expect(receipt.sentMessageId == "out")
         } else {
-            #expect(output.exitCode == .runtimeOrUncertainFailure)
+            #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
             #expect(receipt.status == "uncertain")
             #expect(receipt.retrySafe == false)
         }
@@ -71,7 +71,7 @@ extension MessagesEngineContractTests {
         let engine = IndexedReadFixture(id: chat)
         let service = MessagesReadService(engine: engine, contactResolver: resolver)
         let recent = try await service.recent()
-        #expect(recent.meta.warnings.contains("listing-warning"))
+        #expect((recent.outcome.warnings ?? []).contains("listing-warning"))
         #expect(recent.results.first?.turns.first?.messages.first?.id == "bounded")
         let search = try await service.search(.init(query: "needle", limit: 3))
         #expect(search.results.first?.message.id == "bounded")

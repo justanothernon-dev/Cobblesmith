@@ -3,12 +3,6 @@ import Foundation
 import SmithCore
 import CobbleMessages
 
-private struct SecondaryMessagesErrorEnvelope: Encodable, Sendable, SmithJSONModel {
-    static let preservedFalseKeys: Set<String> = ["local", "retrySafe"]
-    static let preservedEmptyArrayKeys: Set<String> = ["handles"]
-    let error: SmithErrorPayload
-}
-
 struct MessagesWriteFlags: ParsableArguments {
     @Flag(inversion: .prefixedNo, help: "Preview the write without sending.")
     var dryRun: Bool?
@@ -91,34 +85,26 @@ struct WriteInvocation: Sendable {
     let primary: Bool
     let dryRun: Bool
     let markRead: Bool
-    let full: Bool
 
-    init(_ action: WriteAction, flags: MessagesWriteFlags, config: SmithConfig, full: Bool = false) {
+    init(_ action: WriteAction, flags: MessagesWriteFlags, config: SmithConfig) {
         self.action = action
         let envPrimary = ProcessInfo.processInfo.environment["COBBLE_MESSAGES_PRIMARY_INSTANCE"] == "1"
         primary = flags.primaryInstance || config.messages.primaryInstance || envPrimary
         dryRun = flags.dryRun ?? config.messages.defaultDryRun
         markRead = flags.markRead ?? config.messages.autoMarkRead
-        self.full = full
     }
 
     static func errorResult(for error: any Error) -> PermissionHostOneShotResult {
-        let failure = error as? SmithError
-            ?? SmithError(code: "write_host_error", message: error.localizedDescription)
-        let envelope = SecondaryMessagesErrorEnvelope(error: failure.payload)
-        let stdout = (try? SmithJSON.encodeToString(envelope)) ?? "{}"
-        return .init(exitCode: failure.exitCode.rawValue, stdout: Data((stdout + "\n").utf8), stderr: Data())
+        SmithRenderer.renderError(error)
     }
 
     func postDispatchDisconnectResult(_ detail: String) throws -> PermissionHostOneShotResult {
-        let meta = SmithMeta(command: "messages \(action.name)", dryRun: false)
         let hint = "The Permission Host disconnected after receiving this request (\(detail)). "
             + "Inspect Messages before retrying."
-        let receipts = disconnectedReceipts(hint: hint)
-        let envelope = SmithResponseEnvelope(meta: meta, results: receipts)
-        let json = try SmithJSON.encodeToString(envelope, full: full)
-        return .init(exitCode: SmithExitCode.runtimeOrUncertainFailure.rawValue,
-                     stdout: Data((json + "\n").utf8), stderr: Data())
+        let page = SmithPage(
+            results: disconnectedReceipts(hint: hint), hasBatchPartialFailure: true
+        )
+        return try SmithRenderer.renderList(page)
     }
 
     private func disconnectedReceipts(hint: String) -> [WriteReceiptItem] {
@@ -160,7 +146,7 @@ struct WriteInvocation: Sendable {
 
     func execute(_ service: MessagesWriteService, advanced: MessagesAdvancedWriteService) async throws
         -> PermissionHostOneShotResult {
-        let output: MessagesWriteOutput<WriteReceiptItem>
+        let output: MessagesWritePage
         switch action {
         case let .send(target, texts, file, anchor):
             output = try await service.send(.init(target: target, texts: texts, filePath: file, dryRun: dryRun,
@@ -185,8 +171,6 @@ struct WriteInvocation: Sendable {
         case let .notifyAnyway(target):
             output = try await advanced.notifyAnyway(.init(target: target, dryRun: dryRun))
         }
-        let envelope = SmithResponseEnvelope(meta: output.meta, results: output.results)
-        let json = try SmithJSON.encodeToString(envelope, full: full)
-        return .init(exitCode: output.exitCode.rawValue, stdout: Data((json + "\n").utf8), stderr: Data())
+        return try SmithRenderer.renderList(output)
     }
 }

@@ -153,7 +153,7 @@ enum BatchWriteVerb: String, Sendable {
     case unmute
 
     func execute(_ service: MessagesAdvancedWriteService, options: MessagesBatchTargetOptions) async throws
-        -> MessagesWriteOutput<WriteReceiptItem> {
+        -> MessagesWritePage {
         switch self {
         case .markRead: try await service.markRead(options)
         case .markUnread: try await service.markUnread(options)

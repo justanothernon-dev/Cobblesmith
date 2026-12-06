@@ -1,9 +1,49 @@
 import CobbleCalendar
 @testable import CobbleMail
+import CobbleMessages
 import Foundation
 import SmithCore
 import SmithIdentity
 import SmithTestSupport
+
+/// Invented 26-member untitled group with two speakers and three identical Reactions.
+enum MessagesFixtures {
+    static func oweItem(view: OutputView) -> ConversationReadItem {
+        let first = MessageParticipant(handle: "+14155551001", name: "Member 01")
+        let second = MessageParticipant(handle: "+14155551002", name: "Member 02")
+        let attachment = MessageAttachmentItem(
+            id: "att-101", type: "file", path: view == .full ? "/tmp/agenda.pdf" : nil,
+            mime: view == .full ? "application/pdf" : nil, fileName: "agenda.pdf",
+            fileSize: view == .full ? 184_320 : nil
+        )
+        let turns = [
+            MessageTurn(from: first, messages: [MessageItem(
+                id: "msg-201", timestamp: "2026-12-05T14:10:00Z",
+                text: "Are we still on for the Friday dinner reservation?", attachments: [attachment],
+                reactions: [MessageReactionGroup(
+                    count: 3, emoji: "😂", senders: ["Member 02", "Member 03", "Member 04"]
+                )]
+            )]),
+            MessageTurn(from: second, messages: [MessageItem(
+                id: "msg-202", timestamp: "2026-12-05T14:12:00Z", text: "Yes, table for six at 7:30 PM works for me."
+            )])
+        ]
+        let everyone = view == .full ? [first, second] : nil
+        return ConversationReadItem(
+            id: "iMessage;+;chat900001", type: "group", label: "Member 02, Member 01, Member 03",
+            participantCount: 26, latestMessageId: "msg-202", unread: true, unreadCount: 2,
+            participants: everyone, turns: turns
+        )
+    }
+
+    static func owePage(view: OutputView) -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
+        SmithPage(extras: MessagesOutcomeExtras(), results: [oweItem(view: view)])
+    }
+
+    static func oweJSON(view: OutputView) throws -> String {
+        String(bytes: try SmithRenderer.renderList(owePage(view: view)).stdout, encoding: .utf8) ?? ""
+    }
+}
 
 enum SchemaFixtures {
     static let presentMailIndex = MailBodyIndexStatus(

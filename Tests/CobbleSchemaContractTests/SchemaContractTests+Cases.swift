@@ -30,13 +30,38 @@ extension SchemaContractTests {
             let id = try #require(try service.today().results.first?.id)
             return try Self.rendered(service.delete(CalendarDeleteRequest(id: id, dryRun: true)))
         },
-        Case(schema: ["messages", "unread"]) {
-            let item = ConversationReadItem(
-                id: "iMessage;-;+14155550188", type: "single", unread: true, unreadCount: 1,
-                participants: [MessageParticipant(handle: "+14155550188", name: "Sample Person")]
+        Case(schema: ["messages", "owe"], view: .summary) { try MessagesFixtures.oweJSON(view: .summary) },
+        Case(schema: ["messages", "owe"], view: .full) { try MessagesFixtures.oweJSON(view: .full) },
+        Case(schema: ["messages", "unread"]) { try MessagesFixtures.oweJSON(view: .summary) },
+        Case(schema: ["messages", "thread"], view: .full) { try MessagesFixtures.oweJSON(view: .full) },
+        Case(schema: ["messages", "mark-read"]) {
+            let page = SmithPage(
+                results: [WriteReceiptItem(
+                    conversationId: "iMessage;-;+14155550188", status: "uncertain",
+                    retrySafe: false, markedRead: false, warning: "mark_read_unconfirmed"
+                )],
+                hasBatchPartialFailure: true
             )
-            let meta = SmithMeta(command: "messages unread", contactsAccess: "granted", automatedHidden: 0)
-            return try SmithJSON.encodeToString(SmithResponseEnvelope(meta: meta, results: [item]), full: true)
+            return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+        },
+        Case(schema: ["messages", "watch"]) {
+            #"{"conversationId":"c1","highWaterRowId":10,"contactsAccess":"granted","replayed":0,"#
+                + #""timestamp":"2026-12-05T14:00:00Z","type":"ready"}"#
+        },
+        Case(schema: ["messages", "watch"]) {
+            #"{"conversationId":"c1","message":{"at":"2026-12-05T14:00:00Z","#
+                + #""from":{"handle":"+14155550188","name":"Sample Person"},"id":"m1","#
+                + #""reactions":[{"count":1,"emoji":"😂","senders":["Sample Person"]}],"text":"hi"},"#
+                + #""rowId":11,"timestamp":"2026-12-05T14:00:00Z","type":"message.upserted"}"#
+        },
+        Case(schema: ["messages", "watch"]) {
+            #"{"conversationId":"c1","messageId":"m1","#
+                + #""reaction":{"emoji":"👍","sender":{"handle":"+14155550188","name":"Sample Person"}},"#
+                + #""timestamp":"2026-12-05T14:00:00Z","type":"reaction.upserted"}"#
+        },
+        Case(schema: ["messages", "watch"]) {
+            #"{"conversationId":"c1","muted":false,"participants":[{"handle":"+14155550188"}],"pinned":false,"#
+                + #""timestamp":"2026-12-05T14:00:00Z","type":"conversation.updated","unread":true}"#
         },
         Case(schema: ["mail", "search"], view: .summary) {
             try SchemaFixtures.mailResponse(view: .summary)

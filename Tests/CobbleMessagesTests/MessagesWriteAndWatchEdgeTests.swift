@@ -24,7 +24,7 @@ struct MessagesWriteAndWatchEdgeTests {
         let unconfirmed = try await unconfirmedService.createConversation(
             .init(recipients: ["recipient@example.invalid"], text: "Hello")
         )
-        #expect(unconfirmed.exitCode == .runtimeOrUncertainFailure)
+        #expect(unconfirmed.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(unconfirmed.results.first?.status == "uncertain")
         #expect(unconfirmed.results.first?.retrySafe == false)
         #expect(unconfirmed.results.first?.nextCommand == "cobble messages thread '\(chatID)'")
@@ -43,7 +43,7 @@ struct MessagesWriteAndWatchEdgeTests {
         let confirmed = try await confirmedService.createConversation(
             .init(recipients: ["recipient@example.invalid"], text: "Hello")
         )
-        #expect(confirmed.exitCode == .success)
+        #expect(confirmed.resolvedExitCode == .success)
         #expect(confirmed.results.first?.status == "verified")
         #expect(confirmed.results.first?.sentMessageId == "new-out")
         #expect(confirmed.results.first?.created == false)
@@ -157,7 +157,7 @@ struct MessagesWriteAndWatchEdgeTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied))
         )
         let emptyOut = try await emptyService.unread()
-        #expect(emptyOut.meta.contactsAccess == "denied")
+        #expect(emptyOut.extras.contactsAccess == "denied")
     }
 }
 
@@ -180,11 +180,11 @@ extension MessagesWriteAndWatchEdgeTests {
             now: { now }
         )
         let page1 = try await ext.thread(.init(target: chatID, lines: 1))
-        let page2 = try await ext.thread(.init(target: chatID, lines: 1, cursor: page1.meta.nextCursor))
-        let page3 = try await ext.thread(.init(target: chatID, lines: 1, cursor: page2.meta.nextCursor))
+        let page2 = try await ext.thread(.init(target: chatID, lines: 1, cursor: page1.outcome.nextCursor))
+        let page3 = try await ext.thread(.init(target: chatID, lines: 1, cursor: page2.outcome.nextCursor))
         let ids = [page1, page2, page3].flatMap { $0.results.flatMap(\.turns).flatMap(\.messages).map(\.id) }
         #expect(ids == ["M-1_1", "M-1", "M-1_-1"])
-        #expect(page3.meta.nextCursor == nil)
+        #expect(page3.outcome.nextCursor == nil)
 
         // Extreme future/past dates clamp instead of overflowing Int64 nanoseconds.
         let farFuture = try MessagesTimeParser.parse("2500-01-01", now: now)
@@ -204,7 +204,7 @@ extension MessagesWriteAndWatchEdgeTests {
             runtime: FixtureSecondaryMessagesRuntime()
         )
         let batch = try await writeSvc.send(.init(target: chatID, texts: ["One", "Two"]))
-        #expect(batch.exitCode == .permissionOrGuardBlocked)
+        #expect(batch.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(batch.results.map(\.status) == ["verified", "not_sent"])
         #expect(batch.results[0].sentMessageId == "sent-first")
         #expect(batch.results[1].retrySafe == true && batch.results[1].warning == "accessibility_permission_required")
@@ -247,7 +247,7 @@ extension MessagesWriteAndWatchEdgeTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
         )
         let whoOut = try await whoSvc.who(query: "peer@example.invalid")
-        #expect(whoOut.results.first?.error == err && whoOut.exitCode == .runtimeOrUncertainFailure)
+        #expect(whoOut.results.first?.error == err && whoOut.resolvedExitCode == .success)
 
         let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let window = try MessagesReadService.ReadWindow(

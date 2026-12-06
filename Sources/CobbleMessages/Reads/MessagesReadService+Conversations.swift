@@ -6,7 +6,7 @@ extension MessagesReadService {
     /// Longer of the latest 15 unread Conversations and every unread one active within 5 days (all with `--all`).
     public func unread(
         _ options: MessagesReadOptions = MessagesReadOptions()
-    ) async throws -> MessagesReadOutput<ConversationReadItem> {
+    ) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         let window = try ReadWindow(options: options, now: now())
         let listing = try await engine.listConversationsWithWarnings()
         var candidates = Self.newestFirst(listing.conversations, options: options)
@@ -25,16 +25,15 @@ extension MessagesReadService {
         let page = try Self.page(candidates, options: options, defaultLimit: candidates.count)
         let loaded = await load(page.items, window: window)
         return render(
-            loaded, window: window,
-            meta: MetaSeed(command: "messages unread", nextCursor: page.nextCursor, automatedHidden: hidden,
-                           extraWarnings: listing.warnings)
+            loaded, window: window, view: options.view,
+            meta: MetaSeed(nextCursor: page.nextCursor, automatedHidden: hidden, extraWarnings: listing.warnings)
         )
     }
 
     /// Latest read or unread Conversations, optionally bounded by `--since` / `--before`.
     public func recent(
         _ options: MessagesReadOptions = MessagesReadOptions()
-    ) async throws -> MessagesReadOutput<ConversationReadItem> {
+    ) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         let window = try ReadWindow(options: options, now: now())
         let listing = try await engine.listConversationsWithWarnings()
         var candidates = Self.newestFirst(listing.conversations, options: options).filter {
@@ -46,16 +45,16 @@ extension MessagesReadService {
         let page = try Self.page(candidates, options: options, defaultLimit: Self.recentDefaultCount)
         let loaded = await load(page.items, window: window)
         return render(
-            loaded, window: window,
-            meta: MetaSeed(command: "messages recent", nextCursor: page.nextCursor,
-                           automatedHidden: beforeFiltering - candidates.count, extraWarnings: listing.warnings)
+            loaded, window: window, view: options.view,
+            meta: MetaSeed(nextCursor: page.nextCursor, automatedHidden: beforeFiltering - candidates.count,
+                           extraWarnings: listing.warnings)
         )
     }
 
     /// Latest Conversations where another party sent the newest non-reaction Message.
     public func owe(
         _ options: MessagesReadOptions = MessagesReadOptions()
-    ) async throws -> MessagesReadOutput<ConversationReadItem> {
+    ) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         let window = try ReadWindow(options: options, now: now())
         let limit = try Self.resolvedLimit(options, defaultLimit: Self.oweDefaultCount)
         let listing = try await engine.listConversationsWithWarnings()
@@ -81,13 +80,8 @@ extension MessagesReadService {
             }
             owed.append(loaded)
         }
-        let meta = MetaSeed(
-            command: "messages owe",
-            nextCursor: nextCursor,
-            automatedHidden: automatedHidden,
-            extraWarnings: listing.warnings
-        )
-        return render(owed, window: window, meta: meta)
+        let meta = MetaSeed(nextCursor: nextCursor, automatedHidden: automatedHidden, extraWarnings: listing.warnings)
+        return render(owed, window: window, view: options.view, meta: meta)
     }
 }
 
@@ -101,7 +95,6 @@ extension MessagesReadService {
     }
 
     struct MetaSeed {
-        let command: String
         var nextCursor: String?
         var automatedHidden: Int?
         var extraWarnings: [String] = []
@@ -148,46 +141,30 @@ extension MessagesReadService {
     private func render(
         _ loaded: [LoadedConversation],
         window: ReadWindow,
+        view: OutputView,
         meta seed: MetaSeed
-    ) -> MessagesReadOutput<ConversationReadItem> {
-        var attachmentWarnings: [String] = []
-        let drafts = loaded.map { makeItem($0, window: window, attachmentWarnings: &attachmentWarnings) }
-        let handles = SmithDeduplication.deduplicate(drafts.flatMap { $0.participants.map(\.handle) }, by: \.self)
-        let resolutions = (try? contactResolver.resolveHandles(handles)) ?? []
-        var names: [String: String] = [:]
-        for resolution in resolutions {
-            names[resolution.rawHandle] = resolution.contact?.displayName
+    ) -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
+        let grouped = loaded.map { Self.turnGroups($0, window: window) }
+        let handles = zip(loaded, grouped).flatMap { entry, groups in
+            MessagesReadRendering.handles(entry.snapshot, messages: groups.flatMap { $0 })
         }
-        let items = drafts.map { $0.namingParticipants(names) }
+        let resolved = resolveNames(handles)
+        let renderer = MessagesReadRendering(engine: engine, names: resolved.names, view: view)
+        var attachmentWarnings: [String] = []
+        let items = zip(loaded, grouped).map { entry, groups in
+            renderer.conversation(
+                entry.snapshot, groups: groups, error: entry.error, attachmentWarnings: &attachmentWarnings
+            )
+        }
         let warnings = seed.extraWarnings + loaded.compactMap { entry in
             entry.error.map { "Conversation \(entry.snapshot.id) could not be read (\($0.code)): \($0.message)" }
         } + attachmentWarnings
-        let contactsAccess = resolutions.first?.contactsAccess.rawValue
-            ?? contactResolver.authorizationStatus().rawValue
-        let meta = SmithMeta(
-            command: seed.command,
-            contactsAccess: contactsAccess,
-            partial: !warnings.isEmpty,
-            warnings: warnings,
-            nextCursor: seed.nextCursor,
-            automatedHidden: seed.automatedHidden
-        )
-        return MessagesReadOutput(
-            meta: meta,
-            results: items,
-            exitCode: warnings.isEmpty ? .success : .runtimeOrUncertainFailure
-        )
+        return readPage(items, nextCursor: seed.nextCursor, warnings: warnings, contactsAccess: resolved.access,
+                        automatedHidden: seed.automatedHidden)
     }
 
-    private func makeItem(
-        _ loaded: LoadedConversation,
-        window: ReadWindow,
-        attachmentWarnings: inout [String]
-    ) -> ConversationReadItem {
+    private static func turnGroups(_ loaded: LoadedConversation, window: ReadWindow) -> [[EngineMessageSnapshot]] {
         let inWindow = loaded.messages.filter { !$0.isAction && window.contains($0.timestamp) }
-        let groups = Self.groupTurns(inWindow).suffix(Self.defaultTurnCount)
-        return MessagesReadRendering(engine: engine).conversation(
-            loaded.snapshot, groups: Array(groups), error: loaded.error, attachmentWarnings: &attachmentWarnings
-        )
+        return Array(groupTurns(inWindow).suffix(defaultTurnCount))
     }
 }

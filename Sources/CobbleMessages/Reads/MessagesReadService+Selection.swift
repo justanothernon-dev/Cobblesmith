@@ -114,28 +114,3 @@ extension MessagesReadService {
         return turns
     }
 }
-
-extension ConversationReadItem {
-    func namingParticipants(_ names: [String: String]) -> ConversationReadItem {
-        ConversationReadItem(
-            id: id,
-            type: type,
-            title: title,
-            unread: unread,
-            unreadCount: unreadCount,
-            markedUnread: markedUnread,
-            reactionOnly: reactionOnly,
-            automated: automated,
-            windowEmpty: windowEmpty,
-            participants: participants.map { $0.named(names[$0.handle]) },
-            turns: turns,
-            error: error
-        )
-    }
-}
-
-extension MessageParticipant {
-    func named(_ name: String?) -> MessageParticipant {
-        MessageParticipant(handle: handle, name: name, isSelf: isSelf)
-    }
-}

@@ -42,7 +42,7 @@ struct MessagesAdvancedWritesUnitTests {
         try Data("attachment".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         let result = try await service.reply(.init(target: target, messageId: "child", filePath: file.path))
-        #expect(result.exitCode == .success)
+        #expect(result.resolvedExitCode == .success)
         #expect(result.results.first?.sentMessageId == "sent")
         #expect(engine.actionLog == ["sendReply:\(target):root"])
     }
@@ -50,7 +50,7 @@ struct MessagesAdvancedWritesUnitTests {
     @Test func replyPreviewResolvesHandleAndRoot() async throws {
         let (service, engine) = fixture(locked: true, preview: true)
         let result = try await service.reply(.init(target: "FIXTURE@example.invalid", messageId: "child", text: "test"))
-        #expect(result.meta.dryRun == true)
+        #expect(result.outcome.dryRun == true)
         #expect(result.results.first?.threadRootId == "root")
         #expect(result.results.first?.status == "dry_run")
         #expect(engine.actionLog.isEmpty)
@@ -102,7 +102,7 @@ struct MessagesAdvancedWritesUnitTests {
         let (service, _) = fixture(failures: [target: .init(code: "fixture_failure", message: "failed")])
         let options = MessagesBatchTargetOptions(targets: [target, other])
         let output = try await (unmute ? service.unmute(options) : service.markUnread(options))
-        #expect(output.exitCode == .runtimeOrUncertainFailure)
+        #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(output.results.map(\.conversationId) == [target, other])
         #expect(output.results.first?.error?.code == "fixture_failure")
         #expect(output.results.last?.status == "verified")
@@ -111,7 +111,7 @@ struct MessagesAdvancedWritesUnitTests {
     @Test func notifyPreview() async throws {
         let (service, engine) = fixture(locked: true)
         let output = try await service.notifyAnyway(.init(target: target, dryRun: true))
-        #expect(output.exitCode == .success && output.results.first?.status == "dry_run")
+        #expect(output.resolvedExitCode == .success && output.results.first?.status == "dry_run")
         #expect(engine.actionLog.isEmpty)
     }
 
@@ -120,7 +120,7 @@ struct MessagesAdvancedWritesUnitTests {
         for link in [nil, "root"] as [String?] {
             engine.setReplyOutcome(.init(confirmed: false, messageId: "sent", linkedMessageId: link))
             let output = try await service.reply(.init(target: target, messageId: "child", text: "test"))
-            #expect(output.exitCode == .runtimeOrUncertainFailure && output.results.first?.retrySafe == false)
+            #expect(output.resolvedExitCode == .runtimeOrUncertainFailure && output.results.first?.retrySafe == false)
             #expect(output.results.first?.warning == (link == nil ? "reply_thread_mismatch" : "reply_unconfirmed"))
         }
         #expect(engine.actionLog == Array(repeating: "sendReply:\(target):root", count: 2))
@@ -143,7 +143,7 @@ struct MessagesAdvancedWritesUnitTests {
         let (service, engine) = fixture(base: base)
         let result = try await service.reply(.init(target: target, messageId: "child", text: "test"))
         let item = try #require(result.results.first)
-        #expect(result.exitCode == .success && item.status == "verified")
+        #expect(result.resolvedExitCode == .success && item.status == "verified")
         #expect(item.markedRead == false && item.warning != nil)
         #expect(engine.actionLog == ["sendReply:\(target):root", "sendReadReceipt:\(target)"])
     }

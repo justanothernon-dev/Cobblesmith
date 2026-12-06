@@ -1,5 +1,6 @@
 import CobbleCalendar
 @testable import CobbleMail
+import CobbleMessages
 import CobblePhotos
 import Foundation
 import SmithCore
@@ -157,6 +158,15 @@ struct OutputTokenBudgetTests {
         #expect(
             bytes * 100 <= Baseline.photosQueryBytes * 70,
             "Expected photos query <=70% of \(Baseline.photosQueryBytes) bytes, got \(bytes)"
+        )
+    }
+
+    @Test("messages owe summary meets the post-cutover byte ceiling (>=65% reduction)")
+    func messagesOweMeetsPostCutoverCeiling() throws {
+        let bytes = try SmithRenderer.renderList(MessagesFixtures.owePage(view: .summary)).stdout.count
+        #expect(
+            bytes * 100 <= Baseline.messagesOweBytes * 35,
+            "Expected messages owe <=35% of \(Baseline.messagesOweBytes) bytes, got \(bytes)"
         )
     }
 }
