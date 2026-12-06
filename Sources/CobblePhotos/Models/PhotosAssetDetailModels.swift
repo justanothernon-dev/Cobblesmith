@@ -72,11 +72,7 @@ public struct PhotoExportedFaceCrop: Codable, Sendable, Equatable {
 }
 
 /// Named Person or unnamed Face Cluster returned by `cobble photos people`.
-public struct PhotoPersonInfo: Codable, Sendable, Equatable, Identifiable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = [
-        "isSystemLibrary", "isFavorite", "isNamed", "degraded", "downloadedFromCloud"
-    ]
-    public static let preservedEmptyArrayKeys: Set<String> = ["results", "sampleAssetIds", "exportedCrops"]
+public struct PhotoPersonInfo: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let displayName: String
     public let fullName: String?

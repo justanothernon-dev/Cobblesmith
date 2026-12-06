@@ -52,7 +52,8 @@ struct OrphanReclamationCoreTests {
 
         #expect(healthy.healthy)
         #expect(healthy.diagnostic([Int32].self, forKey: "mockOrphans") == [])
-        let json = try SmithJSON.encodeToString(healthy, preservingFalseFor: ["healthy"])
+        let data = try SmithRenderer.renderSingleton(healthy).stdout
+        let json = String(bytes: data, encoding: .utf8) ?? ""
         #expect(!json.contains("mockOrphans"))
     }
 

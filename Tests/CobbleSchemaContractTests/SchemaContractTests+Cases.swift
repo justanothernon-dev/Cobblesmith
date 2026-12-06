@@ -175,7 +175,24 @@ extension SchemaContractTests {
             ]])
             return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
         }
-    ] + contactsCases + remindersCases
+    ] + contactsCases + remindersCases + transcriptionCases
+}
+
+extension SchemaContractTests {
+    private static var transcriptionCases: [Case] {
+        OutputView.allCases.flatMap { view in
+            [
+                Case(schema: ["memos", "list"], view: view) { SchemaFixtures.memoRows(view: view) },
+                Case(schema: ["memos", "search"], view: view) { SchemaFixtures.memoRows(view: view) },
+                Case(schema: ["memos", "transcript"], view: view) { SchemaFixtures.memoTranscript(view: view) },
+                Case(schema: ["memos", "export"], view: view) { SchemaFixtures.memoExport },
+                Case(schema: ["transcribe"], view: view) { SchemaFixtures.transcribeBatch(view: view) }
+            ]
+        } + [
+            Case(schema: ["memos", "transcript"]) { SchemaFixtures.memoTranscript(view: .full) },
+            Case(schema: ["transcribe"]) { SchemaFixtures.transcribeBatch(view: .summary) }
+        ]
+    }
 
     private static var remindersCases: [Case] {
         [

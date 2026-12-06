@@ -16,7 +16,7 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 
 Both install routes deliver the Shipped Skills `calendar`, `contacts`, `mail`, `photos`, `reminders`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
 
-`cobble messages unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Pass `--include-automated` to include all senders. `recent` includes them by default and accepts `--no-automated`. The response includes `meta.automatedHidden` when at least one Conversation was hidden.
+`cobble messages unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Pass `--include-automated` to include all senders. `recent` includes them by default and accepts `--no-automated`. The response includes a top-level `automatedHidden` count when at least one Conversation was hidden.
 
 `mark-read`, `mark-unread`, `mute` and `unmute` have a 15-second per-target timeout and continue after a target times out. Use `cobble stop-host` to stop the warm Permission Host early (`cobble stop-host --force` for a wedged host and its secondary Messages instances). Add `--restart-messages` to quit and reopen primary Messages.app.
 
@@ -71,14 +71,19 @@ cobble scope list
 cobble scope revoke agent-triage
 ```
 
-Commands emit compact plain JSON by default (preserving domain-meaningful `false` booleans and empty arrays declared on each `SmithJSONModel`). Pass `--full` on any command to include all `false` booleans and empty collections explicitly, or inspect JSON Schema Draft 2020-12 definitions with `cobble schema`:
+Lists, lookups, and writes emit one JSON document with top-level `results` and one item per line. Fields such as `warnings` and `nextCursor` appear at the top level when present. Commands such as `doctor` and `mail index status` emit a single flat JSON object. `messages watch` emits one JSON object per frame.
+
+Use `--view summary` or `--view full` on commands with detail views. Absent fields follow the defaults documented by `cobble schema`. Explicit `false` and empty strings carry information, such as unavailable local audio and a silent recording.
+
+A batch that has failed items exits `5` with per-item results. A fatal error returns a top-level `error` object. On exit `5`, check which key is present before retrying.
 
 ```bash
-cobble doctor --full
+cobble doctor --view full
 cobble schema --list
 cobble schema config
 cobble schema scopes
 cobble schema doctor
+cobble schema memos transcript --view summary
 ```
 
 ## Read Mail
@@ -106,7 +111,7 @@ cobble reminders lists
 cobble reminders create --title "Review stage plot" --list "Projects" --due tomorrow --tag ops --url "https://example.com/plot" --dry-run
 ```
 
-Reads return canonical 36-character uppercase UUIDs, inline `notes` up to 500 characters, and inline open `subtasks`. Pass `--dry-run` on `create`, `update`, `move`, or container commands to inspect resolved containers and `changes` before saving.
+Reads return canonical 36-character uppercase UUIDs. Summary responses clip `notes` to 500 characters and report `openSubtaskCount` when available. Use `--view full` for full notes and inline `subtasks`. Pass `--dry-run` on `create`, `update`, `move`, or container commands to inspect resolved containers and `changes` before saving.
 
 ## Read Calendar and Contacts
 
@@ -134,34 +139,40 @@ cobble photos import ./incoming --album "Review" --dry-run
 
 Reads need Full Disk Access. Use `libraries --search-root` to discover Photo Libraries and `libraries --library <path>` to inspect a specific bundle. `query`, `get`, `albums`, `people`, and `duplicates` also accept `--library`. `export`, `import`, `edit`, `album`, and `people --export-crops` need Photos Read/Write access and Full Disk Access to verify the System Photo Library. There is no `delete`; gather candidates in a user Album and delete them in Apple Photos. See `cobble photos --help` for subcommands.
 
-`query` includes all asset scopes by default. Use `--scope` for one scope, `--shared` for Shared Album and syndicated assets, or `--no-shared` for personal assets. `--min-bytes` and `--max-bytes` are inclusive and skip assets of unknown size. `--sort size` lists the largest originals first. Pass `meta.nextCursor` to `--cursor` with the same options for the next page.
+`query` includes all asset scopes by default. Use `--scope` for one scope, `--shared` for Shared Album and syndicated assets, or `--no-shared` for personal assets. `--min-bytes` and `--max-bytes` are inclusive and skip assets of unknown size. `--sort size` lists the largest originals first. Pass the top-level `nextCursor` to `--cursor` with the same options for the next page.
 
 `duplicates` groups visible personal Media Assets by matching original size, dimensions, media kind, and video duration. `--verify-hash` confirms byte equality by hashing local originals, and `--include-perceptual` adds uncovered near-duplicate groups Apple Photos records without double-counting exact matches. The byte total covers every matching group, including those beyond `--limit` (`--all` returns them).
 
 `cobble photos people` lists named Persons by default. Add `--include-unnamed` (both named and unnamed) or `--unnamed-only` (Face Clusters only) with `--min-faces 3 --samples 2` to list recurring unnamed Face Clusters with representative Media Asset IDs, then pass a cluster UUID to `query --person <uuid>`. Face detections in `get <id>` include `clusterId` when Photos has grouped the face.
 
-Add `--export-crops ./crops` to save deduplicated face crops from the verified System Photo Library. Offline, it skips degraded local thumbnails and reports any sample shortfall in `meta.warnings`. `--download` allows iCloud downloads, `--timeout` sets the per-preview limit, and `--include-context` saves the full preview beside each crop.
+Add `--export-crops ./crops` to save deduplicated face crops from the verified System Photo Library. Offline, it skips degraded local thumbnails and reports any sample shortfall in top-level `warnings`. `--download` allows iCloud downloads, `--timeout` sets the per-preview limit, and `--include-context` saves the full preview beside each crop.
 
 ## Transcribe audio and video
 
 ```bash
 cobble transcribe recording.m4a
+cobble transcribe recording.m4a --view full --words
 cobble transcribe --diarize --format srt --out-dir ./captions interview.mov conversation.m4a
 cobble transcribe --memo 42
 ```
 
 `cobble transcribe` accepts macOS-supported audio and video files (including WAV, M4A, MP3, FLAC, CAF, QTA, MP4, and MOV) and runs Parakeet Ultra on-device. Local files require no macOS privacy grants. The `--memo` example uses a recording ID and shares the Voice Memos permissions below. The first run downloads the models it needs. See `cobble transcribe --help` for output formats and model options.
 
+Inline output defaults to `summary`. Use `--view full` for timed `segments` and `--words` for word-level timestamps in either view. Caption exports and cached transcripts retain the segments in either view.
+
 ## Browse and export Voice Memos
 
 ```bash
 cobble memos list --limit 20
 cobble memos search "meeting"
-cobble memos transcript 42
+cobble memos list --all --view full
+cobble memos transcript 42 --view summary
 cobble memos export 42 --out ./recording.m4a
 ```
 
-`memos transcript` reads Apple's embedded transcript, tagged `apple_tsrp`. Transcript and export accept a recording ID or UUID. Download iCloud-only recordings in Voice Memos before using commands that need their audio. Voice Memos commands require Full Disk Access for `Cobblesmith.app`, or for the calling terminal with `--direct`. See `cobble memos --help` for subcommands.
+`memos list` and `memos search` return up to 25 recordings by default. Use `--limit` to change the cap or `--all` for all matches. Use `--view full` to include `uniqueId` when available.
+
+`memos transcript` reads Apple's embedded transcript, tagged `apple_tsrp`. It defaults to `full` with timed `segments`. The summary view gives you the transcript text without segments. Transcript and export accept a recording ID or UUID. Download iCloud-only recordings in Voice Memos before using commands that need their audio. Voice Memos commands require Full Disk Access for `Cobblesmith.app`, or for the calling terminal with `--direct`. See `cobble memos --help` for subcommands.
 
 ## Development
 

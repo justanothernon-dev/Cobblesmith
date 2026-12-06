@@ -40,13 +40,10 @@ struct MessagesCoreReadsUnitTests {
         #expect(error?.exitCode == .usageError)
     }
 
-    @Test("Listed empty arrays survive encoding while unlisted empties, nulls and false are omitted")
+    @Test("Empty turns survive encoding alongside omitted participants and flags")
     func emptyArrayPreservation() throws {
-        let item = ConversationReadItem(id: "chat-1", type: "single", participants: [], turns: [])
-        let data = try SmithJSON.encode(
-            SmithResponseEnvelope(meta: SmithMeta(command: "test"), results: [item]),
-            preservingEmptyArraysFor: ["turns"]
-        )
+        let item = ConversationReadItem(id: "chat-1", type: "single", turns: [])
+        let data = try SmithRenderer.renderList(SmithPage(results: [item])).stdout
         let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let first = (root?["results"] as? [[String: Any]])?.first
         #expect((first?["turns"] as? [Any])?.isEmpty == true)

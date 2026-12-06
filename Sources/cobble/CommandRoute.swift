@@ -123,34 +123,6 @@ extension CobbleCommand {
     ) throws -> PermissionHostOneShotResult {
         try SmithRenderer.renderSingleton(value, exitCode: exitCode)
     }
-
-    func render<Meta, Item>(
-        meta: Meta, results: [Item], exitCode: SmithExitCode
-    ) throws -> PermissionHostOneShotResult where Meta: Encodable & Sendable, Item: Encodable & Sendable {
-        let json = try SmithJSON.encodeToString(SmithEnvelope(meta: meta, results: results), full: false)
-        return PermissionHostOneShotResult(
-            exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8), stderr: Data()
-        )
-    }
-
-    func response<Item: Encodable & Sendable>(
-        _ results: [Item],
-        commandName: String? = nil,
-        contactsAccess: ContactsAccessStatus? = nil,
-        partialFailure: Bool = false
-    ) throws -> PermissionHostOneShotResult {
-        let meta = SmithMeta(
-            command: commandName ?? Self.configuration.commandName ?? "cobble",
-            version: SmithCore.version,
-            commit: SmithCore.buildCommit,
-            contactsAccess: contactsAccess?.rawValue,
-            partialFailure: partialFailure
-        )
-        let envelope = SmithResponseEnvelope(meta: meta, results: results)
-        let output = try SmithJSON.encodeToString(envelope, full: false)
-        let exitCode = partialFailure ? SmithExitCode.genericFailure.rawValue : SmithExitCode.success.rawValue
-        return PermissionHostOneShotResult(exitCode: exitCode, stdout: Data((output + "\n").utf8), stderr: Data())
-    }
 }
 
 extension CobbleStreamingCommand {

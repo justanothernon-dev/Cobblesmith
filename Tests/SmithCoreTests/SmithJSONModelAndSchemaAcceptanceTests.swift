@@ -3,52 +3,13 @@ import SmithCore
 import SmithTestSupport
 import Testing
 
-@Suite("SmithJSON Model Rules, --full Flag, and Draft 2020-12 Schema Acceptance")
-struct SmithJSONModelAndSchemaAcceptanceTests {
+@Suite("Native JSON Encoding, Output Views, and Draft 2020-12 Schema Acceptance")
+struct JSONEncodingAndSchemaAcceptanceTests {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-    }
-
-    private struct SampleDiagnosticItem: Encodable, Sendable, SmithJSONModel {
-        static let preservedFalseKeys: Set<String> = ["healthy", "retrySafe"]
-        static let preservedEmptyArrayKeys: Set<String> = ["turns"]
-
-        let healthy: Bool
-        let retrySafe: Bool
-        let optionalFlag: Bool
-        let turns: [String]
-        let extraTags: [String]
-        let emptyNote: String
-    }
-
-    @Test("SmithJSON encodes model-owned preserved rules and removes manual call-site key lists")
-    func modelOwnedPreservationRulesAndZeroCallSiteKeyLists() throws {
-        let sample = SampleDiagnosticItem(
-            healthy: false,
-            retrySafe: false,
-            optionalFlag: false,
-            turns: [],
-            extraTags: [],
-            emptyNote: ""
-       )
-        let envelope = SmithResponseEnvelope(meta: SmithMeta(command: "sample.check"), results: [sample])
-        let compact = try SmithJSON.encodeToString(envelope)
-        #expect(compact.contains("\"healthy\":false"))
-        #expect(compact.contains("\"retrySafe\":false"))
-        #expect(compact.contains("\"turns\":[]"))
-        #expect(!compact.contains("optionalFlag"))
-        #expect(!compact.contains("extraTags"))
-        #expect(!compact.contains("emptyNote"))
-
-        let fullJSON = try SmithJSON.encodeToString(envelope, full: true)
-        #expect(fullJSON.contains("\"optionalFlag\":false"))
-        #expect(fullJSON.contains("\"extraTags\":[]"))
-        #expect(fullJSON.contains("\"warnings\":[]"))
-
-        try assertZeroCallSitePreservationLists()
     }
 
     @Test("CLI doctor defaults to flat summary view and expands metadata under --view full")
@@ -113,19 +74,6 @@ struct SmithJSONModelAndSchemaAcceptanceTests {
 
         let unknown = try await TestCLI.runIsolated(binary, ["schema", "nonexistent-target"], home: home)
         #expect(unknown.exitCode != 0 && unknown.stdout.contains("\"error\""))
-    }
-
-    private func assertZeroCallSitePreservationLists() throws {
-        let sourcesURL = repoRoot.appendingPathComponent("Sources", isDirectory: true)
-        let enumerator = FileManager.default.enumerator(at: sourcesURL, includingPropertiesForKeys: nil)
-        let bannedCallSites = ["preservingFalseFor:", "preservingEmptyArraysFor:", "preservingEmptyFor:"]
-        while let fileURL = enumerator?.nextObject() as? URL {
-            guard fileURL.pathExtension == "swift", fileURL.lastPathComponent != "SmithJSON.swift",
-                  let text = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
-            for token in bannedCallSites {
-                #expect(!text.contains(token), "Found manual \(token) in \(fileURL.lastPathComponent)")
-            }
-        }
     }
 
     private func locateCobbleBinary() async throws -> URL {

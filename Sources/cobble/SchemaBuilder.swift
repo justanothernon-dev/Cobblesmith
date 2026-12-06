@@ -106,25 +106,6 @@ enum SchemaBuilder {
         )
     }
 
-    static func envelope(
-        id: String,
-        title: String,
-        description: String,
-        meta: JSONValue = smithMetaSchema(),
-        item: JSONValue
-    ) -> JSONValue {
-        document(
-            id: id,
-            title: title,
-            description: description,
-            properties: [
-                "meta": meta,
-                "results": .object(["type": .string("array"), "items": item])
-            ],
-            required: ["meta", "results"]
-        )
-    }
-
     static func object(
         properties: [String: JSONValue],
         required: [String] = [],
@@ -177,24 +158,5 @@ enum SchemaBuilder {
 
     static func anyObject() -> JSONValue {
         object(properties: [:], additionalProperties: .bool(true))
-    }
-
-    static func smithMetaSchema() -> JSONValue {
-        object(
-            properties: [
-                "command": string("Executed command name."),
-                "version": string("Cobblesmith CLI version."),
-                "commit": string("Build commit identifier."),
-                "contactsAccess": string("Observed Contacts privacy grant."),
-                "partial": boolean("Whether results are partial.", defaultFalse: true),
-                "partialFailure": boolean("Whether one or more batch items failed.", defaultFalse: true),
-                "warnings": array(items: string(), description: "Non-fatal warnings.", defaultEmpty: true),
-                "nextCursor": string("Opaque pagination cursor."),
-                "automatedHidden": integer("Count of hidden automated items."),
-                "query": string("Normalized query string."),
-                "dryRun": boolean("Whether the command ran in preview mode.", defaultFalse: true)
-            ],
-            required: ["command"]
-        )
     }
 }

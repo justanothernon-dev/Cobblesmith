@@ -67,7 +67,7 @@ struct DiarizationUnitTests {
         let result = try await TranscriptionService(engine: engine, temporaryRoot: directory).transcribeFile(at: url)
         #expect(engine.recordedConfigurations == [.init(), .init()])
         #expect(result.text == output.text)
-        #expect(result.segments == [segment])
+        #expect(result.segments == nil)
         #expect(result.words == nil)
     }
 

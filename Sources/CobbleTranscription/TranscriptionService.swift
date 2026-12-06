@@ -106,7 +106,7 @@ public struct TranscriptionService: Sendable {
             // Not an identifier: fall through to title search.
         }
         let needle = normalize(trimmed)
-        let matches = try await store.listRecordings(filter: VoiceMemoListFilter(query: trimmed))
+        let matches = try await store.listRecordings(filter: VoiceMemoListFilter(all: true, query: trimmed))
             .filter { normalize($0.title).contains(needle) }
         let exact = matches.filter { normalize($0.title) == needle }
         let chosen = exact.isEmpty ? matches : exact
@@ -160,6 +160,8 @@ public struct TranscriptionService: Sendable {
             return (raw, staged.startOffset)
         }
         let shifted = Self.applyingStartOffset(startOffset, to: output)
+        let spills = !options.inline && shifted.text.count > options.spillThreshold
+        let includesSegments = options.view == .full || targets != nil || spills
         let item = TranscriptionResultItem(
             file: url.path,
             memoId: memo?.id,
@@ -167,14 +169,14 @@ public struct TranscriptionService: Sendable {
             text: shifted.text,
             duration: shifted.duration,
             characters: shifted.text.count,
-            segments: shifted.segments,
+            segments: includesSegments ? shifted.segments : nil,
             words: options.includeWords ? shifted.words : nil
         )
         if let targets {
             let written = try TranscriptExporter.write(item, to: targets, protectedRoots: protectedRoots)
             return receipt(for: item, saved: written)
         }
-        if !options.inline, shifted.text.count > options.spillThreshold {
+        if spills {
             let directory = options.cacheDirectoryURL ?? TranscriptExporter.defaultCacheDirectoryURL()
             let spilled = try TranscriptExporter.spill(
                 item, source: url, directory: directory, protectedRoots: protectedRoots

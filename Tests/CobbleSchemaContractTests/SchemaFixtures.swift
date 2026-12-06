@@ -46,6 +46,37 @@ enum MessagesFixtures {
 }
 
 enum SchemaFixtures {
+    private static let silentSegments = #""segments":[{"start":0,"end":1,"text":""}]"#
+
+    static func memoRows(view: OutputView) -> String {
+        let detail = view == .full ? #","uniqueId":"10000000-0000-4000-8000-000000000001""# : ""
+        return """
+        {"results":[{"id":"42","title":"Field recording","local":false,"hasEmbeddedTranscript":false\(detail)}]}
+        """
+    }
+
+    static func memoTranscript(view: OutputView) -> String {
+        let detail = view == .full ? "," + silentSegments : ""
+        return """
+        {"results":[{"id":"42","source":"apple_tsrp","locale":"en_US","text":"","characters":0\(detail)}]}
+        """
+    }
+
+    static let memoExport = """
+    {"results":[{"id":"42","saved":"./field.m4a","bytes":1024,"mimeType":"audio/mp4"}]}
+    """
+
+    static func transcribeBatch(view: OutputView) -> String {
+        let detail = view == .full ? "," + silentSegments : ""
+        return """
+        {"results":[
+        {"file":"./silent.wav","text":"","duration":1,"characters":0,"words":[]\(detail)},
+        {"file":"./field.m4a","saved":["./field.srt"],"duration":10,"characters":64},
+        {"file":"./unknown.mkv","error":{"code":"unsupported_media","message":"Unsupported media.","retrySafe":false}}
+        ]}
+        """
+    }
+
     static let presentMailIndex = MailBodyIndexStatus(
         present: true, storeVersion: "V10", watermarkRowId: 42, pendingCount: 0
     )

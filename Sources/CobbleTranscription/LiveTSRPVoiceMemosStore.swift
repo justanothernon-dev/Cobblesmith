@@ -14,7 +14,7 @@ public struct LiveTSRPVoiceMemosStore: VoiceMemosStore {
 
     public func listRecordings(filter: VoiceMemoListFilter) async throws -> [VoiceMemoRecord] {
         do {
-            let limit = filter.limit ?? Int.max
+            let limit = filter.all ? Int.max : (filter.limit ?? Int.max)
             guard limit > 0 else { throw VoiceMemosError.invalidLimit(limit) }
             let queryMatchesUntitled = filter.query.map { query in
                 let needle = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
