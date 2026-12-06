@@ -53,7 +53,7 @@ struct WarmCalendarCacheAcceptanceTests {
         let id = try #require(service.search(query: "Design Sync").results.first?.id)
         let detail = try #require(service.get(id: id).results.first)
 
-        #expect(detail.attendees.first?.contactId == "contact-a")
+        #expect(detail.attendees?.first?.contactId == "contact-a")
         #expect(contacts.enumerateCallCount == 1)
         #expect(contacts.targetedEmailLookups.isEmpty)
     }

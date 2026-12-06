@@ -218,7 +218,8 @@ extension SchemaCatalog {
                 id: "calendar.\(verb)",
                 kind: "command",
                 title: "cobble calendar \(verb) Output",
-                build: { calendarSchema(verb: verb) }
+                defaultView: verb == "get" ? .full : .summary,
+                build: { calendarSchema(verb: verb, view: $0) }
             )
         }
         let contacts = contactsVerbs.map { verb in
@@ -232,51 +233,109 @@ extension SchemaCatalog {
         return calendar + contacts
     }
 
-    private static func calendarSchema(verb: String) -> JSONValue {
-        let isWrite = ["create", "update", "delete"].contains(verb)
-        let meta = SchemaBuilder.object(
+    private static func calendarSchema(verb: String, view: OutputView) -> JSONValue {
+        let calendarRef = SchemaBuilder.object(
             properties: [
-                "command": SchemaBuilder.string(),
-                "complete": SchemaBuilder.boolean(),
-                "partial": SchemaBuilder.boolean(defaultFalse: true),
-                "calendarsRead": SchemaBuilder.array(items: SchemaBuilder.object(
-                    properties: [
-                        "id": SchemaBuilder.string(),
-                        "title": SchemaBuilder.string(),
-                        "source": SchemaBuilder.string("Calendar Source.")
-                    ],
-                    required: ["id", "title", "source"]
-                )),
-                "calendarsSkipped": SchemaBuilder.array(items: SchemaBuilder.object(
+                "id": SchemaBuilder.string(),
+                "title": SchemaBuilder.string(),
+                "source": SchemaBuilder.string("Calendar Source.")
+            ],
+            required: ["id", "title", "source"]
+        )
+        let extras: [String: JSONValue] = [
+            "window": SchemaBuilder.object(
+                properties: ["from": SchemaBuilder.string(), "to": SchemaBuilder.string()],
+                required: ["from", "to"],
+                description: "Searched window on windowed reads."
+            ),
+            "calendarsRead": SchemaBuilder.array(
+                items: calendarRef,
+                description: "Calendars read; present only when a Calendar failed to load or with --view full."
+            ),
+            "calendarsSkipped": SchemaBuilder.array(
+                items: SchemaBuilder.object(
                     properties: [
                         "title": SchemaBuilder.string(),
                         "source": SchemaBuilder.string("Calendar Source."),
                         "reason": SchemaBuilder.string()
                     ],
                     required: ["title", "reason"]
-                )),
-                "warnings": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
-                "dryRun": SchemaBuilder.boolean(defaultFalse: true)
-            ],
-            required: isWrite ? ["command"] : ["command", "calendarsRead", "calendarsSkipped"],
-            additionalProperties: .bool(true)
-        )
-        let item = SchemaBuilder.object(
-            properties: [
-                "id": SchemaBuilder.string(),
-                "title": SchemaBuilder.string(),
-                "writable": SchemaBuilder.boolean(),
-                "deleted": SchemaBuilder.boolean()
-            ],
-            additionalProperties: .bool(true)
-        )
-        return SchemaBuilder.envelope(
+                ),
+                description: "Calendars not read, with the reason. Omitted when none."
+            )
+        ]
+        return SchemaBuilder.listResponse(
             id: "calendar.\(verb)",
             title: "cobble calendar \(verb) Output",
-            description: "Calendar response envelope for cobble calendar \(verb).",
-            meta: meta,
-            item: item
+            description: "Calendar response for cobble calendar \(verb) (\(view.rawValue) view).",
+            outcomeExtras: extras,
+            item: calendarItemSchema(verb: verb, view: view)
         )
+    }
+
+    private static func calendarItemSchema(verb: String, view: OutputView) -> JSONValue {
+        let full = view == .full
+        switch verb {
+        case "calendars":
+            return SchemaBuilder.object(
+                properties: [
+                    "id": SchemaBuilder.string(), "title": SchemaBuilder.string(),
+                    "source": SchemaBuilder.string("Calendar Source."), "sourceIdentifier": SchemaBuilder.string(),
+                    "writable": SchemaBuilder.boolean(), "type": SchemaBuilder.string(),
+                    "colorHex": SchemaBuilder.string(), "isDefault": SchemaBuilder.boolean("True only for the default.")
+                ],
+                required: ["id", "title", "source", "writable", "type"],
+                additionalProperties: .bool(false)
+            )
+        case "create", "update", "delete":
+            return SchemaBuilder.object(
+                properties: [
+                    "action": SchemaBuilder.string(), "dryRun": SchemaBuilder.boolean(),
+                    "deleted": SchemaBuilder.boolean("Present on delete receipts."),
+                    "span": SchemaBuilder.string(), "calendar": SchemaBuilder.string(),
+                    "calendarId": SchemaBuilder.string(), "source": SchemaBuilder.string(),
+                    "start": SchemaBuilder.string(), "end": SchemaBuilder.string(),
+                    "startWeekday": SchemaBuilder.string(), "endWeekday": SchemaBuilder.string(),
+                    "event": SchemaBuilder.anyObject(),
+                    "changes": SchemaBuilder.array(items: SchemaBuilder.anyObject()),
+                    "existingAttendees": SchemaBuilder.array(items: SchemaBuilder.anyObject())
+                ],
+                required: ["action", "dryRun", "calendar", "calendarId", "source", "changes", "existingAttendees"],
+                additionalProperties: .bool(false)
+            )
+        default:
+            return calendarEventSchema(isDetail: verb == "get", full: full)
+        }
+    }
+
+    private static func calendarEventSchema(isDetail: Bool, full: Bool) -> JSONValue {
+        var properties: [String: JSONValue] = [
+            "id": SchemaBuilder.string(), "title": SchemaBuilder.string(),
+            "start": SchemaBuilder.string(), "end": SchemaBuilder.string(),
+            "allDay": SchemaBuilder.boolean("True only for all-day Events."),
+            "calendar": SchemaBuilder.string(), "source": SchemaBuilder.string("Calendar Source."),
+            "location": SchemaBuilder.string(),
+            "isRecurring": SchemaBuilder.boolean("True only for recurring Events.")
+        ]
+        var required = ["id", "title", "start", "end", "calendar", "source"]
+        if isDetail {
+            properties["recurrence"] = SchemaBuilder.anyObject()
+            properties["organizer"] = SchemaBuilder.anyObject()
+            properties["alarms"] = SchemaBuilder.array(items: SchemaBuilder.anyObject())
+            properties["attendees"] = SchemaBuilder.array(items: SchemaBuilder.anyObject())
+        } else {
+            properties["attendeeCount"] = SchemaBuilder.integer("Present only when the Event has attendees.")
+        }
+        if isDetail || full {
+            properties["calendarId"] = SchemaBuilder.string()
+            properties["availability"] = SchemaBuilder.string()
+            required.append("calendarId")
+        }
+        if full {
+            properties["notes"] = SchemaBuilder.string()
+            properties["url"] = SchemaBuilder.string()
+        }
+        return SchemaBuilder.object(properties: properties, required: required, additionalProperties: .bool(false))
     }
 
     private static func contactsSchema(verb: String) -> JSONValue {

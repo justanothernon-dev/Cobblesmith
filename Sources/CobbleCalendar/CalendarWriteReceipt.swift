@@ -1,4 +1,5 @@
 import Foundation
+import SmithCore
 
 extension CalendarService {
     func writeReceipt(
@@ -21,10 +22,7 @@ extension CalendarService {
             existingAttendees: before?.attendees ?? []
         )
         return CalendarWriteOutput(
-            meta: CalendarMeta(
-                command: "calendar \(action)", calendarsAccess: "granted", complete: true, dryRun: dryRun
-            ),
-            results: [receipt]
+            outcome: SmithOutcome(dryRun: dryRun), extras: CalendarOutcomeExtras(), results: [receipt]
         )
     }
 

@@ -24,61 +24,55 @@ public struct CalendarService: Sendable {
         self.now = now
     }
 
-    public func calendars() throws -> CalendarReadOutput<CalendarInfo> {
+    public func calendars() throws -> CalendarPage<CalendarInfo> {
         try store.authorizationStatus().requireFullAccess()
         let inventory = try calendarInventory()
-        return CalendarReadOutput(
-            meta: CalendarMeta(
-                command: "calendar calendars", calendarsAccess: CalendarsAccessStatus.granted.rawValue,
-                calendarsRead: inventory.map(\.coverage), complete: true
-            ),
-            results: inventory
-        )
+        return CalendarPage(extras: CalendarOutcomeExtras(), results: inventory)
     }
 
     public func events(
         from startValue: String,
         to endValue: String,
         options: CalendarReadOptions = CalendarReadOptions()
-    ) throws -> CalendarReadOutput<CalendarEventSummary> {
+    ) throws -> CalendarPage<CalendarEventSummary> {
         let start = try CalendarReadWindow.parse(startValue, in: calendar).date
         let end = try CalendarReadWindow.parse(endValue, in: calendar)
         let window = try makeWindow(start: start, end: end)
-        return try list("events", window: window, options: options)
+        return try list(window: window, options: options)
     }
 
     public func today(
         options: CalendarReadOptions = CalendarReadOptions()
-    ) throws -> CalendarReadOutput<CalendarEventSummary> {
-        try list("today", window: dayWindow(from: 0, to: 1), options: options)
+    ) throws -> CalendarPage<CalendarEventSummary> {
+        try list(window: dayWindow(from: 0, to: 1), options: options)
     }
 
     public func tomorrow(
         options: CalendarReadOptions = CalendarReadOptions()
-    ) throws -> CalendarReadOutput<CalendarEventSummary> {
-        try list("tomorrow", window: dayWindow(from: 1, to: 2), options: options)
+    ) throws -> CalendarPage<CalendarEventSummary> {
+        try list(window: dayWindow(from: 1, to: 2), options: options)
     }
 
     public func week(
         options: CalendarReadOptions = CalendarReadOptions()
-    ) throws -> CalendarReadOutput<CalendarEventSummary> {
-        try list("week", window: dayWindow(from: 0, to: 7), options: options)
+    ) throws -> CalendarPage<CalendarEventSummary> {
+        try list(window: dayWindow(from: 0, to: 7), options: options)
     }
 
     public func next(
         days: Int,
         options: CalendarReadOptions = CalendarReadOptions()
-    ) throws -> CalendarReadOutput<CalendarEventSummary> {
+    ) throws -> CalendarPage<CalendarEventSummary> {
         guard days >= 1 else { throw usageError("The number of days must be at least 1.") }
-        return try list("next", window: dayWindow(from: 0, to: days), options: options)
+        return try list(window: dayWindow(from: 0, to: days), options: options)
     }
 
     public func past(
         days: Int,
         options: CalendarReadOptions = CalendarReadOptions()
-    ) throws -> CalendarReadOutput<CalendarEventSummary> {
+    ) throws -> CalendarPage<CalendarEventSummary> {
         guard days >= 1 else { throw usageError("The number of days must be at least 1.") }
-        return try list("past", window: dayWindow(from: -days, to: 0), options: options)
+        return try list(window: dayWindow(from: -days, to: 0), options: options)
     }
 
     public func search(
@@ -86,7 +80,7 @@ public struct CalendarService: Sendable {
         from startValue: String? = nil,
         to endValue: String? = nil,
         options: CalendarReadOptions = CalendarReadOptions()
-    ) throws -> CalendarReadOutput<CalendarEventSummary> {
+    ) throws -> CalendarPage<CalendarEventSummary> {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw usageError("Enter a non-blank search query.")
         }
@@ -100,20 +94,20 @@ public struct CalendarService: Sendable {
         guard window.end <= maximum else {
             throw usageError("Search windows may cover at most four years.")
         }
-        return try list("search", window: window, options: options, query: query)
+        return try list(window: window, options: options, query: query)
     }
 
-    public func get(id: String) throws -> CalendarReadOutput<CalendarEventDetail> {
+    public func get(id: String, view: OutputView = .full) throws -> CalendarPage<CalendarEventDetail> {
         try store.authorizationStatus().requireFullAccess()
         let record = try OccurrenceResolver(store: store).resolve(id)
         let contacts = resolveAttendees(record.attendees)
-        return CalendarReadOutput(
-            meta: CalendarMeta(
-                command: "calendar get", calendarsAccess: CalendarsAccessStatus.granted.rawValue,
-                contactsAccess: contacts.access.rawValue, calendarsRead: [record.coverage], complete: true,
-                warnings: contacts.warnings
-            ),
-            results: [detail(record, attendees: contacts.attendees)]
+        var warnings = contacts.warnings
+        if contacts.access != .granted, record.attendees.contains(where: { $0.email != nil }) {
+            warnings.append("Contacts access is \(contacts.access.rawValue); attendees were not matched to Contacts.")
+        }
+        return CalendarPage(
+            outcome: SmithOutcome(warnings: warnings), extras: CalendarOutcomeExtras(),
+            results: [detail(record, attendees: contacts.attendees, view: view)]
         )
     }
 
@@ -148,8 +142,8 @@ public struct CalendarService: Sendable {
     }
 
     private func list(
-        _ command: String, window: CalendarReadWindow, options: CalendarReadOptions, query: String? = nil
-    ) throws -> CalendarReadOutput<CalendarEventSummary> {
+        window: CalendarReadWindow, options: CalendarReadOptions, query: String? = nil
+    ) throws -> CalendarPage<CalendarEventSummary> {
         let limit = options.limit ?? 25
         guard limit >= 1 else { throw usageError("--limit must be at least 1.") }
         let cursor = try options.cursor.map(CalendarCursor.init(token:))
@@ -173,16 +167,14 @@ public struct CalendarService: Sendable {
             events.filter { window.contains($0) && Self.matches($0, query: query) },
             after: cursor, limit: options.all ? nil : limit
         )
-        let complete = selection.failures.isEmpty
-        return CalendarReadOutput(
-            meta: CalendarMeta(
-                command: "calendar \(command)", calendarsAccess: CalendarsAccessStatus.granted.rawValue,
-                window: window.metadata(in: timeZone), calendarsRead: read, calendarsSkipped: selection.skipped,
-                complete: complete, partial: !complete, warnings: warnings,
-                nextCursor: try page.next?.token(), query: query
+        let skipped = selection.skipped + loaded.skipped
+        let showRead = options.view == .full || !selection.failures.isEmpty
+        return CalendarPage(
+            outcome: SmithOutcome(nextCursor: try page.next?.token(), warnings: warnings),
+            extras: CalendarOutcomeExtras(
+                window: window.metadata(in: timeZone), calendarsSkipped: skipped, calendarsRead: showRead ? read : nil
             ),
-            results: page.events.map { summary($0.event, id: $0.cursor.id, includeNotes: options.includeNotes) },
-            exitCode: complete ? .success : .runtimeOrUncertainFailure
+            results: page.events.map { summary($0.event, id: $0.cursor.id, view: options.view) }
         )
     }
 
@@ -193,16 +185,16 @@ public struct CalendarService: Sendable {
             .contains(where: matchesText) || event.attendees.contains { matchesText($0.name) || matchesText($0.email) }
     }
 
-    private func summary(_ event: CalendarEventRecord, id: String? = nil, includeNotes: Bool) -> CalendarEventSummary {
-        CalendarEventSummary(
+    private func summary(_ event: CalendarEventRecord, id: String? = nil, view: OutputView) -> CalendarEventSummary {
+        let full = view == .full
+        return CalendarEventSummary(
             id: id ?? OccurrenceResolver.id(for: event), title: event.title,
             start: CalendarReadWindow.timestamp(event.startDate, in: timeZone),
             end: CalendarReadWindow.timestamp(event.endDate, in: timeZone),
-            allDay: event.allDay, calendar: event.calendarTitle, calendarId: event.calendarId, source: event.source,
-            location: event.location, availability: event.availability?.rawValue,
+            allDay: event.allDay, calendar: event.calendarTitle, calendarId: full ? event.calendarId : nil,
+            source: event.source, location: event.location, availability: full ? event.availability?.rawValue : nil,
             isRecurring: event.canonicalOccurrenceStart != nil,
-            attendeeCount: event.attendees.isEmpty ? nil : event.attendees.count, url: event.url,
-            notes: includeNotes ? event.notes : nil
+            attendeeCount: event.attendees.count, url: full ? event.url : nil, notes: full ? event.notes : nil
         )
     }
 
@@ -238,14 +230,18 @@ public struct CalendarService: Sendable {
         }
     }
 
-    func detail(_ record: CalendarEventRecord, attendees: [CalendarParticipant]) -> CalendarEventDetail {
-        let item = summary(record, includeNotes: true)
+    func detail(
+        _ record: CalendarEventRecord, attendees: [CalendarParticipant], view: OutputView = .full
+    ) -> CalendarEventDetail {
+        let full = view == .full
         return CalendarEventDetail(
-            id: item.id, title: item.title, start: item.start, end: item.end, allDay: item.allDay,
-            calendar: item.calendar, calendarId: item.calendarId, source: item.source,
-            location: item.location, notes: item.notes, url: item.url, availability: item.availability,
-            isRecurring: item.isRecurring, alarms: record.alarms, recurrence: record.recurrence,
-            organizer: record.organizer, attendees: attendees
+            id: OccurrenceResolver.id(for: record), title: record.title,
+            start: CalendarReadWindow.timestamp(record.startDate, in: timeZone),
+            end: CalendarReadWindow.timestamp(record.endDate, in: timeZone), allDay: record.allDay,
+            calendar: record.calendarTitle, calendarId: record.calendarId, source: record.source,
+            location: record.location, notes: full ? record.notes : nil, url: full ? record.url : nil,
+            availability: record.availability?.rawValue, isRecurring: record.canonicalOccurrenceStart != nil,
+            alarms: record.alarms, recurrence: record.recurrence, organizer: record.organizer, attendees: attendees
         )
     }
 }
@@ -256,6 +252,7 @@ private extension CalendarService {
         var events: [CalendarEventRecord] = []
         var warnings: [String] = []
         var failures: [SmithError] = []
+        var skipped: [CalendarSkippedRef] = []
     }
 
     func loadEvents(for selected: [CalendarInfo], in window: CalendarReadWindow) -> LoadedEvents {
@@ -280,6 +277,9 @@ private extension CalendarService {
                     )
                     loaded.warnings.append("\(calendar.title) (\(calendar.source)): \(failure.message)")
                     loaded.failures.append(failure)
+                    loaded.skipped.append(CalendarSkippedRef(
+                        title: calendar.title, source: calendar.source, reason: failure.message
+                    ))
                 }
             }
             return loaded

@@ -6,7 +6,6 @@ public struct CalendarReadOptions: Sendable, Equatable {
     public let calendars: [String]
     public let source: String?
     public let allCalendars: Bool
-    public let includeNotes: Bool
     public let limit: Int?
     public let cursor: String?
     public let all: Bool
@@ -16,7 +15,6 @@ public struct CalendarReadOptions: Sendable, Equatable {
         calendars: [String] = [],
         source: String? = nil,
         allCalendars: Bool = false,
-        includeNotes: Bool = false,
         limit: Int? = nil,
         cursor: String? = nil,
         all: Bool = false,
@@ -25,29 +23,10 @@ public struct CalendarReadOptions: Sendable, Equatable {
         self.calendars = calendars
         self.source = source
         self.allCalendars = allCalendars
-        self.includeNotes = includeNotes
         self.limit = limit
         self.cursor = cursor
         self.all = all
         self.view = view
-    }
-}
-
-/// Output envelope and exit code produced by Calendar read operations.
-public struct CalendarReadOutput<Item: Codable & Sendable & Equatable>: Sendable, Equatable, SmithRenderablePage {
-    public let meta: CalendarMeta
-    public let results: [Item]
-    public let exitCode: SmithExitCode
-
-    public init(meta: CalendarMeta, results: [Item], exitCode: SmithExitCode = .success) {
-        self.meta = meta
-        self.results = results
-        self.exitCode = exitCode
-    }
-
-    public func renderOutcomePage() throws -> PermissionHostOneShotResult {
-        let json = try SmithJSON.encodeToString(SmithEnvelope(meta: meta, results: results))
-        return PermissionHostOneShotResult(exitCode: exitCode.rawValue, stdout: Data((json + "\n").utf8))
     }
 }
 
@@ -239,5 +218,5 @@ public struct CalendarWriteReceipt: Codable, Sendable, Equatable {
     }
 }
 
-/// Output envelope and exit code produced by Calendar write operations.
-public typealias CalendarWriteOutput = CalendarReadOutput<CalendarWriteReceipt>
+/// Page produced by Calendar write operations.
+public typealias CalendarWriteOutput = CalendarPage<CalendarWriteReceipt>

@@ -126,31 +126,31 @@ struct CalendarReadsAcceptanceTests {
             timeZone: Self.utc,
             now: { Self.fixedNow }
         ).calendars()
-        #expect(output.exitCode == .success)
+        #expect(output.resolvedExitCode == .success)
         #expect(output.results.count == 2)
         #expect(output.results.first(where: { $0.id == "cal-2" })?.writable == false)
     }
 
-    @Test("Window shortcuts, day-of-week rules, compact vs --notes, and pagination share one envelope contract")
+    @Test("Window shortcuts, day-of-week rules, compact vs --view full, and pagination share one envelope contract")
     func windowShortcutsDayRulesNotesAndPagination() throws {
         let service = CalendarReadsFixtures.makeWindowService(now: Self.fixedNow, timeZone: Self.utc)
 
         let todayOut = try service.today()
         #expect(todayOut.results.map(\.title) == ["Design Review", "Sprint Planning"])
         #expect(todayOut.results.first?.notes == nil)
-        #expect(todayOut.meta.complete == true)
-        #expect(todayOut.meta.calendarsRead.map(\.title) == ["Work"])
-        #expect(todayOut.meta.calendarsSkipped.map(\.title) == ["Club"])
+        #expect(todayOut.extras.calendarsRead == nil)
+        #expect(todayOut.extras.calendarsSkipped?.map(\.title) == ["Club"])
 
-        let withNotes = try service.today(options: CalendarReadOptions(includeNotes: true))
+        let withNotes = try service.today(options: CalendarReadOptions(view: .full))
         #expect(withNotes.results.first?.notes == "Confidential conference dial-in link")
+        #expect(withNotes.extras.calendarsRead?.map(\.title) == ["Work"])
 
         let page1 = try service.today(options: CalendarReadOptions(limit: 1))
         #expect(page1.results.count == 1)
-        let cursor = try #require(page1.meta.nextCursor)
+        let cursor = try #require(page1.outcome.nextCursor)
         let page2 = try service.today(options: CalendarReadOptions(limit: 1, cursor: cursor))
         #expect(page2.results.map(\.title) == ["Sprint Planning"])
-        #expect(page2.meta.nextCursor == nil)
+        #expect(page2.outcome.nextCursor == nil)
 
         #expect(try service.tomorrow().results.map(\.title) == ["Release Check"])
         #expect(try service.week().results.map(\.title).contains("Saturday Run"))
@@ -171,10 +171,9 @@ struct CalendarReadsAcceptanceTests {
         }
 
         let partial = try service.today(options: CalendarReadOptions(calendars: ["Personal", "MissingCal"]))
-        #expect(partial.exitCode != .success)
-        #expect(partial.meta.complete == false)
-        #expect(partial.meta.partial == true)
-        #expect(!partial.meta.warnings.isEmpty)
+        #expect(partial.resolvedExitCode == .success)
+        #expect(partial.outcome.warnings?.isEmpty == false)
+        #expect(partial.extras.calendarsRead?.map(\.title) == ["Personal"])
         #expect(partial.results.map(\.title) == ["Dentist"])
     }
 
@@ -186,19 +185,19 @@ struct CalendarReadsAcceptanceTests {
         )
         let searchOut = try service.search(query: "Weekly")
         #expect(searchOut.results.count == 2)
-        #expect(searchOut.meta.window != nil)
+        #expect(searchOut.extras.window != nil)
         #expect(searchOut.results[0].id != searchOut.results[1].id)
 
         let detail = try service.get(id: searchOut.results[1].id)
         #expect(detail.results.first?.title == "Weekly Sync (Moved)")
         #expect(detail.results.first?.notes == "Moved occurrence notes")
-        #expect(detail.results.first?.attendees.first?.contactId == "card-alex")
-        #expect(detail.results.first?.attendees.first?.displayName == "Alex Rivera")
+        #expect(detail.results.first?.attendees?.first?.contactId == "card-alex")
+        #expect(detail.results.first?.attendees?.first?.displayName == "Alex Rivera")
 
         let degraded = try degradedService.get(id: searchOut.results[0].id)
-        #expect(degraded.meta.contactsAccess == "denied")
-        #expect(degraded.results.first?.attendees.first?.email == "alex@example.com")
-        #expect(degraded.results.first?.attendees.first?.contactId == nil)
+        #expect(degraded.outcome.warnings?.contains { $0.contains("denied") } == true)
+        #expect(degraded.results.first?.attendees?.first?.email == "alex@example.com")
+        #expect(degraded.results.first?.attendees?.first?.contactId == nil)
 
         do {
             _ = try service.search(query: "Weekly", from: "2020-01-01", to: "2026-12-31")
