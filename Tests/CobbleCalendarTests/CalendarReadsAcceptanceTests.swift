@@ -45,9 +45,9 @@ struct CalendarReadsAcceptanceTests {
             environment: authEnv, registry: registry
         ).authorize(executionMode: .permissionHost)
         #expect(authEnv.requestCalendarsCallCount == 1)
-        #expect(authReport.calendarsPrompted == true)
-        #expect(authReport.before.calendars == .notDetermined)
-        #expect(authReport.after.calendars == .granted)
+        #expect(authReport.prompted.contains("calendars"))
+        #expect(authReport.newlyGranted.contains("calendars"))
+        #expect(authReport.permissions.calendars == .granted)
     }
 
     @Test("Config loads optional calendar rules and defaultCalendar and rejects malformed entries with invalid_config")
@@ -219,9 +219,14 @@ struct CalendarReadsAcceptanceTests {
         #expect(!help.stdout.contains("agenda"))
         #expect(!help.stdout.contains("--human"))
 
+        let missingHomeURL = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("cbl-missing-cal-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: missingHomeURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: missingHomeURL) }
         let missingHost = try await TestCLI.run(
             binary,
             ["calendar", "calendars"],
+            home: missingHomeURL.path,
             environment: ["COBBLE_APP_BUNDLE": "/tmp/missing-cal-\(UUID().uuidString)/Cobblesmith.app"]
         )
         #expect(missingHost.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)

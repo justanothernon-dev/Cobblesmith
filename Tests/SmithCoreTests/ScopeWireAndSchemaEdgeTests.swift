@@ -67,8 +67,8 @@ struct ScopeWireAndSchemaEdgeTests {
         #expect(roundTrip == domainLane)
     }
 
-    @Test("Schema catalog aligns with real subcommands, doctor signatureKind, watch timestamp, and --full errors")
-    func schemaAlignmentAndFullErrorRendering() async throws {
+    @Test("Schema catalog aligns with real subcommands, doctor signatureKind, watch timestamp, and fatal errors")
+    func schemaAlignmentAndFatalErrorRendering() async throws {
         let binary = try await locateCobbleBinary()
         let home = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cbl-rev-sch-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -91,8 +91,10 @@ struct ScopeWireAndSchemaEdgeTests {
         let watchSchema = try await TestCLI.runIsolated(binary, ["schema", "messages", "watch"], home: home.path)
         #expect(watchSchema.stdout.contains("\"timestamp\""))
 
-        let fullErr = try await TestCLI.runIsolated(binary, ["schema", "nonexistent", "--full"], home: home.path)
-        #expect(fullErr.exitCode != 0 && fullErr.stdout.contains("\"retrySafe\":false"))
+        let notFoundErr = try await TestCLI.runIsolated(binary, ["schema", "nonexistent"], home: home.path)
+        #expect(notFoundErr.exitCode == SmithExitCode.notFound.rawValue)
+        #expect(notFoundErr.stdout.contains("\"retrySafe\":false"))
+        #expect(notFoundErr.stdout.contains("\"version\":\"\(SmithCore.version)\""))
     }
 
     private func locateCobbleBinary() async throws -> URL {

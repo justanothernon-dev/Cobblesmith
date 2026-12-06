@@ -35,6 +35,7 @@ public struct PermissionHostClient: Sendable {
     }
 
     private func connectIfRunning(nonblocking: Bool = false) throws -> PermissionHostSocket? {
+        guard FileManager.default.fileExists(atPath: paths.socketURL.path) else { return nil }
         do {
             let peer = try PermissionHostSocket.connected(to: paths.socketURL, nonblocking: nonblocking)
             // Verify the listener's signed code before any request frame leaves this process.

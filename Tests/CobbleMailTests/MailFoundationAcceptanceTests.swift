@@ -190,7 +190,10 @@ struct MailFoundationAcceptanceTests {
 
         let healthyDoctor = try await harness.run(["doctor"], scopeToken: nil)
         #expect(healthyDoctor.exitCode == 0)
-        let mailDiag = (try decodeResults(healthyDoctor.stdout).first)?["mail"] as? [String: Any]
+        let healthyDoctorObj = try #require(
+            try JSONSerialization.jsonObject(with: Data(healthyDoctor.stdout.utf8)) as? [String: Any]
+        )
+        let mailDiag = healthyDoctorObj["mail"] as? [String: Any]
         #expect(mailDiag?["storeVersion"] as? String == "V10")
         #expect(mailDiag?["storePresent"] as? Bool == true && mailDiag?["walMode"] as? Bool == true)
         #expect(mailDiag?["shmPresent"] as? Bool == true)
@@ -207,7 +210,10 @@ struct MailFoundationAcceptanceTests {
 
         let coldDoctor = try await harness.run(["doctor"], scopeToken: nil)
         #expect(coldDoctor.exitCode == 0)
-        let coldDiag = (try decodeResults(coldDoctor.stdout).first)?["mail"] as? [String: Any]
+        let coldDoctorObj = try #require(
+            try JSONSerialization.jsonObject(with: Data(coldDoctor.stdout.utf8)) as? [String: Any]
+        )
+        let coldDiag = coldDoctorObj["mail"] as? [String: Any]
         #expect(coldDiag?["shmPresent"] as? Bool == false)
     }
 

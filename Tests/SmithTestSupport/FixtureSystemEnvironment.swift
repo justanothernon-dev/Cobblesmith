@@ -23,7 +23,7 @@ package final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Send
         contactsAfterPrompt: ContactsAccessStatus = .granted,
         calendarsAfterPrompt: CalendarsAccessStatus = .granted,
         photosAfterPrompt: PhotosAccessStatus = .granted,
-        accessibilityAfterPrompt: TCCGrantState = .granted,
+        accessibilityAfterPrompt: TCCGrantState? = nil,
         afterPromptValues: [String: String] = [:]
     ) {
         self.snapshotValue = snapshot
@@ -32,7 +32,9 @@ package final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Send
         if merged["contacts"] == nil { merged["contacts"] = contactsAfterPrompt.rawValue }
         if merged["calendars"] == nil { merged["calendars"] = calendarsAfterPrompt.rawValue }
         if merged["photos"] == nil { merged["photos"] = photosAfterPrompt.rawValue }
-        if merged["accessibility"] == nil { merged["accessibility"] = accessibilityAfterPrompt.rawValue }
+        if merged["accessibility"] == nil {
+            merged["accessibility"] = (accessibilityAfterPrompt ?? snapshot.permissions.accessibility).rawValue
+        }
         self.afterPromptValues = merged
     }
 

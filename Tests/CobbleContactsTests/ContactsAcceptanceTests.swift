@@ -187,9 +187,14 @@ struct ContactsAcceptanceTests {
             #expect(help.stdout.contains(verb), "Missing verb \(verb) in cobble contacts --help")
         }
 
+        let missingHomeURL = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("cbl-missing-con-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: missingHomeURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: missingHomeURL) }
         let missingHost = try await TestCLI.run(
             binary,
             ["contacts", "find", "Alex"],
+            home: missingHomeURL.path,
             environment: ["COBBLE_APP_BUNDLE": "/tmp/missing-contacts-\(UUID().uuidString)/Cobblesmith.app"]
         )
         #expect(missingHost.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)

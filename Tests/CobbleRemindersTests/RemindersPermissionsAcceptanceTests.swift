@@ -80,8 +80,8 @@ struct RemindersPermissionsAcceptanceTests {
         #expect(brokenReport.healthy == false && !brokenReport.remediations.isEmpty)
     }
 
-    @Test("Authorize prompts for Reminders when not_determined and preserves false remindersPrompted")
-    func authorizePromptsForRemindersAndPreservesFalseBoolean() throws {
+    @Test("Authorize prompts for Reminders when not_determined and emits flat singleton JSON")
+    func authorizePromptsForRemindersAndEmitsFlatSingleton() throws {
         let registry = DomainRegistry(descriptors: [CobbleRemindersDomain.descriptor])
         let promptEnv = FixtureSystemEnvironment(
             snapshot: Self.makeSnapshot(reminders: .notDetermined),
@@ -92,8 +92,8 @@ struct RemindersPermissionsAcceptanceTests {
             environment: promptEnv, registry: registry
         ).authorize(executionMode: .permissionHost)
         #expect(promptEnv.requestRemindersCallCount == 1)
-        #expect(prompted.remindersPrompted == true)
-        #expect(prompted.before.reminders == .notDetermined && prompted.after.reminders == .granted)
+        #expect(prompted.prompted.contains("reminders"))
+        #expect(prompted.newlyGranted.contains("reminders") && prompted.permissions.reminders == .granted)
 
         let deniedEnv = FixtureSystemEnvironment(
             snapshot: Self.makeSnapshot(reminders: .denied), isInteractiveTTY: true
@@ -102,14 +102,14 @@ struct RemindersPermissionsAcceptanceTests {
             environment: deniedEnv, registry: registry
         ).authorize(executionMode: .permissionHost)
         #expect(deniedEnv.requestRemindersCallCount == 0)
-        #expect(notPrompted.remindersPrompted == false)
+        #expect(!notPrompted.prompted.contains("reminders"))
+        #expect(notPrompted.isOk == false)
         #expect(notPrompted.manualSteps.contains { $0.localizedCaseInsensitiveContains("reminders") })
 
-        let json = try SmithJSON.encodeToString(
-            SmithResponseEnvelope(meta: SmithMeta(command: "authorize"), results: [notPrompted]),
-            preservingFalseFor: ["contactsPrompted", "calendarsPrompted", "remindersPrompted", "accessibilityPrompted"]
-        )
-        #expect(json.contains("\"remindersPrompted\":false"))
+        let json = try #require(String(data: try SmithRenderer.renderSingleton(notPrompted).stdout, encoding: .utf8))
+        #expect(json.contains("\"ok\":false"))
+        #expect(json.contains("\"reminders\":\"denied\""))
+        #expect(!json.contains("remindersPrompted"))
     }
 
     private static func makeSnapshot(reminders: RemindersAccessStatus) -> SystemSnapshot {

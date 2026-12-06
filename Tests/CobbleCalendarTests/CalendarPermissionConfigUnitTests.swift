@@ -32,7 +32,7 @@ struct CalendarPermissionConfigUnitTests {
             let authorization = try AuthorizeService(
                 environment: environment, registry: registry
             ).authorize(executionMode: .direct)
-            #expect(authorization.calendarsPrompted == (status == .notDetermined))
+            #expect(authorization.prompted.contains("calendars") == (status == .notDetermined))
             #expect(authorization.manualSteps.contains { $0.contains("Calendars") && $0.contains("Full Access") })
         }
     }

@@ -184,11 +184,8 @@ public extension SystemEnvironment {
 }
 
 /// Structured result emitted by `cobble doctor`.
-public struct DoctorReport: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = [
-        "healthy", "phoneNumberMetadataReady", "frameworkLoaded",
-        "remStoreInstantiated", "saveCalled", "available", "shmPresent", "walMode", "storePresent", "present"
-    ]
+public struct DoctorReport: Codable, Sendable, Equatable {
+    public let view: OutputView
     public let executionMode: DoctorExecutionMode
     public let bundleIdentifier: String?
     public let appBundlePath: String?
@@ -211,8 +208,10 @@ public struct DoctorReport: Codable, Sendable, Equatable, SmithJSONModel {
         version: String = SmithCore.version,
         commit: String = SmithCore.buildCommit,
         healthy: Bool,
-        remediations: [String]
+        remediations: [String],
+        view: OutputView = .summary
     ) {
+        self.view = view
         self.executionMode = snapshot.executionMode
         self.bundleIdentifier = snapshot.bundleIdentifier
         self.appBundlePath = snapshot.appBundlePath
@@ -265,6 +264,9 @@ public struct DoctorReport: Codable, Sendable, Equatable, SmithJSONModel {
         commit = try container.decode(String.self, forKey: .commit)
         healthy = try container.decode(Bool.self, forKey: .healthy)
         remediations = try container.decodeIfPresent([String].self, forKey: .remediations) ?? []
+        let hasFullFields = bundleIdentifier != nil || appBundlePath != nil || signingIdentity != nil
+            || !entitlements.isEmpty || !bundledSkills.isEmpty
+        view = hasFullFields ? .full : .summary
 
         let known = Set(CodingKeys.allCases.map(\.rawValue))
         let dynamic = try decoder.container(keyedBy: DynamicCodingKey.self)
@@ -282,90 +284,94 @@ public struct DoctorReport: Codable, Sendable, Equatable, SmithJSONModel {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(executionMode, forKey: .executionMode)
-        try container.encodeIfPresent(bundleIdentifier, forKey: .bundleIdentifier)
-        try container.encodeIfPresent(appBundlePath, forKey: .appBundlePath)
         try container.encode(signatureKind, forKey: .signatureKind)
-        try container.encodeIfPresent(signingIdentity, forKey: .signingIdentity)
-        try container.encode(entitlements, forKey: .entitlements)
         try container.encode(permissions, forKey: .permissions)
         try container.encode(phoneNumberMetadataReady, forKey: .phoneNumberMetadataReady)
-        try container.encode(bundledSkills, forKey: .bundledSkills)
         try container.encode(version, forKey: .version)
         try container.encode(commit, forKey: .commit)
         try container.encode(healthy, forKey: .healthy)
-        try container.encode(remediations, forKey: .remediations)
+        if !remediations.isEmpty {
+            try container.encode(remediations, forKey: .remediations)
+        }
+        if view == .full {
+            try container.encodeIfPresent(bundleIdentifier, forKey: .bundleIdentifier)
+            try container.encodeIfPresent(appBundlePath, forKey: .appBundlePath)
+            try container.encodeIfPresent(signingIdentity, forKey: .signingIdentity)
+            if !entitlements.isEmpty {
+                try container.encode(entitlements, forKey: .entitlements)
+            }
+            if !bundledSkills.isEmpty {
+                try container.encode(bundledSkills, forKey: .bundledSkills)
+            }
+        }
 
         var dynamic = encoder.container(keyedBy: DynamicCodingKey.self)
         let decoder = JSONDecoder()
         for key in domainDiagnostics.keys.sorted() {
-            if let data = domainDiagnostics[key],
-               let jsonValue = try? decoder.decode(JSONValue.self, from: data) {
-                try dynamic.encode(jsonValue, forKey: DynamicCodingKey(key))
+            guard let data = domainDiagnostics[key],
+                  let jsonValue = try? decoder.decode(JSONValue.self, from: data) else { continue }
+            if view == .summary, case .array(let items) = jsonValue, items.isEmpty {
+                continue
             }
+            try dynamic.encode(jsonValue, forKey: DynamicCodingKey(key))
         }
     }
 }
 
-/// Structured result emitted by `cobble authorize`.
-public struct AuthorizeReport: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedFalseKeys: Set<String> = [
-        "contactsPrompted", "calendarsPrompted", "remindersPrompted", "photosPrompted", "accessibilityPrompted"
-    ]
-    public let before: PermissionSummary
-    public let after: PermissionSummary
-    public let prompted: [String: Bool]
+/// Structured flat singleton result emitted by `cobble authorize`.
+public struct AuthorizeReport: Codable, Sendable, Equatable {
+    public let isOk: Bool
+    public let permissions: PermissionSummary
+    public let newlyGranted: [String]
+    public let prompted: [String]
     public let manualSteps: [String]
 
-    public var contactsPrompted: Bool { prompted["contactsPrompted"] ?? false }
-    public var calendarsPrompted: Bool { prompted["calendarsPrompted"] ?? false }
-    public var remindersPrompted: Bool { prompted["remindersPrompted"] ?? false }
-    public var photosPrompted: Bool { prompted["photosPrompted"] ?? false }
-    public var accessibilityPrompted: Bool { prompted["accessibilityPrompted"] ?? false }
-
     public init(
-        before: PermissionSummary,
-        after: PermissionSummary,
-        prompted: [String: Bool],
-        manualSteps: [String]
+        permissions: PermissionSummary,
+        newlyGranted: [String] = [],
+        prompted: [String] = [],
+        manualSteps: [String] = [],
+        isOk: Bool? = nil
     ) {
-        self.before = before
-        self.after = after
-        self.prompted = prompted
+        self.permissions = permissions
+        self.newlyGranted = newlyGranted.sorted()
+        self.prompted = prompted.sorted()
         self.manualSteps = manualSteps
+        self.isOk = isOk ?? (
+            manualSteps.isEmpty
+                && !permissions.entries.values.contains { $0 == "denied" || $0 == "restricted" }
+        )
     }
 
-    private enum CodingKeys: String, CodingKey, CaseIterable {
-        case before
-        case after
+    private enum CodingKeys: String, CodingKey {
+        case isOk = "ok"
+        case permissions
+        case newlyGranted
+        case prompted
         case manualSteps
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        before = try container.decode(PermissionSummary.self, forKey: .before)
-        after = try container.decode(PermissionSummary.self, forKey: .after)
+        isOk = try container.decode(Bool.self, forKey: .isOk)
+        permissions = try container.decode(PermissionSummary.self, forKey: .permissions)
+        newlyGranted = try container.decodeIfPresent([String].self, forKey: .newlyGranted) ?? []
+        prompted = try container.decodeIfPresent([String].self, forKey: .prompted) ?? []
         manualSteps = try container.decodeIfPresent([String].self, forKey: .manualSteps) ?? []
-        let known = Set(CodingKeys.allCases.map(\.rawValue))
-        let dynamic = try decoder.container(keyedBy: DynamicCodingKey.self)
-        var flags: [String: Bool] = [:]
-        for key in dynamic.allKeys where !known.contains(key.stringValue) {
-            if let flag = try? dynamic.decode(Bool.self, forKey: key) {
-                flags[key.stringValue] = flag
-            }
-        }
-        prompted = flags
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(before, forKey: .before)
-        try container.encode(after, forKey: .after)
-        try container.encode(manualSteps, forKey: .manualSteps)
-        var dynamic = encoder.container(keyedBy: DynamicCodingKey.self)
-        for key in prompted.keys.sorted() {
-            if let value = prompted[key] {
-                try dynamic.encode(value, forKey: DynamicCodingKey(key))
-            }
+        try container.encode(isOk, forKey: .isOk)
+        try container.encode(permissions, forKey: .permissions)
+        if !newlyGranted.isEmpty {
+            try container.encode(newlyGranted, forKey: .newlyGranted)
+        }
+        if !prompted.isEmpty {
+            try container.encode(prompted, forKey: .prompted)
+        }
+        if !manualSteps.isEmpty {
+            try container.encode(manualSteps, forKey: .manualSteps)
         }
     }
 }

@@ -307,7 +307,7 @@ if [[ ${COBBLE_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
         [[ -S $socket ]] || fail 'Installed Permission Host failed to create permission-host.sock.'
         HOME="$smoke_home" "$launcher" stop-host > "$smoke_home/stop.json" ||
             fail 'Installed Permission Host failed stop-host.'
-        [[ $(/usr/bin/plutil -extract results.0.wasRunning raw "$smoke_home/stop.json") == true ]] ||
+        [[ $(/usr/bin/plutil -extract wasRunning raw "$smoke_home/stop.json") == true ]] ||
             fail 'Installed Permission Host did not acknowledge stop-host.'
     )
 fi

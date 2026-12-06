@@ -1,11 +1,20 @@
 import Foundation
+import SmithCore
 
 /// Checks a decoded JSON value against the JSON Schema subset `cobble schema` emits:
 /// `type`, `properties`, `required`, `items`, `additionalProperties`, `enum` and `const`.
 package enum JSONSchemaChecker {
-    package static func violations(response: String, command: [String]) async throws -> [String] {
+    package static func violations(
+        response: String,
+        command: [String],
+        view: OutputView? = nil
+    ) async throws -> [String] {
         let binary = try await TestCLI.buildIfMissing()
-        let emitted = try await TestProcess.run(executable: binary, arguments: ["schema"] + command,
+        var args = ["schema"] + command
+        if let view {
+            args += ["--view", view.rawValue]
+        }
+        let emitted = try await TestProcess.run(executable: binary, arguments: args,
                                                 standardInput: .nullDevice)
         guard emitted.exitCode == 0 else { return ["Schema command exited with status \(emitted.exitCode)."] }
         let value = try JSONSerialization.jsonObject(with: Data(response.utf8))

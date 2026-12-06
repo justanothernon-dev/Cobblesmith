@@ -77,7 +77,7 @@ struct Cobble: CobbleCommand {
             }
             return try await dispatchFromCaller(command, arguments: arguments, environment: environment)
         } catch {
-            return result(for: error, full: arguments.contains("--full"))
+            return result(for: error)
         }
     }
 
@@ -156,15 +156,15 @@ struct Cobble: CobbleCommand {
             )
             return try await route.body(.permissionHost, environment, invocation)
         } catch where !callerRendersFailures {
-            return result(for: error, full: command?.options.full ?? false)
+            return result(for: error)
         }
     }
 
     /// Help and version text go to stdout with exit 0; validation and runtime failures become a plain `{error}`
     /// JSON envelope on stdout with their mapped exit code.
-    private static func result(for error: any Error, full: Bool = false) -> PermissionHostOneShotResult {
+    private static func result(for error: any Error) -> PermissionHostOneShotResult {
         if error is SmithError {
-            return PermissionHostOneShotResult(error: error, full: full)
+            return SmithRenderer.renderError(error)
         }
         let parserExitCode = exitCode(for: error)
         let message = fullMessage(for: error)
@@ -174,16 +174,15 @@ struct Cobble: CobbleCommand {
         }
         if parserExitCode == .validationFailure {
             let cleaned = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            return PermissionHostOneShotResult(
-                error: SmithError(
+            return SmithRenderer.renderError(
+                SmithError(
                     code: "usage_error",
                     message: cleaned.isEmpty ? "Invalid command arguments." : cleaned,
                     exitCode: .usageError,
                     hint: "Run cobble --help for available subcommands and flags."
-                ),
-                full: full
+                )
             )
         }
-        return PermissionHostOneShotResult(error: error, full: full)
+        return SmithRenderer.renderError(error)
     }
 }

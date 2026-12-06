@@ -51,27 +51,28 @@ struct SmithJSONModelAndSchemaAcceptanceTests {
         try assertZeroCallSitePreservationLists()
     }
 
-    @Test("CLI compact default omits empty fields while --full emits explicit booleans and arrays")
-    func cliCompactDefaultVersusFullFlag() async throws {
+    @Test("CLI doctor defaults to flat summary view and expands metadata under --view full")
+    func cliDoctorSummaryVersusFullView() async throws {
         let binary = try await locateCobbleBinary()
         let home = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cbl-json-full-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
 
-        let compactRun = try await TestCLI.runIsolated(binary, ["doctor", "--direct"], home: home.path)
-        let compactObj = try JSONSerialization.jsonObject(with: Data(compactRun.stdout.utf8)) as? [String: Any]
-        let compactMeta = compactObj?["meta"] as? [String: Any]
-        let compactItem = (compactObj?["results"] as? [[String: Any]])?.first
-        #expect(compactItem?["healthy"] is Bool)
-        #expect(compactMeta?["warnings"] == nil)
+        let summaryRun = try await TestCLI.runIsolated(binary, ["doctor", "--direct"], home: home.path)
+        let summaryObj = try JSONSerialization.jsonObject(with: Data(summaryRun.stdout.utf8)) as? [String: Any]
+        #expect(summaryObj?["meta"] == nil && summaryObj?["results"] == nil)
+        #expect(summaryObj?["healthy"] is Bool)
+        #expect(summaryObj?["entitlements"] == nil && summaryObj?["bundledSkills"] == nil)
 
-        let fullRun = try await TestCLI.runIsolated(binary, ["doctor", "--direct", "--full"], home: home.path)
+        let fullRun = try await TestCLI.runIsolated(binary, ["doctor", "--direct", "--view", "full"], home: home.path)
         let fullObj = try JSONSerialization.jsonObject(with: Data(fullRun.stdout.utf8)) as? [String: Any]
-        let fullMeta = fullObj?["meta"] as? [String: Any]
-        let fullItem = (fullObj?["results"] as? [[String: Any]])?.first
-        #expect(fullMeta?["warnings"] is [Any])
-        #expect(fullItem?["remediations"] is [Any])
+        #expect(fullObj?["meta"] == nil && fullObj?["results"] == nil)
+        #expect(fullObj?["healthy"] is Bool)
+        #expect(fullObj?["version"] as? String == SmithCore.version)
+
+        let removedFull = try await TestCLI.runIsolated(binary, ["doctor", "--direct", "--full"], home: home.path)
+        #expect(removedFull.exitCode == SmithExitCode.usageError.rawValue)
     }
 
     @Test("CLI cobble schema emits JSON Schema Draft 2020-12 for config, scopes, doctor, and commands")

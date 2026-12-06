@@ -63,9 +63,9 @@ struct DoctorAuthorizeUnitTests {
         let report = try AuthorizeService(environment: environment).authorize(executionMode: .permissionHost)
 
         #expect(environment.requestAccessibilityCallCount == 1)
-        #expect(report.accessibilityPrompted)
-        #expect(report.before.accessibility == .denied)
-        #expect(report.after.accessibility == .granted)
+        #expect(report.prompted == ["accessibility"])
+        #expect(report.newlyGranted == ["accessibility"])
+        #expect(report.permissions.accessibility == .granted)
         #expect(!report.manualSteps.contains { $0.contains("Accessibility") })
     }
 
@@ -94,11 +94,11 @@ struct DoctorAuthorizeUnitTests {
 
         let report = try AuthorizeService(environment: environment).authorize(executionMode: .direct)
 
-        #expect(report.before == permissions)
-        #expect(report.after == permissions)
-        #expect(!report.contactsPrompted)
+        #expect(report.permissions == permissions)
+        #expect(report.newlyGranted.isEmpty)
+        #expect(report.prompted.isEmpty)
+        #expect(report.isOk == false)
         #expect(environment.requestContactsCallCount == 0)
-        #expect(!report.accessibilityPrompted)
         #expect(environment.requestAccessibilityCallCount == 0)
         #expect(report.manualSteps.count == 2)
         #expect(report.manualSteps.contains { $0.contains("Full Disk Access") })
