@@ -2,7 +2,7 @@ import Foundation
 import SmithCore
 
 extension ContactsService {
-    public func create(_ request: ContactsCreateRequest) throws -> ContactsReadOutput<ContactsFullCard> {
+    public func create(_ request: ContactsCreateRequest) throws -> SmithPage<ContactsOutcomeExtras, ContactsFullCard> {
         try requirePermission()
         try requireNotesEntitlement(for: request.note)
         let given = request.givenName ?? ""
@@ -25,7 +25,7 @@ extension ContactsService {
             try checkDuplicates(for: card)
         }
         if request.dryRun {
-            return output("create", card, dryRun: true)
+            return output(card, dryRun: true)
         }
         let id = try repository.createContact(card)
         invalidateAfterWrite()
@@ -34,14 +34,16 @@ extension ContactsService {
         if request.suppliedFields.contains(where: mismatches.contains) {
             throw ContactsErrors.unverifiedWrite("create", id: id)
         }
-        return output("create", saved)
+        return output(saved)
     }
 
-    public func update(_ request: ContactsUpdateRequest) throws -> ContactsReadOutput<ContactsUpdateReceipt> {
+    public func update(
+        _ request: ContactsUpdateRequest
+    ) throws -> SmithPage<ContactsOutcomeExtras, ContactsUpdateReceipt> {
         try requirePermission()
         let before = try existingCard(id: request.id)
         try requireNotesEntitlement(for: request.note)
-        guard request.hasMutation else {
+        guard request.dryRun || request.hasMutation else {
             throw ContactsErrors.usage("Supply at least one field to update.")
         }
 
@@ -58,13 +60,15 @@ extension ContactsService {
             }
         }
         let receipt = ContactsUpdateReceipt(
-            id: before.id, dryRun: request.dryRun, changedFields: after.changedFields(from: before).map(\.rawValue),
+            id: before.id, changedFields: after.changedFields(from: before).map(\.rawValue),
             before: before, after: after
         )
-        return output("update", receipt, dryRun: request.dryRun)
+        return output(receipt, dryRun: request.dryRun)
     }
 
-    public func delete(id: String, dryRun: Bool = false) throws -> ContactsReadOutput<ContactsDeleteReceipt> {
+    public func delete(
+        id: String, dryRun: Bool = false
+    ) throws -> SmithPage<ContactsOutcomeExtras, ContactsDeleteReceipt> {
         try requirePermission()
         let card = try existingCard(id: id)
         if !dryRun {
@@ -75,9 +79,9 @@ extension ContactsService {
             }
         }
         let receipt = ContactsDeleteReceipt(
-            id: card.id, displayName: card.displayName, dryRun: dryRun, deleted: !dryRun
+            id: card.id, displayName: card.displayName, deleted: !dryRun
         )
-        return output("delete", receipt, dryRun: dryRun)
+        return output(receipt, dryRun: dryRun)
     }
 
     private func applying(_ request: ContactsUpdateRequest, to before: ContactsFullCard) throws -> ContactsFullCard {

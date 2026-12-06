@@ -48,10 +48,10 @@ struct ContactsUnitTests {
         ]))
         let first = try service.find(query: "Fixture", options: ContactsFindOptions(limit: 1))
         #expect(first.results.map(\.id) == ["card-a"])
-        let cursor = try #require(first.meta.nextCursor)
+        let cursor = try #require(first.outcome.nextCursor)
         let second = try service.find(query: "fixture", options: ContactsFindOptions(limit: 1, cursor: cursor))
         #expect(second.results.map(\.id) == ["card-b"])
-        #expect(second.meta.truncated == false)
+        #expect(second.outcome.nextCursor == nil)
         let error = #expect(throws: SmithError.self) {
             try service.find(query: "different", options: ContactsFindOptions(cursor: cursor))
         }
@@ -95,30 +95,36 @@ struct ContactsUnitTests {
         #expect(trimmed.results.first?.after.addresses == [address])
     }
 
-    @Test func compactEnvelopesKeepMeaningfulFalseAndOmitUnavailableFields() throws {
+    @Test func compactPagesKeepMeaningfulFalseAndOmitUnavailableFields() throws {
         let repository = FixtureContactsRepository(cards: [
             ContactsFullCard(id: "card-1", displayName: "Fixture", note: "Restricted fixture note")
         ])
         let service = ContactsService(repository: repository)
-        let page = try service.find(query: "Fixture")
-        let pageJSON = try SmithJSON.encodeToString(
-            SmithEnvelope(meta: page.meta, results: page.results), preservingFalseFor: ["truncated", "deleted"]
-        )
-        #expect(pageJSON.contains(#""truncated":false"#))
-        #expect(!pageJSON.contains(#""phones""#))
+        let page = try SmithRenderer.renderList(service.find(query: "Fixture"))
+        #expect(String(data: page.stdout, encoding: .utf8) == """
+        {"total":1,"results":[
+        {"displayName":"Fixture","id":"card-1"}
+        ]}
+
+        """)
+        #expect(page.exitCode == 0 && page.stderr.isEmpty)
 
         let card = try service.get(id: "card-1")
-        let cardJSON = try SmithJSON.encodeToString(SmithEnvelope(meta: card.meta, results: card.results))
-        #expect(!cardJSON.contains(#""note""#))
-        #expect(!cardJSON.contains(#""addresses""#))
+        let item = try #require(card.results.first)
+        let cardJSON = try JSONEncoder().encode(item)
+        let decoded = try JSONDecoder().decode(ContactsFullCard.self, from: cardJSON)
+        #expect(decoded == item)
+        #expect(decoded.note == nil && decoded.addresses.isEmpty)
         _ = try service.update(ContactsUpdateRequest(id: "card-1", jobTitle: "Sample role"))
         #expect(repository.allCards.first?.note == "Restricted fixture note")
 
-        let preview = try service.delete(id: "card-1", dryRun: true)
-        let previewJSON = try SmithJSON.encodeToString(
-            SmithEnvelope(meta: preview.meta, results: preview.results), preservingFalseFor: ["truncated", "deleted"]
-        )
-        #expect(previewJSON.contains(#""deleted":false"#))
+        let preview = try SmithRenderer.renderList(service.delete(id: "card-1", dryRun: true))
+        #expect(String(data: preview.stdout, encoding: .utf8) == """
+        {"dryRun":true,"results":[
+        {"deleted":false,"displayName":"Fixture","id":"card-1"}
+        ]}
+
+        """)
     }
 
     @Test func acceptedWritesWithFailedReadbackAreUncertain() throws {

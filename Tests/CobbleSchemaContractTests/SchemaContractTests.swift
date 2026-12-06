@@ -1,4 +1,5 @@
 import CobbleCalendar
+import CobbleContacts
 import CobbleMessages
 import Foundation
 import SmithCore
@@ -6,8 +7,7 @@ import SmithIdentity
 import SmithTestSupport
 import Testing
 
-/// Each representative `--full` response must validate against the schema `cobble schema` emits for its
-/// command, so a model field that drifts from its hand-built schema fails CI.
+/// Representative responses must validate against the schema `cobble schema` emits for their command and view.
 @Suite("cobble schema matches representative responses")
 struct SchemaContractTests {
     struct Case: Sendable, CustomTestStringConvertible {
@@ -108,7 +108,57 @@ struct SchemaContractTests {
             ]])
             return try #require(String(data: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
         }
-    ]
+    ] + contactsCases
+
+    private static var contactsCases: [Case] {
+        OutputView.allCases.flatMap { view in
+            let isFull = view == .full
+            let compact = ContactsCompactCard(
+                id: "card-1", displayName: "Sample Card",
+                givenName: isFull ? "Sample" : "", familyName: isFull ? "Card" : ""
+            )
+            let card = ContactsFullCard(
+                id: "card-1", displayName: "Sample Card", givenName: "Sample", groups: ["Team"]
+            )
+            let summary = ContactsFullCard(id: card.id, displayName: card.displayName)
+            let duplicates = ContactsDuplicateGroup(
+                handle: "sample@fixture.example", kind: "email", contacts: [
+                    ContactsDuplicateMember(id: card.id, displayName: card.displayName),
+                    ContactsDuplicateMember(id: "card-2", displayName: "Other Card")
+                ]
+            )
+            let preview = SmithOutcome(dryRun: true)
+            let pages: [(String, any SmithRenderablePage)] = [
+                ("find", SmithPage(outcome: SmithOutcome(total: 1), results: [compact])),
+                ("get", SmithPage(results: [isFull ? card : summary])),
+                ("duplicates", SmithPage(extras: ContactsOutcomeExtras(cardsScanned: 2), results: [duplicates])),
+                ("create", SmithPage(outcome: preview, results: [card])),
+                ("update", SmithPage(outcome: preview, results: [
+                    ContactsUpdateReceipt(id: card.id, changedFields: [], before: card, after: card)
+                ])),
+                ("delete", SmithPage(outcome: preview, results: [
+                    ContactsDeleteReceipt(id: card.id, displayName: card.displayName, deleted: false)
+                ]))
+            ]
+            return pages.map { verb, page in
+                Case(schema: ["contacts", verb], view: view) {
+                    try #require(String(data: try page.renderOutcomePage().stdout, encoding: .utf8))
+                }
+            }
+        }
+    }
+
+    @Test("Summary schema rejects full-only Contact Card fields")
+    func contactsFindSummarySchemaRejectsFullOnlyFields() async throws {
+        let response = """
+        {"total":1,"results":[{"id":"card-1","displayName":"Sample Card","givenName":"Sample"}]}
+        """
+        let violations = try await JSONSchemaChecker.violations(response: response, command: ["contacts", "find"])
+        #expect(violations == ["$.results[0]: undeclared property givenName"])
+        #expect(try await JSONSchemaChecker.violations(
+            response: response, command: ["contacts", "find"], view: .full
+        ).isEmpty)
+    }
 
     @Test("Fixture response validates against its emitted schema", arguments: cases)
     func responseMatchesSchema(_ testCase: Case) async throws {

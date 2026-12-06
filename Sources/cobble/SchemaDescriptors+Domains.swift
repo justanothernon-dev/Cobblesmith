@@ -227,7 +227,8 @@ extension SchemaCatalog {
                 id: "contacts.\(verb)",
                 kind: "command",
                 title: "cobble contacts \(verb) Output",
-                build: { contactsSchema(verb: verb) }
+                defaultView: verb == "get" ? .full : .summary,
+                build: { contactsSchema(verb: verb, view: $0) }
             )
         }
         return calendar + contacts
@@ -336,36 +337,5 @@ extension SchemaCatalog {
             properties["url"] = SchemaBuilder.string()
         }
         return SchemaBuilder.object(properties: properties, required: required, additionalProperties: .bool(false))
-    }
-
-    private static func contactsSchema(verb: String) -> JSONValue {
-        let meta = SchemaBuilder.object(
-            properties: [
-                "command": SchemaBuilder.string(),
-                "total": SchemaBuilder.integer(),
-                "truncated": SchemaBuilder.boolean(),
-                "cardsScanned": SchemaBuilder.integer(),
-                "warnings": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
-                "dryRun": SchemaBuilder.boolean(defaultFalse: true)
-            ],
-            required: ["command"],
-            additionalProperties: .bool(true)
-        )
-        let item = SchemaBuilder.object(
-            properties: [
-                "id": SchemaBuilder.string(),
-                "displayName": SchemaBuilder.string(),
-                "deleted": SchemaBuilder.boolean(),
-                "changedFields": SchemaBuilder.array(items: SchemaBuilder.string())
-            ],
-            additionalProperties: .bool(true)
-        )
-        return SchemaBuilder.envelope(
-            id: "contacts.\(verb)",
-            title: "cobble contacts \(verb) Output",
-            description: "Contacts response envelope for cobble contacts \(verb).",
-            meta: meta,
-            item: item
-        )
     }
 }

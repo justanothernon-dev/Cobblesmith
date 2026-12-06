@@ -67,7 +67,7 @@ struct ContactsCreateVerificationTests {
         let preview = try ContactsService(repository: repository).create(ContactsCreateRequest(
             givenName: "Sample", emails: [ContactsLabeledValue(value: "sample@fixture.example")], dryRun: true
         ))
-        #expect(preview.meta.dryRun == true)
+        #expect(preview.outcome.dryRun == true)
         #expect(preview.results.first?.displayName == "Sample")
         #expect(repository.mutationCount == 0)
     }
