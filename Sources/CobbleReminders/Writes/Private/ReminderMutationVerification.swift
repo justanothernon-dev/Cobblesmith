@@ -5,17 +5,19 @@ extension PrivateReminderMutationPlan {
     /// The store verifies merges against its pre-save snapshot. Check the requested postconditions at the seam too.
     func verify(_ row: ReminderRecord) throws {
         var matches = (row.id == reminderId || UUID(uuidString: row.id) != nil) && row.listId == listId
-        if let flagged { matches = matches && row.flagged == flagged }
-        if let urgent { matches = matches && row.urgent == urgent }
+        if let flagged { matches = matches && (row.flagged == true) == flagged }
+        if let urgent { matches = matches && (row.urgent == true) == urgent }
         if clearSection || sectionId != nil { matches = matches && row.section?.id == sectionId }
         if promoteToTopLevel { matches = matches && row.parentId == nil }
         if clearAssignment || assignShareeId != nil {
             matches = matches && row.assignment?.assigneeId == assignShareeId
         }
         let handles = Set(messagingPhones + messagingEmails)
-        if clearMessagingContact || !handles.isEmpty { matches = matches && Set(row.messagingHandles) == handles }
-        guard matches && matchesEarlyReminders(row.earlyReminders)
-            && matchesURLs(Set(row.richLinks)) && matchesTags(Set(row.tags)) else {
+        if clearMessagingContact || !handles.isEmpty {
+            matches = matches && Set(row.messagingHandles ?? []) == handles
+        }
+        guard matches && matchesEarlyReminders(row.earlyReminders ?? [])
+            && matchesURLs(Set(row.richLinks ?? [])) && matchesTags(Set(row.tags ?? [])) else {
             throw SmithError(code: "verification_mismatch", message: "Readback differs from the requested mutation.")
         }
     }

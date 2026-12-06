@@ -134,9 +134,10 @@ struct RemindersPublicWritesUnitTests {
         #expect(store.lastUpdateSpec?.preserveNonPublicTriggers == false && store.lastUpdateSpec?.clearAlarms == true)
 
         let preview = try await service.delete(targets: [Self.target], dryRun: true)
-        #expect(preview.meta.dryRun && preview.results.first?.dryRun == true && store.items[Self.target] != nil)
+        #expect(preview.outcome.dryRun == true && preview.results.first?.dryRun == true)
+        #expect(store.items[Self.target] != nil)
         let listPreview = try await service.deleteList(target: "Studio Ops", force: true, dryRun: true)
-        #expect(listPreview.meta.dryRun && store.storedLists.count == 4)
+        #expect(listPreview.outcome.dryRun == true && store.storedLists.count == 4)
     }
 
     @Test("Private-only fields are refused before any public write")
@@ -157,7 +158,7 @@ struct RemindersPublicWritesUnitTests {
         let reopened = try await Self.service(store).setCompleted(
             targets: [], matchTitle: title, list: "Studio Ops", completed: false
         )
-        #expect(reopened.results.first?.id == Self.target && reopened.results.first?.reminder?.completed == false)
+        #expect(reopened.results.first?.id == Self.target && reopened.results.first?.reminder?.completed == nil)
     }
 
     @Test("Completed-only list-delete requires --force, and --clear-due rejects active repeat rules")
@@ -192,7 +193,7 @@ struct RemindersPublicWritesUnitTests {
         let clearedBoth = try await Self.service(store).update(
             .init(targetId: Self.target, clearDue: true, clearRecurrence: true)
         )
-        #expect(clearedBoth.exitCode == .success)
+        #expect(clearedBoth.resolvedExitCode == .success)
 
         let isoSec = try Self.parse("2026-12-05T09:30:45Z")
         #expect(isoSec.components.second == 45 && isoSec.formatted == "2026-12-05T09:30:45Z")
@@ -202,7 +203,7 @@ struct RemindersPublicWritesUnitTests {
         let partialBatch = try await Self.service(store).setCompleted(
             targets: [Self.target, "FFFFFFFF-0000-4000-8000-999999999999"], completed: true
         )
-        #expect(partialBatch.exitCode == .genericFailure)
+        #expect(partialBatch.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(partialBatch.results.last?.status == "failed" && partialBatch.results.last?.retrySafe == nil)
     }
 }

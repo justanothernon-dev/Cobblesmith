@@ -91,8 +91,8 @@ struct RemindersReadsUnitTests {
         let draft = try #require(try service.get(id: "AAAAAAAA-0000-4000-8000-000000000003").results.first)
         #expect(draft.tags == ["launch"])
         #expect(draft.richLinks == ["https://example.com/spec"])
-        #expect(draft.urgent)
-        #expect(draft.earlyReminders.first?.label == "1 hour before")
+        #expect(draft.urgent == true)
+        #expect(draft.earlyReminders?.first?.label == "1 hour before")
         #expect(try service.tags().results.map(\.name) == ["finance", "launch"])
     }
 
@@ -113,10 +113,11 @@ struct RemindersReadsUnitTests {
             (222, 142, 107, 'huge.png', 'public.png', '\(hugeDigest)');
         """)
         let rehearsal = try #require(try reader(fixture).get(id: "AAAAAAAA-0000-4000-8000-000000000007").results.first)
-        #expect(rehearsal.attachments.count == 3)
-        let verified = rehearsal.attachments.filter(\.verified)
+        let attachments = rehearsal.attachments ?? []
+        #expect(attachments.count == 3)
+        let verified = attachments.filter(\.verified)
         #expect(verified.map(\.path) == [fixture.validAttachmentPath])
-        #expect(rehearsal.attachments.filter { !$0.verified }.allSatisfy { $0.path == nil })
+        #expect(attachments.filter { !$0.verified }.allSatisfy { $0.path == nil })
     }
 
     @Test func templateSummariesCountSavedItemsAndSections() throws {
@@ -139,7 +140,7 @@ struct RemindersReadsUnitTests {
     @Test func bothSmartListFilterFormatsAreDecoded() throws {
         let fixture = try RemindersSQLiteFixtureBuilder.build()
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
-        let lists = try reader(fixture).smartLists().results
+        let lists = try reader(fixture).smartLists(view: .full).results
         #expect(lists.first { $0.title == "Launch Radar" }?.filterEncoding == "json")
         #expect(lists.first { $0.title == "High Priority" }?.filterEncoding == "keyed_archive_json")
         #expect(lists.first { $0.title == "High Priority" }?.filterSummary?.contains("high") == true)
@@ -150,9 +151,9 @@ struct RemindersReadsUnitTests {
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         let badStore = "Data-unreadable.sqlite"
         try Data("This is not a SQLite database.".utf8).write(to: fixture.storesDir.appendingPathComponent(badStore))
-        let meta = try reader(fixture).lists().meta
-        #expect(meta.fidelity == .sqliteFull && meta.partial)
-        #expect(meta.storesRead.count == 1 && meta.storesSkipped == [badStore])
+        let page = try reader(fixture).lists()
+        #expect(page.resolvedExitCode == .success && page.extras.fidelity == nil)
+        #expect(page.extras.storesSkipped == [badStore] && page.outcome.warnings?.isEmpty == false)
 
         try FileManager.default.removeItem(at: fixture.storesDir.appendingPathComponent("Data-account1.sqlite"))
         #expect {
@@ -165,7 +166,7 @@ struct RemindersReadsUnitTests {
         try FileManager.default.createDirectory(at: emptyDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: emptyDir) }
         let emptyOut = try RemindersReadService(storesDirectory: emptyDir, permissions: { (.granted, .denied) }).lists()
-        #expect(emptyOut.meta.fidelity == .sqliteFull && emptyOut.results.isEmpty)
+        #expect(emptyOut.extras.fidelity == nil && emptyOut.results.isEmpty)
 
         let fixture = try RemindersSQLiteFixtureBuilder.build()
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
@@ -194,7 +195,7 @@ struct RemindersReadsUnitTests {
             19, 104, 'Flagged Direct Archive', 'EEEEEEEE-0000-4000-8000-000000000019',
             'com.apple.reminders.smartlist.custom', X'\(hexArchive)');
         """)
-        let decoded = try reader(fixture).smartLists().results.first { $0.title == "Flagged Direct Archive" }
+        let decoded = try reader(fixture).smartLists(view: .full).results.first { $0.title == "Flagged Direct Archive" }
         #expect(decoded?.filterEncoding == "keyed_archive_json" && decoded?.filterSummary?.contains("flagged") == true)
     }
 

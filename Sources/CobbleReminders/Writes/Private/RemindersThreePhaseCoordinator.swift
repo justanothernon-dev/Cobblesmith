@@ -49,7 +49,7 @@ extension RemindersPublicWriteCoordinator {
         preserveTriggersFrom: ReminderRecord? = nil,
         publicWrite: @escaping @Sendable (any RemindersPublicStore) throws
             -> (record: ReminderRecord, nativeId: String?)
-    ) async throws -> RemindersWriteOutput {
+    ) async throws -> RemindersWritePage {
         try await run { store in
             let priorDetails = try preserveTriggersFrom.map { try privateStore?.checkedDetails($0) ?? $0 }
             let saved: (record: ReminderRecord, nativeId: String?)
@@ -95,7 +95,8 @@ extension RemindersPublicWriteCoordinator {
             listTitle: prior.listTitle, dueDate: prior.dueDate
         )
         guard let privateStore, !canonicalId.isEmpty, let afterPublic = try? privateStore.checkedDetails(probe) else {
-            return prior.earlyReminders.isEmpty && prior.messagingHandles.isEmpty ? [] : ["trigger_preservation"]
+            let noTriggers = (prior.earlyReminders ?? []).isEmpty && (prior.messagingHandles ?? []).isEmpty
+            return noTriggers ? [] : ["trigger_preservation"]
         }
         var recoveryPlan: PrivateReminderMutationPlan?
         var recoveryFields: [String] = []
@@ -114,7 +115,7 @@ extension RemindersPublicWriteCoordinator {
         plan: PrivateReminderMutationPlan?,
         fields: [String],
         priorDetails: ReminderRecord?
-    ) -> RemindersWriteOutput {
+    ) -> RemindersWritePage {
         guard let privateStore else {
             let saved = record.merging(privateFields: record, nativeId: draft.nativeId)
             return output(draft.action, [draft.receipt(record: saved, dryRun: false)], dryRun: false)
@@ -164,22 +165,26 @@ extension RemindersPublicWriteCoordinator {
         prior: ReminderRecord,
         afterPublic: ReminderRecord
     ) {
-        if !prior.earlyReminders.isEmpty,
+        let priorEarly = prior.earlyReminders ?? []
+        let afterEarly = afterPublic.earlyReminders ?? []
+        if !priorEarly.isEmpty,
            record.dueDate != nil,
            plan?.earlyReminder == nil,
            plan?.clearEarlyReminder != true,
-           afterPublic.earlyReminders != prior.earlyReminders {
+           afterEarly != priorEarly {
             if plan == nil { plan = .init(reminderId: record.id, listId: record.listId) }
-            plan?.restoreEarlyReminders = prior.earlyReminders
+            plan?.restoreEarlyReminders = priorEarly
             if !fields.contains("early reminder") { fields.append("early reminder") }
         }
-        if !prior.messagingHandles.isEmpty,
+        let priorHandles = prior.messagingHandles ?? []
+        let afterHandles = afterPublic.messagingHandles ?? []
+        if !priorHandles.isEmpty,
            plan?.clearMessagingContact != true,
            (plan?.messagingPhones.isEmpty ?? true) && (plan?.messagingEmails.isEmpty ?? true),
-           Set(afterPublic.messagingHandles) != Set(prior.messagingHandles) {
+           Set(afterHandles) != Set(priorHandles) {
             if plan == nil { plan = .init(reminderId: record.id, listId: record.listId) }
-            plan?.messagingPhones = prior.messagingHandles.filter { !$0.contains("@") }
-            plan?.messagingEmails = prior.messagingHandles.filter { $0.contains("@") }
+            plan?.messagingPhones = priorHandles.filter { !$0.contains("@") }
+            plan?.messagingEmails = priorHandles.filter { $0.contains("@") }
             if !fields.contains("messaging contact") { fields.append("messaging contact") }
         }
     }
@@ -187,7 +192,7 @@ extension RemindersPublicWriteCoordinator {
     func uncertain(
         action: String, id: String, committed: [String], failed: [String], error: any Error,
         previousId: String? = nil
-    ) -> RemindersWriteOutput {
+    ) -> RemindersWritePage {
         let failure = (error as? NativeUncertainWrite)?.failure ?? RemindersRuntimeBridge.translateError(error)
         let nextCommand: String?
         if action == "create" || action == "update" {
@@ -215,13 +220,13 @@ extension ReminderRecord {
         return Self(
             id: canonicalId, title: title, listId: listId, listTitle: listTitle, account: account,
             section: value.section, parentId: value.parentId, parentTitle: value.parentTitle,
-            completed: completed, completionDate: completionDate, dueDate: dueDate, startDate: startDate,
-            allDay: allDay, priority: priority, flagged: value.flagged, urgent: value.urgent, notes: notes,
-            notesTruncated: notesTruncated, url: url, richLinks: value.richLinks, tags: value.tags,
-            subtasks: value.subtasks, openSubtaskCount: value.openSubtaskCount,
-            earlyReminders: value.earlyReminders,
-            alarms: alarms, recurrence: recurrence, messagingHandles: value.messagingHandles,
-            assignment: value.assignment, attachments: value.attachments,
+            completed: completed == true, completionDate: completionDate, dueDate: dueDate, startDate: startDate,
+            allDay: allDay == true, priority: priority, flagged: value.flagged == true, urgent: value.urgent == true,
+            notes: notes, notesTruncated: notesTruncated == true, url: url, richLinks: value.richLinks ?? [],
+            tags: value.tags ?? [], subtasks: value.subtasks ?? [], openSubtaskCount: value.openSubtaskCount ?? 0,
+            earlyReminders: value.earlyReminders ?? [],
+            alarms: alarms ?? [], recurrence: recurrence, messagingHandles: value.messagingHandles ?? [],
+            assignment: value.assignment, attachments: value.attachments ?? [],
             deepLink: RemindersIdentifier.reminderDeepLink(for: canonicalId))
     }
 }

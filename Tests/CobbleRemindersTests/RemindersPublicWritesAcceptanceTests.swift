@@ -48,8 +48,8 @@ struct RemindersPublicWritesAcceptanceTests {
     func ordinalRecurrenceAndDueDateRequirement() async throws {
         let lastFri = try RecurrenceBuilder.parse("monthly last-fri", timeZone: Self.utc)
         #expect(lastFri.frequency == "monthly")
-        #expect(lastFri.daysOfWeek.contains { $0.lowercased().contains("fri") })
-        #expect(lastFri.setPositions == [-1] || lastFri.daysOfWeek.contains("-1:fri"))
+        #expect((lastFri.daysOfWeek ?? []).contains { $0.lowercased().contains("fri") })
+        #expect(lastFri.setPositions == [-1] || (lastFri.daysOfWeek ?? []).contains("-1:fri"))
 
         let biweekly = try RecurrenceBuilder.parse("weekly x2 tue,thu", count: 6, timeZone: Self.utc)
         #expect(biweekly.frequency == "weekly" && biweekly.interval == 2 && biweekly.count == 6)
@@ -112,7 +112,7 @@ struct RemindersPublicWritesAcceptanceTests {
             targetId: "AAAAAAAA-0000-4000-8000-000000000010",
             due: "2026-12-03 11:00"
         ))
-        #expect(updated.exitCode == .success)
+        #expect(updated.resolvedExitCode == .success)
         #expect(store.lastUpdateSpec?.preserveNonPublicTriggers == true)
         #expect(store.lastUpdateSpec?.clearAlarms == false)
     }
@@ -144,21 +144,22 @@ struct RemindersPublicWritesAcceptanceTests {
             due: "2026-12-02 10:00",
             dryRun: true
         ))
-        #expect(preview.meta.dryRun == true)
+        #expect(preview.outcome.dryRun == true)
         #expect(preview.results.first?.dueWeekday == "Wednesday")
         #expect(store.createdCount == 0)
 
-        // Plural complete with one valid + one missing ID reports per-item outcome
+        // Plural complete with one valid + one missing ID reports per-item outcome and exits 5
         let batch = try await service.setCompleted(
             targets: ["AAAAAAAA-0000-4000-8000-000000000010", "FFFFFFFF-0000-4000-8000-999999999999"],
             completed: true
         )
         #expect(batch.results.count == 2)
-        #expect(batch.meta.partialFailure == true)
+        #expect(batch.hasBatchPartialFailure == true)
+        #expect(batch.resolvedExitCode == .runtimeOrUncertainFailure)
 
         // Non-empty list-delete requires --force, while task delete needs no --force
         let taskDelete = try await service.delete(targets: ["AAAAAAAA-0000-4000-8000-000000000010"])
-        #expect(taskDelete.exitCode == .success && taskDelete.results.first?.deleted == true)
+        #expect(taskDelete.resolvedExitCode == .success && taskDelete.results.first?.deleted == true)
 
         do {
             _ = try await service.deleteList(target: "Studio Ops", force: false)
@@ -167,7 +168,7 @@ struct RemindersPublicWritesAcceptanceTests {
             #expect(error.exitCode == .permissionOrGuardBlocked || error.exitCode == .usageError)
         }
         let forcedListDelete = try await service.deleteList(target: "Studio Ops", force: true)
-        #expect(forcedListDelete.exitCode == .success)
+        #expect(forcedListDelete.resolvedExitCode == .success)
     }
 }
 
@@ -281,7 +282,7 @@ final class FakePublicRemindersStore: RemindersPublicStore, @unchecked Sendable 
     func authorizationStatus() -> RemindersAccessStatus { status }
     func lists() throws -> [ReminderListRecord] { storedLists }
     func reminders(includeCompleted: Bool) throws -> [ReminderRecord] {
-        items.values.filter { includeCompleted || !$0.completed }.sorted { $0.id < $1.id }
+        items.values.filter { includeCompleted || $0.completed != true }.sorted { $0.id < $1.id }
     }
     func createReminder(_ draft: PublicReminderWriteSpec) throws -> ReminderRecord {
         createdCount += 1
@@ -306,7 +307,8 @@ final class FakePublicRemindersStore: RemindersPublicStore, @unchecked Sendable 
             listTitle: existing.listTitle, account: existing.account, parentId: existing.parentId,
             dueDate: mutation.clearDue ? nil : (mutation.due?.formatted ?? existing.dueDate),
             notes: mutation.clearNotes ? nil : (mutation.notes ?? existing.notes),
-            subtasks: existing.subtasks, openSubtaskCount: existing.openSubtaskCount, alarms: existing.alarms
+            subtasks: existing.subtasks ?? [], openSubtaskCount: existing.openSubtaskCount ?? 0,
+            alarms: existing.alarms ?? []
         )
         items[id] = updated
         return updated

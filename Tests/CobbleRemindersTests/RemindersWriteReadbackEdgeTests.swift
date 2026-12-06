@@ -65,15 +65,12 @@ struct RemindersWriteReadbackEdgeTests {
         )
         let output = try await service.update(.init(targetId: Self.scheduled, newTitle: "Renamed"))
         let receipt = try #require(output.results.first)
-        #expect(output.exitCode == .runtimeOrUncertainFailure && receipt.status == "uncertain")
+        #expect(output.resolvedExitCode == .runtimeOrUncertainFailure && receipt.status == "uncertain")
         #expect(receipt.id == nativeId)
         #expect(receipt.failedFields == ["title", "trigger_preservation"] && receipt.committedFields.isEmpty)
 
-        let json = try SmithJSON.encodeToString(
-            SmithEnvelope(meta: output.meta, results: output.results + [.init(action: "update")]),
-            preservingFalseFor: ["dryRun", "deleted", "retrySafe"],
-            preservingEmptyArraysFor: ["committedFields"]
-        )
+        let combined = SmithPage(outcome: output.outcome, results: output.results + [.init(action: "update")])
+        let json = try #require(String(data: try SmithRenderer.renderList(combined).stdout, encoding: .utf8))
         #expect(json.components(separatedBy: "\"committedFields\":[]").count == 2)
     }
 
@@ -92,11 +89,8 @@ struct RemindersWriteReadbackEdgeTests {
         let verified = try await RemindersWriteService(
             publicStore: FakePublicRemindersStore(), privateStore: SplitIdentityPrivateStore()
         ).update(.init(targetId: Self.scheduled, newTitle: "Renamed"))
-        #expect(verified.exitCode == .success)
-        let json = try SmithJSON.encodeToString(
-            SmithEnvelope(meta: verified.meta, results: verified.results),
-            preservingEmptyArraysFor: ["committedFields"]
-        )
+        #expect(verified.resolvedExitCode == .success)
+        let json = try #require(String(data: try SmithRenderer.renderList(verified).stdout, encoding: .utf8))
         #expect(!json.contains("committedFields"))
     }
 }

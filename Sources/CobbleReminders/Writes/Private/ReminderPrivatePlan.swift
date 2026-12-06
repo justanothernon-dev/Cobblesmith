@@ -146,7 +146,7 @@ extension RemindersPublicWriteCoordinator {
             }
             if let assign = plan.assignShareeId {
                 let sharees = try privateStore.sharees(listId: plan.listId)
-                guard let origin = sharees.first(where: \.currentUser) else {
+                guard let origin = sharees.first(where: { $0.currentUser == true }) else {
                     throw RemindersChecks.usage("sharee_required", "No current user on this shared list.")
                 }
                 let addressed = sharees.filter { sharee in
@@ -181,7 +181,7 @@ extension RemindersPublicWriteCoordinator {
             let parent = try privateStore.checkedDetails(parentTarget.nativeRecord)
             guard parent.parentId == nil, parent.id != existing?.id,
                 parent.listId == plan.listId,
-                plan.subtasks.isEmpty, existing?.subtasks.isEmpty != false, (existing?.openSubtaskCount ?? 0) == 0
+                plan.subtasks.isEmpty, existing?.subtasks?.isEmpty != false, (existing?.openSubtaskCount ?? 0) == 0
             else {
                 throw RemindersChecks.usage("subtask_depth", "A parent must be top-level in the same list.")
             }

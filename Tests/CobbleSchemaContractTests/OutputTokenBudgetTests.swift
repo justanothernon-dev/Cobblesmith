@@ -1,3 +1,4 @@
+import CobbleReminders
 import Foundation
 import SmithCore
 import SmithTestSupport
@@ -94,5 +95,86 @@ struct OutputTokenBudgetTests {
             authBytes * 100 <= Baseline.authorizeBytes * 60,
             "Expected authorize <=60% of \(Baseline.authorizeBytes) bytes, got \(authBytes)"
         )
+    }
+
+    @Test("Reminders today meets >=50% post-cutover UTF-8 byte reduction ceiling")
+    func remindersTodayMeetsPostCutoverCeiling() throws {
+        let longNote = String(repeating: "Confirm shipping address and attach invoice copy. ", count: 14)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let preBytes = try encoder.encode(Self.preCutoverRemindersToday(longNote: longNote)).count
+
+        let clipped = SmithTextTruncation.truncate(longNote, maxCharacters: 500)
+        let postCutoverSummary = SmithPage(
+            extras: RemindersOutcomeExtras(
+                window: RemindersWindowBounds(
+                    kind: "today", start: "2026-12-05T00:00:00Z", end: "2026-12-05T23:59:59Z"
+                )
+            ),
+            results: [
+                ReminderRecord(
+                    id: "rem-101", title: "Submit expense report", listId: "list-work", listTitle: "Work",
+                    account: "iCloud", dueDate: "2026-12-05T17:00:00Z", notes: clipped.text,
+                    notesTruncated: clipped.truncated, openSubtaskCount: 2
+                ),
+                ReminderRecord(
+                    id: "rem-102", title: "Dry cleaning pickup", listId: "list-personal", listTitle: "Personal",
+                    account: "iCloud", dueDate: "2026-12-05", allDay: true, flagged: true,
+                    notes: "Pick up dry cleaning before 6 PM."
+                )
+            ]
+        )
+        let postBytes = try SmithRenderer.renderList(postCutoverSummary).stdout.count
+        #expect(
+            postBytes * 100 <= preBytes * 50,
+            "Expected reminders today summary <=50% of \(preBytes) pre-cutover bytes, got \(postBytes)"
+        )
+    }
+
+    private static func preCutoverRemindersToday(longNote: String) -> JSONValue {
+        let storeFile = "Data-11111111-2222-3333-4444-555555555555.sqlite"
+        let subtask1: JSONValue = .object([
+            "allDay": .bool(false), "completed": .bool(false), "flagged": .bool(false),
+            "id": .string("sub-101"), "title": .string("Attach hotel folio PDF")
+        ])
+        let subtask2: JSONValue = .object([
+            "allDay": .bool(false), "completed": .bool(false), "flagged": .bool(false),
+            "id": .string("sub-102"), "title": .string("Confirm cost center code")
+        ])
+        return .object([
+            "meta": .object([
+                "command": .string("reminders today"), "commit": .string("dev"), "fidelity": .string("sqlite_full"),
+                "partial": .bool(false), "storesRead": .array([.string(storeFile)]), "version": .string("0.1.0"),
+                "window": .object([
+                    "end": .string("2026-12-05T23:59:59Z"), "kind": .string("today"),
+                    "start": .string("2026-12-05T00:00:00Z")
+                ])
+            ]),
+            "results": .array([
+                .object([
+                    "account": .string("iCloud"), "allDay": .bool(false), "completed": .bool(false),
+                    "deepLink": .string("x-apple-reminderkit://REMCDReminder/rem-101"),
+                    "dueDate": .string("2026-12-05T17:00:00Z"), "flagged": .bool(false), "id": .string("rem-101"),
+                    "listId": .string("list-work"), "listTitle": .string("Work"), "notes": .string(longNote),
+                    "notesTruncated": .bool(false), "openSubtaskCount": .int(2),
+                    "richLinks": .array([.string("https://example.com/expenses/101")]),
+                    "subtasks": .array([subtask1, subtask2]), "title": .string("Submit expense report"),
+                    "urgent": .bool(false), "url": .string("https://example.com/expenses/101"),
+                    "alarms": .array([.object(["kind": .string("relative"), "relativeOffsetSeconds": .int(-900)])])
+                ]),
+                .object([
+                    "account": .string("iCloud"), "allDay": .bool(true), "completed": .bool(false),
+                    "deepLink": .string("x-apple-reminderkit://REMCDReminder/rem-102"),
+                    "dueDate": .string("2026-12-05"), "flagged": .bool(true), "id": .string("rem-102"),
+                    "listId": .string("list-personal"), "listTitle": .string("Personal"),
+                    "notes": .string("Pick up dry cleaning before 6 PM."), "notesTruncated": .bool(false),
+                    "openSubtaskCount": .int(0), "subtasks": .array([]),
+                    "title": .string("Dry cleaning pickup"), "urgent": .bool(false),
+                    "alarms": .array([.object([
+                        "absoluteDate": .string("2026-12-05T09:00:00Z"), "kind": .string("absolute")
+                    ])])
+                ])
+            ])
+        ])
     }
 }

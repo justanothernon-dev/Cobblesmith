@@ -28,17 +28,14 @@ struct RemindersPrivateWritesAcceptanceTests {
         ))
 
         #expect(publicStore.createdCount == 1)
-        #expect(output.exitCode == .runtimeOrUncertainFailure)
+        #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
         let receipt = output.results.first
         #expect(receipt?.status == "uncertain" && receipt?.retrySafe == false)
         #expect(receipt?.id?.count == 36)
-        #expect(receipt?.committedFields.contains("title") == true && receipt?.failedFields.isEmpty == false)
+        #expect(receipt?.committedFields.contains("title") == true && receipt?.failedFields?.isEmpty == false)
         #expect(receipt?.nextCommand?.contains("reminders update") == true)
 
-        let json = try SmithJSON.encodeToString(
-            SmithEnvelope(meta: output.meta, results: output.results),
-            preservingFalseFor: ["dryRun", "deleted", "retrySafe"]
-        )
+        let json = try #require(String(data: try SmithRenderer.renderList(output).stdout, encoding: .utf8))
         #expect(json.contains("\"retrySafe\":false"))
     }
 
@@ -70,7 +67,7 @@ struct RemindersPrivateWritesAcceptanceTests {
             title: "Link card task", list: "Studio Ops", notes: "Keep clean",
             urls: ["obsidian://open?vault=Studio"], tags: ["ops"]
         ))
-        #expect(created.exitCode == .success)
+        #expect(created.resolvedExitCode == .success)
         #expect(created.results.first?.reminder?.notes == "Keep clean")
         #expect(created.results.first?.reminder?.richLinks == ["obsidian://open?vault=Studio"])
     }
@@ -100,7 +97,7 @@ struct RemindersPrivateWritesAcceptanceTests {
         let nonUrgent = try await service.update(ReminderUpdateRequest(
             targetId: "AAAAAAAA-0000-4000-8000-000000000010", flagged: true, messagingContact: "Jordan Lee"
         ))
-        #expect(nonUrgent.exitCode == .success && privateStore.lastPlan?.messagingPhones == ["+14155550199"])
+        #expect(nonUrgent.resolvedExitCode == .success && privateStore.lastPlan?.messagingPhones == ["+14155550199"])
 
         do {
             _ = try await service.update(
@@ -142,7 +139,7 @@ struct RemindersPrivateWritesAcceptanceTests {
         let cloned = try await service.move(
             ReminderMoveRequest(targetId: "AAAAAAAA-0000-4000-8000-000000000020", toList: "Errands")
         )
-        #expect(cloned.exitCode == .success && cloned.results.first?.moveMethod == "clone_delete")
+        #expect(cloned.resolvedExitCode == .success && cloned.results.first?.moveMethod == "clone_delete")
         #expect(cloned.results.first?.previousId == "AAAAAAAA-0000-4000-8000-000000000020")
         #expect(cloned.results.first?.id == "DDDDDDDD-0000-4000-8000-000000000099")
 
@@ -156,7 +153,7 @@ struct RemindersPrivateWritesAcceptanceTests {
         let uncertain = try await service.move(
             ReminderMoveRequest(targetId: "AAAAAAAA-0000-4000-8000-000000000020", toList: "Errands")
         )
-        #expect(uncertain.exitCode == .runtimeOrUncertainFailure && uncertain.results.first?.retrySafe == false)
+        #expect(uncertain.resolvedExitCode == .runtimeOrUncertainFailure && uncertain.results.first?.retrySafe == false)
         #expect(uncertain.results.first?.previousId == "AAAAAAAA-0000-4000-8000-000000000020")
         #expect(uncertain.results.first?.id == "DDDDDDDD-0000-4000-8000-000000000099")
 
@@ -167,7 +164,7 @@ struct RemindersPrivateWritesAcceptanceTests {
             _ = try SmartListFilterCodec.encode(ReminderSmartListFilterInput(excludeLists: ["Archive"]))
         }
         let renamedSL = try await service.updateSmartList(target: "SL-1", newTitle: "Renamed Radar", filter: nil)
-        #expect(renamedSL.exitCode == .success && privateStore.lastUpdatedSmartListFilterData == nil)
+        #expect(renamedSL.resolvedExitCode == .success && privateStore.lastUpdatedSmartListFilterData == nil)
     }
 
     private static func makeService(

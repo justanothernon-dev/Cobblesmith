@@ -57,7 +57,7 @@ extension CRKReminder {
             completionDate: completionDate.map(EventKitReminderMapping.iso),
             priority: EventKitReminderMapping.priorityName(priority), flagged: isFlagged, urgent: isUrgent,
             notes: notes, richLinks: richURLStrings, tags: hashtags, subtasks: children,
-            openSubtaskCount: children.count { !$0.completed }, earlyReminders: early,
+            openSubtaskCount: children.count { $0.completed != true }, earlyReminders: early,
             messagingHandles: messagingHandles,
             assignment: assigneeShareeUUID.map { .init(assigneeId: $0, assigneeName: "") },
             attachments: (imageRecords ?? []).map {

@@ -3,12 +3,10 @@ import Foundation
 import SmithCore
 
 extension RemindersPublicWriteCoordinator {
-    func move(_ request: ReminderMoveRequest) async throws -> RemindersWriteOutput {
+    func move(_ request: ReminderMoveRequest) async throws -> RemindersWritePage {
         try await requireAccess()
-        let resolved = try await resolveTarget(
-            .init(
-                targetId: request.targetId, matchTitle: request.matchTitle,
-                list: request.fromList))
+        let resolved = try await resolveTarget(.init(targetId: request.targetId, matchTitle: request.matchTitle,
+                                                     list: request.fromList))
         let target = resolved.publicRecord
         let source = try await scopedList(target.listId)
         let destination = try await scopedList(request.toList, account: request.toAccount)
@@ -24,12 +22,13 @@ extension RemindersPublicWriteCoordinator {
             guard let account = from.accountId ?? from.account, account == (dest.accountId ?? dest.account) else {
                 throw RemindersChecks.usage("cross_account_move_unsupported", "Choose a list in the same account.")
             }
-            let shared = from.shared || dest.shared || item.assignment != nil
+            let shared = from.shared == true || dest.shared == true || item.assignment != nil
             guard !shared || request.allowCopy else {
                 throw RemindersChecks.usage(
                     "allow_copy_required", "Moving a shared or assigned item needs --allow-copy.")
             }
-            let clone = shared || item.parentId != nil || !item.subtasks.isEmpty || item.openSubtaskCount > 0
+            let hasSubtasks = item.subtasks?.isEmpty == false || (item.openSubtaskCount ?? 0) > 0
+            let clone = shared || item.parentId != nil || hasSubtasks
             try privateStore.preflightCapabilities(clone ? [.listReparent, .subtasks] : .listReparent)
             let section = try request.toSection.map {
                 try privateStore.preflightCapabilities([.sections, .sectionMembership])
@@ -63,7 +62,7 @@ extension RemindersPublicWriteCoordinator {
 
     private func moveInPlace(_ subject: MoveSubject, dest: ReminderListRecord, section: String?,
                              store: any RemindersPublicStore, privateStore: any RemindersPrivateStore)
-        throws -> RemindersWriteOutput {
+        throws -> RemindersWritePage {
         let item = subject.item
         var moved: ReminderRecord
         do {
@@ -107,7 +106,7 @@ extension RemindersPublicWriteCoordinator {
         _ subject: MoveSubject, to list: ReminderListRecord, section: String?,
         store: any RemindersPublicStore, privateStore: any RemindersPrivateStore
     )
-        throws -> RemindersWriteOutput {
+        throws -> RemindersWritePage {
         let item = subject.item
         let clone: (newId: String, subtaskMap: [String: String])
         do {
@@ -117,7 +116,7 @@ extension RemindersPublicWriteCoordinator {
                              error: failure.failure, previousId: item.id)
         }
         guard clone.newId != item.id, UUID(uuidString: clone.newId) != nil,
-            Set(item.subtasks.map(\.id)).isSubset(of: Set(clone.subtaskMap.keys)),
+            Set((item.subtasks ?? []).map(\.id)).isSubset(of: Set(clone.subtaskMap.keys)),
             Set(clone.subtaskMap.values).count == clone.subtaskMap.count
         else {
             return uncertain(
@@ -169,7 +168,7 @@ extension RemindersPublicWriteCoordinator {
                      afterId: placement.afterId != nil ? anchor.id : nil)
     }
 
-    func reorder(_ request: ReminderReorderRequest) async throws -> RemindersWriteOutput {
+    func reorder(_ request: ReminderReorderRequest) async throws -> RemindersWritePage {
         try request.placement.validate()
         try await requireAccess()
         let target = try await resolveTarget(

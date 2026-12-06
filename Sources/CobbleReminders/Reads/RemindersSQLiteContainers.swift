@@ -111,7 +111,9 @@ struct RemindersSQLiteContainers {
             guard let list = row.key.flatMap({ listsByKey[$0] }),
                   let payload = row.json("ZMEMBERSHIPSOFREMINDERSINSECTIONSASDATA", as: Memberships.self)
             else { continue }
-            let sections = Dictionary(list.sections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let sections = Dictionary(
+                (list.sections ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+            )
             var latest: [String: MembershipEntry] = [:]
             for entry in payload.memberships {
                 guard let member = RemindersIdentifier.normalizeUUID(entry.memberID),

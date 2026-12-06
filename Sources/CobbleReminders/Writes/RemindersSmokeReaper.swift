@@ -2,10 +2,7 @@ import Foundation
 import SmithCore
 
 /// Summary of disposable `cobble-ci-smoke-*` test containers removed by `RemindersSmokeReaper`.
-public struct RemindersSmokeReapReport: Codable, Sendable, Equatable, SmithJSONModel {
-    public static let preservedEmptyArrayKeys: Set<String> = [
-        "templatesRemoved", "smartListsRemoved", "listsRemoved", "groupsRemoved"
-    ]
+public struct RemindersSmokeReapReport: Codable, Sendable, Equatable {
     public let prefix: String
     public let templatesRemoved: [String]
     public let smartListsRemoved: [String]
@@ -125,7 +122,7 @@ public enum RemindersSmokeReaper {
     private static func reapGroups(_ scope: Scope, store: any RemindersPrivateStore) throws -> [String] {
         var removed: [String] = []
         for group in try store.groups() where scope.reapsContainer(id: group.id, title: group.title) {
-            if let allowed = scope.allowedListIds, !allowed.isSuperset(of: group.childListIds) { continue }
+            if let allowed = scope.allowedListIds, !allowed.isSuperset(of: group.childListIds ?? []) { continue }
             try store.deleteGroup(id: group.id, deleteLists: false)
             removed.append(group.title)
         }

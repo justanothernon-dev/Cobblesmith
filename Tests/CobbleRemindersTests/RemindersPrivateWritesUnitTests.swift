@@ -41,7 +41,7 @@ struct RemindersPrivateWritesUnitTests {
                 due: "2026-12-12", flagged: true, tags: ["sample"]))
         let item = try #require(saved.results.first?.reminder)
         #expect(item.title == "Fixture" && item.notes == "A distinct note" && item.dueDate == "2026-12-12")
-        #expect(item.flagged && item.tags == ["sample"] && item.listTitle == "Errands")
+        #expect(item.flagged == true && item.tags == ["sample"] && item.listTitle == "Errands")
     }
 
     @Test func restrictedSourcesCannotBeDeletedOrCompleted() async throws {
@@ -53,7 +53,7 @@ struct RemindersPrivateWritesUnitTests {
         await #expect(throws: SmithError.self) {
             _ = try await service.setCompleted(targets: [item], completed: true)
         }
-        #expect(store.items[item]?.completed == false)
+        #expect(store.items[item]?.completed == nil)
     }
 
     @Test func manualOrderingIncludesVerifiedIDs() async throws {
@@ -72,7 +72,7 @@ struct RemindersPrivateWritesUnitTests {
         let service = RemindersWriteService(publicStore: store, privateStore: FakePrivateRemindersStore())
         let output = try await service.create(.init(title: "Sectioned", list: "Errands", section: "Morning"))
         #expect(store.createdCount == 1)
-        #expect(output.exitCode == .runtimeOrUncertainFailure && output.results.first?.retrySafe == false)
+        #expect(output.resolvedExitCode == .runtimeOrUncertainFailure && output.results.first?.retrySafe == false)
         #expect(output.results.first?.failedFields == ["section"])
     }
 
@@ -145,7 +145,7 @@ struct RemindersPrivateWritesUnitTests {
         )
 
         let preview = try await service.update(.init(targetId: item, addTags: ["ops"], dryRun: true))
-        let tagDiff = try #require(preview.results.first?.changes.first { $0.field == "tags" })
+        let tagDiff = try #require(preview.results.first?.changes?.first { $0.field == "tags" })
         #expect(tagDiff.before == "Work" && tagDiff.after == "Work, ops")
 
         let failingPrivate = FakePrivateRemindersStore()
@@ -177,11 +177,11 @@ struct RemindersPrivateWritesUnitTests {
         } throws: { ($0 as? SmithError)?.code == "same_list_move" }
 
         let removeLower = try await service.update(.init(targetId: item, removeTags: ["work"]))
-        #expect(removeLower.exitCode == .success && removeLower.results.first?.reminder?.tags.isEmpty == true)
+        #expect(removeLower.resolvedExitCode == .success && removeLower.results.first?.reminder?.tags == nil)
 
         spy.degradeTriggersOnPublicSave = true
         let rescheduled = try await service.update(.init(targetId: item, due: "2026-12-06 10:00"))
-        #expect(rescheduled.exitCode == .success)
+        #expect(rescheduled.resolvedExitCode == .success)
         #expect(spy.appliedPlan?.restoreEarlyReminders == [
             ReminderEarlyAlertRecord(unit: "day", value: 1, label: "1d"),
             ReminderEarlyAlertRecord(unit: "hour", value: 2, label: "+2h")
@@ -213,9 +213,9 @@ struct RemindersPrivateWritesUnitTests {
         let tagPreview = try await service.update(
             .init(targetId: item, addTags: ["extra"], replaceTags: ["fresh"], dryRun: true)
         )
-        #expect(tagPreview.results.first?.changes.first { $0.field == "tags" }?.after == "fresh, extra")
+        #expect(tagPreview.results.first?.changes?.first { $0.field == "tags" }?.after == "fresh, extra")
         let listOut = try await service.updateList(target: "Studio Ops", appearance: .init(emblem: "work1"))
-        #expect(listOut.results.first?.changes.first { $0.field == "emblem" }?.after == "work1")
+        #expect(listOut.results.first?.changes?.first { $0.field == "emblem" }?.after == "work1")
         await #expect {
             _ = try await service.restore(id: "77777777-7777-4777-8777-777777777777", toList: "Studio Ops")
         } throws: { ($0 as? SmithError)?.exitCode == .permissionOrGuardBlocked }
@@ -225,7 +225,7 @@ struct RemindersPrivateWritesUnitTests {
         let splitUpdate = try await service.update(
             .init(targetId: "CCCCCCCC-0000-4000-8000-000000000010", newTitle: "Via Canonical UUID")
         )
-        #expect(splitUpdate.exitCode == .success)
+        #expect(splitUpdate.resolvedExitCode == .success)
         #expect(splitUpdate.results.first?.id == "CCCCCCCC-0000-4000-8000-000000000010")
 
         let unverifiedOut = try await RemindersWriteService(
@@ -233,7 +233,7 @@ struct RemindersPrivateWritesUnitTests {
             privateStore: spy, config: .init(lists: ["Studio Ops"])
         ).update(.init(targetId: item, due: "2026-12-09"))
         let unverifiedReceipt = try #require(unverifiedOut.results.first)
-        #expect(unverifiedOut.exitCode == .runtimeOrUncertainFailure)
+        #expect(unverifiedOut.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(unverifiedReceipt.committedFields.isEmpty && unverifiedReceipt.failedFields == ["due"])
     }
 }

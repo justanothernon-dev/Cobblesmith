@@ -18,8 +18,9 @@ extension EventKitReminderMapping {
         case "yearly": frequency = .yearly
         default: return nil
         }
-        let days = record.daysOfWeek.compactMap(dayOfWeek)
-        guard days.count == record.daysOfWeek.count else { return nil }
+        let rawDays = record.daysOfWeek ?? []
+        let days = rawDays.compactMap(dayOfWeek)
+        guard days.count == rawDays.count else { return nil }
         var end: EKRecurrenceEnd?
         if let count = record.count {
             end = EKRecurrenceEnd(occurrenceCount: count)
@@ -27,13 +28,16 @@ extension EventKitReminderMapping {
                   let parsed = try? RemindersDateParser.parse(endDate + " 23:59") {
             end = EKRecurrenceEnd(end: parsed.date)
         }
+        let monthDays = record.daysOfMonth ?? []
+        let months = record.monthsOfYear ?? []
+        let positions = record.setPositions ?? []
         return EKRecurrenceRule(
             recurrenceWith: frequency, interval: record.interval,
             daysOfTheWeek: days.isEmpty ? nil : days,
-            daysOfTheMonth: record.daysOfMonth.isEmpty ? nil : record.daysOfMonth.map { NSNumber(value: $0) },
-            monthsOfTheYear: record.monthsOfYear.isEmpty ? nil : record.monthsOfYear.map { NSNumber(value: $0) },
+            daysOfTheMonth: monthDays.isEmpty ? nil : monthDays.map { NSNumber(value: $0) },
+            monthsOfTheYear: months.isEmpty ? nil : months.map { NSNumber(value: $0) },
             weeksOfTheYear: nil, daysOfTheYear: nil,
-            setPositions: record.setPositions.isEmpty ? nil : record.setPositions.map { NSNumber(value: $0) },
+            setPositions: positions.isEmpty ? nil : positions.map { NSNumber(value: $0) },
             end: end
         )
     }
