@@ -87,7 +87,7 @@ extension CobblePhotosSuite {
                 #expect(match.matchKind == .sha256)
                 #expect(match.keeper.id == assetID(1))
                 #expect(match.extras.map(\.id) == [assetID(2)])
-                #expect(result.meta.warnings.contains { $0.contains(assetID(3)) })
+                #expect((result.outcome.warnings ?? []).contains { $0.contains(assetID(3)) })
             }
         }
 
@@ -102,15 +102,15 @@ extension CobblePhotosSuite {
                 let limited = try PhotosCLITestHelper.run(arguments + ["--limit", "1"])
                 try #require(limited.exitCode == 0)
                 let json = try PhotosCLITestHelper.parseJSON(limited.stdout)
-                let meta = try #require(json["meta"] as? [String: Any])
+                let meta = json
                 let matches = try #require(json["results"] as? [[String: Any]])
                 #expect(matches.count == 1)
                 #expect(meta["total"] as? Int == 2)
                 #expect(meta["totalReclaimableBytes"] as? Int == 12)
                 let group = try #require(matches.first)
-                #expect((group["keeper"] as? [String: Any])?["isShared"] as? Bool == false)
+                #expect((group["keeper"] as? [String: Any])?["isShared"] == nil)
                 let extras = try #require(group["extras"] as? [[String: Any]])
-                #expect(extras.first?["isShared"] as? Bool == false)
+                #expect(extras.first?["isShared"] == nil)
 
                 for flag in ["--min-bytes", "--limit"] {
                     let invalid = try PhotosCLITestHelper.run(["photos", "duplicates", flag, "-1"])
@@ -139,7 +139,7 @@ extension CobblePhotosSuite {
                 let perceptual = try #require(out.results.first { $0.matchKind == .perceptual })
                 let percepIDs = Set([perceptual.keeper.id] + perceptual.extras.map(\.id))
                 #expect(percepIDs == Set([assetID(3), assetID(4)]))
-                #expect(out.meta.totalReclaimableBytes == 400)
+                #expect(out.extras.totalReclaimableBytes == 400)
             }
         }
 

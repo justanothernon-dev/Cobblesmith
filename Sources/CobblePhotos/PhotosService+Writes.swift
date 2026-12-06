@@ -2,7 +2,7 @@ import Foundation
 import SmithCore
 
 extension PhotosService {
-    public func importAssets(_ request: PhotosImportRequest) async throws -> PhotosOutput<PhotoImportReceipt> {
+    public func importAssets(_ request: PhotosImportRequest) async throws -> PhotosResult<PhotoImportReceipt> {
         try await write("import", libraryPath: request.libraryPath, dryRun: request.dryRun) { library in
             let album = try request.album.map { try resolveAlbum($0) }
             let groups = try await PhotosInputPairGrouper.units(paths: request.paths, noPair: request.noPair)
@@ -43,7 +43,7 @@ extension PhotosService {
         }
     }
 
-    public func editAssets(_ request: PhotosEditRequest) async throws -> PhotosOutput<PhotoEditReceipt> {
+    public func editAssets(_ request: PhotosEditRequest) async throws -> PhotosResult<PhotoEditReceipt> {
         if request.title != nil {
             throw SmithError(code: "unsupported_field",
                               message: "Asset title cannot be modified via public PhotoKit; use --caption instead.",
@@ -75,7 +75,7 @@ extension PhotosService {
 
     public func createAlbum(
         title: String, dryRun: Bool = false, libraryPath: String? = nil
-    ) async throws -> PhotosOutput<PhotoAlbumWriteReceipt> {
+    ) async throws -> PhotosResult<PhotoAlbumWriteReceipt> {
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw PhotosErrorTranslator.usage("Supply a nonempty Album title.")
         }
@@ -96,19 +96,19 @@ extension PhotosService {
 
     public func addAlbumMembers(
         album: String, assetIDs: [String], dryRun: Bool = false, libraryPath: String? = nil
-    ) async throws -> PhotosOutput<PhotoAlbumWriteReceipt> {
+    ) async throws -> PhotosResult<PhotoAlbumWriteReceipt> {
         try await changeMembers(album, ids: assetIDs, adding: true, dryRun: dryRun, libraryPath: libraryPath)
     }
 
     public func removeAlbumMembers(
         album: String, assetIDs: [String], dryRun: Bool = false, libraryPath: String? = nil
-    ) async throws -> PhotosOutput<PhotoAlbumWriteReceipt> {
+    ) async throws -> PhotosResult<PhotoAlbumWriteReceipt> {
         try await changeMembers(album, ids: assetIDs, adding: false, dryRun: dryRun, libraryPath: libraryPath)
     }
 
     private func changeMembers(
         _ query: String, ids: [String], adding: Bool, dryRun: Bool, libraryPath: String?
-    ) async throws -> PhotosOutput<PhotoAlbumWriteReceipt> {
+    ) async throws -> PhotosResult<PhotoAlbumWriteReceipt> {
         let action = adding ? "add" : "remove"
         return try await write("album \(action)", libraryPath: libraryPath, dryRun: dryRun) { _ in
             let album = try resolveAlbum(query)
@@ -186,15 +186,14 @@ extension PhotosService {
         }
     }
 
-    private func write<T>(
+    private func write<T: Encodable & Sendable>(
         _ command: String, libraryPath: String?, dryRun: Bool, _ body: (URL) async throws -> [T]
-    ) async throws -> PhotosOutput<T> {
+    ) async throws -> PhotosResult<T> {
         do {
             let library = try requirePhotoKitSystemLibrary(libraryPath: libraryPath)
             let results = try await body(library)
-            return PhotosOutput(meta: PhotosMeta(command: "photos \(command)", libraryPath: library.path,
-                                                 isSystemLibrary: true, total: results.count, dryRun: dryRun),
-                                results: results)
+            return SmithPage(outcome: SmithOutcome(total: results.count, dryRun: dryRun),
+                             extras: PhotosOutcomeExtras(), results: results)
         } catch {
             throw PhotosErrorTranslator.translate(error)
         }

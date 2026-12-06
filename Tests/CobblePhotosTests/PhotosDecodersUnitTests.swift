@@ -28,7 +28,7 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
             """)
         let service = Stage2DecoderSupport.makeService(home: root)
         let detail = try service.get(id: uuid, libraryPath: library.path)
-        #expect(detail.meta.warnings.isEmpty)
+        #expect((detail.outcome.warnings ?? []).isEmpty)
         #expect(detail.results.first?.searchLabels == PhotoSearchLabels(
             labels: ["Telescope"], richLabels: ["Night Sky"], landmarks: ["Summit Tower"]
         ))
@@ -67,8 +67,8 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
                 favorite: true, near: "0,179.9", radiusKm: 30, limit: 1, cursor: cursor
             ))
             #expect(output.results.map(\.id) == [expected])
-            #expect(output.meta.total == 3)
-            cursor = output.meta.nextCursor
+            #expect(output.outcome.total == 3)
+            cursor = output.outcome.nextCursor
         }
         #expect(cursor == nil)
     }
@@ -87,7 +87,7 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
         let detail = try Stage2DecoderSupport.makeService(home: root).get(id: uuid, libraryPath: library.path)
         #expect(detail.results.map(\.id) == [uuid])
         #expect(detail.results.first?.searchLabels == nil)
-        #expect(detail.meta.warnings.count == 1)
+        #expect((detail.outcome.warnings ?? []).count == 1)
     }
 
     @Test("Text can match a saved place and missing search remains an enrichment warning")
@@ -102,11 +102,11 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
             libraryPath: library.path, text: "coastal", album: album.id, media: [.image]
         ))
         let id = try #require(output.results.first?.id)
-        #expect(output.meta.total == 1)
+        #expect(output.outcome.total == 1)
         let detail = try service.get(id: id, libraryPath: library.path)
         #expect(detail.results.first?.place?.locality == "Coastal City")
         #expect(detail.results.first?.searchLabels == nil)
-        #expect(detail.meta.warnings.count == 1)
+        #expect((detail.outcome.warnings ?? []).count == 1)
     }
 
     @Test("Stored face and body boxes are already display-oriented for every EXIF orientation")

@@ -85,7 +85,7 @@ extension CobblePhotosSuite.PhotosFaceCropExportAcceptanceTests {
         #expect(cloudCrops.map(\.assetId) == [CropExportFixture.assetDup1ID, CropExportFixture.assetCloudID])
         #expect(cloudCrops[1].downloadedFromCloud == true)
         #expect(cloudCrops.allSatisfy { !$0.degraded })
-        #expect(cloudOut.meta.warnings.isEmpty)
+        #expect((cloudOut.outcome.warnings ?? []).isEmpty)
     }
 }
 
@@ -102,9 +102,9 @@ extension CobblePhotosSuite.PhotosFaceCropExportAcceptanceTests {
         let crops = try #require(output.results.first?.exportedCrops)
         #expect(crops.map(\.assetId) == [CropExportFixture.assetDup2ID, CropExportFixture.assetDistinctLocalID])
         #expect(crops.allSatisfy { !$0.degraded })
-        #expect(output.meta.warnings.count == 1)
-        #expect(output.meta.warnings.first?.contains("2 of 3") == true)
-        #expect(output.meta.warnings.first?.contains("--download") == true)
+        #expect((output.outcome.warnings ?? []).count == 1)
+        #expect((output.outcome.warnings ?? []).first?.contains("2 of 3") == true)
+        #expect((output.outcome.warnings ?? []).first?.contains("--download") == true)
     }
 
     @Test("People --export-crops and get keep stored boxes display-oriented for every EXIF orientation",

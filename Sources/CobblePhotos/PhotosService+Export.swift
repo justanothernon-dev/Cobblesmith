@@ -70,7 +70,7 @@ private func requireValidExportTimeout(_ seconds: Double) throws {
 extension PhotosService {
     public func exportPeopleCrops(
         _ request: PhotosPeopleCropExportRequest
-    ) async throws -> PhotosOutput<PhotoPersonInfo> {
+    ) async throws -> PhotosResult<PhotoPersonInfo> {
         try request.validate()
         let system = try requirePhotoKitSystemLibrary(libraryPath: request.libraryPath)
         let directory = try PhotosPathSafety.validatedOutputDirectory(
@@ -82,14 +82,11 @@ extension PhotosService {
         }
         let (people, warnings) = try await PhotosFaceCropExporter(engine: libraryEngine, request: request)
             .run(clusters, in: directory)
-        return PhotosOutput(
-            meta: PhotosMeta(command: "photos people", libraryPath: system.path, isSystemLibrary: true,
-                             total: people.count, warnings: warnings),
-            results: people
-        )
+        return SmithPage(outcome: SmithOutcome(warnings: warnings, total: people.count),
+                         extras: PhotosOutcomeExtras(), results: people)
     }
 
-    public func export(_ request: PhotosExportRequest) async throws -> PhotosOutput<PhotoExportReceipt> {
+    public func export(_ request: PhotosExportRequest) async throws -> PhotosResult<PhotoExportReceipt> {
         let system = try requirePhotoKitSystemLibrary(libraryPath: request.libraryPath)
         try requireValidExportTimeout(request.timeoutSeconds)
         let directory = try PhotosPathSafety.validatedOutputDirectory(
@@ -111,14 +108,7 @@ extension PhotosService {
         }
         let coordinator = PhotosExportCoordinator(engine: libraryEngine, request: request, directory: directory)
         let (receipts, warnings) = try await coordinator.run(assets: wanted.compactMap { byID[$0] })
-        return PhotosOutput(
-            meta: PhotosMeta(
-                command: "photos export",
-                libraryPath: system.path,
-                isSystemLibrary: true,
-                total: receipts.count, warnings: warnings
-            ),
-            results: receipts
-        )
+        return SmithPage(outcome: SmithOutcome(warnings: warnings, total: receipts.count),
+                         extras: PhotosOutcomeExtras(), results: receipts)
     }
 }

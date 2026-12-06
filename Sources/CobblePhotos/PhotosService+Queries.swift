@@ -11,7 +11,7 @@ extension PhotosService {
         detectionKinds: [PhotoPersonDetectionKind] = [],
         limit: Int? = nil,
         samples: Int? = nil
-    ) throws -> PhotosOutput<PhotoPersonInfo> {
+    ) throws -> PhotosResult<PhotoPersonInfo> {
         try requireOneUnnamedMode(includeUnnamed: includeUnnamed, unnamedOnly: unnamedOnly)
         try requireAtLeastOne([("--min-faces", minFaces), ("--limit", limit), ("--samples", samples)])
         return try read(libraryPath: libraryPath, command: "photos people") { catalog, _ in
@@ -24,7 +24,7 @@ extension PhotosService {
         }
     }
 
-    public func query(_ request: PhotosQueryRequest = PhotosQueryRequest()) throws -> PhotosOutput<PhotoAssetSummary> {
+    public func query(_ request: PhotosQueryRequest = PhotosQueryRequest()) throws -> PhotosResult<PhotoAssetSummary> {
         let limit = request.limit ?? PhotosModelConstants.defaultPageLimit
         guard limit > 0 else { throw invalidQuery("A page limit must be positive.") }
         try request.validateScopeAndSize()
@@ -33,15 +33,19 @@ extension PhotosService {
         return try read(libraryPath: request.libraryPath, command: "photos query") { catalog, _ in
             try catalog.captureQuery(request, geo: geo, cursor: cursor, limit: limit)
         } finish: { captured, library in
-            try captured.page(request: request, geo: geo, library: library)
+            let page = try captured.page(request: request, geo: geo, library: library)
+            return PhotoPage(items: page.items.map { $0.with(view: request.view) }, total: page.total,
+                             nextCursor: page.nextCursor, warnings: page.warnings)
         }
     }
 
-    public func get(id: String, libraryPath: String? = nil) throws -> PhotosOutput<PhotoAssetDetail> {
+    public func get(
+        id: String, libraryPath: String? = nil, view: OutputView = .full
+    ) throws -> PhotosResult<PhotoAssetDetail> {
         try read(libraryPath: libraryPath, command: "photos get") { catalog, _ in
             try catalog.captureDetail(uuid: PhotosLibraryIdentityBridge.assetUUID(id))
         } finish: { captured, library in
-            captured.page(library: library)
+            captured.page(library: library, view: view)
         }
     }
 }
@@ -156,7 +160,8 @@ private struct PhotoDetailSnapshot {
     let resources: [PhotoResourceItem]
     let exif: PhotoEXIFInfo?
 
-    func page(library: URL) -> PhotoPage<PhotoAssetDetail> {
+    func page(library: URL, view: OutputView) -> PhotoPage<PhotoAssetDetail> {
+        let full = view == .full
         let labels: PhotoSearchLabels?
         var warnings: [String] = []
         do {
@@ -174,10 +179,11 @@ private struct PhotoDetailSnapshot {
             orientation: asset.orientation, duration: asset.duration, title: asset.title, caption: asset.caption,
             keywords: asset.keywords, rating: asset.rating, isFavorite: asset.isFavorite, isHidden: asset.isHidden,
             isEdited: asset.isEdited, location: asset.location,
-            place: PhotosReversePlaceUnarchiver.decode(placeArchive),
-            albums: asset.albums, persons: persons, searchLabels: labels, sharedComments: sharedComments.decoded(),
-            resources: resources, exif: exif, burstId: asset.burstId, isBurstPick: asset.isBurstPick,
-            burstMemberIds: asset.burstMemberIds
+            place: full ? PhotosReversePlaceUnarchiver.decode(placeArchive) : nil,
+            albums: asset.albums, persons: full ? persons : [], searchLabels: full ? labels : nil,
+            sharedComments: full ? sharedComments.decoded() : [],
+            resources: full ? resources : [], exif: full ? exif : nil, burstId: asset.burstId,
+            isBurstPick: asset.isBurstPick, burstMemberIds: asset.burstMemberIds
         )
         return PhotoPage(items: [detail], total: 1, warnings: warnings)
     }

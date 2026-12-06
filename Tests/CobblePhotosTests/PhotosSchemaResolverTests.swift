@@ -107,11 +107,11 @@ extension CobblePhotosSuite.PhotosSchemaResolverTests {
             let first = try service.query(.init(libraryPath: library.path, limit: 2))
             #expect(first.results.map(\.id) == ["ITEM-1", "ITEM-2"])
             try PhotosSQLiteTestBuilder.exec(database, "DELETE FROM ZASSET WHERE Z_PK = 1")
-            let second = try service.query(.init(libraryPath: library.path, limit: 2, cursor: first.meta.nextCursor))
+            let second = try service.query(.init(libraryPath: library.path, limit: 2, cursor: first.outcome.nextCursor))
             #expect(second.results.map(\.id) == ["ITEM-3", "ITEM-4"])
-            let last = try service.query(.init(libraryPath: library.path, cursor: second.meta.nextCursor))
+            let last = try service.query(.init(libraryPath: library.path, cursor: second.outcome.nextCursor))
             #expect(last.results.map(\.id) == ["ITEM-5"])
-            #expect(last.meta.nextCursor == nil)
+            #expect(last.outcome.nextCursor == nil)
         }
     }
 }

@@ -1,5 +1,6 @@
 import CobbleCalendar
 import CobbleMessages
+import CobblePhotos
 import Foundation
 import SmithCore
 import SmithIdentity
@@ -89,6 +90,35 @@ struct SchemaContractTests {
                 "domains": .object(["contacts": .object(["level": .string("r")])])
             ]])
             return try #require(String(data: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
+        },
+        Case(schema: ["photos", "query"], view: .summary) {
+            try PhotosSchemaFixtures.render(PhotosSchemaFixtures.assets(view: .summary))
+        },
+        Case(schema: ["photos", "query"], view: .full) {
+            try PhotosSchemaFixtures.render(PhotosSchemaFixtures.assets(view: .full))
+        },
+        Case(schema: ["photos", "albums"], view: .summary) {
+            try PhotosSchemaFixtures.render(PhotosSchemaFixtures.albums(view: .summary))
+        },
+        Case(schema: ["photos", "albums"], view: .full) {
+            try PhotosSchemaFixtures.render(PhotosSchemaFixtures.albums(view: .full))
+        },
+        Case(schema: ["photos", "libraries"]) {
+            try PhotosSchemaFixtures.render([PhotoLibraryInfo(
+                path: "/Volumes/Sample/Archive.photoslibrary", name: "Archive", isSystemLibrary: false
+            )], libraryPath: "/Volumes/Sample/Archive.photoslibrary")
+        },
+        Case(schema: ["photos", "duplicates"], view: .summary) {
+            let assets = PhotosSchemaFixtures.assets(view: .summary)
+            return try PhotosSchemaFixtures.render(
+                [PhotosSchemaFixtures.group(assets, view: .summary)], reclaimable: 42
+            )
+        },
+        Case(schema: ["photos", "duplicates"], view: .full) {
+            let assets = PhotosSchemaFixtures.assets(view: .full)
+            return try PhotosSchemaFixtures.render(
+                [PhotosSchemaFixtures.group(assets, view: .full)], reclaimable: 42
+            )
         },
         Case(schema: ["scope", "revoke"]) {
             let page = SmithPage(results: [[
