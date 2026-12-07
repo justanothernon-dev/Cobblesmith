@@ -26,6 +26,57 @@ public enum VoicemailTranscriptDecoder {
     public static let maxSegments = VoicemailSchemaConstants.maxSegments
 
     public static func decode(data: Data, id: String) throws -> DecodedVoicemailTranscript {
+        // Every archive failure (invalid plist, cycle, depth > 32, unknown shape) is one typed error.
+        guard let root = try? SmithPropertyArchive.decodeRootObject(from: data) else {
+            throw PhoneErrors.transcriptDecodeFailed(id: id)
+        }
+        if let dictionary = root as? [String: Any] {
+            let rawSegments = dictionary["segments"] as? [Any]
+            let text = dictionary["transcriptionString"] as? String
+            guard text != nil || rawSegments != nil else { throw PhoneErrors.transcriptDecodeFailed(id: id) }
+            let (segments, truncated) = self.segments(from: rawSegments ?? [])
+            return DecodedVoicemailTranscript(
+                text: text ?? joined(rawSegments ?? []),
+                confidence: number(dictionary["confidence"]),
+                segments: segments,
+                segmentsTruncated: truncated
+            )
+        }
+        if let array = root as? [Any] {
+            let (segments, truncated) = self.segments(from: array)
+            guard !segments.isEmpty || array.isEmpty else { throw PhoneErrors.transcriptDecodeFailed(id: id) }
+            return DecodedVoicemailTranscript(
+                text: joined(array), confidence: nil, segments: segments, segmentsTruncated: truncated
+            )
+        }
         throw PhoneErrors.transcriptDecodeFailed(id: id)
+    }
+
+    private static func segmentText(_ value: Any) -> String? {
+        guard let fields = value as? [String: Any] else { return nil }
+        return (fields["substring"] as? String) ?? (fields["text"] as? String)
+    }
+
+    private static func segments(from raw: [Any]) -> ([VoicemailTranscriptSegment], Bool) {
+        var segments: [VoicemailTranscriptSegment] = []
+        var truncated = false
+        for value in raw {
+            guard let text = segmentText(value) else { continue }
+            guard segments.count < maxSegments else {
+                truncated = true
+                break
+            }
+            let confidence = number((value as? [String: Any])?["confidence"])
+            segments.append(VoicemailTranscriptSegment(text: text, confidence: confidence))
+        }
+        return (segments, truncated)
+    }
+
+    private static func joined(_ raw: [Any]) -> String {
+        raw.compactMap(segmentText).joined(separator: " ")
+    }
+
+    private static func number(_ value: Any?) -> Double? {
+        (value as? NSNumber)?.doubleValue
     }
 }

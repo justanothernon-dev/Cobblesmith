@@ -30,11 +30,7 @@ struct MailBody {
     }
 
     static func fenced(_ text: String) -> String {
-        let escaped = text
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-        return "<untrusted-email-body>\n\(escaped)\n</untrusted-email-body>"
+        SmithContentFence.wrap(text, tag: "untrusted-email-body")
     }
 }
 

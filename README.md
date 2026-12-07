@@ -13,7 +13,7 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 - `CobbleReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and previewable two-phase `EventKit` + `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
 - `CobblePhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, duplicate audits, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, deduplicated face crop exports, duplicate-checked imports, metadata edits, and user Album curation through `cobble photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - `CobbleMail` provides strictly passive read-only Apple Mail Account, Mailbox, Email, Email Thread, Draft, and cached attachment reads over WAL-aware `SmithSQLite`, `.emlx`/`.partial.emlx` MIME decoding with `--wrap-untrusted`, a Keychain-keyed contentless FTS5 local full-body search index, and mandatory Permission Host v2 per-account Scope Token isolation (`--direct` refused) through `cobble mail`. See the [mail Shipped Skill](skills/mail/SKILL.md) and [ADR 0011](docs/adr/0011-split-mail-between-sqlite-reads-and-mail-app-writes.md).
-- `CobblePhone` provides strictly passive read-only macOS Call History reads (cellular, FaceTime Audio, and FaceTime Video) over WAL-aware `SmithSQLite`, with passive Contact Resolution and `calls:r` Scope Token isolation (`--direct` refused), through `cobble calls`. See the [phone Shipped Skill](skills/phone/SKILL.md).
+- `CobblePhone` provides strictly passive read-only macOS Call History reads (cellular, FaceTime Audio, and FaceTime Video) over WAL-aware `SmithSQLite`, with passive Contact Resolution and `calls:r` Scope Token isolation (`--direct` refused), through `cobble calls`, plus read-only Voicemail reads, bounded resumable search, and Apple Embedded Transcripts under a separate `voicemail:r` grant through `cobble voicemail`. See the [phone Shipped Skill](skills/phone/SKILL.md).
 
 Both install routes deliver the Shipped Skills `calendar`, `contacts`, `mail`, `phone`, `photos`, `reminders`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
 
@@ -111,6 +111,14 @@ Mail reads require Full Disk Access for `Cobblesmith.app`, always route through 
 cobble calls list --direction missed --since 7d --limit 25
 cobble calls list --contact "+14155550101" --view full
 cobble calls get A1B2C3D4-E5F6-4789-ABCD-0123456789AB
+```
+
+`cobble voicemail list|search|get|transcript` reads synced Voicemails and their Apple Embedded Transcripts under a `voicemail:r` Scope Token, also refusing `--direct`. `search` is resumable: when line 1 carries `stoppedEarly: true`, pass `nextCursor` to `--cursor`. `voicemail_store_not_ready` (exit `5`) means Phone.app or FaceTime.app must be opened once. Pass `--wrap-untrusted` whenever reading transcripts or search snippets, so caller speech arrives fenced as untrusted content.
+
+```bash
+cobble voicemail list --unread --limit 20
+cobble voicemail search "appointment" --wrap-untrusted
+cobble voicemail transcript A1B2C3D4-E5F6-4789-ABCD-0123456789AB --wrap-untrusted
 ```
 
 ## Read and manage Reminders
