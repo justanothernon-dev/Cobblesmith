@@ -67,7 +67,7 @@ public struct MTAService: Sendable {
             throw MapsService.usage("Unknown subway line for --line.")
         }
 
-        let (index, staticWarning) = await staticIndex(options.system, refresh: options.refreshStops)
+        let (index, staticWarning) = try await staticIndex(options.system, refresh: options.refreshStops)
         var routes: Set<String>?
         if let line {
             routes = rail ? index?.routeIds(matching: line) ?? [line] : [line]
@@ -116,7 +116,7 @@ public struct MTAService: Sendable {
         let moment = now()
         let matching = snapshots.flatMap(\.feed.alerts).filter { alert in
             let inWindow = alert.activePeriods.isEmpty || alert.activePeriods.contains {
-                ($0.start ?? .distantPast) <= moment && moment <= ($0.end ?? .distantFuture)
+                ($0.start ?? .distantPast) <= moment && moment < ($0.end ?? .distantFuture)
             }
             let onLine = wanted.isEmpty || alert.routeIds.contains { wanted.contains($0.uppercased()) }
             return onLine && (inWindow || !options.activeOnly)
@@ -140,9 +140,13 @@ extension MTAService {
         var description = alert.description
         var truncated: Bool?
         if !full, let text = description {
-            let cut = SmithTextTruncation.truncate(text, maxCharacters: 240)
-            description = cut.text
-            truncated = cut.truncated ? true : nil
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.count > 240 {
+                description = SmithTextTruncation.truncate(trimmed, maxCharacters: 239).text
+                truncated = true
+            } else {
+                description = trimmed
+            }
         }
         func fenced(_ text: String) -> String {
             options.wrapUntrusted ? SmithContentFence.wrap(text, tag: "untrusted-transit-alert") : text
@@ -193,14 +197,17 @@ extension MTAService {
             let platforms = system == .subway ? [identifier, identifier + "N", identifier + "S"] : [identifier]
             return StopTarget(stopIds: Set(platforms), lines: [])
         }
+        func serves(_ station: String) -> Bool {
+            routes.map { !$0.isDisjoint(with: index.stations[station]?.lines ?? []) } ?? true
+        }
         let code = index.stations.first { $0.value.code?.lowercased() == stop.lowercased() }?.key
         if let exact = [stop, stop.uppercased()].first(where: { index.station(of: $0) != nil }) ?? code,
             let station = index.station(of: exact) {
+            guard serves(station) else {
+                throw SmithError(code: "stop_not_found", message: "No MTA stop matches --stop.", exitCode: .notFound)
+            }
             let platforms = exact == station ? index.platforms(of: station) : [exact]
             return StopTarget(stopIds: platforms, lines: Set(index.stations[station]?.lines ?? []))
-        }
-        func serves(_ station: String) -> Bool {
-            routes.map { !$0.isDisjoint(with: index.stations[station]?.lines ?? []) } ?? true
         }
         let complexes = Set(index.stations(named: stop).compactMap { index.stations[$0]?.complex })
             .filter { index.members(ofComplex: $0).contains(where: serves) }.sorted()
@@ -226,7 +233,9 @@ extension MTAService {
 
 extension MTAService {
     /// The fresh cached index, else a new download, else a stale cached index with a warning, else nothing.
-    private func staticIndex(_ system: MTASystem, refresh: Bool) async -> (index: MTAStaticIndex?, warning: String?) {
+    /// Oversized static archives (`upstream_response_too_large`) propagate directly instead of degrading.
+    private func staticIndex(_ system: MTASystem, refresh: Bool) async throws
+        -> (index: MTAStaticIndex?, warning: String?) {
         let name = "\(system.rawValue).json"
         let entry = cache.read("static", name, now: now())
         let cached = entry.flatMap { try? JSONDecoder().decode(MTAStaticIndex.self, from: $0.data) }
@@ -243,6 +252,7 @@ extension MTAService {
             }
             return (index, nil)
         } catch {
+            if (error as? SmithError)?.code == "upstream_response_too_large" { throw error }
             guard let cached else { return (nil, "MTA static stop data is unavailable, so stop names are omitted.") }
             return (cached, "MTA static stop data could not be refreshed, so cached stop data was used.")
         }

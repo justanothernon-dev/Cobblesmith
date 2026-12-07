@@ -55,8 +55,10 @@ struct MapsSlice2WireTests {
         #expect(feed.timestamp == clock.addingTimeInterval(-8) && feed.tripUpdates.count == 3)
         #expect(feed.tripUpdates[0].nyctDirection == 1 && feed.tripUpdates[0].stops[0].actualTrack == "A4")
         #expect { _ = try GTFSRTWireReader.decode(Data([0x12, 9, 1])) } throws: { code($0) == "maps_unavailable" }
-        // Entities nest one level per wrapper, so twelve wrappers exceed the depth limit of eight.
-        #expect(try GTFSRTWireReader.decode(GTFSRTFixture.nested(levels: 2)).tripUpdates.isEmpty)
+        // Feeds without a FeedHeader version are rejected; deep nesting still trips depthExceeded.
+        for bad in [Data(), GTFSRTFixture.nested(levels: 2)] {
+            #expect { _ = try GTFSRTWireReader.decode(bad) } throws: { code($0) == "maps_unavailable" }
+        }
         var deep = SmithProtobufWireReader(data: GTFSRTFixture.nested(levels: 12))
         #expect(throws: SmithProtobufWireError.depthExceeded) {
             while let payload = try deep.nextField()?.value.bytes { deep = try deep.nested(payload) }
@@ -176,8 +178,9 @@ struct MapsSlice2MTATests {
     @Test("An exact stop ID still returns arrivals when static stop data cannot be downloaded")
     func offlineExactStop() async throws {
         let transport = StubTransport(delay: .milliseconds(40))
+        let empty = GTFSRTFixture.feed(timestamp: epoch, entities: [])
         for feed in MTAFeedCatalog.subwayFeeds.map(\.feed) {
-            transport.respond(feed, feed.hasSuffix("gtfs-ace") ? subwayFeed() : Data())
+            transport.respond(feed, feed.hasSuffix("gtfs-ace") ? subwayFeed() : empty)
         }
         let page = try await service(transport).arrivals(.init(stop: "a27"))
         #expect(page.outcome.warnings?.count == 1 && page.results.map(\.stopId) == ["A27S", "A27N"])
@@ -220,7 +223,6 @@ struct MapsSlice2MTATests {
         await #expect { try await mta.arrivals(subway) } throws: { code($0) == "usage_error" }
         #expect(transport.fetched == ["gtfslirr.zip", "lirr%2Fgtfs-lirr"])
     }
-
     @Test("Alerts filter by line and active period, truncate summaries, and fence untrusted text")
     func alerts() async throws {
         let long = String(repeating: "Trains skip <b>stops</b> & run late. ", count: 12)

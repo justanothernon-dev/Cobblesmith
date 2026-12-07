@@ -74,7 +74,7 @@ public struct GoogleRoutesService: Sendable {
         let routes = try Self.routes(from: response)
         return SmithPage(
             extras: TransitExtras(provider: "google_routes_v2"),
-            results: routes.map { $0.itinerary(origin: origin, destination: destination) })
+            results: try routes.map { try $0.itinerary(origin: origin, destination: destination) })
     }
 
     static func requestBody(
@@ -98,8 +98,15 @@ public struct GoogleRoutesService: Sendable {
         return body
     }
 
-    /// Maps the HTTP status to a fixed message. The response body is never echoed; a `400` contributes only
-    /// its `error.status` enum when that value is a plain upper-case identifier.
+    private static let badRequestMessages: [String: String] = [
+        "INVALID_ARGUMENT": "Google Routes rejected the request (INVALID_ARGUMENT).",
+        "FAILED_PRECONDITION": "Google Routes rejected the request (FAILED_PRECONDITION).",
+        "OUT_OF_RANGE": "Google Routes rejected the request (OUT_OF_RANGE).",
+        "UNIMPLEMENTED": "Google Routes rejected the request (UNIMPLEMENTED)."
+    ]
+
+    /// Maps the HTTP status to a fixed message. The response body is never echoed; a `400` maps only known
+    /// Google RPC status names to hardcoded messages.
     private static func routes(from response: HTTPResponse) throws -> [GoogleRoute] {
         switch response.statusCode {
         case 200:
@@ -110,10 +117,7 @@ public struct GoogleRoutesService: Sendable {
             return routes
         case 400:
             let status = (try? JSONDecoder().decode(GoogleRoutesFailure.self, from: response.body))?.error?.status
-            let named = status.flatMap { value in
-                value.count <= 40 && value.allSatisfy { $0 == "_" || ($0.isASCII && $0.isUppercase) } ? value : nil
-            }
-            throw MapsService.usage("Google Routes rejected the request (\(named ?? "INVALID_ARGUMENT")).")
+            throw MapsService.usage(status.flatMap { badRequestMessages[$0] } ?? "Google Routes rejected the request.")
         case 401, 403:
             throw SmithError(
                 code: "google_routes_auth_failed",
@@ -169,8 +173,14 @@ private struct GoogleRoute: Decodable {
     let distanceMeters: Int?
     let legs: [Leg]?
 
-    private static func seconds(_ raw: String?) -> Int? {
-        raw.flatMap { Double($0.hasSuffix("s") ? String($0.dropLast()) : $0) }.map { Int($0.rounded()) }
+    private static let maxDurationSeconds = 365 * 24 * 60 * 60
+
+    private static func parseSeconds(_ raw: String?) throws -> Int? {
+        guard let raw else { return nil }
+        guard raw.hasSuffix("s"), let value = Double(raw.dropLast()),
+            value.isFinite, value >= 0, value <= Double(maxDurationSeconds)
+        else { throw MapsTransitError.malformed }
+        return Int(value.rounded())
     }
 
     private static func date(_ raw: String?) -> Date? {
@@ -192,25 +202,34 @@ private struct GoogleRoute: Decodable {
 
     /// One Transit Leg per Google step. The itinerary's times extend the first and last transit steps by
     /// the walking that precedes and follows them.
-    func itinerary(origin: MapResolvedEndpoint, destination: MapResolvedEndpoint) -> TransitItinerary {
+    func itinerary(origin: MapResolvedEndpoint, destination: MapResolvedEndpoint) throws -> TransitItinerary {
         let steps = (legs ?? []).flatMap { $0.steps ?? [] }
+        let stepDurations = try steps.map { try Self.parseSeconds($0.staticDuration) }
+        let routeDuration = try Self.parseSeconds(duration) ?? 0
         let transit = steps.indices.filter { steps[$0].travelMode == "TRANSIT" }
-        func walking(_ range: some Sequence<Int>) -> TimeInterval {
-            TimeInterval(range.compactMap { Self.seconds(steps[$0].staticDuration) }.reduce(0, +))
+        func walking(_ range: some Sequence<Int>) throws -> TimeInterval {
+            var total = 0
+            for index in range {
+                guard let seconds = stepDurations[index] else { continue }
+                let (sum, overflow) = total.addingReportingOverflow(seconds)
+                guard !overflow, sum <= Self.maxDurationSeconds else { throw MapsTransitError.malformed }
+                total = sum
+            }
+            return TimeInterval(total)
         }
-        let departure = transit.first.flatMap { first in
-            Self.date(steps[first].transitDetails?.stopDetails?.departureTime)?
-                .addingTimeInterval(-walking(steps.indices.prefix(upTo: first)))
+        let departure = try transit.first.flatMap { first in
+            let leadWalk = try walking(steps.indices.prefix(upTo: first))
+            return Self.date(steps[first].transitDetails?.stopDetails?.departureTime)?.addingTimeInterval(-leadWalk)
         }
-        let arrival = transit.last.flatMap { last in
-            Self.date(steps[last].transitDetails?.stopDetails?.arrivalTime)?
-                .addingTimeInterval(walking(steps.indices.suffix(from: last + 1)))
+        let arrival = try transit.last.flatMap { last in
+            let trailWalk = try walking(steps.indices.suffix(from: last + 1))
+            return Self.date(steps[last].transitDetails?.stopDetails?.arrivalTime)?.addingTimeInterval(trailWalk)
         }
-        let mapped = steps.map { step in
+        let mapped = zip(steps, stepDurations).map { step, stepSeconds in
             let details = step.transitDetails
             return TransitLeg(
                 mode: Self.mode(step), distanceMeters: step.distanceMeters,
-                durationSeconds: Self.seconds(step.staticDuration),
+                durationSeconds: stepSeconds,
                 instruction: step.navigationInstruction?.instructions,
                 line: details?.transitLine?.nameShort ?? details?.transitLine?.name, headsign: details?.headsign,
                 agency: details?.transitLine?.agencies?.first?.name,
@@ -220,7 +239,7 @@ private struct GoogleRoute: Decodable {
                 arrivalTime: Self.date(details?.stopDetails?.arrivalTime), stopCount: details?.stopCount)
         }
         return TransitItinerary(
-            origin: origin, destination: destination, durationSeconds: Self.seconds(duration) ?? 0,
+            origin: origin, destination: destination, durationSeconds: routeDuration,
             distanceMeters: distanceMeters ?? 0, departureTime: departure, arrivalTime: arrival, legs: mapped)
     }
 }

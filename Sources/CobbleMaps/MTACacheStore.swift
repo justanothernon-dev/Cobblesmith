@@ -7,6 +7,7 @@ import SmithCore
 public struct MTACacheStore: Sendable {
     static let feedTTL: TimeInterval = 30
     static let staticTTL: TimeInterval = 7 * 24 * 60 * 60
+    static let maxCachedBytes = 16 << 20
 
     struct Entry {
         let data: Data
@@ -23,60 +24,117 @@ public struct MTACacheStore: Sendable {
     }
 
     func read(_ folder: String, _ name: String, now: Date) -> Entry? {
-        guard let directory = try? directory(folder, create: false) else { return nil }
-        let descriptor = open(directory.appendingPathComponent(name).path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard Self.isSafeName(name), let dirFD = try? openDirectory(folder, create: false) else { return nil }
+        defer { close(dirFD) }
+        let descriptor = openat(dirFD, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var info = stat()
-        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-            let data = try? handle.readToEnd()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+            info.st_mode & 0o7777 == 0o600, info.st_size >= 0, info.st_size <= Int64(Self.maxCachedBytes)
         else { return nil }
+        let data: Data
+        do {
+            data = try handle.read(upToCount: Self.maxCachedBytes + 1) ?? Data()
+        } catch {
+            return nil
+        }
+        guard data.count <= Self.maxCachedBytes else { return nil }
         return Entry(data: data, age: now.timeIntervalSince1970 - TimeInterval(info.st_mtimespec.tv_sec))
     }
 
     func write(_ data: Data, folder: String, name: String, now: Date) throws {
-        let directory = try directory(folder, create: true)
-        let temporary = directory.appendingPathComponent(".\(name).\(UUID().uuidString).tmp").path
-        let descriptor = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard Self.isSafeName(name), data.count <= Self.maxCachedBytes else { throw Refused() }
+        let dirFD = try openDirectory(folder, create: true)
+        defer { close(dirFD) }
+        try verifyWritableLeaf(in: dirFD, name: name)
+        let tempName = ".\(name).\(UUID().uuidString).tmp"
+        let descriptor = openat(dirFD, tempName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw Refused() }
         do {
             let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
             try handle.write(contentsOf: data)
+            guard fchmod(descriptor, 0o600) == 0 else { throw Refused() }
             // The entry's age is measured against the injected clock, so stamp it with that clock.
             let stamp = timeval(tv_sec: Int(now.timeIntervalSince1970), tv_usec: 0)
             guard futimes(descriptor, [stamp, stamp]) == 0 else { throw Refused() }
             try handle.close()
-            guard rename(temporary, directory.appendingPathComponent(name).path) == 0 else { throw Refused() }
+            try verifyWritableLeaf(in: dirFD, name: name)
+            guard renameat(dirFD, tempName, dirFD, name) == 0 else { throw Refused() }
         } catch {
-            unlink(temporary)
+            unlinkat(dirFD, tempName, 0)
             throw error
         }
     }
 
-    /// Resolves `folder` under the cache root, checking the cache's own three directory levels and the
-    /// folder: each must be a real directory, and the root and folder must be `0700`.
-    private func directory(_ folder: String, create: Bool) throws -> URL {
+    private static func isSafeName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
+    }
+
+    private func verifyWritableLeaf(in dirFD: Int32, name: String) throws {
+        var info = stat()
+        if fstatat(dirFD, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+            guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid() else { throw Refused() }
+        } else if errno != ENOENT {
+            throw Refused()
+        }
+    }
+
+    /// Walks the cache's own directory levels and `folder` with `O_NOFOLLOW | O_DIRECTORY`, returning a pinned
+    /// directory descriptor. The cache root and `folder` must be owner-only (`0700`) and owned by the caller.
+    private func openDirectory(_ folder: String, create: Bool) throws -> Int32 {
+        guard Self.isSafeName(folder) else { throw Refused() }
         let parent = directoryURL.deletingLastPathComponent()
-        let levels = [
-            parent.deletingLastPathComponent(), parent, directoryURL,
-            directoryURL.appendingPathComponent(folder, isDirectory: true)
-        ]
+        let grandparent = parent.deletingLastPathComponent()
+        let anchor = grandparent.deletingLastPathComponent()
+        let components = [grandparent.lastPathComponent, parent.lastPathComponent, directoryURL.lastPathComponent,
+                          folder]
         if create {
-            try FileManager.default.createDirectory(
-                at: levels[0].deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: anchor, withIntermediateDirectories: true)
         }
-        for (depth, level) in levels.enumerated() {
-            var info = stat()
-            if lstat(level.path, &info) != 0 {
-                guard create, mkdir(level.path, 0o700) == 0 || errno == EEXIST, lstat(level.path, &info) == 0
-                else { throw Refused() }
-            }
-            guard info.st_mode & S_IFMT == S_IFDIR else { throw Refused() }
-            if depth >= 2, info.st_mode & 0o777 != 0o700 {
-                guard create, chmod(level.path, 0o700) == 0 else { throw Refused() }
+        var currentFD = open(anchor.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard currentFD >= 0 else { throw Refused() }
+        for (depth, name) in components.enumerated() {
+            do {
+                let nextFD = try openComponent(name, in: currentFD, enforceOwnerMode: depth >= 2, create: create)
+                close(currentFD)
+                currentFD = nextFD
+            } catch {
+                close(currentFD)
+                throw error
             }
         }
-        return levels[3]
+        return currentFD
+    }
+
+    private func openComponent(
+        _ name: String, in parentFD: Int32, enforceOwnerMode: Bool, create: Bool
+    ) throws -> Int32 {
+        guard Self.isSafeName(name) else { throw Refused() }
+        var descriptor = openat(parentFD, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if descriptor < 0, errno == ENOENT, create {
+            guard mkdirat(parentFD, name, 0o700) == 0 || errno == EEXIST else { throw Refused() }
+            descriptor = openat(parentFD, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { throw Refused() }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+            close(descriptor)
+            throw Refused()
+        }
+        if enforceOwnerMode {
+            guard info.st_uid == getuid() else {
+                close(descriptor)
+                throw Refused()
+            }
+            if info.st_mode & 0o7777 != 0o700 {
+                guard create, fchmod(descriptor, 0o700) == 0 else {
+                    close(descriptor)
+                    throw Refused()
+                }
+            }
+        }
+        return descriptor
     }
 }
 
@@ -145,11 +203,13 @@ extension MTAStaticIndex {
     }
 
     private static func rows(
-        _ zip: MinimalZIPReader, _ name: String, _ columns: [String], visit: ([String]) -> Void
+        _ zip: MinimalZIPReader, _ name: String, _ columns: [String], required: [String] = [],
+        visit: ([String]) -> Void
     ) throws -> Bool {
         var reader = GTFSCSVReader(columns: columns)
         let found = try zip.stream(name, maxBytes: cap(name)) { reader.feed($0, row: visit) }
         reader.finish(row: visit)
+        if found, !required.isEmpty, !reader.hasColumns(required) { throw MapsTransitError.malformed }
         return found
     }
 
@@ -160,16 +220,21 @@ extension MTAStaticIndex {
         var stops: [String: Station] = [:]
         var tripRoutes: [String: String] = [:]
         let required = [
-            try rows(zip, "stops.txt", ["stop_id", "stop_name", "parent_station", "stop_code"]) { row in
+            try rows(
+                zip, "stops.txt", ["stop_id", "stop_name", "parent_station", "stop_code"],
+                required: ["stop_id", "stop_name"]
+            ) { row in
                 guard !row[0].isEmpty else { return }
                 stops[row[0]] = Station(name: row[1], code: row[3].isEmpty ? nil : row[3], complex: row[0], lines: [])
                 if !row[2].isEmpty { index.parents[row[0]] = row[2] }
             },
-            try rows(zip, "routes.txt", ["route_id", "route_short_name", "route_long_name"]) { row in
-                guard !row[0].isEmpty else { return }
-                index.routes[row[0]] = row[1].isEmpty ? (row[2].isEmpty ? row[0] : row[2]) : row[1]
+            try rows(zip, "routes.txt", ["route_id", "route_short_name", "route_long_name"], required: ["route_id"]) {
+                guard !$0[0].isEmpty else { return }
+                index.routes[$0[0]] = $0[1].isEmpty ? ($0[2].isEmpty ? $0[0] : $0[2]) : $0[1]
             },
-            try rows(zip, "trips.txt", ["trip_id", "route_id"]) { tripRoutes[$0[0]] = $0[1] }
+            try rows(zip, "trips.txt", ["trip_id", "route_id"], required: ["trip_id", "route_id"]) {
+                tripRoutes[$0[0]] = $0[1]
+            }
         ]
         index.parents = index.parents.filter { stops[$0.value] != nil && $0.key != $0.value }
         index.stations = stops.filter { index.parents[$0.key] == nil }
@@ -181,7 +246,7 @@ extension MTAStaticIndex {
             complexes.join(from, other)
         }
         var served: [String: Set<String>] = [:]
-        let timed = try rows(zip, "stop_times.txt", ["trip_id", "stop_id"]) { row in
+        let timed = try rows(zip, "stop_times.txt", ["trip_id", "stop_id"], required: ["trip_id", "stop_id"]) { row in
             guard let route = tripRoutes[row[0]], !route.isEmpty, let station = index.station(of: row[1])
             else { return }
             served[station, default: []].insert(route)

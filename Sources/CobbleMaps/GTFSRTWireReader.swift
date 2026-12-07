@@ -45,6 +45,7 @@ enum GTFSRTWireReader {
     static func decode(_ data: Data) throws -> GTFSRTFeed {
         do {
             var feed = GTFSRTFeed()
+            var hasVersion = false
             let root = Reader(data: data)
             var reader = root
             try reader.forEachField { field in
@@ -52,12 +53,14 @@ enum GTFSRTWireReader {
                 switch field.number {
                 case 1:
                     try message(payload, in: root) { header in
+                        if header.number == 1, text(header.value) != nil { hasVersion = true }
                         if header.number == 3 { feed.timestamp = date(header.value) }
                     }
                 case 2: try entity(payload, in: root, into: &feed)
                 default: break
                 }
             }
+            guard hasVersion else { throw MapsTransitError.malformed }
             return feed
         } catch is SmithProtobufWireError {
             throw MapsTransitError.malformed
@@ -81,6 +84,10 @@ enum GTFSRTWireReader {
 
     private static func date(_ value: SmithProtobufWireValue) -> Date? {
         value.signed.flatMap { $0 > 0 ? Date(timeIntervalSince1970: TimeInterval($0)) : nil }
+    }
+
+    private static func timeRangeDate(_ value: SmithProtobufWireValue) -> Date? {
+        value.unsigned.flatMap { $0 <= UInt64(Int64.max) ? Date(timeIntervalSince1970: TimeInterval($0)) : nil }
     }
 
     private static func text(_ value: SmithProtobufWireValue) -> String? {
@@ -179,8 +186,8 @@ enum GTFSRTWireReader {
                 var start: Date?
                 var end: Date?
                 try message(body, in: level) { range in
-                    if range.number == 1 { start = date(range.value) }
-                    if range.number == 2 { end = date(range.value) }
+                    if range.number == 1 { start = timeRangeDate(range.value) }
+                    if range.number == 2 { end = timeRangeDate(range.value) }
                 }
                 alert.activePeriods.append(MTAAlertPeriod(start: start, end: end))
             case 5:

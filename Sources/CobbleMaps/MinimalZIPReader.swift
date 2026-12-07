@@ -188,6 +188,15 @@ struct GTFSCSVReader {
         values = Array(repeating: [], count: columns.count)
     }
 
+    /// Returns `true` when the header row was read and included every column in `required`.
+    func hasColumns(_ required: [String]) -> Bool {
+        guard let slots else { return false }
+        let present = Set(slots.values)
+        return required.allSatisfy { name in
+            wanted.firstIndex(of: name).map(present.contains) ?? false
+        }
+    }
+
     mutating func feed(_ chunk: UnsafeBufferPointer<UInt8>, row: ([String]) throws -> Void) rethrows {
         for byte in chunk { try consume(byte, row: row) }
     }

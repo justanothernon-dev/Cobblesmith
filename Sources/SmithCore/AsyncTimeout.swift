@@ -26,6 +26,10 @@ public enum AsyncTimeout {
             resume(with: .success(value))
         }
 
+        fileprivate var isFinished: Bool {
+            state.isFinished
+        }
+
         public func resume(throwing error: any Error) {
             resume(with: .failure(error))
         }
@@ -37,10 +41,12 @@ public enum AsyncTimeout {
         onCancel: @escaping @Sendable () -> Void,
         operation: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
-        try await withTimeout(after: duration, timeoutError: timeoutError) { completion in
+        try Task.checkCancellation()
+        return try await withTimeout(after: duration, timeoutError: timeoutError) { completion in
             let task = Task {
                 do {
                     try Task.checkCancellation()
+                    guard !completion.isFinished else { throw CancellationError() }
                     completion.resume(returning: try await operation())
                 } catch {
                     completion.resume(throwing: error)
@@ -58,10 +64,11 @@ public enum AsyncTimeout {
         timeoutError: SmithError,
         start: @Sendable (Completion<Value>) -> Cancellation?
     ) async throws -> Value {
+        try Task.checkCancellation()
         let state = AsyncTimeoutState<Value>()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                state.install(continuation)
+                guard state.install(continuation) else { return }
                 state.installCancellation(start(Completion(state: state)))
                 let timeoutTask = Task {
                     do {
@@ -100,7 +107,11 @@ private final class AsyncTimeoutState<Value: Sendable>: @unchecked Sendable {
     private var cancellation: AsyncTimeout.Cancellation?
     private var shouldCancelOperation = false
 
-    func install(_ continuation: CheckedContinuation<Value, any Error>) {
+    var isFinished: Bool {
+        lock.withLock { phase == .finished }
+    }
+
+    func install(_ continuation: CheckedContinuation<Value, any Error>) -> Bool {
         let pending = lock.withLock { () -> Result<Value, any Error>? in
             guard let pendingResult else {
                 self.continuation = continuation
@@ -109,7 +120,11 @@ private final class AsyncTimeoutState<Value: Sendable>: @unchecked Sendable {
             self.pendingResult = nil
             return pendingResult
         }
-        if let pending { continuation.resume(with: pending) }
+        if let pending {
+            continuation.resume(with: pending)
+            return false
+        }
+        return true
     }
 
     func installCancellation(_ cancellation: AsyncTimeout.Cancellation?) {
