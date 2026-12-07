@@ -16,7 +16,7 @@ struct ClassifyML: MLCommand {
 
     func rendered() async throws -> PermissionHostOneShotResult {
         let options = try contract.optionSet()
-        let text = try contract.text ?? contract.textFile.map(Self.readText) ?? ""
+        let text = try contract.text ?? contract.textFile.map(readUTF8TextFile(atPath:)) ?? ""
         let imageURL = contract.image.map { URL(fileURLWithPath: $0) }
         let idleTimeout = try D3DynamicBucketRuntime.idleTimeout(configuredIn: SmithConfigLoader.load())
         let logger = MLRuntimeLog.logger("classify")
@@ -32,16 +32,5 @@ struct ClassifyML: MLCommand {
         ))
         logger.info("Classified on bucket \(result.bucket, privacy: .public)")
         return try SmithRenderer.renderList(SmithPage(results: [result]))
-    }
-
-    private static func readText(_ path: String) throws -> String {
-        guard let text = try? String(contentsOf: URL(fileURLWithPath: path), encoding: .utf8) else {
-            throw SmithError(
-                code: "text_file_unreadable",
-                message: "Could not read UTF-8 text from \(path).",
-                exitCode: .usageError
-            )
-        }
-        return text
     }
 }

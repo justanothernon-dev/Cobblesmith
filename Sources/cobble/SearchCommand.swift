@@ -125,7 +125,7 @@ struct SearchCLI: ParsableCommand {
             stageBatch: { try await sources.stageMedia($0, in: $1) },
             embedMediaBatch: { modality, files in
                 try await MLBridge.embedMedia(EmbedMediaRequest(
-                    modality: modality == .audio ? .audio : .image, paths: files.map(\.path)
+                    modality: modality, paths: files.map(\.path)
                 ))
             }
         ).ingest(candidates: candidates)

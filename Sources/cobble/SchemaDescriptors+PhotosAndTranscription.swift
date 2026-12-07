@@ -198,7 +198,7 @@ extension SchemaCatalog {
 
     /// The flat receipt `cobble ml warm` forwards from `cobble-ml`.
     private static func mlWarmSchema() -> JSONValue {
-        let families = ["embeddings", "asr", "tts", "siglip2", "d3-mini"]
+        let families = ModelFamily.allCases.map(\.rawValue)
         return SchemaBuilder.singletonResponse(
             id: "ml.warm",
             title: "cobble ml warm Output",

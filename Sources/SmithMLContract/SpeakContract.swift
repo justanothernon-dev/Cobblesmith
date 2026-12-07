@@ -137,15 +137,7 @@ public struct SpeakContractOptions: ParsableArguments {
     public func request(resolvePath: (String) -> String) throws -> SpeakRequest {
         let spoken: String
         if let textFile {
-            let path = resolvePath(textFile)
-            guard let contents = try? String(contentsOf: URL(fileURLWithPath: path), encoding: .utf8) else {
-                throw SmithError(
-                    code: "text_file_unreadable",
-                    message: "Could not read UTF-8 text from \(path).",
-                    exitCode: .usageError
-                )
-            }
-            spoken = contents
+            spoken = try readUTF8TextFile(atPath: resolvePath(textFile))
         } else {
             spoken = text ?? ""
         }

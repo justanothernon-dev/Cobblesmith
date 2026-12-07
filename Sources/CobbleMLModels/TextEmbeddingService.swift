@@ -12,7 +12,7 @@ public protocol TextEmbeddingBackend: Sendable {
 /// model is still loading share that single load, and a failed load is retried by the next request.
 public final class TextEmbeddingService: Sendable {
     private let loader: LoadedOnce<any TextEmbeddingBackend>
-    private let lane = NeuralEngineLane()
+    private let lane = SerialExecutionLane()
 
     public init(loader: @escaping @Sendable () async throws -> any TextEmbeddingBackend) {
         self.loader = LoadedOnce(load: loader)
@@ -74,56 +74,6 @@ actor LoadedOnce<Value: Sendable> {
             // A finished load failed for everyone, so the next request starts a fresh one.
             if await current.isFinished, pending === current { pending = nil }
             throw error
-        }
-    }
-}
-
-/// Runs one embedding batch at a time, first come first served, so batches never contend for the Neural
-/// Engine. A caller cancelled while queued leaves the queue at once.
-actor NeuralEngineLane {
-    private var busy = false
-    private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
-
-    func run<Output: Sendable>(_ operation: @Sendable () async throws -> Output) async throws -> Output {
-        try await acquire()
-        defer { release() }
-        return try await operation()
-    }
-
-    private func acquire() async throws {
-        try Task.checkCancellation()
-        guard busy else {
-            busy = true
-            return
-        }
-        let waiterID = UUID()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                if Task.isCancelled {
-                    continuation.resume(throwing: CancellationError())
-                } else if busy {
-                    waiters.append((waiterID, continuation))
-                } else {
-                    busy = true
-                    continuation.resume()
-                }
-            }
-        } onCancel: {
-            Task { await self.cancel(waiterID) }
-        }
-    }
-
-    private func cancel(_ waiterID: UUID) {
-        guard let index = waiters.firstIndex(where: { $0.id == waiterID }) else { return }
-        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
-    }
-
-    /// Hands the lane straight to the next waiter, so it stays busy until the queue is empty.
-    private func release() {
-        if waiters.isEmpty {
-            busy = false
-        } else {
-            waiters.removeFirst().continuation.resume()
         }
     }
 }

@@ -120,11 +120,8 @@ struct MLBridge: Sendable {
         if result.exitCode == 0, let batch = try? JSONDecoder().decode(EmbeddedTextBatch.self, from: result.stdout) {
             return batch
         }
-        if let envelope = try? JSONDecoder().decode(SmithErrorEnvelope.self, from: result.stdout) {
-            throw SmithError(
-                exitCode: SmithExitCode(rawValue: result.exitCode) ?? .runtimeOrUncertainFailure,
-                payload: envelope.error.withoutBuildInfo
-            )
+        if let reported = SmithError.reported(stdout: result.stdout, exitCode: result.exitCode) {
+            throw reported
         }
         throw SmithError(
             code: "ml_runtime_failed",

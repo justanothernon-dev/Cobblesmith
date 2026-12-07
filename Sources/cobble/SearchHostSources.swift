@@ -74,11 +74,8 @@ struct SearchHostSources: Sendable {
     private func run(_ arguments: [String]) async throws -> HostPage {
         let result = try await send(arguments)
         if let page = try? JSONDecoder().decode(HostPage.self, from: result.stdout) { return page }
-        if let envelope = try? JSONDecoder().decode(SmithErrorEnvelope.self, from: result.stdout) {
-            throw SmithError(
-                exitCode: SmithExitCode(rawValue: result.exitCode) ?? .runtimeOrUncertainFailure,
-                payload: envelope.error.withoutBuildInfo
-            )
+        if let reported = SmithError.reported(stdout: result.stdout, exitCode: result.exitCode) {
+            throw reported
         }
         throw SmithError(
             code: "search_source_unreadable",
@@ -298,11 +295,8 @@ extension SearchHostSources {
 
     private static func throwIfFailed(_ reply: PermissionHostOneShotResult) throws {
         guard reply.exitCode != 0 else { return }
-        if let envelope = try? JSONDecoder().decode(SmithErrorEnvelope.self, from: reply.stdout) {
-            throw SmithError(
-                exitCode: SmithExitCode(rawValue: reply.exitCode) ?? .runtimeOrUncertainFailure,
-                payload: envelope.error.withoutBuildInfo
-            )
+        if let reported = SmithError.reported(stdout: reply.stdout, exitCode: reply.exitCode) {
+            throw reported
         }
         throw SmithError(
             code: "media_staging_failed",

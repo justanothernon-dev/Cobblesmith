@@ -14,10 +14,7 @@ public final class SemanticIndexDatabase {
     private let database: SmithSQLiteWritableDatabase
 
     public static func defaultURL(home: URL = SmithPaths.homeDirectoryURL()) -> URL {
-        home.appendingPathComponent(".local", isDirectory: true)
-            .appendingPathComponent("state", isDirectory: true)
-            .appendingPathComponent("cobble", isDirectory: true)
-            .appendingPathComponent("semantic-index.sqlite", isDirectory: false)
+        MLRuntimePaths.semanticIndexURL(home: home)
     }
 
     public init(url: URL = SemanticIndexDatabase.defaultURL()) throws {

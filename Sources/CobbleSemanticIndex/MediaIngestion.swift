@@ -5,10 +5,7 @@ import SmithMLContract
 import SmithSQLite
 
 /// Modality embedded by `cobble-ml embed-media` into the shared 768-d `EmbeddingGemma 2` vector space.
-public enum SemanticMediaModality: String, Codable, Sendable, Equatable {
-    case audio
-    case image
-}
+public typealias SemanticMediaModality = EmbedMediaModality
 
 /// Opt-in media item queued for multimodal embedding into `SemanticIndexDatabase`.
 public struct SemanticMediaCandidate: Sendable, Equatable {

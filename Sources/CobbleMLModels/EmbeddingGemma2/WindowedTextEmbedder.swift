@@ -9,8 +9,8 @@ import SmithCore
 public enum WindowedTextEmbedder {
     public static let singlePassLimit = 512
     public static let windowSize = 450
-    public static let stride = 386
     public static let overlap = 64
+    public static let stride = windowSize - overlap
 
     public struct PooledResult: Sendable, Equatable {
         public let vector: [Float]

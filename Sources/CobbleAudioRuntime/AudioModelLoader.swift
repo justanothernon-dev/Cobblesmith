@@ -7,64 +7,30 @@ import SmithCore
 actor AudioModelLoader {
     static let shared = AudioModelLoader()
 
-    private var busy = false
-    private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
+    private let lane = SerialExecutionLane()
 
     func load<Model: Sendable>(
         offline: Bool, modelName: String, operation: @Sendable @escaping () async throws -> Model
     ) async throws -> Model {
-        try await acquireTurn()
-        defer { releaseTurn() }
-
-        let previousMode = ModelHub.offlineMode
-        ModelHub.offlineMode = offline
-        defer { ModelHub.offlineMode = previousMode }
-
+        try await lane.acquire()
+        let result: Result<Model, any Error>
         do {
+            let previousMode = ModelHub.offlineMode
+            ModelHub.offlineMode = offline
+            defer { ModelHub.offlineMode = previousMode }
+
             try Task.checkCancellation()
-            return try await operation()
+            result = .success(try await operation())
         } catch {
+            result = .failure(error)
+        }
+        await lane.release()
+        switch result {
+        case let .success(model):
+            return model
+        case let .failure(error):
             try Task.checkCancellation()
             throw Self.modelError(error, offline: offline, modelName: modelName)
-        }
-    }
-
-    private func acquireTurn() async throws {
-        try Task.checkCancellation()
-        if !busy {
-            busy = true
-            return
-        }
-        let waiterID = UUID()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                if Task.isCancelled {
-                    continuation.resume(throwing: CancellationError())
-                } else if !busy {
-                    busy = true
-                    continuation.resume()
-                } else {
-                    waiters.append((waiterID, continuation))
-                }
-            }
-        } onCancel: {
-            Task { await self.cancelWaiter(id: waiterID) }
-        }
-    }
-
-    private func cancelWaiter(id: UUID) {
-        if let index = waiters.firstIndex(where: { $0.id == id }) {
-            let entry = waiters.remove(at: index)
-            entry.continuation.resume(throwing: CancellationError())
-        }
-    }
-
-    private func releaseTurn() {
-        if !waiters.isEmpty {
-            let next = waiters.removeFirst()
-            next.continuation.resume()
-        } else {
-            busy = false
         }
     }
 
