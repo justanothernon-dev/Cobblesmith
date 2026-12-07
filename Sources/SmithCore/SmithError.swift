@@ -205,3 +205,14 @@ public struct SmithErrorEnvelope: Codable, Sendable, Equatable {
         self.error = error.payload
     }
 }
+
+public extension SmithError {
+    /// Decodes a child process or Permission Host `{error}` JSON envelope back into a typed `SmithError`.
+    static func reported(stdout: Data, exitCode: Int32) -> SmithError? {
+        guard let envelope = try? JSONDecoder().decode(SmithErrorEnvelope.self, from: stdout) else { return nil }
+        return SmithError(
+            exitCode: SmithExitCode(rawValue: exitCode) ?? .runtimeOrUncertainFailure,
+            payload: envelope.error.withoutBuildInfo
+        )
+    }
+}

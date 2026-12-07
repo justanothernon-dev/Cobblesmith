@@ -192,6 +192,13 @@ public protocol PhotosLibraryEngine: Sendable {
         allowNetwork: Bool,
         timeoutSeconds: Double
     ) async throws -> PhotoPreviewRenderResult
+    /// A preview whose longest edge is at most `maxDimension` pixels; `nil` keeps the default bound.
+    func renderPreviewJPEG(
+        assetID: String,
+        allowNetwork: Bool,
+        timeoutSeconds: Double,
+        maxDimension: Int?
+    ) async throws -> PhotoPreviewRenderResult
     func fetchAlbums() throws -> [PhotoEngineAlbumRecord]
     /// Member Media Asset IDs of one Album, including hidden and burst members, or `nil` when it is gone.
     func fetchAlbumMembers(albumID: String) throws -> [String]?
@@ -206,6 +213,16 @@ public protocol PhotosLibraryEngine: Sendable {
 }
 
 public extension PhotosLibraryEngine {
+    /// Engines without their own bound render the default preview.
+    func renderPreviewJPEG(
+        assetID: String,
+        allowNetwork: Bool,
+        timeoutSeconds: Double,
+        maxDimension: Int?
+    ) async throws -> PhotoPreviewRenderResult {
+        try await renderPreviewJPEG(assetID: assetID, allowNetwork: allowNetwork, timeoutSeconds: timeoutSeconds)
+    }
+
     func fetchAlbumMembers(albumID: String) throws -> [String]? {
         try fetchAlbums().first { $0.localIdentifier == albumID }?.memberAssetIds
     }

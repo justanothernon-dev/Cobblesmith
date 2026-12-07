@@ -237,17 +237,20 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleMLModelsTests",
-        dependencies: ["SmithCore", "CobbleMLModels"],
+        dependencies: ["SmithCore", "SmithMLContract", "CobbleMLModels", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
         name: "CobbleModelListenerTests",
-        dependencies: ["SmithCore", "CobbleModelListener"],
+        dependencies: [
+            "SmithCore", "SmithMLContract", "CobbleMLModels", "CobbleAudioRuntime",
+            "CobbleModelListener", "SmithTestSupport"
+        ],
         plugins: lint
     ),
     .testTarget(
         name: "CobbleSemanticIndexTests",
-        dependencies: ["SmithCore", "CobbleSemanticIndex"],
+        dependencies: ["SmithCore", "SmithSQLite", "SmithMLContract", "CobbleSemanticIndex", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
@@ -267,7 +270,7 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobblePhotosTests",
-        dependencies: ["SmithCore", "CobblePhotos", "SmithTestSupport"],
+        dependencies: ["SmithCore", "SmithMLContract", "CobblePhotos", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(

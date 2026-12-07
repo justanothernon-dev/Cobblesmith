@@ -46,13 +46,24 @@ public struct LiveSubprocessRunner: SubprocessRunner {
         }
         let execution: ExecutionResult<Void, BytesOutput, BytesOutput>
         do {
-            execution = try await Subprocess.run(
-                .path(FilePath(invocation.executablePath)),
-                arguments: Arguments(invocation.arguments),
-                environment: environment,
-                output: .bytes(limit: Self.outputLimit),
-                error: .bytes(limit: Self.outputLimit)
-            )
+            if let stdinData = invocation.stdinData {
+                execution = try await Subprocess.run(
+                    .path(FilePath(invocation.executablePath)),
+                    arguments: Arguments(invocation.arguments),
+                    environment: environment,
+                    input: .data(stdinData),
+                    output: .bytes(limit: Self.outputLimit),
+                    error: .bytes(limit: Self.outputLimit)
+                )
+            } else {
+                execution = try await Subprocess.run(
+                    .path(FilePath(invocation.executablePath)),
+                    arguments: Arguments(invocation.arguments),
+                    environment: environment,
+                    output: .bytes(limit: Self.outputLimit),
+                    error: .bytes(limit: Self.outputLimit)
+                )
+            }
         } catch is CancellationError {
             throw CancellationError()
         } catch {

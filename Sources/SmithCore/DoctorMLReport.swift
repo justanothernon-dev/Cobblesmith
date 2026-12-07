@@ -26,7 +26,7 @@ public enum MLRuntimePaths {
         var candidates: [URL] = []
         if let invokedExecutable {
             let invoked = invokedExecutable.standardizedFileURL
-            for executable in [invoked, invoked.resolvingSymlinksInPath()] {
+            for executable in [invoked.resolvingSymlinksInPath(), invoked] {
                 candidates.append(executable.deletingLastPathComponent().appendingPathComponent(executableName))
             }
         }
@@ -81,6 +81,18 @@ public struct DoctorMLReport: Codable, Sendable, Equatable {
             self.pid = pid
             self.health = nil
         }
+
+        package init(
+            plistInstalled: Bool = false,
+            running: Bool = false,
+            pid: Int32? = nil,
+            health: JSONValue?
+        ) {
+            self.plistInstalled = plistInstalled
+            self.running = running
+            self.pid = pid
+            self.health = health
+        }
     }
 
     public struct SemanticIndex: Codable, Sendable, Equatable {
@@ -123,19 +135,49 @@ public struct DoctorMLReport: Codable, Sendable, Equatable {
     }
 
     /// Reads only file presence under `home`: it never contacts launchd, the listener's socket, or the network.
+    /// `listener` is what the caller already learned from `inspectLiveListener`, and `semanticIndex` what it
+    /// read from the Semantic Index file; both are reported as given.
     public static func inspect(
-        observation: MLRuntimeObservation, home: URL = SmithPaths.homeDirectoryURL()
+        observation: MLRuntimeObservation, home: URL = SmithPaths.homeDirectoryURL(), listener: Listener? = nil,
+        semanticIndex: SemanticIndex? = nil
     ) -> DoctorMLReport {
         let files = FileManager.default
         return DoctorMLReport(
             observation: observation,
-            listener: Listener(
+            listener: listener ?? Listener(
                 plistInstalled: files.fileExists(atPath: MLRuntimePaths.listenerPlistURL(home: home).path)
             ),
-            semanticIndex: SemanticIndex(
+            semanticIndex: semanticIndex ?? SemanticIndex(
                 present: files.fileExists(atPath: MLRuntimePaths.semanticIndexURL(home: home).path)
             )
         )
+    }
+
+    /// Probes `launchctl print` first and fetches `/health` only when a live PID is already running.
+    /// Connecting to a dormant listener's socket would make launchd start it, so without a PID nothing
+    /// connects.
+    package static func inspectLiveListener(
+        plistInstalled: Bool,
+        runLaunchctlPrint: @Sendable () async -> (exitCode: Int32, stdout: String),
+        fetchHealth: @Sendable () async -> JSONValue?
+    ) async -> Listener {
+        guard plistInstalled else { return Listener() }
+        let printed = await runLaunchctlPrint()
+        guard printed.exitCode == 0, let pid = runningPID(inLaunchctlPrint: printed.stdout) else {
+            return Listener(plistInstalled: true)
+        }
+        return Listener(plistInstalled: true, running: true, pid: pid, health: await fetchHealth())
+    }
+
+    /// The `pid = <N>` line `launchctl print` shows for a job with a live process.
+    static func runningPID(inLaunchctlPrint output: String) -> Int32? {
+        for line in output.split(separator: "\n") {
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            if fields.count == 3, fields[0] == "pid", fields[1] == "=", let pid = Int32(fields[2]), pid > 0 {
+                return pid
+            }
+        }
+        return nil
     }
 
     /// The default build links permissively licensed code only; `MLAudioTTS` adds FluidAudio's copyleft
@@ -146,11 +188,36 @@ public struct DoctorMLReport: Codable, Sendable, Equatable {
     }
 
     /// A step for `cobble doctor` when an installed `cobble-ml` cannot serve this `cobble`.
-    var remediations: [String] {
+    public var remediations: [String] {
         guard binaryPath != nil, let commit, !versionMatches else { return [] }
         return [
             "cobble-ml was built from commit \(commit), which differs from cobble. "
                 + "Reinstall both with scripts/install-macos.sh."
         ]
+    }
+
+    /// Folds a caller-observed `DoctorMLReport` into the Permission Host's `doctor` JSON object, updating `ml`,
+    /// `remediations`, and `healthy` so `cobble doctor` and `cobble doctor --direct` agree without waking `cobble-ml`
+    /// inside `Cobblesmith.app`.
+    package static func merging(
+        _ mlReport: DoctorMLReport,
+        intoDoctorJSON object: [String: JSONValue]
+    ) -> [String: JSONValue] {
+        var merged = object
+        if let mlData = try? JSONEncoder().encode(mlReport),
+           let mlJSON = try? JSONDecoder().decode(JSONValue.self, from: mlData) {
+            merged["ml"] = mlJSON
+        }
+        guard !mlReport.remediations.isEmpty else { return merged }
+        var steps: [JSONValue] = []
+        if case .array(let existing) = merged["remediations"] {
+            steps.append(contentsOf: existing)
+        }
+        for step in mlReport.remediations where !steps.contains(.string(step)) {
+            steps.append(.string(step))
+        }
+        merged["remediations"] = .array(steps)
+        merged["healthy"] = .bool(false)
+        return merged
     }
 }

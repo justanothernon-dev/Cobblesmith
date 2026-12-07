@@ -1,0 +1,156 @@
+import AVFoundation
+import CobbleAudioRuntime
+import Foundation
+import SmithCore
+import SmithMLContract
+import Testing
+
+@Suite("Speech synthesis service, speak contract, and audio file output")
+struct SpeechSynthesisTests {
+    private static func temporaryDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-speak-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    #if MLAudioTTS
+    @Test("With MLAudioTTS, an offline request speaks from the cache or reports model_not_cached")
+    func offlineSpeechNeverDownloads() async throws {
+        let service = SpeechSynthesisService()
+        do {
+            let speech = try await service.synthesize(SpeechSynthesisRequest(text: "Hello.", offline: true))
+            #expect(speech.model == .phonon31m)
+            #expect(speech.pcm.sampleRate == 24_000)
+            #expect(!speech.pcm.samples.isEmpty)
+            #expect(await service.loadedModelIDs == ["phonon31m"])
+        } catch let error as SmithError {
+            #expect(error.code == "model_not_cached")
+            #expect(error.exitCode == .runtimeOrUncertainFailure)
+            #expect(await service.loadedModelIDs.isEmpty)
+        }
+    }
+    #else
+    @Test("Without MLAudioTTS, speech and tts warming report capability_not_built and name the trait")
+    func absentTraitIsReported() async throws {
+        let service = SpeechSynthesisService()
+        await #expect { try await service.synthesize(SpeechSynthesisRequest(text: "Hello.")) } throws: { error in
+            let failure = error as? SmithError
+            return failure?.code == "capability_not_built" && failure?.exitCode == .usageError
+                && failure?.payload.remediation?.hasSuffix("--traits MLAudioTTS") == true
+        }
+        await #expect { try await AudioModelWarmer.warm(.tts, offline: true) } throws: { error in
+            (error as? SmithError)?.code == "capability_not_built"
+        }
+        #expect(await service.loadedModelIDs.isEmpty)
+    }
+    #endif
+
+    @Test("WAV output carries the sample rate and length, and Opus refuses a rate it cannot encode")
+    func encoderHeaderAndRates() throws {
+        let pcm = SynthesizedPCM(samples: [0, 2, -2, .nan], sampleRate: 22_050)
+        let wav = try AudioFormatEncoder.encode(pcm, format: " WAV ")
+        let bytes = [UInt8](wav.data)
+        #expect(wav.contentType == "audio/wav")
+        #expect(bytes.count == 44 + 8)
+        #expect(bytes[24..<28] == [0x22, 0x56, 0x00, 0x00])
+        #expect(bytes[40..<44] == [8, 0, 0, 0])
+        #expect(bytes[44...] == [0x00, 0x00, 0xFF, 0x7F, 0x01, 0x80, 0x00, 0x00])
+        #expect { try AudioFormatEncoder.encode(pcm, format: "opus") } throws: { error in
+            (error as? SmithError)?.code == "audio_encoding_failed"
+        }
+    }
+
+    @Test("Opus CAF output carries no padding and still reads back with every frame")
+    func opusOutputIsCompact() throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let samples = (0..<24_000).map { Float(sin(2.0 * .pi * 220.0 * Double($0) / 24_000.0) * 0.3) }
+        let caf = try AudioFormatEncoder.encode(SynthesizedPCM(samples: samples, sampleRate: 24_000), format: "caf")
+        #expect(caf.contentType == "audio/x-caf")
+        #expect(caf.data.count < 32_000)
+        #expect(caf.data.range(of: Data("free".utf8)) == nil)
+
+        let url = directory.appendingPathComponent("tone.caf")
+        try caf.data.write(to: url)
+        let file = try AVAudioFile(forReading: url)
+        #expect(file.fileFormat.sampleRate == 24_000)
+        #expect(file.length == 24_000)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 24_000))
+        try file.read(into: buffer)
+        #expect(buffer.frameLength == 24_000)
+    }
+
+    @Test("Speak flags resolve to one request and forward unchanged to cobble-ml speak")
+    func speakContractResolvesAndForwards() throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let resolve: (String) -> String = { SmithPaths.resolvePath($0, relativeTo: directory.path) }
+
+        let inline = try SpeakContractOptions.parse(["--out", "reply.caf", "--voice", "alba", "--", "--hi there"])
+        let request = try inline.request(resolvePath: resolve)
+        #expect(request.text == "--hi there")
+        #expect(request.format == .caf)
+        #expect(request.model == .phonon31m)
+        #expect(request.outputURL.path.hasSuffix("/reply.caf"))
+        let forwarded = inline.forwardedArguments(resolvePath: resolve)
+        #expect(try SpeakContractOptions.parse(forwarded).request(resolvePath: resolve) == request)
+
+        let script = directory.appendingPathComponent("script.txt")
+        try Data("From a file.".utf8).write(to: script)
+        let fromFile = try SpeakContractOptions.parse([
+            "--text-file", "script.txt", "--out", "reply.caf", "--format", "wav", "--model", "kokoro-v3",
+            "--kokoro-folded", "--offline"
+        ])
+        let fileRequest = try fromFile.request(resolvePath: resolve)
+        #expect(fileRequest.text == "From a file.")
+        #expect(fileRequest.format == .wav && fileRequest.model == .kokoroV3)
+        #expect(fileRequest.kokoroFolded && fileRequest.offline)
+        #expect(fromFile.forwardedArguments(resolvePath: resolve).contains(script.path))
+
+        #expect(throws: (any Error).self) { try SpeakContractOptions.parse(["--out", "reply.wav"]) }
+        #expect(throws: (any Error).self) {
+            try SpeakContractOptions.parse(["--out", "reply.wav", "--text-file", "script.txt", "hi"])
+        }
+        #expect(throws: (any Error).self) {
+            try SpeakContractOptions.parse(["--out", "r.mp3", "--format", "mp3", "hi"])
+        }
+        let blank = try SpeakContractOptions.parse(["--out", "reply.wav", "  "])
+        #expect { try blank.request(resolvePath: resolve) } throws: { ($0 as? SmithError)?.code == "empty_input" }
+    }
+
+    @Test("ml.kokoroFoldedGenerator turns the folded generator on from the config file")
+    func kokoroFoldedSetting() throws {
+        let configured = try JSONDecoder().decode(
+            SmithConfig.self, from: Data(#"{"ml":{"kokoroFoldedGenerator":true}}"#.utf8)
+        )
+        #expect(SpeechSettings.kokoroFoldedGenerator(config: configured))
+        #expect(!SpeechSettings.kokoroFoldedGenerator(config: .default))
+    }
+
+    @Test("Spoken audio is written to --out with a receipt, and protected containers are refused")
+    func speakOutputWritesAndRefuses() throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let pcm = SynthesizedPCM(samples: [Float](repeating: 0.2, count: 12_000), sampleRate: 24_000)
+        let wav = try AudioFormatEncoder.encode(pcm, format: "wav")
+        let request = SpeakRequest(text: "hi", outputURL: directory.appendingPathComponent("made/reply.wav"))
+
+        let receipt = try SpeakOutput.write(wav.data, for: request)
+        #expect(try Data(contentsOf: request.outputURL) == wav.data)
+        #expect(receipt == SpeakReceipt(
+            path: request.outputURL.path, format: "wav", model: "phonon31m", voice: "default",
+            durationSeconds: 0.5, bytes: wav.data.count
+        ))
+
+        let protected = SpeakRequest(text: "hi", outputURL: SmithPaths.homeDirectoryURL()
+            .appendingPathComponent("Library/Group Containers/group.example.invented/reply.wav"))
+        #expect { try SpeakOutput.write(wav.data, for: protected) } throws: { error in
+            (error as? SmithError)?.code == "overwrite_refused"
+        }
+        let overDirectory = SpeakRequest(text: "hi", outputURL: directory)
+        #expect { try SpeakOutput.write(wav.data, for: overDirectory) } throws: { error in
+            (error as? SmithError)?.code == "speak_write_failed"
+        }
+    }
+}

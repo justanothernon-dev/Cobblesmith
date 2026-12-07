@@ -17,6 +17,8 @@ public struct PhotosExportRequest: Sendable, Equatable {
     public let timeoutSeconds: Double
     public let overwrite: Bool
     public let libraryPath: String?
+    /// Longest-edge pixel bound for `preview` exports; `nil` keeps the default 2048 px.
+    public let maxDimension: Int?
 
     public init(
         ids: [String],
@@ -25,7 +27,8 @@ public struct PhotosExportRequest: Sendable, Equatable {
         download: Bool = false,
         timeoutSeconds: Double = 60.0,
         overwrite: Bool = false,
-        libraryPath: String? = nil
+        libraryPath: String? = nil,
+        maxDimension: Int? = nil
     ) {
         self.ids = ids
         self.outputPath = outputPath
@@ -34,6 +37,7 @@ public struct PhotosExportRequest: Sendable, Equatable {
         self.timeoutSeconds = timeoutSeconds
         self.overwrite = overwrite
         self.libraryPath = libraryPath
+        self.maxDimension = maxDimension
     }
 }
 
