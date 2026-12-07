@@ -3,7 +3,14 @@ import SmithCore
 import SmithSQLite
 
 struct MailIndex {
-    private static let permits = DispatchSemaphore(value: 4)
+    private static let store = SmithSQLiteWALStore(
+        policy: SmithSQLitePolicy(busyTimeoutMilliseconds: 0, maxBusyRetries: 0)
+    )
+    private static let errors = SmithSQLiteWALStoreErrors(
+        fullDiskAccessRequired: { _ in MailIndex.fullDiskAccessRequired },
+        notReady: { MailIndex.notReady },
+        busy: { SmithError(code: "mail_index_busy", message: "The Mail index is busy.", retrySafe: true) }
+    )
     let version: String
     let url: URL
 
@@ -56,14 +63,6 @@ struct MailIndex {
                    remediation: "Open Mail.app to prepare the local index and check Full Disk Access.", retrySafe: true)
     }
 
-    var shmPresent: Bool { shmIdentity() != nil }
-
-    private func shmIdentity() -> (dev_t, ino_t)? {
-        var info = stat()
-        guard lstat(url.path + "-shm", &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
-        return (info.st_dev, info.st_ino)
-    }
-
     func storeIdentity() throws -> String {
         try read { database in
             let uuid = try? database.query("SELECT value FROM properties WHERE key = 'UUID'") {
@@ -74,26 +73,9 @@ struct MailIndex {
     }
 
     func read<T>(_ body: (SmithSQLiteConnection) throws -> T) throws -> T {
-        guard let preShm = shmIdentity() else { throw Self.notReady }
-        guard Self.permits.wait(timeout: .now()) == .success else {
-            throw SmithError(code: "mail_index_busy", message: "All Mail index readers are in use.", retrySafe: true)
-        }
-        defer { Self.permits.signal() }
-        let policy = SmithSQLitePolicy(busyTimeoutMilliseconds: 0, maxBusyRetries: 0)
-        do {
-            return try SmithSQLiteDatabase.withSnapshot(at: url.path, policy: policy) { database in
-                let mode = try database.query("PRAGMA journal_mode") { $0.string(at: 0) }
-                // Confirm the exact pre-existing -shm inode survived open so SQLite did not synthesize a fresh one.
-                guard mode.first == "wal", let postShm = shmIdentity(), postShm == preShm else { throw Self.notReady }
-                try Self.checkSchema(database)
-                return try body(database)
-            }
-        } catch SmithSQLiteError.permissionDenied {
-            throw Self.fullDiskAccessRequired
-        } catch SmithSQLiteError.busy {
-            throw SmithError(code: "mail_index_busy", message: "Mail is updating its index.", retrySafe: true)
-        } catch is SmithSQLiteError {
-            throw Self.notReady
+        try Self.store.read(at: url, errors: Self.errors) { database in
+            try Self.checkSchema(database)
+            return try body(database)
         }
     }
 
@@ -112,13 +94,9 @@ struct MailIndex {
     }
 
     func freshness(newest: Double?) -> MailIndexFreshness {
-        func modified(_ path: String) -> Date? {
-            (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
-        }
-        let index = modified(url.path)
-        let wal = modified(url.path + "-wal")
-        return MailIndexFreshness(storeVersion: version, indexModifiedAt: index, walModifiedAt: wal,
-                                  latestTimestamp: [index, wal].compactMap { $0 }.max(),
+        let freshness = SmithSQLiteWALStore.freshness(at: url)
+        return MailIndexFreshness(storeVersion: version, indexModifiedAt: freshness.mainModifiedAt,
+                                  walModifiedAt: freshness.walModifiedAt, latestTimestamp: freshness.latestModifiedAt,
                                   newestDateReceived: newest.map(Date.init(timeIntervalSince1970:)))
     }
 }
