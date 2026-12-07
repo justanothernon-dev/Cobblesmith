@@ -812,7 +812,6 @@ SOFTWARE.
 
 ## Vendored and Adapted Repository Skills
 
-- **`.agents/skills/apple-notes/`** — Unedited skill from `sweetrb/apple-notes-mcp` (`https://github.com/sweetrb/apple-notes-mcp`), MIT License (full notice retained in `.agents/skills/apple-notes/LICENSE`).
 - **`.agents/skills/repository-management/`** — Adapted from GitHub's *Introduction to Repository Management* (`https://github.com/skills/introduction-to-repository-management`), MIT License, © 2025 GitHub Skills.
 
 ## Adapted Source Donors (`CobbleReminders` and `CReminderKit`)
