@@ -97,24 +97,27 @@ struct Transcribe: CobbleCommand {
         id: String, call: CallerHandoff
     ) async throws -> PermissionHostOneShotResult {
         try engine.validate(configuration: contract.engineConfiguration)
+        if engine == .apple, PermissionHostContext.current().isRunningInsidePermissionHost {
+            throw SmithError.directNotAllowed(domainId: "voicemail")
+        }
         guard VoicemailService.isValidID(id) else { throw PhoneErrors.invalidVoicemailID(id) }
         let bridge = engine == .fluid ? try await MLBridge.verified() : nil
-        let reply = try await call.send(["voicemail", "stage", "--", id], .concurrent)
-        guard reply.exitCode == SmithExitCode.success.rawValue else { return reply }
-        let staged: StagedVoicemail = try Self.stagedRecording(
-            from: reply.stdout, errorCode: "voicemail_stage_failed", name: "Voicemail"
-        )
-        return try await withStagedVoicemail(staged) { url, source, root in
-            if let bridge {
-                return try await forwardResolved(
-                    url, source: source, protectedRoots: [root], through: bridge, callerCwd: call.callerCwd
-                )
-            }
-            let service = TranscriptionService(engine: AppleSpeechTranscriptionEngine())
-            let item = try await service.transcribeResolvedAudio(
-                at: url, source: source, options: transcriptionOptions(cwd: call.callerCwd), protectedRoots: [root]
+        return try await call.lease(["voicemail", "stage", "--", id]) { line in
+            let staged: StagedVoicemail = try Self.stagedRecording(
+                from: Data(line.utf8), errorCode: "voicemail_stage_failed", name: "Voicemail"
             )
-            return try renderPage(SmithPage(results: [item]))
+            return try await withStagedVoicemail(staged) { url, source, root in
+                if let bridge {
+                    return try await forwardResolved(
+                        url, source: source, protectedRoots: [root], through: bridge, callerCwd: call.callerCwd
+                    )
+                }
+                let service = TranscriptionService(engine: AppleSpeechTranscriptionEngine())
+                let item = try await service.transcribeResolvedAudio(
+                    at: url, source: source, options: transcriptionOptions(cwd: call.callerCwd), protectedRoots: [root]
+                )
+                return try renderPage(SmithPage(results: [item]))
+            }
         }
     }
 

@@ -43,7 +43,7 @@ public extension VoicemailDoctorDiagnostic {
         var newestVoicemailAt: Date?
         if granted, shmPresent {
             do {
-                let newest = try VoicemailService.store.read(
+                let newest = try SmithSQLiteWALStore.shared(for: storeURL).read(
                     at: storeURL, errors: PhoneErrors.voicemailWALStoreErrors
                 ) { database -> Date? in
                     _ = try VoicemailSchemaResolver.resolve(database)

@@ -41,7 +41,7 @@ public extension CallsDoctorDiagnostic {
         var newestCallAt: Date?
         if granted, shmPresent {
             do {
-                let newest = try CallsService.store.read(
+                let newest = try SmithSQLiteWALStore.shared(for: storeURL).read(
                     at: storeURL, errors: PhoneErrors.callsWALStoreErrors
                 ) { database -> Date? in
                     _ = try CallsSchemaResolver.resolve(database)

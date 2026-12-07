@@ -158,8 +158,8 @@ Cobblesmith.app Permission Host (CommandRoute default .concurrent lane; zero Wri
   |     |              -> VoicemailTranscriptDecoder (over SmithPropertyArchive)
   |     +-- Slice 4:   VoicemailAssetExporter (SmithPublishedFile) + VoicemailStagingService
   |
-  +-- Slice 4 Transcribe Handoff (caller-side for --engine fluid; in-host for --engine apple)
-        +-- cobble voicemail stage -- <uuid> -> MLBridge.verified() -> MediaAudioDecoder (.amr/.m4a/.mov)
+  +-- Slice 4 Transcribe Handoff (caller-side decoding for both --engine fluid and --engine apple)
+        +-- streaming lease cobble voicemail stage -- <uuid> -> MLBridge/cobble-ml or caller AppleSpeech -> MediaAudioDecoder (.amr/.m4a/.mov)
 ```
 
 ### 2. Shared Helper Extractions (One Owner per Helper)
@@ -291,7 +291,7 @@ public struct VoicemailStagingService: Sendable {
   - If `<value>` looks like a **Handle** (`HandleKeys.looksLikeHandle`), expands via `HandleKeys.keys` (handling `+14155550101`, `14155550101`, and `4155550101`) and matches by exact `IN (...)` equality against normalized `ZADDRESS` / `ZHANDLE.ZNORMALIZEDVALUE` / `ZHANDLE.ZVALUE` (stripping formatting characters in SQL only on raw columns so carrier formats match reliably).
   - Otherwise resolves via `ContactResolver.resolveByName`: one matching **Contact Card** expands all its phone and email **Handles** through `HandleKeys.keys` (plus `ZNAME LIKE` escaped); multiple matching **Contact Cards** exit `10` (`ambiguous_contact`, zero `candidates`, matching `MailContacts`); zero matches or Contacts denied falls back to escaped `ZNAME LIKE` / `ZADDRESS LIKE` without failing.
   - Output pages batch-hydrate all distinct **Handles** once via `contactResolver.resolveHandles`, falling back to `ZNAME` only on single-participant calls when Contacts yields no match.
-- **Ordering and paging:** Orders by `ZDATE DESC, Z_PK DESC` with `PhoneCursor` keyset paging (`WHERE (ZDATE < ? OR (ZDATE = ? AND Z_PK < ?))`).
+- **Ordering and paging:** Orders by `COALESCE(ZDATE, 0.0) DESC, Z_PK DESC` with `PhoneCursor` keyset paging (`WHERE (COALESCE(ZDATE, 0.0) < ? OR (COALESCE(ZDATE, 0.0) = ? AND Z_PK < ?))`) so undated rows are never lost across page boundaries.
 
 ### 6. Voicemail Reader, Transcript Decoder, and Search (`VoicemailService`, Slice 3)
 

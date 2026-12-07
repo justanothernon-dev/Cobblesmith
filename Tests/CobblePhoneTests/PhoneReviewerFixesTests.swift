@@ -162,7 +162,104 @@ struct PhoneReviewerFixesTests {
         }
     }
 
-    private static let nullFieldArchiveXML = """
+    @Test("FDA status preserves unknown/restricted, tab-padded and pk-like Call IDs match, and unreadable AMR is false")
+    func fdaStatusPreservationTabAndPkCallIDsAndUnreadableAudio() throws {
+        let calls = try CallsFixtureBuilder(prefix: "cbl-tab")
+        defer { calls.cleanup() }
+        let baseDate = Date(timeIntervalSince1970: 1_796_572_800)
+        try calls.insertCall(.init(uniqueID: "\tTABCASE\t", date: baseDate, duration: 7))
+        let nullPK = try calls.insertCall(.init(uniqueID: nil, date: baseDate.addingTimeInterval(5), duration: 11))
+        try calls.insertCall(.init(uniqueID: "pk-\(nullPK)", date: baseDate.addingTimeInterval(10), duration: 22))
+
+        for state in [TCCGrantState.unknown, .restricted] {
+            let gated = CallsService(storeURL: calls.databaseURL,
+                                     environment: makePhoneTestEnvironment(fullDiskAccess: state))
+            do {
+                _ = try gated.list()
+                Issue.record("Expected full_disk_access_required")
+            } catch let err as SmithError {
+                #expect(err.code == "full_disk_access_required" && err.payload.status == state.rawValue)
+            }
+        }
+
+        let service = CallsService(storeURL: calls.databaseURL, environment: makePhoneTestEnvironment())
+        #expect(try service.get(id: "TABCASE").results.first?.duration == 7)
+        #expect(try service.get(id: "pk-\(nullPK)").results.first?.duration == 22)
+
+        let store = try VoicemailFixtureBuilder(prefix: "cbl-mode000")
+        defer { store.cleanup() }
+        let lockedID = "66666666-6666-4666-8666-666666666601"
+        try store.insertVoicemail(.init(uuidString: lockedID, dateCreated: baseDate, fileType: "amr",
+                                        audioBytes: Data("#!AMR\n".utf8)))
+        let audioFile = store.assetsURL.appendingPathComponent("66/\(lockedID).amr")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: audioFile.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: audioFile.path) }
+
+        let vmService = VoicemailService(dataStoreURL: store.dataStoreURL, environment: makePhoneTestEnvironment())
+        #expect(try vmService.get(id: lockedID).results.first?.hasAudio == false)
+        let gatedVM = VoicemailService(dataStoreURL: store.dataStoreURL,
+                                       environment: makePhoneTestEnvironment(fullDiskAccess: .unknown))
+        do {
+            _ = try gatedVM.list()
+            Issue.record("Expected full_disk_access_required")
+        } catch let err as SmithError {
+            #expect(err.code == "full_disk_access_required" && err.payload.status == "unknown")
+        }
+    }
+
+    @Test("Streaming voicemail stage lease cleans up on peer EOF and refuses in-host Apple Speech")
+    func streamingStageLeaseCleansOnPeerEOFAndRefusesInHostApple() async throws {
+        let store = try VoicemailFixtureBuilder(prefix: "cbl-lease")
+        defer { store.cleanup() }
+        let id = "77777777-7777-4777-8777-777777777701"
+        try store.insertVoicemail(.init(
+            uuidString: id, dateCreated: Date(timeIntervalSince1970: 1_796_572_800),
+            fileType: "amr", audioBytes: Data("#!AMR\n".utf8)
+        ))
+        let host = try await store.startHost()
+        defer { host.stop() }
+
+        let client = PermissionHostClient(
+            paths: PermissionHostPaths.default(environment: ["HOME": store.homeURL.path]),
+            buildCommit: "voicemail-acceptance-v1"
+        )
+        let req = PermissionHostWireRequest(
+            kind: .streaming, lane: .concurrent, buildCommit: "voicemail-acceptance-v1",
+            callerCwd: store.homeURL.path, callerInteractiveTTY: false,
+            arguments: ["voicemail", "stage", "--", id], scopeToken: nil
+        )
+        var capturedDir: String?
+        do {
+            _ = try await client.withStreamingLease(req) { line in
+                let root = try decodePhoneJSON(line)
+                let first = try #require((root["results"] as? [[String: Any]])?.first)
+                let dir = try #require(first["tempDir"] as? String)
+                #expect(FileManager.default.fileExists(atPath: dir))
+                capturedDir = dir
+                throw CancellationError()
+            }
+        } catch is CancellationError {
+            // Expected: simulate abrupt caller exit without caller-side cleanup.
+        }
+        let stagedDir = try #require(capturedDir)
+        var cleaned = false
+        for _ in 0..<40 {
+            if !FileManager.default.fileExists(atPath: stagedDir) { cleaned = true; break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(cleaned, Comment(rawValue: "Host did not remove staged dir on peer EOF: \(stagedDir)"))
+
+        let binary = try await TestCLI.buildIfMissing()
+        let inHostApple = try await TestCLI.run(
+            binary, ["transcribe", "--voicemail", id, "--engine", "apple"],
+            home: store.homeURL.path, environment: ["COBBLE_IN_PERMISSION_HOST": "1"]
+        )
+        #expect(inHostApple.exitCode == 4 && inHostApple.stdout.contains("\"code\":\"direct_not_allowed\""))
+    }
+}
+
+private extension PhoneReviewerFixesTests {
+    static let nullFieldArchiveXML = """
         <string>$null</string>
         <dict>
             <key>$class</key><dict><key>CF$UID</key><integer>2</integer></dict>
@@ -197,7 +294,7 @@ struct PhoneReviewerFixesTests {
         <dict><key>$classname</key><string>NSDictionary</string></dict>
         """
 
-    private static let allNullTranscriptXML = """
+    static let allNullTranscriptXML = """
         <string>$null</string>
         <dict>
             <key>$class</key><dict><key>CF$UID</key><integer>2</integer></dict>
@@ -207,7 +304,7 @@ struct PhoneReviewerFixesTests {
         <dict><key>$classname</key><string>VMVoicemailTranscript</string></dict>
         """
 
-    private static func makeBinaryKeyedArchive(objectsBody: String) throws -> Data {
+    static func makeBinaryKeyedArchive(objectsBody: String) throws -> Data {
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

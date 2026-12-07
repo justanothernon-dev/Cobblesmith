@@ -76,8 +76,9 @@ public struct CallsService: Sendable {
             }
             return trimmed
         }
-        guard environment.fullDiskAccessState(executionMode: executionMode) == .granted else {
-            throw PhoneErrors.fullDiskAccessRequired(domain: "Call History")
+        let access = environment.fullDiskAccessState(executionMode: executionMode)
+        guard access == .granted else {
+            throw PhoneErrors.fullDiskAccessRequired(domain: "Call History", status: access)
         }
         let contactMatch = try trimmedContact.map {
             try ContactQueryMatcher(resolver: contactResolver).match($0, channel: .phoneOrEmail)
@@ -99,22 +100,22 @@ public struct CallsService: Sendable {
         let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw PhoneErrors.callNotFound(trimmed) }
         let (rows, handles) = try read { reader -> ([CallsRawRow], [Int64: [CallsRawHandle]]) in
-            var rows: [CallsRawRow]
-            if trimmed.hasPrefix("pk-"), let rowPK = Int64(trimmed.dropFirst(3)) {
-                rows = try reader.rows(CallsQuery(clauses: ["c.Z_PK = ?"], bindings: [.integer(rowPK)]), limit: 1)
-            } else {
-                rows = try reader.rows(CallsQuery(clauses: ["c.ZUNIQUE_ID = ?"], bindings: [.text(trimmed)]), limit: 1)
-                if rows.isEmpty, UUID(uuidString: trimmed) == nil {
-                    rows = try reader.rows(
-                        CallsQuery(clauses: ["TRIM(c.ZUNIQUE_ID) = ?"], bindings: [.text(trimmed)]), limit: 1
-                    )
-                }
-                if rows.isEmpty {
-                    rows = try reader.rows(
-                        CallsQuery(clauses: ["UPPER(TRIM(c.ZUNIQUE_ID)) = ?"], bindings: [.text(trimmed.uppercased())]),
-                        limit: 1
-                    )
-                }
+            let trim = "TRIM(c.ZUNIQUE_ID, char(9, 10, 11, 12, 13, 32))"
+            var rows = try reader.rows(CallsQuery(clauses: ["c.ZUNIQUE_ID = ?"], bindings: [.text(trimmed)]), limit: 1)
+            if rows.isEmpty, trimmed.hasPrefix("pk-"), let rowPK = Int64(trimmed.dropFirst(3)) {
+                rows = try reader.rows(
+                    CallsQuery(clauses: ["c.Z_PK = ? AND (c.ZUNIQUE_ID IS NULL OR \(trim) = '')"],
+                               bindings: [.integer(rowPK)]),
+                    limit: 1
+                )
+            }
+            if rows.isEmpty, UUID(uuidString: trimmed) == nil {
+                rows = try reader.rows(CallsQuery(clauses: ["\(trim) = ?"], bindings: [.text(trimmed)]), limit: 1)
+            }
+            if rows.isEmpty {
+                rows = try reader.rows(
+                    CallsQuery(clauses: ["UPPER(\(trim)) = ?"], bindings: [.text(trimmed.uppercased())]), limit: 1
+                )
             }
             return (rows, try reader.participants(for: rows.map(\.rowPK)))
         }
@@ -123,15 +124,13 @@ public struct CallsService: Sendable {
     }
 
     private func read<T>(_ body: (CallsSQLiteReader) throws -> T) throws -> T {
-        try Self.store.read(
+        try SmithSQLiteWALStore.shared(for: storeURL).read(
             at: storeURL, environment: environment, executionMode: executionMode,
             errors: PhoneErrors.callsWALStoreErrors
         ) { database in
             try body(CallsSQLiteReader(database: database, schema: try CallsSchemaResolver.resolve(database)))
         }
     }
-
-    static let store = SmithSQLiteWALStore()
 }
 
 extension CallsService {

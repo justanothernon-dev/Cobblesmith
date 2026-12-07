@@ -39,6 +39,18 @@ public struct SmithSQLiteWALStoreErrors: Sendable {
 /// Fail-closed read-only WAL snapshot store shared across Mail, Call History, and Voicemail.
 public final class SmithSQLiteWALStore: Sendable {
     public static let defaultReaderPermits = 4
+    private static let sharedLock = NSLock()
+    nonisolated(unsafe) private static var sharedByPath: [String: SmithSQLiteWALStore] = [:]
+
+    public static func shared(for databaseURL: URL) -> SmithSQLiteWALStore {
+        let key = databaseURL.standardizedFileURL.path
+        sharedLock.lock()
+        defer { sharedLock.unlock() }
+        if let existing = sharedByPath[key] { return existing }
+        let created = SmithSQLiteWALStore()
+        sharedByPath[key] = created
+        return created
+    }
 
     private let readers: DispatchSemaphore
     private let policy: SmithSQLitePolicy

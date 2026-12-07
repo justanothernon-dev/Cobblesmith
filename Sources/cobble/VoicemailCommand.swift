@@ -207,5 +207,31 @@ extension VoicemailCLI {
                 return result
             }
         }
+
+        /// Ties private staged-audio lifetime to the caller's socket so even premature disconnects or SIGKILL clean up.
+        static func registerStreamHandler(in registry: DomainRegistry = .shared) {
+            guard var descriptor = registry.descriptor(for: "voicemail") else { return }
+            descriptor.hostHooks.streamHandler = { request, context, _, emit in
+                guard let id = Self.stageID(from: request.arguments) else { return nil }
+                let environment = LiveSystemEnvironment(callerInteractiveTTYOverride: context.callerInteractiveTTY)
+                let service = VoicemailStagingService(environment: environment, executionMode: .permissionHost)
+                let staged = try service.stage(id: id)
+                defer { Transcribe.removeStagingDirectory(staged.tempDir) }
+                let payload = try SmithRenderer.renderList(SmithPage(results: [staged]))
+                if let line = String(bytes: payload.stdout, encoding: .utf8)?.trimmingCharacters(in: .newlines) {
+                    emit(line)
+                }
+                let hold = AsyncStream<Void> { _ in }
+                for await _ in hold {}
+                return 0
+            }
+            registry.register(descriptor)
+        }
+
+        private static func stageID(from arguments: [String]) -> String? {
+            guard arguments.count >= 3, arguments[0] == "voicemail", arguments[1] == "stage" else { return nil }
+            if arguments[2] == "--" { return arguments.count == 4 ? arguments[3] : nil }
+            return arguments.count == 3 ? arguments[2] : nil
+        }
     }
 }

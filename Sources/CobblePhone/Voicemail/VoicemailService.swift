@@ -185,7 +185,6 @@ struct VoicemailSenderContacts {
 
 extension VoicemailService {
     static let truncatedWarning = "Transcript truncated at 2,000 segments."
-    static let store = SmithSQLiteWALStore()
 
     var databaseURL: URL { VoicemailStorePaths.databaseURL(in: dataStoreURL) }
 
@@ -220,8 +219,9 @@ extension VoicemailService {
             }
             return cleaned
         }
-        guard environment.fullDiskAccessState(executionMode: executionMode) == .granted else {
-            throw PhoneErrors.fullDiskAccessRequired(domain: "Voicemail")
+        let access = environment.fullDiskAccessState(executionMode: executionMode)
+        guard access == .granted else {
+            throw PhoneErrors.fullDiskAccessRequired(domain: "Voicemail", status: access)
         }
         guard let trimmed else { return nil }
         return try ContactQueryMatcher(resolver: contactResolver).match(trimmed, channel: .phoneOrEmail)
@@ -239,7 +239,7 @@ extension VoicemailService {
     }
 
     func read<T>(_ body: (VoicemailSQLiteReader) throws -> T) throws -> T {
-        try Self.store.read(
+        try SmithSQLiteWALStore.shared(for: databaseURL).read(
             at: databaseURL, environment: environment, executionMode: executionMode,
             errors: PhoneErrors.voicemailWALStoreErrors
         ) { database in

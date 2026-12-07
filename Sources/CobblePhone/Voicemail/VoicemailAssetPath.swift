@@ -74,25 +74,15 @@ public enum VoicemailAssetPath {
         guard kind != .facetimeVideo, let fileType, (1...8).contains(fileType.utf8.count),
               fileType.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
               allowedExtensions.contains(fileType.lowercased()) else { return false }
-        let directory = openat(AT_FDCWD, dataStoreURL.path, directoryFlags)
-        guard directory >= 0 else { return false }
+        guard let directory = try? openDirectory(dataStoreURL.path, relativeTo: AT_FDCWD, id: id) else { return false }
         defer { Darwin.close(directory) }
-        let assets = openat(directory, "Assets", directoryFlags)
-        guard assets >= 0 else { return false }
+        guard let assets = try? openDirectory("Assets", relativeTo: directory, id: id) else { return false }
         defer { Darwin.close(assets) }
-        let prefix = openat(assets, String(id.prefix(2)), directoryFlags)
-        guard prefix >= 0 else { return false }
+        guard let prefix = try? openDirectory(String(id.prefix(2)), relativeTo: assets, id: id) else { return false }
         defer { Darwin.close(prefix) }
-        var seen: Set<String> = []
-        for ext in [fileType, fileType.lowercased(), fileType.uppercased()] where seen.insert(ext).inserted {
-            var info = stat()
-            if fstatat(prefix, "\(id).\(ext)", &info, AT_SYMLINK_NOFOLLOW) == 0,
-               (info.st_mode & S_IFMT) == S_IFREG,
-               info.st_size > 0, info.st_size <= maxAssetBytes {
-                return true
-            }
-        }
-        return false
+        guard let handle = try? openAudio(id: id, fileType: fileType, in: prefix) else { return false }
+        try? handle.close()
+        return true
     }
 
     private static func openDirectory(_ name: String, relativeTo parent: Int32, id: String) throws -> Int32 {
