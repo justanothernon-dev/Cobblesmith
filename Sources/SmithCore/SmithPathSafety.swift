@@ -100,43 +100,38 @@ public enum SmithPathSafety {
         return components
     }
 
+    private static func foldLexicalSegments(_ components: [String]) -> [String] {
+        var stack: [String] = []
+        for segment in components where !segment.isEmpty && segment != "." {
+            if segment == ".." {
+                _ = stack.popLast()
+            } else {
+                stack.append(segment)
+            }
+        }
+        return stack
+    }
+
     static func canonicalURL(_ url: URL) -> URL {
-        URL(fileURLWithPath: "/" + canonicalComponents(forPath: url.path).joined(separator: "/"))
+        let folded = foldLexicalSegments(canonicalComponents(forPath: url.path))
+        return URL(fileURLWithPath: "/" + folded.joined(separator: "/"))
     }
 
     public static func resolvingExistingPrefix(_ url: URL) -> URL {
         (try? resolvedPath(url, followDangling: false, onSymlinkLimit: SmithPathSafetyErrorPolicy.standard.invalidPath))
-            ?? url
+            ?? canonicalURL(url)
     }
 
-    /// Resolves a dangling link's intended destination as well as links in the deepest existing ancestor.
+    /// Resolves a dangling link's intended destination as well as links in any existing ancestor.
     package static func resolvedPath(
         _ url: URL, followDangling: Bool = true, onSymlinkLimit: (String) -> SmithError
     ) throws -> URL {
-        var existing = canonicalURL(url)
-        var pending: [String] = []
-        var links = 0
-        while true {
-            if let physical = realpath(existing.path, nil) {
-                defer { free(physical) }
-                return pending.reversed().reduce(URL(fileURLWithPath: String(cString: physical))) {
-                    if $1 == ".." { return $0.deletingLastPathComponent() }
-                    return $1 == "." ? $0 : $0.appendingPathComponent($1)
-                }
-            }
-            guard errno != ELOOP, links < 32 else {
-                throw onSymlinkLimit("Refusing destination with excessive symlink depth at \(url.path).")
-            }
-            guard existing.path != "/", !existing.path.isEmpty else { return url }
-            let parent = existing.deletingLastPathComponent()
-            if followDangling, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: existing.path) {
-                existing = URL(fileURLWithPath: target, relativeTo: parent).absoluteURL
-                links += 1
-            } else {
-                pending.append(existing.lastPathComponent)
-                existing = parent
-            }
-        }
+        var walker = PathResolutionWalker(
+            queue: canonicalComponents(forPath: url.path),
+            followDangling: followDangling,
+            originPath: url.path
+        )
+        return try walker.resolve(onSymlinkLimit: onSymlinkLimit)
     }
 
     private static let accountHome = getpwuid(getuid())?.pointee.pw_dir.map {
@@ -158,9 +153,11 @@ public enum SmithPathSafety {
         guard destination.isFileURL, !destination.path.contains("\0") else {
             throw context.policy.invalidPath("Export needs a local file path.")
         }
+        let rawComponents = canonicalComponents(forPath: destination.path)
         let lexical = canonicalURL(destination)
-        let resolved = try resolvedPath(lexical, onSymlinkLimit: context.policy.invalidPath)
-        let parent = try resolvedPath(lexical.deletingLastPathComponent(), onSymlinkLimit: context.policy.invalidPath)
+        let resolved = try resolvedPath(destination, onSymlinkLimit: context.policy.invalidPath)
+        let parentURL = URL(fileURLWithPath: "/" + Array(rawComponents.dropLast()).joined(separator: "/"))
+        let parent = try resolvedPath(parentURL, onSymlinkLimit: context.policy.invalidPath)
         let candidates = [lexical, resolved, parent].map { canonicalComponents(forPath: $0.path.lowercased()) }
         let homes = context.homeDirectories.isEmpty
             ? liveHomes(environment: context.environment) : context.homeDirectories
@@ -202,12 +199,27 @@ public enum SmithPathSafety {
     public static func validatedOutputFile(
         _ rawPath: String, requireAbsolute: Bool = false, context: SmithPathValidationContext = .init()
     ) throws -> URL {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = rawPath.split(separator: "/")
-        guard !parts.isEmpty, !rawPath.hasSuffix("/"), !rawPath.contains("\0"),
-              !parts.contains("."), !parts.contains(".."), !requireAbsolute || rawPath.hasPrefix("/") else {
+        let satisfiesAbsolute = !requireAbsolute || (rawPath.hasPrefix("/") && !parts.contains("."))
+        guard !trimmed.isEmpty, !parts.isEmpty, !rawPath.hasSuffix("/"), !rawPath.contains("\0"),
+              !parts.contains(".."), satisfiesAbsolute else {
             throw context.policy.invalidPath("Export needs a direct destination file path.")
         }
-        let url = canonicalURL(URL(fileURLWithPath: rawPath))
+        let expanded: URL
+        if rawPath.hasPrefix("/") {
+            expanded = URL(fileURLWithPath: rawPath)
+        } else {
+            let relativeParts = parts.filter { $0 != "." }.map(String.init)
+            guard !relativeParts.isEmpty else {
+                throw context.policy.invalidPath("Export needs a direct destination file path.")
+            }
+            let cwd = resolvingExistingPrefix(
+                URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+            )
+            expanded = relativeParts.reduce(cwd) { $0.appendingPathComponent($1, isDirectory: false) }
+        }
+        let url = canonicalURL(expanded)
         try validateDestinationURL(url, context: context)
         var info = stat()
         if lstat(url.path, &info) == 0, info.st_mode & S_IFMT != S_IFREG {
@@ -261,6 +273,90 @@ public enum SmithPathSafety {
         } catch {
             close(directory)
             throw error
+        }
+    }
+}
+
+private struct PathResolutionWalker {
+    var queue: [String]
+    let followDangling: Bool
+    let originPath: String
+    var resolved: [String] = []
+    var missing: [String] = []
+    var links = 0
+
+    mutating func resolve(onSymlinkLimit: (String) -> SmithError) throws -> URL {
+        while !queue.isEmpty {
+            let segment = queue.removeFirst()
+            if segment.isEmpty || segment == "." { continue }
+            if segment == ".." {
+                if !missing.isEmpty {
+                    missing.removeLast()
+                } else if !resolved.isEmpty {
+                    resolved.removeLast()
+                }
+                continue
+            }
+            if !missing.isEmpty {
+                missing.append(segment)
+                continue
+            }
+            try stepExisting(segment, onSymlinkLimit: onSymlinkLimit)
+        }
+        return URL(fileURLWithPath: "/" + (resolved + missing).joined(separator: "/"))
+    }
+
+    private mutating func stepExisting(_ segment: String, onSymlinkLimit: (String) -> SmithError) throws {
+        let candidate = "/" + (resolved + [segment]).joined(separator: "/")
+        var info = stat()
+        guard lstat(candidate, &info) == 0 else {
+            if errno == ELOOP {
+                throw onSymlinkLimit("Refusing destination with excessive symlink depth at \(originPath).")
+            }
+            missing.append(segment)
+            return
+        }
+        if (info.st_mode & S_IFMT) == S_IFLNK {
+            try stepSymlink(segment: segment, candidate: candidate, onSymlinkLimit: onSymlinkLimit)
+            return
+        }
+        if let physical = realpath(candidate, nil) {
+            defer { free(physical) }
+            resolved = SmithPathSafety.canonicalComponents(forPath: String(cString: physical))
+        } else {
+            resolved.append(segment)
+        }
+    }
+
+    private mutating func stepSymlink(
+        segment: String,
+        candidate: String,
+        onSymlinkLimit: (String) -> SmithError
+    ) throws {
+        if !followDangling {
+            if let physical = realpath(candidate, nil) {
+                defer { free(physical) }
+                resolved = SmithPathSafety.canonicalComponents(forPath: String(cString: physical))
+            } else if errno == ELOOP {
+                throw onSymlinkLimit("Refusing destination with excessive symlink depth at \(originPath).")
+            } else {
+                missing.append(segment)
+            }
+            return
+        }
+        links += 1
+        guard links <= 32 else {
+            throw onSymlinkLimit("Refusing destination with excessive symlink depth at \(originPath).")
+        }
+        guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: candidate) else {
+            missing.append(segment)
+            return
+        }
+        if target.hasPrefix("/") {
+            resolved.removeAll()
+            queue = SmithPathSafety.canonicalComponents(forPath: target) + queue
+        } else {
+            queue = target.split(separator: "/").map(String.init) + queue
         }
     }
 }
