@@ -13,7 +13,10 @@ public enum CobbleCallsDomain {
             requiresScopedAccounts: false,
             inspectDiagnostics: { mode, environment in
                 let access = environment.fullDiskAccessState(executionMode: mode)
-                let diagnostic = CallsDoctorDiagnostic.inspect(fullDiskAccess: access)
+                let diagnostic = CallsDoctorDiagnostic.inspect(
+                    fullDiskAccess: access,
+                    probeStore: environment.isLiveEnvironment
+                )
                 let encoder = JSONEncoder()
                 encoder.dateEncodingStrategy = .iso8601
                 return [DomainDoctorDiagnostic(key: "calls", payload: try? encoder.encode(diagnostic))]
@@ -22,29 +25,36 @@ public enum CobbleCallsDomain {
     }
 }
 
-extension CallsDoctorDiagnostic {
+public extension CallsDoctorDiagnostic {
     /// Passive probe: file metadata always, SQLite only with Full Disk Access and an existing `-shm`.
     static func inspect(
         fullDiskAccess: TCCGrantState,
         storeURL: URL = CallsStorePaths.defaultDatabaseURL(),
+        probeStore: Bool = true,
         now: Date = Date()
     ) -> CallsDoctorDiagnostic {
-        let granted = fullDiskAccess == .granted
+        let granted = probeStore && fullDiskAccess == .granted
         let storePresent = granted && FileManager.default.fileExists(atPath: storeURL.path)
         let shmPresent = storePresent && SmithSQLiteWALStore.shmPresent(at: storeURL)
         let freshness = storePresent ? SmithSQLiteWALStore.freshness(at: storeURL) : nil
         var schemaSupported: Bool?
         var newestCallAt: Date?
         if granted, shmPresent {
-            let probe = try? CallsService.store.read(
-                at: storeURL, errors: PhoneErrors.callsWALStoreErrors
-            ) { database -> Date? in
-                _ = try CallsSchemaResolver.resolve(database)
-                let newest = try database.query("SELECT MAX(ZDATE) FROM ZCALLRECORD") { $0.double(at: 0) }
-                return newest.first.flatMap { $0 }.map(Date.init(timeIntervalSinceReferenceDate:))
+            do {
+                let newest = try CallsService.store.read(
+                    at: storeURL, errors: PhoneErrors.callsWALStoreErrors
+                ) { database -> Date? in
+                    _ = try CallsSchemaResolver.resolve(database)
+                    let rows = try database.query("SELECT MAX(ZDATE) FROM ZCALLRECORD") { $0.double(at: 0) }
+                    return rows.first.flatMap { $0 }.map(Date.init(timeIntervalSinceReferenceDate:))
+                }
+                schemaSupported = true
+                newestCallAt = newest
+            } catch let error as SmithError where error.code == "calls_schema_unsupported" {
+                schemaSupported = false
+            } catch {
+                schemaSupported = nil
             }
-            schemaSupported = probe != nil
-            newestCallAt = probe ?? nil
         }
         return CallsDoctorDiagnostic(
             fullDiskAccess: fullDiskAccess.rawValue,

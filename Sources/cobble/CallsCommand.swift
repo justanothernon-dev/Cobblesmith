@@ -4,16 +4,12 @@ import Foundation
 import SmithCore
 import SmithIdentity
 
-struct CallsCLI: CobbleCommand {
+struct CallsCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "calls",
         abstract: "Read macOS Call History passively through the Permission Host.",
         subcommands: [List.self, Get.self]
     )
-
-    @OptionGroup var options: CobbleOptions
-
-    var route: CommandRoute { .local { _, _ in try renderPage(SmithPage(results: [CallRecordItem]())) } }
 
     static func service(
         mode: DoctorExecutionMode, environment: any SystemEnvironment, host: WarmHostInvocation?

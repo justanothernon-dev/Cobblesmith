@@ -4,16 +4,12 @@ import Foundation
 import SmithCore
 import SmithIdentity
 
-struct VoicemailCLI: CobbleCommand {
+struct VoicemailCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "voicemail",
         abstract: "Read macOS Voicemails and Apple Embedded Transcripts passively through the Permission Host.",
         subcommands: [List.self, Search.self, Get.self, Transcript.self, Export.self, Stage.self]
     )
-
-    @OptionGroup var options: CobbleOptions
-
-    var route: CommandRoute { .local { _, _ in try renderPage(SmithPage(results: [VoicemailItem]())) } }
 
     static func service(
         mode: DoctorExecutionMode, environment: any SystemEnvironment, host: WarmHostInvocation?

@@ -209,8 +209,12 @@ extension VoicemailService {
     }
 
     func senderMatch(_ from: String?) throws -> ContactQueryMatch? {
-        guard let from = from?.trimmingCharacters(in: .whitespacesAndNewlines), !from.isEmpty else { return nil }
-        return try ContactQueryMatcher(resolver: contactResolver).match(from, channel: .phoneOrEmail)
+        guard let from else { return nil }
+        let trimmed = from.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw PhoneErrors.usageError("--from must not be empty.")
+        }
+        return try ContactQueryMatcher(resolver: contactResolver).match(trimmed, channel: .phoneOrEmail)
     }
 
     /// Validates the UUID argument into 16 raw bytes and targets that one live (non-tombstoned) record.

@@ -56,7 +56,7 @@ struct CallsSQLiteReader {
 
     static func stripped(_ expression: String) -> String {
         var sql = "CAST(\(expression) AS TEXT)"
-        for character in [" ", "-", "(", ")", "."] {
+        for character in [" ", "\u{00A0}", "\u{202F}", "-", "(", ")", "."] {
             sql = "REPLACE(\(sql), '\(character)', '')"
         }
         return sql

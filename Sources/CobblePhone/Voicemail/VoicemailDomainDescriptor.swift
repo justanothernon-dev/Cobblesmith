@@ -13,7 +13,10 @@ public enum CobbleVoicemailDomain {
             requiresScopedAccounts: false,
             inspectDiagnostics: { mode, environment in
                 let access = environment.fullDiskAccessState(executionMode: mode)
-                let diagnostic = VoicemailDoctorDiagnostic.inspect(fullDiskAccess: access)
+                let diagnostic = VoicemailDoctorDiagnostic.inspect(
+                    fullDiskAccess: access,
+                    probeStore: environment.isLiveEnvironment
+                )
                 let encoder = JSONEncoder()
                 encoder.dateEncodingStrategy = .iso8601
                 return [DomainDoctorDiagnostic(key: "voicemail", payload: try? encoder.encode(diagnostic))]
@@ -22,33 +25,40 @@ public enum CobbleVoicemailDomain {
     }
 }
 
-extension VoicemailDoctorDiagnostic {
+public extension VoicemailDoctorDiagnostic {
     /// Passive probe: file metadata always, SQLite only with Full Disk Access and an existing `-shm`.
     static func inspect(
         fullDiskAccess: TCCGrantState,
         dataStoreURL: URL = VoicemailStorePaths.defaultDataStoreURL(),
+        probeStore: Bool = true,
         now: Date = Date()
     ) -> VoicemailDoctorDiagnostic {
         let storeURL = VoicemailStorePaths.databaseURL(in: dataStoreURL)
         let assetsURL = VoicemailStorePaths.assetsDirectoryURL(in: dataStoreURL)
-        let granted = fullDiskAccess == .granted
+        let granted = probeStore && fullDiskAccess == .granted
         let storePresent = granted && FileManager.default.fileExists(atPath: storeURL.path)
         let shmPresent = storePresent && SmithSQLiteWALStore.shmPresent(at: storeURL)
         let freshness = storePresent ? SmithSQLiteWALStore.freshness(at: storeURL) : nil
         var schemaSupported: Bool?
         var newestVoicemailAt: Date?
         if granted, shmPresent {
-            let probe = try? VoicemailService.store.read(
-                at: storeURL, errors: PhoneErrors.voicemailWALStoreErrors
-            ) { database -> Date? in
-                _ = try VoicemailSchemaResolver.resolve(database)
-                let sql = "SELECT MAX(ZDATECREATED) FROM \(VoicemailSchemaConstants.messageTable) "
-                    + "WHERE ZDATEDELETED IS NULL"
-                let newest = try database.query(sql) { $0.double(at: 0) }
-                return newest.first.flatMap { $0 }.map(Date.init(timeIntervalSinceReferenceDate:))
+            do {
+                let newest = try VoicemailService.store.read(
+                    at: storeURL, errors: PhoneErrors.voicemailWALStoreErrors
+                ) { database -> Date? in
+                    _ = try VoicemailSchemaResolver.resolve(database)
+                    let sql = "SELECT MAX(ZDATECREATED) FROM \(VoicemailSchemaConstants.messageTable) "
+                        + "WHERE ZDATEDELETED IS NULL"
+                    let rows = try database.query(sql) { $0.double(at: 0) }
+                    return rows.first.flatMap { $0 }.map(Date.init(timeIntervalSinceReferenceDate:))
+                }
+                schemaSupported = true
+                newestVoicemailAt = newest
+            } catch let error as SmithError where error.code == "voicemail_schema_unsupported" {
+                schemaSupported = false
+            } catch {
+                schemaSupported = nil
             }
-            schemaSupported = probe != nil
-            newestVoicemailAt = probe ?? nil
         }
         return VoicemailDoctorDiagnostic(
             fullDiskAccess: fullDiskAccess.rawValue,

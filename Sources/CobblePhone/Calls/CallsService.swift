@@ -69,8 +69,12 @@ public struct CallsService: Sendable {
         guard (1...CallsSchemaConstants.maxLimit).contains(filter.limit) else {
             throw PhoneErrors.usageError("--limit must be between 1 and \(CallsSchemaConstants.maxLimit).")
         }
-        let contactMatch = try filter.contact.map {
-            try ContactQueryMatcher(resolver: contactResolver).match($0, channel: .phoneOrEmail)
+        let contactMatch = try filter.contact.map { raw -> ContactQueryMatch in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw PhoneErrors.usageError("--contact must not be empty.")
+            }
+            return try ContactQueryMatcher(resolver: contactResolver).match(trimmed, channel: .phoneOrEmail)
         }
         let ((pageRows, handles), hasMore) = try read { reader in
             let query = try Self.query(for: filter, contact: contactMatch, reader: reader)

@@ -114,9 +114,16 @@ public struct VoicemailAssetExporter: Sendable {
         guard descriptor >= 0 else { throw Self.publishPolicy.publishFailed(String(cString: strerror(errno))) }
         defer { _ = unlinkat(directory, temp.lastPathComponent, 0) }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        let bytes = try asset.copy(to: handle)
-        try handle.synchronize()
-        try handle.close()
+        let bytes: Int
+        do {
+            bytes = try asset.copy(to: handle)
+            try handle.synchronize()
+            try handle.close()
+        } catch let error as SmithError {
+            throw error
+        } catch {
+            throw Self.publishPolicy.publishFailed(error.localizedDescription)
+        }
         try SmithPublishedFile.publishAll(
             [.init(temp: temp, destination: target)],
             context: .init(directory: parent, outputFD: directory, scratch: parent, overwrite: false,

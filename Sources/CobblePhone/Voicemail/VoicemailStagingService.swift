@@ -46,24 +46,38 @@ public struct VoicemailStagingService: Sendable {
         ) { asset in
             let directory = temporaryRoot.appendingPathComponent(Self.directoryPrefix + UUID().uuidString,
                                                                  isDirectory: true)
-            guard mkdir(directory.path, 0o700) == 0 else { throw Self.stagingError() }
+            guard mkdir(directory.path, 0o700) == 0 else {
+                throw Self.stagingError(String(cString: strerror(errno)))
+            }
             do {
                 let file = directory.appendingPathComponent("\(asset.id).\(asset.fileType)")
                 let descriptor = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-                guard descriptor >= 0 else { throw Self.stagingError() }
+                guard descriptor >= 0 else {
+                    throw Self.stagingError(String(cString: strerror(errno)))
+                }
                 let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
                 _ = try asset.copy(to: output)
+                try output.synchronize()
                 try output.close()
                 return StagedVoicemail(id: asset.id, stagedPath: file.path, tempDir: directory.path,
                                        fileType: asset.fileType, mimeType: asset.mimeType)
-            } catch {
-                try FileManager.default.removeItem(at: directory)
+            } catch let error as SmithError {
+                try? FileManager.default.removeItem(at: directory)
                 throw error
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                throw Self.stagingError(error.localizedDescription)
             }
         }
     }
 
-    private static func stagingError() -> SmithError {
-        SmithError(code: "voicemail_stage_failed", message: "Could not create a private Voicemail staging file.")
+    private static func stagingError(_ detail: String? = nil) -> SmithError {
+        let suffix = detail.map { " (\($0))" } ?? ""
+        return SmithError(
+            code: "voicemail_stage_failed",
+            message: "Could not create a private Voicemail staging file.\(suffix)",
+            exitCode: .runtimeOrUncertainFailure,
+            retrySafe: true
+        )
     }
 }

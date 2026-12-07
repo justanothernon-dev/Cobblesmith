@@ -77,6 +77,7 @@ private struct ArchiveWalker {
         guard depth <= maxDepth else { throw SmithPropertyArchiveError.maxDepthExceeded(limit: maxDepth) }
         guard let uid = Self.uid(value) else { return try unpack(value, depth: depth, ancestors: ancestors) }
         guard objects.indices.contains(uid) else { throw SmithPropertyArchiveError.invalidPropertyList }
+        if uid == 0, objects[0] as? String == "$null" { return NSNull() }
         guard !ancestors.contains(uid) else { throw SmithPropertyArchiveError.cycleDetected(uid: uid) }
         if let cached = resolvedByDepth[depth]?[uid] { return cached }
 
@@ -106,13 +107,16 @@ private struct ArchiveWalker {
         if let string = decoded["NS.string"] as? String { return string }
         if let data = decoded["NS.data"] as? Data { return data }
         if let rawKeys = decoded["NS.keys"] {
-            guard let keys = rawKeys as? [String], let values = decoded["NS.objects"] as? [Any],
+            guard let keys = rawKeys as? [Any], let values = decoded["NS.objects"] as? [Any],
                   keys.count == values.count else { throw SmithPropertyArchiveError.invalidPropertyList }
             var dictionary: [String: Any] = [:]
-            for (key, element) in zip(keys, values) { dictionary[key] = element }
+            for (rawKey, element) in zip(keys, values) {
+                guard let key = rawKey as? String, !(element is NSNull) else { continue }
+                dictionary[key] = element
+            }
             return dictionary
         }
         if let array = decoded["NS.objects"] as? [Any] { return array }
-        return decoded
+        return decoded.filter { !($0.value is NSNull) }
     }
 }
