@@ -311,7 +311,7 @@ let targets: [Target] = [
     .testTarget(
         name: "CobbleSchemaContractTests",
         dependencies: [
-            "SmithCore", "SmithIdentity", "CobbleCalendar", "CobbleContacts", "CobbleMail",
+            "SmithCore", "SmithIdentity", "SmithVision", "CobbleCalendar", "CobbleContacts", "CobbleMail",
             "CobbleMessages", "CobbleNotes", "CobblePhotos", "CobbleReminders", "SmithTestSupport"
         ],
         exclude: ["Fixtures"],
@@ -332,7 +332,10 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleNotesTests",
-        dependencies: ["CobbleNotes", "SmithCore", "SmithSQLite", "SmithVision"],
+        dependencies: ["CobbleNotes", "SmithCore", "SmithSQLite", "SmithVision", "SmithTestSupport"],
+        linkerSettings: [
+            .linkedLibrary("sqlite3")
+        ],
         plugins: lint
     )
 ]

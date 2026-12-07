@@ -175,7 +175,7 @@ extension SchemaContractTests {
             ]])
             return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
         }
-    ] + contactsCases + remindersCases + transcriptionCases
+    ] + contactsCases + remindersCases + transcriptionCases + notesReadCases
 }
 
 extension SchemaContractTests {
@@ -333,5 +333,22 @@ extension SchemaContractTests {
                 }
             }
         }
+    }
+
+    private static var notesReadCases: [Case] {
+        [
+            Case(schema: ["notes", "accounts"]) { try NotesSchemaFixtures.accountsJSON() },
+            Case(schema: ["notes", "folders"]) { try NotesSchemaFixtures.foldersJSON() },
+            Case(schema: ["notes", "list"], view: .summary) { try NotesSchemaFixtures.listJSON(view: .summary) },
+            Case(schema: ["notes", "list"], view: .full) { try NotesSchemaFixtures.listJSON(view: .full) },
+            Case(schema: ["notes", "get"], view: .summary) { try NotesSchemaFixtures.getJSON(view: .summary) },
+            Case(schema: ["notes", "get"]) { try NotesSchemaFixtures.getJSON(view: .full) },
+            Case(schema: ["notes", "get"], view: .full) { try NotesSchemaFixtures.getJSON(view: .full) },
+            Case(schema: ["notes", "search"], view: .summary) { try NotesSchemaFixtures.searchJSON(view: .summary) },
+            Case(schema: ["notes", "search"], view: .full) { try NotesSchemaFixtures.searchJSON(view: .full) },
+            Case(schema: ["notes", "tags"]) { try NotesSchemaFixtures.tagsJSON() },
+            Case(schema: ["notes", "attachments", "inspect"]) { try NotesSchemaFixtures.attachmentsInspectJSON() },
+            Case(schema: ["notes", "attachments", "export"]) { try NotesSchemaFixtures.attachmentsExportJSON() }
+        ]
     }
 }
