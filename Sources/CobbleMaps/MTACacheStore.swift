@@ -26,7 +26,8 @@ public struct MTACacheStore: Sendable {
     func read(_ folder: String, _ name: String, now: Date) -> Entry? {
         guard Self.isSafeName(name), let dirFD = try? openDirectory(folder, create: false) else { return nil }
         defer { close(dirFD) }
-        let descriptor = openat(dirFD, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        // O_NONBLOCK keeps a FIFO planted at the leaf from blocking the open before fstat rejects it.
+        let descriptor = openat(dirFD, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard descriptor >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var info = stat()
@@ -240,7 +241,8 @@ extension MTAStaticIndex {
         index.stations = stops.filter { index.parents[$0.key] == nil }
 
         var complexes = StationComplexes()
-        _ = try rows(zip, "transfers.txt", ["from_stop_id", "to_stop_id", "transfer_type"]) { row in
+        let transferColumns = ["from_stop_id", "to_stop_id", "transfer_type"]
+        _ = try rows(zip, "transfers.txt", transferColumns, required: transferColumns) { row in
             guard row[2] == "2", let from = index.station(of: row[0]), let other = index.station(of: row[1])
             else { return }
             complexes.join(from, other)

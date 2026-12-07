@@ -177,7 +177,10 @@ private struct GoogleRoute: Decodable {
 
     private static func parseSeconds(_ raw: String?) throws -> Int? {
         guard let raw else { return nil }
-        guard raw.hasSuffix("s"), let value = Double(raw.dropLast()),
+        let number = raw.dropLast()
+        // Google durations are plain decimals ("1920s", "1.5s"); refuse exponents, signs, and words.
+        guard raw.hasSuffix("s"), !number.isEmpty, number.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }),
+            let value = Double(number),
             value.isFinite, value >= 0, value <= Double(maxDurationSeconds)
         else { throw MapsTransitError.malformed }
         return Int(value.rounded())

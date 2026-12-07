@@ -58,6 +58,15 @@ struct MapsReviewRegressionTests {
             "stop_times.txt": "trip_id,stop_id\nt1,A27\n"
         ]).archive
         #expect { _ = try MTAStaticIndex.build(archive: missingRouteId) } throws: { code($0) == "maps_unavailable" }
+
+        let brokenTransfers = ZIPFixture(files: [
+            "stops.txt": "stop_id,stop_name\nA27,Times Sq\n",
+            "routes.txt": "route_id\nA\n",
+            "trips.txt": "trip_id,route_id\nt1,A\n",
+            "stop_times.txt": "trip_id,stop_id\nt1,A27\n",
+            "transfers.txt": "from_stop_id,transfer_type\nA27,2\n"
+        ]).archive
+        #expect { _ = try MTAStaticIndex.build(archive: brokenTransfers) } throws: { code($0) == "maps_unavailable" }
     }
 
     @Test("AsyncTimeout does not start work when the calling task is already cancelled")
@@ -110,7 +119,7 @@ struct MapsReviewRegressionTests {
         #expect(badRequest.message == "Google Routes rejected the request.")
         #expect(!badRequest.message.contains("CUSTOM_UPSTREAM_ENUM"))
 
-        for badDuration in ["1e99s", "NaNs", "Infinitys", "-10s", "999999999s", "120"] {
+        for badDuration in ["1e99s", "1e2s", "NaNs", "Infinitys", "-10s", "999999999s", "120"] {
             let reply = #"{"routes":[{"duration":"\#(badDuration)","distanceMeters":100,"legs":[]}]}"#
             transport.respond("computeRoutes", Data(reply.utf8))
             await #expect {
