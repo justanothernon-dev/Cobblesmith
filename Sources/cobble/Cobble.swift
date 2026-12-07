@@ -25,6 +25,7 @@ struct Cobble: CobbleCommand {
             Messages.self,
             Transcribe.self,
             Memos.self,
+            MLCLI.self,
             CalendarCLI.self,
             ContactsCLI.self,
             RemindersCLI.self,
