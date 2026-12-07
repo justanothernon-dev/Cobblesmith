@@ -7,6 +7,7 @@ import Testing
 struct TargetGraphBoundaryTests {
     private static let zeroMLRoots: Set<String> = [
         "CobbleMaps",
+        "CobbleScreen",
         "cobble",
         "CobbleVoiceMemos",
         "CobbleSemanticIndex",
@@ -43,6 +44,7 @@ struct TargetGraphBoundaryTests {
         let targetsByName = try await Self.loadPackageTargets()
         #expect(targetsByName["CobbleTranscription"] == nil)
         #expect(targetsByName["CobbleMaps"]?["target_dependencies"] as? [String] == ["SmithCore"])
+        #expect(targetsByName["CobbleScreen"]?["target_dependencies"] as? [String] == ["SmithCore", "SmithVision"])
         for required in Self.requiredTargets {
             #expect(targetsByName[required] != nil, "Missing expected target \(required)")
         }
