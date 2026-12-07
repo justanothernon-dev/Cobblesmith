@@ -1,8 +1,8 @@
 import Foundation
 
-/// Fences untrusted external text so a reader can tell quoted content from instructions.
+/// Wraps untrusted external content inside an explicit boundary tag with HTML entity escaping.
 public enum SmithContentFence {
-    /// HTML-escapes `&`, `<`, and `>` so the text cannot close its own fence, then wraps it in `tag`.
+    /// Escapes `&` first, then `<` and `>`, so the content can never close its own boundary tag.
     public static func wrap(_ text: String, tag: String) -> String {
         let escaped = text
             .replacingOccurrences(of: "&", with: "&amp;")

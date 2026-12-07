@@ -15,6 +15,7 @@ let fluidAudioTraits: Set<Package.Dependency.Trait> = [
 let targets: [Target] = [
     .target(
         name: "SmithSQLite",
+        dependencies: ["SmithCore"],
         linkerSettings: [
             .linkedLibrary("sqlite3")
         ],
@@ -171,6 +172,18 @@ let targets: [Target] = [
         ],
         plugins: lint
     ),
+    .target(
+        name: "CobblePhone",
+        dependencies: [
+            "SmithCore",
+            "SmithSQLite",
+            "SmithIdentity"
+        ],
+        linkerSettings: [
+            .linkedLibrary("sqlite3")
+        ],
+        plugins: lint
+    ),
     .executableTarget(
         name: "cobble",
         dependencies: [
@@ -187,6 +200,7 @@ let targets: [Target] = [
             "CobbleReminders",
             "CobbleMaps",
             "CobblePhotos",
+            "CobblePhone",
             .product(name: "ArgumentParser", package: "swift-argument-parser")
         ],
         plugins: lint
@@ -211,7 +225,7 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "SmithSQLiteTests",
-        dependencies: ["SmithSQLite"],
+        dependencies: ["SmithSQLite", "SmithCore", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(
@@ -293,9 +307,19 @@ let targets: [Target] = [
         name: "CobbleSchemaContractTests",
         dependencies: [
             "SmithCore", "SmithIdentity", "CobbleCalendar", "CobbleContacts", "CobbleMail",
-            "CobbleMaps", "CobbleMessages", "CobblePhotos", "CobbleReminders", "SmithTestSupport"
+            "CobbleMaps", "CobbleMessages", "CobblePhone", "CobblePhotos", "CobbleReminders", "SmithTestSupport"
         ],
         exclude: ["Fixtures"],
+        plugins: lint
+    ),
+    .testTarget(
+        name: "CobblePhoneTests",
+        dependencies: [
+            "CobblePhone", "SmithCore", "SmithSQLite", "SmithIdentity", "SmithMLContract", "SmithTestSupport"
+        ],
+        linkerSettings: [
+            .linkedLibrary("sqlite3")
+        ],
         plugins: lint
     ),
     .testTarget(
@@ -328,6 +352,7 @@ let package = Package(
         .library(name: "CobbleContacts", targets: ["CobbleContacts"]),
         .library(name: "CobbleReminders", targets: ["CobbleReminders"]),
         .library(name: "CobblePhotos", targets: ["CobblePhotos"]),
+        .library(name: "CobblePhone", targets: ["CobblePhone"]),
         .executable(name: "cobble", targets: ["cobble"]),
         .executable(name: "cobble-ml", targets: ["cobble-ml"])
     ],

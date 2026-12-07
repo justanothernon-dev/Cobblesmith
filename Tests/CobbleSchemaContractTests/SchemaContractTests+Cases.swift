@@ -191,7 +191,7 @@ extension SchemaContractTests {
             let page = SmithPage(results: [["name": JSONValue.string("agent-alpha"), "revoked": .bool(true)]])
             return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
         }
-    ] + contactsCases + remindersCases + transcriptionCases + mapsCases
+    ] + contactsCases + remindersCases + transcriptionCases + mapsCases + callsCases + voicemailCases
 }
 
 extension SchemaContractTests {

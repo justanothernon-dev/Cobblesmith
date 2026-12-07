@@ -46,6 +46,10 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         )
     }
 
+    public func fullDiskAccessState(executionMode: DoctorExecutionMode) -> TCCGrantState {
+        Self.fullDiskAccess()
+    }
+
     public func requestContactsAccess() throws -> ContactsAccessStatus {
         throw SmithError(
             code: "contacts_authorization_unavailable",

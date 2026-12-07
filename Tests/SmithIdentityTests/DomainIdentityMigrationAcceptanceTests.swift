@@ -21,7 +21,11 @@ struct DomainIdentityMigrationAcceptanceTests {
         "LiveContactStore",
         "FixtureContactStore",
         "HandleResolution",
-        "ContactsAccessStatus"
+        "ContactsAccessStatus",
+        "HandleKeys",
+        "ContactQueryMatcher",
+        "ContactQueryChannel",
+        "ContactQueryMatch"
     ]
 
     @Test("Identity-consuming targets import SmithIdentity directly while Photos, Voice Memos and ML targets omit it")
@@ -43,6 +47,7 @@ struct DomainIdentityMigrationAcceptanceTests {
             "Sources/CobbleContacts",
             "Sources/CobbleCalendar",
             "Sources/CobbleReminders",
+            "Sources/CobblePhone",
             "Sources/cobble"
         ]
         for relativeDir in identityModules {
