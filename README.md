@@ -4,7 +4,7 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 
 ## Where it stands
 
-One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `DomainRegistry`, and Permission Host v2), `SmithIdentity` (shared **Contact Resolution**), `SmithSQLite` (shared read-only WAL-aware SQLite), and `SmithSubprocess` (deadline-bounded external launches), backed by one unified, auto-expiring warm `Cobblesmith.app` Permission Host over `$HOME/.local/state/cobble/permission-host.sock`. The Permission Host starts on demand, verifies both socket peers with `LOCAL_PEERTOKEN` + `Security.framework`, serializes mutations on independent per-domain **Write Lanes** while reads and `watch` streams run concurrently, enforces optional per-agent **Scope Tokens** (`COBBLE_SCOPE_TOKEN`), expires after two idle hours (`hostIdleTimeout`, default `"2h"`), and releases any spawned secondary `Messages.app` instance after 30 idle minutes (`messages.secondaryIdleTimeout`, default `"30m"`).
+One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `DomainRegistry`, and Permission Host v2), `SmithIdentity` (shared **Contact Resolution**), `SmithSQLite` (shared read-only WAL-aware SQLite), `SmithVision` (bounded Apple Vision document recognition), and `SmithSubprocess` (deadline-bounded external launches), backed by one unified, auto-expiring warm `Cobblesmith.app` Permission Host over `$HOME/.local/state/cobble/permission-host.sock`. The Permission Host starts on demand, verifies both socket peers with `LOCAL_PEERTOKEN` + `Security.framework`, serializes mutations on independent per-domain **Write Lanes** while reads and `watch` streams run concurrently, enforces optional per-agent **Scope Tokens** (`COBBLE_SCOPE_TOKEN`), expires after two idle hours (`hostIdleTimeout`, default `"2h"`), and releases any spawned secondary `Messages.app` instance after 30 idle minutes (`messages.secondaryIdleTimeout`, default `"30m"`).
 
 - `CobbleMessages` provides passive reads and watches and verified SIP-on writes through `cobble messages`. See the [texting Shipped Skill](skills/texting/SKILL.md).
 - `CobbleVoiceMemos` provides read-only Voice Memos browsing, embedded transcripts, and export through `cobble memos`, plus Apple Speech transcription. `cobble transcribe` runs its default engine (Parakeet Ultra, with optional diarization) in the separate `cobble-ml` executable, so `cobble` and the Permission Host link no ML code. See the [transcribe Shipped Skill](skills/transcribe/SKILL.md) and [ADR 0013](docs/adr/0013-opt-in-ml-runtime-outside-permission-host.md).
@@ -12,12 +12,13 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 - `CobbleCalendar` provides Apple Calendar inventory, agenda and search reads, and previewable Event writes through `cobble calendar`. See the [calendar Shipped Skill](skills/calendar/SKILL.md).
 - `CobbleContacts` provides Apple Contacts search, duplicate detection, and previewable card writes through `cobble contacts`. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
 - `CobbleReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and previewable two-phase `EventKit` + `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
+- `CobbleNotes` (with `CNotesScriptingBridge`) provides passive Apple Notes reads, search, and attachment export, guarded writes owned by Notes.app, and opt-in Shortcuts rich operations through `cobble notes`. See the [notes Shipped Skill](skills/notes/SKILL.md) and [ADR 0014](docs/adr/0014-split-notes-between-sqlite-reads-and-public-notes-writes.md).
 - `CobblePhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, duplicate audits, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, deduplicated face crop exports, duplicate-checked imports, metadata edits, and user Album curation through `cobble photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - `CobbleMaps` provides Apple Maps place search, geocoding, walking, driving, and cycling directions, travel-time estimates, and headless map and street-level image export, plus keyless live NYC Subway, LIRR, and Metro-North arrivals and service alerts and opt-in Google Routes **Transit Itineraries**, through `cobble maps`. Every command runs in the caller's process with no macOS privacy grant and no Permission Host; `maps:r` covers the free commands and `maps:paid` gates `cobble maps transit`, which reads `GOOGLE_ROUTES_API_KEY` from the calling environment. See the [maps Shipped Skill](skills/maps/SKILL.md) and [ADR 0015](docs/adr/0015-outbound-network-and-env-keys-for-maps.md).
 - `CobbleMail` provides strictly passive read-only Apple Mail Account, Mailbox, Email, Email Thread, Draft, and cached attachment reads over WAL-aware `SmithSQLite`, `.emlx`/`.partial.emlx` MIME decoding with `--wrap-untrusted`, a Keychain-keyed contentless FTS5 local full-body search index, and mandatory Permission Host v2 per-account Scope Token isolation (`--direct` refused) through `cobble mail`. See the [mail Shipped Skill](skills/mail/SKILL.md) and [ADR 0011](docs/adr/0011-split-mail-between-sqlite-reads-and-mail-app-writes.md).
 - `CobblePhone` provides strictly passive read-only macOS Call History reads (cellular, FaceTime Audio, and FaceTime Video) over WAL-aware `SmithSQLite`, with passive Contact Resolution and `calls:r` Scope Token isolation (`--direct` refused), through `cobble calls`, plus read-only Voicemail reads, bounded resumable search, Apple Embedded Transcripts, byte-copy audio export, and `cobble transcribe --voicemail` under a separate `voicemail:r` grant through `cobble voicemail`. See the [phone Shipped Skill](skills/phone/SKILL.md).
 
-Both install routes deliver the Shipped Skills `calendar`, `contacts`, `mail`, `maps`, `photos`, `phone`, `reminders`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
+Both install routes deliver the Shipped Skills `calendar`, `contacts`, `mail`, `maps`, `photos`, `phone`, `notes`, `reminders`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
 
 `cobble messages unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Pass `--include-automated` to include all senders. `recent` includes them by default and accepts `--no-automated`. The response includes a top-level `automatedHidden` count when at least one Conversation was hidden.
 
@@ -58,7 +59,7 @@ The installer signs `Cobblesmith.app` with a persistent local certificate named 
 
 Then run `cobble authorize` in an interactive terminal. It requests Contacts access, Calendars and Reminders Full Access, and Photos Read/Write access when macOS has yet to record a decision. It requests Accessibility access when needed and lists remaining System Settings steps.
 
-Run `cobble doctor` to check the install, privacy grants, Mail store readiness, and Reminders runtime selector health without prompting. Calendar commands and Reminders writes need Full Access. For a `write_only` or `denied` grant, follow the reported remediation. For an `add_only` or `denied` Photos grant, enable Full Access in System Settings > Privacy & Security > Photos. Mail, Photos, and Reminders SQLite reads use Full Disk Access, as do Messages and Voice Memos reads. Reminders falls back to EventKit when Full Disk Access is absent.
+Run `cobble doctor` to check the install, privacy grants, Mail store readiness, and Reminders runtime selector health without prompting. Calendar commands and Reminders writes need Full Access. For a `write_only` or `denied` grant, follow the reported remediation. For an `add_only` or `denied` Photos grant, enable Full Access in System Settings > Privacy & Security > Photos. Mail, Notes, Photos, and Reminders SQLite reads use Full Disk Access, as do Messages and Voice Memos reads. Reminders falls back to EventKit when Full Disk Access is absent.
 
 Compare the reported `version` with the checkout and the reported `commit` with `git rev-parse --short=12 HEAD`.
 
@@ -104,6 +105,19 @@ cobble mail index sync
 ```
 
 Mail reads require Full Disk Access for `Cobblesmith.app`, always route through Permission Host v2 (`--direct` is refused outright), and never launch Mail.app. Configure account aliases under `mail.accounts` in `~/.config/cobble/config.json`, scope agents with explicit Mail Account aliases (`cobble scope create mail-reader --allow mail:r:work`), and pass `--account <alias>` or `--all-accounts` whenever more than one Mail Account is accessible. Server-only operations (body search over un-downloaded server history, server-side label administration/filters, provider-only settings/reactions, and uncached attachments) stay on Mail.app or a provider-native mail connector.
+
+## Read and write Notes
+
+```bash
+cobble notes accounts
+cobble notes list --limit 10
+cobble notes search "venue" --has checklists
+cobble notes get <note-id> --wrap-untrusted
+cobble notes create --title "Load-in plan" --body "Doors at 7" --dry-run
+cobble notes shortcuts status
+```
+
+Reads need Full Disk Access for `Cobblesmith.app`, never launch Notes.app, and refuse the body of a Locked Note. Basic writes also need Automation access to Notes. Markdown, pinning, attachments, checklists, tables, tags, Note Links, and PDF export need the helper Shortcut, which you install yourself with `cobble notes shortcuts install`. See the [notes Shipped Skill](skills/notes/SKILL.md).
 
 ## Read Call History
 

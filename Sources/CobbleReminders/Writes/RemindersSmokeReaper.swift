@@ -32,7 +32,7 @@ public struct RemindersSmokeReapReport: Codable, Sendable, Equatable {
 /// Refuses any prefix that does not start with `cobble-ci-smoke-` so real user containers are never touched,
 /// and skips containers the configured Reminder List scope excludes.
 public enum RemindersSmokeReaper {
-    public static let requiredPrefix = "cobble-ci-smoke-"
+    public static let requiredPrefix = SmithSmokePrefix.requiredPrefix
 
     public static func reapOrphans(
         prefix: String = requiredPrefix,

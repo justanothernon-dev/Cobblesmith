@@ -35,3 +35,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
+
+## CobbleNotes Donors
+
+`CobbleNotes` and `CNotesScriptingBridge` adapt MIT-licensed patterns with zero external SwiftPM dependencies added for Notes (see [ADR 0014](docs/adr/0014-split-notes-between-sqlite-reads-and-public-notes-writes.md)). The target files are filled in by the read and write slices of [the design](docs/designs/cobble-notes.md).
+
+| Upstream Repository | License | Pinned Commit | Target Files in `Cobblesmith` | Adaptation Summary |
+| --- | --- | --- | --- | --- |
+| [`mattt/TopoText`](https://github.com/mattt/TopoText) (`0.4.1`) | MIT | `2d0172dd480c43da0f0ce4eab5d37e7dd8a2d13c` | `Sources/CobbleNotes/Decoding/{NotesProtobufWire,NotesGzip,NotesDocumentDecoder,NotesTableDecoder,NotesMarkdownRenderer}.swift`, `Sources/CobbleNotes/SQLite/NotesSchemaResolver.swift` | Wire protobuf reader, gzip inflation, UTF-16 attribute-run, checklist and style decoding, CRDT table ordering, and dynamic schema checks, without its SQLite opener, unconditional `immutable=1` fallback, or experimental editor. |
+| [`Ehrax/notes-cli`](https://github.com/Ehrax/notes-cli) | MIT | `29dfcf2d40f2194e859db6e817052c2849510590` | `Sources/CNotesScriptingBridge/{CNotesScriptingBridge.m,Internal/NotesSDEFDeclarations.h,include/CNotesScriptingBridge.h}` | `ScriptingBridge` note creation that avoids the lazy-folder crash and the folder-move deletion hazard, with exact object ID lookups, non-interactive sends, a bounded timeout, and error capture. |
+| [`sweetrb/apple-notes-mcp`](https://github.com/sweetrb/apple-notes-mcp) | MIT | `9afde30ad9e656059732df0fb6c9adc1482e5ee6` | `Sources/CobbleNotes/Decoding/NotesAudioTranscriptDecoder.swift`, `Sources/CobbleNotes/Reads/{NotesAttachmentResolver,NotesSearchEngine}.swift` | Audio recording word-segment transcript decoding, inline hashtag and note-link attachment handling, and `Media`, `FallbackImages`, `FallbackPDFs` and `Previews` attachment path resolution, rewritten in Swift with no-follow containment inside the Notes container. |
+| [`mattt/iMCP`](https://github.com/mattt/iMCP) | MIT | `7afac2669d005fa37351c498ec8bdf04e9d1b7c5` | `Sources/CobbleNotes/Reads/NotesSearchEngine.swift`, `Sources/CobbleNotes/Writes/NotesHTMLFormatter.swift` | Search scan budgets with early-stop reporting, three-state link status, and plain-text-to-HTML escaping. |

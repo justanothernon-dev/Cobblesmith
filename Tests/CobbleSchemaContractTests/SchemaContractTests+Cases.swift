@@ -85,9 +85,7 @@ extension SchemaContractTests {
             #"{"conversationId":"c1","muted":false,"participants":[{"handle":"+14155550188"}],"pinned":false,"#
                 + #""timestamp":"2026-12-05T14:00:00Z","type":"conversation.updated","unread":true}"#
         },
-        Case(schema: ["mail", "search"], view: .summary) {
-            try SchemaFixtures.mailResponse(view: .summary)
-        },
+        Case(schema: ["mail", "search"], view: .summary) { try SchemaFixtures.mailResponse(view: .summary) },
         Case(schema: ["mail", "search"], view: .full) {
             try SchemaFixtures.mailResponse(view: .full)
         },
@@ -191,7 +189,8 @@ extension SchemaContractTests {
             let page = SmithPage(results: [["name": JSONValue.string("agent-alpha"), "revoked": .bool(true)]])
             return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
         }
-    ] + contactsCases + remindersCases + transcriptionCases + mapsCases + callsCases + voicemailCases
+    ] + contactsCases + remindersCases + transcriptionCases + notesReadCases + notesWriteCases + notesRichCases
+        + mapsCases + callsCases + voicemailCases
 }
 
 extension SchemaContractTests {

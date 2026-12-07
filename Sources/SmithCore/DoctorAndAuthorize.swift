@@ -174,6 +174,10 @@ public protocol SystemEnvironment: Sendable {
     func requestContactsAccess() throws -> ContactsAccessStatus
     /// Shows the system Accessibility prompt; only `cobble authorize` may call this.
     func requestAccessibilityAccess() -> TCCGrantState
+    /// Passively probes Apple Events Automation permission for `bundleIdentifier` without launching it.
+    func automationAccess(bundleIdentifier: String) -> TCCGrantState
+    /// Prompts Apple Events Automation permission for `bundleIdentifier` during interactive `cobble authorize`.
+    func requestAutomationAccess(bundleIdentifier: String) -> TCCGrantState
     func fixturePermissionStatus(for key: String) -> String?
     func requestFixturePermission(for key: String) throws -> String?
 }
@@ -183,6 +187,9 @@ public extension SystemEnvironment {
     func fullDiskAccessState(executionMode: DoctorExecutionMode) -> TCCGrantState {
         inspectSnapshot(executionMode: executionMode).permissions.fullDiskAccess
     }
+
+    func automationAccess(bundleIdentifier: String) -> TCCGrantState { .unknown }
+    func requestAutomationAccess(bundleIdentifier: String) -> TCCGrantState { .unknown }
     func fixturePermissionStatus(for key: String) -> String? { nil }
     func requestFixturePermission(for key: String) throws -> String? { nil }
 }

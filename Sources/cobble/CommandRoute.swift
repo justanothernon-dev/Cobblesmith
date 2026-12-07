@@ -78,6 +78,8 @@ struct CommandRoute {
     /// The account an account-scoped domain is asked for, when the command resolves one itself.
     var scopeAccount: String?
     var allowsAccountScopedEnumeration = false
+    /// When true, the domain service normalizes account aliases and raw identifiers against `ScopeDomainRule`.
+    var delegatesAccountScopeToDomain = false
     /// The command belongs to no single registered domain and intersects the caller's Scope Token with its
     /// own domains and accounts, so the caller-side check lets it through.
     var enforcesScopeItself = false

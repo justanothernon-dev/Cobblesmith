@@ -38,7 +38,7 @@ public struct LiveSystemEnvironment: SystemEnvironment {
             entitlements: signature.entitlements,
             permissions: PermissionSummary([
                 "accessibility": AXIsProcessTrusted() ? TCCGrantState.granted.rawValue : TCCGrantState.denied.rawValue,
-                "automation": Self.automationAccess().rawValue,
+                "automation": automationAccess(bundleIdentifier: "com.apple.MobileSMS").rawValue,
                 "fullDiskAccess": Self.fullDiskAccess().rawValue
             ]),
             phoneNumberMetadataReady: Self.phoneNumberMetadataReady(in: bundle),
@@ -67,6 +67,14 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         return AXIsProcessTrustedWithOptions(options) ? .granted : .denied
     }
 
+    public func automationAccess(bundleIdentifier: String) -> TCCGrantState {
+        Self.determineAutomationAccess(bundleIdentifier: bundleIdentifier, askUserIfNeeded: false)
+    }
+
+    public func requestAutomationAccess(bundleIdentifier: String) -> TCCGrantState {
+        Self.determineAutomationAccess(bundleIdentifier: bundleIdentifier, askUserIfNeeded: true)
+    }
+
     private static func fullDiskAccess() -> TCCGrantState {
         let home = SmithPaths.homeDirectoryURL()
         let probes = ["Library/Messages/chat.db", "Library/Application Support/com.apple.TCC/TCC.db"]
@@ -84,8 +92,11 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         return sawDenial ? .denied : .unknown
     }
 
-    private static func automationAccess() -> TCCGrantState {
-        guard var pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MobileSMS")
+    /// Apple Events can only be checked against a running target, so a closed app reports `.onDemand`.
+    private static func determineAutomationAccess(
+        bundleIdentifier: String, askUserIfNeeded: Bool
+    ) -> TCCGrantState {
+        guard var pid = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
             .first?.processIdentifier else {
             return .onDemand
         }
@@ -95,7 +106,7 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         }
         defer { AEDisposeDesc(&target) }
 
-        switch AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, false) {
+        switch AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, askUserIfNeeded) {
         case noErr: return .granted
         case OSStatus(errAEEventNotPermitted): return .denied
         case OSStatus(errAEEventWouldRequireUserConsent): return .notDetermined
