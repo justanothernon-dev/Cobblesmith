@@ -4,9 +4,8 @@ import SmithCore
 /// Ordinal recurrence parser and validator for Reminders write commands.
 ///
 /// `<daily|weekly|monthly|yearly> [xN | every N | interval N] [days]` where days is a comma list of weekdays
-/// (`mon,wed`), ordinal weekdays (`last-fri`, `2nd-mon`, stored as `-1:fri` / `2:mon`), or month days (`1,15`).
+/// (`mon,wed`), ordinal weekdays (`-1FR` or `last-fri`, `2MO` or `2nd-mon`), or month days (`1,15`).
 public enum RecurrenceBuilder {
-    static let weekdays = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
     private static let frequencies = ["daily", "weekly", "monthly", "yearly"]
 
     public static func parse(
@@ -57,42 +56,17 @@ public enum RecurrenceBuilder {
         return value
     }
 
-    /// Returns `fri` for a plain weekday or `-1:fri` / `2:mon` for an ordinal weekday.
     private static func weekdayToken(_ item: String, frequency: String, expression: String) throws -> String {
-        let parts = item.split(separator: "-", maxSplits: 1).map(String.init)
-        guard let dayName = parts.last.map({ String($0.prefix(3)) }), weekdays.contains(dayName),
-              parts.last.map({ isWeekdayWord($0) }) == true else {
-            throw invalid(expression, "Unknown day '\(item)'. Use mon..sun, 2nd-mon, or last-fri.")
+        guard let weekday = RecurrenceWeekday(token: item) else {
+            throw invalid(expression, "Unknown day '\(item)'. Use mon..sun, 2MO, or -1FR.")
         }
-        guard parts.count == 2 else {
-            guard frequency != "daily" else {
-                throw invalid(expression, "Weekdays like \(item) need weekly, monthly, or yearly repeats.")
-            }
-            return dayName
+        guard frequency != "daily" else {
+            throw invalid(expression, "Weekdays like \(item) need weekly, monthly, or yearly repeats.")
         }
-        guard let position = ordinal(parts[0]) else {
-            throw invalid(expression, "Unknown position '\(parts[0])'. Use 1st..5th or last.")
+        guard weekday.isValid(in: frequency) else {
+            throw invalid(expression, "Ordinal weekdays like \(item) need monthly or yearly repeats.")
         }
-        let bound = frequency == "monthly" ? 5 : (frequency == "yearly" ? 53 : 0)
-        guard bound > 0, abs(position) <= bound else {
-            throw invalid(expression, "Positions like \(item) need monthly or yearly repeats.")
-        }
-        return "\(position):\(dayName)"
-    }
-
-    private static func isWeekdayWord(_ word: String) -> Bool {
-        let full = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
-        return word.count == 3 || full.contains(word) || ["tues", "thur", "thurs"].contains(word)
-    }
-
-    private static func ordinal(_ text: String) -> Int? {
-        if text == "last" { return -1 }
-        let digits = text.prefix { $0.isNumber }
-        let suffix = text.dropFirst(digits.count)
-        guard let value = Int(digits), value > 0, ["", "st", "nd", "rd", "th"].contains(String(suffix)) else {
-            return nil
-        }
-        return value
+        return weekday.token
     }
 
     private static func validate(frequency: String, monthDays: [Int], expression: String) throws {
@@ -128,7 +102,7 @@ public enum RecurrenceBuilder {
             code: "invalid_recurrence",
             message: "Could not read repeat rule '\(expression)'.",
             exitCode: .usageError,
-            hint: "\(hint) Examples: daily, weekly x2 tue,thu, monthly 1,15, monthly last-fri."
+            hint: "\(hint) Examples: daily, weekly x2 tue,thu, monthly 1,15, monthly -1FR."
         )
     }
 }

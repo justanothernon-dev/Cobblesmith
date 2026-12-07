@@ -89,11 +89,9 @@ struct RemindersSQLiteMetadata {
         guard let rule = rows(key, "REMCDRecurrenceRule").first, let frequency = rule.integer("ZFREQUENCY"),
               let name = [0: "daily", 1: "weekly", 2: "monthly", 3: "yearly"][frequency] else { return nil }
         let weekdays = rule.json("ZDAYSOFTHEWEEK", as: [[String: Int]].self) ?? []
-        let names = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
         let days = weekdays.compactMap { item -> String? in
-            guard let day = item["dayOfTheWeek"], (1...7).contains(day) else { return nil }
-            let ordinal = item["weekNumber"] ?? 0
-            return (ordinal == 0 ? "" : String(ordinal)) + names[day - 1]
+            guard let day = item["dayOfTheWeek"] else { return nil }
+            return RecurrenceWeekday(day: day, weekNumber: item["weekNumber"] ?? 0)?.token
         }
         return .init(
             frequency: name, interval: max(1, Int(rule.integer("ZINTERVAL") ?? 1)), daysOfWeek: days,

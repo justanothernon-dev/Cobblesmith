@@ -48,8 +48,7 @@ struct RemindersPublicWritesAcceptanceTests {
     func ordinalRecurrenceAndDueDateRequirement() async throws {
         let lastFri = try RecurrenceBuilder.parse("monthly last-fri", timeZone: Self.utc)
         #expect(lastFri.frequency == "monthly")
-        #expect((lastFri.daysOfWeek ?? []).contains { $0.lowercased().contains("fri") })
-        #expect(lastFri.setPositions == [-1] || (lastFri.daysOfWeek ?? []).contains("-1:fri"))
+        #expect(lastFri.daysOfWeek == ["-1FR"])
 
         let biweekly = try RecurrenceBuilder.parse("weekly x2 tue,thu", count: 6, timeZone: Self.utc)
         #expect(biweekly.frequency == "weekly" && biweekly.interval == 2 && biweekly.count == 6)
