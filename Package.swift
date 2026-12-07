@@ -323,7 +323,9 @@ let package = Package(
         .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins.git", from: "0.65.1"),
         .package(url: "https://github.com/beeper/platform-imessage.git", exact: "0.26.3"),
         .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.5", traits: fluidAudioTraits),
-        .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.0.0"),
+                // Pin 2.18.1 with `traits: []`: Hummingbird's manifest enables `ConfigurationSupport` whenever `CI` is set
+        // in the environment, which conflicts with `swift-configuration` 0.2.0 and crashes SwiftPM's PubGrub solver.
+        .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.18.1", traits: []),
         .package(url: "https://github.com/vapor/multipart-kit.git", from: "4.7.0"),
         .package(url: "https://github.com/mattt/TSRP.git", from: "0.1.2"),
         .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.2")
