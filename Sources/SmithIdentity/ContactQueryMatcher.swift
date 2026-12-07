@@ -13,15 +13,18 @@ public struct ContactQueryMatch: Sendable, Equatable {
     public let handleKeys: [String]
     public let fallbackNameOrHandleQuery: String?
     public let matchedDirectHandle: Bool
+    public let matchedContactCard: Bool
 
     public init(
         handleKeys: [String],
         fallbackNameOrHandleQuery: String?,
-        matchedDirectHandle: Bool
+        matchedDirectHandle: Bool,
+        matchedContactCard: Bool = false
     ) {
         self.handleKeys = handleKeys
         self.fallbackNameOrHandleQuery = fallbackNameOrHandleQuery
         self.matchedDirectHandle = matchedDirectHandle
+        self.matchedContactCard = matchedContactCard
     }
 }
 
@@ -41,20 +44,22 @@ public struct ContactQueryMatcher: Sendable {
         let isDirect = channel == .email ? query.contains("@") : HandleKeys.looksLikeHandle(query)
         if isDirect {
             return ContactQueryMatch(handleKeys: HandleKeys.keys(query), fallbackNameOrHandleQuery: nil,
-                                     matchedDirectHandle: true)
+                                     matchedDirectHandle: true, matchedContactCard: false)
         }
         do {
             let card = try resolver.resolveByName(query)
             let phones = channel == .email ? [] : card.phoneHandles.flatMap(HandleKeys.keys)
             let emails = channel == .phone ? [] : card.emailHandles
             let keys = SmithDeduplication.deduplicate(phones + emails, by: \.self)
-            return ContactQueryMatch(handleKeys: keys, fallbackNameOrHandleQuery: query, matchedDirectHandle: false)
+            return ContactQueryMatch(handleKeys: keys, fallbackNameOrHandleQuery: query,
+                                     matchedDirectHandle: false, matchedContactCard: true)
         } catch let error as SmithError where error.code == "ambiguous_target" {
             throw Self.ambiguousContact()
         } catch let error as SmithError where !strictNotFound && [
             "contact_not_found", "contacts_permission_required", "contacts_access_denied"
         ].contains(error.code) {
-            return ContactQueryMatch(handleKeys: [], fallbackNameOrHandleQuery: query, matchedDirectHandle: false)
+            return ContactQueryMatch(handleKeys: [], fallbackNameOrHandleQuery: query,
+                                     matchedDirectHandle: false, matchedContactCard: false)
         }
     }
 

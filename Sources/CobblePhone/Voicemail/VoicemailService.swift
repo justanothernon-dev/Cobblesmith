@@ -172,7 +172,7 @@ public struct VoicemailService: Sendable {
             segments: full ? Self.segments(decoded, wrapUntrusted: wrapUntrusted) : nil,
             segmentsTruncated: full ? decoded.segmentsTruncated : nil
         )
-        let warnings = full && decoded.segmentsTruncated ? [Self.truncatedWarning] : []
+        let warnings = decoded.segmentsTruncated ? [Self.truncatedWarning] : []
         return page([item], nextCursor: nil, warnings: warnings)
     }
 }
@@ -208,12 +208,22 @@ extension VoicemailService {
         count > 0 ? ["Skipped \(count) voicemail row(s) with malformed ZRECORDUUID."] : []
     }
 
+    public static func isValidID(_ raw: String) -> Bool {
+        VoicemailSQLiteReader.uuidData(raw) != nil
+    }
+
     func senderMatch(_ from: String?) throws -> ContactQueryMatch? {
-        guard let from else { return nil }
-        let trimmed = from.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            throw PhoneErrors.usageError("--from must not be empty.")
+        let trimmed = try from.map { raw -> String in
+            let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else {
+                throw PhoneErrors.usageError("--from must not be empty.")
+            }
+            return cleaned
         }
+        guard environment.fullDiskAccessState(executionMode: executionMode) == .granted else {
+            throw PhoneErrors.fullDiskAccessRequired(domain: "Voicemail")
+        }
+        guard let trimmed else { return nil }
         return try ContactQueryMatcher(resolver: contactResolver).match(trimmed, channel: .phoneOrEmail)
     }
 
@@ -256,12 +266,14 @@ extension VoicemailService {
             query.add("m.ZDATECREATED < ?", [.real(before.timeIntervalSinceReferenceDate)])
         }
         if let cursor = filter.cursor {
-            query.add("(m.ZDATECREATED < ? OR (m.ZDATECREATED = ? AND m.Z_PK < ?))",
+            query.add("(COALESCE(m.ZDATECREATED, 0.0) < ? OR (COALESCE(m.ZDATECREATED, 0.0) = ? AND m.Z_PK < ?))",
                       [.real(cursor.rawTimestamp), .real(cursor.rawTimestamp), .integer(cursor.rowPK)])
         }
         if let sender {
             let (clause, bindings) = reader.senderClause(
-                keys: sender.handleKeys, fallback: sender.fallbackNameOrHandleQuery
+                keys: sender.handleKeys,
+                fallback: sender.fallbackNameOrHandleQuery,
+                includeAddressFallback: !sender.matchedContactCard
             )
             query.add(clause, bindings)
         }

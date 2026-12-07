@@ -15,13 +15,15 @@ public enum VoicemailAssetPath {
         var mimeType: String? { VoicemailSchemaConstants.mimeType(forFileType: fileType) }
         fileprivate let input: FileHandle
 
-        func copy(to output: FileHandle) throws -> Int {
+        func copy(to output: FileHandle, shouldCancel: () -> Bool = { false }) throws -> Int {
             var bytes = 0
             while let chunk = try input.read(upToCount: streamChunkBytes), !chunk.isEmpty {
+                if shouldCancel() { throw CancellationError() }
                 bytes += chunk.count
                 guard bytes <= maxAssetBytes else { throw PhoneErrors.voicemailAssetTooLarge() }
                 try output.write(contentsOf: chunk)
             }
+            if shouldCancel() { throw CancellationError() }
             guard bytes > 0 else { throw PhoneErrors.icloudOnly(id: id) }
             return bytes
         }
@@ -55,7 +57,7 @@ public enum VoicemailAssetPath {
         guard kind != .facetimeVideo else {
             throw PhoneErrors.unsupportedMedia("FaceTime video is unsupported for Voicemail audio.")
         }
-        guard let fileType = row.fileType, !fileType.isEmpty else { throw PhoneErrors.icloudOnly(id: id) }
+        guard let fileType = row.fileType else { throw PhoneErrors.icloudOnly(id: id) }
         guard (1...8).contains(fileType.utf8.count),
               fileType.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
             throw PhoneErrors.unsafeVoicemailAsset()
@@ -72,13 +74,20 @@ public enum VoicemailAssetPath {
         guard kind != .facetimeVideo, let fileType, (1...8).contains(fileType.utf8.count),
               fileType.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
               allowedExtensions.contains(fileType.lowercased()) else { return false }
-        let directory = VoicemailStorePaths.assetsDirectoryURL(in: dataStoreURL)
-            .appendingPathComponent(String(id.prefix(2)), isDirectory: true)
+        let directory = openat(AT_FDCWD, dataStoreURL.path, directoryFlags)
+        guard directory >= 0 else { return false }
+        defer { Darwin.close(directory) }
+        let assets = openat(directory, "Assets", directoryFlags)
+        guard assets >= 0 else { return false }
+        defer { Darwin.close(assets) }
+        let prefix = openat(assets, String(id.prefix(2)), directoryFlags)
+        guard prefix >= 0 else { return false }
+        defer { Darwin.close(prefix) }
         var seen: Set<String> = []
         for ext in [fileType, fileType.lowercased(), fileType.uppercased()] where seen.insert(ext).inserted {
             var info = stat()
-            let path = directory.appendingPathComponent("\(id).\(ext)").path
-            if lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+            if fstatat(prefix, "\(id).\(ext)", &info, AT_SYMLINK_NOFOLLOW) == 0,
+               (info.st_mode & S_IFMT) == S_IFREG,
                info.st_size > 0, info.st_size <= maxAssetBytes {
                 return true
             }

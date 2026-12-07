@@ -69,12 +69,18 @@ public struct CallsService: Sendable {
         guard (1...CallsSchemaConstants.maxLimit).contains(filter.limit) else {
             throw PhoneErrors.usageError("--limit must be between 1 and \(CallsSchemaConstants.maxLimit).")
         }
-        let contactMatch = try filter.contact.map { raw -> ContactQueryMatch in
+        let trimmedContact = try filter.contact.map { raw -> String in
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
                 throw PhoneErrors.usageError("--contact must not be empty.")
             }
-            return try ContactQueryMatcher(resolver: contactResolver).match(trimmed, channel: .phoneOrEmail)
+            return trimmed
+        }
+        guard environment.fullDiskAccessState(executionMode: executionMode) == .granted else {
+            throw PhoneErrors.fullDiskAccessRequired(domain: "Call History")
+        }
+        let contactMatch = try trimmedContact.map {
+            try ContactQueryMatcher(resolver: contactResolver).match($0, channel: .phoneOrEmail)
         }
         let ((pageRows, handles), hasMore) = try read { reader in
             let query = try Self.query(for: filter, contact: contactMatch, reader: reader)
@@ -97,17 +103,17 @@ public struct CallsService: Sendable {
             if trimmed.hasPrefix("pk-"), let rowPK = Int64(trimmed.dropFirst(3)) {
                 rows = try reader.rows(CallsQuery(clauses: ["c.Z_PK = ?"], bindings: [.integer(rowPK)]), limit: 1)
             } else {
-                let candidates: [SmithSQLiteValue] = [
-                    .text(trimmed), .text(trimmed.uppercased()), .text(trimmed.lowercased())
-                ]
-                rows = try reader.rows(
-                    CallsQuery(clauses: ["c.ZUNIQUE_ID IN (?, ?, ?)"], bindings: candidates), limit: 1
-                )
-                if rows.isEmpty, trimmed != trimmed.uppercased(), trimmed != trimmed.lowercased() {
-                    let upper = CallsQuery(
-                        clauses: ["UPPER(c.ZUNIQUE_ID) = ?"], bindings: [.text(trimmed.uppercased())]
+                rows = try reader.rows(CallsQuery(clauses: ["c.ZUNIQUE_ID = ?"], bindings: [.text(trimmed)]), limit: 1)
+                if rows.isEmpty, UUID(uuidString: trimmed) == nil {
+                    rows = try reader.rows(
+                        CallsQuery(clauses: ["TRIM(c.ZUNIQUE_ID) = ?"], bindings: [.text(trimmed)]), limit: 1
                     )
-                    rows = try reader.rows(upper, limit: 1)
+                }
+                if rows.isEmpty {
+                    rows = try reader.rows(
+                        CallsQuery(clauses: ["UPPER(TRIM(c.ZUNIQUE_ID)) = ?"], bindings: [.text(trimmed.uppercased())]),
+                        limit: 1
+                    )
                 }
             }
             return (rows, try reader.participants(for: rows.map(\.rowPK)))
@@ -145,12 +151,14 @@ extension CallsService {
         if let since = filter.since { query.add("c.ZDATE >= ?", [.real(since.timeIntervalSinceReferenceDate)]) }
         if let before = filter.before { query.add("c.ZDATE < ?", [.real(before.timeIntervalSinceReferenceDate)]) }
         if let cursor = filter.cursor {
-            query.add("(c.ZDATE < ? OR (c.ZDATE = ? AND c.Z_PK < ?))",
+            query.add("(COALESCE(c.ZDATE, 0.0) < ? OR (COALESCE(c.ZDATE, 0.0) = ? AND c.Z_PK < ?))",
                       [.real(cursor.rawTimestamp), .real(cursor.rawTimestamp), .integer(cursor.rowPK)])
         }
         if let contact {
             let (clause, bindings) = reader.contactClause(
-                keys: contact.handleKeys, fallback: contact.fallbackNameOrHandleQuery
+                keys: contact.handleKeys,
+                fallback: contact.fallbackNameOrHandleQuery,
+                includeAddressFallback: !contact.matchedContactCard
             )
             query.add(clause, bindings)
         }

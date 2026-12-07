@@ -10,7 +10,7 @@ description: Reads macOS Call History (cellular, FaceTime Audio, and FaceTime Vi
 ## Call verbs (read-only)
 
 - `cobble calls list` - Calls newest first. Filters: `--direction incoming|outgoing|missed`, `--service telephony|facetime|other`, `--media audio|video|unknown`, `--contact <name|handle>`, `--since <time>`, `--before <time>` (a date-only value includes that day), `--unread`, `--limit 1..200` (default `25`), `--cursor <nextCursor>`, and `--view summary|full` (default `summary`).
-- `cobble calls get <id>` - one Call by its `id` (default `--view full`). IDs are `ZUNIQUE_ID` UUIDs, or local-only `pk-<n>` values that are valid only on this Mac.
+- `cobble calls get <id>` - one Call by its `id` (default `--view full`). Pass the `id` returned by `cobble calls list` unchanged (a UUID, opaque string, or local-only `pk-<n>` value valid only on this Mac).
 
 Summary items carry `id`, `date`, `duration` (seconds), `direction`, `service`, `media`, `participants` (`handle`, `displayName`), and `unread` / `hasVoicemail` only when true. `--view full` adds `serviceProvider`, `participants[].normalizedHandle`, `isoCountryCode`, `location`, `originatingDevice`, `junkConfidence`, `blockedByExtension`, `disconnectedCause`, and `callTypeRaw`. Blocked or filtered Calls stay `missed`; check `blockedByExtension` and `junkConfidence` in full view to tell them apart. When `nextCursor` is on line 1, pass it to `--cursor` for the next page.
 
@@ -28,7 +28,7 @@ Summary items carry `id` (an uppercase UUID), `date`, `modifiedAt`, `duration` (
 - Search is resumable: each call checks a bounded number of Voicemails. When line 1 carries `stoppedEarly: true`, pass `nextCursor` to `--cursor` and repeat the same query until `nextCursor` is gone. A page can hold `results: []` and still carry a `nextCursor`.
 - `hasTranscript: false` means Apple stored no transcript; `voicemail transcript` then exits `3` with `transcript_unavailable`. `transcript_decode_failed` (exit `5`) means the stored transcript is unreadable; `voicemail get` still returns the metadata with a warning.
 - A malformed ID exits `2` with `invalid_voicemail_id`; an unknown or purged one exits `3` with `voicemail_not_found`. `--mailbox deleted` lists Voicemails still in Deleted Messages.
-- `unsupported_filter` (exit `2`) means this macOS store lacks the column a filter needs; retry with `--mailbox all` or without `--type`.
+- `unsupported_filter` (exit `2`) means this macOS store lacks the column a filter needs. Report that the requested filter is unavailable on this Mac; do not broaden to `--mailbox all` or drop `--type` unless the user asks for unfiltered results.
 - A transcript capped at 2,000 segments carries `segmentsTruncated: true` and a line-1 warning.
 
 ## Exporting and transcribing Voicemail audio

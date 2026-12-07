@@ -85,7 +85,7 @@ struct CallsSQLiteReader {
     }
 
     func rows(_ query: CallsQuery, limit: Int) throws -> [CallsRawRow] {
-        let sql = selectSQL + query.whereSQL + " ORDER BY c.ZDATE DESC, c.Z_PK DESC LIMIT ?"
+        let sql = selectSQL + query.whereSQL + " ORDER BY COALESCE(c.ZDATE, 0.0) DESC, c.Z_PK DESC LIMIT ?"
         return try database.query(sql, bindings: query.bindings + [.integer(Int64(limit))], map: Self.decode)
     }
 
@@ -130,7 +130,9 @@ struct CallsSQLiteReader {
     }
 
     /// Exact Handle-key match against `ZADDRESS` and joined `ZHANDLE` values, plus an optional escaped LIKE.
-    func contactClause(keys: [String], fallback: String?) -> (String, [SmithSQLiteValue]) {
+    func contactClause(
+        keys: [String], fallback: String?, includeAddressFallback: Bool = true
+    ) -> (String, [SmithSQLiteValue]) {
         var parts: [String] = []
         var bindings: [SmithSQLiteValue] = []
         if !keys.isEmpty {
@@ -158,8 +160,11 @@ struct CallsSQLiteReader {
                 parts.append("c.ZNAME LIKE ? ESCAPE '\\'")
                 bindings.append(pattern)
             }
-            parts.append("CAST(c.ZADDRESS AS TEXT) LIKE ? ESCAPE '\\'")
-            bindings.append(pattern)
+            // Unique Contacts matches restrict Handle matching to that entry; raw address LIKE is fallback-only.
+            if includeAddressFallback {
+                parts.append("CAST(c.ZADDRESS AS TEXT) LIKE ? ESCAPE '\\'")
+                bindings.append(pattern)
+            }
         }
         return ("(" + (parts.isEmpty ? "0" : parts.joined(separator: " OR ")) + ")", bindings)
     }

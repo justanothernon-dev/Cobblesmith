@@ -185,7 +185,13 @@ public final class PermissionHostServer: @unchecked Sendable {
             defer { monitor.cancel() }
             let frame: PermissionHostFrame
             do {
-                frame = .result(try await oneShotHandler(work.request, work.context))
+                let result = try await oneShotHandler(work.request, work.context)
+                if Task.isCancelled {
+                    result.onDeliveryFailure?()
+                    frame = .failure(CancellationError())
+                } else {
+                    frame = .result(result)
+                }
             } catch {
                 frame = .failure(error)
             }
@@ -243,7 +249,13 @@ public final class PermissionHostServer: @unchecked Sendable {
     private func reply(_ frame: PermissionHostFrame, to peer: PermissionHostSocket,
                        then: @escaping @Sendable () -> Void = {}) {
         DispatchQueue.global().async {
-            try? peer.send(frame)
+            do {
+                try peer.send(frame)
+            } catch {
+                if case let .result(result) = frame {
+                    result.onDeliveryFailure?()
+                }
+            }
             then()
         }
     }

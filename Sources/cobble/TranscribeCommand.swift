@@ -28,29 +28,20 @@ struct Transcribe: CobbleCommand {
     @OptionGroup var viewOptions: CobbleViewOptions
     @OptionGroup var options: CobbleOptions
 
-    /// Fluid runs outside the Permission Host. The host stages the selected recording for the caller.
+    /// Voicemail transcription always stages raw bytes in the Permission Host and decodes outside it.
     var route: CommandRoute {
         let local = (memo == nil && voicemail == nil)
             || (voicemail == nil && !engine.supports(diarize: contract.diarize))
         var route = CommandRoute.host(rendered).runningLocally(when: local)
-        guard engine == .fluid, let selector = voicemail ?? memo else { return route }
+        if let voicemail {
+            route.callerHandoff = { call in try await transcribeVoicemail(id: voicemail, call: call) }
+            return route
+        }
+        guard engine == .fluid, let memo else { return route }
         route.callerHandoff = { call in
             let bridge = try await MLBridge.verified()
-            let domain = voicemail == nil ? "memos" : "voicemail"
-            let reply = try await call.send([domain, "stage", "--", selector], .concurrent)
+            let reply = try await call.send(["memos", "stage", "--", memo], .concurrent)
             guard reply.exitCode == SmithExitCode.success.rawValue else { return reply }
-            if voicemail != nil {
-                let staged: StagedVoicemail = try Self.stagedRecording(
-                    from: reply.stdout,
-                    errorCode: "voicemail_stage_failed", name: "Voicemail"
-                )
-                return try await withStagedVoicemail(staged) { url, source, root in
-                    try await forwardResolved(
-                        url, source: source, protectedRoots: [root],
-                        through: bridge, callerCwd: call.callerCwd
-                    )
-                }
-            }
             let staged = try Self.stagedMemo(fromHostReply: reply.stdout)
             return try await transcribe(staged, through: bridge, callerCwd: call.callerCwd)
         }
@@ -70,13 +61,18 @@ struct Transcribe: CobbleCommand {
         host: WarmHostInvocation?
     ) async throws -> PermissionHostOneShotResult {
         try engine.validate(configuration: contract.engineConfiguration)
+        guard voicemail == nil else {
+            throw SmithError(
+                code: "unsupported_command",
+                message: "Voicemail transcription runs outside the Permission Host after staging.",
+                exitCode: .usageError
+            )
+        }
         switch engine {
         case .apple:
-            return try await transcribeWithAppleSpeech(
-                executionMode: executionMode, environment: environment, host: host
-            )
+            return try await transcribeWithAppleSpeech(host: host)
         case .fluid:
-            guard host == nil, voicemail == nil else {
+            guard host == nil else {
                 throw SmithError(
                     code: "unsupported_command",
                     message: "Fluid transcription of a staged recording runs in the caller.",
@@ -97,22 +93,35 @@ struct Transcribe: CobbleCommand {
         }
     }
 
-    private func transcribeWithAppleSpeech(
-        executionMode: DoctorExecutionMode, environment: any SystemEnvironment, host: WarmHostInvocation?
+    private func transcribeVoicemail(
+        id: String, call: CallerHandoff
     ) async throws -> PermissionHostOneShotResult {
+        try engine.validate(configuration: contract.engineConfiguration)
+        guard VoicemailService.isValidID(id) else { throw PhoneErrors.invalidVoicemailID(id) }
+        let bridge = engine == .fluid ? try await MLBridge.verified() : nil
+        let reply = try await call.send(["voicemail", "stage", "--", id], .concurrent)
+        guard reply.exitCode == SmithExitCode.success.rawValue else { return reply }
+        let staged: StagedVoicemail = try Self.stagedRecording(
+            from: reply.stdout, errorCode: "voicemail_stage_failed", name: "Voicemail"
+        )
+        return try await withStagedVoicemail(staged) { url, source, root in
+            if let bridge {
+                return try await forwardResolved(
+                    url, source: source, protectedRoots: [root], through: bridge, callerCwd: call.callerCwd
+                )
+            }
+            let service = TranscriptionService(engine: AppleSpeechTranscriptionEngine())
+            let item = try await service.transcribeResolvedAudio(
+                at: url, source: source, options: transcriptionOptions(cwd: call.callerCwd), protectedRoots: [root]
+            )
+            return try renderPage(SmithPage(results: [item]))
+        }
+    }
+
+    private func transcribeWithAppleSpeech(host: WarmHostInvocation?) async throws -> PermissionHostOneShotResult {
         let service = TranscriptionService(engine: AppleSpeechTranscriptionEngine())
         let transcriptionOptions = contract.transcriptionOptions(view: viewOptions.view ?? Self.defaultView) {
             WarmHostInvocation.resolvePath($0, host: host)
-        }
-        if let voicemail {
-            let staging = VoicemailStagingService(environment: environment, executionMode: executionMode)
-            let staged = try staging.stage(id: voicemail)
-            return try await withStagedVoicemail(staged) { url, source, root in
-                let item = try await service.transcribeResolvedAudio(
-                    at: url, source: source, options: transcriptionOptions, protectedRoots: [root]
-                )
-                return try renderPage(SmithPage(results: [item]))
-            }
         }
         if let memo {
             let item = try await service.transcribeMemo(

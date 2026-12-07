@@ -56,11 +56,15 @@ public struct VoicemailStagingService: Sendable {
                     throw Self.stagingError(String(cString: strerror(errno)))
                 }
                 let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-                _ = try asset.copy(to: output)
+                _ = try asset.copy(to: output, shouldCancel: { Task.isCancelled })
                 try output.synchronize()
                 try output.close()
+                if Task.isCancelled { throw CancellationError() }
                 return StagedVoicemail(id: asset.id, stagedPath: file.path, tempDir: directory.path,
                                        fileType: asset.fileType, mimeType: asset.mimeType)
+            } catch let error as CancellationError {
+                try? FileManager.default.removeItem(at: directory)
+                throw error
             } catch let error as SmithError {
                 try? FileManager.default.removeItem(at: directory)
                 throw error

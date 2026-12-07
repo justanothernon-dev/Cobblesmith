@@ -201,7 +201,10 @@ extension VoicemailCLI {
         var route: CommandRoute {
             .host { mode, environment, _ in
                 let service = VoicemailStagingService(environment: environment, executionMode: mode)
-                return try renderPage(SmithPage(results: [service.stage(id: id)]))
+                let staged = try service.stage(id: id)
+                var result = try renderPage(SmithPage(results: [staged]))
+                result.onDeliveryFailure = { Transcribe.removeStagingDirectory(staged.tempDir) }
+                return result
             }
         }
     }

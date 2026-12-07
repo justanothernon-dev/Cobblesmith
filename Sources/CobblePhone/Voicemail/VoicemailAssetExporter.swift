@@ -87,8 +87,10 @@ public struct VoicemailAssetExporter: Sendable {
             current += "/" + component
             var info = stat()
             guard lstat(current, &info) == 0 else {
-                if errno == ENOENT { return nil }
-                throw PhoneErrors.protectedOutputPath()
+                let reason = errno
+                if reason == ENOENT { return nil }
+                if reason == ELOOP || reason == ENOTDIR { throw PhoneErrors.protectedOutputPath() }
+                throw Self.publishPolicy.publishFailed(String(cString: strerror(reason)))
             }
             type = info.st_mode & S_IFMT
             guard type != S_IFLNK else { throw PhoneErrors.protectedOutputPath() }
@@ -99,7 +101,10 @@ public struct VoicemailAssetExporter: Sendable {
     private func publish(_ asset: VoicemailAssetPath.Asset, to target: URL) throws -> Int {
         let parent = target.deletingLastPathComponent()
         let directory = try SmithPathSafety.openOutputDirectory(
-            parent, createIntermediate: true, policy: Self.pathPolicy
+            parent,
+            createIntermediate: true,
+            policy: Self.pathPolicy,
+            ioError: { Self.publishPolicy.publishFailed(String(cString: strerror($0))) }
         )
         defer { close(directory) }
         var existing = stat()
@@ -107,7 +112,11 @@ public struct VoicemailAssetExporter: Sendable {
             guard existing.st_mode & S_IFMT == S_IFREG else { throw PhoneErrors.protectedOutputPath() }
             throw PhoneErrors.overwriteRefused()
         }
-        guard errno == ENOENT else { throw PhoneErrors.protectedOutputPath() }
+        let statErrno = errno
+        guard statErrno == ENOENT else {
+            if statErrno == ELOOP || statErrno == ENOTDIR { throw PhoneErrors.protectedOutputPath() }
+            throw Self.publishPolicy.publishFailed(String(cString: strerror(statErrno)))
+        }
 
         let temp = parent.appendingPathComponent(".cobble-export-\(UUID()).tmp", isDirectory: false)
         let descriptor = openat(directory, temp.lastPathComponent, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)

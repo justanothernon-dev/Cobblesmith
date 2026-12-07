@@ -34,16 +34,19 @@ public enum VoicemailTranscriptDecoder {
             let rawSegments = dictionary["segments"] as? [Any]
             let text = dictionary["transcriptionString"] as? String
             guard text != nil || rawSegments != nil else { throw PhoneErrors.transcriptDecodeFailed(id: id) }
-            let (segments, truncated) = self.segments(from: rawSegments ?? [])
+            let (segments, truncated) = try self.segments(from: rawSegments ?? [], id: id)
+            if text == nil, let rawSegments, !rawSegments.isEmpty, segments.isEmpty {
+                throw PhoneErrors.transcriptDecodeFailed(id: id)
+            }
             return DecodedVoicemailTranscript(
                 text: text ?? joined(rawSegments ?? []),
-                confidence: number(dictionary["confidence"]),
+                confidence: try number(dictionary["confidence"], id: id),
                 segments: segments,
                 segmentsTruncated: truncated
             )
         }
         if let array = root as? [Any] {
-            let (segments, truncated) = self.segments(from: array)
+            let (segments, truncated) = try self.segments(from: array, id: id)
             guard !segments.isEmpty || array.isEmpty else { throw PhoneErrors.transcriptDecodeFailed(id: id) }
             return DecodedVoicemailTranscript(
                 text: joined(array), confidence: nil, segments: segments, segmentsTruncated: truncated
@@ -57,7 +60,7 @@ public enum VoicemailTranscriptDecoder {
         return (fields["substring"] as? String) ?? (fields["text"] as? String)
     }
 
-    private static func segments(from raw: [Any]) -> ([VoicemailTranscriptSegment], Bool) {
+    private static func segments(from raw: [Any], id: String) throws -> ([VoicemailTranscriptSegment], Bool) {
         var segments: [VoicemailTranscriptSegment] = []
         var truncated = false
         for value in raw {
@@ -66,7 +69,7 @@ public enum VoicemailTranscriptDecoder {
                 truncated = true
                 break
             }
-            let confidence = number((value as? [String: Any])?["confidence"])
+            let confidence = try number((value as? [String: Any])?["confidence"], id: id)
             segments.append(VoicemailTranscriptSegment(text: text, confidence: confidence))
         }
         return (segments, truncated)
@@ -76,7 +79,10 @@ public enum VoicemailTranscriptDecoder {
         raw.compactMap(segmentText).joined(separator: " ")
     }
 
-    private static func number(_ value: Any?) -> Double? {
-        (value as? NSNumber)?.doubleValue
+    private static func number(_ value: Any?, id: String) throws -> Double? {
+        guard let numeric = value as? NSNumber else { return nil }
+        let double = numeric.doubleValue
+        guard double.isFinite else { throw PhoneErrors.transcriptDecodeFailed(id: id) }
+        return double
     }
 }

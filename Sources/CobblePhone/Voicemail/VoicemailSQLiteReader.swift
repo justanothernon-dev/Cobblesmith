@@ -90,7 +90,7 @@ struct VoicemailSQLiteReader {
 
     func rows(_ query: VoicemailQuery, limit: Int, includeTranscript: Bool) throws -> [VoicemailRawRow] {
         let sql = selectSQL(includeTranscript: includeTranscript) + query.whereSQL
-            + " ORDER BY m.ZDATECREATED DESC, m.Z_PK DESC LIMIT ?"
+            + " ORDER BY COALESCE(m.ZDATECREATED, 0.0) DESC, m.Z_PK DESC LIMIT ?"
         return try database.query(sql, bindings: query.bindings + [.integer(Int64(limit))], map: Self.decode)
     }
 
@@ -101,10 +101,15 @@ struct VoicemailSQLiteReader {
         return try rows(query, limit: 1, includeTranscript: includeTranscript).first
     }
 
+    private static func strictBlob(_ row: SmithSQLiteRow, _ column: String) -> Data? {
+        guard case let .blob(bytes) = row.value(column) else { return nil }
+        return bytes
+    }
+
     private static func decode(_ row: SmithSQLiteRow) -> VoicemailRawRow {
         VoicemailRawRow(
             rowPK: row.int64("Z_PK") ?? 0,
-            recordUUID: row.data("ZRECORDUUID"),
+            recordUUID: strictBlob(row, "ZRECORDUUID"),
             from: row.string("ZFROM"),
             rawDate: row.double("ZDATECREATED") ?? 0,
             rawModified: row.double("ZDATEMODIFIED"),
@@ -117,14 +122,16 @@ struct VoicemailSQLiteReader {
             recipient: row.string("ZRECIPIENT"),
             transcriptionStatus: row.int("ZTRANSCRIPTIONSTATUS"),
             transcriptType: row.string("ZTRANSCRIPTTYPE"),
-            callUUID: row.data("ZCALLUUID"),
+            callUUID: strictBlob(row, "ZCALLUUID"),
             hasTranscript: (row.int("HASTRANSCRIPT") ?? 0) != 0,
             transcriptBlob: row.data("TRANSCRIPTBLOB")
         )
     }
 
-    /// Exact Handle-key match against `ZFROM`, plus an optional escaped LIKE for name or partial Handle text.
-    func senderClause(keys: [String], fallback: String?) -> (String, [SmithSQLiteValue]) {
+    /// Exact Handle-key match against `ZFROM`, plus an optional escaped LIKE when no Contacts entry matched.
+    func senderClause(
+        keys: [String], fallback: String?, includeAddressFallback: Bool = true
+    ) -> (String, [SmithSQLiteValue]) {
         var parts: [String] = []
         var bindings: [SmithSQLiteValue] = []
         if !keys.isEmpty {
@@ -134,7 +141,7 @@ struct VoicemailSQLiteReader {
             parts.append("LOWER(TRIM(CAST(m.ZFROM AS TEXT))) IN (\(marks))")
             bindings += values + values
         }
-        if let fallback {
+        if let fallback, includeAddressFallback {
             parts.append("CAST(m.ZFROM AS TEXT) LIKE ? ESCAPE '\\'")
             bindings.append(.text("%" + CallsSQLiteReader.escapeLike(fallback) + "%"))
         }

@@ -78,6 +78,10 @@ struct Cobble: CobbleCommand {
         do {
             var parsed = try parseAsRoot(arguments)
             guard let command = parsed as? any CobbleCommand else {
+                let flags = arguments.prefix { $0 != "--" }
+                if flags.contains("--direct") {
+                    try CommandScope.requireInProcessAllowed(arguments, insideHost: false)
+                }
                 // ArgumentParser's built-in help command throws a clean exit with the selected help text.
                 try parsed.run()
                 return PermissionHostOneShotResult(exitCode: 0, stdout: Data(), stderr: Data())
