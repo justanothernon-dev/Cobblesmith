@@ -68,12 +68,25 @@ private func requireValidExportTimeout(_ seconds: Double) throws {
 }
 
 extension PhotosService {
+    static func outputDirectory(_ path: String, homeDirectory: URL, systemLibrary: URL) throws -> URL {
+        let policy = SmithPathSafetyErrorPolicy(
+            invalidPath: SmithPathSafetyErrorPolicy.standard.invalidPath,
+            protectedPath: {
+                SmithError(code: "protected_output_path", message: $0, exitCode: .permissionOrGuardBlocked,
+                           remediation: "Choose a destination outside Apple app containers and Photo Library bundles.")
+            }
+        )
+        let context = SmithPathValidationContext(homeDirectories: SmithPathSafety.liveHomes() + [homeDirectory],
+                                                 additionalProtectedRoots: [systemLibrary], policy: policy)
+        return try SmithPathSafety.validatedOutputDirectory(path, context: context)
+    }
+
     public func exportPeopleCrops(
         _ request: PhotosPeopleCropExportRequest
     ) async throws -> PhotosResult<PhotoPersonInfo> {
         try request.validate()
         let system = try requirePhotoKitSystemLibrary(libraryPath: request.libraryPath)
-        let directory = try PhotosPathSafety.validatedOutputDirectory(
+        let directory = try Self.outputDirectory(
             request.outputPath, homeDirectory: discoveryConfig.homeDirectory, systemLibrary: system
         )
         let clusters = try PhotosSQLiteStore.read(library: system) { store in
@@ -89,7 +102,7 @@ extension PhotosService {
     public func export(_ request: PhotosExportRequest) async throws -> PhotosResult<PhotoExportReceipt> {
         let system = try requirePhotoKitSystemLibrary(libraryPath: request.libraryPath)
         try requireValidExportTimeout(request.timeoutSeconds)
-        let directory = try PhotosPathSafety.validatedOutputDirectory(
+        let directory = try Self.outputDirectory(
             request.outputPath,
             homeDirectory: discoveryConfig.homeDirectory,
             systemLibrary: system

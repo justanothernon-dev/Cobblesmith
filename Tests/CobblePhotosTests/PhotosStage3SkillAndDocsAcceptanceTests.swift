@@ -117,7 +117,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         let notices = try String(contentsOf: repoRoot.appendingPathComponent("THIRD_PARTY_NOTICES.md"), encoding: .utf8)
         let requiredNotices = [
             "RhetTbull/osxphotos", "v0.78.1",
-            "tijs/ladder", "e48e8e800596bbb7529cd6b279bd76cf5dbc3f7a", "Tijs Teulings", "PhotosPathSafety.swift",
+            "tijs/ladder", "e48e8e800596bbb7529cd6b279bd76cf5dbc3f7a", "Tijs Teulings", "SmithPathSafety.swift",
             "CVERInc/snapsift", "eac9a97cf9c7bd346d57bed03392e5997bd80f89",
             "chrischall/swift-photos-automation", "a98a692c663a972e2369fd450c1ceb4146cea5ff",
             "albireo3754/photosindex-macos", "440679580fb3bf9d2ede31cb2be3858e0ae3195a",
