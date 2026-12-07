@@ -198,7 +198,7 @@ public struct ResolvedGeofence: Codable, Sendable, Equatable {
     }
 }
 
-/// Async Phase 0 geocoding seam (backed by 10s-bounded `CLGeocoder` in production).
+/// Async Phase 0 geocoding seam (backed by 10s-bounded `MKGeocodingRequest` in production).
 public protocol RemindersGeocoder: Sendable {
     func resolveGeofence(_ input: ReminderLocationInput) async throws -> ResolvedGeofence
 }

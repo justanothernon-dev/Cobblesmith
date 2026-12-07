@@ -5,42 +5,70 @@
 // copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 
 import Foundation
-import SmithCore
 
 /// Bridges a callback API into `async` with a hard deadline; the first of result, timeout, or cancellation wins.
-enum AsyncTimeout {
-    typealias Cancellation = @Sendable () -> Void
+public enum AsyncTimeout {
+    public typealias Cancellation = @Sendable () -> Void
 
-    final class Completion<Value: Sendable>: @unchecked Sendable {
+    public final class Completion<Value: Sendable>: @unchecked Sendable {
         private let state: AsyncTimeoutState<Value>
 
         fileprivate init(state: AsyncTimeoutState<Value>) {
             self.state = state
         }
 
-        func resume(with result: Result<Value, any Error>) {
+        public func resume(with result: Result<Value, any Error>) {
             guard state.claim() else { return }
             state.finish(with: result)
         }
 
-        func resume(returning value: Value) {
+        public func resume(returning value: Value) {
             resume(with: .success(value))
         }
 
-        func resume(throwing error: any Error) {
+        fileprivate var isFinished: Bool {
+            state.isFinished
+        }
+
+        public func resume(throwing error: any Error) {
             resume(with: .failure(error))
         }
     }
 
-    static func withTimeout<Value: Sendable>(
+    public static func withTimeout<Value: Sendable>(
+        after duration: Duration,
+        timeoutError: SmithError,
+        onCancel: @escaping @Sendable () -> Void,
+        operation: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        try Task.checkCancellation()
+        return try await withTimeout(after: duration, timeoutError: timeoutError) { completion in
+            let task = Task {
+                do {
+                    try Task.checkCancellation()
+                    guard !completion.isFinished else { throw CancellationError() }
+                    completion.resume(returning: try await operation())
+                } catch {
+                    completion.resume(throwing: error)
+                }
+            }
+            return {
+                task.cancel()
+                onCancel()
+            }
+        }
+    }
+
+    public static func withTimeout<Value: Sendable>(
         after duration: Duration,
         timeoutError: SmithError,
         start: @Sendable (Completion<Value>) -> Cancellation?
     ) async throws -> Value {
+        try Task.checkCancellation()
         let state = AsyncTimeoutState<Value>()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                state.install(continuation)
+                guard state.install(continuation) else { return }
                 state.installCancellation(start(Completion(state: state)))
                 let timeoutTask = Task {
                     do {
@@ -79,7 +107,11 @@ private final class AsyncTimeoutState<Value: Sendable>: @unchecked Sendable {
     private var cancellation: AsyncTimeout.Cancellation?
     private var shouldCancelOperation = false
 
-    func install(_ continuation: CheckedContinuation<Value, any Error>) {
+    var isFinished: Bool {
+        lock.withLock { phase == .finished }
+    }
+
+    func install(_ continuation: CheckedContinuation<Value, any Error>) -> Bool {
         let pending = lock.withLock { () -> Result<Value, any Error>? in
             guard let pendingResult else {
                 self.continuation = continuation
@@ -88,7 +120,11 @@ private final class AsyncTimeoutState<Value: Sendable>: @unchecked Sendable {
             self.pendingResult = nil
             return pendingResult
         }
-        if let pending { continuation.resume(with: pending) }
+        if let pending {
+            continuation.resume(with: pending)
+            return false
+        }
+        return true
     }
 
     func installCancellation(_ cancellation: AsyncTimeout.Cancellation?) {

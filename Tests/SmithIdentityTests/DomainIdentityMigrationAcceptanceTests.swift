@@ -32,6 +32,7 @@ struct DomainIdentityMigrationAcceptanceTests {
     func domainTargetsImportSmithIdentityDirectlyAndIsolatedDomainsOmitIt() throws {
         let manifest = try String(contentsOf: repoRoot.appendingPathComponent("Package.swift"), encoding: .utf8)
         let isolatedTargets = [
+            "CobbleMaps",
             "CobblePhotos", "CobblePhotosTests", "SmithMLContract", "CobbleVoiceMemos", "CobbleAudioRuntime",
             "CobbleVoiceMemosTests", "CobbleAudioRuntimeTests"
         ]
@@ -64,6 +65,7 @@ struct DomainIdentityMigrationAcceptanceTests {
         }
 
         let isolatedDirs = [
+            "Sources/CobbleMaps",
             "Sources/CobblePhotos", "Sources/SmithMLContract", "Sources/CobbleVoiceMemos",
             "Sources/CobbleAudioRuntime", "Sources/cobble-ml"
         ]

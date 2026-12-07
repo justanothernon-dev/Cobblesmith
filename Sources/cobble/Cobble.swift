@@ -2,6 +2,7 @@ import ArgumentParser
 import CobbleCalendar
 import CobbleContacts
 import CobbleMail
+import CobbleMaps
 import CobbleMessages
 import CobblePhone
 import CobblePhotos
@@ -26,6 +27,7 @@ struct Cobble: CobbleCommand {
             CallsCLI.self,
             VoicemailCLI.self,
             MailCLI.self,
+            MapsCLI.self,
             Messages.self,
             Transcribe.self,
             Memos.self,
@@ -67,6 +69,7 @@ struct Cobble: CobbleCommand {
         CobbleVoicemailDomain.register(in: registry)
         VoicemailCLI.Stage.registerStreamHandler(in: registry)
         CobbleMailDomain.register(in: registry)
+        CobbleMapsDomain.register(in: registry)
         CobbleCalendarDomain.register(in: registry)
         CobbleRemindersDomain.register(in: registry)
         CobblePhotosDomain.register(in: registry)

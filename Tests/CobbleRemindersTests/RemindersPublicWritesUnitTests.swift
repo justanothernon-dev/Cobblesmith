@@ -207,3 +207,57 @@ struct RemindersPublicWritesUnitTests {
         #expect(partialBatch.results.last?.status == "failed" && partialBatch.results.last?.retrySafe == nil)
     }
 }
+
+extension RemindersPublicWritesUnitTests {
+    @Test("Street matches retain their first address segment across regions")
+    func matchesStreetAddresses() {
+        for (street, city) in [
+            ("350 5th Ave", "New York"), ("1600 Amphitheatre Pkwy", "Mountain View"),
+            ("Broadway & W 34th St", "New York"), ("10 Downing Street", "London"),
+            ("221B Baker St", "London"), ("4 Chome-2-8 Shibakoen", "Tokyo")
+        ] {
+            #expect(LiveLocationTriggerResolver.isStreetLevel(
+                firstSegment: " \(street) ", shortAddress: street, fullLine: "\(street.uppercased()), \(city)",
+                cityName: city, regionName: nil))
+        }
+    }
+
+    @Test("Localities, regions, landmarks and postcodes do not qualify as street matches")
+    func rejectsNonStreetMatches() {
+        // The short and full representations need not share a street prefix.
+        let cases: [AddressParts] = [
+            .init("New York", "New York", "New York, NY", "NEW YORK", "US"),
+            .init("Brooklyn", "Brooklyn", "Brooklyn, NY", "Brooklyn", "US"),
+            .init("Tokyo", "Tokyo", "Tokyo, Japan", "Tokyo", "Japan"),
+            .init("California", "California", "California", nil, "US"),
+            .init("United States", "United States", "United States, North America", nil, "UNITED STATES"),
+            .init("SoHo", "SoHo", "New York, NY", "New York", "US"),
+            .init("Central Park", "Central Park", "New York, NY", "New York", "US"),
+            .init("10001", "10001", "New York, NY 10001", "New York", "US"),
+            .init("SW1A 2AA", "SW1A 2AA", "London SW1A 2AA", "London", "UK"),
+            .init(nil, nil, nil, nil, nil), .init(" ", "", " , Sample City", nil, nil),
+            .init("Sample St", nil, nil, nil, nil), .init("District", "City", "District, City", "city", nil)
+        ]
+        for parts in cases {
+            #expect(!LiveLocationTriggerResolver.isStreetLevel(
+                firstSegment: parts.first, shortAddress: parts.short, fullLine: parts.full,
+                cityName: parts.city, regionName: parts.region))
+        }
+    }
+
+    private struct AddressParts {
+        let first: String?
+        let short: String?
+        let full: String?
+        let city: String?
+        let region: String?
+
+        init(_ first: String?, _ short: String?, _ full: String?, _ city: String?, _ region: String?) {
+            self.first = first
+            self.short = short
+            self.full = full
+            self.city = city
+            self.region = region
+        }
+    }
+}

@@ -4,7 +4,7 @@
 // conditions of the MIT License: the above copyright notice and this permission notice shall be included in all
 // copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 
-import CoreLocation
+import MapKit
 import Foundation
 import SmithCore
 
@@ -59,26 +59,15 @@ enum LocationInputGuard {
     }
 }
 
-/// Production geocoder: Apple's `CLGeocoder`, bounded to 10 seconds, accepting only street-level matches.
+/// Resolves only street-level matches, with a ten-second default deadline.
 public struct LiveLocationTriggerResolver: RemindersGeocoder {
-    private struct Placemark: Sendable {
-        let latitude: Double
-        let longitude: Double
-        let thoroughfare: String?
-        let subThoroughfare: String?
-        let formattedAddress: String?
-    }
-
-    private final class GeocoderBox: @unchecked Sendable {
-        let geocoder = CLGeocoder()
-    }
-
     private let timeout: Duration
 
     public init(timeout: Duration = .seconds(10)) {
         self.timeout = timeout
     }
 
+    @MainActor
     public func resolveGeofence(_ input: ReminderLocationInput) async throws -> ResolvedGeofence {
         let proximity = try LocationInputGuard.proximity(input.proximity)
         let radius = input.radiusMeters ?? 100
@@ -89,67 +78,61 @@ public struct LiveLocationTriggerResolver: RemindersGeocoder {
                 radiusMeters: radius, proximity: proximity
             )
         }
-        let placemark = try await geocode(query)
-        guard placemark.thoroughfare != nil || placemark.subThoroughfare != nil else {
-            throw LocationInputGuard.invalid("'\(query)' matched only a city or region, not a street address.")
+        guard let request = MKGeocodingRequest(addressString: query) else {
+            throw LocationInputGuard.invalid("Enter a street address.")
         }
-        return ResolvedGeofence(
-            title: input.title ?? query, formattedAddress: placemark.formattedAddress,
-            latitude: placemark.latitude, longitude: placemark.longitude,
-            radiusMeters: radius, proximity: proximity
-        )
-    }
-
-    private func geocode(_ query: String) async throws -> Placemark {
-        let box = GeocoderBox()
         let timeoutError = SmithError(
             code: "geocode_timeout", message: "Apple's geocoder did not answer within the time limit.",
             exitCode: .runtimeOrUncertainFailure, retrySafe: true
         )
-        let matches: [Placemark] = try await AsyncTimeout.withTimeout(
-            after: timeout, timeoutError: timeoutError
-        ) { completion in
-            box.geocoder.geocodeAddressString(query) { placemarks, error in
-                if let error {
-                    completion.resume(throwing: Self.translate(error))
-                } else {
-                    completion.resume(returning: (placemarks ?? []).compactMap(Self.payload))
-                }
+        let cancel: @MainActor @Sendable () -> Void = { request.cancel() }
+        return try await AsyncTimeout.withTimeout(after: timeout, timeoutError: timeoutError, onCancel: {
+            Task { @MainActor in cancel() }
+        }, operation: { @MainActor in
+            let items: [MKMapItem]
+            do {
+                items = try await request.mapItems
+            } catch {
+                throw Self.translate(error)
             }
-            return { box.geocoder.cancelGeocode() }
-        }
-        guard let first = matches.first else {
-            throw LocationInputGuard.invalid("No street address matched '\(query)'.")
-        }
-        return first
+            guard let item = items.first else { throw LocationInputGuard.invalid("No street address matched.") }
+            let short = item.address?.shortAddress
+            let full = item.addressRepresentations?.fullAddress(includingRegion: false, singleLine: true)
+                ?? item.address?.fullAddress
+            guard Self.isStreetLevel(firstSegment: short?.components(separatedBy: ",").first, shortAddress: short,
+                                     fullLine: full, cityName: item.addressRepresentations?.cityName,
+                                     regionName: item.addressRepresentations?.regionName) else {
+                throw LocationInputGuard.invalid("The location did not resolve to a street address.")
+            }
+            return ResolvedGeofence(
+                title: input.title ?? query, formattedAddress: full,
+                latitude: item.location.coordinate.latitude, longitude: item.location.coordinate.longitude,
+                radiusMeters: radius, proximity: proximity
+            )
+        })
     }
 
-    private static func payload(_ placemark: CLPlacemark) -> Placemark? {
-        guard let location = placemark.location else { return nil }
-        func nonEmpty(_ value: String?) -> String? {
-            guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
-            return value
+    static func isStreetLevel(
+        firstSegment: String?, shortAddress: String?, fullLine: String?, cityName: String?, regionName: String?
+    ) -> Bool {
+        func normalized(_ value: String?) -> String? {
+            let text = value?.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
+            return text == "" ? nil : text
         }
-        let street = [placemark.subThoroughfare, placemark.thoroughfare].compactMap(nonEmpty).joined(separator: " ")
-        let address = [nonEmpty(street), placemark.locality, placemark.administrativeArea, placemark.postalCode]
-            .compactMap(nonEmpty)
-        return Placemark(
-            latitude: location.coordinate.latitude, longitude: location.coordinate.longitude,
-            thoroughfare: nonEmpty(placemark.thoroughfare), subThoroughfare: nonEmpty(placemark.subThoroughfare),
-            formattedAddress: address.isEmpty ? nil : address.joined(separator: ", ")
-        )
+        guard let first = normalized(firstSegment), let full = normalized(fullLine) else { return false }
+        if let city = normalized(cityName), city == first || city == normalized(shortAddress) { return false }
+        return first != normalized(regionName) && full.hasPrefix(first + ",")
     }
 
     private static func translate(_ error: any Error) -> SmithError {
-        switch (error as? CLError)?.code {
-        case .geocodeFoundNoResult?, .geocodeFoundPartialResult?:
+        let code = (error as? MKError)?.code
+        if code == .placemarkNotFound {
             return LocationInputGuard.invalid("No street address matched that location.")
-        case .network?:
-            return SmithError(code: "geocode_unavailable", message: "Apple's geocoder could not be reached.",
-                               exitCode: .runtimeOrUncertainFailure, retrySafe: true)
-        default:
-            return SmithError(code: "geocode_failed", message: "Geocoding failed: \(error.localizedDescription)",
-                               exitCode: .runtimeOrUncertainFailure, retrySafe: true)
         }
+        let unreachable = code == .loadingThrottled || code == .serverFailure || error is URLError
+        return SmithError(
+            code: unreachable ? "geocode_unavailable" : "geocode_failed",
+            message: unreachable ? "Apple's geocoder could not be reached." : "Apple could not geocode that address.",
+            exitCode: .runtimeOrUncertainFailure, retrySafe: true)
     }
 }
