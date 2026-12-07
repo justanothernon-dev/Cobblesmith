@@ -38,7 +38,6 @@ extension MapsCLI {
                 request.modes = modes
                 request.preference = preference
                 request.alternatives = alternatives
-                request.view = detail.view ?? .summary
                 return try await renderPage(GoogleRoutesService().transit(request))
             }
             // Paid Google Routes calls sit one rung above the free maps:r commands.

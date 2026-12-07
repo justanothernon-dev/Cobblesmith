@@ -23,7 +23,6 @@ public struct GoogleRoutesService: Sendable {
         public var modes: String?
         public var preference: TransitRoutingPreference?
         public var alternatives = false
-        public var view = OutputView.summary
         public init(origin: String, destination: String) {
             self.origin = origin
             self.destination = destination
@@ -51,9 +50,7 @@ public struct GoogleRoutesService: Sendable {
                 code: "missing_api_key", message: "Set \(Self.apiKeyVariable) in the calling environment.",
                 exitCode: .permissionOrGuardBlocked)
         }
-        guard options.departureDate == nil || options.arrivalDate == nil else {
-            throw MapsService.usage("Choose either --depart-at or --arrive-by.")
-        }
+        try MapsService.requireSingleTime(options.departureDate, options.arrivalDate)
         let modes = (options.modes ?? "").split(separator: ",").map {
             $0.trimmingCharacters(in: .whitespaces).lowercased()
         }

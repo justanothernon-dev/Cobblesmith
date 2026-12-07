@@ -87,6 +87,10 @@ enum GTFSRTWireReader {
         value.string.flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    private static func int(_ value: SmithProtobufWireValue) -> Int? {
+        value.unsigned.map(Int.init(truncatingIfNeeded:))
+    }
+
     private static func entity(_ payload: Data, in parent: Reader, into feed: inout GTFSRTFeed) throws {
         var id = ""
         var update: GTFSRTTripUpdate?
@@ -115,13 +119,11 @@ enum GTFSRTWireReader {
                     switch trip.number {
                     case 1: update.tripId = trip.value.string ?? ""
                     case 5: update.routeId = trip.value.string ?? ""
-                    case 6: update.directionId = trip.value.unsigned.map(Int.init(truncatingIfNeeded:))
+                    case 6: update.directionId = int(trip.value)
                     case 1001:
                         guard let body = trip.value.bytes else { return }
                         try message(body, in: tripLevel) { nyct in
-                            if nyct.number == 3 {
-                                update.nyctDirection = nyct.value.unsigned.map(Int.init(truncatingIfNeeded:))
-                            }
+                            if nyct.number == 3 { update.nyctDirection = int(nyct.value) }
                         }
                     default: break
                     }
@@ -170,7 +172,7 @@ enum GTFSRTWireReader {
     private static func alert(_ payload: Data, in parent: Reader) throws -> GTFSRTAlert {
         var alert = GTFSRTAlert()
         try message(payload, in: parent) { field, level in
-            if field.number == 7 { alert.effect = field.value.unsigned.map(Int.init(truncatingIfNeeded:)) }
+            if field.number == 7 { alert.effect = int(field.value) }
             guard let body = field.value.bytes else { return }
             switch field.number {
             case 1:

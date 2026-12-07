@@ -100,10 +100,10 @@ public enum TransitRoutingPreference: String, Sendable, Equatable, CaseIterable 
 
 /// Fixed-message errors shared by the MTA and Google Routes adapters. No message carries upstream text.
 enum MapsTransitError {
-    static let timeout = failure("maps_timeout", "The transit service exceeded the request deadline.", retry: true)
+    static let timeout = failure("maps_timeout", "The transit service exceeded the request deadline.")
     static let unavailable = failure("maps_unavailable", "The transit service could not complete the request.")
     static let malformed = failure("maps_unavailable", "The transit service returned an unreadable response.")
-    static let throttled = failure("maps_throttled", "The transit service is throttling requests.", retry: true)
+    static let throttled = failure("maps_throttled", "The transit service is throttling requests.")
     static let tooLarge = failure(
         "upstream_response_too_large", "The transit service response exceeded its size limit.", retry: false)
     static let endpointRefused = failure(

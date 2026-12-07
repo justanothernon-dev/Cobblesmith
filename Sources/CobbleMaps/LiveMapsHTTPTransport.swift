@@ -36,7 +36,6 @@ public struct LiveMapsHTTPTransport: MapsHTTPTransport {
         request.httpBody = body
         request.timeoutInterval = TimeInterval(timeout.components.seconds)
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-        let session = session
         let prepared = request
         do {
             return try await AsyncTimeout.withTimeout(

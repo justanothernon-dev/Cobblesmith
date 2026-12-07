@@ -91,8 +91,9 @@ public struct LiveMapKitBackend: MapKitBackend {
             .place, cancel: { search.cancel() },
             operation: {
                 let items = try await search.start().mapItems
-                guard let center = near?.location else { return items.prefix(limit).map(Self.item) }
-                return items.filter { center.distance(from: $0.location) <= radiusMeters }
+                let center = near?.location
+                return items
+                    .filter { item in center.map { $0.distance(from: item.location) <= radiusMeters } ?? true }
                     .prefix(limit).map(Self.item)
             })
     }

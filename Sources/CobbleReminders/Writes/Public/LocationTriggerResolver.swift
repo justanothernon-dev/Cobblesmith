@@ -125,18 +125,14 @@ public struct LiveLocationTriggerResolver: RemindersGeocoder {
     }
 
     private static func translate(_ error: any Error) -> SmithError {
-        switch (error as? MKError)?.code {
-        case .placemarkNotFound:
+        let code = (error as? MKError)?.code
+        if code == .placemarkNotFound {
             return LocationInputGuard.invalid("No street address matched that location.")
-        case .loadingThrottled, .serverFailure:
-            break
-        default:
-            if !(error is URLError) {
-                return SmithError(code: "geocode_failed", message: "Apple could not geocode that address.",
-                                  exitCode: .runtimeOrUncertainFailure, retrySafe: true)
-            }
         }
-        return SmithError(code: "geocode_unavailable", message: "Apple's geocoder could not be reached.",
-                          exitCode: .runtimeOrUncertainFailure, retrySafe: true)
+        let unreachable = code == .loadingThrottled || code == .serverFailure || error is URLError
+        return SmithError(
+            code: unreachable ? "geocode_unavailable" : "geocode_failed",
+            message: unreachable ? "Apple's geocoder could not be reached." : "Apple could not geocode that address.",
+            exitCode: .runtimeOrUncertainFailure, retrySafe: true)
     }
 }

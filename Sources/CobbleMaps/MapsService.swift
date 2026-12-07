@@ -74,6 +74,12 @@ public struct MapsService: Sendable {
         SmithError(code: "usage_error", message: message, exitCode: .usageError)
     }
 
+    static func requireSingleTime(_ departure: Date?, _ arrival: Date?) throws {
+        guard departure == nil || arrival == nil else {
+            throw usage("Choose either --depart-at or --arrive-by.")
+        }
+    }
+
     public struct SearchOptions: Sendable {
         public var near: String?
         public var radius: Double?
@@ -150,9 +156,7 @@ public struct MapsService: Sendable {
 extension MapsService {
     private func endpoints(_ origin: String, _ destination: String, options: MapRouteOptions) async throws
         -> (ResolvedMapItem, ResolvedMapItem) {
-        guard options.departureDate == nil || options.arrivalDate == nil else {
-            throw Self.usage("Choose either --depart-at or --arrive-by.")
-        }
+        try Self.requireSingleTime(options.departureDate, options.arrivalDate)
         return try await (
             resolver.resolve(origin, flagName: "--origin"),
             resolver.resolve(destination, flagName: "--destination")

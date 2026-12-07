@@ -19,20 +19,25 @@ extension SchemaCatalog {
         }
     }
 
+    private static let mapsCoordinateSchema = SchemaBuilder.object(
+        properties: ["lat": SchemaBuilder.number(), "lon": SchemaBuilder.number()],
+        required: ["lat", "lon"], additionalProperties: .bool(false))
+
+    private static let mapsEndpointSchema = SchemaBuilder.object(
+        properties: ["coordinate": mapsCoordinateSchema, "name": SchemaBuilder.string(), "id": SchemaBuilder.string()],
+        required: ["coordinate"], additionalProperties: .bool(false))
+
     private static func mapsItem(_ verb: String, view: OutputView) -> JSONValue {
         typealias Schema = SchemaBuilder
         let string = Schema.string()
         let integer = Schema.integer()
-        let coordinate = Schema.object(
-            properties: ["lat": Schema.number(), "lon": Schema.number()],
-            required: ["lat", "lon"], additionalProperties: .bool(false))
         var fields: [String: JSONValue]
         var required: [String]
         switch verb {
         case "snapshot", "look-around":
             fields = [
-                "path": string, "format": Schema.string(enumValues: ["jpeg", "png"]), "widthPx": integer,
-                "heightPx": integer, "bytes": integer, "center": coordinate
+                "path": string, "format": Schema.string(enumValues: MapImageFormat.allCases.map(\.rawValue)),
+                "widthPx": integer, "heightPx": integer, "bytes": integer, "center": mapsCoordinateSchema
             ]
             if verb == "snapshot" {
                 fields["spanMeters"] = Schema.number()
@@ -40,10 +45,10 @@ extension SchemaCatalog {
             }
             required = fields.keys.sorted()
         case "directions", "eta":
-            return mapsRoute(verb, view: view, coordinate: coordinate)
+            return mapsRoute(verb, view: view)
         default:
             fields = [
-                "id": string, "name": string, "category": string, "coordinate": coordinate,
+                "id": string, "name": string, "category": string, "coordinate": mapsCoordinateSchema,
                 "shortAddress": string, "cityWithContext": string, "distanceMeters": integer
             ]
             required = ["coordinate"]
@@ -57,16 +62,13 @@ extension SchemaCatalog {
         return Schema.object(properties: fields, required: required, additionalProperties: .bool(false))
     }
 
-    private static func mapsRoute(_ verb: String, view: OutputView, coordinate: JSONValue) -> JSONValue {
+    private static func mapsRoute(_ verb: String, view: OutputView) -> JSONValue {
         typealias Schema = SchemaBuilder
         let integer = Schema.integer()
         let string = Schema.string()
-        let endpoint = Schema.object(
-            properties: ["coordinate": coordinate, "name": string, "id": string],
-            required: ["coordinate"], additionalProperties: .bool(false))
         let modes = MapTransportMode.allCases.filter { verb == "eta" || $0 != .transit }
         var fields = [
-            "origin": endpoint, "destination": endpoint,
+            "origin": mapsEndpointSchema, "destination": mapsEndpointSchema,
             "mode": Schema.string(enumValues: modes.map(\.rawValue)),
             "distanceMeters": integer, "expectedTravelSeconds": integer
         ]
@@ -151,14 +153,6 @@ extension SchemaCatalog {
         typealias Schema = SchemaBuilder
         let string = Schema.string()
         let integer = Schema.integer()
-        let endpoint = Schema.object(
-            properties: [
-                "coordinate": Schema.object(
-                    properties: ["lat": Schema.number(), "lon": Schema.number()],
-                    required: ["lat", "lon"], additionalProperties: .bool(false)),
-                "name": string, "id": string
-            ],
-            required: ["coordinate"], additionalProperties: .bool(false))
         let leg = Schema.object(
             properties: [
                 "mode": Schema.string(enumValues: ["walk", "subway", "bus", "train", "light_rail", "rail"]),
@@ -169,7 +163,7 @@ extension SchemaCatalog {
             required: ["mode"], additionalProperties: .bool(false))
         return Schema.object(
             properties: [
-                "origin": endpoint, "destination": endpoint, "durationSeconds": integer,
+                "origin": mapsEndpointSchema, "destination": mapsEndpointSchema, "durationSeconds": integer,
                 "distanceMeters": integer, "departureTime": string, "arrivalTime": string,
                 "legs": Schema.array(items: leg)
             ],
