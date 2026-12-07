@@ -15,7 +15,7 @@ Use `cobble contacts <verb> --help` for flags. All verbs require Contacts access
 - `find <query>` matches substrings of display, given or family name, nickname, or organization without regard to case. It also matches substrings of normalized email addresses and substrings of normalized phone digits. Use the native ID from the compact **Contact Card** and confirm the card before writing if several match.
 - `find` defaults to 25 cards in `summary` view. Use `--view full` for given and family names and raw phone text even when it matches the normalized Handle. The top-level `total` counts all matches. When `nextCursor` is present, pass it with `--cursor` for the same query. Use `--limit` to adjust the page size or `--all` to return every match from the start.
 - `get <id>` defaults to `full` view and reads the full card, including labeled phones, emails and addresses, URLs, birthday, social profiles, relations, and groups when present. Use `--view summary` for the same fields as `find`. Empty optional fields are omitted. The `note` field requires the restricted Contacts notes entitlement.
-- `duplicates` groups cards that share a normalized phone or email **Handle**, with each card's ID and display name. The top-level `cardsScanned` counts all scanned cards. Review potential merges in Apple Contacts.
+- `duplicates` groups cards that share a normalized phone or email **Handle**, with each card's ID and display name. The top-level `cardsScanned` counts all scanned cards. Review potential merges in Apple Contacts. For cross-domain meaning search across Contact Cards, Emails, and Conversations, use `skills/search` (`cobble search`).
 
 ## Preview and save changes
 

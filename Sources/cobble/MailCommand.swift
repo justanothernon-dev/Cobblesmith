@@ -184,9 +184,25 @@ struct MailReadBodiesCommand: CobbleCommand {
     }
     @OptionGroup var selection: MailSelection
     @Argument(help: "Mail search operators. Use -- before -in:trash.") var query: [String] = []
+    @Option(help: "Comma-separated Email IDs to read in one batch.") var ids: String?
     @Flag(help: "Fence untrusted Email bodies.") var wrapUntrusted = false
     @Option(help: "Maximum number of Emails to return.") var limit = 20
-    var operation: MailOperation { .read(query, limit: limit, wrap: wrapUntrusted) }
+
+    func validate() throws {
+        if ids != nil, !query.isEmpty {
+            throw ValidationError("Pass either --ids or search operators, not both.")
+        }
+    }
+
+    var operation: MailOperation {
+        if let ids {
+            let parsed = ids.split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            return .readIDs(parsed, wrap: wrapUntrusted)
+        }
+        return .read(query, limit: limit, wrap: wrapUntrusted)
+    }
 }
 
 struct MailThreadCommand: CobbleCommand {

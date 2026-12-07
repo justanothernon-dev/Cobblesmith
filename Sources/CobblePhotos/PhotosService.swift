@@ -62,6 +62,7 @@ public struct PhotosQueryRequest: Sendable, Equatable {
     public let minBytes: Int64?
     public let maxBytes: Int64?
     public let sort: PhotoQuerySort
+    public let includeSearchLabels: Bool
     public let view: OutputView
 
     public init(
@@ -90,6 +91,7 @@ public struct PhotosQueryRequest: Sendable, Equatable {
         minBytes: Int64? = nil,
         maxBytes: Int64? = nil,
         sort: PhotoQuerySort = .date,
+        includeSearchLabels: Bool = false,
         view: OutputView = .summary
     ) {
         self.libraryPath = libraryPath
@@ -117,6 +119,7 @@ public struct PhotosQueryRequest: Sendable, Equatable {
         self.minBytes = minBytes
         self.maxBytes = maxBytes
         self.sort = sort
+        self.includeSearchLabels = includeSearchLabels
         self.view = view
     }
 }

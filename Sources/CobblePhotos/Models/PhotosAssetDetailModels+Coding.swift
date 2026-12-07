@@ -85,16 +85,23 @@ extension PhotoPlaceInfo: Codable {
 }
 
 extension PhotoSearchLabels: Codable {
-    private enum CodingKeys: String, CodingKey { case labels, richLabels, landmarks }
+    private enum CodingKeys: String, CodingKey {
+        case labels, richLabels, landmarks, detectedText, documentTypes
+    }
 
-    public var isEmpty: Bool { labels.isEmpty && richLabels.isEmpty && landmarks.isEmpty }
+    public var isEmpty: Bool {
+        labels.isEmpty && richLabels.isEmpty && landmarks.isEmpty
+            && detectedText.isEmpty && documentTypes.isEmpty
+    }
 
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             labels: try box.decodeIfPresent([String].self, forKey: .labels) ?? [],
             richLabels: try box.decodeIfPresent([String].self, forKey: .richLabels) ?? [],
-            landmarks: try box.decodeIfPresent([String].self, forKey: .landmarks) ?? []
+            landmarks: try box.decodeIfPresent([String].self, forKey: .landmarks) ?? [],
+            detectedText: try box.decodeIfPresent([String].self, forKey: .detectedText) ?? [],
+            documentTypes: try box.decodeIfPresent([String].self, forKey: .documentTypes) ?? []
         )
     }
 
@@ -103,6 +110,8 @@ extension PhotoSearchLabels: Codable {
         if !labels.isEmpty { try box.encode(labels, forKey: .labels) }
         if !richLabels.isEmpty { try box.encode(richLabels, forKey: .richLabels) }
         if !landmarks.isEmpty { try box.encode(landmarks, forKey: .landmarks) }
+        if !detectedText.isEmpty { try box.encode(detectedText, forKey: .detectedText) }
+        if !documentTypes.isEmpty { try box.encode(documentTypes, forKey: .documentTypes) }
     }
 }
 

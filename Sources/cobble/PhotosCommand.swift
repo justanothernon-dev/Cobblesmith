@@ -72,6 +72,8 @@ struct PhotosCLI: ParsableCommand {
         @Option(help: "Radius in kilometers around --near.") var radiusKm: Double?
         @Flag(help: "Include hidden assets.") var includeHidden = false
         @Flag(help: "Include every burst frame.") var includeBurstMembers = false
+        @Flag(help: "Attach search-index scene labels, Live Text OCR, named Persons, Albums, and places.")
+        var includeSearchLabels = false
         @Option(help: "Maximum number of results per page (default 25).") var limit: Int?
         @Option(help: "Continue from the previous page's nextCursor.") var cursor: String?
         @Flag(help: "Return all remaining matches.") var all = false
@@ -88,6 +90,7 @@ struct PhotosCLI: ParsableCommand {
                 includeHidden: includeHidden, includeBurstMembers: includeBurstMembers,
                 limit: limit, cursor: cursor, all: all,
                 scope: scope, shared: shared, minBytes: minBytes, maxBytes: maxBytes, sort: sort,
+                includeSearchLabels: includeSearchLabels,
                 view: viewOptions.view ?? Self.defaultView
             )))
         }

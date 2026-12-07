@@ -13,7 +13,7 @@ description: Reads, searches and watches Apple Messages Conversations, and sends
 - **Write (12):** `send`, `reply`, `react`, `unreact`, `edit`, `undo-send`, `new`, `mark-read`, `mark-unread`, `mute`, `unmute`, `notify-anyway`.
 - **Housekeeping (top-level):** `cobble stop-host`.
 
-That is the whole surface. For today's activity use `recent --since today`; for the latest Message use `thread <target> --lines 1`. No verb lists Send Later messages or sends at a later time, so tell the user a delayed send has to be arranged outside this CLI.
+That is the whole surface. For today's activity use `recent --since today`; for the latest Message use `thread <target> --lines 1`. For meaning-based search across historic Conversation slices and other Apple apps (or on-device classification), use `skills/search` (`cobble search`, `cobble classify`). No verb lists Send Later messages or sends at a later time, so tell the user a delayed send has to be arranged outside this CLI.
 
 `unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Use `--include-automated` when looking for a code or business reply. `recent` includes automated senders by default. Use `recent --no-automated` to hide them. A line-1 `automatedHidden` counts hidden Conversations (absent when none).
 

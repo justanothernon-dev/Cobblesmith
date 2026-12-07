@@ -53,5 +53,14 @@ struct MailReadLimitVerificationTests {
         #expect(one.map(\.emailId) == ["V10:701"])
         #expect(one.first?.body?.contains("alpha beta gamma") == true)
         #expect(try read(limit: 5).map(\.emailId) == ["V10:701", "V10:700"])
+
+        guard case let .emails(batchRead) = try reader.read(
+            .readIDs(["V10:700", "V10:715"], wrap: false), account: "work", allAccounts: false
+        ) else {
+            Issue.record("Expected email batch from readIDs")
+            return
+        }
+        #expect(Set(batchRead.results.map(\.emailId)) == Set(["V10:700", "V10:715"]))
+        #expect(batchRead.results.allSatisfy { ($0.body ?? "").isEmpty == false })
     }
 }

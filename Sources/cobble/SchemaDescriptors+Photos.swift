@@ -124,7 +124,20 @@ extension SchemaCatalog {
                 "enum": .array(["personal", "shared_album", "syndicated"].map(JSONValue.string)),
                 "default": .string("personal")
             ]),
-            "originalFileSize": SchemaBuilder.integer()
+            "originalFileSize": SchemaBuilder.integer(),
+            "albums": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
+            "persons": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
+            "place": SchemaBuilder.anyObject(),
+            "searchLabels": SchemaBuilder.object(
+                properties: [
+                    "labels": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
+                    "richLabels": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
+                    "landmarks": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
+                    "detectedText": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
+                    "documentTypes": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true)
+                ],
+                additionalProperties: .bool(false)
+            )
         ]
         if view == .full {
             properties["uti"] = SchemaBuilder.string()

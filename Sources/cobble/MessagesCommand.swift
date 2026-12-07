@@ -20,11 +20,49 @@ struct Messages: ParsableCommand {
             New.self,
             Reply.self, React.self, Unreact.self, Edit.self, UndoSend.self,
             MarkRead.self, MarkUnread.self, Mute.self, Unmute.self, NotifyAnyway.self,
+            IndexScan.self,
             UnsupportedMessagesWrite.self
         ]
     )
 
     @OptionGroup var options: CobbleOptions
+    /// Internal Permission-Host bulk SQLite scan used by `cobble search index` to stream Conversation lines fast.
+    struct IndexScan: CobbleCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "index-scan",
+            abstract: "Stream Conversation text batches for Semantic Index sync.",
+            shouldDisplay: false
+        )
+
+        @OptionGroup var options: CobbleOptions
+        @Option(help: "Resume after this chat ROWID cursor.") var after: Int64 = 0
+        @Option(help: "Maximum Conversations per batch.") var limit: Int = 400
+        @Option(help: "ISO-8601 activity cutoff for incremental sync.") var since: String?
+        @Option(help: "ISO-8601 slice window start for incremental sync.") var windowStart: String?
+
+        var route: CommandRoute { .host(rendered) }
+
+        func rendered(
+            executionMode: DoctorExecutionMode,
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
+        ) async throws -> PermissionHostOneShotResult {
+            let now = Date()
+            let sinceDate = try since.map { try MessagesTimeParser.parse($0, now: now) }
+            let windowDate = try windowStart.map { try MessagesTimeParser.parse($0, now: now) }
+            let resolver = host?.contactResolver ?? .init()
+            let batch = try SQLiteChatStore().scanConversationsForIndexing(
+                afterRowID: after,
+                limit: limit,
+                since: sinceDate,
+                windowStart: windowDate,
+                contactResolver: resolver
+            )
+            return try renderPage(
+                SmithPage(outcome: SmithOutcome(nextCursor: batch.nextCursor), results: batch.conversations)
+            )
+        }
+    }
 }
 
 /// Register the `thread` subcommand backed by `MessagesThread` (named to avoid shadowing `Foundation.Thread`).

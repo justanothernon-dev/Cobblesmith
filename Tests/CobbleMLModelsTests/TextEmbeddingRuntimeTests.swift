@@ -60,22 +60,31 @@ struct TextEmbeddingRuntimeTests {
         #expect(!warm.loading)
     }
 
-    @Test("Short texts share packed calls of at most eight texts and 256 tokens; long texts run alone")
+    @Test("Best-fit packing pairs short texts up to eight slots / 256 tokens, and routes lone or >256 texts to embed_S")
     func plansPackedAndSingleCalls() {
         typealias Job = EmbeddingGemma2TextModel.Job
         #expect(EmbeddingGemma2TextModel.plan(tokenCounts: []).isEmpty)
         #expect(EmbeddingGemma2TextModel.plan(tokenCounts: [10, 300, 20, 512]) == [
-            Job(indices: [0, 2], packed: true),
+            Job(indices: [2, 0], packed: true),
             Job(indices: [1], packed: false),
             Job(indices: [3], packed: false)
         ])
-        // Nine short texts need a second call for the ninth slot.
+        // Nine short texts fill one 8-slot packed call, and the lone ninth text runs on embed_32 (packed: false).
         let nineShort = EmbeddingGemma2TextModel.plan(tokenCounts: [Int](repeating: 4, count: 9))
-        #expect(nineShort.map(\.indices) == [Array(0..<8), [8]])
-        // 200 + 100 would overflow one 256-token sequence.
-        let overflow = EmbeddingGemma2TextModel.plan(tokenCounts: [200, 100, 156])
-        #expect(overflow.map(\.indices) == [[0], [1, 2]])
-        #expect(EmbeddingGemma2TextModel.plan(tokenCounts: [256]) == [Job(indices: [0], packed: true)])
+        #expect(nineShort == [
+            Job(indices: Array(0..<8), packed: true),
+            Job(indices: [8], packed: false)
+        ])
+        // Best-fit decreasing pairs [200, 50] into one 250-token bin even when separated by a 156-token item,
+        // and routes the lone 156-token item to embed_256 (packed: false).
+        let bestFit = EmbeddingGemma2TextModel.plan(tokenCounts: [200, 156, 50])
+        #expect(bestFit == [
+            Job(indices: [0, 2], packed: true),
+            Job(indices: [1], packed: false)
+        ])
+        // A lone <=256 sequence avoids pack_256's 256x256 bias matrix and uses embed_<S> directly.
+        #expect(EmbeddingGemma2TextModel.plan(tokenCounts: [256]) == [Job(indices: [0], packed: false)])
+        #expect(EmbeddingGemma2TextModel.plan(tokenCounts: [18]) == [Job(indices: [0], packed: false)])
     }
 
     @Test("Vectors are rescaled to unit length, and a zero vector is left alone")
