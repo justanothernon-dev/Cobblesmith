@@ -53,9 +53,56 @@ extension SchemaCatalog {
             notesListTarget("tags") { _ in notesTagItem },
             notesListTarget("attachments.inspect", defaultView: .full) { _ in notesAttachmentInspectItem },
             notesListTarget("attachments.export") { _ in notesAttachmentExportItem }
-        ] + ["create", "update", "move", "trash", "folder.create", "folder.rename", "folder.trash"].map { action in
+        ] + [
+            "create", "update", "move", "trash", "folder.create", "folder.rename", "folder.trash",
+            "append", "pin", "unpin", "attach", "checklist", "table.create", "tag.add", "tag.remove", "link.add"
+        ].map { action in
             notesListTarget(action) { _ in notesWriteItem(action) }
+        } + [notesListTarget("export-pdf") { _ in notesPDFExportItem }] + notesShortcutsTargets
+    }
+
+    private static var notesPDFExportItem: JSONValue {
+        Field.object(properties: [
+            "id": Field.string(), "account": Field.string(), "title": Field.string(), "path": Field.string(),
+            "bytesWritten": Field.integer()
+        ], required: ["id", "account", "title", "path", "bytesWritten"], additionalProperties: .bool(false))
+    }
+
+    /// Flat singletons: the helper Shortcut's state, its install receipt, and its uninstall receipt.
+    private static var notesShortcutsTargets: [SchemaTargetDescriptor] {
+        let name = Field.string("Name of the helper Shortcut in Shortcuts.")
+        let uuid = Field.string("Identifier of the installed helper Shortcut.")
+        let actions = Field.array(items: Field.string())
+        func target(_ verb: String, _ properties: [String: JSONValue], required: [String]) -> SchemaTargetDescriptor {
+            let id = "notes.shortcuts." + verb
+            let title = "cobble notes shortcuts " + verb
+            return SchemaTargetDescriptor(id: id, kind: "command", title: title) {
+                Field.singletonResponse(
+                    id: id, title: title, description: "Opt-in Notes helper Shortcut state.",
+                    properties: properties, required: required, additionalProperties: .bool(false)
+                )
+            }
         }
+        return [
+            target("status", [
+                "installed": Field.boolean(), "shortcutName": name, "shortcutUUID": uuid,
+                "workflowVersion": Field.integer(), "installedAt": Field.string(),
+                "manifestValid": Field.boolean("Whether the recorded Shortcut is still installed."),
+                "metadataPresent": Field.boolean("Whether Notes' action metadata could be read."),
+                "availableActions": actions, "missingRequirements": actions
+            ], required: ["installed", "shortcutName", "manifestValid", "metadataPresent", "availableActions",
+                          "missingRequirements"]),
+            target("install", [
+                "installed": Field.boolean(), "shortcutName": name, "shortcutUUID": uuid,
+                "workflowVersion": Field.integer(), "installedAt": Field.string(), "manifestPath": Field.string()
+            ], required: [
+                "installed", "shortcutName", "shortcutUUID", "workflowVersion", "installedAt", "manifestPath"
+            ]),
+            target("uninstall", [
+                "removedManifest": Field.boolean(), "shortcutName": name, "shortcutUUID": uuid,
+                "manualCleanupHint": Field.string()
+            ], required: ["removedManifest", "shortcutName", "manualCleanupHint"])
+        ]
     }
 
     private static func notesWriteItem(_ action: String) -> JSONValue {
@@ -63,7 +110,8 @@ extension SchemaCatalog {
             "id": Field.string(), "coreDataId": Field.string(), "account": Field.string(),
             "folderId": Field.string(), "folderPath": Field.string(), "revision": Field.string(),
             "title": Field.string(), "name": Field.string(), "action": Field.string(enumValues: [action]),
-            "engine": Field.string(enumValues: ["scriptingBridge", "dryRun"]), "elapsedMs": Field.integer(),
+            "engine": Field.string(enumValues: ["scriptingBridge", "shortcuts", "dryRun"]),
+            "elapsedMs": Field.integer(),
             "readbackAttempts": Field.integer(), "trashed": trueWhenPresent
         ], required: ["id", "account", "action", "engine"], additionalProperties: .bool(false))
     }

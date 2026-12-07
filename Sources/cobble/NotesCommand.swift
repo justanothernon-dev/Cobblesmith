@@ -9,7 +9,9 @@ struct NotesCLI: ParsableCommand {
         subcommands: [NotesAccountsCommand.self, NotesFoldersCommand.self, NotesListCommand.self,
                       NotesGetCommand.self, NotesSearchCommand.self, NotesTagsCommand.self,
                       NotesAttachmentsCommand.self, NotesCreate.self, NotesUpdate.self, NotesMove.self,
-                      NotesTrash.self, NotesFolder.self, NotesPrepareWrite.self, NotesReapSmoke.self])
+                      NotesTrash.self, NotesFolder.self, NotesAppend.self, NotesPin.self, NotesUnpin.self,
+                      NotesAttach.self, NotesChecklist.self, NotesTable.self, NotesTag.self, NotesLink.self,
+                      NotesExportPDF.self, NotesShortcuts.self, NotesPrepareWrite.self, NotesReapSmoke.self])
 }
 
 extension NotesContentFeature: ExpressibleByArgument {}

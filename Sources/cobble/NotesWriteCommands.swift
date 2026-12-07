@@ -32,7 +32,7 @@ struct NotesPrepareWrite: CobbleCommand {
     }
 }
 
-private struct NotesWriteContext: Encodable {
+struct NotesWriteContext: Encodable {
     var operation: String
     var targetId: String?
     var folder: String?
@@ -53,21 +53,32 @@ private struct NotesWriteContext: Encodable {
     }
 }
 
-private extension CommandRoute {
-    static func notesWrite(_ context: NotesWriteContext, dryRun: Bool,
-                           forwarded: @escaping (CallerHandoff) throws -> [String] = { $0.arguments },
-                           execute: @escaping (NotesWriteCoordinator) async throws -> PermissionHostOneShotResult)
-        -> CommandRoute {
-        let descriptor = CobbleNotesDomain.descriptor
-        var route = CommandRoute.write(to: descriptor, dryRun: dryRun) { _, environment, host in
+extension CommandRoute {
+    fileprivate static func notesWrite(
+        _ context: NotesWriteContext, dryRun: Bool,
+        forwarded: @escaping (CallerHandoff) throws -> [String] = { $0.arguments },
+        execute: @escaping (NotesWriteCoordinator) async throws -> PermissionHostOneShotResult
+    ) -> CommandRoute {
+        notesLaneWrite(context, dryRun: dryRun, forwarded: forwarded) { _, environment, host in
             try await execute(coordinator(host, environment))
         }
+    }
+
+    /// A command on the `notes` Write Lane. The caller validates and reads input files, warms Notes up on
+    /// a concurrent request when `warmsUp`, and turns a lost receipt into an Uncertain Write.
+    static func notesLaneWrite(
+        _ context: NotesWriteContext, dryRun: Bool, scopeLevel: String = "rw", warmsUp: Bool = true,
+        forwarded: @escaping (CallerHandoff) throws -> [String] = { $0.arguments }, body: @escaping Body
+    ) -> CommandRoute {
+        let descriptor = CobbleNotesDomain.descriptor
+        var route = CommandRoute.write(to: descriptor, dryRun: dryRun, body)
+        route.scopeLevel = scopeLevel
         route.allowsAccountScopedEnumeration = true
         route.delegatesAccountScopeToDomain = true
         route.callerHandoff = { call in
             do {
                 let arguments = try forwarded(call)
-                if !dryRun {
+                if !dryRun, warmsUp {
                     let prepared = try await call.send(["notes", "prepare-write"], .concurrent)
                     guard prepared.exitCode == 0 else { return prepared }
                 }
@@ -125,11 +136,27 @@ struct NotesCreate: CobbleCommand {
     @OptionGroup var content: NotesBodyOptions
     @Option(help: "Account alias or identifier.") var account: String?
     @Option(help: "Destination folder identifier, name, or path.") var folder: String?
+    @Flag(help: "Interpret body as Markdown via the opt-in Shortcuts bridge.") var markdown = false
     @Flag(help: "Preview this write.") var dryRun = false
 
+    func validate() throws {
+        if markdown, content.htmlFile != nil || content.htmlBody != nil {
+            throw ValidationError("Supply Markdown as plain text, not HTML.")
+        }
+    }
+
     var route: CommandRoute {
-        .notesWrite(.init(operation: "create", folder: folder, title: content.title),
-                    dryRun: dryRun, forwarded: forwarded, execute: execute)
+        let context = NotesWriteContext(operation: "create", folder: folder, title: content.title)
+        guard markdown else {
+            return .notesWrite(context, dryRun: dryRun, forwarded: forwarded, execute: execute)
+        }
+        return .notesRich(context, dryRun: dryRun, forwarded: forwarded) { bridge, _ in
+            try content.requireInlineBody()
+            return try await renderPage(bridge.createMarkdown(.init(
+                title: content.title, body: content.body, markdown: true, account: account, folder: folder,
+                dryRun: dryRun
+            )))
+        }
     }
 
     func forwarded(_ call: CallerHandoff) throws -> [String] {
@@ -137,6 +164,7 @@ struct NotesCreate: CobbleCommand {
         var args = ["notes", "create"]
         if let account { args.append("--account=" + account) }
         if let folder { args.append("--folder=" + folder) }
+        if markdown { args.append("--markdown") }
         if dryRun { args.append("--dry-run") }
         return try content.forwardFiles(args, cwd: call.callerCwd)
     }

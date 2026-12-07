@@ -256,6 +256,13 @@ private struct NotesBodyRenderer {
         let run = segment.run
         if let identifier = run.attachmentID {
             output.openLink = nil
+            // A hashtag run that spells its tag out proves the Note Tag even without its inline attachment row.
+            if run.attachmentUTI == NotesSQLiteReader.hashtagUTI, hashtags[identifier] == nil {
+                let spelled = NotesMarkdownRenderer.normalizedTag(
+                    segment.text.replacingOccurrences(of: "\u{FFFC}", with: "")
+                )
+                if !spelled.isEmpty, !inlineHashtags.contains(spelled) { inlineHashtags.append(spelled) }
+            }
             for character in segment.text {
                 if character == "\u{FFFC}" {
                     appendAttachment(identifier, into: &output)
