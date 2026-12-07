@@ -29,7 +29,7 @@ public struct StagedAudio: Sendable, Equatable {
 public enum MediaAudioDecoder {
     /// Common audio and video extensions decoded natively by macOS `AVAssetReader` (not enforced as a rigid gate).
     public static let supportedExtensions: Set<String> = [
-        "wav", "m4a", "qta", "caf", "mp3", "flac", "aac", "aif", "aiff", "mp4", "mov"
+        "wav", "m4a", "amr", "qta", "caf", "mp3", "flac", "aac", "aif", "aiff", "mp4", "mov"
     ]
 
     public static func withStagedPCM<T: Sendable>(
@@ -265,7 +265,7 @@ public enum MediaAudioDecoder {
             message: "Could not read a supported audio track from \(url.path).",
             exitCode: .usageError,
             hint: "Use a readable audio or video file supported by macOS AVFoundation "
-                + "(such as WAV, M4A, MP3, FLAC, CAF, QTA, MP4, or MOV)."
+                + "(such as WAV, M4A, AMR, MP3, FLAC, CAF, QTA, MP4, or MOV)."
         )
     }
 

@@ -282,6 +282,7 @@ extension SchemaCatalog {
         var properties: [String: JSONValue] = [
             "file": SchemaBuilder.string(),
             "memoId": SchemaBuilder.string(),
+            "voicemailId": SchemaBuilder.string(),
             "title": SchemaBuilder.string(),
             "text": SchemaBuilder.string(),
             "duration": SchemaBuilder.number(),

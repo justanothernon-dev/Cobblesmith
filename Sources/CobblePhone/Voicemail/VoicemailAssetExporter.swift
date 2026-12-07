@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SmithCore
 
@@ -38,7 +39,89 @@ public struct VoicemailAssetExporter: Sendable {
     }
 
     public func export(id: String, to destination: URL) throws -> VoicemailExportReceipt {
-        _ = (id, destination)
-        throw SmithError(code: "unimplemented", message: "VoicemailAssetExporter is not yet implemented.")
+        try VoicemailAssetPath.withAsset(
+            id: id, dataStoreURL: dataStoreURL, environment: environment, executionMode: executionMode
+        ) { asset in
+            let target = try targetURL(destination, filename: "\(asset.id).\(asset.fileType)")
+            let bytes = try publish(asset, to: target)
+            return VoicemailExportReceipt(
+                id: asset.id, saved: target.path, bytes: bytes, mimeType: asset.mimeType, fileType: asset.fileType
+            )
+        }
+    }
+
+    private static let pathPolicy = SmithPathSafetyErrorPolicy(
+        invalidPath: { PhoneErrors.usageError($0) },
+        protectedPath: { _ in PhoneErrors.protectedOutputPath() }
+    )
+
+    private static let publishPolicy = SmithPublishErrorPolicy(
+        destinationExists: { _ in PhoneErrors.overwriteRefused() },
+        protectedTarget: { _ in PhoneErrors.protectedOutputPath() },
+        publishFailed: SmithPublishErrorPolicy.standard.publishFailed,
+        rollbackFailed: SmithPublishErrorPolicy.standard.rollbackFailed
+    )
+
+    private func targetURL(_ destination: URL, filename: String) throws -> URL {
+        let path = destination.path
+        guard destination.isFileURL, !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !path.contains("\0"), !path.split(separator: "/").contains("..") else {
+            throw PhoneErrors.usageError("Choose a direct local path for the Voicemail export.")
+        }
+        let context = SmithPathValidationContext(
+            homeDirectories: [homeDirectoryURL] + SmithPathSafety.liveHomes(),
+            additionalProtectedRoots: [dataStoreURL], policy: Self.pathPolicy
+        )
+        // Inspect the lexical path before validation can resolve a link to an otherwise safe directory.
+        let type = try Self.entryType(at: path)
+        try SmithPathSafety.validateDestinationURL(destination, context: context)
+        let target = type == S_IFDIR ? destination.appendingPathComponent(filename, isDirectory: false) : destination
+        return try SmithPathSafety.validatedOutputFile(target.path, context: context)
+    }
+
+    private static func entryType(at path: String) throws -> mode_t? {
+        var current = ""
+        var type = mode_t(S_IFDIR)
+        for component in SmithPathSafety.canonicalComponents(forPath: path) {
+            guard type == S_IFDIR else { throw PhoneErrors.protectedOutputPath() }
+            current += "/" + component
+            var info = stat()
+            guard lstat(current, &info) == 0 else {
+                if errno == ENOENT { return nil }
+                throw PhoneErrors.protectedOutputPath()
+            }
+            type = info.st_mode & S_IFMT
+            guard type != S_IFLNK else { throw PhoneErrors.protectedOutputPath() }
+        }
+        return type
+    }
+
+    private func publish(_ asset: VoicemailAssetPath.Asset, to target: URL) throws -> Int {
+        let parent = target.deletingLastPathComponent()
+        let directory = try SmithPathSafety.openOutputDirectory(
+            parent, createIntermediate: true, policy: Self.pathPolicy
+        )
+        defer { close(directory) }
+        var existing = stat()
+        if fstatat(directory, target.lastPathComponent, &existing, AT_SYMLINK_NOFOLLOW) == 0 {
+            guard existing.st_mode & S_IFMT == S_IFREG else { throw PhoneErrors.protectedOutputPath() }
+            throw PhoneErrors.overwriteRefused()
+        }
+        guard errno == ENOENT else { throw PhoneErrors.protectedOutputPath() }
+
+        let temp = parent.appendingPathComponent(".cobble-export-\(UUID()).tmp", isDirectory: false)
+        let descriptor = openat(directory, temp.lastPathComponent, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw Self.publishPolicy.publishFailed(String(cString: strerror(errno))) }
+        defer { _ = unlinkat(directory, temp.lastPathComponent, 0) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        let bytes = try asset.copy(to: handle)
+        try handle.synchronize()
+        try handle.close()
+        try SmithPublishedFile.publishAll(
+            [.init(temp: temp, destination: target)],
+            context: .init(directory: parent, outputFD: directory, scratch: parent, overwrite: false,
+                           policy: Self.publishPolicy)
+        )
+        return bytes
     }
 }

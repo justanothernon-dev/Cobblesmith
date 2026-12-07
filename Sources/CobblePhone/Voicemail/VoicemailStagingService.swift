@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SmithCore
 
@@ -40,7 +41,29 @@ public struct VoicemailStagingService: Sendable {
         id: String,
         temporaryRoot: URL = FileManager.default.temporaryDirectory
     ) throws -> StagedVoicemail {
-        _ = (id, temporaryRoot)
-        throw SmithError(code: "unimplemented", message: "VoicemailStagingService is not yet implemented.")
+        try VoicemailAssetPath.withAsset(
+            id: id, dataStoreURL: dataStoreURL, environment: environment, executionMode: executionMode
+        ) { asset in
+            let directory = temporaryRoot.appendingPathComponent(Self.directoryPrefix + UUID().uuidString,
+                                                                 isDirectory: true)
+            guard mkdir(directory.path, 0o700) == 0 else { throw Self.stagingError() }
+            do {
+                let file = directory.appendingPathComponent("\(asset.id).\(asset.fileType)")
+                let descriptor = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+                guard descriptor >= 0 else { throw Self.stagingError() }
+                let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+                _ = try asset.copy(to: output)
+                try output.close()
+                return StagedVoicemail(id: asset.id, stagedPath: file.path, tempDir: directory.path,
+                                       fileType: asset.fileType, mimeType: asset.mimeType)
+            } catch {
+                try FileManager.default.removeItem(at: directory)
+                throw error
+            }
+        }
+    }
+
+    private static func stagingError() -> SmithError {
+        SmithError(code: "voicemail_stage_failed", message: "Could not create a private Voicemail staging file.")
     }
 }

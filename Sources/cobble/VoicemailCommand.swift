@@ -8,7 +8,7 @@ struct VoicemailCLI: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "voicemail",
         abstract: "Read macOS Voicemails and Apple Embedded Transcripts passively through the Permission Host.",
-        subcommands: [List.self, Search.self, Get.self, Transcript.self]
+        subcommands: [List.self, Search.self, Get.self, Transcript.self, Export.self, Stage.self]
     )
 
     @OptionGroup var options: CobbleOptions
@@ -168,6 +168,46 @@ struct VoicemailCLI: CobbleCommand {
                 let service = VoicemailCLI.service(mode: mode, environment: environment, host: host)
                 let view = viewOptions.view ?? Self.defaultView
                 return try renderPage(service.transcript(id: id, view: view, wrapUntrusted: wrapUntrusted))
+            }
+        }
+    }
+}
+
+extension VoicemailCLI {
+    struct Export: CobbleCommand {
+        static let configuration = CommandConfiguration(abstract: "Export a downloaded Voicemail audio file.")
+        static let defaultView: OutputView = .summary
+
+        @Argument(help: "Voicemail UUID.") var id: String
+        @Option(help: "Destination file or existing directory.") var out: String
+        @OptionGroup var viewOptions: CobbleViewOptions
+        @OptionGroup var options: CobbleOptions
+
+        var route: CommandRoute {
+            .host { mode, environment, host in
+                guard !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !out.contains("\0"), !out.split(separator: "/").contains("..") else {
+                    throw SmithPathSafetyErrorPolicy.standard.invalidPath("Export needs a direct destination path.")
+                }
+                let path = WarmHostInvocation.resolvePath(out, host: host)
+                let exporter = VoicemailAssetExporter(environment: environment, executionMode: mode)
+                let receipt = try exporter.export(id: id, to: URL(fileURLWithPath: path))
+                return try renderPage(SmithPage(extras: PhoneOutcomeExtras(), results: [receipt]))
+            }
+        }
+    }
+
+    struct Stage: CobbleCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Stage Voicemail audio for transcription.", shouldDisplay: false
+        )
+        @Argument(help: "Voicemail UUID.") var id: String
+        @OptionGroup var options: CobbleOptions
+
+        var route: CommandRoute {
+            .host { mode, environment, _ in
+                let service = VoicemailStagingService(environment: environment, executionMode: mode)
+                return try renderPage(SmithPage(results: [service.stage(id: id)]))
             }
         }
     }
