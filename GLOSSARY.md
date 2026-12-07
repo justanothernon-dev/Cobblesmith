@@ -37,7 +37,7 @@ A write that reached an Apple app or system store whose final state could not be
 _Avoid_: Failed send, retryable error
 
 **Handle**:
-A raw phone number or email address used to address a person in Apple Messages or Apple Mail before **Contact Resolution**.
+A raw phone number or email address used to address a person in Apple Messages, Apple Mail, Phone, or FaceTime before **Contact Resolution**.
 _Avoid_: Address, raw sender
 
 ## Messages
@@ -169,6 +169,12 @@ _Avoid_: From address, raw sender, author
 **Recipient**:
 A **Handle** an **Email** is addressed to in its To, Cc, or Bcc fields.
 _Avoid_: Address, participant, contact
+
+## Phone
+
+**Call**:
+A cellular, FaceTime Audio, or FaceTime Video call record in macOS Call History (`ZCALLRECORD`), identified by its `ZUNIQUE_ID` string when present (or a local-only `pk-<n>` fallback excluded from cross-device indexing) and carrying direction (`incoming`, `outgoing`, or `missed`), duration, timestamp, service, and one or more remote **Handles**.
+_Avoid_: Call log entry, recent
 
 ## Local ML Runtime
 
