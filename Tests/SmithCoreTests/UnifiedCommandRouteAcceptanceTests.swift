@@ -56,7 +56,7 @@ struct UnifiedCommandRouteAcceptanceTests {
         let root = cliDir.deletingLastPathComponent()
         for file in [
             "CobbleCalendar/CalendarDomainDescriptor.swift", "CobbleReminders/RemindersDomainDescriptor.swift",
-            "CobbleMessages/MessagesDomainDescriptor.swift"
+            "CobbleMessages/MessagesDomainDescriptor.swift", "CobbleScreen/ScreenDomainDescriptor.swift"
         ] {
             let text = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
             #expect(text.contains("makeWarmService:"), "\(file) builds no warm service")

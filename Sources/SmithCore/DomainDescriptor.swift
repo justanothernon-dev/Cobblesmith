@@ -82,17 +82,21 @@ public struct DomainHostHooks: Sendable {
     public var onConfigReload: (@Sendable (SmithConfig, _ warmService: (any Sendable)?) -> Void)?
     /// Runs in the caller after a verified force-stop, when the host could not dispose itself.
     public var onForceCleanup: (@Sendable () throws -> Void)?
+    /// A cached, nonblocking indication that a warm service is still doing work with no request in flight.
+    public var hasActiveBackgroundWork: (@Sendable (_ warmService: (any Sendable)?) -> Bool)?
 
     public init(
         streamHandler: StreamHandler? = nil,
         onDispose: (@Sendable (_ warmService: (any Sendable)?) async throws -> Void)? = nil,
         onConfigReload: (@Sendable (SmithConfig, _ warmService: (any Sendable)?) -> Void)? = nil,
-        onForceCleanup: (@Sendable () throws -> Void)? = nil
+        onForceCleanup: (@Sendable () throws -> Void)? = nil,
+        hasActiveBackgroundWork: (@Sendable (_ warmService: (any Sendable)?) -> Bool)? = nil
     ) {
         self.streamHandler = streamHandler
         self.onDispose = onDispose
         self.onConfigReload = onConfigReload
         self.onForceCleanup = onForceCleanup
+        self.hasActiveBackgroundWork = hasActiveBackgroundWork
     }
 }
 

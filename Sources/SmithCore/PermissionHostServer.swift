@@ -31,6 +31,7 @@ public final class PermissionHostServer: @unchecked Sendable {
     private let stopDrainMilliseconds: Int
     private let onConfigReload: @Sendable (SmithConfig) -> Void
     private let onDispose: @Sendable () async throws -> Void
+    private let hasActiveBackgroundWork: @Sendable () -> Bool
     private let oneShotHandler: OneShotHandler
     private let streamHandler: StreamHandler?
     private let peerVerifier: any PeerCodeVerifier
@@ -54,6 +55,7 @@ public final class PermissionHostServer: @unchecked Sendable {
                 peerVerifier: any PeerCodeVerifier = LivePeerCodeVerifier(),
                 onDispose: @escaping @Sendable () async throws -> Void = {},
                 onConfigReload: @escaping @Sendable (SmithConfig) -> Void = { _ in },
+                hasActiveBackgroundWork: @escaping @Sendable () -> Bool = { false },
                 scopeResolver: ScopeResolver? = nil,
                 oneShotHandler: @escaping OneShotHandler, streamHandler: StreamHandler? = nil) {
         self.paths = paths
@@ -63,6 +65,7 @@ public final class PermissionHostServer: @unchecked Sendable {
         self.stopDrainMilliseconds = max(0, stopDrainMilliseconds)
         self.onConfigReload = onConfigReload
         self.onDispose = onDispose
+        self.hasActiveBackgroundWork = hasActiveBackgroundWork
         self.oneShotHandler = oneShotHandler
         self.streamHandler = streamHandler
         self.peerVerifier = peerVerifier

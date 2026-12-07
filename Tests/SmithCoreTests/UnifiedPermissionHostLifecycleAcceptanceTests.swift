@@ -2,6 +2,7 @@ import SmithTestSupport
 import Foundation
 import SmithCore
 import Testing
+import os
 
 @Suite("Unified Warm Permission Host Lifecycle Acceptance")
 struct UnifiedHostLifecycleAcceptanceTests {
@@ -149,6 +150,30 @@ struct UnifiedHostLifecycleAcceptanceTests {
         #expect(try await HostTestFixture.waitUntil(timeout: .seconds(3)) {
             (try? reloadClient.isListening()) == false
         })
+    }
+
+    @Test("S-08 active warm background work survives the host idle deadline")
+    func warmBackgroundWorkSurvivesIdleDeadline() async throws {
+        let directory = try HostTestFixture.makeShortDir(prefix: "work")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let paths = HostTestFixture.paths(in: directory)
+        let config = directory.appendingPathComponent("config.json")
+        try Data(#"{"hostIdleTimeout":"0s"}"#.utf8).write(to: config)
+        let active = OSAllocatedUnfairLock(initialState: true)
+        let server = PermissionHostServer(
+            paths: paths, configURL: config, buildCommit: "warm-work-fixture",
+            hasActiveBackgroundWork: { active.withLock { $0 } },
+            oneShotHandler: { _, _ in PermissionHostWireResponse(exitCode: 0, stdout: Data()) }
+        )
+        try server.start()
+        let client = PermissionHostClient(paths: paths, buildCommit: "warm-work-fixture")
+        _ = try await client.sendOneShot(HostTestFixture.readRequest(commit: "warm-work-fixture", cwd: directory.path))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try client.isListening())
+
+        active.withLock { $0 = false }
+        #expect(try await HostTestFixture.waitUntil(timeout: .seconds(3)) { (try? client.isListening()) == false })
+        await server.stop()
     }
 
     @Test("Top-level cobble stop-host and hidden cobble serve-host manage the unified socket lifecycle")
