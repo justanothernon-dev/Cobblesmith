@@ -18,6 +18,9 @@ extension SchemaCatalog {
                 defaultView: Transcribe.defaultView,
                 build: transcribeSchema
             ),
+            SchemaTargetDescriptor(id: "photos.score", kind: "command", title: "cobble photos score Output") {
+                photosScoreSchema()
+            },
             SchemaTargetDescriptor(id: "ml.warm", kind: "command", title: "cobble ml warm Output") {
                 mlWarmSchema()
             },
@@ -25,6 +28,29 @@ extension SchemaCatalog {
                 mlPruneSchema()
             }
         ]
+    }
+
+    /// Read-only Label Scores from `cobble photos score`, one per Media Asset and label.
+    private static func photosScoreSchema() -> JSONValue {
+        SchemaBuilder.listResponse(
+            id: "photos.score",
+            title: "cobble photos score Output",
+            description: "Read-only SigLIP 2 Label Scores, one per Media Asset and label at or above --threshold.",
+            item: SchemaBuilder.object(
+                properties: [
+                    "mediaAssetId": SchemaBuilder.string("Media Asset UUID."),
+                    "label": SchemaBuilder.string("The label as passed to --labels, trimmed."),
+                    "score": SchemaBuilder.number("SigLIP 2 probability between 0 and 1."),
+                    "degraded": SchemaBuilder.boolean(
+                        "Scored from a low-resolution local thumbnail; omitted when false.", defaultFalse: true
+                    ),
+                    "modelRevision": SchemaBuilder.string("Short pinned revision of the SigLIP 2 model."),
+                    "labelSetHash": SchemaBuilder.string("SHA-256 of the sorted, normalized label set.")
+                ],
+                required: ["mediaAssetId", "label", "score", "modelRevision", "labelSetHash"],
+                additionalProperties: .bool(false)
+            )
+        )
     }
 
     /// The flat receipt `cobble ml warm` forwards from `cobble-ml`.
