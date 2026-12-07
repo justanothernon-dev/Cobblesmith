@@ -90,7 +90,7 @@ public enum SmithPathSafety {
     ]
 
     public static func canonicalComponents(forPath rawPath: String) -> [String] {
-        var components = rawPath.split(separator: "/").filter { $0 != "." }.map(String.init)
+        var components = foldLexicalSegments(rawPath.split(separator: "/").map(String.init))
         if components.prefix(3).map({ $0.lowercased() }) == ["system", "volumes", "data"] {
             components.removeFirst(3)
         }
@@ -98,6 +98,10 @@ public enum SmithPathSafety {
             components.replaceSubrange(0..<1, with: ["private", first])
         }
         return components
+    }
+
+    private static func rawSegments(forPath rawPath: String) -> [String] {
+        rawPath.split(separator: "/").map(String.init)
     }
 
     private static func foldLexicalSegments(_ components: [String]) -> [String] {
@@ -113,8 +117,7 @@ public enum SmithPathSafety {
     }
 
     static func canonicalURL(_ url: URL) -> URL {
-        let folded = foldLexicalSegments(canonicalComponents(forPath: url.path))
-        return URL(fileURLWithPath: "/" + folded.joined(separator: "/"))
+        URL(fileURLWithPath: "/" + canonicalComponents(forPath: url.path).joined(separator: "/"))
     }
 
     public static func resolvingExistingPrefix(_ url: URL) -> URL {
@@ -127,7 +130,7 @@ public enum SmithPathSafety {
         _ url: URL, followDangling: Bool = true, onSymlinkLimit: (String) -> SmithError
     ) throws -> URL {
         var walker = PathResolutionWalker(
-            queue: canonicalComponents(forPath: url.path),
+            queue: rawSegments(forPath: url.path),
             followDangling: followDangling,
             originPath: url.path
         )
@@ -153,7 +156,7 @@ public enum SmithPathSafety {
         guard destination.isFileURL, !destination.path.contains("\0") else {
             throw context.policy.invalidPath("Export needs a local file path.")
         }
-        let rawComponents = canonicalComponents(forPath: destination.path)
+        let rawComponents = rawSegments(forPath: destination.path)
         let lexical = canonicalURL(destination)
         let resolved = try resolvedPath(destination, onSymlinkLimit: context.policy.invalidPath)
         let parentURL = URL(fileURLWithPath: "/" + Array(rawComponents.dropLast()).joined(separator: "/"))
@@ -303,7 +306,8 @@ private struct PathResolutionWalker {
             }
             try stepExisting(segment, onSymlinkLimit: onSymlinkLimit)
         }
-        return URL(fileURLWithPath: "/" + (resolved + missing).joined(separator: "/"))
+        let combined = "/" + (resolved + missing).joined(separator: "/")
+        return URL(fileURLWithPath: "/" + SmithPathSafety.canonicalComponents(forPath: combined).joined(separator: "/"))
     }
 
     private mutating func stepExisting(_ segment: String, onSymlinkLimit: (String) -> SmithError) throws {
@@ -322,7 +326,7 @@ private struct PathResolutionWalker {
         }
         if let physical = realpath(candidate, nil) {
             defer { free(physical) }
-            resolved = SmithPathSafety.canonicalComponents(forPath: String(cString: physical))
+            resolved = String(cString: physical).split(separator: "/").map(String.init)
         } else {
             resolved.append(segment)
         }
@@ -336,7 +340,7 @@ private struct PathResolutionWalker {
         if !followDangling {
             if let physical = realpath(candidate, nil) {
                 defer { free(physical) }
-                resolved = SmithPathSafety.canonicalComponents(forPath: String(cString: physical))
+                resolved = String(cString: physical).split(separator: "/").map(String.init)
             } else if errno == ELOOP {
                 throw onSymlinkLimit("Refusing destination with excessive symlink depth at \(originPath).")
             } else {
@@ -354,7 +358,7 @@ private struct PathResolutionWalker {
         }
         if target.hasPrefix("/") {
             resolved.removeAll()
-            queue = SmithPathSafety.canonicalComponents(forPath: target) + queue
+            queue = target.split(separator: "/").map(String.init) + queue
         } else {
             queue = target.split(separator: "/").map(String.init) + queue
         }
