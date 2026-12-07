@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 360" width="880" height="360" role="img" aria-labelledby="maps-title maps-desc">
+  <title id="maps-title">CobbleMaps architecture: three outbound lanes from the caller's process</title>
+  <desc id="maps-desc">cobble maps runs every command inside the caller's process with no Permission Host and no macOS privacy prompt. Scope Tokens gate the free maps:r rung, which reaches Apple MapKit and the keyless NYC MTA feeds through an owner-only cache, and the maps:paid rung, which sends GOOGLE_ROUTES_API_KEY from the caller's environment to Google Routes. Every HTTPS request passes a compiled allowlist with zero redirects.</desc>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+      --apple: #0284c7;
+      --apple-bg: #f0f9ff;
+      --apple-border: #7dd3fc;
+      --mta: #059669;
+      --mta-bg: #ecfdf5;
+      --mta-border: #6ee7b7;
+      --paid: #b45309;
+      --paid-bg: #fffbeb;
+      --paid-border: #fcd34d;
+      --code-bg: #f1f5f9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --border: #334155;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --apple: #38bdf8;
+        --apple-bg: #0c4a6e;
+        --apple-border: #0284c7;
+        --mta: #34d399;
+        --mta-bg: #064e3b;
+        --mta-border: #059669;
+        --paid: #fbbf24;
+        --paid-bg: #451a03;
+        --paid-border: #b45309;
+        --code-bg: #020617;
+      }
+    }
+    .canvas { fill: var(--bg); rx: 12px; }
+    .box { fill: var(--card); stroke: var(--border); stroke-width: 1.5; rx: 8px; }
+    .apple-box { fill: var(--apple-bg); stroke: var(--apple-border); stroke-width: 1.75; rx: 10px; }
+    .mta-box { fill: var(--mta-bg); stroke: var(--mta-border); stroke-width: 1.75; rx: 10px; }
+    .paid-box { fill: var(--paid-bg); stroke: var(--paid-border); stroke-width: 1.75; rx: 10px; }
+    .pill { fill: var(--code-bg); stroke: var(--border); stroke-width: 1; rx: 5px; }
+    .label { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--text); font-size: 13px; font-weight: 600; }
+    .sub { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--muted); font-size: 11.5px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: var(--text); font-size: 10.5px; }
+    .lane-apple { stroke: var(--apple); stroke-width: 2; fill: none; }
+    .lane-mta { stroke: var(--mta); stroke-width: 2; fill: none; }
+    .lane-paid { stroke: var(--paid); stroke-width: 2; fill: none; }
+    .packet-apple { fill: var(--apple); }
+    .packet-mta { fill: var(--mta); }
+    .packet-paid { fill: var(--paid); }
+    @keyframes flowApple {
+      0%, 5% { transform: translate(300px, 74px); opacity: 0; }
+      15% { opacity: 1; }
+      75% { transform: translate(604px, 74px); opacity: 1; }
+      85%, 100% { transform: translate(604px, 74px); opacity: 0; }
+    }
+    @keyframes flowMTA {
+      0%, 20% { transform: translate(300px, 180px); opacity: 0; }
+      30% { opacity: 1; }
+      85% { transform: translate(604px, 180px); opacity: 1; }
+      95%, 100% { transform: translate(604px, 180px); opacity: 0; }
+    }
+    @keyframes flowPaid {
+      0%, 35% { transform: translate(300px, 286px); opacity: 0; }
+      45% { opacity: 1; }
+      90% { transform: translate(604px, 286px); opacity: 1; }
+      100% { transform: translate(604px, 286px); opacity: 0; }
+    }
+    .anim-apple { animation: flowApple 6s ease-in-out infinite; }
+    .anim-mta { animation: flowMTA 6s ease-in-out infinite; }
+    .anim-paid { animation: flowPaid 6s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .anim-apple, .anim-mta, .anim-paid { animation: none; opacity: 0; }
+    }
+  </style>
+
+  <defs>
+    <marker id="arrow-apple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--apple)" />
+    </marker>
+    <marker id="arrow-mta" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--mta)" />
+    </marker>
+    <marker id="arrow-paid" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--paid)" />
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="880" height="360" class="canvas" />
+
+  <!-- Caller process -->
+  <rect x="24" y="24" width="224" height="312" class="box" />
+  <text x="38" y="50" class="label">cobble maps</text>
+  <text x="38" y="68" class="sub">Caller process · no Permission Host</text>
+
+  <rect x="38" y="82" width="196" height="76" class="pill" />
+  <text x="48" y="100" class="mono">search · place</text>
+  <text x="48" y="116" class="mono">geocode · reverse</text>
+  <text x="48" y="132" class="mono">directions · eta</text>
+  <text x="48" y="148" class="mono">snapshot · look-around</text>
+
+  <rect x="38" y="166" width="196" height="44" class="pill" />
+  <text x="48" y="184" class="mono">mta arrivals · alerts</text>
+  <text x="48" y="201" class="sub">Scope Token maps:r</text>
+
+  <rect x="38" y="218" width="196" height="62" class="pill" />
+  <text x="48" y="237" class="mono">transit</text>
+  <text x="48" y="254" class="sub">Scope Token maps:paid</text>
+  <text x="48" y="270" class="sub">Key from caller env only</text>
+
+  <text x="38" y="304" class="sub">Depends on SmithCore only</text>
+  <text x="38" y="322" class="sub">No macOS privacy prompt</text>
+
+  <!-- Middle: runtime boundaries -->
+  <rect x="300" y="24" width="260" height="100" class="apple-box" />
+  <text x="314" y="48" class="label">Apple MapKit (free, no key)</text>
+  <text x="314" y="68" class="sub">MKLocalSearch · MKGeocodingRequest</text>
+  <text x="314" y="86" class="sub">MKDirections · ETA incl. transit duration</text>
+  <text x="314" y="104" class="sub">Snapshotter · Look Around · 15 s AsyncTimeout</text>
+
+  <rect x="300" y="132" width="260" height="100" class="mta-box" />
+  <text x="314" y="156" class="label">MTA feeds (keyless)</text>
+  <text x="314" y="176" class="sub">GTFS-RT protobuf · depth cap 8</text>
+  <text x="314" y="194" class="sub">Streaming ZIP static index · CRC-32 · caps</text>
+  <text x="314" y="212" class="sub">Owner-only cache: feeds 30 s · stops 7 d</text>
+
+  <rect x="300" y="240" width="260" height="96" class="paid-box" />
+  <text x="314" y="264" class="label">Google Routes v2 (opt-in, paid)</text>
+  <text x="314" y="284" class="sub">Essentials field mask only</text>
+  <text x="314" y="302" class="sub">Fixed error messages · key never echoed</text>
+  <text x="314" y="320" class="sub">Billing caps in Cloud Console</text>
+
+  <!-- Right: network edge -->
+  <rect x="614" y="24" width="242" height="312" class="box" />
+  <text x="630" y="50" class="label">HTTPS allowlist (ADR 0015)</text>
+  <text x="630" y="69" class="sub">Compiled URLs · zero redirects</text>
+  <text x="630" y="96" class="mono">Apple Maps services</text>
+  <text x="630" y="113" class="sub">via MapKit framework</text>
+  <text x="630" y="166" class="mono">api-endpoint.mta.info</text>
+  <text x="630" y="183" class="mono">rrgtfsfeeds.s3.amazonaws.com</text>
+  <text x="630" y="200" class="sub">4 MiB feed · 16 MiB archive caps</text>
+  <text x="630" y="276" class="mono">routes.googleapis.com</text>
+  <text x="630" y="293" class="sub">2 MiB response cap · 15 s timeout</text>
+
+  <!-- Lanes -->
+  <line x1="234" y1="120" x2="298" y2="74" class="lane-apple" marker-end="url(#arrow-apple)" />
+  <line x1="560" y1="74" x2="612" y2="74" class="lane-apple" marker-end="url(#arrow-apple)" />
+  <line x1="234" y1="188" x2="298" y2="180" class="lane-mta" marker-end="url(#arrow-mta)" />
+  <line x1="560" y1="180" x2="612" y2="180" class="lane-mta" marker-end="url(#arrow-mta)" />
+  <line x1="234" y1="250" x2="298" y2="286" class="lane-paid" marker-end="url(#arrow-paid)" />
+  <line x1="560" y1="286" x2="612" y2="286" class="lane-paid" marker-end="url(#arrow-paid)" />
+
+  <!-- Animated flow packets -->
+  <circle cx="0" cy="0" r="4" class="packet-apple anim-apple" />
+  <circle cx="0" cy="0" r="4" class="packet-mta anim-mta" />
+  <circle cx="0" cy="0" r="4" class="packet-paid anim-paid" />
+</svg>

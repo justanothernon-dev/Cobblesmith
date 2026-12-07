@@ -112,28 +112,28 @@ let targets: [Target] = [
     ),
     .target(
         name: "CobbleCalendar",
-        dependencies: [
-            "SmithCore",
-            "SmithIdentity"
-        ],
+        dependencies: ["SmithCore", "SmithIdentity"],
         plugins: lint
     ),
     .target(
         name: "CobbleContacts",
-        dependencies: [
-            "SmithCore",
-            "SmithIdentity"
-        ],
+        dependencies: ["SmithCore", "SmithIdentity"],
         plugins: lint
     ),
     .target(
         name: "CReminderKit",
         publicHeadersPath: "include",
-        cSettings: [
-            .headerSearchPath("Internal"),
-            .unsafeFlags(["-fobjc-arc-exceptions"])
-        ],
+        cSettings: [.headerSearchPath("Internal"), .unsafeFlags(["-fobjc-arc-exceptions"])],
         linkerSettings: [.linkedFramework("Foundation")]
+    ),
+    .target(
+        name: "CobbleMaps",
+        dependencies: ["SmithCore"],
+        linkerSettings: [
+            .linkedFramework("MapKit"), .linkedFramework("CoreLocation"),
+            .linkedFramework("AppKit"), .linkedFramework("ImageIO")
+        ],
+        plugins: lint
     ),
     .target(
         name: "CobbleReminders",
@@ -145,17 +145,14 @@ let targets: [Target] = [
         ],
         linkerSettings: [
             .linkedFramework("EventKit"),
+            .linkedFramework("MapKit"),
             .linkedFramework("CoreLocation")
         ],
         plugins: lint
     ),
     .target(
         name: "CobblePhotos",
-        dependencies: [
-            "SmithCore",
-            "SmithSQLite",
-            "SmithSubprocess"
-        ],
+        dependencies: ["SmithCore", "SmithSQLite", "SmithSubprocess"],
         plugins: lint
     ),
     .target(
@@ -167,10 +164,7 @@ let targets: [Target] = [
     .target(
         name: "CNotesScriptingBridge",
         publicHeadersPath: "include",
-        cSettings: [
-            .headerSearchPath("Internal"),
-            .unsafeFlags(["-fobjc-arc-exceptions"])
-        ],
+        cSettings: [.headerSearchPath("Internal"), .unsafeFlags(["-fobjc-arc-exceptions"])],
         linkerSettings: [
             .linkedFramework("ScriptingBridge"),
             .linkedFramework("AppKit")
@@ -213,6 +207,7 @@ let targets: [Target] = [
             "CobbleCalendar",
             "CobbleContacts",
             "CobbleReminders",
+            "CobbleMaps",
             "CobblePhotos",
             "CobbleNotes",
             "CobblePhone",
@@ -314,10 +309,16 @@ let targets: [Target] = [
         plugins: lint
     ),
     .testTarget(
+        name: "CobbleMapsTests",
+        dependencies: ["CobbleMaps", "SmithCore", "SmithTestSupport"],
+        plugins: lint
+    ),
+    .testTarget(
         name: "CobbleSchemaContractTests",
         dependencies: [
             "SmithCore", "SmithIdentity", "SmithVision", "CobbleCalendar", "CobbleContacts", "CobbleMail",
-            "CobbleMessages", "CobbleNotes", "CobblePhone", "CobblePhotos", "CobbleReminders", "SmithTestSupport"
+            "CobbleMaps", "CobbleMessages", "CobbleNotes", "CobblePhone", "CobblePhotos", "CobbleReminders",
+            "SmithTestSupport"
         ],
         exclude: ["Fixtures"],
         plugins: lint
@@ -356,6 +357,7 @@ let package = Package(
         .library(name: "SmithCore", targets: ["SmithCore"]),
         .library(name: "SmithSQLite", targets: ["SmithSQLite"]),
         .library(name: "SmithIdentity", targets: ["SmithIdentity"]),
+        .library(name: "CobbleMaps", targets: ["CobbleMaps"]),
         .library(name: "CobbleMail", targets: ["CobbleMail"]),
         .library(name: "CobbleMessages", targets: ["CobbleMessages"]),
         .library(name: "SmithMLContract", targets: ["SmithMLContract"]),

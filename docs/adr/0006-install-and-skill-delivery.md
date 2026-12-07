@@ -30,3 +30,4 @@ Cobblesmith's `cobble` runs inside a `Cobblesmith.app` permission host, and macO
 - Raised installer preflight prerequisites to macOS 27, the macOS 27 SDK, and Swift 6.4 or later ([ADR 0009](./0009-macos-27-deployment-floor.md)).
 - 2026-12-07: [ADR 0014](0014-split-notes-between-sqlite-reads-and-public-notes-writes.md) adds the `notes` Shipped Skill (`skills/notes/`), replacing the standalone vendor `apple-notes-mcp` plugin and skill. The installer never auto-installs the optional Notes helper Shortcut (`cobble notes shortcuts install` stays explicit and interactive).
 - 2026-12-07: Added `skills/phone/` (CobblePhone Call History) to the Shipped Skills both install routes deliver.
+- Added `maps` (`skills/maps/SKILL.md`) to the Shipped Skills both install routes deliver.

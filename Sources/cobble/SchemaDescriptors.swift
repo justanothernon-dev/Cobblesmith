@@ -4,7 +4,8 @@ import SmithCore
 enum SchemaCatalog {
     static let allTargets: [SchemaTargetDescriptor] =
         configAndCoreTargets + messagesTargets + calendarAndContactsTargets
-        + remindersTargets + photosTargets + memosAndTranscribeTargets + mailTargets + notesTargets
+        + mapsTargets + remindersTargets + photosTargets + memosAndTranscribeTargets + mailTargets
+        + notesTargets
         + callsTargets + voicemailTargets
 
     private static let targetsByID: [String: SchemaTargetDescriptor] = Dictionary(

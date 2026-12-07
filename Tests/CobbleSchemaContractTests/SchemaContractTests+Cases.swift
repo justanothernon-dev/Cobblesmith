@@ -1,6 +1,7 @@
 import CobbleCalendar
 import CobbleContacts
 @testable import CobbleMail
+@testable import CobbleMaps
 import CobbleMessages
 import CobblePhotos
 import CobbleReminders
@@ -84,9 +85,7 @@ extension SchemaContractTests {
             #"{"conversationId":"c1","muted":false,"participants":[{"handle":"+14155550188"}],"pinned":false,"#
                 + #""timestamp":"2026-12-05T14:00:00Z","type":"conversation.updated","unread":true}"#
         },
-        Case(schema: ["mail", "search"], view: .summary) {
-            try SchemaFixtures.mailResponse(view: .summary)
-        },
+        Case(schema: ["mail", "search"], view: .summary) { try SchemaFixtures.mailResponse(view: .summary) },
         Case(schema: ["mail", "search"], view: .full) {
             try SchemaFixtures.mailResponse(view: .full)
         },
@@ -184,19 +183,14 @@ extension SchemaContractTests {
         },
         Case(schema: ["photos", "duplicates"], view: .full) {
             let assets = PhotosSchemaFixtures.assets(view: .full)
-            return try PhotosSchemaFixtures.render(
-                [PhotosSchemaFixtures.group(assets, view: .full)], reclaimable: 42
-            )
+            return try PhotosSchemaFixtures.render([PhotosSchemaFixtures.group(assets, view: .full)], reclaimable: 42)
         },
         Case(schema: ["scope", "revoke"]) {
-            let page = SmithPage(results: [[
-                "name": JSONValue.string("agent-alpha"),
-                "revoked": .bool(true)
-            ]])
+            let page = SmithPage(results: [["name": JSONValue.string("agent-alpha"), "revoked": .bool(true)]])
             return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
         }
     ] + contactsCases + remindersCases + transcriptionCases + notesReadCases + notesWriteCases + notesRichCases
-        + callsCases + voicemailCases
+        + mapsCases + callsCases + voicemailCases
 }
 
 extension SchemaContractTests {
@@ -354,5 +348,52 @@ extension SchemaContractTests {
                 }
             }
         }
+    }
+}
+
+extension SchemaContractTests {
+    private static var mapsCases: [Case] {
+        let coordinate = MapCoordinate(lat: 42, lon: -72)
+        let endpoint = MapResolvedEndpoint(id: "sample-id", name: "Sample Cafe", coordinate: coordinate)
+        func place(full: Bool) -> MapPlace {
+            MapPlace(id: endpoint.id, name: endpoint.name, coordinate: coordinate, shortAddress: "12 Sample Street",
+                     cityWithContext: "Example City", category: "cafe", distanceMeters: 50,
+                     fullAddress: full ? "12 Sample Street, Example City" : nil, cityName: full ? "Example City" : nil,
+                     regionName: nil, regionCode: nil, phone: nil, url: nil, timeZone: nil,
+                     alternateIds: full ? ["alternate"] : nil)
+        }
+        func image(snapshot: Bool) -> MapImageReceipt {
+            MapImageReceipt(path: "/tmp/map", format: snapshot ? .jpeg : .png, widthPx: 800, heightPx: 600, bytes: 9200,
+                            center: coordinate, spanMeters: snapshot ? 800 : nil, style: snapshot ? .standard : nil)
+        }
+        let step = MapRouteStep(instruction: "Turn left", distanceMeters: 20, notice: nil, transportType: "walk")
+        let route = MapDirectionsResult(mode: .walk, origin: endpoint, destination: endpoint, name: "Sample route",
+                                        distanceMeters: 200, expectedTravelSeconds: 180, advisoryNotices: nil,
+                                        steps: [step])
+        let eta = MapETA(mode: .transit, origin: endpoint, destination: endpoint, distanceMeters: 200,
+                         expectedTravelSeconds: 180, expectedDepartureDate: Date(timeIntervalSince1970: 0),
+                         expectedArrivalDate: Date(timeIntervalSince1970: 180))
+        func fixture<Item: Encodable & Sendable>(_ verb: String, _ item: Item, view: OutputView? = nil) -> Case {
+            Case(schema: ["maps", verb], view: view) {
+                try #require(String(bytes: try SmithPage(results: [item]).renderOutcomePage().stdout, encoding: .utf8))
+            }
+        }
+        let arrivals = #"{"cacheAgeSeconds":4,"feedTimestamp":"2026-12-07T17:30:12Z","results":[{"arrivalTime":"#
+            + #""2026-12-07T17:33:00Z","assignedTrack":"7","direction":"inbound","minutesAway":3,"routeId":"1","#
+            + #""stopId":"102","stopName":"Sample Station","trainStatus":"On-Time","tripId":"sample-trip"}]}"#
+        let alerts = #"{"feedTimestamp":"2026-12-07T17:30:12Z","results":[{"activePeriods":[{"start":"#
+            + #""2026-12-07T17:00:00Z"}],"description":"Sample detail","descriptionTruncated":true,"#
+            + #""effect":"detour","header":"Sample header","id":"sample:1","lines":["A"]}]}"#
+        let trip = #"{"provider":"google_routes_v2","results":[{"departureTime":"2026-12-07T17:32:00Z","#
+            + #""destination":{"coordinate":{"lat":42,"lon":-72}},"distanceMeters":900,"durationSeconds":300,"#
+            + #""legs":[{"line":"A","mode":"subway","stopCount":2}],"origin":{"coordinate":{"lat":42,"lon":-72}}}]}"#
+        return [
+            Case(schema: ["maps", "mta", "arrivals"], view: .full) { arrivals },
+            Case(schema: ["maps", "mta", "alerts"], view: .full) { alerts }, Case(schema: ["maps", "transit"]) { trip },
+            fixture("search", place(full: false)), fixture("place", place(full: true)),
+            fixture("geocode", place(full: false)), fixture("reverse", place(full: false)),
+            fixture("directions", route, view: .full), fixture("eta", eta),
+            fixture("snapshot", image(snapshot: true)), fixture("look-around", image(snapshot: false))
+        ]
     }
 }
