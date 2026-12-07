@@ -98,6 +98,17 @@ public struct PermissionHostRequestContext: Sendable {
     public let callerInteractiveTTY: Bool
     public let scopeRule: ScopeDomainRule?
     public let config: SmithConfig
+    /// SHA-256 of the caller's Scope Token, so a warm service can bind background work to its starter.
+    public let scopeTokenDigest: String?
+
+    public init(callerCwd: String, callerInteractiveTTY: Bool, scopeRule: ScopeDomainRule?, config: SmithConfig,
+                scopeTokenDigest: String? = nil) {
+        self.callerCwd = callerCwd
+        self.callerInteractiveTTY = callerInteractiveTTY
+        self.scopeRule = scopeRule
+        self.config = config
+        self.scopeTokenDigest = scopeTokenDigest
+    }
 }
 
 public typealias PermissionHostWireResponse = PermissionHostOneShotResult

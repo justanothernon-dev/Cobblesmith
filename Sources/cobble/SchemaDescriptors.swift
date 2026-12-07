@@ -5,7 +5,7 @@ enum SchemaCatalog {
     static let allTargets: [SchemaTargetDescriptor] =
         configAndCoreTargets + messagesTargets + calendarAndContactsTargets
         + mapsTargets + remindersTargets + photosTargets + memosAndTranscribeTargets + mailTargets
-        + notesTargets
+        + notesTargets + screenTargets
         + callsTargets + voicemailTargets
 
     private static let targetsByID: [String: SchemaTargetDescriptor] = Dictionary(
@@ -82,7 +82,8 @@ enum SchemaCatalog {
                 "calendar": calendarConfig,
                 "mail": mailConfigSchema,
                 "ml": mlConfigSchema,
-                "notes": notesConfigSchema
+                "notes": notesConfigSchema,
+                "screen": screenConfigSchema
             ],
             additionalProperties: .bool(true)
         )
