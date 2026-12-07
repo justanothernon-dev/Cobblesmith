@@ -1,6 +1,7 @@
 import CobbleCalendar
 import CobbleContacts
 @testable import CobbleMail
+@testable import CobbleMaps
 import CobbleMessages
 import CobblePhotos
 import CobbleReminders
@@ -195,7 +196,7 @@ extension SchemaContractTests {
             ]])
             return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
         }
-    ] + contactsCases + remindersCases + transcriptionCases
+    ] + contactsCases + remindersCases + transcriptionCases + mapsCases
 }
 
 extension SchemaContractTests {
@@ -353,5 +354,43 @@ extension SchemaContractTests {
                 }
             }
         }
+    }
+}
+
+extension SchemaContractTests {
+    private static var mapsCases: [Case] {
+        let coordinate = MapCoordinate(lat: 42, lon: -72)
+        let endpoint = MapResolvedEndpoint(id: "sample-id", name: "Sample Cafe", coordinate: coordinate)
+        func place(full: Bool) -> MapPlace {
+            MapPlace(id: endpoint.id, name: endpoint.name, coordinate: coordinate, shortAddress: "12 Sample Street",
+                     cityWithContext: "Example City", category: "cafe", distanceMeters: 50,
+                     fullAddress: full ? "12 Sample Street, Example City" : nil, cityName: full ? "Example City" : nil,
+                     regionName: nil, regionCode: nil, phone: nil, url: nil, timeZone: nil,
+                     alternateIds: full ? ["alternate"] : nil)
+        }
+        func image(snapshot: Bool) -> MapImageReceipt {
+            MapImageReceipt(path: "/tmp/sample", format: snapshot ? .jpeg : .png, widthPx: 800, heightPx: 600,
+                            bytes: 92000, center: coordinate, spanMeters: snapshot ? 800 : nil,
+                            style: snapshot ? .standard : nil)
+        }
+        let steps = [MapRouteStep(instruction: "Turn left", distanceMeters: 20, notice: nil, transportType: "walk")]
+        let route = MapDirectionsResult(mode: .walk, origin: endpoint, destination: endpoint, name: "Sample route",
+                                        distanceMeters: 200, expectedTravelSeconds: 180, advisoryNotices: nil,
+                                        steps: steps)
+        let eta = MapETA(mode: .transit, origin: endpoint, destination: endpoint, distanceMeters: 200,
+                         expectedTravelSeconds: 180, expectedDepartureDate: Date(timeIntervalSince1970: 0),
+                         expectedArrivalDate: Date(timeIntervalSince1970: 180))
+        func fixture<Item: Encodable & Sendable>(_ verb: String, _ item: Item, view: OutputView? = nil) -> Case {
+            Case(schema: ["maps", verb], view: view) {
+                try #require(String(bytes: try SmithRenderer.renderList(SmithPage(results: [item])).stdout,
+                                    encoding: .utf8))
+            }
+        }
+        return [
+            fixture("search", place(full: false)), fixture("place", place(full: true)),
+            fixture("geocode", place(full: false)), fixture("reverse", place(full: false)),
+            fixture("directions", route, view: .full), fixture("eta", eta),
+            fixture("snapshot", image(snapshot: true)), fixture("look-around", image(snapshot: false))
+        ]
     }
 }

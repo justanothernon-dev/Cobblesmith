@@ -139,6 +139,15 @@ let targets: [Target] = [
         ]
     ),
     .target(
+        name: "CobbleMaps",
+        dependencies: ["SmithCore"],
+        linkerSettings: [
+            .linkedFramework("MapKit"), .linkedFramework("CoreLocation"),
+            .linkedFramework("AppKit"), .linkedFramework("ImageIO")
+        ],
+        plugins: lint
+    ),
+    .target(
         name: "CobbleReminders",
         dependencies: [
             "SmithCore",
@@ -148,6 +157,7 @@ let targets: [Target] = [
         ],
         linkerSettings: [
             .linkedFramework("EventKit"),
+            .linkedFramework("MapKit"),
             .linkedFramework("CoreLocation")
         ],
         plugins: lint
@@ -175,6 +185,7 @@ let targets: [Target] = [
             "CobbleCalendar",
             "CobbleContacts",
             "CobbleReminders",
+            "CobbleMaps",
             "CobblePhotos",
             .product(name: "ArgumentParser", package: "swift-argument-parser")
         ],
@@ -274,10 +285,15 @@ let targets: [Target] = [
         plugins: lint
     ),
     .testTarget(
+        name: "CobbleMapsTests",
+        dependencies: ["CobbleMaps", "SmithCore", "SmithTestSupport"],
+        plugins: lint
+    ),
+    .testTarget(
         name: "CobbleSchemaContractTests",
         dependencies: [
             "SmithCore", "SmithIdentity", "CobbleCalendar", "CobbleContacts", "CobbleMail",
-            "CobbleMessages", "CobblePhotos", "CobbleReminders", "SmithTestSupport"
+            "CobbleMaps", "CobbleMessages", "CobblePhotos", "CobbleReminders", "SmithTestSupport"
         ],
         exclude: ["Fixtures"],
         plugins: lint
@@ -299,6 +315,7 @@ let package = Package(
         .library(name: "SmithCore", targets: ["SmithCore"]),
         .library(name: "SmithSQLite", targets: ["SmithSQLite"]),
         .library(name: "SmithIdentity", targets: ["SmithIdentity"]),
+        .library(name: "CobbleMaps", targets: ["CobbleMaps"]),
         .library(name: "CobbleMail", targets: ["CobbleMail"]),
         .library(name: "CobbleMessages", targets: ["CobbleMessages"]),
         .library(name: "SmithMLContract", targets: ["SmithMLContract"]),

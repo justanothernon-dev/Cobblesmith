@@ -6,6 +6,7 @@ import Testing
 @Suite("Cobble ML Target Graph and Binary Boundary")
 struct TargetGraphBoundaryTests {
     private static let zeroMLRoots: Set<String> = [
+        "CobbleMaps",
         "cobble",
         "CobbleVoiceMemos",
         "CobbleSemanticIndex",
@@ -41,6 +42,7 @@ struct TargetGraphBoundaryTests {
     func zeroMLOrSwiftNIOTargetsAndSymbolsInCobble() async throws {
         let targetsByName = try await Self.loadPackageTargets()
         #expect(targetsByName["CobbleTranscription"] == nil)
+        #expect(targetsByName["CobbleMaps"]?["target_dependencies"] as? [String] == ["SmithCore"])
         for required in Self.requiredTargets {
             #expect(targetsByName[required] != nil, "Missing expected target \(required)")
         }

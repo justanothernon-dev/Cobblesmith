@@ -183,3 +183,25 @@ _Avoid_: Vector database, search cache, body index, embeddings store
 **Label Score**:
 A read-only number saying how strongly one **Media Asset** matches one text label, produced by a local model for the caller to act on. It changes nothing in the **Photo Library** and grants no access by itself.
 _Avoid_: Tag, classification, keyword, **Scope Token**, confidence
+
+## Maps & Transit
+
+**Place**:
+A named point of interest or postal location returned by Apple `MapKit` (`MKMapItem`), carrying coordinates, compact address strings, and an optional reloadable **Place ID**.
+_Avoid_: POI, venue
+
+**Place ID**:
+A reloadable Apple Maps identifier (`MKMapItem.Identifier.rawValue`, optionally prefixed with `place:` on location flags) that reloads one **Place** through `MKMapItemRequest`.
+_Avoid_: Map ID, MUID, UUID
+
+**Directions Result**:
+A calculated walking, driving, or cycling itinerary between an explicit `--origin` and `--destination` returned by `MapKit` `MKDirections`, carrying resolved endpoints, distance, expected travel time, and turn-by-turn steps.
+_Avoid_: Path, trip, route
+
+**Transit Itinerary**:
+A door-to-door public transit journey combining walking steps and scheduled transit legs (line, headsign, departure and arrival stops, times, and stop count), computed by opt-in Google Routes API v2 under `maps:paid`.
+_Avoid_: Transit path, schedule
+
+**Transit Feed**:
+A keyless NYC MTA General Transit Feed Specification Realtime (GTFS-RT) protobuf feed (`api-endpoint.mta.info`) carrying live Subway, LIRR, or Metro-North arrivals or service alerts, resolved against cached static GTFS stop and station-complex data.
+_Avoid_: Subway API, live stream, timetable

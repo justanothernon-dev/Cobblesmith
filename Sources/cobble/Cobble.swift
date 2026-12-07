@@ -2,6 +2,7 @@ import ArgumentParser
 import CobbleCalendar
 import CobbleContacts
 import CobbleMail
+import CobbleMaps
 import CobbleMessages
 import CobblePhotos
 import CobbleReminders
@@ -23,6 +24,7 @@ struct Cobble: CobbleCommand {
             Doctor.self,
             Authorize.self,
             MailCLI.self,
+            MapsCLI.self,
             Messages.self,
             Transcribe.self,
             Memos.self,
@@ -61,6 +63,7 @@ struct Cobble: CobbleCommand {
     static func registerBuiltInDomains(in registry: DomainRegistry = .shared) {
         CobbleContactsDomain.register(in: registry)
         CobbleMailDomain.register(in: registry)
+        CobbleMapsDomain.register(in: registry)
         CobbleCalendarDomain.register(in: registry)
         CobbleRemindersDomain.register(in: registry)
         CobblePhotosDomain.register(in: registry)

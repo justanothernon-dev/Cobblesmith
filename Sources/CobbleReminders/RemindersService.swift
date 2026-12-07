@@ -264,7 +264,7 @@ public struct RemindersWriteService: Sendable {
         try await publicWrites.deleteList(target: target, account: account, force: force, dryRun: dryRun)
     }
 
-    /// Public EventKit writes, defaulting to the live store and the 10-second `CLGeocoder` resolver.
+    /// Public EventKit writes, defaulting to the live store and the 10-second `MKGeocodingRequest` resolver.
     var publicWrites: RemindersPublicWriteCoordinator {
         RemindersPublicWriteCoordinator(
             actor: actor, store: publicStore ?? LiveEventKitRemindersStore(),
