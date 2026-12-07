@@ -298,7 +298,9 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobblePhoneTests",
-        dependencies: ["CobblePhone", "SmithCore", "SmithSQLite", "SmithIdentity", "SmithTestSupport"],
+        dependencies: [
+            "CobblePhone", "SmithCore", "SmithSQLite", "SmithIdentity", "SmithMLContract", "SmithTestSupport"
+        ],
         linkerSettings: [
             .linkedLibrary("sqlite3")
         ],

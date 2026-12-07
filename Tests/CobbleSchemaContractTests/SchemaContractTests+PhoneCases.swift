@@ -50,6 +50,15 @@ extension SchemaContractTests {
             },
             Case(schema: ["voicemail", "transcript"]) {
                 try SchemaFixtures.voicemailTranscriptResponse(view: .full)
+            },
+            Case(schema: ["voicemail", "export"], view: .summary) {
+                try SchemaFixtures.voicemailExportResponse()
+            },
+            Case(schema: ["voicemail", "export"], view: .full) {
+                try SchemaFixtures.voicemailExportResponse()
+            },
+            Case(schema: ["voicemail", "export"]) {
+                try SchemaFixtures.voicemailExportResponse()
             }
         ]
     }

@@ -71,10 +71,13 @@ enum SchemaFixtures {
         let silentDetail = view == .full ? "," + silentSegments : ""
         let timedWords = #""words":[{"word":"Ready.","start":0.25,"end":0.75}]"#
         let spokenDetail = view == .full ? #","segments":[{"start":0.25,"end":0.75,"text":"Ready."}]"# : ""
+        let voicemailLine = #"{"file":"./staged.amr","voicemailId":"A1B2C3D4-E5F6-4789-ABCD-0123456789AB","#
+            + #""text":"Ready.","duration":1,"characters":6\#(spokenDetail)}"#
         return """
         {"results":[
         {"file":"./silent.wav","text":"","duration":1,"characters":0,"words":[]\(silentDetail)},
         {"file":"./speech.wav","text":"Ready.","duration":1,"characters":6,\(timedWords)\(spokenDetail)},
+        \(voicemailLine),
         {"file":"./field.m4a","saved":["./field.srt"],"duration":10,"characters":64},
         {"file":"./unknown.mkv","error":{"code":"unsupported_media","message":"Unsupported media.","retrySafe":false}}
         ]}
@@ -181,6 +184,18 @@ enum SchemaFixtures {
             segmentsTruncated: view == .full ? true : nil
         )
         let page = SmithPage(extras: PhoneOutcomeExtras(), results: [item])
+        return String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8) ?? ""
+    }
+
+    static func voicemailExportResponse() throws -> String {
+        let receipt = VoicemailExportReceipt(
+            id: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB",
+            saved: "/tmp/A1B2C3D4-E5F6-4789-ABCD-0123456789AB.amr",
+            bytes: 1_024,
+            mimeType: "audio/amr",
+            fileType: "amr"
+        )
+        let page = SmithPage(extras: PhoneOutcomeExtras(), results: [receipt])
         return String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8) ?? ""
     }
 
