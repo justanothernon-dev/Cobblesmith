@@ -1,0 +1,259 @@
+import CobbleMLModels
+import Hummingbird
+import HummingbirdCore
+import Logging
+import NIOCore
+import NIOHTTP1
+import NIOPosix
+import os
+import SmithCore
+import Synchronization
+
+/// What the listener is doing right now: requests in flight and when it last did real work. The idle exit
+/// and `/health` both read it.
+final class ListenerActivity: Sendable {
+    struct Snapshot {
+        let uptime: Duration
+        let idle: Duration
+        let embeddingsIdle: Duration?
+        let servedModelID: String?
+    }
+
+    private struct State {
+        var inFlight = 0
+        var lastActivity: ContinuousClock.Instant
+        var lastEmbeddings: ContinuousClock.Instant?
+        var servedModelID: String?
+    }
+
+    private let startedAt = ContinuousClock.now
+    private let state: Mutex<State>
+
+    init() {
+        state = Mutex(State(lastActivity: .now))
+    }
+
+    func begin() {
+        state.withLock { $0.inFlight += 1 }
+    }
+
+    /// A status probe leaves the idle clock alone, so checking on the listener never keeps it alive.
+    func end(countsAsWork: Bool) {
+        state.withLock {
+            $0.inFlight -= 1
+            if countsAsWork { $0.lastActivity = .now }
+        }
+    }
+
+    func recordEmbeddings(modelID: String) {
+        state.withLock {
+            $0.lastEmbeddings = .now
+            $0.servedModelID = modelID
+        }
+    }
+
+    var inFlight: Int {
+        state.withLock { $0.inFlight }
+    }
+
+    /// How long to wait before the idle timeout could next be reached, or `nil` when it has been.
+    func timeUntilIdle(after timeout: Duration) -> Duration? {
+        state.withLock {
+            // A request in flight ends no sooner than now, so the timeout cannot pass before then.
+            guard $0.inFlight == 0 else { return timeout }
+            let remaining = timeout - (ContinuousClock.now - $0.lastActivity)
+            return remaining > .zero ? remaining : nil
+        }
+    }
+
+    func snapshot() -> Snapshot {
+        let now = ContinuousClock.now
+        return state.withLock {
+            Snapshot(
+                uptime: now - startedAt,
+                idle: now - $0.lastActivity,
+                embeddingsIdle: $0.lastEmbeddings.map { now - $0 },
+                servedModelID: $0.servedModelID
+            )
+        }
+    }
+}
+
+/// The open client connections, so a stopping listener can close keep-alive connections that would
+/// otherwise hold it open.
+private final class ListenerConnections: Sendable {
+    private let channels = Mutex<[ObjectIdentifier: any Channel]>([:])
+
+    func track(_ channel: any Channel) {
+        let key = ObjectIdentifier(channel)
+        channels.withLock { $0[key] = channel }
+        channel.closeFuture.whenComplete { _ in
+            _ = self.channels.withLock { $0.removeValue(forKey: key) }
+        }
+    }
+
+    func closeAll() {
+        for channel in channels.withLock({ Array($0.values) }) {
+            channel.close(promise: nil)
+        }
+    }
+}
+
+/// The Model Listener: a loopback-only HTTP server that takes text in and returns vectors, loads a model
+/// only when a request needs it, and stops itself once idle so it holds no memory between bursts.
+public final class ModelListenerServer: Sendable {
+    private typealias Connection = HTTP1Channel.Value
+    private typealias Bind = @Sendable (
+        ServerBootstrap, @escaping @Sendable (any Channel) -> EventLoopFuture<Connection>
+    ) async throws -> NIOAsyncChannel<Connection, Never>
+
+    private static let log = os.Logger(subsystem: CobbleMLModels.logSubsystem, category: "listener")
+    private static let signposter = OSSignposter(subsystem: CobbleMLModels.logSubsystem, category: "listener")
+    /// How long a stopping listener lets requests already in flight finish.
+    private static let drainLimit = Duration.seconds(30)
+
+    public let configuration: ModelListenerConfiguration
+    private let embeddings: TextEmbeddingService
+    private let isCompilingEmbeddings: @Sendable () async -> Bool
+    private let cachedModelIDs: @Sendable () -> [String]
+
+    public init(
+        embeddings: TextEmbeddingService,
+        configuration: ModelListenerConfiguration = .init(),
+        isCompilingEmbeddings: @escaping @Sendable () async -> Bool = { false },
+        cachedModelIDs: @escaping @Sendable () -> [String] = { [] }
+    ) {
+        self.configuration = configuration
+        self.embeddings = embeddings
+        self.isCompilingEmbeddings = isCompilingEmbeddings
+        self.cachedModelIDs = cachedModelIDs
+    }
+
+    /// Binds `127.0.0.1:<port>` and serves it; `0` picks a free port, reported on the handle. There is no
+    /// way to bind any other interface.
+    public func start(port: Int) async throws -> ModelListenerHandle {
+        guard (0...65_535).contains(port) else {
+            throw SmithError(
+                code: "invalid_port", message: "Port \(port) is outside 0-65535.", exitCode: .usageError
+            )
+        }
+        return try await serve { bootstrap, initializer in
+            try await bootstrap.bind(host: "127.0.0.1", port: port, childChannelInitializer: initializer)
+        }
+    }
+
+    /// Serves a socket that is already bound and listening on loopback, such as the one launchd hands over.
+    /// The listener owns the descriptor from here and closes it when it stops.
+    public func start(boundSocketFD: Int32) async throws -> ModelListenerHandle {
+        try LaunchdSocket.requireLoopback(boundSocketFD)
+        return try await serve { bootstrap, initializer in
+            try await bootstrap.bind(boundSocketFD, childChannelInitializer: initializer)
+        }
+    }
+
+    private func serve(_ bind: Bind) async throws -> ModelListenerHandle {
+        let activity = ListenerActivity()
+        let connections = ListenerConnections()
+        let http = makeHTTPChannel(activity: activity)
+        let quiet = Logging.Logger(label: "\(CobbleMLModels.logSubsystem).listener") { _ in SwiftLogNoOpLogHandler() }
+        let bootstrap = ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+            .childChannelOption(ChannelOptions.allowRemoteHalfClosure, value: true)
+
+        let server: NIOAsyncChannel<Connection, Never>
+        do {
+            server = try await bind(bootstrap) { channel in
+                connections.track(channel)
+                return http.setup(channel: channel, logger: quiet)
+            }
+        } catch {
+            throw SmithError(
+                code: "listener_bind_failed",
+                message: "The Model Listener could not start serving its socket: \(error)",
+                exitCode: .runtimeOrUncertainFailure
+            )
+        }
+        let port = server.channel.localAddress?.port ?? 0
+        Self.log.info("Listening on 127.0.0.1:\(port, privacy: .public)")
+
+        let serving = Task {
+            await withDiscardingTaskGroup { group in
+                try? await server.executeThenClose { inbound in
+                    for try await connection in inbound {
+                        group.addTask { await http.handle(value: connection, logger: quiet) }
+                    }
+                }
+                await Self.drain(activity, then: connections)
+            }
+            Self.log.info("Stopped")
+        }
+        let idleTimeout = configuration.idleTimeout
+        let idleExit = Task {
+            while let wait = activity.timeUntilIdle(after: idleTimeout) {
+                do { try await Task.sleep(for: wait) } catch { return }
+            }
+            Self.log.info("Idle timeout reached, stopping")
+            try? await server.channel.close()
+        }
+        return ModelListenerHandle(
+            port: port,
+            onWait: { await serving.value },
+            onShutdown: {
+                idleExit.cancel()
+                try? await server.channel.close()
+                await serving.value
+            }
+        )
+    }
+
+    /// Once no new connection can arrive: lets requests in flight finish, then closes what is left open.
+    private static func drain(_ activity: ListenerActivity, then connections: ListenerConnections) async {
+        let deadline = ContinuousClock.now + drainLimit
+        while activity.inFlight > 0, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        connections.closeAll()
+    }
+
+    /// Wraps the router in HummingbirdCore's HTTP/1.1 connection handling, counting each request as in
+    /// flight from its first byte to its last so the idle exit never cuts one off.
+    private func makeHTTPChannel(activity: ListenerActivity) -> HTTP1Channel {
+        let router = Router()
+        ListenerRoutes(
+            embeddings: embeddings, configuration: configuration, isCompilingEmbeddings: isCompilingEmbeddings,
+            cachedModelIDs: cachedModelIDs, activity: activity
+        ).register(on: router)
+        let responder = router.buildResponder()
+        let quiet = Logging.Logger(label: "\(CobbleMLModels.logSubsystem).request") { _ in SwiftLogNoOpLogHandler() }
+
+        return HTTP1Channel { (request, writer: consuming ResponseWriter, channel) in
+            let path = request.uri.path
+            let method = request.method.rawValue
+            activity.begin()
+            let interval = Self.signposter.beginInterval(
+                "request", id: Self.signposter.makeSignpostID(), "\(method, privacy: .public) \(path, privacy: .public)"
+            )
+            defer {
+                Self.signposter.endInterval("request", interval)
+                activity.end(countsAsWork: path != "/health")
+            }
+            var response: Response
+            do {
+                let context = BasicRequestContext(source: .init(channel: channel, logger: quiet))
+                response = try await responder.respond(to: request, context: context)
+            } catch let error as HTTPParserError {
+                // HummingbirdCore answers a malformed request itself and closes the connection.
+                throw error
+            } catch {
+                Self.log.error("Request failed: \(String(describing: error), privacy: .public)")
+                response = ListenerFailure(
+                    status: .internalServerError, code: "internal_error", message: "The request could not be served."
+                ).response
+            }
+            Self.log.debug(
+                "\(method, privacy: .public) \(path, privacy: .public) -> \(response.status.code, privacy: .public)"
+            )
+            let bodyWriter = try await writer.writeHead(response.head)
+            try await response.body.write(bodyWriter)
+        }
+    }
+}

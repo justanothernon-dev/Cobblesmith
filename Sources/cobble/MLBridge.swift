@@ -74,6 +74,47 @@ struct MLBridge: Sendable {
         return PermissionHostOneShotResult(exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr)
     }
 
+    /// Embeds `texts` exactly as given. An installed Model Listener serves them from its warm model;
+    /// without one, a one-shot `cobble-ml embed` does. With `offline` no model is ever downloaded.
+    static func embedTexts(_ texts: [String], offline: Bool = false) async throws -> EmbeddedTextBatch {
+        try await EmbeddingsTransport(listenerBaseURL: ModelListenerEndpoint.resolve()) { texts, offline in
+            try await verified().embedInSubprocess(texts, offline: offline)
+        }.embed(texts: texts, offline: offline)
+    }
+
+    private func embedInSubprocess(_ texts: [String], offline: Bool) async throws -> EmbeddedTextBatch {
+        let arguments = ["embed"] + texts.flatMap { ["--text", $0] } + (offline ? ["--offline"] : [])
+        let result = try await run(arguments, timeout: .seconds(60 * 60))
+        if result.exitCode == 0, let batch = try? JSONDecoder().decode(EmbeddedTextBatch.self, from: result.stdout) {
+            return batch
+        }
+        if let envelope = try? JSONDecoder().decode(SmithErrorEnvelope.self, from: result.stdout) {
+            throw SmithError(
+                exitCode: SmithExitCode(rawValue: result.exitCode) ?? .runtimeOrUncertainFailure,
+                payload: envelope.error.withoutBuildInfo
+            )
+        }
+        throw SmithError(
+            code: "ml_runtime_failed",
+            message: "cobble-ml at \(executableURL.path) returned no embeddings (exit \(result.exitCode)).",
+            exitCode: .runtimeOrUncertainFailure
+        )
+    }
+
+    /// The Model Listener's launchd job for this user, driven through `/bin/launchctl`.
+    static func listenerAgent() -> ModelListenerLaunchAgent {
+        ModelListenerLaunchAgent { arguments in
+            let runner = SubprocessRunnerRegistry.defaultRunner ?? LiveSubprocessRunner()
+            guard let result = try? await runner.run(SubprocessInvocation(
+                executablePath: "/bin/launchctl", arguments: arguments, timeout: .seconds(15)
+            )) else {
+                return (exitCode: -1, stdout: "launchctl did not run.")
+            }
+            let output = result.stdout + result.stderr
+            return (exitCode: result.exitCode, stdout: String(bytes: output, encoding: .utf8) ?? "")
+        }
+    }
+
     private func run(_ arguments: [String], timeout: Duration) async throws -> SubprocessResult {
         let runner = SubprocessRunnerRegistry.defaultRunner ?? LiveSubprocessRunner()
         do {

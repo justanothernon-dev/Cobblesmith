@@ -29,7 +29,7 @@ struct CobbleML: ParsableCommand {
         commandName: MLRuntimePaths.executableName,
         abstract: "Opt-in local ML runtime for Cobblesmith. cobble runs it; it holds no Apple app access.",
         version: "\(SmithCore.version) (\(SmithCore.buildCommit))",
-        subcommands: [TranscribeML.self, MLStatus.self, WarmML.self, PruneML.self, EmbedML.self]
+        subcommands: [TranscribeML.self, MLStatus.self, WarmML.self, PruneML.self, EmbedML.self, ServeML.self]
     )
 
     static func main() async {

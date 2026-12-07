@@ -1,8 +1,6 @@
-import CobbleMLModels
 import Foundation
-import SmithCore
-import SmithMLContract
 
+/// Namespace for the Model Listener: the opt-in loopback HTTP service inside `cobble-ml`.
 public enum CobbleModelListener {}
 
 public struct ModelListenerConfiguration: Sendable, Equatable {
@@ -30,35 +28,12 @@ public struct ModelListenerHandle: Sendable {
         self.onShutdown = onShutdown
     }
 
+    /// Returns once the listener has stopped, either on its idle timeout or after `shutdown()`.
     public func waitUntilExit() async throws {
         try await onWait()
     }
 
     public func shutdown() async {
         await onShutdown()
-    }
-}
-
-public final class ModelListenerServer: Sendable {
-    public let configuration: ModelListenerConfiguration
-
-    public init(
-        embeddings: TextEmbeddingService,
-        configuration: ModelListenerConfiguration = .init(),
-        isCompilingEmbeddings: @escaping @Sendable () async -> Bool = { false },
-        cachedModelIDs: @escaping @Sendable () -> [String] = { [] }
-    ) {
-        self.configuration = configuration
-        _ = (embeddings, isCompilingEmbeddings, cachedModelIDs)
-    }
-
-    public func start(port: Int) async throws -> ModelListenerHandle {
-        _ = port
-        throw SmithError(code: "not_implemented", message: "ModelListenerServer.start(port:) pending Slice 2B")
-    }
-
-    public func start(boundSocketFD: Int32) async throws -> ModelListenerHandle {
-        _ = boundSocketFD
-        throw SmithError(code: "not_implemented", message: "ModelListenerServer.start(boundSocketFD:) pending Slice 2B")
     }
 }

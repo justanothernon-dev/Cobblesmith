@@ -2,6 +2,7 @@ import ArgumentParser
 import CobbleCalendar
 import SmithCore
 import SmithIdentity
+import SmithMLContract
 
 struct Doctor: CobbleCommand {
     static let configuration = CommandConfiguration(
@@ -20,12 +21,14 @@ struct Doctor: CobbleCommand {
         host: WarmHostInvocation?
     ) async throws -> PermissionHostOneShotResult {
         let view = viewOptions.view ?? Self.defaultView
-        // Asks an installed cobble-ml for its status only; no model loads and no listener wakes.
+        // Asks an installed cobble-ml for its status and launchd for the listener's job; no model loads,
+        // and a dormant listener stays asleep.
         let mlRuntime = await MLBridge.observe()
+        let mlListener = await MLBridge.listenerAgent().doctorListener()
         let report = try DoctorService(
             environment: environment,
             registry: .shared
-        ).evaluate(executionMode: executionMode, view: view, mlRuntime: mlRuntime)
+        ).evaluate(executionMode: executionMode, view: view, mlRuntime: mlRuntime, mlListener: mlListener)
         return try renderSingleton(report)
     }
 }
