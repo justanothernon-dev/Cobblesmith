@@ -140,12 +140,26 @@ public struct ReminderRecurrenceRecord: Codable, Sendable, Equatable {
     ) {
         self.frequency = frequency
         self.interval = interval
-        self.daysOfWeek = daysOfWeek.isEmpty ? nil : daysOfWeek
+        self.daysOfWeek = daysOfWeek.isEmpty ? nil : daysOfWeek.map { RecurrenceWeekday(token: $0)?.token ?? $0 }
         self.daysOfMonth = daysOfMonth.isEmpty ? nil : daysOfMonth
         self.monthsOfYear = monthsOfYear.isEmpty ? nil : monthsOfYear
         self.setPositions = setPositions.isEmpty ? nil : setPositions
         self.count = count
         self.endDate = endDate
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            frequency: try data.decode(String.self, forKey: .frequency),
+            interval: try data.decode(Int.self, forKey: .interval),
+            daysOfWeek: try data.decodeIfPresent([String].self, forKey: .daysOfWeek) ?? [],
+            daysOfMonth: try data.decodeIfPresent([Int].self, forKey: .daysOfMonth) ?? [],
+            monthsOfYear: try data.decodeIfPresent([Int].self, forKey: .monthsOfYear) ?? [],
+            setPositions: try data.decodeIfPresent([Int].self, forKey: .setPositions) ?? [],
+            count: try data.decodeIfPresent(Int.self, forKey: .count),
+            endDate: try data.decodeIfPresent(String.self, forKey: .endDate)
+        )
     }
 }
 

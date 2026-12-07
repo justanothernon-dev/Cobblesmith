@@ -53,7 +53,7 @@ struct RemindersPublicWritesUnitTests {
     @Test("Ordinal, interval, and end options parse; misplaced positions and month days fail")
     func recurrenceGrammar() throws {
         let yearly = try RecurrenceBuilder.parse("yearly 2nd-mon", timeZone: Self.utc)
-        #expect(yearly.daysOfWeek == ["2:mon"])
+        #expect(yearly.daysOfWeek == ["2MO"])
         let everyThird = try RecurrenceBuilder.parse("daily every 3", until: "2027-01-31", timeZone: Self.utc)
         #expect(everyThird.interval == 3 && everyThird.endDate == "2027-01-31")
         for bad in ["weekly last-fri", "weekly 1,15", "hourly", "monthly 32", "weekly x0"] {

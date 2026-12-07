@@ -8,7 +8,7 @@ import EventKit
 import Foundation
 
 extension EventKitReminderMapping {
-    /// Builds an `EKRecurrenceRule` from a validated record; ordinal weekdays (`-1:fri`) become week numbers.
+    /// Builds an `EKRecurrenceRule` from a validated record; ordinal weekdays (`-1FR`) become week numbers.
     static func recurrenceRule(from record: ReminderRecurrenceRecord) -> EKRecurrenceRule? {
         let frequency: EKRecurrenceFrequency
         switch record.frequency {
@@ -19,7 +19,7 @@ extension EventKitReminderMapping {
         default: return nil
         }
         let rawDays = record.daysOfWeek ?? []
-        let days = rawDays.compactMap(dayOfWeek)
+        let days = rawDays.compactMap { RecurrenceWeekday(token: $0)?.eventKitDay(in: record.frequency) }
         guard days.count == rawDays.count else { return nil }
         var end: EKRecurrenceEnd?
         if let count = record.count {
@@ -51,26 +51,13 @@ extension EventKitReminderMapping {
         case .yearly: frequency = "yearly"
         @unknown default: frequency = "unknown"
         }
-        let days = (rule.daysOfTheWeek ?? []).map { day -> String in
-            let name = RecurrenceBuilder.weekdays[max(0, min(6, day.dayOfTheWeek.rawValue - 1))]
-            return day.weekNumber == 0 ? name : "\(day.weekNumber):\(name)"
-        }
         return ReminderRecurrenceRecord(
-            frequency: frequency, interval: rule.interval, daysOfWeek: days,
+            frequency: frequency, interval: rule.interval, daysOfWeek: RecurrenceWeekday.tokens(from: rule),
             daysOfMonth: (rule.daysOfTheMonth ?? []).map(\.intValue),
             monthsOfYear: (rule.monthsOfTheYear ?? []).map(\.intValue),
             setPositions: (rule.setPositions ?? []).map(\.intValue),
             count: rule.recurrenceEnd.flatMap { $0.occurrenceCount > 0 ? $0.occurrenceCount : nil },
             endDate: rule.recurrenceEnd?.endDate.map { String(iso($0).prefix(10)) }
         )
-    }
-
-    private static func dayOfWeek(_ token: String) -> EKRecurrenceDayOfWeek? {
-        let parts = token.split(separator: ":").map(String.init)
-        guard let name = parts.last, let index = RecurrenceBuilder.weekdays.firstIndex(of: name),
-              let weekday = EKWeekday(rawValue: index + 1) else { return nil }
-        guard parts.count == 2 else { return EKRecurrenceDayOfWeek(weekday) }
-        guard let number = Int(parts[0]), number != 0, (-53...53).contains(number) else { return nil }
-        return EKRecurrenceDayOfWeek(dayOfTheWeek: weekday, weekNumber: number)
     }
 }

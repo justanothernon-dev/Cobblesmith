@@ -107,14 +107,9 @@ struct LimitedEventKitReader: RemindersEventKitFallbackReading {
     private static func recurrence(_ rule: EKRecurrenceRule) -> ReminderRecurrenceRecord? {
         guard let frequency = [EKRecurrenceFrequency.daily: "daily", .weekly: "weekly",
                                .monthly: "monthly", .yearly: "yearly"][rule.frequency] else { return nil }
-        let names = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
-        let days = (rule.daysOfTheWeek ?? []).map { weekday in
-            let ordinal = weekday.weekNumber == 0 ? "" : String(weekday.weekNumber)
-            return ordinal + names[weekday.dayOfTheWeek.rawValue - 1]
-        }
         let count = rule.recurrenceEnd?.occurrenceCount ?? 0
         return .init(
-            frequency: frequency, interval: rule.interval, daysOfWeek: days,
+            frequency: frequency, interval: rule.interval, daysOfWeek: RecurrenceWeekday.tokens(from: rule),
             daysOfMonth: rule.daysOfTheMonth?.map(\.intValue) ?? [],
             monthsOfYear: rule.monthsOfTheYear?.map(\.intValue) ?? [],
             setPositions: rule.setPositions?.map(\.intValue) ?? [],
