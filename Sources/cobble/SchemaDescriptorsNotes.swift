@@ -53,7 +53,19 @@ extension SchemaCatalog {
             notesListTarget("tags") { _ in notesTagItem },
             notesListTarget("attachments.inspect", defaultView: .full) { _ in notesAttachmentInspectItem },
             notesListTarget("attachments.export") { _ in notesAttachmentExportItem }
-        ]
+        ] + ["create", "update", "move", "trash", "folder.create", "folder.rename", "folder.trash"].map { action in
+            notesListTarget(action) { _ in notesWriteItem(action) }
+        }
+    }
+
+    private static func notesWriteItem(_ action: String) -> JSONValue {
+        Field.object(properties: [
+            "id": Field.string(), "coreDataId": Field.string(), "account": Field.string(),
+            "folderId": Field.string(), "folderPath": Field.string(), "revision": Field.string(),
+            "title": Field.string(), "name": Field.string(), "action": Field.string(enumValues: [action]),
+            "engine": Field.string(enumValues: ["scriptingBridge", "dryRun"]), "elapsedMs": Field.integer(),
+            "readbackAttempts": Field.integer(), "trashed": trueWhenPresent
+        ], required: ["id", "account", "action", "engine"], additionalProperties: .bool(false))
     }
 
     private static func notesListTarget(

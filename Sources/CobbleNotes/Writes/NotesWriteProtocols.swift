@@ -5,10 +5,16 @@ import SmithCore
 public struct NotesBridgeError: Error, Sendable, Equatable {
     public let appleEventStatus: Int?
     public let message: String
+    public let mutationAcknowledged: Bool
 
-    public init(appleEventStatus: Int? = nil, message: String) {
+    var isAuthorizationDenial: Bool {
+        !mutationAcknowledged && [-1743, -1744].contains(appleEventStatus)
+    }
+
+    public init(appleEventStatus: Int? = nil, message: String, mutationAcknowledged: Bool = false) {
         self.appleEventStatus = appleEventStatus
         self.message = message
+        self.mutationAcknowledged = mutationAcknowledged
     }
 }
 

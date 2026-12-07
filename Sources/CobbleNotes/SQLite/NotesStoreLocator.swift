@@ -35,12 +35,15 @@ struct NotesStoreLocator {
             .appendingPathComponent("Library/Group Containers/group.com.apple.notes", isDirectory: true)
     }
 
-    func withSnapshot<T>(_ body: (NotesSQLSnapshot) throws -> T) throws -> T {
+    func withSnapshot<T>(requireWAL: Bool = false, _ body: (NotesSQLSnapshot) throws -> T) throws -> T {
         let access = environment.inspectSnapshot(executionMode: .permissionHost).permissions.fullDiskAccess
         if access == .denied || access == .restricted { throw NotesErrors.fullDiskAccessRequired }
 
         let path = storeRootURL.appendingPathComponent("NoteStore.sqlite").path
-        if Self.exists(path + "-shm") { return try walSnapshot(at: path, body) }
+        if Self.exists(path + "-shm") {
+            return try walSnapshot(at: path, polling: requireWAL, body)
+        }
+        if requireWAL { throw NotesErrors.storeNotReady("The Notes WAL is not open.") }
         let before = try cleanShutdownFingerprint(at: path)
         let outcome = Result { try immutableSnapshot(at: path, body) }
         // Notes launched during the read: its WAL now holds the truth, so read once more in WAL mode.
@@ -65,9 +68,11 @@ struct NotesStoreLocator {
         return fingerprint
     }
 
-    private func walSnapshot<T>(at path: String, _ body: (NotesSQLSnapshot) throws -> T) throws -> T {
+    private func walSnapshot<T>(at path: String, polling: Bool = false,
+                                _ body: (NotesSQLSnapshot) throws -> T) throws -> T {
         do {
-            return try SmithSQLiteDatabase.withSnapshot(at: path) { connection in
+            let policy = polling ? SmithSQLitePolicy(busyTimeoutMilliseconds: 0, maxBusyRetries: 0) : .default
+            return try SmithSQLiteDatabase.withSnapshot(at: path, policy: policy) { connection in
                 try body(NotesSQLSnapshot { sql, bindings in
                     try connection.query(sql, bindings: bindings) { NotesSQLRow($0) }
                 })

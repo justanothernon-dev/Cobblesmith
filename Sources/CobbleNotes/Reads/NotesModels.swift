@@ -281,6 +281,8 @@ struct NotesNoteRow {
     let snippet: String?
     let created: Double?
     let modified: Double
+    let isDeleted: Bool
+    let isPlaceholder: Bool
     let isLocked: Bool
     let isPinned: Bool
     let isShared: Bool
@@ -303,6 +305,8 @@ struct NotesNoteRow {
         snippet = row.string("snippet")
         created = row.double("created")
         modified = row.double("modified") ?? 0
+        isDeleted = row.bool("deleted")
+        isPlaceholder = row.bool("placeholder")
         isLocked = row.bool("locked")
         isPinned = row.bool("pinned")
         isShared = row.bool("shared")
@@ -336,6 +340,7 @@ struct NotesFolderRecord {
     let accountKey: Int64?
     let parentKey: Int64?
     let type: Int64
+    let revision: String
     let isDeleted: Bool
     let hasSmartQuery: Bool
     var path = ""

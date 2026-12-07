@@ -5,10 +5,11 @@ import SmithCore
 
 struct NotesCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "notes", abstract: "Read local Apple Notes.",
+        commandName: "notes", abstract: "Read and write local Apple Notes.",
         subcommands: [NotesAccountsCommand.self, NotesFoldersCommand.self, NotesListCommand.self,
                       NotesGetCommand.self, NotesSearchCommand.self, NotesTagsCommand.self,
-                      NotesAttachmentsCommand.self])
+                      NotesAttachmentsCommand.self, NotesCreate.self, NotesUpdate.self, NotesMove.self,
+                      NotesTrash.self, NotesFolder.self, NotesPrepareWrite.self, NotesReapSmoke.self])
 }
 
 extension NotesContentFeature: ExpressibleByArgument {}

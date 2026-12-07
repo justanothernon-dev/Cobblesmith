@@ -11,13 +11,15 @@ struct NotesSQLiteReader {
     let folders: [Int64: NotesFolderRecord]
     let storeRootURL: URL
 
-    init(snapshot: NotesSQLSnapshot, configuration: NotesServiceConfiguration, storeRootURL: URL) throws {
+    init(snapshot: NotesSQLSnapshot, configuration: NotesServiceConfiguration, storeRootURL: URL,
+         writeTargets: NotesWriteTargets? = nil) throws {
         self.snapshot = snapshot
         self.storeRootURL = storeRootURL
         schema = try NotesSchemaResolver.resolve(snapshot)
         scope = try NotesAccountResolver(config: configuration.config, rule: configuration.scopeRule)
             .scope(in: snapshot, schema: schema)
-        folders = try Self.loadFolders(snapshot: snapshot, schema: schema, accountKeys: scope.primaryKeys)
+        folders = try Self.loadFolders(snapshot: snapshot, schema: schema, accountKeys: scope.primaryKeys,
+                                       subset: writeTargets?.folderFilter(schema: schema, accounts: scope.primaryKeys))
     }
 
     static func inList(_ keys: [Int64]) -> String {
@@ -102,23 +104,26 @@ struct NotesSQLiteReader {
     }
 
     private static func loadFolders(
-        snapshot: NotesSQLSnapshot, schema: NotesSchema, accountKeys: [Int64]
+        snapshot: NotesSQLSnapshot, schema: NotesSchema, accountKeys: [Int64], subset: NotesSQLFragment?
     ) throws -> [Int64: NotesFolderRecord] {
         let rows = try snapshot.query("""
-            SELECT f.Z_PK AS pk, f.ZIDENTIFIER AS identifier, \(schema.sql(.folderTitle, "f")) AS name,
+            SELECT f.Z_PK AS pk, f.Z_OPT AS revision, f.ZIDENTIFIER AS identifier,
+                   \(schema.sql(.folderTitle, "f")) AS name,
                    \(schema.sql(.folderAccount, "f")) AS account, \(schema.sql(.folderParent, "f")) AS parent,
                    \(schema.sql(.folderType, "f")) AS type, \(schema.sql(.markedForDeletion, "f")) AS deleted,
                    \(schema.sql(.smartQuery, "f")) AS smartQuery
             FROM \(NotesSchema.objectTable) f
             WHERE f.Z_ENT = \(schema.entity("ICFolder"))
               AND \(schema.sql(.folderAccount, "f")) IN \(inList(accountKeys))
-            """)
+              AND \(subset?.sql ?? "1")
+            """, subset?.bindings ?? [])
         var records: [Int64: NotesFolderRecord] = [:]
         for row in rows {
             guard let key = row.int64("pk"), let identifier = row.string("identifier") else { continue }
             records[key] = NotesFolderRecord(
                 primaryKey: key, identifier: identifier, name: row.string("name") ?? "",
                 accountKey: row.int64("account"), parentKey: row.int64("parent"), type: row.int64("type") ?? 0,
+                revision: String(row.int64("revision") ?? 0),
                 isDeleted: row.bool("deleted"), hasSmartQuery: !(row.string("smartQuery") ?? "").isEmpty
             )
         }
@@ -141,7 +146,8 @@ struct NotesSQLiteReader {
         let modified = "COALESCE(\(schema.sql(.modified, "n")), 0)"
         var select = noteSelect(matchText: filter.matchText)
         var conditions = [
-            "n.Z_ENT = \(schema.entity("ICNote"))", schema.visibleNote("n"),
+            "n.Z_ENT = \(schema.entity("ICNote"))",
+            filter.includeDeleted ? "1" : schema.visibleNote("n"),
             "\(schema.sql(.noteAccount, "n")) IN \(Self.inList(filter.accountKeys))"
         ]
         if let folderKeys = filter.folderKeys {
@@ -175,9 +181,10 @@ struct NotesSQLiteReader {
 
     /// The one **Note** an identifier or `x-coredata://` ID names. A note outside the permitted accounts
     /// answers exactly like a missing one.
-    func note(matching rawID: String) throws -> NotesNoteRow {
+    func note(matching rawID: String, includeDeleted: Bool = false) throws -> NotesNoteRow {
         let value = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
         var filter = NotesNoteFilter(accountKeys: scope.primaryKeys, limit: 1)
+        filter.includeDeleted = includeDeleted
         if value.lowercased().hasPrefix("x-coredata://") {
             guard let key = schema.notePrimaryKey(coreDataID: value) else { throw NotesErrors.notFound("Note") }
             filter.conditions = [NotesSQLFragment(sql: "n.Z_PK = ?", bindings: [.integer(key)])]
@@ -273,6 +280,8 @@ extension NotesSQLiteReader {
                    \(schema.sql(.noteAccount, "n")) AS account, \(schema.sql(.noteFolder, "n")) AS folder,
                    \(schema.sql(.noteTitle, "n")) AS title, \(schema.sql(.snippet, "n")) AS snippet,
                    \(schema.sql(.created, "n")) AS created, \(schema.sql(.modified, "n")) AS modified,
+                   \(schema.sql(.markedForDeletion, "n")) AS deleted,
+                   \(schema.sql(.needsInitialFetch, "n")) AS placeholder,
                    \(schema.sql(.locked, "n")) AS locked, \(schema.sql(.pinned, "n")) AS pinned,
                    (\(shareData) IS NOT NULL AND length(\(shareData)) > 0) AS shared,
                    (\(legacy) IS NOT NULL AND length(\(legacy)) > 0) AS legacy,
