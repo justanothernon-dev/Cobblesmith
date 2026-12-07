@@ -14,7 +14,7 @@ public enum AudioModelWarmer {
             try await warmSpeechToText(offline: offline)
         case .tts:
             try await warmTextToSpeech(offline: offline)
-        case .embeddings, .siglip2, .d3Mini:
+        case .embeddings, .siglip2, .d3Mini, .embeddingsMedia:
             throw SmithError(
                 code: "unsupported_model_family",
                 message: "\(family.rawValue) models are not audio models.",

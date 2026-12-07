@@ -11,11 +11,11 @@ public protocol TextEmbeddingBackend: Sendable {
 /// Loads a text embedding model on first use and runs one batch at a time. Requests that arrive while the
 /// model is still loading share that single load, and a failed load is retried by the next request.
 public final class TextEmbeddingService: Sendable {
-    private let loader: BackendLoader
+    private let loader: LoadedOnce<any TextEmbeddingBackend>
     private let lane = NeuralEngineLane()
 
     public init(loader: @escaping @Sendable () async throws -> any TextEmbeddingBackend) {
-        self.loader = BackendLoader(load: loader)
+        self.loader = LoadedOnce(load: loader)
     }
 
     /// Whether the model is in memory and the next request runs without a load.
@@ -29,7 +29,7 @@ public final class TextEmbeddingService: Sendable {
     }
 
     public func embed(texts: [String]) async throws -> EmbeddedTextBatch {
-        let backend = try await loader.backend()
+        let backend = try await loader.value()
         return try await lane.run { try await backend.embed(texts: texts) }
     }
 }
@@ -44,31 +44,32 @@ public extension TextEmbeddingService {
     }
 }
 
-/// Coalesces concurrent first requests onto one `CoalescedLoad` and keeps the loaded backend.
-private actor BackendLoader {
-    private let load: @Sendable () async throws -> any TextEmbeddingBackend
-    private var loaded: (any TextEmbeddingBackend)?
-    private var pending: CoalescedLoad<any TextEmbeddingBackend>?
+/// Coalesces concurrent first requests onto one `CoalescedLoad` and keeps the loaded value. A failed load is
+/// retried by the next request.
+actor LoadedOnce<Value: Sendable> {
+    private let load: @Sendable () async throws -> Value
+    private var loaded: Value?
+    private var pending: CoalescedLoad<Value>?
 
-    init(load: @escaping @Sendable () async throws -> any TextEmbeddingBackend) {
+    init(load: @escaping @Sendable () async throws -> Value) {
         self.load = load
     }
 
     var isLoaded: Bool { loaded != nil }
     var isLoading: Bool { loaded == nil && pending != nil }
 
-    func backend() async throws -> any TextEmbeddingBackend {
+    func value() async throws -> Value {
         if let loaded { return loaded }
         let current = pending ?? {
-            let created = CoalescedLoad<any TextEmbeddingBackend>(operation: load)
+            let created = CoalescedLoad<Value>(operation: load)
             pending = created
             return created
         }()
         do {
-            let backend = try await current.value()
+            let result = try await current.value()
             if pending === current { pending = nil }
-            loaded = backend
-            return backend
+            loaded = result
+            return result
         } catch {
             // A finished load failed for everyone, so the next request starts a fresh one.
             if await current.isFinished, pending === current { pending = nil }

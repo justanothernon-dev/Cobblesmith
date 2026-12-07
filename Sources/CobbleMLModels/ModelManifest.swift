@@ -132,8 +132,30 @@ public enum ModelManifest {
         assets: decision3MiniAssets
     )
 
+    /// EmbeddingGemma 2 Audio: 10 s windows of 16 kHz audio to tokens the text model embeds, on the GPU.
+    public static let embeddingGemma2Audio = ModelBundleDescriptor(
+        id: "embeddinggemma-2-audio-coreml-c0fefd0a",
+        family: .embeddingsMedia,
+        repository: "FluidInference/embeddinggemma-2-coreml",
+        repoSlug: "embeddinggemma-2-coreml",
+        revision: "c0fefd0ab4c1140ab35fb582ddbe51b4f93205e1",
+        mlpackages: ["EmbeddingGemma2Audio.mlpackage"],
+        assets: embeddingGemma2AudioAssets
+    )
+
+    /// EmbeddingGemma 2 Vision: images to pooled tokens the text model embeds, on the GPU.
+    public static let embeddingGemma2Vision = ModelBundleDescriptor(
+        id: "embeddinggemma-2-vision-coreml-f9d567d5",
+        family: .embeddingsMedia,
+        repository: "FluidInference/embeddinggemma-2-coreml",
+        repoSlug: "embeddinggemma-2-coreml",
+        revision: "f9d567d5f36c0a98773cdba26034b8185a353834",
+        mlpackages: ["EmbeddingGemma2Vision.mlpackage"],
+        assets: embeddingGemma2VisionAssets
+    )
+
     public static var allBundles: [ModelBundleDescriptor] {
-        [embeddingGemma2Text, sigLIP2Base256, decision3Mini]
+        [embeddingGemma2Text, sigLIP2Base256, decision3Mini, embeddingGemma2Audio, embeddingGemma2Vision]
     }
 
     /// The model ID embeddings are served and stored under; it changes whenever the pinned revision does.
@@ -172,6 +194,22 @@ public enum ModelManifest {
         manifest: "83eace80b69b46f8415af620ba1b40d7c490d00f7c00ba9dedd2e29da6e9ac19",
         model: "0df9aca02807cf490db6d4f1c68607a8c7f486ad23b376d1968fd3be5eb14677",
         weights: "75b97ab036ca87eae60560c4034a63d604201498dc4b6f6971dd0b1e4558d61f"
+    )
+
+    private static let embeddingGemma2AudioAssets: [ModelAssetDescriptor] = package(
+        "EmbeddingGemma2Audio.mlpackage",
+        manifest: "65c8e9811516e7916a3d742261c7d5a02d4e43c113b437330ce86f98b3da3514",
+        model: "d40896e5c88d62b02d15cc975f27e254c28a5774a1702e09bf5483071623548d",
+        weights: "41d7b552caabe376e377dcbe1c8c5f9879853bc4f384a161bb1f886f19e84b56"
+    )
+
+    private static let embeddingGemma2VisionAssets: [ModelAssetDescriptor] = [
+        file("position_embeddings.f16", "17de9480acc23638c0634a97ed89e51ed664433256d7d6f109587dcd91c79124")
+    ] + package(
+        "EmbeddingGemma2Vision.mlpackage",
+        manifest: "376afe7b51608637312cd15a0a89b1d7863f9779502aaf5f12fa6b14c4272d8d",
+        model: "0085b5e04a13d000fe5969adeaa13d897f5a3cb7be60c76c8685c023747f89ef",
+        weights: "5b5b6dd8d80aa438bf91ba143fbe90d56a2e25bfcf685a56b990aad71cf75232"
     )
 
     private static let sigLIP2Base256Assets: [ModelAssetDescriptor] = [

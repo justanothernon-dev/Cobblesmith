@@ -3,9 +3,10 @@ import SmithCore
 import SmithMLContract
 import SmithSQLite
 
-/// Three-table zero-plaintext SQLite store (`index_meta`, `index_items`, `index_vectors`) at `0600` mode.
+/// Three-table zero-plaintext SQLite store (`index_meta`, `index_items`, `index_vectors`) at `0600` mode. An
+/// item holds a `text` vector, a `media` vector, or both; search ranks the normalized mean of an item's vectors.
 public final class SemanticIndexDatabase {
-    public static let schemaVersion = "1"
+    public static let schemaVersion = "2"
     public static let defaultStaleAfterHours = 24
 
     public let url: URL
@@ -151,6 +152,21 @@ extension SemanticIndexDatabase {
     func deleteItem(_ itemKey: String) throws {
         try run("DELETE FROM index_items WHERE item_key = ?", [.text(itemKey)])
     }
+
+    /// Refuses to mix vector spaces in one index, then records `space` as the active one. Call it inside the
+    /// transaction that writes the vectors.
+    func adoptVectorSpace(_ space: String) throws {
+        if let active = try meta("vector_space_id"), active != space,
+           try integers("SELECT COUNT(*) FROM index_vectors").first ?? 0 > 0 {
+            throw SmithError(
+                code: "search_index_vector_space_mismatch",
+                message: "The Semantic Index holds vectors from \(active), but the embedder now produces \(space).",
+                exitCode: .usageError,
+                remediation: "Run cobble search index rebuild."
+            )
+        }
+        try setMeta("vector_space_id", space)
+    }
 }
 
 // MARK: - Schema and error translation
@@ -164,14 +180,16 @@ extension SemanticIndexDatabase {
         account_scope TEXT NOT NULL,
         source_id TEXT NOT NULL,
         updated_at INTEGER NOT NULL,
-        content_hash BLOB NOT NULL
+        content_hash BLOB NOT NULL,
+        media_hash BLOB
     );
     CREATE INDEX IF NOT EXISTS idx_index_items_domain_account ON index_items(domain, account_scope);
     CREATE TABLE IF NOT EXISTS index_vectors (
         item_key TEXT NOT NULL REFERENCES index_items(item_key) ON DELETE CASCADE,
         vector_space_id TEXT NOT NULL,
+        modality TEXT NOT NULL DEFAULT 'text',
         vec_768 BLOB NOT NULL,
-        PRIMARY KEY (item_key, vector_space_id)
+        PRIMARY KEY (item_key, vector_space_id, modality)
     );
     """
 

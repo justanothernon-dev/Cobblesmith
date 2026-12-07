@@ -135,7 +135,7 @@ struct Transcribe: CobbleCommand {
         }
     }
 
-    private static func stagedMemo(fromHostReply stdout: Data) throws -> StagedVoiceMemo {
+    static func stagedMemo(fromHostReply stdout: Data) throws -> StagedVoiceMemo {
         struct Reply: Decodable { let results: [StagedVoiceMemo] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -150,7 +150,7 @@ struct Transcribe: CobbleCommand {
     }
 
     /// Removes only a directory the staging service names, so a malformed reply cannot delete anything else.
-    private static func removeStagingDirectory(_ path: String) {
+    static func removeStagingDirectory(_ path: String) {
         let directory = URL(fileURLWithPath: path, isDirectory: true)
         guard directory.lastPathComponent.hasPrefix(VoiceMemoStagingService.directoryPrefix) else { return }
         try? FileManager.default.removeItem(at: directory)
