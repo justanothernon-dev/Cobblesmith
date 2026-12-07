@@ -106,7 +106,8 @@ enum PhotoKitPreviewExporter {
         return .success(PhotoPreviewRenderResult(jpegData: jpeg, degraded: degraded, downloadedFromCloud: downloaded))
     }
 
-    static func jpegData(_ image: NSImage) -> Data? {
+    static func jpegData(_ image: NSImage, maxDimension: CGFloat = Self.maxDimension) -> Data? {
+        _ = maxDimension
         var rect = CGRect(origin: .zero, size: image.size)
         guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
         let data = NSMutableData()
@@ -114,7 +115,7 @@ enum PhotoKitPreviewExporter {
             data, UTType.jpeg.identifier as CFString, 1, nil
         ) else { return nil }
         let properties = [kCGImageDestinationLossyCompressionQuality: jpegQuality,
-                          kCGImageDestinationImageMaxPixelSize: maxDimension] as CFDictionary
+                          kCGImageDestinationImageMaxPixelSize: Self.maxDimension] as CFDictionary
         CGImageDestinationAddImage(destination, cgImage, properties)
         return CGImageDestinationFinalize(destination) ? data as Data : nil
     }

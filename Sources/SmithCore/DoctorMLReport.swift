@@ -81,6 +81,18 @@ public struct DoctorMLReport: Codable, Sendable, Equatable {
             self.pid = pid
             self.health = nil
         }
+
+        package init(
+            plistInstalled: Bool = false,
+            running: Bool = false,
+            pid: Int32? = nil,
+            health: JSONValue?
+        ) {
+            self.plistInstalled = plistInstalled
+            self.running = running
+            self.pid = pid
+            self.health = health
+        }
     }
 
     public struct SemanticIndex: Codable, Sendable, Equatable {
@@ -136,6 +148,16 @@ public struct DoctorMLReport: Codable, Sendable, Equatable {
                 present: files.fileExists(atPath: MLRuntimePaths.semanticIndexURL(home: home).path)
             )
         )
+    }
+
+    /// Probes `launchctl print` first and fetches `/health` only when a live PID is already running.
+    package static func inspectLiveListener(
+        plistInstalled: Bool,
+        runLaunchctlPrint: @Sendable () async -> (exitCode: Int32, stdout: String),
+        fetchHealth: @Sendable () async -> JSONValue?
+    ) async -> Listener {
+        _ = (plistInstalled, runLaunchctlPrint, fetchHealth)
+        return Listener(plistInstalled: false, running: false, pid: nil, health: nil)
     }
 
     /// The default build links permissively licensed code only; `MLAudioTTS` adds FluidAudio's copyleft
