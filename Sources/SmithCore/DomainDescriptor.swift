@@ -100,6 +100,7 @@ public struct DomainHostHooks: Sendable {
 public struct DomainDescriptor: Sendable {
     public let id: String
     public let writeLane: String?
+    public let writeLaneWaitMilliseconds: Int?
     public let capabilityLevels: [String]
     public let requiresScopedAccounts: Bool
     public let allowDirect: Bool
@@ -120,6 +121,7 @@ public struct DomainDescriptor: Sendable {
     public init(
         id: String,
         writeLane: String? = nil,
+        writeLaneWaitMilliseconds: Int? = nil,
         capabilityLevels: [String] = ["r", "rw"],
         allowDirect: Bool = true,
         requiresScopedAccounts: Bool = false,
@@ -147,6 +149,7 @@ public struct DomainDescriptor: Sendable {
         }
         self.id = id
         self.writeLane = writeLane
+        self.writeLaneWaitMilliseconds = writeLaneWaitMilliseconds
         self.capabilityLevels = capabilityLevels
         self.requiresScopedAccounts = requiresScopedAccounts
         self.allowDirect = allowDirect
@@ -162,6 +165,7 @@ public struct DomainDescriptor: Sendable {
     public init(
         id: String,
         writeLane: String? = nil,
+        writeLaneWaitMilliseconds: Int? = nil,
         capabilityLevels: [String] = ["r", "rw"],
         allowDirect: Bool = true,
         requiresScopedAccounts: Bool = false,
@@ -181,6 +185,7 @@ public struct DomainDescriptor: Sendable {
     ) {
         self.id = id
         self.writeLane = writeLane
+        self.writeLaneWaitMilliseconds = writeLaneWaitMilliseconds
         self.capabilityLevels = capabilityLevels
         self.requiresScopedAccounts = requiresScopedAccounts
         self.allowDirect = allowDirect

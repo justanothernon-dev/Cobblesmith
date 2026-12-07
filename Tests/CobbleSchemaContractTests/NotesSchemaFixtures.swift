@@ -213,7 +213,8 @@ enum NotesSchemaFixtures {
         action: String,
         isFolder: Bool = false,
         trashed: Bool = false,
-        dryRun: Bool = false
+        dryRun: Bool = false,
+        engine: String = "scriptingBridge"
     ) throws -> String {
         let receipt = NotesWriteReceipt(
             id: isFolder ? folderUUID : noteUUID,
@@ -225,7 +226,7 @@ enum NotesSchemaFixtures {
             name: isFolder ? "Sprint Notes" : nil,
             revision: isFolder || dryRun ? nil : "2:3:1:0x41c77d0a00000000",
             action: action,
-            engine: dryRun ? "dryRun" : "scriptingBridge",
+            engine: dryRun ? "dryRun" : engine,
             elapsedMs: dryRun ? nil : 24,
             readbackAttempts: dryRun ? nil : 1,
             trashed: trashed

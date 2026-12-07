@@ -53,6 +53,7 @@ public struct NotesCreateRequest: Sendable, Equatable {
     public var title: String?
     public var body: String?
     public var htmlBody: String?
+    public var markdown: Bool
     public var account: String?
     public var folder: String?
     public var dryRun: Bool
@@ -61,6 +62,7 @@ public struct NotesCreateRequest: Sendable, Equatable {
         title: String? = nil,
         body: String? = nil,
         htmlBody: String? = nil,
+        markdown: Bool = false,
         account: String? = nil,
         folder: String? = nil,
         dryRun: Bool = false
@@ -68,6 +70,7 @@ public struct NotesCreateRequest: Sendable, Equatable {
         self.title = title
         self.body = body
         self.htmlBody = htmlBody
+        self.markdown = markdown
         self.account = account
         self.folder = folder
         self.dryRun = dryRun

@@ -39,11 +39,14 @@ private struct NotesWriteContext: Encodable {
     var title: String?
 
     func uncertain(_ detail: String) throws -> PermissionHostOneShotResult {
+        try uncertainPayload(NotesErrors.uncertain("\(operation), \(detail)"))
+    }
+
+    func uncertainPayload(_ error: SmithError) throws -> PermissionHostOneShotResult {
         struct Failure: Encodable {
             let error: SmithErrorPayload
             let context: NotesWriteContext
         }
-        let error = NotesErrors.uncertain("\(operation), \(detail)")
         let payload = error.payload.withBuildInfo(version: SmithCore.version, commit: SmithCore.buildCommit)
         let failure = Failure(error: payload, context: self)
         return try SmithRenderer.renderSingleton(failure, exitCode: error.exitCode)
@@ -72,7 +75,7 @@ private extension CommandRoute {
                 do {
                     return try await call.send(arguments, lane)
                 } catch let error as SmithError where error.code == "uncertain_write" && !dryRun {
-                    return try context.uncertain(error.message)
+                    return try context.uncertainPayload(error)
                 } catch let error as POSIXError where error.code == .EPROTO && lane.isSerializedWrite {
                     return try context.uncertain("Invalid Permission Host receipt")
                 }

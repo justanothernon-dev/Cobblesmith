@@ -17,7 +17,7 @@ public struct NotesWriteCoordinator: Sendable {
         launcher: any NotesAppLaunching,
         executor: NotesSerialExecutor = NotesSerialExecutor(),
         clock: any NotesClock = LiveNotesClock(),
-        readbackTimeoutMilliseconds: Int = 250
+        readbackTimeoutMilliseconds: Int = 1_250
     ) {
         self.serviceConfiguration = serviceConfiguration
         self.bridge = bridge
