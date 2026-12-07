@@ -193,24 +193,20 @@ let targets: [Target] = [
         linkerSettings: [.linkedLibrary("sqlite3")],
         plugins: lint
     ),
+    .target(
+        name: "CobbleScreen", dependencies: ["SmithCore", "SmithVision"],
+        linkerSettings: [
+            .linkedFramework("ScreenCaptureKit"), .linkedFramework("CoreGraphics"), .linkedFramework("AVFoundation"),
+            .linkedFramework("ImageIO"), .linkedFramework("UniformTypeIdentifiers")
+        ],
+        plugins: lint
+    ),
     .executableTarget(
         name: "cobble",
         dependencies: [
-            "SmithCore",
-            "SmithIdentity",
-            "SmithSubprocess",
-            "CobbleMail",
-            "CobbleMessages",
-            "SmithMLContract",
-            "CobbleVoiceMemos",
-            "CobbleSemanticIndex",
-            "CobbleCalendar",
-            "CobbleContacts",
-            "CobbleReminders",
-            "CobbleMaps",
-            "CobblePhotos",
-            "CobbleNotes",
-            "CobblePhone",
+            "SmithCore", "SmithIdentity", "SmithSubprocess", "CobbleMail", "CobbleMessages",
+            "SmithMLContract", "CobbleVoiceMemos", "CobbleSemanticIndex", "CobbleCalendar", "CobbleContacts",
+            "CobbleReminders", "CobbleMaps", "CobblePhotos", "CobbleNotes", "CobblePhone", "CobbleScreen",
             .product(name: "ArgumentParser", package: "swift-argument-parser")
         ],
         plugins: lint
@@ -314,11 +310,15 @@ let targets: [Target] = [
         plugins: lint
     ),
     .testTarget(
+        name: "CobbleScreenTests", dependencies: ["CobbleScreen", "SmithCore", "SmithVision", "SmithTestSupport"],
+        plugins: lint
+    ),
+    .testTarget(
         name: "CobbleSchemaContractTests",
         dependencies: [
             "SmithCore", "SmithIdentity", "SmithVision", "CobbleCalendar", "CobbleContacts", "CobbleMail",
             "CobbleMaps", "CobbleMessages", "CobbleNotes", "CobblePhone", "CobblePhotos", "CobbleReminders",
-            "SmithTestSupport"
+            "CobbleScreen", "SmithTestSupport"
         ],
         exclude: ["Fixtures"],
         plugins: lint
@@ -373,6 +373,7 @@ let package = Package(
         .library(name: "SmithVision", targets: ["SmithVision"]),
         .library(name: "CobbleNotes", targets: ["CobbleNotes"]),
         .library(name: "CobblePhone", targets: ["CobblePhone"]),
+        .library(name: "CobbleScreen", targets: ["CobbleScreen"]),
         .executable(name: "cobble", targets: ["cobble"]),
         .executable(name: "cobble-ml", targets: ["cobble-ml"])
     ],
