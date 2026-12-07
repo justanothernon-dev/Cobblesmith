@@ -74,11 +74,106 @@ struct MLBridge: Sendable {
         return PermissionHostOneShotResult(exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr)
     }
 
-    private func run(_ arguments: [String], timeout: Duration) async throws -> SubprocessResult {
+    /// Embeds `texts` exactly as given. An installed Model Listener serves them from its warm model;
+    /// without one, a one-shot `cobble-ml embed` does. With `offline` no model is ever downloaded.
+    static func embedTexts(_ texts: [String], offline: Bool = false) async throws -> EmbeddedTextBatch {
+        try await EmbeddingsTransport(listenerBaseURL: listenerBaseURL()) { texts, offline in
+            try await verified().embedInSubprocess(texts, offline: offline)
+        }.embed(texts: texts, offline: offline)
+    }
+
+    /// Speaks `request.text` into its output file. An installed Model Listener synthesizes the audio and
+    /// `cobble` writes the file; without one, or when the listener has no speech model, a one-shot
+    /// `cobble-ml speak` does both.
+    static func speak(
+        _ request: SpeakRequest, subprocessArguments: [String]
+    ) async throws -> PermissionHostOneShotResult {
+        try await SpeechTransport(listenerBaseURL: listenerBaseURL()) {
+            try await verified().forward(["speak"] + subprocessArguments)
+        }.speak(request)
+    }
+
+    /// The transport for a `cobble transcribe --engine fluid` run: an installed Model Listener's warm model
+    /// for a plain run, and otherwise `runSubprocess`, the one-shot `cobble-ml transcribe`.
+    static func transcriptionTransport(
+        runSubprocess: @escaping TranscriptionTransport.Subprocess
+    ) -> TranscriptionTransport {
+        TranscriptionTransport(listenerBaseURL: listenerBaseURL(), subprocess: runSubprocess)
+    }
+
+    /// Uses an explicit loopback override when set; otherwise uses the installed LaunchAgent listener only when
+    /// this `cobble` resolves to the installed `cobble-ml` rather than an uninstalled `.build` sibling binary.
+    private static func listenerBaseURL(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL? {
+        if environment[ModelListenerEndpoint.baseURLOverrideVariable] != nil {
+            return ModelListenerEndpoint.resolve(environment: environment)
+        }
+        let home = SmithPaths.homeDirectoryURL(environment: environment)
+        if let located = MLRuntimePaths.locateExecutable(
+            invokedExecutable: invokedExecutableURL(), environment: environment
+        ) {
+            let locatedPath = located.resolvingSymlinksInPath().standardizedFileURL.path
+            let installedPath = MLRuntimePaths.installedExecutableURL(home: home)
+                .resolvingSymlinksInPath().standardizedFileURL.path
+            if locatedPath != installedPath {
+                return nil
+            }
+        }
+        return ModelListenerEndpoint.resolve(home: home, environment: environment)
+    }
+
+    /// Embeds recordings or images with a one-shot `cobble-ml embed-media`. The vectors share the text model's
+    /// ID and vector space, so a text query ranks them beside text.
+    static func embedMedia(_ request: EmbedMediaRequest, offline: Bool = false) async throws -> EmbeddedTextBatch {
+        let bridge = try await verified()
+        // Long recordings and a first-time compile of the GPU encoders run well past a minute.
+        let result = try await bridge.run(request.arguments(offline: offline), timeout: .seconds(2 * 60 * 60))
+        return try bridge.embeddedBatch(from: result)
+    }
+
+    private func embedInSubprocess(_ texts: [String], offline: Bool) async throws -> EmbeddedTextBatch {
+        let payload = try JSONEncoder().encode(EmbedRequest(texts: texts))
+        let arguments = ["embed"] + (offline ? ["--offline"] : [])
+        return try embeddedBatch(from: try await run(arguments, stdinData: payload, timeout: .seconds(60 * 60)))
+    }
+
+    /// The batch an `embed` or `embed-media` run printed, or the typed error it reported.
+    private func embeddedBatch(from result: SubprocessResult) throws -> EmbeddedTextBatch {
+        if result.exitCode == 0, let batch = try? JSONDecoder().decode(EmbeddedTextBatch.self, from: result.stdout) {
+            return batch
+        }
+        if let reported = SmithError.reported(stdout: result.stdout, exitCode: result.exitCode) {
+            throw reported
+        }
+        throw SmithError(
+            code: "ml_runtime_failed",
+            message: "cobble-ml at \(executableURL.path) returned no embeddings (exit \(result.exitCode)).",
+            exitCode: .runtimeOrUncertainFailure
+        )
+    }
+
+    /// The Model Listener's launchd job for this user, driven through `/bin/launchctl`.
+    static func listenerAgent() -> ModelListenerLaunchAgent {
+        ModelListenerLaunchAgent { arguments in
+            let runner = SubprocessRunnerRegistry.defaultRunner ?? LiveSubprocessRunner()
+            guard let result = try? await runner.run(SubprocessInvocation(
+                executablePath: "/bin/launchctl", arguments: arguments, timeout: .seconds(15)
+            )) else {
+                return (exitCode: -1, stdout: "launchctl did not run.")
+            }
+            let output = result.stdout + result.stderr
+            return (exitCode: result.exitCode, stdout: String(bytes: output, encoding: .utf8) ?? "")
+        }
+    }
+
+    private func run(
+        _ arguments: [String], stdinData: Data? = nil, timeout: Duration
+    ) async throws -> SubprocessResult {
         let runner = SubprocessRunnerRegistry.defaultRunner ?? LiveSubprocessRunner()
         do {
             return try await runner.run(SubprocessInvocation(
-                executablePath: executableURL.path, arguments: arguments, timeout: timeout
+                executablePath: executableURL.path, arguments: arguments, stdinData: stdinData, timeout: timeout
             ))
         } catch let failure as SubprocessFailure {
             throw SmithError(

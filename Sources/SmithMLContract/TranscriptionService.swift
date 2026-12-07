@@ -98,20 +98,7 @@ public struct TranscriptionService: Sendable {
         protectedRoots: [URL] = [],
         preparation: EnginePreparation
     ) async throws -> TranscriptionResultItem {
-        let configuration = preparation.configuration
-        let (output, startOffset) = try await MediaAudioDecoder.withStagedPCM(
-            from: url, temporaryRoot: temporaryRoot
-        ) { staged in
-            try await preparation.prepareIfNeeded()
-            try Task.checkCancellation()
-            let raw = try await engine.transcribe(
-                stagedPCMURL: staged.url,
-                duration: staged.duration,
-                configuration: configuration
-            )
-            return (raw, staged.startOffset)
-        }
-        let shifted = Self.applyingStartOffset(startOffset, to: output)
+        let shifted = try await rawOutput(of: url, preparation: preparation)
         let spills = !options.inline && shifted.text.count > options.spillThreshold
         let includesSegments = options.view == .full || targets != nil || spills
         let item = TranscriptionResultItem(
@@ -136,6 +123,40 @@ public struct TranscriptionService: Sendable {
             return receipt(for: item, saved: [spilled.path])
         }
         return item
+    }
+
+    /// Decodes one media file and runs the engine on it, with timestamps on the file's own timeline and
+    /// nothing exported or spilled.
+    public func rawTranscript(
+        of url: URL, configuration: EngineConfiguration = .init()
+    ) async throws -> RawTranscriptionOutput {
+        do {
+            return try await rawOutput(
+                of: url, preparation: EnginePreparation(engine: engine, configuration: configuration)
+            )
+        } catch let failure as EnginePreparationFailure {
+            throw failure.underlying
+        }
+    }
+
+    private func rawOutput(of url: URL, preparation: EnginePreparation) async throws -> RawTranscriptionOutput {
+        let configuration = preparation.configuration
+        if let fileEngine = engine as? any FileTranscriptionEngine {
+            return try await fileEngine.transcribe(fileAt: url, configuration: configuration)
+        }
+        let (output, startOffset) = try await MediaAudioDecoder.withStagedPCM(
+            from: url, temporaryRoot: temporaryRoot
+        ) { staged in
+            try await preparation.prepareIfNeeded()
+            try Task.checkCancellation()
+            let raw = try await engine.transcribe(
+                stagedPCMURL: staged.url,
+                duration: staged.duration,
+                configuration: configuration
+            )
+            return (raw, staged.startOffset)
+        }
+        return Self.applyingStartOffset(startOffset, to: output)
     }
 
     static func applyingStartOffset(_ offset: Double, to output: RawTranscriptionOutput) -> RawTranscriptionOutput {

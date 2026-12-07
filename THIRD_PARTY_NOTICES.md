@@ -11,7 +11,7 @@ Cobblesmith is licensed under the MIT License (see [LICENSE](LICENSE)). This fil
 - **swift-log** (`https://github.com/apple/swift-log`, `1.17.2`) — Apache License 2.0 (transitive dependency of `beeper/platform-imessage`; `NOTICE.txt` retained below).
 - **swift-argument-parser** (`https://github.com/apple/swift-argument-parser`) — Apache License 2.0 with Runtime Library Exception.
 - **SwiftLintPlugins** (`https://github.com/SimplyDanny/SwiftLintPlugins`) — MIT License (build-time plugin; not linked into compiled binaries).
-- **FluidAudio** (`https://github.com/FluidInference/FluidAudio`, `0.18.5+`, resolved to `0.18.5`) uses the Apache License 2.0. `CobbleAudioRuntime` links it into the `cobble-ml` executable only, never into `cobble` or `Cobblesmith.app`, with the `Diarizer` trait. Default builds exclude the copyleft `LuxTtsG2pResources` (GPL-3.0-or-later / CC-BY-SA-4.0) and the prebuilt Rust `NemoTextProcessing.xcframework`; building `cobble-ml` with the opt-in `MLAudioTTS` trait links `LuxTtsG2pResources` into that `cobble-ml` alone. FluidAudio's `ThirdPartyLicenses/` records the bundled diarization dependencies, fastcluster (BSD-2-Clause) and VBx (Apache-2.0).
+- **FluidAudio** (`https://github.com/FluidInference/FluidAudio`, `0.18.5+`, resolved to `0.18.5`) uses the Apache License 2.0. `CobbleAudioRuntime` links it into the `cobble-ml` executable only, never into `cobble` or `Cobblesmith.app`, with the `Diarizer` trait. Default builds exclude the copyleft `LuxTtsG2pResources` (GPL-3.0-or-later / CC-BY-SA-4.0) and the prebuilt Rust `NemoTextProcessing.xcframework`; building `cobble-ml` with the opt-in `MLAudioTTS` trait (which turns on FluidAudio's `TTS` trait for `cobble speak` and the Model Listener's `POST /v1/audio/speech`) links `LuxTtsG2pResources` and `NemoTextProcessing.xcframework` (Apache-2.0) into that `cobble-ml` alone. `LuxTtsG2pResources` holds an English pronunciation lexicon generated with espeak-ng (GPL-3.0-or-later) over FrequencyWords word lists (CC-BY-SA-4.0); a person who builds with `--traits MLAudioTTS` accepts those terms for their own `cobble-ml`, and redistributing a `cobble-ml` built that way is subject to them. `cobble` and `Cobblesmith.app` build identically with or without the trait and never contain these resources. FluidAudio's `ThirdPartyLicenses/` also records the text-to-speech front ends (`LuxTtsEnglishG2P-LICENSE.md`, `NemoTextProcessing-LICENSE.md`, `JapaneseG2P-LICENSE.md`, `KokoroAneSpanishFrenchG2P-LICENSE.md`) and the Kokoro v3 generator graph adapted from `mattmireles/kokoro-coreml` (Apache-2.0, `KokoroANE-v3/NOTICE`). FluidAudio's `ThirdPartyLicenses/` records the bundled diarization dependencies, fastcluster (BSD-2-Clause) and VBx (Apache-2.0).
 - **TSRP** (`https://github.com/mattt/TSRP`, `0.1.2`) uses the MIT License. `CobbleVoiceMemos` links TSRP for read-only access to Voice Memos.
 - **Hummingbird** (`https://github.com/hummingbird-project/hummingbird`, `2.0.0+`) uses the Apache License 2.0, and **MultipartKit** (`https://github.com/vapor/multipart-kit`, `4.7.0+`) uses the MIT License. `CobbleModelListener` links them into the `cobble-ml` executable only. They bring Apache-2.0 transitive packages from the Swift server ecosystem (`swift-nio` and its companion packages, `swift-http-types`, `swift-crypto`, `swift-certificates`, `swift-asn1`, `swift-collections`, `swift-algorithms`, `swift-numerics`, `swift-atomics`, `swift-metrics`, `swift-distributed-tracing`, `swift-service-lifecycle`, `swift-async-algorithms`, and `async-http-client`).
 - **swift-subprocess** (`https://github.com/swiftlang/swift-subprocess`, `1.0.2+`) — Apache License 2.0 (linked in `SmithSubprocess`, used by `cobble` and `CobblePhotos` for deadline-bounded child processes).
@@ -149,7 +149,7 @@ This product contains a derivation of the lock implementation and various
 scripts from SwiftNIO (Apache License 2.0, https://github.com/apple/swift-nio).
 ```
 
-### Apache License, Version 2.0 (swift-log, FluidAudio, and VBx)
+### Apache License, Version 2.0 (swift-log, FluidAudio, FluidUse, and VBx)
 
 ```text
                                  Apache License
@@ -1010,6 +1010,30 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
+
+## Adapted Source and Runtime-Downloaded Models (`CobbleMLModels`)
+
+`CobbleMLModels` links into the `cobble-ml` executable only, never into `cobble` or `Cobblesmith.app`.
+
+- **FluidInference/FluidUse** (`https://github.com/FluidInference/FluidUse`, `v0.4.0`, commit `b51f7adfbade197f0a9c802e34ba8a98cd4ecbc9`) — Apache License 2.0 (license text above; the upstream repository ships no `NOTICE` file). `Sources/CobbleMLModels/EmbeddingGemma2/` adapts its EmbeddingGemma 2 text manager, Gemma BPE tokenizer, and memory-mapped token-table loader (`EmbeddingGemma2Manager.swift`, `EmbeddingGemma2Tokenizer.swift`), and its audio and vision encoders (`EmbeddingGemma2Audio.swift`, `EmbeddingGemma2Vision.swift`: 10 s 16 kHz audio windows, 16 px image patches with 3x3 pooling and the `position_embeddings.f16` table, and the media-token entry points of the text manager) in `EmbeddingGemma2Media.swift` and `EmbeddingGemma2MediaService.swift`, pinned to `.cpuAndGPU` and loaded on demand from the model cache. `Sources/CobbleMLModels/SigLIP2/` adapts its SigLIP 2 manager, Gemma BPE tokenizer, PIL-matching image preprocessor, and config types (`SigLIP2Manager.swift`, `SigLIP2Tokenizer.swift`, `SigLIP2ImagePreprocessor.swift`, `SigLIP2Types.swift`), loading the text and image towers in two stages on `.cpuAndGPU` so the text tower is released before any image is scored. `Sources/CobbleMLModels/D3/` adapts its Decision 3.0 manager, prompt format, Qwen BPE tokenizer, and Qwen2-VL image preprocessing and vision-tower host math (`D3/D3Manager.swift`, `D3/D3Types.swift`, `Qwen/QwenBPETokenizer.swift`, `ClefVision/ClefImagePreprocessor.swift`, `ClefVision/ClefVisionHost.swift`), loading each size bucket on demand and evicting idle buckets instead of loading all six buckets eagerly. `ModelManifest.swift` and `ModelCacheManager` take the pinned Hugging Face repositories, revisions, and SHA-256 digests, and the download, verify, and compile pattern, from its `EmbeddingGemma2ModelStore.swift`, `SigLIP2ModelStore.swift`, and `D3ModelStore.swift`, storing caches under `~/Library/Caches/Cobblesmith/models/` and removing source `.mlpackage` bundles once compiled `.mlmodelc` models are verified. Each adapted source file names its origin in a header comment.
+- **EmbeddingGemma 2 Text, Audio, and Vision weights** (`https://huggingface.co/FluidInference/embeddinggemma-2-coreml`, revisions `70fcf18f32c8cffc173fea982d5652d0bd1de8ea` for text, `c0fefd0ab4c1140ab35fb582ddbe51b4f93205e1` for audio, and `f9d567d5f36c0a98773cdba26034b8185a353834` for vision) — a Core ML conversion of Google's `google/embeddinggemma-2`. `cobble ml warm` (`--models embeddings-media` for audio and vision) or the first embedding request downloads the files to the user's Mac at runtime; this repository neither bundles nor redistributes them. Both model cards declare Apache License 2.0 (checked 2026-12-07), and the model cards remain the authority for the terms that apply to the downloaded weights.
+
+## Runtime-Downloaded Model Licenses
+
+`cobble-ml` downloads model weights to the user's Mac the first time a command needs them (or during `cobble ml warm`). This repository neither bundles nor redistributes any of them. The licenses below are the ones recorded in the model inventory of `docs/designs/cobble-ml-runtime.md` and, for the text-to-speech models, in FluidAudio `0.18.5`'s own documentation; each model card remains the authority for the terms that apply to the downloaded weights.
+
+| Model | Role | Downloaded from | License of the weights |
+| --- | --- | --- | --- |
+| Parakeet Ultra | Speech-to-text for `cobble transcribe` and `POST /v1/audio/transcriptions` | `FluidInference/parakeet-ultra-coreml`, through FluidAudio | CC-BY-4.0 |
+| Nemotron 3 | Speaker labels for `cobble transcribe --diarize` | `FluidInference/nemotron-3-diarization-coreml`, through FluidAudio's `Diarizer` trait | NVIDIA Open Model License |
+| Phonon 31m (opt-in `MLAudioTTS`) | Default voice for `cobble speak` and `POST /v1/audio/speech` | `FluidInference/pocket-tts-coreml` (`phonon/phonon-31m-en`), through FluidAudio's `TTS` trait | Apache-2.0 |
+| Kokoro v3 (opt-in `MLAudioTTS`) | `cobble speak --model kokoro-v3` | `FluidInference/kokoro-82m-coreml`, through FluidAudio's `TTS` trait | Apache-2.0 |
+| EmbeddingGemma 2 Text | `POST /v1/embeddings` and the Semantic Index | `FluidInference/embeddinggemma-2-coreml` (pinned revision above) | Apache-2.0 per both model cards (see the entry above) |
+| EmbeddingGemma 2 Audio and Vision | Opt-in media search (`cobble search index sync --include-media`) | `FluidInference/embeddinggemma-2-coreml` (pinned revisions above) | Apache-2.0 per both model cards (see the entry above) |
+| SigLIP 2 Base-256 | Label Scores for `cobble photos score` | `FluidInference/siglip2-base-patch16-256-coreml`, revision `524a5a7d666f23002853831915cf1cc13734f73f` | Apache-2.0 |
+| Decision 3.0 mini | `cobble classify` | `FluidInference/d3-coreml` (`mini/`), revision `31d0a53b53fcabba866acd261bb9209280098509` | Apache-2.0 |
+
+The two text-to-speech models carry permissive weights. The copyleft terms of the `MLAudioTTS` trait come from the `LuxTtsG2pResources` data that FluidAudio's `TTS` trait links, described under FluidAudio above.
 
 ## Release Attribution Policy
 

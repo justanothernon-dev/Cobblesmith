@@ -257,10 +257,12 @@ if [[ $install_ml == 1 ]]; then
     # cobble-ml lives beside the CLI copy, never in Cobblesmith.app/Contents/MacOS, so rebuilding it cannot
     # change the Permission Host's signature or its macOS privacy approvals.
     cp "$bin_dir/cobble-ml" "$staged_cli/cobble-ml"
-    for ml_bundle in "$bin_dir"/FluidAudio_*.bundle; do
-        [[ -d $ml_bundle ]] || continue
-        cp -R "$ml_bundle" "$staged_cli/"
-    done
+    if [[ $with_tts == 1 ]]; then
+        for ml_bundle in "$bin_dir"/FluidAudio_*.bundle; do
+            [[ -d $ml_bundle ]] || continue
+            cp -R "$ml_bundle" "$staged_cli/"
+        done
+    fi
 fi
 if [[ -f "$source_root/THIRD_PARTY_NOTICES.md" ]]; then
     cp "$source_root/THIRD_PARTY_NOTICES.md" "$resources/THIRD_PARTY_NOTICES.md"
@@ -361,6 +363,16 @@ elif [[ -L $ml_launcher && $(readlink "$ml_launcher") == "$cli_dir/cobble-ml" ]]
     # This install carries no cobble-ml, so the previous install's launcher would dangle.
     ml_launcher_changed=1
     mv -fh "$ml_launcher" "$work_dir/previous-ml-launcher"
+fi
+for stale_ml_bundle in "$HOME/.local/bin"/FluidAudio_*.bundle; do
+    [[ -L $stale_ml_bundle ]] || continue
+    rm -f "$stale_ml_bundle"
+done
+if [[ $install_ml == 1 && $with_tts == 1 ]]; then
+    for installed_ml_bundle in "$cli_dir"/FluidAudio_*.bundle; do
+        [[ -d $installed_ml_bundle ]] || continue
+        ln -sf "$installed_ml_bundle" "$HOME/.local/bin/$(basename "$installed_ml_bundle")"
+    done
 fi
 
 "$launcher" --version

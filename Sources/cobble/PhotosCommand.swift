@@ -13,7 +13,7 @@ struct PhotosCLI: ParsableCommand {
         abstract: "Read and manage Apple Photos Libraries, Media Assets, Persons, and Albums as JSON.",
         subcommands: [
             Libraries.self, Query.self, Get.self, Albums.self, People.self, Duplicates.self,
-            Export.self, Import.self, Edit.self, Album.self
+            Export.self, PhotosScore.self, Import.self, Edit.self, Album.self
         ]
     )
 

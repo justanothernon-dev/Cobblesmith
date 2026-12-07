@@ -57,7 +57,12 @@ struct SchemaContractTests {
         let binary = try await TestCLI.buildIfMissing()
         let platformTargets = [["doctor"], ["doctor", "--view", "full"], ["authorize"], ["stop-host"]]
         let mailTargets = ["status", "sync", "rebuild"].map { ["mail", "index", $0] }
-        for target in platformTargets + mailTargets {
+        let mlTargets = [
+            ["ml", "status"], ["ml", "warm"], ["ml", "prune"],
+            ["ml", "listener", "status"], ["ml", "listener", "install"], ["ml", "listener", "uninstall"]
+        ]
+        let searchTargets = ["status", "sync", "rebuild"].map { ["search", "index", $0] }
+        for target in platformTargets + mailTargets + mlTargets + searchTargets {
             let emitted = try await TestProcess.run(
                 executable: binary, arguments: ["schema"] + target, standardInput: .nullDevice
             )
@@ -97,6 +102,78 @@ struct SchemaContractTests {
                 response: "{\(base),\(undeclared)}", command: ["doctor"], view: view
             ) == ["$.ml: undeclared property modelPath"])
         }
+    }
+
+    @Test("cobble ml warm and prune hand their flags to cobble-ml and forward receipts that match their schemas")
+    func mlWarmAndPruneForwardSchemaValidReceipts() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-ml-cli-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cobble = try await Self.stageCobbleBesideStubML(in: root)
+        let home = root.appendingPathComponent("home", isDirectory: true)
+        func run(_ arguments: [String]) async throws -> TestProcessOutput {
+            try await TestCLI.runIsolated(
+                cobble, arguments, home: home.path, environment: ["PATH": "/usr/bin:/bin"]
+            )
+        }
+        func forwarded() throws -> String {
+            try String(contentsOf: root.appendingPathComponent("arguments.txt"), encoding: .utf8)
+        }
+
+        let warm = try await run(["ml", "warm", "--models", "embeddings, d3-mini,embeddings", "--offline"])
+        #expect(warm.exitCode == 0)
+        #expect(try forwarded() == "warm --models embeddings,d3-mini --offline\n")
+        #expect(try await JSONSchemaChecker.violations(response: warm.stdout, command: ["ml", "warm"]).isEmpty)
+
+        let defaults = try await run(["ml", "warm"])
+        #expect(defaults.exitCode == 0)
+        #expect(try forwarded() == "warm\n")
+
+        let prune = try await run(["ml", "prune"])
+        #expect(prune.exitCode == 0)
+        #expect(try forwarded() == "prune\n")
+        #expect(try await JSONSchemaChecker.violations(response: prune.stdout, command: ["ml", "prune"]).isEmpty)
+
+        let unknown = try await run(["ml", "warm", "--models", "llama"])
+        #expect(unknown.exitCode == SmithExitCode.usageError.rawValue)
+        #expect(try forwarded() == "prune\n")
+        let undeclared = #"{"cacheRoot":"/models","compiledBundles":[],"modelPath":"x","warmedFamilies":["asr"]}"#
+        #expect(try await JSONSchemaChecker.violations(response: undeclared, command: ["ml", "warm"])
+            == ["$: undeclared property modelPath"])
+    }
+
+    /// An isolated copy of cobble beside a stand-in cobble-ml that reports cobble's commit, records the
+    /// arguments it is handed, and prints an invented receipt.
+    private static func stageCobbleBesideStubML(in root: URL) async throws -> URL {
+        let files = FileManager.default
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        try files.createDirectory(at: bin, withIntermediateDirectories: true)
+        try files.createDirectory(at: root.appendingPathComponent("home"), withIntermediateDirectories: true)
+        let built = try await TestCLI.buildIfMissing()
+        let cobble = bin.appendingPathComponent("cobble")
+        try files.copyItem(at: built, to: cobble)
+        let warmReceipt = #"{"cacheRoot":"/models","compiledBundles":["embeddinggemma-2-coreml-70fcf18f"],"#
+            + #""warmedFamilies":["embeddings","d3-mini"]}"#
+        let pruneReceipt = #"{"freedBytes":4096,"removedDirectories":["/models/retired-model/0000"]}"#
+        let script = """
+        #!/bin/bash
+        set -euo pipefail
+        if [[ "$1" == "status" ]]; then
+            printf '{"cachedModels":[],"commit":"%s","traits":["Diarizer"],"version":"%s"}\\n' \\
+                "\(SmithCore.buildCommit)" "\(SmithCore.version)"
+            exit 0
+        fi
+        printf '%s\\n' "$*" > "\(root.appendingPathComponent("arguments.txt").path)"
+        if [[ "$1" == "warm" ]]; then
+            printf '%s\\n' '\(warmReceipt)'
+        else
+            printf '%s\\n' '\(pruneReceipt)'
+        fi
+        """
+        let stub = bin.appendingPathComponent(MLRuntimePaths.executableName)
+        try script.write(to: stub, atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+        return cobble
     }
 
     @Test("The default Mail search schema excludes full-view fields")

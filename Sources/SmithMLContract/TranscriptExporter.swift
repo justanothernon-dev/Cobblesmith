@@ -107,7 +107,7 @@ extension TranscriptExporter {
         protectedRoots: [URL] = [],
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) throws {
-        let roots = appleGroupContainerRoots(environment: environment) + protectedRoots
+        let roots = appleProtectedLibraryRoots(environment: environment) + protectedRoots
         let resolvedDestination = try canonicalPath(destination)
         for root in roots {
             let resolvedRoot = try canonicalPath(root)
@@ -116,23 +116,27 @@ extension TranscriptExporter {
                     code: "overwrite_refused",
                     message: "Refusing to write inside protected container or library at \(destination.path).",
                     exitCode: .usageError,
-                    hint: "Choose a destination outside Apple Group Containers and the Voice Memos library."
+                    hint: "Choose a destination outside Apple Group Containers and Apple app library folders."
                 )
             }
         }
     }
 
-    private static func appleGroupContainerRoots(environment: [String: String]) -> [URL] {
+    private static func appleProtectedLibraryRoots(environment: [String: String]) -> [URL] {
         var homes: [URL] = [SmithPaths.homeDirectoryURL(environment: environment)]
         if let pwDir = getpwuid(getuid())?.pointee.pw_dir {
             homes.append(URL(fileURLWithPath: String(cString: pwDir), isDirectory: true))
         }
+        let subpaths = [
+            "Library/Group Containers", "Library/Mail", "Library/Messages",
+            "Library/Calendars", "Library/Photos", "Library/Application Support/AddressBook"
+        ]
         var seen: Set<String> = []
-        return homes.compactMap { home in
-            let container = home.appendingPathComponent("Library/Group Containers", isDirectory: true)
-            let key = container.standardizedFileURL.path
-            guard seen.insert(key).inserted else { return nil }
-            return container
+        return homes.flatMap { home in
+            subpaths.compactMap { subpath in
+                let root = home.appendingPathComponent(subpath, isDirectory: true)
+                return seen.insert(root.standardizedFileURL.path).inserted ? root : nil
+            }
         }
     }
 
