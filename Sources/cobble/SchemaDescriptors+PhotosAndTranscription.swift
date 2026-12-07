@@ -31,7 +31,33 @@ extension SchemaCatalog {
             SchemaTargetDescriptor(id: "classify", kind: "command", title: "cobble classify Output") {
                 classifySchema()
             }
-        ]
+        ] + ["install", "uninstall", "status"].map { verb in
+            let id = "ml.listener.\(verb)"
+            let title = "cobble ml listener \(verb) Output"
+            return SchemaTargetDescriptor(id: id, kind: "command", title: title) {
+                mlListenerSchema(id: id, title: title)
+            }
+        }
+    }
+
+    /// The flat status `cobble ml listener install|uninstall|status` print once they are done.
+    private static func mlListenerSchema(id: String, title: String) -> JSONValue {
+        SchemaBuilder.singletonResponse(
+            id: id,
+            title: title,
+            description: "State of the Model Listener's launchd job after the command ran.",
+            properties: [
+                "label": SchemaBuilder.string("The launchd job label."),
+                "plistPath": SchemaBuilder.string("Where the launchd job file is or would be."),
+                "plistInstalled": SchemaBuilder.boolean("Whether the launchd job file exists."),
+                "loaded": SchemaBuilder.boolean("Whether launchd holds the job and its listening socket."),
+                "running": SchemaBuilder.boolean("Whether a Model Listener process is already running."),
+                "pid": SchemaBuilder.integer(),
+                "health": SchemaBuilder.anyObject()
+            ],
+            required: ["label", "plistPath", "plistInstalled", "loaded", "running"],
+            additionalProperties: .bool(false)
+        )
     }
 
     /// Read-only Label Scores from `cobble photos score`, one per Media Asset and label.

@@ -9,7 +9,7 @@ struct MLCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "ml",
         abstract: "Prepare and tidy the models of the optional local ML runtime.",
-        subcommands: [Warm.self, Prune.self]
+        subcommands: [Warm.self, Prune.self, MLListenerCLI.self]
     )
 
     struct Warm: CobbleCommand {
@@ -36,6 +36,62 @@ struct MLCLI: ParsableCommand {
 
         var route: CommandRoute {
             .local { _, _ in try await MLBridge.verified().forward(["prune"]) }
+        }
+    }
+}
+
+/// `cobble ml listener`: the only writer of the Model Listener's launchd job file.
+struct MLListenerCLI: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "listener",
+        abstract: "Install, remove, or check the on-demand Model Listener on 127.0.0.1:30000.",
+        subcommands: [Install.self, Uninstall.self, Status.self]
+    )
+
+    struct Install: CobbleCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "install",
+            abstract: "Install the Model Listener so macOS starts it when a local client connects."
+        )
+
+        @Flag(help: "Write the launchd job file without loading it.")
+        var plistOnly = false
+
+        @OptionGroup var options: CobbleOptions
+
+        var route: CommandRoute {
+            .local { _, _ in try renderSingleton(try await MLBridge.listenerAgent().install(plistOnly: plistOnly)) }
+        }
+    }
+
+    struct Uninstall: CobbleCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "uninstall",
+            abstract: "Stop the Model Listener and remove its launchd job."
+        )
+
+        @Flag(help: "Remove the launchd job file without unloading it.")
+        var plistOnly = false
+
+        @OptionGroup var options: CobbleOptions
+
+        var route: CommandRoute {
+            .local { _, _ in
+                try renderSingleton(try await MLBridge.listenerAgent().uninstall(plistOnly: plistOnly))
+            }
+        }
+    }
+
+    struct Status: CobbleCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "status",
+            abstract: "Report whether the Model Listener is installed, loaded, and running, without waking it."
+        )
+
+        @OptionGroup var options: CobbleOptions
+
+        var route: CommandRoute {
+            .local { _, _ in try renderSingleton(await MLBridge.listenerAgent().status()) }
         }
     }
 }

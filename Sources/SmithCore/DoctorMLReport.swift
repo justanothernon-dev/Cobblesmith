@@ -135,13 +135,14 @@ public struct DoctorMLReport: Codable, Sendable, Equatable {
     }
 
     /// Reads only file presence under `home`: it never contacts launchd, the listener's socket, or the network.
+    /// `listener` is what the caller already learned from `inspectLiveListener`, reported as given.
     public static func inspect(
-        observation: MLRuntimeObservation, home: URL = SmithPaths.homeDirectoryURL()
+        observation: MLRuntimeObservation, home: URL = SmithPaths.homeDirectoryURL(), listener: Listener? = nil
     ) -> DoctorMLReport {
         let files = FileManager.default
         return DoctorMLReport(
             observation: observation,
-            listener: Listener(
+            listener: listener ?? Listener(
                 plistInstalled: files.fileExists(atPath: MLRuntimePaths.listenerPlistURL(home: home).path)
             ),
             semanticIndex: SemanticIndex(
@@ -151,13 +152,30 @@ public struct DoctorMLReport: Codable, Sendable, Equatable {
     }
 
     /// Probes `launchctl print` first and fetches `/health` only when a live PID is already running.
+    /// Connecting to a dormant listener's socket would make launchd start it, so without a PID nothing
+    /// connects.
     package static func inspectLiveListener(
         plistInstalled: Bool,
         runLaunchctlPrint: @Sendable () async -> (exitCode: Int32, stdout: String),
         fetchHealth: @Sendable () async -> JSONValue?
     ) async -> Listener {
-        _ = (plistInstalled, runLaunchctlPrint, fetchHealth)
-        return Listener(plistInstalled: false, running: false, pid: nil, health: nil)
+        guard plistInstalled else { return Listener() }
+        let printed = await runLaunchctlPrint()
+        guard printed.exitCode == 0, let pid = runningPID(inLaunchctlPrint: printed.stdout) else {
+            return Listener(plistInstalled: true)
+        }
+        return Listener(plistInstalled: true, running: true, pid: pid, health: await fetchHealth())
+    }
+
+    /// The `pid = <N>` line `launchctl print` shows for a job with a live process.
+    static func runningPID(inLaunchctlPrint output: String) -> Int32? {
+        for line in output.split(separator: "\n") {
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            if fields.count == 3, fields[0] == "pid", fields[1] == "=", let pid = Int32(fields[2]), pid > 0 {
+                return pid
+            }
+        }
+        return nil
     }
 
     /// The default build links permissively licensed code only; `MLAudioTTS` adds FluidAudio's copyleft
