@@ -3,10 +3,12 @@ import CoreGraphics
 import CoreImage
 import Foundation
 import ImageIO
+import Metal
 import SmithCore
 import SmithVision
 import Testing
 import UniformTypeIdentifiers
+import Vision
 
 @Suite("SmithVision Bounded Document Extraction Acceptance")
 struct DocumentVisionExtractorTests {
@@ -20,13 +22,34 @@ struct DocumentVisionExtractorTests {
 
         #expect(LiveDocumentVisionExtractor().deadlineSeconds == 5.0)
         let extractor = LiveDocumentVisionExtractor(deadlineSeconds: 60.0)
-        let document = try await extractor.extractDocument(from: imageURL)
+        let document: SmithRecognizedDocument
+        do {
+            document = try await extractor.extractDocument(from: imageURL)
+        } catch {
+            await Self.diagnoseVisionFailure(at: imageURL)
+            throw error
+        }
 
         #expect(!document.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         #expect(document.text.localizedCaseInsensitiveContains("Apples")
             || document.paragraphs.contains { $0.localizedCaseInsensitiveContains("Apples") })
         #expect(!document.tables.isEmpty || !document.paragraphs.isEmpty || !document.lists.isEmpty)
         #expect(document.barcodes.contains { $0.payload == "https://example.test/receipt-42" })
+    }
+
+    private static func diagnoseVisionFailure(at imageURL: URL) async {
+        var requestName = "RecognizeDocumentsRequest"
+        do {
+            let documents = try await RecognizeDocumentsRequest().perform(on: imageURL)
+            if documents.allSatisfy({ $0.document.barcodes.isEmpty }) {
+                requestName = "DetectBarcodesRequest"
+                _ = try await DetectBarcodesRequest().perform(on: imageURL)
+            }
+        } catch {
+            let native = error as NSError
+            let hasMetalDevice = MTLCreateSystemDefaultDevice() != nil
+            Issue.record("\(requestName): \(native.domain) (\(native.code)), Metal available: \(hasMetalDevice)")
+        }
     }
 
     @Test("Rejects >32 MiB files, >16-page PDFs, and >64 MP images with vision_input_too_large")
