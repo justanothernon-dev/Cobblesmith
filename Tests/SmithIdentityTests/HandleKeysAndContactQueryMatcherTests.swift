@@ -40,7 +40,7 @@ struct HandleKeysAndContactQueryMatcherTests {
         #expect(HandleKeys.looksLikeHandle("sample.caller@example.com") == true)
         #expect(HandleKeys.looksLikeHandle("Sample Caller") == false)
 
-        let expectedNANP: Set<String> = ["+14155550101", "14155550101", "41555550101"]
+        let expectedNANP: Set<String> = ["+14155550101", "14155550101", "4155550101"]
         #expect(Set(HandleKeys.keys("+14155550101")) == expectedNANP)
         #expect(Set(HandleKeys.keys("1 (415) 555-0101")) == expectedNANP)
         #expect(Set(HandleKeys.keys("(415) 555-0101")) == expectedNANP)
