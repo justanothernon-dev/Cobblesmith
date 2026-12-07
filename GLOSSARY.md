@@ -169,3 +169,17 @@ _Avoid_: From address, raw sender, author
 **Recipient**:
 A **Handle** an **Email** is addressed to in its To, Cc, or Bcc fields.
 _Avoid_: Address, participant, contact
+
+## Local ML Runtime
+
+**Model Listener**:
+The opt-in loopback service inside `cobble-ml` that macOS starts when a local client connects and that exits when idle, taking text, audio, or image bytes in and returning vectors, audio, or transcript JSON. It holds no macOS privacy approvals and never serves Apple app data or file paths.
+_Avoid_: **Permission Host**, model server, daemon, embedding server
+
+**Semantic Index**:
+The local store that `cobble` keeps of vectors, canonical keys, and metadata for meaning-based search across domains, holding no **Email** or **Message** body text. Readable results are fetched live through the **Permission Host** under the caller's **Scope Token**.
+_Avoid_: Vector database, search cache, body index, embeddings store
+
+**Label Score**:
+A read-only number saying how strongly one **Media Asset** matches one text label, produced by a local model for the caller to act on. It changes nothing in the **Photo Library** and grants no access by itself.
+_Avoid_: Tag, classification, keyword, **Scope Token**, confidence

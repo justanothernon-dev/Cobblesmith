@@ -10,9 +10,25 @@ jobs:
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
-      - name: Build (SwiftLint plugin runs here)
-        run: swift build
+      - name: Build cobble (SwiftLint plugin runs here)
+        run: swift build --product cobble
+      - name: cobble links no ML or HTTP server code
+        run: |
+          if nm -gU "$(swift build --product cobble --show-bin-path)/cobble" \
+            | grep -E "FluidAudio|CoreML|NIOCore|NIOPosix|Hummingbird"; then
+            echo "::error::cobble exports ML or SwiftNIO symbols"
+            exit 1
+          fi
       - name: Test
         run: swift test
-      - name: Lint, warnings fail
+      - name: Lint through the package plugin, warnings fail
         run: swift package plugin --allow-writing-to-package-directory swiftlint --strict --reporter github-actions-logging
+
+  all-traits:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build cobble-ml with text-to-speech
+        run: swift build --product cobble-ml --traits MLAudioTTS
+      - name: Test with text-to-speech
+        run: swift test --traits MLAudioTTS

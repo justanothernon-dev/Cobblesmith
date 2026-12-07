@@ -3,15 +3,20 @@ set -euo pipefail
 
 usage() {
     cat <<'HELP'
-Usage: scripts/install-macos.sh [--no-link-skills] [--sign-identity <identity>]
+Usage: scripts/install-macos.sh [--no-link-skills] [--no-ml] [--with-tts] [--install-listener]
+                                [--sign-identity <identity>]
 
-Build and install cobble and its signed macOS Permission Host.
+Build and install cobble, its signed macOS Permission Host, and the cobble-ml local ML runtime.
   --no-link-skills            Leave agent skill directories alone.
+  --no-ml                     Skip cobble-ml; cobble transcribe --engine fluid then reports capability_not_built.
+  --with-tts                  Build cobble-ml with the MLAudioTTS trait (links copyleft text-to-speech resources).
+  --install-listener          Run cobble ml listener install after installing.
   --sign-identity <identity>  Override COBBLE_SIGN_IDENTITY (use - for ad-hoc).
   --help                      Show this help.
 
 The default identity is Cobblesmith Local Code Signing.
-COBBLE_PREBUILT_BIN_DIR uses existing build artifacts.
+cobble-ml installs beside cobble, outside Cobblesmith.app, so the Permission Host links no ML code.
+COBBLE_PREBUILT_BIN_DIR uses existing build artifacts, with cobble-ml when that directory holds one.
 COBBLE_KEYCHAIN_PATH selects a signing keychain.
 COBBLE_SKIP_LAUNCHSERVICES_SMOKE=1 skips the Permission Host smoke check.
 HELP
@@ -25,9 +30,15 @@ fail() {
 default_identity='Cobblesmith Local Code Signing'
 sign_identity=${COBBLE_SIGN_IDENTITY:-$default_identity}
 link_skills=1
+install_ml=1
+with_tts=0
+install_listener=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-link-skills) link_skills=0; shift ;;
+        --no-ml) install_ml=0; shift ;;
+        --with-tts) with_tts=1; shift ;;
+        --install-listener) install_listener=1; shift ;;
         --sign-identity)
             [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || fail '--sign-identity requires an identity. See --help.'
             sign_identity=$2
@@ -37,6 +48,9 @@ while [[ $# -gt 0 ]]; do
         *) fail "Unknown option: $1. See --help." ;;
     esac
 done
+if [[ $install_ml == 0 && ($with_tts == 1 || $install_listener == 1) ]]; then
+    fail '--with-tts and --install-listener need cobble-ml. Remove --no-ml and retry.'
+fi
 
 at_least() {
     local major minor rest
@@ -67,6 +81,8 @@ app="$HOME/Applications/Cobblesmith.app"
 cli_parent="$HOME/.local/opt/cobble"
 cli_dir="$cli_parent/current"
 launcher="$HOME/.local/bin/cobble"
+ml_launcher="$HOME/.local/bin/cobble-ml"
+listener_label=dev.cobblesmith.model-listener
 phone_bundle=PhoneNumberKit_PhoneNumberKit.bundle
 launcher_bundle="$HOME/.local/bin/$phone_bundle"
 bundle_id=dev.cobblesmith.Cobblesmith
@@ -84,9 +100,13 @@ refuse_downgrade
 work_dir=$(mktemp -d "$HOME/.cobble-install.XXXXXXXX")
 lock_dir=
 publishing=0
+ml_launcher_changed=0
 cleanup() {
     local keep_work_dir=0
     if [[ $publishing == 1 ]]; then
+        if [[ $ml_launcher_changed == 1 ]]; then
+            restore "$staged_ml_launcher" "$ml_launcher" "$work_dir/previous-ml-launcher" || keep_work_dir=1
+        fi
         restore "$staged_launcher_bundle" "$launcher_bundle" "$work_dir/previous-launcher-bundle" || keep_work_dir=1
         restore "$staged_launcher" "$launcher" "$work_dir/previous-launcher" || keep_work_dir=1
         restore "$staged_cli" "$cli_dir" "$work_dir/previous-cli" || keep_work_dir=1
@@ -189,7 +209,16 @@ build_bin_dir() {
     printf 'Building cobble %s in release mode.\n' "$commit"
     (
         cd "$build_source"
+        # cobble always builds with default traits, so the Permission Host never sees MLAudioTTS.
         swift build -c release --product cobble
+        if [[ $install_ml == 1 ]]; then
+            ml_traits=()
+            if [[ $with_tts == 1 ]]; then
+                ml_traits=(--traits MLAudioTTS)
+            fi
+            printf 'Building cobble-ml %s in release mode.\n' "$commit"
+            swift build -c release --product cobble-ml ${ml_traits[@]+"${ml_traits[@]}"}
+        fi
         swift build -c release --show-bin-path > "$work_dir/bin-path"
     )
 }
@@ -201,10 +230,21 @@ if [[ -z $bin_dir ]]; then
 fi
 [[ -x "$bin_dir/cobble" && -d "$bin_dir/$phone_bundle" ]] ||
     fail "Expected cobble and $phone_bundle in $bin_dir."
+if [[ $install_ml == 1 && ! -x "$bin_dir/cobble-ml" ]]; then
+    if [[ -z ${COBBLE_PREBUILT_BIN_DIR:-} || $with_tts == 1 || $install_listener == 1 ]]; then
+        fail "Expected cobble-ml in $bin_dir. Build it with: swift build -c release --product cobble-ml"
+    fi
+    printf 'No cobble-ml in %s. Installing cobble without the local ML runtime.\n' "$bin_dir"
+    install_ml=0
+fi
+if [[ $with_tts == 1 && $("$bin_dir/cobble-ml" status) != *'"MLAudioTTS"'* ]]; then
+    fail "cobble-ml in $bin_dir was built without text-to-speech. Rebuild it with --traits MLAudioTTS."
+fi
 
 staged_app="$work_dir/Cobblesmith.app"
 staged_cli="$work_dir/current"
 staged_launcher="$work_dir/cobble"
+staged_ml_launcher="$work_dir/cobble-ml"
 staged_launcher_bundle="$work_dir/$phone_bundle"
 resources="$staged_app/Contents/Resources"
 mkdir -p "$staged_app/Contents/MacOS" "$resources/skills" "$staged_cli"
@@ -213,6 +253,15 @@ cp "$bin_dir/cobble" "$staged_app/Contents/MacOS/cobble"
 cp "$bin_dir/cobble" "$staged_cli/cobble"
 cp -R "$bin_dir/$phone_bundle" "$resources/"
 cp -R "$bin_dir/$phone_bundle" "$staged_cli/"
+if [[ $install_ml == 1 ]]; then
+    # cobble-ml lives beside the CLI copy, never in Cobblesmith.app/Contents/MacOS, so rebuilding it cannot
+    # change the Permission Host's signature or its macOS privacy approvals.
+    cp "$bin_dir/cobble-ml" "$staged_cli/cobble-ml"
+    for ml_bundle in "$bin_dir"/FluidAudio_*.bundle; do
+        [[ -d $ml_bundle ]] || continue
+        cp -R "$ml_bundle" "$staged_cli/"
+    done
+fi
 if [[ -f "$source_root/THIRD_PARTY_NOTICES.md" ]]; then
     cp "$source_root/THIRD_PARTY_NOTICES.md" "$resources/THIRD_PARTY_NOTICES.md"
     cp "$source_root/THIRD_PARTY_NOTICES.md" "$staged_cli/THIRD_PARTY_NOTICES.md"
@@ -241,6 +290,9 @@ case "$sign_identity" in
         ;;
 esac
 codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_cli/cobble"
+if [[ $install_ml == 1 ]]; then
+    codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_cli/cobble-ml"
+fi
 
 publish() {
     local staged=$1 destination=$2 saved=$3
@@ -274,6 +326,21 @@ stop_existing_hosts() {
     fi
 }
 
+# A running Model Listener keeps the previous cobble-ml mapped. Restart it onto the new binary, or unload its
+# job when this install carries no cobble-ml. Only a listener installed under this HOME is touched.
+refresh_model_listener() {
+    local target state
+    [[ -f "$HOME/Library/LaunchAgents/$listener_label.plist" ]] || return 0
+    target="gui/$(id -u)/$listener_label"
+    state=$(/bin/launchctl print "$target" 2>/dev/null) || return 0
+    if [[ $install_ml == 0 ]]; then
+        /bin/launchctl bootout "$target" >/dev/null 2>&1 || true
+    elif [[ $state == *'pid = '* ]]; then
+        /bin/launchctl kickstart -k "$target" >/dev/null 2>&1 ||
+            printf 'Could not restart the Model Listener. Run: launchctl kickstart -k %s\n' "$target" >&2
+    fi
+}
+
 mkdir -p "$HOME/Applications" "$HOME/.local/bin"
 if [[ -x $launcher ]]; then
     stop_existing_hosts
@@ -286,6 +353,15 @@ publish "$staged_app" "$app" "$work_dir/previous-app"
 publish "$staged_cli" "$cli_dir" "$work_dir/previous-cli"
 publish "$staged_launcher" "$launcher" "$work_dir/previous-launcher"
 publish "$staged_launcher_bundle" "$launcher_bundle" "$work_dir/previous-launcher-bundle"
+if [[ $install_ml == 1 ]]; then
+    ln -s "$cli_dir/cobble-ml" "$staged_ml_launcher"
+    ml_launcher_changed=1
+    publish "$staged_ml_launcher" "$ml_launcher" "$work_dir/previous-ml-launcher"
+elif [[ -L $ml_launcher && $(readlink "$ml_launcher") == "$cli_dir/cobble-ml" ]]; then
+    # This install carries no cobble-ml, so the previous install's launcher would dangle.
+    ml_launcher_changed=1
+    mv -fh "$ml_launcher" "$work_dir/previous-ml-launcher"
+fi
 
 "$launcher" --version
 "$launcher" doctor --direct
@@ -315,6 +391,7 @@ publishing=0
 if [[ ${COBBLE_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
     "$launcher" stop-host >/dev/null 2>&1 || true
 fi
+refresh_model_listener
 
 link_skill() {
     local link=$1 target=$2 source=$3 canonical_target=$4 existing resolved parent
@@ -352,6 +429,13 @@ if [[ $link_skills == 1 ]]; then
 fi
 
 printf 'Installed %s and %s.\n' "$app" "$launcher"
+if [[ $install_ml == 1 ]]; then
+    printf 'Installed %s.\n' "$ml_launcher"
+fi
+if [[ $install_listener == 1 ]]; then
+    "$launcher" ml listener install ||
+        fail 'cobble and cobble-ml are installed, but the Model Listener is not. Run cobble ml listener install to retry.'
+fi
 case ":${PATH:-}:" in
     *":$HOME/.local/bin:"*) ;;
     *)

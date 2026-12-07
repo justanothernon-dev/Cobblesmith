@@ -13,7 +13,11 @@ public struct DoctorService: Sendable {
         self.registry = registry
     }
 
-    public func evaluate(executionMode: DoctorExecutionMode, view: OutputView = .summary) throws -> DoctorReport {
+    /// `mlRuntime` is what the caller already learned about an installed `cobble-ml`; the rest of the `ml`
+    /// report is read from file presence alone, so a dormant Model Listener is never woken.
+    public func evaluate(
+        executionMode: DoctorExecutionMode, view: OutputView = .summary, mlRuntime: MLRuntimeObservation = .absent
+    ) throws -> DoctorReport {
         let snapshot = environment.inspectSnapshot(executionMode: executionMode)
         var permissions = snapshot.permissions
         let settingsTarget = executionMode == .permissionHost ? "Cobblesmith.app" : "the app that launched cobble"
@@ -31,10 +35,14 @@ public struct DoctorService: Sendable {
             ))
         }
 
+        let mlReport = DoctorMLReport.inspect(observation: mlRuntime)
+        remediations.append(contentsOf: mlReport.remediations)
+
         return DoctorReport(
             snapshot: snapshot,
             permissions: permissions,
             domainDiagnostics: collected.domainDiagnostics,
+            mlRuntime: mlReport,
             healthy: collected.allProbesHealthy && remediations.isEmpty,
             remediations: remediations,
             view: view

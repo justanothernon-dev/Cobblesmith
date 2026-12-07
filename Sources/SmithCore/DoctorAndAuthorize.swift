@@ -196,6 +196,7 @@ public struct DoctorReport: Codable, Sendable, Equatable {
     public let phoneNumberMetadataReady: Bool
     public let bundledSkills: [String]
     public let domainDiagnostics: [String: Data]
+    public let mlRuntime: DoctorMLReport
     public let version: String
     public let commit: String
     public let healthy: Bool
@@ -205,6 +206,7 @@ public struct DoctorReport: Codable, Sendable, Equatable {
         snapshot: SystemSnapshot,
         permissions: PermissionSummary? = nil,
         domainDiagnostics: [String: Data] = [:],
+        mlRuntime: DoctorMLReport = DoctorMLReport(),
         version: String = SmithCore.version,
         commit: String = SmithCore.buildCommit,
         healthy: Bool,
@@ -222,6 +224,7 @@ public struct DoctorReport: Codable, Sendable, Equatable {
         self.phoneNumberMetadataReady = snapshot.phoneNumberMetadataReady
         self.bundledSkills = snapshot.bundledSkills
         self.domainDiagnostics = domainDiagnostics
+        self.mlRuntime = mlRuntime
         self.version = version
         self.commit = commit
         self.healthy = healthy
@@ -243,6 +246,7 @@ public struct DoctorReport: Codable, Sendable, Equatable {
         case permissions
         case phoneNumberMetadataReady
         case bundledSkills
+        case mlRuntime = "ml"
         case version
         case commit
         case healthy
@@ -260,6 +264,7 @@ public struct DoctorReport: Codable, Sendable, Equatable {
         permissions = try container.decode(PermissionSummary.self, forKey: .permissions)
         phoneNumberMetadataReady = try container.decode(Bool.self, forKey: .phoneNumberMetadataReady)
         bundledSkills = try container.decodeIfPresent([String].self, forKey: .bundledSkills) ?? []
+        mlRuntime = try container.decodeIfPresent(DoctorMLReport.self, forKey: .mlRuntime) ?? DoctorMLReport()
         version = try container.decode(String.self, forKey: .version)
         commit = try container.decode(String.self, forKey: .commit)
         healthy = try container.decode(Bool.self, forKey: .healthy)
@@ -287,6 +292,7 @@ public struct DoctorReport: Codable, Sendable, Equatable {
         try container.encode(signatureKind, forKey: .signatureKind)
         try container.encode(permissions, forKey: .permissions)
         try container.encode(phoneNumberMetadataReady, forKey: .phoneNumberMetadataReady)
+        try container.encode(mlRuntime, forKey: .mlRuntime)
         try container.encode(version, forKey: .version)
         try container.encode(commit, forKey: .commit)
         try container.encode(healthy, forKey: .healthy)
