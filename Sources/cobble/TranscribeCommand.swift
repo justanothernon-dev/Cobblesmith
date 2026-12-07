@@ -19,10 +19,13 @@ struct Transcribe: CobbleCommand {
     @Flag(help: "Include word-level timestamps.")
     var words = false
 
-    @Flag(help: "Use cached models and disable network downloads.")
+    @Option(help: "On-device transcription engine.")
+    var engine: TranscriptionEngineKind = .fluid
+
+    @Flag(help: "Use installed speech assets or cached models and disable downloads.")
     var offline = false
 
-    @Flag(help: "Attach anonymous speaker labels using Nemotron 3 diarization.")
+    @Flag(help: "Attach anonymous speaker labels using Nemotron 3 diarization (fluid only).")
     var diarize = false
 
     @Flag(help: "Keep long transcripts inline on stdout instead of spilling them to the cache.")
@@ -39,8 +42,10 @@ struct Transcribe: CobbleCommand {
 
     @OptionGroup var viewOptions: CobbleViewOptions
     @OptionGroup var options: CobbleOptions
-    /// Reading Voice Memos needs the Permission Host's grants; local files stay zero-permission.
-    var route: CommandRoute { .host(rendered).runningLocally(when: memo == nil) }
+    /// Reading Voice Memos needs the Permission Host's grants; local files and early usage errors stay local.
+    var route: CommandRoute {
+        .host(rendered).runningLocally(when: memo == nil || !engine.supports(diarize: diarize))
+    }
 
     func validate() throws {
         if memo != nil, !files.isEmpty {
@@ -56,7 +61,8 @@ struct Transcribe: CobbleCommand {
         environment: any SystemEnvironment,
         host: WarmHostInvocation?
     ) async throws -> PermissionHostOneShotResult {
-        let service = TranscriptionService(engine: FluidAudioTranscriptionEngine())
+        try engine.validate(configuration: .init(offline: offline, diarize: diarize))
+        let service = TranscriptionService(engine: engine.makeEngine())
         let transcriptionOptions = TranscriptionOptions(
             includeWords: words,
             offline: offline,
@@ -81,4 +87,5 @@ struct Transcribe: CobbleCommand {
     }
 }
 
+extension TranscriptionEngineKind: ExpressibleByArgument {}
 extension TranscriptExportFormat: ExpressibleByArgument {}

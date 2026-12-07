@@ -105,7 +105,7 @@ extension SchemaCatalog {
         return SchemaBuilder.listResponse(
             id: "transcribe",
             title: "cobble transcribe Output",
-            description: "On-device transcription results, export receipts, and per-file failures.",
+            description: "On-device transcription results, export receipts, and per-file failures from either engine.",
             item: SchemaBuilder.object(
                 properties: properties, required: ["file"], additionalProperties: .bool(false)
             )

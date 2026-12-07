@@ -156,7 +156,7 @@ cobble transcribe --diarize --format srt --out-dir ./captions interview.mov conv
 cobble transcribe --memo 42
 ```
 
-`cobble transcribe` accepts macOS-supported audio and video files (including WAV, M4A, MP3, FLAC, CAF, QTA, MP4, and MOV) and runs Parakeet Ultra on-device. Local files require no macOS privacy grants. The `--memo` example uses a recording ID and shares the Voice Memos permissions below. The first run downloads the models it needs. See `cobble transcribe --help` for output formats and model options.
+`cobble transcribe` accepts macOS-supported audio and video files (including WAV, M4A, MP3, FLAC, CAF, QTA, MP4, and MOV) and runs Parakeet Ultra on-device by default. Add `--engine apple` to use Apple's on-device SpeechTranscriber in the Mac's current language. `--diarize` uses the default engine. Local files require no macOS privacy grants. The `--memo` example uses a recording ID and shares the Voice Memos permissions below. The first run can download the selected engine's models. `--offline` requires them to be present locally. See `cobble transcribe --help` for output formats and model options.
 
 Inline output defaults to `summary`. Use `--view full` for timed `segments` and `--words` for word-level timestamps in either view. Caption exports and cached transcripts retain the segments in either view.
 

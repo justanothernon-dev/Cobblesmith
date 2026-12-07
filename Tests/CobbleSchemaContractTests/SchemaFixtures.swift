@@ -67,10 +67,13 @@ enum SchemaFixtures {
     """
 
     static func transcribeBatch(view: OutputView) -> String {
-        let detail = view == .full ? "," + silentSegments : ""
+        let silentDetail = view == .full ? "," + silentSegments : ""
+        let timedWords = #""words":[{"word":"Ready.","start":0.25,"end":0.75}]"#
+        let spokenDetail = view == .full ? #","segments":[{"start":0.25,"end":0.75,"text":"Ready."}]"# : ""
         return """
         {"results":[
-        {"file":"./silent.wav","text":"","duration":1,"characters":0,"words":[]\(detail)},
+        {"file":"./silent.wav","text":"","duration":1,"characters":0,"words":[]\(silentDetail)},
+        {"file":"./speech.wav","text":"Ready.","duration":1,"characters":6,\(timedWords)\(spokenDetail)},
         {"file":"./field.m4a","saved":["./field.srt"],"duration":10,"characters":64},
         {"file":"./unknown.mkv","error":{"code":"unsupported_media","message":"Unsupported media.","retrySafe":false}}
         ]}

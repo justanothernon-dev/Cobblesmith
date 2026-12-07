@@ -1,5 +1,28 @@
 import Foundation
 
+/// Selectable on-device transcription backend.
+public enum TranscriptionEngineKind: String, CaseIterable, Sendable {
+    case fluid
+    case apple
+
+    public func supports(diarize: Bool) -> Bool {
+        self == .fluid || !diarize
+    }
+
+    public func validate(configuration: EngineConfiguration) throws {
+        if self == .apple {
+            try AppleSpeechTranscriptionEngine.validate(configuration: configuration)
+        }
+    }
+
+    public func makeEngine() -> any TranscriptionEngine {
+        switch self {
+        case .fluid: FluidAudioTranscriptionEngine()
+        case .apple: AppleSpeechTranscriptionEngine()
+        }
+    }
+}
+
 /// Configuration governing model loading and execution inside a `TranscriptionEngine`.
 public struct EngineConfiguration: Sendable, Equatable {
     public let offline: Bool
@@ -11,7 +34,7 @@ public struct EngineConfiguration: Sendable, Equatable {
     }
 }
 
-/// Seam abstracting FluidAudio model loading, offline enforcement, ASR, and optional diarization.
+/// Loads an on-device engine, enforces offline operation, and transcribes audio with optional speaker labels.
 public protocol TranscriptionEngine: Sendable {
     func prepare(configuration: EngineConfiguration) async throws
     func transcribe(
