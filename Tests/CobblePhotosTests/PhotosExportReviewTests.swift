@@ -47,7 +47,7 @@ extension CobblePhotosSuite.PhotosExportReviewTests {
         let export = PhotosExportCoordinator(
             engine: FixturePhotosLibraryEngine(assets: [record]),
             request: PhotosExportRequest(ids: [record.id], outputPath: dir.path, timeoutSeconds: 3),
-            directory: PhotosPathSafety.resolvingExistingPrefix(dir),
+            directory: SmithPathSafety.resolvingExistingPrefix(dir),
             now: { clock.withLock { instant in
                 defer { instant += .seconds(2) }
                 return instant
@@ -68,7 +68,7 @@ extension CobblePhotosSuite.PhotosExportReviewTests {
         let clock = Mutex(ContinuousClock.now)
         let export = PhotosExportCoordinator(
             engine: engine, request: PhotosExportRequest(ids: ["PAIR"], outputPath: dir.path, timeoutSeconds: 5),
-            directory: PhotosPathSafety.resolvingExistingPrefix(dir),
+            directory: SmithPathSafety.resolvingExistingPrefix(dir),
             now: { clock.withLock { instant in
                 defer { instant += .seconds(2) }
                 return instant

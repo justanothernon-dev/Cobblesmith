@@ -58,7 +58,9 @@ struct PhotosExportCoordinator {
     func run(assets: [PhotoEngineAssetRecord]) async throws -> (receipts: [PhotoExportReceipt], warnings: [String]) {
         let plan = try makePlan(assets)
         try preflight(plan)
-        let output = try PhotosPathSafety.openOutputDirectory(directory)
+        let output = try SmithPathSafety.openOutputDirectory(
+            directory, policy: SmithPublishErrorPolicy.standard.pathErrors
+        )
         defer { close(output) }
         let scratch = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                   appropriateFor: directory, create: true)
@@ -74,9 +76,10 @@ struct PhotosExportCoordinator {
             receipts.append(receipt)
             commits += files
         }
-        let warnings = try PhotosPublishedFile.publishAll(
+        let warnings = try SmithPublishedFile.publishAll(
             commits.map { .init(temp: $0.temp, destination: $0.destination) },
-            to: directory, in: output, scratch: scratch, overwrite: request.overwrite
+            context: .init(directory: directory, outputFD: output, scratch: scratch,
+                           overwrite: request.overwrite, policy: PhotosExportCoordinator.publishPolicy)
         )
         return (receipts, warnings)
     }
@@ -92,7 +95,7 @@ struct PhotosExportCoordinator {
         // Very large finite CLI values can exceed Duration's range.
         let deadline = now().advanced(by: .seconds(min(request.timeoutSeconds, Double(Int64.max))))
         for file in asset.files {
-            let temp = try Self.makeTempFile(in: scratch)
+            let temp = try SmithPublishedFile.makeTemporaryFile(in: scratch)
             track(temp)
             let remaining = now().duration(to: deadline) / .seconds(1)
             guard remaining > 0 else { throw PhotoKitExportDriver.timedOut() }
@@ -132,8 +135,8 @@ struct PhotosExportCoordinator {
         return try assets.map { asset in
             let picks = try Self.selectFiles(asset, variant: request.variant)
             let files = try picks.map { pick -> PlannedFile in
-                let original = PhotosPathSafety.sanitizeFilename(pick.filename)
-                let prefix = PhotosPathSafety.sanitizeFilename(asset.id)
+                let original = SmithPathSafety.sanitizeFilename(pick.filename)
+                let prefix = SmithPathSafety.sanitizeFilename(asset.id)
                 var name = original
                 var attempt = 0
                 while usedNames.contains(name.lowercased()) {
@@ -143,7 +146,7 @@ struct PhotosExportCoordinator {
                 usedNames.insert(name.lowercased())
                 return PlannedFile(
                     role: pick.role, resourceID: pick.resourceID,
-                    destination: try PhotosPathSafety.childURL(in: directory, filename: name)
+                    destination: try SmithPathSafety.childURL(in: directory, filename: name)
                 )
             }
             return PlannedAsset(id: asset.id, localIdentifier: asset.localIdentifier, files: files)
@@ -202,6 +205,12 @@ struct PhotosExportCoordinator {
         }
     }
 
+    static let publishPolicy: SmithPublishErrorPolicy = {
+        var policy = SmithPublishErrorPolicy.standard
+        policy.destinationExists = destinationExists
+        return policy
+    }()
+
     static func destinationExists(_ url: URL) -> SmithError {
         SmithError(
             code: "destination_exists",
@@ -213,20 +222,6 @@ struct PhotosExportCoordinator {
 
     private static func itemType(_ url: URL) -> FileAttributeType? {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType
-    }
-
-    static func makeTempFile(in directory: URL) throws -> URL {
-        let url = directory.appendingPathComponent(".cobble-export-\(UUID().uuidString).partial")
-        let descriptor = open(url.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
-        guard descriptor >= 0 else {
-            throw SmithError(
-                code: "export_failed",
-                message: "Could not create a staging file: \(String(cString: strerror(errno))).",
-                exitCode: .runtimeOrUncertainFailure
-            )
-        }
-        close(descriptor)
-        return url
     }
 
     static func digest(of url: URL) throws -> (bytes: Int64, hex: String) {
