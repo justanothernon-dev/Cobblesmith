@@ -35,3 +35,4 @@ Cobblesmith adopts a single rendering boundary (`SmithRenderer`) and unified out
 ## Changelog
 
 - 2026-12-07: [ADR 0013](0013-opt-in-ml-runtime-outside-permission-host.md) extends "True singletons (`doctor`, `authorize`, `stop-host`, and `mail index status|sync|rebuild`) render as flat minified sorted-key JSON objects without a `results` wrapper" to `cobble-ml status`, and to `cobble ml status` and `cobble search index status|sync|rebuild` when they ship. `cobble doctor` gains a top-level `ml` object in both views.
+- 2026-12-07: Recorded the `cobble calls list|get` schemas (`calls.list`, `calls.get`; summary items reject full-only fields) and `PhoneOutcomeExtras`, whose line-1 `syncedAt` plus warning appear only when the local Call History store is stale (`>24h`).

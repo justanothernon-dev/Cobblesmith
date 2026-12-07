@@ -13,8 +13,9 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 - `CobbleReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and previewable two-phase `EventKit` + `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
 - `CobblePhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, duplicate audits, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, deduplicated face crop exports, duplicate-checked imports, metadata edits, and user Album curation through `cobble photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - `CobbleMail` provides strictly passive read-only Apple Mail Account, Mailbox, Email, Email Thread, Draft, and cached attachment reads over WAL-aware `SmithSQLite`, `.emlx`/`.partial.emlx` MIME decoding with `--wrap-untrusted`, a Keychain-keyed contentless FTS5 local full-body search index, and mandatory Permission Host v2 per-account Scope Token isolation (`--direct` refused) through `cobble mail`. See the [mail Shipped Skill](skills/mail/SKILL.md) and [ADR 0011](docs/adr/0011-split-mail-between-sqlite-reads-and-mail-app-writes.md).
+- `CobblePhone` provides strictly passive read-only macOS Call History reads (cellular, FaceTime Audio, and FaceTime Video) over WAL-aware `SmithSQLite`, with passive Contact Resolution and `calls:r` Scope Token isolation (`--direct` refused), through `cobble calls`. See the [phone Shipped Skill](skills/phone/SKILL.md).
 
-Both install routes deliver the Shipped Skills `calendar`, `contacts`, `mail`, `photos`, `reminders`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
+Both install routes deliver the Shipped Skills `calendar`, `contacts`, `mail`, `phone`, `photos`, `reminders`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
 
 `cobble messages unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Pass `--include-automated` to include all senders. `recent` includes them by default and accepts `--no-automated`. The response includes a top-level `automatedHidden` count when at least one Conversation was hidden.
 
@@ -101,6 +102,16 @@ cobble mail index sync
 ```
 
 Mail reads require Full Disk Access for `Cobblesmith.app`, always route through Permission Host v2 (`--direct` is refused outright), and never launch Mail.app. Configure account aliases under `mail.accounts` in `~/.config/cobble/config.json`, scope agents with explicit Mail Account aliases (`cobble scope create mail-reader --allow mail:r:work`), and pass `--account <alias>` or `--all-accounts` whenever more than one Mail Account is accessible. Server-only operations (body search over un-downloaded server history, server-side label administration/filters, provider-only settings/reactions, and uncached attachments) stay on Mail.app or a provider-native mail connector.
+
+## Read Call History
+
+`cobble calls list` returns recent Calls newest first (cellular, FaceTime Audio, and FaceTime Video) and `cobble calls get <id>` returns one Call in full view. Reads run only inside the Permission Host under Full Disk Access, need a `calls:r` Scope Token when Scope Tokens are in use, and refuse `--direct`. See the [phone Shipped Skill](skills/phone/SKILL.md).
+
+```bash
+cobble calls list --direction missed --since 7d --limit 25
+cobble calls list --contact "+14155550101" --view full
+cobble calls get A1B2C3D4-E5F6-4789-ABCD-0123456789AB
+```
 
 ## Read and manage Reminders
 
