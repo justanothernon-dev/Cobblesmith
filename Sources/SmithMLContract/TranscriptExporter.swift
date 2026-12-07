@@ -112,14 +112,18 @@ extension TranscriptExporter {
     private static func validatedDestination(
         _ destination: URL, protectedRoots: [URL], environment: [String: String]
     ) throws -> URL {
+        let extraPhotosRoots = [
+            SmithPaths.homeDirectoryURL(environment: environment),
+            FileManager.default.homeDirectoryForCurrentUser
+        ].map { $0.appendingPathComponent("Library/Photos", isDirectory: true) }
         let context = SmithPathValidationContext(
-            additionalProtectedRoots: protectedRoots, environment: environment,
+            additionalProtectedRoots: extraPhotosRoots + protectedRoots, environment: environment,
             policy: .init(invalidPath: invalidPath, protectedPath: { _ in
                 SmithError(
                     code: "overwrite_refused",
                     message: "Refusing to write inside protected container or library at \(destination.path).",
                     exitCode: .usageError,
-                    hint: "Choose a destination outside Apple Group Containers and the Voice Memos library."
+                    hint: "Choose a destination outside Apple Group Containers and Apple app library folders."
                 )
             })
         )

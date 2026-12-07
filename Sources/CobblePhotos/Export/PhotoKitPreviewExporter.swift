@@ -14,15 +14,19 @@ enum PhotoKitPreviewExporter {
     static let maxDimension: CGFloat = 2048
     static let jpegQuality = 0.85
 
+    /// `maxDimension` caps the longest edge of the encoded JPEG, in pixels.
     static func render(
         assetID: String,
         allowNetwork: Bool,
-        timeoutSeconds: Double
+        timeoutSeconds: Double,
+        maxDimension: CGFloat = Self.maxDimension
     ) async throws -> PhotoPreviewRenderResult {
         let deadline = ContinuousClock.now.advanced(by: .seconds(timeoutSeconds))
         let asset = try PhotoKitAssetLookup.require([assetID])[0]
         return try await render(allowNetwork: allowNetwork) { mode in
-            try await request(asset, mode: mode, allowNetwork: allowNetwork, deadline: deadline)
+            try await request(
+                asset, mode: mode, allowNetwork: allowNetwork, deadline: deadline, maxDimension: maxDimension
+            )
         }
     }
 
@@ -42,7 +46,8 @@ enum PhotoKitPreviewExporter {
     }
 
     private static func request(
-        _ asset: PHAsset, mode: PHImageRequestOptionsDeliveryMode, allowNetwork: Bool, deadline: ContinuousClock.Instant
+        _ asset: PHAsset, mode: PHImageRequestOptionsDeliveryMode, allowNetwork: Bool,
+        deadline: ContinuousClock.Instant, maxDimension: CGFloat = Self.maxDimension
     ) async throws -> PhotoPreviewRenderResult {
         try Task.checkCancellation()
         guard ContinuousClock.now < deadline else { throw PhotoKitExportDriver.timedOut() }
@@ -65,7 +70,7 @@ enum PhotoKitPreviewExporter {
             if allowNetwork, image != nil, info?[PHImageResultIsDegradedKey] as? Bool == true,
                info?[PHImageErrorKey] == nil { return }
             gate.finish(result(image: image, info: info, resource: coverage, allowNetwork: allowNetwork,
-                               downloaded: downloading.value))
+                               downloaded: downloading.value, maxDimension: maxDimension))
         }
         return try await gate.value(deadline: deadline) {
             PHImageManager.default().cancelImageRequest(requestID)
@@ -77,7 +82,8 @@ enum PhotoKitPreviewExporter {
         info: [AnyHashable: Any]?,
         resource: String,
         allowNetwork: Bool,
-        downloaded: Bool
+        downloaded: Bool,
+        maxDimension: CGFloat = Self.maxDimension
     ) -> Result<PhotoPreviewRenderResult, Error> {
         if let error = info?[PHImageErrorKey] as? Error {
             return .failure(PhotoKitExportDriver.classify(error, resource: resource))
@@ -95,7 +101,7 @@ enum PhotoKitPreviewExporter {
                 exitCode: .runtimeOrUncertainFailure
             ))
         }
-        guard let jpeg = jpegData(image) else {
+        guard let jpeg = jpegData(image, maxDimension: maxDimension) else {
             return .failure(SmithError(
                 code: "export_failed",
                 message: "Could not encode the preview as JPEG.",
@@ -106,7 +112,7 @@ enum PhotoKitPreviewExporter {
         return .success(PhotoPreviewRenderResult(jpegData: jpeg, degraded: degraded, downloadedFromCloud: downloaded))
     }
 
-    static func jpegData(_ image: NSImage) -> Data? {
+    static func jpegData(_ image: NSImage, maxDimension: CGFloat = Self.maxDimension) -> Data? {
         var rect = CGRect(origin: .zero, size: image.size)
         guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
         let data = NSMutableData()

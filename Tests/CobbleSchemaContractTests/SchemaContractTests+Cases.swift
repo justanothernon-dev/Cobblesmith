@@ -12,6 +12,26 @@ import Testing
 
 extension SchemaContractTests {
     static let cases: [Case] = [
+        Case(schema: ["ml", "status"]) {
+            #"{"cachedModels":["embeddinggemma-2-coreml-70fcf18f"],"commit":"dev","#
+                + #""traits":["Diarizer"],"version":"0.1.0"}"#
+        },
+        Case(schema: ["search"]) {
+            #"{"warnings":["The Semantic Index was last synced more than 24 hours ago."],"results":["#
+                + #"{"account":"work","domain":"mail","id":"V10:42","item":{"account":"work","emailId":"V10:42","#
+                + #""subject":"Sample invoice"},"score":0.83},"#
+                + #"{"domain":"memos","id":"memo-7","item":{"id":"memo-7","local":true,"title":"Sample recap"},"#
+                + #""score":0.41}]}"#
+        },
+        Case(schema: ["search", "index", "status"]) { #"{"domainCounts":{},"path":"/tmp/semantic-index.sqlite","#
+            + #""present":false,"stale":false,"totalVectors":0}"#
+        },
+        Case(schema: ["search", "index", "sync"]) {
+            #"{"domainCounts":{"mail":2,"messages":1},"path":"/tmp/semantic-index.sqlite","present":true,"#
+                + #""stale":true,"syncedAt":"2026-12-05T12:00:00Z","totalVectors":3,"#
+                + #""vectorSpaceId":"embeddinggemma-2-coreml-rev1:768:0123456789abcdef","#
+                + #""warning":"The Semantic Index was last synced more than 24 hours ago."}"#
+        },
         Case(schema: ["calendar", "today"], view: .summary) {
             try Self.rendered(SchemaFixtures.calendarService().today())
         },

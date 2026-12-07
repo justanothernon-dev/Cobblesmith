@@ -79,6 +79,7 @@ enum SchemaCatalog {
                 "messages": messagesConfig,
                 "calendar": calendarConfig,
                 "mail": mailConfigSchema,
+                "ml": mlConfigSchema,
                 "notes": notesConfigSchema
             ],
             additionalProperties: .bool(true)

@@ -23,12 +23,14 @@ enum PhotoKitExportDriver {
     static func renderPreviewJPEG(
         assetID: String,
         allowNetwork: Bool,
-        timeoutSeconds: Double
+        timeoutSeconds: Double,
+        maxDimension: Int? = nil
     ) async throws -> PhotoPreviewRenderResult {
         try await PhotoKitPreviewExporter.render(
             assetID: assetID,
             allowNetwork: allowNetwork,
-            timeoutSeconds: timeoutSeconds
+            timeoutSeconds: timeoutSeconds,
+            maxDimension: maxDimension.map { CGFloat($0) } ?? PhotoKitPreviewExporter.maxDimension
         )
     }
 

@@ -12,8 +12,11 @@ All notable changes to Cobblesmith are documented in this file.
 
 ### Added
 
-- **`ml` object on `cobble doctor`:** Reports where `cobble-ml` is, whether its commit matches, its traits and licenses, cached models, and whether the Model Listener job file and a Semantic Index exist, without loading a model.
-- **Installer flags:** `--no-ml` skips `cobble-ml`, `--with-tts` builds it with the opt-in `MLAudioTTS` trait, and `--install-listener` runs `cobble ml listener install` once that command ships.
+- **Socket-activated Model Listener (`cobble ml listener install|uninstall|status`):** Loopback-only (`127.0.0.1:30000`) `Hummingbird 2` HTTP server inside `cobble-ml` with `launchd` socket activation, `Host`/`Origin` `403` enforcement, 15-minute idle exit to 0 MB RAM, `POST /v1/embeddings` (>512-token sliding-window pooling), `POST /v1/audio/speech` (`wav` and `.caf` Opus), `POST /v1/audio/transcriptions` (100 MB cap), `GET /health`, and `GET /v1/models`.
+- **Model cache management & new ML commands:** `cobble ml warm|prune`, opt-in `cobble speak` (`Phonon 31m` and `Kokoro` v3 under `--traits MLAudioTTS`), read-only GPU `SigLIP 2` `cobble photos score` (plus `--max-size` on `cobble photos export --variant preview`), and dynamic-bucket `Decision 3.0 mini` `cobble classify`.
+- **Zero-plaintext cross-domain Semantic Index (`cobble search`):** Owner-only (`0600`, backup-excluded) 3-table SQLite vector store (`CobbleSemanticIndex` + shared `SmithSQLiteWritableDatabase`) covering `mail`, `messages`, `memos`, and opt-in `photos` (plus opt-in `--include-media` GPU audio/vision embeddings), enforcing `ScopePolicy` domain/account filters in SQL and hydrating live items over one warm Permission Host connection.
+- **`ml` object on `cobble doctor`:** Passively reports `cobble-ml` path, commit parity, traits, licenses, cached models, `launchctl` listener status (probing `/health` only when already running), and Semantic Index metadata without waking a dormant socket or downloading models.
+- **Installer flags:** `--no-ml` skips `cobble-ml`, `--with-tts` builds it with the opt-in `MLAudioTTS` trait, and `--install-listener` runs `cobble ml listener install`.
 
 ## 0.1.0 — Slim Single-JSON Output Contract Cutover
 

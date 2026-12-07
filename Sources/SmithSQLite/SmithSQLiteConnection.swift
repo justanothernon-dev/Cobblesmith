@@ -69,7 +69,7 @@ public final class SmithSQLiteConnection {
             throw SmithSQLiteDatabase.translateError(code: prepareCode, database: handle)
         }
 
-        try bind(bindings, to: statement, handle: handle)
+        try Self.bind(bindings, to: statement, handle: handle)
 
         let columnCount = sqlite3_column_count(statement)
         let columnNames = (0..<columnCount).map { index -> String in
@@ -193,7 +193,7 @@ public final class SmithSQLiteConnection {
         }
     }
 
-    private func bind(
+    static func bind(
         _ bindings: [SmithSQLiteValue],
         to statement: OpaquePointer,
         handle: OpaquePointer
@@ -229,7 +229,7 @@ public final class SmithSQLiteConnection {
         }
     }
 
-    private static func copyColumnValue(_ statement: OpaquePointer, index: Int32) -> SmithSQLiteValue {
+    static func copyColumnValue(_ statement: OpaquePointer, index: Int32) -> SmithSQLiteValue {
         switch sqlite3_column_type(statement, index) {
         case SQLITE_INTEGER:
             return .integer(sqlite3_column_int64(statement, index))
