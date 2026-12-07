@@ -284,11 +284,9 @@ let targets: [Target] = [
         plugins: lint
     ),
     .testTarget(
-        name: "CobbleSemanticIndexTests",
-        dependencies: [
+        name: "CobbleSemanticIndexTests", dependencies: [
             "cobble", "SmithCore", "SmithSQLite", "SmithMLContract", "CobbleSemanticIndex", "SmithTestSupport"
-        ],
-        plugins: lint
+        ], plugins: lint
     ),
     .testTarget(
         name: "CobbleCalendarTests",
