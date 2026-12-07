@@ -12,7 +12,7 @@ public enum CobbleVoicemailDomain {
             allowDirect: false,
             requiresScopedAccounts: false,
             inspectDiagnostics: { mode, environment in
-                let access = environment.inspectSnapshot(executionMode: mode).permissions.fullDiskAccess
+                let access = environment.fullDiskAccessState(executionMode: mode)
                 let diagnostic = VoicemailDoctorDiagnostic.inspect(fullDiskAccess: access)
                 let encoder = JSONEncoder()
                 encoder.dateEncodingStrategy = .iso8601
@@ -38,12 +38,9 @@ extension VoicemailDoctorDiagnostic {
         var schemaSupported: Bool?
         var newestVoicemailAt: Date?
         if granted, shmPresent {
-            let errors = SmithSQLiteWALStoreErrors(
-                fullDiskAccessRequired: { PhoneErrors.fullDiskAccessRequired(domain: "Voicemail", status: $0) },
-                notReady: { PhoneErrors.voicemailStoreNotReady() },
-                busy: { PhoneErrors.voicemailStoreBusy() }
-            )
-            let probe = try? SmithSQLiteWALStore().read(at: storeURL, errors: errors) { database -> Date? in
+            let probe = try? VoicemailService.store.read(
+                at: storeURL, errors: PhoneErrors.voicemailWALStoreErrors
+            ) { database -> Date? in
                 _ = try VoicemailSchemaResolver.resolve(database)
                 let sql = "SELECT MAX(ZDATECREATED) FROM \(VoicemailSchemaConstants.messageTable) "
                     + "WHERE ZDATEDELETED IS NULL"

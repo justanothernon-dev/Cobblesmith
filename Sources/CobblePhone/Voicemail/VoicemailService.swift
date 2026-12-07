@@ -157,8 +157,9 @@ public struct VoicemailService: Sendable {
     ) throws -> SmithPage<PhoneOutcomeExtras, VoicemailTranscriptItem> {
         let (row, canonical) = try record(id: id, includeTranscript: true)
         guard let blob = row.transcriptBlob, !blob.isEmpty else {
+            let rowKind = VoicemailSchemaConstants.kind(provider: row.provider, messageType: row.messageType)
             throw PhoneErrors.transcriptUnavailable(
-                id: canonical, hasAudio: hasAudio(id: canonical, fileType: row.fileType)
+                id: canonical, hasAudio: hasAudio(id: canonical, kind: rowKind, fileType: row.fileType)
             )
         }
         let decoded = try VoicemailTranscriptDecoder.decode(data: blob, id: canonical)
@@ -184,7 +185,7 @@ struct VoicemailSenderContacts {
 
 extension VoicemailService {
     static let truncatedWarning = "Transcript truncated at 2,000 segments."
-    private static let store = SmithSQLiteWALStore()
+    static let store = SmithSQLiteWALStore()
 
     var databaseURL: URL { VoicemailStorePaths.databaseURL(in: dataStoreURL) }
 
@@ -224,13 +225,9 @@ extension VoicemailService {
     }
 
     func read<T>(_ body: (VoicemailSQLiteReader) throws -> T) throws -> T {
-        let errors = SmithSQLiteWALStoreErrors(
-            fullDiskAccessRequired: { PhoneErrors.fullDiskAccessRequired(domain: "Voicemail", status: $0) },
-            notReady: { PhoneErrors.voicemailStoreNotReady() },
-            busy: { PhoneErrors.voicemailStoreBusy() }
-        )
-        return try Self.store.read(
-            at: databaseURL, environment: environment, executionMode: executionMode, errors: errors
+        try Self.store.read(
+            at: databaseURL, environment: environment, executionMode: executionMode,
+            errors: PhoneErrors.voicemailWALStoreErrors
         ) { database in
             try body(VoicemailSQLiteReader(database: database, schema: try VoicemailSchemaResolver.resolve(database)))
         }
@@ -278,19 +275,8 @@ extension VoicemailService {
         return contacts
     }
 
-    /// Stats `Assets/<2-hex>/<UUID>.<ZFILETYPE>` (exact, lower, and upper extension) without reading audio.
-    func hasAudio(id: String, fileType: String?) -> Bool {
-        guard let fileType, (1...8).contains(fileType.count),
-              fileType.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return false }
-        let directory = VoicemailStorePaths.assetsDirectoryURL(in: dataStoreURL)
-            .appendingPathComponent(String(id.prefix(2)), isDirectory: true)
-        var seen: Set<String> = []
-        for ext in [fileType, fileType.lowercased(), fileType.uppercased()] where seen.insert(ext).inserted {
-            var info = stat()
-            let path = directory.appendingPathComponent("\(id).\(ext)").path
-            if lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size > 0 { return true }
-        }
-        return false
+    func hasAudio(id: String, kind: VoicemailKind, fileType: String?) -> Bool {
+        VoicemailAssetPath.hasDownloadableAudio(id: id, kind: kind, fileType: fileType, in: dataStoreURL)
     }
 
     func item(
@@ -300,6 +286,7 @@ extension VoicemailService {
         let full = view == .full
         let id = row.canonicalID ?? ""
         let handle = row.from ?? ""
+        let rowKind = VoicemailSchemaConstants.kind(provider: row.provider, messageType: row.messageType)
         return VoicemailItem(
             id: id,
             date: Date(timeIntervalSinceReferenceDate: row.rawDate),
@@ -310,11 +297,11 @@ extension VoicemailService {
                 normalizedHandle: full ? contacts.normalized[handle] : nil,
                 displayName: contacts.names[handle]
             ),
-            kind: VoicemailSchemaConstants.kind(provider: row.provider, messageType: row.messageType),
+            kind: rowKind,
             mailbox: VoicemailSchemaConstants.mailbox(forBucket: row.mailboxBucket),
             unread: row.isRead.map { $0 == 0 },
             hasTranscript: row.hasTranscript,
-            hasAudio: hasAudio(id: id, fileType: row.fileType),
+            hasAudio: hasAudio(id: id, kind: rowKind, fileType: row.fileType),
             transcriptSnippet: snippet,
             fileType: full ? row.fileType : nil,
             mimeType: full ? VoicemailSchemaConstants.mimeType(forFileType: row.fileType) : nil,

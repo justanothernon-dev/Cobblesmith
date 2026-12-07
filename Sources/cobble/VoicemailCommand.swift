@@ -176,18 +176,16 @@ struct VoicemailCLI: CobbleCommand {
 extension VoicemailCLI {
     struct Export: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Export a downloaded Voicemail audio file.")
-        static let defaultView: OutputView = .summary
 
         @Argument(help: "Voicemail UUID.") var id: String
         @Option(help: "Destination file or existing directory.") var out: String
-        @OptionGroup var viewOptions: CobbleViewOptions
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
             .host { mode, environment, host in
-                guard !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      !out.contains("\0"), !out.split(separator: "/").contains("..") else {
-                    throw SmithPathSafetyErrorPolicy.standard.invalidPath("Export needs a direct destination path.")
+                let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, !out.contains("\0"), !out.split(separator: "/").contains("..") else {
+                    throw PhoneErrors.usageError("Choose a direct local path for the Voicemail export.")
                 }
                 let path = WarmHostInvocation.resolvePath(out, host: host)
                 let exporter = VoicemailAssetExporter(environment: environment, executionMode: mode)

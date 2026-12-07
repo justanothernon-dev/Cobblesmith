@@ -143,18 +143,25 @@ struct VoicemailSQLiteReader {
 
     func kindClause(_ kind: VoicemailKind) -> (String, [SmithSQLiteValue]) {
         let carrier = VoicemailSchemaConstants.carrierMessageTypes.map(String.init).joined(separator: ", ")
-        let audio = VoicemailSchemaConstants.faceTimeAudioMessageType
+        let audio = VoicemailSchemaConstants.faceTimeAudioMessageTypes.map(String.init).joined(separator: ", ")
         let video = VoicemailSchemaConstants.faceTimeVideoMessageType
         let carrierSQL = "(m.ZPROVIDER = ? AND m.ZMESSAGETYPE IN (\(carrier)))"
         let carrierValue = SmithSQLiteValue.text(VoicemailSchemaConstants.carrierProvider)
-        let faceTimeValue = SmithSQLiteValue.text(VoicemailSchemaConstants.faceTimeProvider)
+        let faceTimeValues = VoicemailSchemaConstants.faceTimeProviders.map(SmithSQLiteValue.text)
+        let faceTimeMarks = Array(repeating: "?", count: faceTimeValues.count).joined(separator: ", ")
         switch kind {
         case .carrier: return (carrierSQL, [carrierValue])
-        case .facetimeAudio: return ("(m.ZPROVIDER = ? AND m.ZMESSAGETYPE = \(audio))", [faceTimeValue])
-        case .facetimeVideo: return ("(m.ZPROVIDER = ? AND m.ZMESSAGETYPE = \(video))", [faceTimeValue])
+        case .facetimeAudio:
+            return ("(m.ZPROVIDER IN (\(faceTimeMarks)) AND m.ZMESSAGETYPE IN (\(audio)))", faceTimeValues)
+        case .facetimeVideo:
+            return ("(m.ZPROVIDER IN (\(faceTimeMarks)) AND m.ZMESSAGETYPE = \(video))", faceTimeValues)
         case .unknown:
-            let known = "\(carrierSQL) OR (m.ZPROVIDER = ? AND m.ZMESSAGETYPE IN (\(audio), \(video)))"
-            return ("(m.ZPROVIDER IS NULL OR m.ZMESSAGETYPE IS NULL OR NOT (\(known)))", [carrierValue, faceTimeValue])
+            let known = "\(carrierSQL) OR (m.ZPROVIDER IN (\(faceTimeMarks)) "
+                + "AND m.ZMESSAGETYPE IN (\(audio), \(video)))"
+            return (
+                "(m.ZPROVIDER IS NULL OR m.ZMESSAGETYPE IS NULL OR NOT (\(known)))",
+                [carrierValue] + faceTimeValues
+            )
         }
     }
 }

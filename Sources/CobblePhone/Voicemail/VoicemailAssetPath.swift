@@ -51,8 +51,7 @@ public enum VoicemailAssetPath {
     }
 
     private static func audioFileType(for row: VoicemailRawRow, id: String) throws -> String {
-        let provider = row.provider == "com.apple.FaceTime" ? VoicemailSchemaConstants.faceTimeProvider : row.provider
-        let kind = VoicemailSchemaConstants.kind(provider: provider, messageType: row.messageType)
+        let kind = VoicemailSchemaConstants.kind(provider: row.provider, messageType: row.messageType)
         guard kind != .facetimeVideo else {
             throw PhoneErrors.unsupportedMedia("FaceTime video is unsupported for Voicemail audio.")
         }
@@ -65,6 +64,26 @@ public enum VoicemailAssetPath {
             throw PhoneErrors.unsupportedMedia("Unsupported Voicemail audio file type '\(fileType)'.")
         }
         return fileType
+    }
+
+    static func hasDownloadableAudio(
+        id: String, kind: VoicemailKind, fileType: String?, in dataStoreURL: URL
+    ) -> Bool {
+        guard kind != .facetimeVideo, let fileType, (1...8).contains(fileType.utf8.count),
+              fileType.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+              allowedExtensions.contains(fileType.lowercased()) else { return false }
+        let directory = VoicemailStorePaths.assetsDirectoryURL(in: dataStoreURL)
+            .appendingPathComponent(String(id.prefix(2)), isDirectory: true)
+        var seen: Set<String> = []
+        for ext in [fileType, fileType.lowercased(), fileType.uppercased()] where seen.insert(ext).inserted {
+            var info = stat()
+            let path = directory.appendingPathComponent("\(id).\(ext)").path
+            if lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+               info.st_size > 0, info.st_size <= maxAssetBytes {
+                return true
+            }
+        }
+        return false
     }
 
     private static func openDirectory(_ name: String, relativeTo parent: Int32, id: String) throws -> Int32 {

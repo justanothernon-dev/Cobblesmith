@@ -30,7 +30,8 @@ struct Transcribe: CobbleCommand {
 
     /// Fluid runs outside the Permission Host. The host stages the selected recording for the caller.
     var route: CommandRoute {
-        let local = (memo == nil && voicemail == nil) || !engine.supports(diarize: contract.diarize)
+        let local = (memo == nil && voicemail == nil)
+            || (voicemail == nil && !engine.supports(diarize: contract.diarize))
         var route = CommandRoute.host(rendered).runningLocally(when: local)
         guard engine == .fluid, let selector = voicemail ?? memo else { return route }
         route.callerHandoff = { call in
@@ -60,9 +61,6 @@ struct Transcribe: CobbleCommand {
         let inputs = [!files.isEmpty, memo != nil, voicemail != nil]
         guard inputs.filter({ $0 }).count == 1 else {
             throw ValidationError("Choose exactly one input: files, --memo <id-or-title>, or --voicemail <uuid>.")
-        }
-        if voicemail != nil, !engine.supports(diarize: contract.diarize) {
-            throw ValidationError("Use --engine fluid with --diarize, or omit --diarize.")
         }
     }
 

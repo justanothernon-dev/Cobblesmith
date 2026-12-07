@@ -98,7 +98,7 @@ public final class SmithSQLiteWALStore: Sendable {
         _ body: (SmithSQLiteConnection) throws -> T
     ) throws -> T {
         if let environment {
-            let state = environment.inspectSnapshot(executionMode: executionMode).permissions.fullDiskAccess
+            let state = environment.fullDiskAccessState(executionMode: executionMode)
             guard state == .granted else { throw errors.fullDiskAccessRequired(state) }
         }
         do {

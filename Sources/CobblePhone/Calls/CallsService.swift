@@ -72,28 +72,34 @@ public struct CallsService: Sendable {
         let contactMatch = try filter.contact.map {
             try ContactQueryMatcher(resolver: contactResolver).match($0, channel: .phoneOrEmail)
         }
-        let (raw, hasMore) = try read { reader in
+        let ((pageRows, handles), hasMore) = try read { reader in
             let query = try Self.query(for: filter, contact: contactMatch, reader: reader)
             let rows = try reader.rows(query, limit: filter.limit + 1)
-            let page = Array(rows.prefix(filter.limit))
-            return ((page, try reader.participants(for: page.map(\.rowPK))), rows.count > filter.limit)
+            let slice = Array(rows.prefix(filter.limit))
+            return ((slice, try reader.participants(for: slice.map(\.rowPK))), rows.count > filter.limit)
         }
-        let last = hasMore ? raw.0.last : nil
+        let last = hasMore ? pageRows.last : nil
         let cursor = last.map { PhoneCursor(rawTimestamp: $0.rawDate, rowPK: $0.rowPK).encode() }
-        return page(rows: raw.0, handles: raw.1, view: filter.view, nextCursor: cursor)
+        return page(rows: pageRows, handles: handles, view: filter.view, nextCursor: cursor)
     }
 
     public func get(
         id: String, view: OutputView = .full
     ) throws -> SmithPage<PhoneOutcomeExtras, CallRecordItem> {
         let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
-        let raw = try read { reader -> ([CallsRawRow], [Int64: [CallsRawHandle]]) in
+        guard !trimmed.isEmpty else { throw PhoneErrors.callNotFound(trimmed) }
+        let (rows, handles) = try read { reader -> ([CallsRawRow], [Int64: [CallsRawHandle]]) in
             var rows: [CallsRawRow]
             if trimmed.hasPrefix("pk-"), let rowPK = Int64(trimmed.dropFirst(3)) {
                 rows = try reader.rows(CallsQuery(clauses: ["c.Z_PK = ?"], bindings: [.integer(rowPK)]), limit: 1)
             } else {
-                rows = try reader.rows(CallsQuery(clauses: ["c.ZUNIQUE_ID = ?"], bindings: [.text(trimmed)]), limit: 1)
-                if rows.isEmpty {
+                let candidates: [SmithSQLiteValue] = [
+                    .text(trimmed), .text(trimmed.uppercased()), .text(trimmed.lowercased())
+                ]
+                rows = try reader.rows(
+                    CallsQuery(clauses: ["c.ZUNIQUE_ID IN (?, ?, ?)"], bindings: candidates), limit: 1
+                )
+                if rows.isEmpty, trimmed != trimmed.uppercased(), trimmed != trimmed.lowercased() {
                     let upper = CallsQuery(
                         clauses: ["UPPER(c.ZUNIQUE_ID) = ?"], bindings: [.text(trimmed.uppercased())]
                     )
@@ -102,24 +108,20 @@ public struct CallsService: Sendable {
             }
             return (rows, try reader.participants(for: rows.map(\.rowPK)))
         }
-        guard !raw.0.isEmpty, !trimmed.isEmpty else { throw PhoneErrors.callNotFound(trimmed) }
-        return page(rows: raw.0, handles: raw.1, view: view, nextCursor: nil)
+        guard !rows.isEmpty else { throw PhoneErrors.callNotFound(trimmed) }
+        return page(rows: rows, handles: handles, view: view, nextCursor: nil)
     }
 
     private func read<T>(_ body: (CallsSQLiteReader) throws -> T) throws -> T {
-        let errors = SmithSQLiteWALStoreErrors(
-            fullDiskAccessRequired: { PhoneErrors.fullDiskAccessRequired(domain: "Call History", status: $0) },
-            notReady: { PhoneErrors.callsStoreNotReady() },
-            busy: { PhoneErrors.callsStoreBusy() }
-        )
-        return try Self.store.read(
-            at: storeURL, environment: environment, executionMode: executionMode, errors: errors
+        try Self.store.read(
+            at: storeURL, environment: environment, executionMode: executionMode,
+            errors: PhoneErrors.callsWALStoreErrors
         ) { database in
             try body(CallsSQLiteReader(database: database, schema: try CallsSchemaResolver.resolve(database)))
         }
     }
 
-    private static let store = SmithSQLiteWALStore()
+    static let store = SmithSQLiteWALStore()
 }
 
 extension CallsService {

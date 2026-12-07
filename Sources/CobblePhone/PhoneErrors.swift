@@ -1,5 +1,6 @@
 import SmithCore
 import SmithIdentity
+import SmithSQLite
 
 /// Typed errors for Call History and Voicemail commands.
 public enum PhoneErrors {
@@ -76,9 +77,17 @@ public enum PhoneErrors {
 
     public static func ambiguousContact() -> SmithError { ContactQueryMatcher.ambiguousContact() }
 
-    public static func directNotAllowed(domain: String) -> SmithError { .directNotAllowed(domainId: domain) }
+    static let callsWALStoreErrors = SmithSQLiteWALStoreErrors(
+        fullDiskAccessRequired: { fullDiskAccessRequired(domain: "Call History", status: $0) },
+        notReady: { callsStoreNotReady() },
+        busy: { callsStoreBusy() }
+    )
 
-    public static func scopeDenied(_ message: String) -> SmithError { .scopeDenied(message) }
+    static let voicemailWALStoreErrors = SmithSQLiteWALStoreErrors(
+        fullDiskAccessRequired: { fullDiskAccessRequired(domain: "Voicemail", status: $0) },
+        notReady: { voicemailStoreNotReady() },
+        busy: { voicemailStoreBusy() }
+    )
 
     public static func unsupportedMedia(_ message: String) -> SmithError {
         SmithError(code: "unsupported_media", message: message, exitCode: .usageError)

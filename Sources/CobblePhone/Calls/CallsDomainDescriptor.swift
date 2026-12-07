@@ -12,7 +12,7 @@ public enum CobbleCallsDomain {
             allowDirect: false,
             requiresScopedAccounts: false,
             inspectDiagnostics: { mode, environment in
-                let access = environment.inspectSnapshot(executionMode: mode).permissions.fullDiskAccess
+                let access = environment.fullDiskAccessState(executionMode: mode)
                 let diagnostic = CallsDoctorDiagnostic.inspect(fullDiskAccess: access)
                 let encoder = JSONEncoder()
                 encoder.dateEncodingStrategy = .iso8601
@@ -36,12 +36,9 @@ extension CallsDoctorDiagnostic {
         var schemaSupported: Bool?
         var newestCallAt: Date?
         if granted, shmPresent {
-            let errors = SmithSQLiteWALStoreErrors(
-                fullDiskAccessRequired: { PhoneErrors.fullDiskAccessRequired(domain: "Call History", status: $0) },
-                notReady: { PhoneErrors.callsStoreNotReady() },
-                busy: { PhoneErrors.callsStoreBusy() }
-            )
-            let probe = try? SmithSQLiteWALStore().read(at: storeURL, errors: errors) { database -> Date? in
+            let probe = try? CallsService.store.read(
+                at: storeURL, errors: PhoneErrors.callsWALStoreErrors
+            ) { database -> Date? in
                 _ = try CallsSchemaResolver.resolve(database)
                 let newest = try database.query("SELECT MAX(ZDATE) FROM ZCALLRECORD") { $0.double(at: 0) }
                 return newest.first.flatMap { $0 }.map(Date.init(timeIntervalSinceReferenceDate:))

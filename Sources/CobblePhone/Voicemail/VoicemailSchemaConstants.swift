@@ -37,9 +37,11 @@ public enum VoicemailSchemaConstants {
 
     public static let carrierProvider = "com.apple.coretelephony"
     public static let faceTimeProvider = "com.apple.telephonyutilities.callservicesd.FaceTimeProvider"
+    public static let faceTimeProviders: [String] = [faceTimeProvider, "com.apple.FaceTime"]
     /// Carrier `ZMESSAGETYPE` values (`0` with `MOV`, `1` with `amr`).
     public static let carrierMessageTypes: [Int] = [0, 1]
     public static let faceTimeAudioMessageType = 0
+    public static let faceTimeAudioMessageTypes: [Int] = [0, 1]
     public static let faceTimeVideoMessageType = 2
 
     /// Property-list headers accepted for the `ZTRANSCRIPTDATA` fallback (`bplist00` and `<?xml`).
@@ -49,13 +51,14 @@ public enum VoicemailSchemaConstants {
     /// Any other or missing provider / message type maps to `.unknown` without guessing.
     public static func kind(provider: String?, messageType: Int?) -> VoicemailKind {
         guard let provider, let messageType else { return .unknown }
-        switch provider {
-        case carrierProvider: return carrierMessageTypes.contains(messageType) ? .carrier : .unknown
-        case faceTimeProvider:
-            if messageType == faceTimeAudioMessageType { return .facetimeAudio }
-            return messageType == faceTimeVideoMessageType ? .facetimeVideo : .unknown
-        default: return .unknown
+        if provider == carrierProvider {
+            return carrierMessageTypes.contains(messageType) ? .carrier : .unknown
         }
+        if faceTimeProviders.contains(provider) {
+            if faceTimeAudioMessageTypes.contains(messageType) { return .facetimeAudio }
+            return messageType == faceTimeVideoMessageType ? .facetimeVideo : .unknown
+        }
+        return .unknown
     }
 
     /// `0 -> .inbox`, `1 -> .blocked`, `2 -> .deleted`; a missing or unrecognized bucket is `.unknown`.
