@@ -44,7 +44,7 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
         let assets = [asset("A", "C_frame.jpg"), asset("B", "frame.jpg"), asset("C", "frame.jpg")]
         let coordinator = PhotosExportCoordinator(engine: FixturePhotosLibraryEngine(assets: assets),
             request: PhotosExportRequest(ids: assets.map(\.id), outputPath: root.path),
-            directory: PhotosPathSafety.resolvingExistingPrefix(root))
+            directory: SmithPathSafety.resolvingExistingPrefix(root))
         let (receipts, _) = try await coordinator.run(assets: assets)
         #expect(Set(receipts.flatMap(\.files).map(\.path)).count == 3)
     }
@@ -60,7 +60,7 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
                       asset("C", String(repeating: "x", count: 300))]
         let coordinator = PhotosExportCoordinator(engine: FixturePhotosLibraryEngine(assets: assets),
             request: PhotosExportRequest(ids: assets.map(\.id), outputPath: root.path, overwrite: true),
-            directory: PhotosPathSafety.resolvingExistingPrefix(root))
+            directory: SmithPathSafety.resolvingExistingPrefix(root))
         await #expect(throws: SmithError.self) { try await coordinator.run(assets: assets) }
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["existing.jpg"])
         #expect(try Data(contentsOf: original) == bytes)
@@ -280,7 +280,7 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
         for root in [home, SmithPaths.homeDirectoryURL()] {
             let target = root.appendingPathComponent("Library/Containers/example/exports")
             #expect(throws: SmithError.self) {
-                try PhotosPathSafety.validatedOutputDirectory(target.path, homeDirectory: home,
+                try PhotosService.outputDirectory(target.path, homeDirectory: home,
                                                               systemLibrary: home.appendingPathComponent("System"))
             }
         }

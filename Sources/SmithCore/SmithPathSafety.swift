@@ -70,62 +70,197 @@ public struct SmithPathValidationContext: Sendable {
 /// Unified zero-dependency destination path guard and `O_NOFOLLOW` directory traversal helper.
 public enum SmithPathSafety {
     /// The 16 protected home-relative directory roots blocked across all Cobblesmith file exports.
-    public static var protectedHomeRelativePaths: [[String]] { [] }
+    public static let protectedHomeRelativePaths: [[String]] = [
+        [".config", "cobble"],
+        [".local", "state", "cobble"],
+        [".local", "opt", "cobble"],
+        ["Library", "Mail"],
+        ["Library", "Messages"],
+        ["Library", "Containers"],
+        ["Library", "Group Containers"],
+        ["Library", "Calendars"],
+        ["Library", "Reminders"],
+        ["Library", "Keychains"],
+        ["Library", "Cookies"],
+        ["Library", "Preferences"],
+        ["Library", "Application Support", "Cobblesmith"],
+        ["Library", "Application Support", "AddressBook"],
+        ["Library", "Application Support", "com.apple.TCC"],
+        ["Pictures", "Photos Library.photoslibrary"]
+    ]
 
-    /// Normalizes `/System/Volumes/Data` and `/tmp`, `/var`, `/etc` root aliases into canonical path components.
-    public static func canonicalComponents(forPath rawPath: String) -> [String] { [] }
+    public static func canonicalComponents(forPath rawPath: String) -> [String] {
+        var components = rawPath.split(separator: "/").filter { $0 != "." }.map(String.init)
+        if components.prefix(3).map({ $0.lowercased() }) == ["system", "volumes", "data"] {
+            components.removeFirst(3)
+        }
+        if let first = components.first?.lowercased(), ["tmp", "var", "etc"].contains(first) {
+            components.replaceSubrange(0..<1, with: ["private", first])
+        }
+        return components
+    }
 
-    /// Resolves symlinks in the deepest existing ancestor and re-appends components that do not exist yet.
-    public static func resolvingExistingPrefix(_ url: URL) -> URL { url }
+    static func canonicalURL(_ url: URL) -> URL {
+        URL(fileURLWithPath: "/" + canonicalComponents(forPath: url.path).joined(separator: "/"))
+    }
 
-    /// Validates that `destination` does not resolve inside `/System`, the 16 home-relative protected roots,
-    /// or `context.additionalProtectedRoots`.
+    public static func resolvingExistingPrefix(_ url: URL) -> URL {
+        (try? resolvedPath(url, followDangling: false, onSymlinkLimit: SmithPathSafetyErrorPolicy.standard.invalidPath))
+            ?? url
+    }
+
+    /// Resolves a dangling link's intended destination as well as links in the deepest existing ancestor.
+    package static func resolvedPath(
+        _ url: URL, followDangling: Bool = true, onSymlinkLimit: (String) -> SmithError
+    ) throws -> URL {
+        var existing = canonicalURL(url)
+        var pending: [String] = []
+        var links = 0
+        while true {
+            if let physical = realpath(existing.path, nil) {
+                defer { free(physical) }
+                return pending.reversed().reduce(URL(fileURLWithPath: String(cString: physical))) {
+                    if $1 == ".." { return $0.deletingLastPathComponent() }
+                    return $1 == "." ? $0 : $0.appendingPathComponent($1)
+                }
+            }
+            guard errno != ELOOP, links < 32 else {
+                throw onSymlinkLimit("Refusing destination with excessive symlink depth at \(url.path).")
+            }
+            guard existing.path != "/", !existing.path.isEmpty else { return url }
+            let parent = existing.deletingLastPathComponent()
+            if followDangling, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: existing.path) {
+                existing = URL(fileURLWithPath: target, relativeTo: parent).absoluteURL
+                links += 1
+            } else {
+                pending.append(existing.lastPathComponent)
+                existing = parent
+            }
+        }
+    }
+
+    private static let accountHome = getpwuid(getuid())?.pointee.pw_dir.map {
+        URL(fileURLWithPath: String(cString: $0), isDirectory: true)
+    }
+
+    package static func liveHomes(environment: [String: String] = ProcessInfo.processInfo.environment) -> [URL] {
+        var homes = [SmithPaths.homeDirectoryURL(environment: environment),
+                     FileManager.default.homeDirectoryForCurrentUser]
+        if let accountHome { homes.append(accountHome) }
+        return Array(Set(homes))
+    }
+
     @discardableResult
     public static func validateDestinationURL(
         _ destination: URL,
         context: SmithPathValidationContext = .init()
     ) throws -> URL {
-        throw SmithError(code: "not_implemented", message: "SmithPathSafety.validateDestinationURL not implemented.")
+        guard destination.isFileURL, !destination.path.contains("\0") else {
+            throw context.policy.invalidPath("Export needs a local file path.")
+        }
+        let lexical = canonicalURL(destination)
+        let resolved = try resolvedPath(lexical, onSymlinkLimit: context.policy.invalidPath)
+        let parent = try resolvedPath(lexical.deletingLastPathComponent(), onSymlinkLimit: context.policy.invalidPath)
+        let candidates = [lexical, resolved, parent].map { canonicalComponents(forPath: $0.path.lowercased()) }
+        let homes = context.homeDirectories.isEmpty
+            ? liveHomes(environment: context.environment) : context.homeDirectories
+        let roots = homes.flatMap { home in
+            protectedHomeRelativePaths.map { home.appendingPathComponent($0.joined(separator: "/")) }
+        } + context.additionalProtectedRoots + [URL(fileURLWithPath: "/System")]
+        for root in roots {
+            for path in [root, resolvingExistingPrefix(root)] {
+                let prefix = canonicalComponents(forPath: path.path.lowercased())
+                if candidates.contains(where: { $0.starts(with: prefix) }) {
+                    throw context.policy.protectedPath(
+                        "Export destination resolves inside a protected location (\(root.lastPathComponent))."
+                    )
+                }
+            }
+        }
+        return resolved
     }
 
-    /// Resolves and validates an output directory path, refusing blank, non-directory, or protected destinations.
     public static func validatedOutputDirectory(
-        _ rawPath: String,
-        context: SmithPathValidationContext = .init()
+        _ rawPath: String, context: SmithPathValidationContext = .init()
     ) throws -> URL {
-        throw SmithError(code: "not_implemented", message: "SmithPathSafety.validatedOutputDirectory not implemented.")
+        guard !rawPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !rawPath.contains("\0") else {
+            throw context.policy.invalidPath("Export needs a destination directory.")
+        }
+        let url = URL(fileURLWithPath: rawPath)
+        // Keep a dangling directory component for the no-follow walk to refuse.
+        let resolved = resolvingExistingPrefix(url)
+        try validateDestinationURL(url, context: context)
+        try validateDestinationURL(resolved, context: context)
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDirectory), !isDirectory.boolValue {
+            throw context.policy.invalidPath("Export destination exists and is not a directory.")
+        }
+        return resolved
     }
 
-    /// Resolves and validates an output file path (and its parent directory) against protected roots and symlinks.
+    /// Returns the lexical spelling so the descriptor walk can refuse even symlinks to otherwise safe paths.
     public static func validatedOutputFile(
-        _ rawPath: String,
-        requireAbsolute: Bool = false,
-        context: SmithPathValidationContext = .init()
+        _ rawPath: String, requireAbsolute: Bool = false, context: SmithPathValidationContext = .init()
     ) throws -> URL {
-        throw SmithError(code: "not_implemented", message: "SmithPathSafety.validatedOutputFile not implemented.")
+        let parts = rawPath.split(separator: "/")
+        guard !parts.isEmpty, !rawPath.hasSuffix("/"), !rawPath.contains("\0"),
+              !parts.contains("."), !parts.contains(".."), !requireAbsolute || rawPath.hasPrefix("/") else {
+            throw context.policy.invalidPath("Export needs a direct destination file path.")
+        }
+        let url = canonicalURL(URL(fileURLWithPath: rawPath))
+        try validateDestinationURL(url, context: context)
+        var info = stat()
+        if lstat(url.path, &info) == 0, info.st_mode & S_IFMT != S_IFREG {
+            throw context.policy.protectedPath("The export target must be a regular file.")
+        }
+        return url
     }
 
-    /// Replaces path separators, control characters, and leading dots so a resource filename stays one component.
-    public static func sanitizeFilename(_ name: String, fallback: String = "asset") -> String { "" }
+    public static func sanitizeFilename(_ name: String, fallback: String = "asset") -> String {
+        let unsafe = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
+        let cleaned = String(String.UnicodeScalarView(name.unicodeScalars.map { unsafe.contains($0) ? "_" : $0 }))
+        if cleaned.hasPrefix(".") { return "_" + cleaned.dropFirst() }
+        return cleaned.isEmpty ? fallback : cleaned
+    }
 
-    /// Returns a sanitized child file URL inside `directory`, refusing names that would escape `directory`.
     public static func childURL(
-        in directory: URL,
-        filename: String,
-        fallback: String = "asset",
-        policy: SmithPathSafetyErrorPolicy = .standard
+        in directory: URL, filename: String, fallback: String = "asset", policy: SmithPathSafetyErrorPolicy = .standard
     ) throws -> URL {
-        throw SmithError(code: "not_implemented", message: "SmithPathSafety.childURL not implemented.")
+        let name = sanitizeFilename(filename, fallback: fallback)
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
+            throw policy.protectedPath("Resource filename would escape the export directory.")
+        }
+        return directory.appendingPathComponent(name, isDirectory: false)
     }
 
-    /// Walks from `/` using `openat` + `O_NOFOLLOW` (creating missing segments with `mkdirat` when requested)
-    /// and returns a pinned directory file descriptor.
     public static func openOutputDirectory(
-        _ url: URL,
-        createIntermediate: Bool = true,
-        policy: SmithPathSafetyErrorPolicy = .standard,
+        _ url: URL, createIntermediate: Bool = true, policy: SmithPathSafetyErrorPolicy = .standard,
         ioError: (@Sendable (Int32) -> SmithError)? = nil
     ) throws -> Int32 {
-        throw SmithError(code: "not_implemented", message: "SmithPathSafety.openOutputDirectory not implemented.")
+        func failure(_ reason: Int32) -> SmithError {
+            if reason != ELOOP, reason != ENOTDIR, let ioError { return ioError(reason) }
+            return policy.protectedPath("Cannot safely open the export directory.")
+        }
+        let components = canonicalComponents(forPath: url.path)
+        guard url.isFileURL, !url.path.contains("\0"), !components.contains("..") else { throw failure(ELOOP) }
+        let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        var directory = open("/", flags)
+        guard directory >= 0 else { throw failure(errno) }
+        do {
+            for name in components {
+                var next = openat(directory, name, flags)
+                if next < 0, errno == ENOENT, createIntermediate {
+                    guard mkdirat(directory, name, 0o755) == 0 || errno == EEXIST else { throw failure(errno) }
+                    next = openat(directory, name, flags)
+                }
+                guard next >= 0 else { throw failure(errno) }
+                close(directory)
+                directory = next
+            }
+            return directory
+        } catch {
+            close(directory)
+            throw error
+        }
     }
 }
