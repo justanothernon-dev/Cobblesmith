@@ -10,6 +10,16 @@ public struct ConversationListingResult: Sendable {
     }
 }
 
+enum HistoryChangeMode: Sendable {
+    case off
+    case lookUp
+    case known([String: Date])
+
+    var isEnabled: Bool {
+        if case .off = self { false } else { true }
+    }
+}
+
 public struct MessageHistoryRequest: Sendable {
     public var minTimestamp: Date?
     public var maxTimestamp: Date?
@@ -17,6 +27,7 @@ public struct MessageHistoryRequest: Sendable {
     public var minTurnCount: Int?
     public var minLineCount: Int?
     public var senderFilter: MessageSenderFilter?
+    var historyChanges: HistoryChangeMode = .off
 }
 
 public struct FastSearchHit: Sendable {

@@ -36,14 +36,26 @@ extension MessagesReadService {
     ) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         let window = try ReadWindow(options: options, now: now())
         let listing = try await engine.listConversationsWithWarnings()
-        var candidates = Self.newestFirst(listing.conversations, options: options).filter {
-            guard let stamp = $0.timestamp else { return window.since == nil && window.upper == nil }
-            return stamp >= (window.since ?? .distantPast) && stamp <= (window.upper ?? .distantFuture)
+        let changes: [String: [String: Date]]? = if let since = window.since {
+            try await engine.historyChanges(since: since, before: window.upper)
+        } else {
+            nil
         }
+        let eligible = listing.conversations.compactMap { conversation -> EngineConversationSnapshot? in
+            let latestChange = changes?[conversation.id]?.values.max()
+            if let stamp = conversation.timestamp {
+                guard stamp <= (window.upper ?? .distantFuture),
+                      stamp >= (window.since ?? .distantPast) || latestChange != nil else { return nil }
+            } else {
+                guard latestChange != nil || (window.since == nil && window.upper == nil) else { return nil }
+            }
+            return conversation.withActivityTimestamp(latestChange)
+        }
+        var candidates = Self.newestFirst(eligible, options: options)
         let beforeFiltering = candidates.count
         if options.noAutomated { candidates.removeAll(where: Self.isAutomated) }
         let page = try Self.page(candidates, options: options, defaultLimit: Self.recentDefaultCount)
-        let loaded = await load(page.items, window: window)
+        let loaded = await load(page.items, window: window, historyChanges: changes)
         return render(
             loaded, window: window, view: options.view,
             meta: MetaSeed(nextCursor: page.nextCursor, automatedHidden: beforeFiltering - candidates.count,
@@ -102,13 +114,15 @@ extension MessagesReadService {
 
     private func load(
         _ conversations: [EngineConversationSnapshot],
-        window: ReadWindow
+        window: ReadWindow,
+        historyChanges: [String: [String: Date]]? = nil
     ) async -> [LoadedConversation] {
-        let request = MessageHistoryRequest(
-            minTimestamp: window.lower, maxTimestamp: window.upper, minTurnCount: Self.defaultTurnCount
-        )
         var loaded: [LoadedConversation] = []
         for conversation in conversations {
+            let request = MessageHistoryRequest(
+                minTimestamp: window.lower, maxTimestamp: window.upper, minTurnCount: Self.defaultTurnCount,
+                historyChanges: historyChanges.map { .known($0[conversation.id] ?? [:]) } ?? .off
+            )
             loaded.append(await load(conversation, request: request))
         }
         return loaded
@@ -164,7 +178,7 @@ extension MessagesReadService {
     }
 
     private static func turnGroups(_ loaded: LoadedConversation, window: ReadWindow) -> [[EngineMessageSnapshot]] {
-        let inWindow = loaded.messages.filter { !$0.isAction && window.contains($0.timestamp) }
+        let inWindow = loaded.messages.filter { $0.isDisplayable && window.contains($0) }
         return Array(groupTurns(inWindow).suffix(defaultTurnCount))
     }
 }

@@ -3,6 +3,12 @@ import SmithCore
 import IMessage
 import PlatformSDK
 
+struct MessageHistoryPage {
+    let messages: [EngineMessageSnapshot]
+    let boundary: Int64?
+    let hasMore: Bool
+}
+
 extension LiveBeeperMessagesEngine {
     public func listMessages(
         conversationId: String,
@@ -11,37 +17,70 @@ extension LiveBeeperMessagesEngine {
         try await fetchBoundedMessages(conversationId: conversationId, request: request)
     }
 
+    public func historyChanges(since: Date, before: Date? = nil) async throws -> [String: [String: Date]] {
+        try chatStore.historyChanges(since: since, before: before)
+    }
+
     func fetchBoundedMessages(
         conversationId: String,
         request: MessageHistoryRequest
     ) async throws -> [EngineMessageSnapshot] {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
-        var page = try await api.getMessages(threadID: conversationId, pagination: nil)
+        return try await fetchBoundedMessages(
+            conversationId: conversationId,
+            request: request,
+            loadPage: { cursor in
+                let page = try await api.getMessages(
+                    threadID: conversationId,
+                    pagination: cursor.map { .init(cursor: String($0), direction: .before) }
+                )
+                var batch = page.items
+                let boundary = batch.compactMap { $0.cursor.flatMap(Int64.init) }.min()
+                if page.hasMore, let boundary, cursor.map({ boundary < $0 }) ?? true {
+                    batch += try await recoverBoundary(api, page: page.items, rawDate: boundary,
+                                                       conversationID: conversationId)
+                }
+                let messages = try enrichMessages(batch.map {
+                    Self.snapshot(message: $0, threadId: conversationId, useRawDate: true)
+                })
+                return MessageHistoryPage(messages: messages, boundary: boundary, hasMore: page.hasMore)
+            },
+            loadMessages: { guids in
+                var rawParts: [PlatformSDK.Message] = []
+                for guid in guids {
+                    rawParts += try await Self.hydrateAllParts(api, threadID: conversationId, messageGuid: guid)
+                }
+                return try enrichMessages(rawParts.map {
+                    Self.snapshot(message: $0, threadId: conversationId, useRawDate: true)
+                })
+            }
+        )
+    }
+
+    func fetchBoundedMessages(
+        conversationId: String,
+        request: MessageHistoryRequest,
+        loadPage: (Int64?) async throws -> MessageHistoryPage,
+        loadMessages: ([String]) async throws -> [EngineMessageSnapshot]
+    ) async throws -> [EngineMessageSnapshot] {
+        let changes = try resolveHistoryChanges(for: request, conversationId: conversationId)
         var accumulated: [EngineMessageSnapshot] = []
         var seenIds = Set<String>()
         var eligibleCount = 0
         var turnTracker = IncrementalTurnTracker()
         var previousDate: Int64?
         while true {
-            var batch = page.items
-            let boundaryDate = page.items.compactMap({ $0.cursor.flatMap(Int64.init) }).min()
-            if page.hasMore, let rawDate = boundaryDate {
-                guard previousDate.map({ rawDate < $0 }) ?? true else {
-                    throw SmithError(
-                        code: "messages_history_incomplete",
-                        message: "Could not continue reading Conversation history.",
-                        exitCode: .runtimeOrUncertainFailure
-                    )
-                }
-                batch += try await recoverBoundary(
-                    api, page: page.items, rawDate: rawDate, conversationID: conversationId
+            let page = try await loadPage(previousDate)
+            if page.hasMore, let boundary = page.boundary, let previousDate, boundary >= previousDate {
+                throw SmithError(
+                    code: "messages_history_incomplete",
+                    message: "Could not continue reading Conversation history.",
+                    exitCode: .runtimeOrUncertainFailure
                 )
             }
-            let mapped = try enrichMessages(batch.map {
-                Self.snapshot(message: $0, threadId: conversationId, useRawDate: true)
-            })
             var pageEligible: [EngineMessageSnapshot] = []
-            for msg in mapped where seenIds.insert(msg.id).inserted {
+            for var msg in page.messages where seenIds.insert(msg.id).inserted {
+                msg.historyChangeTimestamp = changes[messageGUID(fromID: msg.id)]
                 accumulated.append(msg)
                 if isEligible(msg, request: request) {
                     eligibleCount += 1
@@ -52,19 +91,49 @@ extension LiveBeeperMessagesEngine {
             if hasEnoughMessages(eligibleCount: eligibleCount, turnCount: turnTracker.turnCount, request: request) {
                 break
             }
-            guard page.hasMore, let rawDate = boundaryDate else { break }
-            let hasOrdinary = accumulated.contains { !$0.isAction }
+            guard page.hasMore, let rawDate = page.boundary else { break }
+            let hasOrdinary = accumulated.contains(where: \.isDisplayable)
             if let minTimestamp = request.minTimestamp, MessagesFormatting.cocoaDate(rawDate) < minTimestamp,
-               hasOrdinary || request.minLineCount != nil {
+               hasOrdinary || request.minLineCount != nil || request.historyChanges.isEnabled {
                 break
             }
             previousDate = rawDate
-            page = try await api.getMessages(
-                threadID: conversationId,
-                pagination: PlatformSDK.PaginationArg(cursor: String(rawDate), direction: .before)
-            )
         }
-        return accumulated
+        return accumulated + (try await recoverHistoryChanges(changes, seenIds: seenIds,
+                                                              request: request, loadMessages: loadMessages))
+    }
+
+    private func resolveHistoryChanges(
+        for request: MessageHistoryRequest,
+        conversationId: String
+    ) throws -> [String: Date] {
+        switch request.historyChanges {
+        case .off: return [:]
+        case .known(let map): return map
+        case .lookUp:
+            guard let since = request.minTimestamp else { return [:] }
+            return try chatStore.historyChanges(
+                since: since, before: request.maxTimestamp, conversationID: conversationId
+            )[conversationId] ?? [:]
+        }
+    }
+
+    private func recoverHistoryChanges(
+        _ changes: [String: Date],
+        seenIds: Set<String>,
+        request: MessageHistoryRequest,
+        loadMessages: ([String]) async throws -> [EngineMessageSnapshot]
+    ) async throws -> [EngineMessageSnapshot] {
+        guard !changes.isEmpty else { return [] }
+        let seenGuids = Set(seenIds.map { messageGUID(fromID: $0) })
+        let missing = changes.keys.filter { !seenGuids.contains($0) }.sorted()
+        guard !missing.isEmpty else { return [] }
+        var recovered: [EngineMessageSnapshot] = []
+        for var msg in try await loadMessages(missing) {
+            msg.historyChangeTimestamp = changes[messageGUID(fromID: msg.id)]
+            if isEligible(msg, request: request) { recovered.append(msg) }
+        }
+        return recovered
     }
 
     private struct IncrementalTurnTracker {
@@ -85,10 +154,10 @@ extension LiveBeeperMessagesEngine {
     }
 
     private func isEligible(_ msg: EngineMessageSnapshot, request: MessageHistoryRequest) -> Bool {
-        guard !msg.isAction else { return false }
-        if let maxTimestamp = request.maxTimestamp, msg.timestamp > maxTimestamp { return false }
-        let effectiveDate = msg.editedTimestamp.map { max($0, msg.timestamp) } ?? msg.timestamp
-        if let minTimestamp = request.minTimestamp, effectiveDate < minTimestamp { return false }
+        guard msg.isDisplayable else { return false }
+        guard msg.isActive(
+            from: request.minTimestamp, to: request.maxTimestamp, includeChanges: request.historyChanges.isEnabled
+        ) else { return false }
         if let cursor = request.cursor, !cursor.precedes(MessagesCursor(message: msg)) { return false }
         return request.senderFilter?.includes(msg) ?? true
     }
