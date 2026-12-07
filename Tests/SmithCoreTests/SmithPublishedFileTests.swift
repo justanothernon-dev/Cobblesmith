@@ -283,6 +283,18 @@ extension SmithPublishedFileTests {
                 context: ctx
             )
         }
+
+        assertSmithErrorCode("protected_output_path") {
+            _ = try SmithPathSafety.validateDestinationURL(
+                URL(fileURLWithPath: "/System/Volumes/Data/../probe"),
+                context: ctx
+            )
+        }
+        let dataBounceMail = "/System/Volumes/Data/../Data" + mailDir.appendingPathComponent("out.txt").path
+        assertSmithErrorCode("protected_output_path") {
+            _ = try SmithPathSafety.validateDestinationURL(URL(fileURLWithPath: dataBounceMail), context: ctx)
+        }
+        #expect(SmithPathSafety.canonicalComponents(forPath: "/Library/../tmp/out.txt").prefix(2) == ["private", "tmp"])
     }
 
     private func makeTempDir(prefix: String) throws -> URL {
