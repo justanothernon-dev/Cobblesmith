@@ -30,6 +30,7 @@ struct Cobble: CobbleCommand {
             ContactsCLI.self,
             RemindersCLI.self,
             PhotosCLI.self,
+            NotesCLI.self,
             ScopeCLI.self,
             SchemaCommand.self,
             StopPermissionHost.self,

@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithSQLite
 
 /// **Note** summary and full-detail item emitted by `cobble notes list`, `search`, and `get`.
 public struct NoteReadItem: Codable, Sendable, Equatable {
@@ -169,4 +170,55 @@ public struct NotesAttachmentExportRequest: Sendable, Equatable {
         self.outputDirectoryPath = outputDirectoryPath
         self.overwrite = overwrite
     }
+}
+
+// MARK: - Internal query shapes
+
+/// Keyset position over `(ZMODIFICATIONDATE1 DESC, Z_PK DESC)`, carried opaquely as `nextCursor`.
+struct NotesCursor: Equatable {
+    let modifiedBits: UInt64
+    let primaryKey: Int64
+
+    var modified: Double { Double(bitPattern: modifiedBits) }
+
+    var encoded: String {
+        Data("\(String(modifiedBits, radix: 16)):\(primaryKey)".utf8).base64EncodedString()
+    }
+
+    init(modifiedBits: UInt64, primaryKey: Int64) {
+        self.modifiedBits = modifiedBits
+        self.primaryKey = primaryKey
+    }
+
+    init?(encoded: String) {
+        guard let data = Data(base64Encoded: encoded), let text = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        let parts = text.split(separator: ":")
+        guard parts.count == 2, let bits = UInt64(parts[0], radix: 16), let key = Int64(parts[1]) else { return nil }
+        self.init(modifiedBits: bits, primaryKey: key)
+    }
+
+    static func decode(_ raw: String?) throws -> NotesCursor? {
+        guard let raw, !raw.isEmpty else { return nil }
+        guard let cursor = NotesCursor(encoded: raw) else {
+            throw NotesErrors.usage("invalid_cursor", "Pass the nextCursor value of the previous page unchanged.")
+        }
+        return cursor
+    }
+}
+
+/// The SQL-resident filters of one **Note** metadata query.
+struct NotesNoteFilter {
+    var accountKeys: [Int64]
+    var limit: Int
+    var folderKeys: [Int64]?
+    var excludedFolderKeys: [Int64] = []
+    var pinnedOnly = false
+    var unlockedOnly = false
+    var updatedAfter: Date?
+    var cursor: NotesCursor?
+    /// Title and snippet text reported per row as `matchesText`, without filtering rows out.
+    var matchText: String?
+    var conditions: [NotesSQLFragment] = []
 }

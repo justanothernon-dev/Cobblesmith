@@ -992,6 +992,7 @@ SOFTWARE.
 - **TopoText** (`https://github.com/mattt/TopoText`, `0.4.1`, commit `2d0172dd480c43da0f0ce4eab5d37e7dd8a2d13c`): note, table, and schema decoding.
 - **notes-cli** (`https://github.com/Ehrax/notes-cli`, commit `29dfcf2d40f2194e859db6e817052c2849510590`): Objective-C `ScriptingBridge` note creation.
 - **iMCP** (`https://github.com/mattt/iMCP`, commit `7afac2669d005fa37351c498ec8bdf04e9d1b7c5`): search budgets, link status, and HTML escaping.
+- **apple-notes-mcp** (`https://github.com/sweetrb/apple-notes-mcp`, commit `9afde30ad9e656059732df0fb6c9adc1482e5ee6`): audio recording transcript decoding, inline hashtag and note-link handling, and local attachment path resolution.
 
 ### mattt/TopoText License
 
@@ -1065,6 +1066,32 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+```
+
+### sweetrb/apple-notes-mcp License
+
+```text
+MIT License
+
+Copyright (c) 2025 Rob Sweet
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## Release Attribution Policy
