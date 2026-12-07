@@ -265,3 +265,21 @@ _Avoid_: Transit path, schedule
 **Transit Feed**:
 A keyless NYC MTA General Transit Feed Specification Realtime (GTFS-RT) protobuf feed (`api-endpoint.mta.info`) carrying live Subway, LIRR, or Metro-North arrivals or service alerts, resolved against cached static GTFS stop and station-complex data.
 _Avoid_: Subway API, live stream, timetable
+
+## Screen
+
+**Capture Target**:
+One macOS window selected by its window ID for a **Screen Snapshot**, **Window Recording**, or **Replay Buffer**.
+_Avoid_: Display, full screen
+
+**Screen Snapshot**:
+A single JPEG or PNG image of a **Capture Target** published atomically to disk.
+_Avoid_: Frame dump, screen grab
+
+**Window Recording**:
+A video of one **Capture Target** lasting up to 30 seconds, with optional owner-only system audio.
+_Avoid_: Screen cast, display video
+
+**Replay Buffer**:
+A **Permission Host** session that keeps up to 15 seconds of recent footage from one **Capture Target** for export while buffering continues.
+_Avoid_: Live stream, continuous recording

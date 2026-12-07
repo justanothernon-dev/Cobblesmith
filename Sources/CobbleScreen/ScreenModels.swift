@@ -45,6 +45,16 @@ public struct ScreenCaptureRenderOptions: Sendable, Equatable {
     public let showCursor: Bool
     public let includeShadows: Bool
     public let includeChildWindows: Bool
+
+    package init(
+        maxDimension: Int, crop: ScreenRect?, showCursor: Bool, includeShadows: Bool, includeChildWindows: Bool
+    ) {
+        self.maxDimension = maxDimension
+        self.crop = crop
+        self.showCursor = showCursor
+        self.includeShadows = includeShadows
+        self.includeChildWindows = includeChildWindows
+    }
 }
 
 public struct ScreenCaptureReceipt: Codable, Sendable, Equatable {
@@ -57,5 +67,33 @@ public struct ScreenCaptureReceipt: Codable, Sendable, Equatable {
     public let appName: String
     public let bundleId: String?
     public let displayId: UInt32?                   // full view only
-    public let document: SmithRecognizedDocument?   // emitted when --extract-document
+    public var document: SmithRecognizedDocument? { extractedDocument?.document }
+    let extractedDocument: ScreenDocumentFields?
+
+    private enum CodingKeys: String, CodingKey {
+        case path, format, widthPx, heightPx, bytes, windowId, appName, bundleId, displayId
+        case extractedDocument = "document"
+    }
+}
+
+/// The Screen Snapshot wire format omits empty optional collections.
+struct ScreenDocumentFields: Codable, Sendable, Equatable {
+    let text: String
+    let paragraphs: [String]?
+    let tables: [SmithRecognizedTable]?
+    let lists: [SmithRecognizedList]?
+    let barcodes: [SmithRecognizedBarcode]?
+
+    init(_ document: SmithRecognizedDocument) {
+        text = document.text
+        paragraphs = document.paragraphs.isEmpty ? nil : document.paragraphs
+        tables = document.tables.isEmpty ? nil : document.tables
+        lists = document.lists.isEmpty ? nil : document.lists
+        barcodes = document.barcodes.isEmpty ? nil : document.barcodes
+    }
+
+    var document: SmithRecognizedDocument {
+        SmithRecognizedDocument(text: text, paragraphs: paragraphs ?? [], tables: tables ?? [],
+                                lists: lists ?? [], barcodes: barcodes ?? [])
+    }
 }

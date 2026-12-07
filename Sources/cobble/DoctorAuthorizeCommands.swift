@@ -76,7 +76,7 @@ struct Doctor: CobbleCommand {
 struct Authorize: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "authorize",
-        abstract: "Request Contacts, Calendars, Reminders, Photos, and Accessibility access interactively."
+        abstract: "Request Contacts, Calendars, Reminders, Photos, Accessibility, and Screen Recording access."
     )
 
     @OptionGroup var options: CobbleOptions

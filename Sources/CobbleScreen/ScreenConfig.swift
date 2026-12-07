@@ -1,4 +1,5 @@
 import Foundation
+import SmithCore
 
 public struct CobbleScreenConfig: Codable, Sendable, Equatable {
     public static let `default` = CobbleScreenConfig()
@@ -14,6 +15,10 @@ public struct CobbleScreenConfig: Codable, Sendable, Equatable {
     }
 
     public func validated(at configURL: URL) throws {
-        throw ScreenErrorTranslator.unimplemented
+        guard excludeApps.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            throw SmithError(code: "invalid_config",
+                             message: "screen.excludeApps contains a blank bundle ID in \(configURL.path).",
+                             exitCode: .usageError)
+        }
     }
 }

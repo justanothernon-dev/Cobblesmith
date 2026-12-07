@@ -8,6 +8,7 @@ import CobbleNotes
 import CobblePhone
 import CobblePhotos
 import CobbleReminders
+import CobbleScreen
 import CobbleSemanticIndex
 import CobbleVoiceMemos
 import Foundation
@@ -41,6 +42,7 @@ struct Cobble: CobbleCommand {
             RemindersCLI.self,
             PhotosCLI.self,
             NotesCLI.self,
+            ScreenCLI.self,
             ScopeCLI.self,
             SchemaCommand.self,
             StopPermissionHost.self,
@@ -73,6 +75,7 @@ struct Cobble: CobbleCommand {
         CobbleMailDomain.register(in: registry)
         CobbleMapsDomain.register(in: registry)
         CobbleNotesDomain.register(in: registry)
+        CobbleScreenDomain.register(in: registry)
         CobbleCalendarDomain.register(in: registry)
         CobbleRemindersDomain.register(in: registry)
         CobblePhotosDomain.register(in: registry)
