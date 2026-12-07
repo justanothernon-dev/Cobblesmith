@@ -58,7 +58,8 @@ struct SchemaContractTests {
         let platformTargets = [["doctor"], ["doctor", "--view", "full"], ["authorize"], ["stop-host"]]
         let mailTargets = ["status", "sync", "rebuild"].map { ["mail", "index", $0] }
         let mlTargets = [["ml", "warm"], ["ml", "prune"]]
-        for target in platformTargets + mailTargets + mlTargets {
+        let searchTargets = ["status", "sync", "rebuild"].map { ["search", "index", $0] }
+        for target in platformTargets + mailTargets + mlTargets + searchTargets {
             let emitted = try await TestProcess.run(
                 executable: binary, arguments: ["schema"] + target, standardInput: .nullDevice
             )

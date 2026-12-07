@@ -34,11 +34,69 @@ extension SchemaCatalog {
             SchemaTargetDescriptor(id: "speak", kind: "command", title: "cobble speak Output") {
                 speakSchema()
             }
-        ] + ["install", "uninstall", "status"].map { verb in
+        ] + searchTargets + ["install", "uninstall", "status"].map { verb in
             let id = "ml.listener.\(verb)"
             let title = "cobble ml listener \(verb) Output"
             return SchemaTargetDescriptor(id: id, kind: "command", title: title) {
                 mlListenerSchema(id: id, title: title)
+            }
+        }
+    }
+
+    /// The `ml` section of `config.json` that `cobble` itself reads.
+    static var mlConfigSchema: JSONValue {
+        SchemaBuilder.object(properties: [
+            "searchStaleAfterHours": SchemaBuilder.integer(
+                "Hours after the last Semantic Index sync before cobble search warns (default 24)."
+            )
+        ])
+    }
+
+    /// `cobble search` and the flat status `cobble search index status|sync|rebuild` print.
+    private static var searchTargets: [SchemaTargetDescriptor] {
+        let search = SchemaTargetDescriptor(id: "search", kind: "command", title: "cobble search Output") {
+            SchemaBuilder.listResponse(
+                id: "search",
+                title: "cobble search Output",
+                description: "Semantic Index matches, best first, each read live from its Apple app.",
+                item: SchemaBuilder.object(
+                    properties: [
+                        "domain": SchemaBuilder.string(enumValues: SearchDomainKind.allCases.map(\.rawValue)),
+                        "account": SchemaBuilder.string("Account the item belongs to, such as a Mail Account alias."),
+                        "id": SchemaBuilder.string("The item's ID in its own domain."),
+                        "score": SchemaBuilder.number("Similarity to the query; higher is closer."),
+                        "item": SchemaBuilder.anyObject()
+                    ],
+                    required: ["domain", "id", "score", "item"],
+                    additionalProperties: .bool(false)
+                )
+            )
+        }
+        return [search] + ["status", "sync", "rebuild"].map { verb in
+            let id = "search.index.\(verb)"
+            let title = "cobble search index \(verb) Output"
+            return SchemaTargetDescriptor(id: id, kind: "command", title: title) {
+                SchemaBuilder.singletonResponse(
+                    id: id,
+                    title: title,
+                    description: "State of the local Semantic Index after the command ran.",
+                    properties: [
+                        "present": SchemaBuilder.boolean("Whether the index file exists."),
+                        "path": SchemaBuilder.string("Where the index file is or would be."),
+                        "vectorSpaceId": SchemaBuilder.string("Model revision, dimension and prefix of the vectors."),
+                        "syncedAt": SchemaBuilder.string("ISO-8601 time of the last completed sync."),
+                        "domainCounts": SchemaBuilder.object(
+                            properties: [:],
+                            description: "Indexed items per domain.",
+                            additionalProperties: SchemaBuilder.integer()
+                        ),
+                        "totalVectors": SchemaBuilder.integer("Stored vectors."),
+                        "stale": SchemaBuilder.boolean("Whether the last sync is older than ml.searchStaleAfterHours."),
+                        "warning": SchemaBuilder.string("Why the index is stale and what to run.")
+                    ],
+                    required: ["present", "path", "domainCounts", "totalVectors", "stale"],
+                    additionalProperties: .bool(false)
+                )
             }
         }
     }

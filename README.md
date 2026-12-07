@@ -72,7 +72,7 @@ cobble scope list
 cobble scope revoke agent-triage
 ```
 
-Lists, lookups, and writes emit one JSON document with top-level `results` and one item per line. Fields such as `warnings` and `nextCursor` appear at the top level when present. Commands such as `doctor` and `mail index status` emit a single flat JSON object. `messages watch` emits one JSON object per frame.
+Lists, lookups, and writes emit one JSON document with top-level `results` and one item per line. Fields such as `warnings` and `nextCursor` appear at the top level when present. Commands such as `doctor`, `mail index status`, and `search index status` emit a single flat JSON object. `messages watch` emits one JSON object per frame.
 
 Use `--view summary` or `--view full` on commands with detail views. Absent fields follow the defaults documented by `cobble schema`. Explicit `false` and empty strings carry information, such as unavailable local audio and a silent recording.
 
@@ -102,6 +102,24 @@ cobble mail index sync
 ```
 
 Mail reads require Full Disk Access for `Cobblesmith.app`, always route through Permission Host v2 (`--direct` is refused outright), and never launch Mail.app. Configure account aliases under `mail.accounts` in `~/.config/cobble/config.json`, scope agents with explicit Mail Account aliases (`cobble scope create mail-reader --allow mail:r:work`), and pass `--account <alias>` or `--all-accounts` whenever more than one Mail Account is accessible. Server-only operations (body search over un-downloaded server history, server-side label administration/filters, provider-only settings/reactions, and uncached attachments) stay on Mail.app or a provider-native mail connector.
+
+## Search across domains by meaning
+
+```bash
+cobble search index sync
+cobble search "dentist receipt" --domain mail,messages --limit 10
+cobble search "sprint recap" --account work
+cobble search index status
+cobble search index sync --domain mail,messages,memos,photos
+cobble search index rebuild
+```
+
+`cobble search` ranks items against a plain-words query using the **Semantic Index** at `~/.local/state/cobble/semantic-index.sqlite` (owner-only `0600`, excluded from backups). The index holds vectors, item IDs, and content hashes only: no Email, Message, transcript, or caption text is ever written to it. Vectors come from the opt-in `cobble-ml` runtime, and every result is read live through the Permission Host, so an item deleted since the last sync is dropped instead of shown.
+
+- **Sync first.** `cobble search index sync` indexes `mail`, `messages`, and `memos` by default; `photos` is opt-in with `--domain photos`. Unchanged items are not embedded again. `cobble search` returns `search_index_not_ready` until a sync has covered the domains it may read, and warns when the last sync is older than `ml.searchStaleAfterHours` in `~/.config/cobble/config.json` (default `24`).
+- **Scope Tokens apply.** Under `COBBLE_SCOPE_TOKEN`, search, sync, and status cover only the domains and accounts the token grants at `r`; naming an ungranted `--domain` or `--account` returns `scope_denied`. `cobble search index rebuild` is owner-only.
+- **After a model update,** `search_index_vector_space_mismatch` means the stored vectors came from a different model revision: run `cobble search index rebuild`.
+- The domain commands `cobble mail search`, `cobble messages search`, and `cobble photos query` stay exact and live; they take no semantic flags.
 
 ## Read and manage Reminders
 

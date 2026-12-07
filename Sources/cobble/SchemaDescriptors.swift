@@ -78,7 +78,8 @@ enum SchemaCatalog {
                 "writeHostIdleSeconds": SchemaBuilder.integer("Legacy write host idle timeout in seconds."),
                 "messages": messagesConfig,
                 "calendar": calendarConfig,
-                "mail": mailConfigSchema
+                "mail": mailConfigSchema,
+                "ml": mlConfigSchema
             ],
             additionalProperties: .bool(true)
         )

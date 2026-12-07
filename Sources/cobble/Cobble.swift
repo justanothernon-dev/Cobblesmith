@@ -5,6 +5,7 @@ import CobbleMail
 import CobbleMessages
 import CobblePhotos
 import CobbleReminders
+import CobbleSemanticIndex
 import CobbleVoiceMemos
 import Foundation
 import SmithCore
@@ -27,6 +28,7 @@ struct Cobble: CobbleCommand {
             Memos.self,
             Classify.self,
             Speak.self,
+            SearchCLI.self,
             MLCLI.self,
             CalendarCLI.self,
             ContactsCLI.self,

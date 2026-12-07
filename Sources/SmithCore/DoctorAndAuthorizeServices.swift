@@ -13,12 +13,12 @@ public struct DoctorService: Sendable {
         self.registry = registry
     }
 
-    /// `mlRuntime` and `mlListener` are what the caller already learned about an installed `cobble-ml` and
-    /// its Model Listener; the rest of the `ml` report is read from file presence alone, so a dormant
-    /// Model Listener is never woken.
+    /// `mlRuntime`, `mlListener` and `mlSemanticIndex` are what the caller already learned about an installed
+    /// `cobble-ml`, its Model Listener and the Semantic Index file; the rest of the `ml` report is read from
+    /// file presence alone, so a dormant Model Listener is never woken.
     public func evaluate(
         executionMode: DoctorExecutionMode, view: OutputView = .summary, mlRuntime: MLRuntimeObservation = .absent,
-        mlListener: DoctorMLReport.Listener? = nil
+        mlListener: DoctorMLReport.Listener? = nil, mlSemanticIndex: DoctorMLReport.SemanticIndex? = nil
     ) throws -> DoctorReport {
         let snapshot = environment.inspectSnapshot(executionMode: executionMode)
         var permissions = snapshot.permissions
@@ -37,7 +37,9 @@ public struct DoctorService: Sendable {
             ))
         }
 
-        let mlReport = DoctorMLReport.inspect(observation: mlRuntime, listener: mlListener)
+        let mlReport = DoctorMLReport.inspect(
+            observation: mlRuntime, listener: mlListener, semanticIndex: mlSemanticIndex
+        )
         remediations.append(contentsOf: mlReport.remediations)
 
         return DoctorReport(
