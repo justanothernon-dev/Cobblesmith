@@ -25,8 +25,6 @@ jobs:
           fi
       - name: Test
         run: swift test
-      - name: Lint, warnings fail
-        run: swiftlint --strict --reporter github-actions-logging
       - name: Lint through the package plugin, warnings fail
         run: swift package plugin --allow-writing-to-package-directory swiftlint --strict --reporter github-actions-logging
 
