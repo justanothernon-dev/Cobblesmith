@@ -15,8 +15,9 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 - `CobbleNotes` (with `CNotesScriptingBridge`) provides passive Apple Notes reads, search, and attachment export, guarded writes owned by Notes.app, and opt-in Shortcuts rich operations through `cobble notes`. See the [notes Shipped Skill](skills/notes/SKILL.md) and [ADR 0014](docs/adr/0014-split-notes-between-sqlite-reads-and-public-notes-writes.md).
 - `CobblePhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, duplicate audits, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, deduplicated face crop exports, duplicate-checked imports, metadata edits, and user Album curation through `cobble photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - `CobbleMail` provides strictly passive read-only Apple Mail Account, Mailbox, Email, Email Thread, Draft, and cached attachment reads over WAL-aware `SmithSQLite`, `.emlx`/`.partial.emlx` MIME decoding with `--wrap-untrusted`, a Keychain-keyed contentless FTS5 local full-body search index, and mandatory Permission Host v2 per-account Scope Token isolation (`--direct` refused) through `cobble mail`. See the [mail Shipped Skill](skills/mail/SKILL.md) and [ADR 0011](docs/adr/0011-split-mail-between-sqlite-reads-and-mail-app-writes.md).
+- `CobblePhone` provides strictly passive read-only macOS Call History reads (cellular, FaceTime Audio, and FaceTime Video) over WAL-aware `SmithSQLite`, with passive Contact Resolution and `calls:r` Scope Token isolation (`--direct` refused), through `cobble calls`, plus read-only Voicemail reads, bounded resumable search, Apple Embedded Transcripts, byte-copy audio export, and `cobble transcribe --voicemail` under a separate `voicemail:r` grant through `cobble voicemail`. See the [phone Shipped Skill](skills/phone/SKILL.md).
 
-Both install routes deliver the Shipped Skills `calendar`, `contacts`, `mail`, `notes`, `photos`, `reminders`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
+Both install routes deliver the Shipped Skills `calendar`, `contacts`, `mail`, `notes`, `phone`, `photos`, `reminders`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
 
 `cobble messages unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Pass `--include-automated` to include all senders. `recent` includes them by default and accepts `--no-automated`. The response includes a top-level `automatedHidden` count when at least one Conversation was hidden.
 
@@ -117,6 +118,26 @@ cobble notes shortcuts status
 
 Reads need Full Disk Access for `Cobblesmith.app`, never launch Notes.app, and refuse the body of a Locked Note. Basic writes also need Automation access to Notes. Markdown, pinning, attachments, checklists, tables, tags, Note Links, and PDF export need the helper Shortcut, which you install yourself with `cobble notes shortcuts install`. See the [notes Shipped Skill](skills/notes/SKILL.md).
 
+## Read Call History
+
+`cobble calls list` returns recent Calls newest first (cellular, FaceTime Audio, and FaceTime Video) and `cobble calls get <id>` returns one Call in full view. Reads run only inside the Permission Host under Full Disk Access, need a `calls:r` Scope Token when Scope Tokens are in use, and refuse `--direct`. See the [phone Shipped Skill](skills/phone/SKILL.md).
+
+```bash
+cobble calls list --direction missed --since 7d --limit 25
+cobble calls list --contact "+14155550101" --view full
+cobble calls get A1B2C3D4-E5F6-4789-ABCD-0123456789AB
+```
+
+`cobble voicemail list|search|get|transcript|export` reads synced Voicemails, their Apple Embedded Transcripts, and local audio assets under a `voicemail:r` Scope Token, also refusing `--direct`. `search` is resumable: when line 1 carries `stoppedEarly: true`, pass `nextCursor` to `--cursor`. `voicemail_store_not_ready` (exit `5`) means Phone.app or FaceTime.app must be opened once. Pass `--wrap-untrusted` whenever reading transcripts or search snippets, so caller speech arrives fenced as untrusted content, and run `cobble transcribe --voicemail <uuid>` (also under `voicemail:r`) when Apple stored no Embedded Transcript.
+
+```bash
+cobble voicemail list --unread --limit 20
+cobble voicemail search "appointment" --wrap-untrusted
+cobble voicemail transcript A1B2C3D4-E5F6-4789-ABCD-0123456789AB --wrap-untrusted
+cobble voicemail export A1B2C3D4-E5F6-4789-ABCD-0123456789AB --out ./voicemail.amr
+cobble transcribe --voicemail A1B2C3D4-E5F6-4789-ABCD-0123456789AB
+```
+
 ## Search across domains by meaning
 
 ```bash
@@ -189,9 +210,10 @@ cobble transcribe recording.m4a
 cobble transcribe recording.m4a --view full --words
 cobble transcribe --diarize --format srt --out-dir ./captions interview.mov conversation.m4a
 cobble transcribe --memo 42
+cobble transcribe --voicemail A1B2C3D4-E5F6-4789-ABCD-0123456789AB
 ```
 
-`cobble transcribe` accepts macOS-supported audio and video files (including WAV, M4A, MP3, FLAC, CAF, QTA, MP4, and MOV) and runs Parakeet Ultra on-device by default. Add `--engine apple` to use Apple's on-device SpeechTranscriber in the Mac's current language. `--diarize` uses the default engine. Local files require no macOS privacy grants. The `--memo` example uses a recording ID and shares the Voice Memos permissions below. The default engine runs in `cobble-ml`, which `scripts/install-macos.sh` installs beside `cobble` unless you pass `--no-ml`; without it, `cobble transcribe` returns `capability_not_built` and `--engine apple` still works. The first run can download the selected engine's models. `--offline` requires them to be present locally. See `cobble transcribe --help` for output formats and model options.
+`cobble transcribe` accepts macOS-supported audio and video files (including AMR, WAV, M4A, MP3, FLAC, CAF, QTA, MP4, and MOV) and runs Parakeet Ultra on-device by default. Add `--engine apple` to use Apple's on-device SpeechTranscriber in the Mac's current language. `--diarize` uses the default engine. Local files require no macOS privacy grants. `--memo` resolves a Voice Memo under `memos:r`, while `--voicemail` resolves a Voicemail UUID through the Permission Host under `voicemail:r` (`--direct` refused). The default engine runs in `cobble-ml`, which `scripts/install-macos.sh` installs beside `cobble` unless you pass `--no-ml`; without it, `cobble transcribe` returns `capability_not_built` and `--engine apple` still works. The first run can download the selected engine's models. `--offline` requires them to be present locally. See `cobble transcribe --help` for output formats and model options.
 
 Inline output defaults to `summary`. Use `--view full` for timed `segments` and `--words` for word-level timestamps in either view. Caption exports and cached transcripts retain the segments in either view.
 

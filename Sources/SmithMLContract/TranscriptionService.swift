@@ -104,6 +104,7 @@ public struct TranscriptionService: Sendable {
         let item = TranscriptionResultItem(
             file: url.path,
             memoId: source?.memoId,
+            voicemailId: source?.voicemailId,
             title: source?.title,
             text: shifted.text,
             duration: shifted.duration,
@@ -179,6 +180,7 @@ public struct TranscriptionService: Sendable {
         TranscriptionResultItem(
             file: item.file,
             memoId: item.memoId,
+            voicemailId: item.voicemailId,
             title: item.title,
             duration: item.duration,
             characters: item.characters,
@@ -190,10 +192,12 @@ public struct TranscriptionService: Sendable {
 /// Names the recording a staged or resolved audio file came from, so its result carries that identity.
 public struct TranscriptionSourceLabel: Sendable, Equatable {
     public let memoId: String?
+    public let voicemailId: String?
     public let title: String?
 
-    public init(memoId: String? = nil, title: String? = nil) {
+    public init(memoId: String? = nil, voicemailId: String? = nil, title: String? = nil) {
         self.memoId = memoId
+        self.voicemailId = voicemailId
         self.title = title
     }
 }

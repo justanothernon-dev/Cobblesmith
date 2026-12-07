@@ -1,9 +1,9 @@
 import Foundation
 
-/// Wraps untrusted user-authored content inside an explicit XML/HTML-style boundary tag with HTML entity escaping.
+/// Wraps untrusted external content inside an explicit boundary tag with HTML entity escaping.
 public enum SmithContentFence {
+    /// Escapes `&` first, then `<` and `>`, so the content can never close its own boundary tag.
     public static func wrap(_ text: String, tag: String) -> String {
-        // Ampersands go first so the entities added for the brackets are not escaped again.
         let escaped = text
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")

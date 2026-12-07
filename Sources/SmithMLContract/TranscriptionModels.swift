@@ -35,6 +35,7 @@ public struct TranscriptSegment: Codable, Sendable, Equatable {
 public struct TranscriptionResultItem: Codable, Sendable, Equatable {
     public let file: String
     public let memoId: String?
+    public let voicemailId: String?
     public let title: String?
     public let text: String?
     public let duration: Double?
@@ -47,6 +48,7 @@ public struct TranscriptionResultItem: Codable, Sendable, Equatable {
     public init(
         file: String,
         memoId: String? = nil,
+        voicemailId: String? = nil,
         title: String? = nil,
         text: String? = nil,
         duration: Double? = nil,
@@ -58,6 +60,7 @@ public struct TranscriptionResultItem: Codable, Sendable, Equatable {
     ) {
         self.file = file
         self.memoId = memoId
+        self.voicemailId = voicemailId
         self.title = title
         self.text = text
         self.duration = duration

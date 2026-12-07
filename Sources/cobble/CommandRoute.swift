@@ -52,12 +52,14 @@ struct WarmHostInvocation: Sendable {
     }
 }
 
-/// What a caller-side hand-off works with: the invocation as typed, its config, and the send to the host.
+/// What a caller-side hand-off works with: the invocation as typed, its config, and host requests.
 struct CallerHandoff {
     let arguments: [String]
     let config: SmithConfig
     let callerCwd: String
     let send: (_ arguments: [String], _ lane: PermissionHostWireRequest.Lane) async throws
+        -> PermissionHostOneShotResult
+    let lease: (_ arguments: [String], _ body: (String) async throws -> PermissionHostOneShotResult) async throws
         -> PermissionHostOneShotResult
 }
 

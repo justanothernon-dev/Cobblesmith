@@ -1043,6 +1043,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Adapted Reference Patterns (CobblePhone)
+
+[mattt/iMCP](https://github.com/mattt/iMCP/tree/7afac2669d005fa37351c498ec8bdf04e9d1b7c5), commit `7afac2669d005fa37351c498ec8bdf04e9d1b7c5`, MIT License, Copyright (c) 2025 Mattt. `CobblePhone` adapts Call History and Voicemail reference patterns from `App/Services/Phone.swift`, `App/Services/Voicemail.swift`, and `App/Services/VoicemailStore.swift`.
+
 ### mattt/iMCP License
 
 ```text

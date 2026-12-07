@@ -5,6 +5,7 @@ enum SchemaCatalog {
     static let allTargets: [SchemaTargetDescriptor] =
         configAndCoreTargets + messagesTargets + calendarAndContactsTargets
         + remindersTargets + photosTargets + memosAndTranscribeTargets + mailTargets + notesTargets
+        + callsTargets + voicemailTargets
 
     private static let targetsByID: [String: SchemaTargetDescriptor] = Dictionary(
         uniqueKeysWithValues: allTargets.map { ($0.id, $0) }
@@ -185,6 +186,8 @@ enum SchemaCatalog {
             ),
             "mail": mailDiagnosticSchema,
             "notes": notesDiagnosticSchema,
+            "calls": callsDiagnosticSchema,
+            "voicemail": voicemailDiagnosticSchema,
             "remindersRuntimeHealth": remindersRuntimeHealthSchema(view: view),
             "phoneNumberMetadataReady": SchemaBuilder.boolean(),
             "ml": mlRuntimeDiagnosticSchema,
@@ -249,6 +252,9 @@ enum SchemaCatalog {
         )
     }
 
+}
+
+extension SchemaCatalog {
     private static func stopHostSchema() -> JSONValue {
         SchemaBuilder.singletonResponse(
             id: "stop-host",
