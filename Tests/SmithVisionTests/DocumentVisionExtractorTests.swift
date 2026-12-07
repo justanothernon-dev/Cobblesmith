@@ -18,7 +18,8 @@ struct DocumentVisionExtractorTests {
         let imageURL = dir.appendingPathComponent("synthetic-receipt.png")
         try Self.writeSyntheticReceiptPNG(to: imageURL, qrPayload: "https://example.test/receipt-42")
 
-        let extractor = LiveDocumentVisionExtractor()
+        #expect(LiveDocumentVisionExtractor().deadlineSeconds == 5.0)
+        let extractor = LiveDocumentVisionExtractor(deadlineSeconds: 60.0)
         let document = try await extractor.extractDocument(from: imageURL)
 
         #expect(!document.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
