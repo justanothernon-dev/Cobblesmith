@@ -12,6 +12,8 @@
 
 Every `cobble maps` subcommand executes in the caller's CLI process (`CommandRoute.local`) without crossing the **Permission Host** socket or requiring macOS Transparency, Consent, and Control (TCC) grants. Registering a `maps` `DomainDescriptor` (`allowDirect: true`, `requiresScopedAccounts: false`, `writeLane: nil`) allows `CommandScope.authorizeCaller` to enforce **Scope Tokens** (`COBBLE_SCOPE_TOKEN`, with owner terminals omitting the variable receiving full access per [ADR 0004](../adr/0004-on-demand-permission-host-and-cli-contract.md)) before command execution. Slice 1 registers `capabilityLevels: ["r"]`; Slice 2 extends the ladder to `["r", "paid"]`, gating free Apple `MapKit` and keyless NYC MTA **Transit Feeds** under `maps:r` and opt-in Google Routes API v2 **Transit Itineraries** under `maps:paid`. Callers supply `GOOGLE_ROUTES_API_KEY` directly in the caller process environment (billing limits enforced by Google Cloud Console API restrictions and daily/monthly quotas), and pass explicit coordinates, reloadable Apple Maps **Place IDs**, or addresses on `--origin`, `--destination`, `--center`, `--near`, and `--at`.
 
+![CobbleMaps architecture: three outbound lanes from the caller's process](../diagrams/cobble-maps-architecture.svg)
+
 ### Terminology and Platform Conventions
 
 This design uses existing terms from [GLOSSARY.md](../../GLOSSARY.md) (**Permission Host**, **Scope Token**, **Shipped Skill**, **Reminder**) and adds a `## Maps & Transit` section to `GLOSSARY.md` in Slice 1 (matching `GLOSSARY.md`'s `_Avoid_:` entry format when committed there):
