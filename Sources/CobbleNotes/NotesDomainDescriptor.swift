@@ -36,8 +36,12 @@ public enum CobbleNotesDomain {
         makeDescriptor()
     }
 
-    public static func makeDescriptor(storeRootURL: URL? = nil) -> DomainDescriptor {
-        DomainDescriptor(
+    public static func makeDescriptor(
+        storeRootURL: URL? = nil,
+        launcher: (any NotesAppLaunching)? = nil
+    ) -> DomainDescriptor {
+        _ = launcher
+        return DomainDescriptor(
             id: "notes",
             writeLane: "notes",
             capabilityLevels: ["r", "rw"],

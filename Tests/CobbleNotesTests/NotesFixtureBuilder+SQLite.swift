@@ -188,7 +188,7 @@ final class SyntheticNotesSQLiteStore {
     let sqliteURL: URL
     private var database: OpaquePointer?
 
-    init(rootURL: URL, walMode: Bool = true) throws {
+    init(rootURL: URL, walMode: Bool = true, createSchema: Bool = true) throws {
         self.rootURL = rootURL
         self.sqliteURL = rootURL.appendingPathComponent("NoteStore.sqlite")
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
@@ -202,7 +202,15 @@ final class SyntheticNotesSQLiteStore {
             try exec("PRAGMA journal_mode = WAL;")
             try exec("PRAGMA wal_autocheckpoint = 0;")
         }
-        try createMacOS27Schema()
+        if createSchema {
+            try createMacOS27Schema()
+        } else {
+            _ = try? exec("SELECT COUNT(*) FROM Z_METADATA;")
+        }
+    }
+
+    static func reopenExistingWAL(rootURL: URL) throws -> SyntheticNotesSQLiteStore {
+        try SyntheticNotesSQLiteStore(rootURL: rootURL, walMode: true, createSchema: false)
     }
 
     deinit {

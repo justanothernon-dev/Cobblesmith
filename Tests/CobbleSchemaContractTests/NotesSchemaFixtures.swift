@@ -209,6 +209,31 @@ enum NotesSchemaFixtures {
         return try render(page)
     }
 
+    static func writeReceiptJSON(
+        action: String,
+        isFolder: Bool = false,
+        trashed: Bool = false,
+        dryRun: Bool = false
+    ) throws -> String {
+        let receipt = NotesWriteReceipt(
+            id: isFolder ? folderUUID : noteUUID,
+            coreDataId: dryRun ? nil : "x-coredata://\(storeUUID)/\(isFolder ? "ICFolder" : "ICNote")/p101",
+            account: "work",
+            folderId: isFolder ? nil : folderUUID,
+            folderPath: "Sprint Notes",
+            title: isFolder ? nil : "Architecture Plan",
+            name: isFolder ? "Sprint Notes" : nil,
+            revision: isFolder || dryRun ? nil : "2:3:1:0x41c77d0a00000000",
+            action: action,
+            engine: dryRun ? "dryRun" : "scriptingBridge",
+            elapsedMs: dryRun ? nil : 24,
+            readbackAttempts: dryRun ? nil : 1,
+            trashed: trashed
+        )
+        let page = SmithPage(outcome: SmithOutcome(dryRun: dryRun), results: [receipt])
+        return try render(page)
+    }
+
     private static func render<Page: SmithRenderablePage>(_ page: Page) throws -> String {
         String(bytes: try page.renderOutcomePage().stdout, encoding: .utf8) ?? ""
     }
