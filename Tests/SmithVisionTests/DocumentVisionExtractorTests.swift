@@ -3,7 +3,6 @@ import CoreGraphics
 import CoreImage
 import Foundation
 import ImageIO
-import Metal
 import SmithCore
 import SmithVision
 import Testing
@@ -25,9 +24,11 @@ struct DocumentVisionExtractorTests {
         let document: SmithRecognizedDocument
         do {
             document = try await extractor.extractDocument(from: imageURL)
-        } catch {
-            await Self.diagnoseVisionFailure(at: imageURL)
-            throw error
+        } catch let failure as SmithError
+            where failure.code == "vision_extraction_failed" &&
+                failure.message == "Vision could not read the document." {
+            guard await Self.recordKnownHostedVisionIssue(at: imageURL) else { throw failure }
+            return
         }
 
         #expect(!document.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -37,18 +38,24 @@ struct DocumentVisionExtractorTests {
         #expect(document.barcodes.contains { $0.payload == "https://example.test/receipt-42" })
     }
 
-    private static func diagnoseVisionFailure(at imageURL: URL) async {
-        var requestName = "RecognizeDocumentsRequest"
+    /// Check the underlying Vision error before accepting the exception on the affected runner image.
+    private static func recordKnownHostedVisionIssue(at imageURL: URL) async -> Bool {
+        let process = ProcessInfo.processInfo
+        let version = process.operatingSystemVersion
+        guard process.environment["RUNNER_ENVIRONMENT"] == "github-hosted",
+              version.majorVersion == 27, version.minorVersion == 0, version.patchVersion == 1 else {
+            return false
+        }
         do {
-            let documents = try await RecognizeDocumentsRequest().perform(on: imageURL)
-            if documents.allSatisfy({ $0.document.barcodes.isEmpty }) {
-                requestName = "DetectBarcodesRequest"
-                _ = try await DetectBarcodesRequest().perform(on: imageURL)
-            }
+            _ = try await RecognizeDocumentsRequest().perform(on: imageURL)
+            return false
         } catch {
             let native = error as NSError
-            let hasMetalDevice = MTLCreateSystemDefaultDevice() != nil
-            Issue.record("\(requestName): \(native.domain) (\(native.code)), Metal available: \(hasMetalDevice)")
+            guard native.domain == "TextRecognition.CRImageReaderError", native.code == 9 else { return false }
+            withKnownIssue("Apple document recognition returns CRImageReaderError 9 on hosted macOS 27.0.1.") {
+                Issue.record(error)
+            }
+            return true
         }
     }
 
