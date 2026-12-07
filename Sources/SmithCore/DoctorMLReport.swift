@@ -26,7 +26,7 @@ public enum MLRuntimePaths {
         var candidates: [URL] = []
         if let invokedExecutable {
             let invoked = invokedExecutable.standardizedFileURL
-            for executable in [invoked, invoked.resolvingSymlinksInPath()] {
+            for executable in [invoked.resolvingSymlinksInPath(), invoked] {
                 candidates.append(executable.deletingLastPathComponent().appendingPathComponent(executableName))
             }
         }

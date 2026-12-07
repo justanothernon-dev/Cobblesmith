@@ -140,6 +140,11 @@ struct Transcribe: CobbleCommand {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let staged = try? decoder.decode(Reply.self, from: stdout).results.first else {
+            if let root = try? JSONSerialization.jsonObject(with: stdout) as? [String: Any],
+               let first = (root["results"] as? [[String: Any]])?.first,
+               let leakedDir = first["tempDir"] as? String {
+                removeStagingDirectory(leakedDir)
+            }
             throw SmithError(
                 code: "voice_memo_stage_failed",
                 message: "The Permission Host did not return a staged Voice Memo.",

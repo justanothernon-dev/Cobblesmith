@@ -12,6 +12,10 @@ import Testing
 
 extension SchemaContractTests {
     static let cases: [Case] = [
+        Case(schema: ["ml", "status"]) {
+            #"{"cachedModels":["embeddinggemma-2-coreml-70fcf18f"],"commit":"dev","#
+                + #""traits":["Diarizer"],"version":"0.1.0"}"#
+        },
         Case(schema: ["search"]) {
             #"{"warnings":["The Semantic Index was last synced more than 24 hours ago."],"results":["#
                 + #"{"account":"work","domain":"mail","id":"V10:42","item":{"account":"work","emailId":"V10:42","#

@@ -89,6 +89,19 @@ public struct ModelCacheManager: Sendable {
         try await prepare(bundle, offline: offline, recheck: false)
     }
 
+    /// Prepares only a multi-bucket model's shared loose files (`tokenizer.json`, tables, config) so individual
+    /// size buckets can be downloaded and compiled lazily on first demand via `preparePackage(_:of:offline:)`.
+    public func prepareLooseAssets(for bundle: ModelBundleDescriptor, offline: Bool = false) async throws -> URL {
+        try await prepareLoose(bundle, offline: offline)
+    }
+
+    /// Prepares one `.mlpackage` bucket of a multi-package model bundle on demand.
+    public func preparePackage(
+        _ packageName: String, of bundle: ModelBundleDescriptor, offline: Bool = false
+    ) async throws {
+        try await prepareSinglePackage(packageName, of: bundle, offline: offline)
+    }
+
     /// IDs of the Core ML models that are compiled, verified, and complete on disk. Reads file presence only.
     public func cachedModelIDs() -> [String] {
         bundles.filter(isReady).map(\.id).sorted()

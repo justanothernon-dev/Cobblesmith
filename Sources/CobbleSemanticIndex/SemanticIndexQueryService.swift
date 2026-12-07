@@ -77,7 +77,7 @@ package struct SemanticIndexQueryService: Sendable {
             rankedCandidates(filter, space: activeSpace, queryVector: queryVector), limit: limit
         )
         let status = try SemanticIndexDatabase.inspectStatus(
-            at: databaseURL, now: now, staleAfterHours: staleAfterHours
+            at: databaseURL, now: now, staleAfterHours: staleAfterHours, scope: slices
         )
         return SmithPage(outcome: SmithOutcome(warnings: status.warning.map { [$0] }), results: results)
     }

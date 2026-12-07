@@ -1,6 +1,7 @@
 import ArgumentParser
 import CobbleCalendar
 import CobbleSemanticIndex
+import Foundation
 import SmithCore
 import SmithIdentity
 import SmithMLContract
@@ -14,7 +15,25 @@ struct Doctor: CobbleCommand {
 
     @OptionGroup var options: CobbleOptions
     @OptionGroup var viewOptions: CobbleViewOptions
-    var route: CommandRoute { .host(rendered) }
+
+    var route: CommandRoute {
+        var route = CommandRoute.host(rendered)
+        route.callerHandoff = { call in
+            let reply = try await call.send(call.arguments, .concurrent)
+            guard reply.exitCode == SmithExitCode.success.rawValue,
+                  var object = try? JSONDecoder().decode([String: JSONValue].self, from: reply.stdout),
+                  object["ml"] != nil else {
+                return reply
+            }
+            let mlReport = await Self.inspectCallerMLReport()
+            if let mlData = try? JSONEncoder().encode(mlReport),
+               let mlJSON = try? JSONDecoder().decode(JSONValue.self, from: mlData) {
+                object["ml"] = mlJSON
+            }
+            return try SmithRenderer.renderSingleton(object)
+        }
+        return route
+    }
 
     func rendered(
         executionMode: DoctorExecutionMode,
@@ -22,22 +41,38 @@ struct Doctor: CobbleCommand {
         host: WarmHostInvocation?
     ) async throws -> PermissionHostOneShotResult {
         let view = viewOptions.view ?? Self.defaultView
-        // Asks an installed cobble-ml for its status and launchd for the listener's job; no model loads,
-        // and a dormant listener stays asleep.
+        // Keep cobble-ml outside Cobblesmith.app's process tree: the Permission Host leaves ML observation to
+        // the caller's handoff, while --direct evaluates everything in the caller process.
+        if executionMode == .permissionHost {
+            let report = try DoctorService(environment: environment, registry: .shared).evaluate(
+                executionMode: executionMode,
+                view: view,
+                mlRuntime: .absent
+            )
+            return try renderSingleton(report)
+        }
         let mlRuntime = await MLBridge.observe()
         let mlListener = await MLBridge.listenerAgent().doctorListener()
-        // The Semantic Index is read through a read-only snapshot; an unreadable file reports presence only.
         let semanticIndex = (try? SemanticIndexDatabase.inspectStatus()).map {
             DoctorMLReport.SemanticIndex(present: $0.present, syncedAt: $0.syncedAt, vectorSpaceId: $0.vectorSpaceId)
         }
-        let report = try DoctorService(
-            environment: environment,
-            registry: .shared
-        ).evaluate(
-            executionMode: executionMode, view: view, mlRuntime: mlRuntime, mlListener: mlListener,
+        let report = try DoctorService(environment: environment, registry: .shared).evaluate(
+            executionMode: executionMode,
+            view: view,
+            mlRuntime: mlRuntime,
+            mlListener: mlListener,
             mlSemanticIndex: semanticIndex
         )
         return try renderSingleton(report)
+    }
+
+    private static func inspectCallerMLReport() async -> DoctorMLReport {
+        let mlRuntime = await MLBridge.observe()
+        let mlListener = await MLBridge.listenerAgent().doctorListener()
+        let semanticIndex = (try? SemanticIndexDatabase.inspectStatus()).map {
+            DoctorMLReport.SemanticIndex(present: $0.present, syncedAt: $0.syncedAt, vectorSpaceId: $0.vectorSpaceId)
+        }
+        return DoctorMLReport.inspect(observation: mlRuntime, listener: mlListener, semanticIndex: semanticIndex)
     }
 }
 

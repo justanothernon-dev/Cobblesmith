@@ -9,8 +9,21 @@ struct MLCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "ml",
         abstract: "Prepare and tidy the models of the optional local ML runtime.",
-        subcommands: [Warm.self, Prune.self, MLListenerCLI.self]
+        subcommands: [Status.self, Warm.self, Prune.self, MLListenerCLI.self]
     )
+
+    struct Status: CobbleCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "status",
+            abstract: "Report version, build commit, compiled traits, and cached models of cobble-ml."
+        )
+
+        @OptionGroup var options: CobbleOptions
+
+        var route: CommandRoute {
+            .local { _, _ in try await MLBridge.verified().forward(["status"]) }
+        }
+    }
 
     struct Warm: CobbleCommand {
         static let configuration = CommandConfiguration(

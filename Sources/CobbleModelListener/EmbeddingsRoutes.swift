@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import HTTPTypes
 import Hummingbird
+import NIOCore
 import SmithCore
 import SmithMLContract
 
@@ -145,12 +146,17 @@ struct ListenerRoutes: Sendable {
 
     private func embed(_ request: Request) async throws -> Response {
         var request = request
-        let body = try await request.collectBody(upTo: Self.maxBodyBytes)
+        if let declared = request.headers[.contentLength].flatMap({ Int($0) }), declared > Self.maxBodyBytes {
+            return Self.tooLarge(limit: Self.maxBodyBytes)
+        }
         let parsed: EmbeddingsRequest
         do {
+            let body = try await request.collectBody(upTo: Self.maxBodyBytes)
             parsed = try EmbeddingsRequest.parse(Data(body.readableBytesView))
-        } catch {
-            return error.response
+        } catch let failure as ListenerFailure {
+            return failure.response
+        } catch is NIOTooManyBytesError {
+            return Self.tooLarge(limit: Self.maxBodyBytes)
         }
         let servedModel = ModelManifest.embeddingGemma2Text
         if let model = parsed.model, model != servedModel.id, model != servedModel.repoSlug {
@@ -188,6 +194,16 @@ struct ListenerRoutes: Sendable {
         default: .internalServerError
         }
         return ListenerFailure(status: status, code: error.code, message: error.message)
+    }
+
+    private static func tooLarge(limit: Int) -> Response {
+        var response = ListenerFailure(
+            status: .contentTooLarge,
+            code: "payload_too_large",
+            message: "The request body is larger than the \(limit / 1_048_576) MB this route accepts."
+        ).response
+        response.headers[.connection] = "close"
+        return response
     }
 
     private func health() async -> ListenerHealth {

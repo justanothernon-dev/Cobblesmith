@@ -40,12 +40,15 @@ public final class D3MiniClassifier: Sendable {
         idleTimeout: Duration = D3DynamicBucketRuntime.defaultIdleTimeout
     ) async throws -> D3MiniClassifier {
         let bundle = ModelManifest.decision3Mini
-        let directory = try await cache.modelDirectory(for: bundle, offline: offline)
+        let directory = try await cache.prepareLooseAssets(for: bundle, offline: offline)
         let assets = try D3Assets.load(from: directory)
         let runtime = D3DynamicBucketRuntime(
             modelRevision: String(bundle.revision.prefix(8)),
             idleTimeout: idleTimeout,
-            loadBucket: { bucketID in try await D3BucketLoader.load(bucketID, assets: assets) }
+            loadBucket: { bucketID in
+                try await cache.preparePackage(bucketID.packageName, of: bundle, offline: offline)
+                return try await D3BucketLoader.load(bucketID, assets: assets)
+            }
         )
         return D3MiniClassifier(modelID: bundle.id, assets: assets, runtime: runtime)
     }

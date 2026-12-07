@@ -111,8 +111,9 @@ struct MLBridge: Sendable {
     }
 
     private func embedInSubprocess(_ texts: [String], offline: Bool) async throws -> EmbeddedTextBatch {
-        let arguments = ["embed"] + texts.flatMap { ["--text", $0] } + (offline ? ["--offline"] : [])
-        return try embeddedBatch(from: try await run(arguments, timeout: .seconds(60 * 60)))
+        let payload = try JSONEncoder().encode(EmbedRequest(texts: texts))
+        let arguments = ["embed"] + (offline ? ["--offline"] : [])
+        return try embeddedBatch(from: try await run(arguments, stdinData: payload, timeout: .seconds(60 * 60)))
     }
 
     /// The batch an `embed` or `embed-media` run printed, or the typed error it reported.
@@ -144,11 +145,13 @@ struct MLBridge: Sendable {
         }
     }
 
-    private func run(_ arguments: [String], timeout: Duration) async throws -> SubprocessResult {
+    private func run(
+        _ arguments: [String], stdinData: Data? = nil, timeout: Duration
+    ) async throws -> SubprocessResult {
         let runner = SubprocessRunnerRegistry.defaultRunner ?? LiveSubprocessRunner()
         do {
             return try await runner.run(SubprocessInvocation(
-                executablePath: executableURL.path, arguments: arguments, timeout: timeout
+                executablePath: executableURL.path, arguments: arguments, stdinData: stdinData, timeout: timeout
             ))
         } catch let failure as SubprocessFailure {
             throw SmithError(

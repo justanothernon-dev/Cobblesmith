@@ -8,6 +8,11 @@ import SmithMLContract
 struct LiveListenerAudio: Sendable {
     private let speechService = SpeechSynthesisService()
     private let engine = FluidAudioTranscriptionEngine()
+    private let lane: SerialExecutionLane
+
+    init(lane: SerialExecutionLane = SerialExecutionLane()) {
+        self.lane = lane
+    }
 
     func loadedModelIDs() async -> [String] {
         let speech = await speechService.loadedModelIDs
@@ -17,12 +22,14 @@ struct LiveListenerAudio: Sendable {
     func speech(_ input: ListenerSpeechInput) async throws -> EncodedAudioPayload {
         let format = try SpeechAudioContainerFormat.resolve(input.responseFormat ?? "wav")
         let configured = (try? SmithConfigLoader.load()).map(SpeechSettings.kokoroFoldedGenerator) ?? false
-        let speech = try await speechService.synthesize(SpeechSynthesisRequest(
-            text: input.input,
-            model: input.model.flatMap(SpeechModelID.init(rawValue:)) ?? .standard,
-            voice: input.voice,
-            kokoroFolded: input.kokoroFolded || configured
-        ))
+        let speech = try await lane.run { [speechService] in
+            try await speechService.synthesize(SpeechSynthesisRequest(
+                text: input.input,
+                model: input.model.flatMap(SpeechModelID.init(rawValue:)) ?? .standard,
+                voice: input.voice,
+                kokoroFolded: input.kokoroFolded || configured
+            ))
+        }
         return try AudioFormatEncoder.encode(speech.pcm, format: format.rawValue)
     }
 
@@ -51,7 +58,9 @@ struct LiveListenerAudio: Sendable {
         }
         let raw: RawTranscriptionOutput
         do {
-            raw = try await TranscriptionService(engine: engine).rawTranscript(of: staged)
+            raw = try await lane.run { [engine] in
+                try await TranscriptionService(engine: engine).rawTranscript(of: staged)
+            }
         } catch let error as SmithError {
             // The staged file is the listener's own; a client is told about its upload, never that path.
             throw SmithError(
@@ -63,7 +72,7 @@ struct LiveListenerAudio: Sendable {
         let verbose = input.responseFormat == "verbose_json"
         let reply = ListenerTranscriptionReply(
             text: raw.text,
-            language: input.language,
+            language: nil,
             durationSeconds: verbose ? raw.duration : nil,
             segments: verbose ? raw.segments : nil,
             words: verbose ? raw.words : nil

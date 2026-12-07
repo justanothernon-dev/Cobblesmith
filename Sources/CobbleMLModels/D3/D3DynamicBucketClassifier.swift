@@ -46,6 +46,11 @@ public enum D3BucketID: String, Codable, Sendable, CaseIterable, Hashable {
         (isTextBucket ? "d3_" : "vision_") + rawValue + ".mlmodelc"
     }
 
+    /// The source Core ML package this bucket compiles from, such as `d3_E256.mlpackage`.
+    public var packageName: String {
+        (isTextBucket ? "d3_" : "vision_") + rawValue + ".mlpackage"
+    }
+
     /// The smallest text bucket that holds `tokenCount` prompt tokens; longer prompts fail with
     /// `input_too_long` because nothing is ever truncated.
     public static func textBucket(forTokens tokenCount: Int) throws -> D3BucketID {

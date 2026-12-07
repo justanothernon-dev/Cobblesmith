@@ -1,5 +1,6 @@
 @preconcurrency import CoreML
 import CryptoKit
+import Darwin
 import Foundation
 import os
 import SmithCore
@@ -9,14 +10,58 @@ extension ModelCacheManager {
     /// Brings one model to its ready state and returns its directory. `recheck` re-hashes loose files and
     /// re-verifies compiled models that are already in place, which is what `warm` asks for.
     func prepare(_ bundle: ModelBundleDescriptor, offline: Bool, recheck: Bool) async throws -> URL {
-        let directory = bundle.modelDirectory(in: cacheRoot)
-        for asset in bundle.looseAssets {
-            try await ensure(asset, of: bundle, in: directory, offline: offline, recheck: recheck)
+        try await withRevisionLock(for: bundle) {
+            let directory = bundle.modelDirectory(in: cacheRoot)
+            for asset in bundle.looseAssets {
+                try await ensure(asset, of: bundle, in: directory, offline: offline, recheck: recheck)
+            }
+            for package in bundle.mlpackages {
+                try await ensureCompiled(package, of: bundle, in: directory, offline: offline, recheck: recheck)
+            }
+            return directory
         }
-        for package in bundle.mlpackages {
-            try await ensureCompiled(package, of: bundle, in: directory, offline: offline, recheck: recheck)
+    }
+
+    func prepareLoose(_ bundle: ModelBundleDescriptor, offline: Bool) async throws -> URL {
+        try await withRevisionLock(for: bundle) {
+            let directory = bundle.modelDirectory(in: cacheRoot)
+            for asset in bundle.looseAssets {
+                try await ensure(asset, of: bundle, in: directory, offline: offline, recheck: false)
+            }
+            return directory
         }
-        return directory
+    }
+
+    func prepareSinglePackage(_ package: String, of bundle: ModelBundleDescriptor, offline: Bool) async throws {
+        try await withRevisionLock(for: bundle) {
+            let directory = bundle.modelDirectory(in: cacheRoot)
+            try await ensureCompiled(package, of: bundle, in: directory, offline: offline, recheck: false)
+        }
+    }
+
+    /// Serializes downloads, Core ML compilation, and `.mlpackage` cleanup across processes via an advisory file lock
+    /// outside `cacheRoot` so `--offline` checks and failed checksum downloads leave the cache directory untouched.
+    private func withRevisionLock<Output>(
+        for bundle: ModelBundleDescriptor,
+        _ operation: () async throws -> Output
+    ) async throws -> Output {
+        let revisionKey = Data(bundle.revisionDirectory(in: cacheRoot).standardizedFileURL.path.utf8)
+        let digest = SHA256.hash(data: revisionKey).map { String(format: "%02x", $0) }.joined()
+        let lockDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cobble-ml-locks", isDirectory: true)
+        try? FileManager.default.createDirectory(at: lockDirectory, withIntermediateDirectories: true)
+        let lockPath = lockDirectory.appendingPathComponent("\(digest).lock").path
+        let descriptor = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { return try await operation() }
+        defer {
+            _ = flock(descriptor, LOCK_UN)
+            close(descriptor)
+        }
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            if errno != EWOULDBLOCK && errno != EAGAIN { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return try await operation()
     }
 
     /// A source package still on disk marks its compiled model as not yet verified, so the package is

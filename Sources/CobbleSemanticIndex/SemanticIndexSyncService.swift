@@ -59,14 +59,22 @@ public struct SemanticIndexSyncService: Sendable {
                 let part = SyncPart(domain: slice.domain, account: account, documents: fetched)
                 try await embedChanged(in: part)
                 // The slice's watermark moves only once its last transaction has committed.
+                // Messages fetches a bounded recent window, so older Conversations stay indexed and tombstone live.
                 try withDatabase { database in
-                    try part.removeDisappeared(from: database)
+                    if slice.domain != .messages {
+                        try part.removeDisappeared(from: database)
+                    }
                     try database.setMeta(part.watermarkKey, stamp)
                 }
             }
         }
         try withDatabase { try $0.setMeta("synced_at", stamp) }
-        return try SemanticIndexDatabase.inspectStatus(at: databaseURL, now: now, staleAfterHours: staleAfterHours)
+        return try SemanticIndexDatabase.inspectStatus(
+            at: databaseURL,
+            now: now,
+            staleAfterHours: staleAfterHours,
+            scope: scopeToken == nil ? nil : slices
+        )
     }
 
     private func embedChanged(in part: SyncPart) async throws {

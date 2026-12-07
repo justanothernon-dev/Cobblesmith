@@ -60,7 +60,8 @@ public final class SemanticIndexDatabase {
                 }
                 var meta: [String: String] = [:]
                 _ = try connection.query(
-                    "SELECT key, value FROM index_meta WHERE key IN ('vector_space_id', 'synced_at')"
+                    "SELECT key, value FROM index_meta WHERE key IN ('vector_space_id', 'synced_at', 'media_synced_at')"
+                        + " OR key LIKE 'synced_at:%'"
                 ) { row in
                     if let key = row.string(at: 0) { meta[key] = row.string(at: 1) }
                 }
@@ -77,7 +78,8 @@ public final class SemanticIndexDatabase {
                         + "WHERE \(filter.sql)",
                     bindings: filter.bindings
                 ) { $0.int(at: 0) ?? 0 }.first ?? 0
-                let warning = staleWarning(syncedAt: meta["synced_at"], now: now, staleAfterHours: staleAfterHours)
+                let effectiveSyncedAt = oldestWatermark(meta: meta, scope: scope, counts: counts)
+                let warning = staleWarning(syncedAt: effectiveSyncedAt, now: now, staleAfterHours: staleAfterHours)
                 return SearchIndexStatus(
                     present: true,
                     path: url.path,
@@ -206,6 +208,29 @@ extension SemanticIndexDatabase {
             "INSERT OR REPLACE INTO index_meta (key, value) VALUES ('schema_version', ?)",
             [.text(Self.schemaVersion)]
         )
+    }
+
+    private static func oldestWatermark(
+        meta: [String: String],
+        scope: [SemanticIndexScopeSlice]?,
+        counts: [String: Int]
+    ) -> String? {
+        let activeDomains = scope.map { Set($0.map { $0.domain.rawValue }) } ?? Set(counts.keys)
+        let sliceKeys = meta.keys.filter { key in
+            guard key.hasPrefix("synced_at:") else { return false }
+            let parts = key.split(separator: ":")
+            guard parts.count >= 2 else { return false }
+            return activeDomains.contains(String(parts[1])) && (counts[String(parts[1])] ?? 0) > 0
+        }
+        let formatter = ISO8601DateFormatter()
+        let dated = sliceKeys.compactMap { key -> (String, Date)? in
+            guard let raw = meta[key], let parsed = formatter.date(from: raw) else { return nil }
+            return (raw, parsed)
+        }
+        if let oldest = dated.min(by: { $0.1 < $1.1 }) {
+            return oldest.0
+        }
+        return meta["synced_at"] ?? meta["media_synced_at"]
     }
 
     private static func staleWarning(syncedAt: String?, now: Date, staleAfterHours: Int) -> String? {

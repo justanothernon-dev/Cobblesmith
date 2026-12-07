@@ -68,8 +68,8 @@ final class ListenerActivity: Sendable {
     /// How long to wait before the idle timeout could next be reached, or `nil` when it has been.
     func timeUntilIdle(after timeout: Duration) -> Duration? {
         state.withLock {
-            // A request in flight ends no sooner than now, so the timeout cannot pass before then.
-            guard $0.inFlight == 0 else { return timeout }
+            // While a request is in flight, recheck shortly so idle exit never waits almost twice `timeout`.
+            guard $0.inFlight == 0 else { return min(timeout, .seconds(5)) }
             let remaining = timeout - (ContinuousClock.now - $0.lastActivity)
             return remaining > .zero ? remaining : nil
         }
@@ -192,7 +192,7 @@ public final class ModelListenerServer: Sendable {
         self.embeddings = embeddings
         self.isCompilingEmbeddings = isCompilingEmbeddings
         self.cachedModelIDs = cachedModelIDs
-        let live = LiveListenerAudio()
+        let live = LiveListenerAudio(lane: embeddings.lane)
         self.speechHandler = speechHandler ?? { try await live.speech($0) }
         self.transcribeHandler = transcribeHandler ?? { try await live.transcribe($0) }
         loadedAudioModelIDs = { await live.loadedModelIDs() }

@@ -12,9 +12,13 @@ public protocol TextEmbeddingBackend: Sendable {
 /// model is still loading share that single load, and a failed load is retried by the next request.
 public final class TextEmbeddingService: Sendable {
     private let loader: LoadedOnce<any TextEmbeddingBackend>
-    private let lane = SerialExecutionLane()
+    public let lane: SerialExecutionLane
 
-    public init(loader: @escaping @Sendable () async throws -> any TextEmbeddingBackend) {
+    public init(
+        lane: SerialExecutionLane = SerialExecutionLane(),
+        loader: @escaping @Sendable () async throws -> any TextEmbeddingBackend
+    ) {
+        self.lane = lane
         self.loader = LoadedOnce(load: loader)
     }
 
@@ -38,9 +42,13 @@ public extension TextEmbeddingService {
     /// EmbeddingGemma 2 Text from the model cache. With `offline` a model that is not cached fails with
     /// `model_not_cached` instead of downloading.
     static func embeddingGemma2Text(
-        cache: ModelCacheManager = ModelCacheManager(), offline: Bool = false
+        cache: ModelCacheManager = ModelCacheManager(),
+        offline: Bool = false,
+        lane: SerialExecutionLane = SerialExecutionLane()
     ) -> TextEmbeddingService {
-        TextEmbeddingService { try await EmbeddingGemma2TextBackend.load(cache: cache, offline: offline) }
+        TextEmbeddingService(lane: lane) {
+            try await EmbeddingGemma2TextBackend.load(cache: cache, offline: offline)
+        }
     }
 }
 
