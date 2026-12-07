@@ -176,6 +176,18 @@ _Avoid_: Address, participant, contact
 A cellular, FaceTime Audio, or FaceTime Video call record in macOS Call History (`ZCALLRECORD`), identified by its `ZUNIQUE_ID` string when present (or a local-only `pk-<n>` fallback excluded from cross-device indexing) and carrying direction (`incoming`, `outgoing`, or `missed`), duration, timestamp, service, and one or more remote **Handles**.
 _Avoid_: Call log entry, recent
 
+**Voicemail**:
+A carrier voicemail or FaceTime audio or video message synced to the Mac (`ZSTOREDMESSAGE`), identified by its uppercase 36-character `ZRECORDUUID` UUID and carrying a sender **Handle**, timestamp, duration, read state, kind (`carrier`, `facetime_audio`, `facetime_video`, or `unknown`), **Voicemail Mailbox**, an optional local audio file, and an optional Apple **Embedded Transcript**.
+_Avoid_: Voice message, visual voicemail, voice memo
+
+**Voicemail Mailbox**:
+The Phone app bucket holding a **Voicemail** (`inbox`, `blocked`, or `deleted`), distinct from an Apple Mail **Mailbox**.
+_Avoid_: Folder, voicemail box
+
+**Embedded Transcript**:
+Speech text stored locally by Apple inside a media container or SQLite archive, carrying an explicit `source` key: `apple_tsrp` for Voice Memos, `apple_notes` for Apple Notes audio attachments, and `apple_voicemail` for macOS **Voicemails**.
+_Avoid_: Caption, subtitle, generated transcript
+
 ## Local ML Runtime
 
 **Model Listener**:
