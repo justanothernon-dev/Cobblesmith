@@ -32,7 +32,15 @@ public struct LiveScreenVideoBackend: ScreenVideoBackend {
         windowId: UInt32, options: ScreenRecordOptions, tempURL: URL
     ) async throws -> ScreenRecordingMetrics {
         guard !options.audio else { throw LiveWindowStream.audioUnsupported }
-        let capture = try await LiveWindowStream(windowId: windowId, shape: .init(
+        let resolved = try await ScreenNativeWindowLookup.window(windowId)
+        return try await recordWindow(nativeWindow: resolved.window, options: options, tempURL: tempURL)
+    }
+
+    func recordWindow(
+        nativeWindow: SCWindow, options: ScreenRecordOptions, tempURL: URL
+    ) async throws -> ScreenRecordingMetrics {
+        guard !options.audio else { throw LiveWindowStream.audioUnsupported }
+        let capture = LiveWindowStream(window: nativeWindow, shape: .init(
             fps: options.fps, maxDimension: options.maxDimension, showCursor: options.showCursor,
             includeShadows: options.includeShadows, includeChildWindows: options.includeChildWindows
         ))
@@ -47,9 +55,9 @@ public struct LiveScreenVideoBackend: ScreenVideoBackend {
                 throw ScreenErrorTranslator.captureFailed
             }
             _ = try await capture.events.wait(upTo: .seconds(options.durationSeconds), until: { _ in false })
-            // Stopping the stream finalizes the file; a stalled writer may not hold the caller past the deadline.
+            // Stopping the stream finalizes the file; writer failures still propagate during finalization.
             capture.events.beginStopping()
-            try await LiveWindowStream.bounded(seconds: 10, timeout: ScreenErrorTranslator.captureFailed) {
+            try await ScreenNativeWindowLookup.bounded(seconds: 10, timeout: ScreenErrorTranslator.captureFailed) {
                 try await capture.stream.stopCapture()
                 guard try await capture.events.wait(upTo: .seconds(10), until: { $0.recordingFinished }) else {
                     throw ScreenErrorTranslator.captureFailed
@@ -70,7 +78,15 @@ public struct LiveScreenVideoBackend: ScreenVideoBackend {
         windowId: UInt32, options: ScreenBufferStartOptions
     ) async throws -> any ScreenReplayHandle {
         guard !options.audio else { throw LiveWindowStream.audioUnsupported }
-        let capture = try await LiveWindowStream(windowId: windowId, shape: .init(
+        let resolved = try await ScreenNativeWindowLookup.window(windowId)
+        return try await startReplaySession(nativeWindow: resolved.window, options: options)
+    }
+
+    func startReplaySession(
+        nativeWindow: SCWindow, options: ScreenBufferStartOptions
+    ) async throws -> any ScreenReplayHandle {
+        guard !options.audio else { throw LiveWindowStream.audioUnsupported }
+        let capture = LiveWindowStream(window: nativeWindow, shape: .init(
             fps: options.fps, maxDimension: options.maxDimension, showCursor: options.showCursor,
             includeShadows: options.includeShadows, includeChildWindows: options.includeChildWindows
         ))
@@ -79,11 +95,14 @@ public struct LiveScreenVideoBackend: ScreenVideoBackend {
             // Clip buffering attaches only to a stream that is already capturing.
             try await capture.start()
             try capture.stream.addClipBufferingOutput(output)
+            guard try await capture.events.wait(upTo: .seconds(5), until: { $0.bufferingStarted }) else {
+                throw ScreenErrorTranslator.captureFailed
+            }
         } catch {
             await capture.stop()
             throw LiveWindowStream.translated(error)
         }
-        return LiveReplayHandle(capture: capture, output: output, windowId: windowId)
+        return LiveReplayHandle(capture: capture, output: output, windowId: nativeWindow.windowID)
     }
 }
 
@@ -101,14 +120,19 @@ private final class LiveReplayHandle: ScreenReplayHandle, @unchecked Sendable {
     func exportClip(to tempURL: URL, durationSeconds: Double) async throws -> ScreenRecordingMetrics {
         try capture.events.checkFailure()
         let output = output
-        // Exporting copies the most recent footage; the stream keeps buffering throughout.
-        try await LiveWindowStream.bounded(seconds: 15, timeout: ScreenErrorTranslator.captureFailed) {
+        // Exporting and reading duration share the 15 s cap; remove abandoned output if canceled late.
+        let seconds = try await ScreenNativeWindowLookup.bounded(
+            seconds: 15, timeout: ScreenErrorTranslator.captureFailed
+        ) {
             try await output.exportClip(to: tempURL, duration: durationSeconds)
+            if Task.isCancelled {
+                try? FileManager.default.removeItem(at: tempURL)
+                throw CancellationError()
+            }
+            return try await AVURLAsset(url: tempURL).load(.duration).seconds
         }
-        let seconds = (try? await AVURLAsset(url: tempURL).load(.duration).seconds) ?? .nan
-        let bytes = try? FileManager.default.attributesOfItem(atPath: tempURL.path)[.size] as? Int
-        guard seconds.isFinite, seconds > 0, let bytes, bytes > 0 else { throw ScreenErrorTranslator.captureFailed }
-        return ScreenRecordingMetrics(durationSeconds: LiveWindowStream.rounded(seconds), bytes: bytes)
+        guard seconds.isFinite, seconds > 0 else { throw ScreenErrorTranslator.captureFailed }
+        return ScreenRecordingMetrics(durationSeconds: LiveWindowStream.rounded(seconds), bytes: 0)
     }
 
     func stop() async {
@@ -121,8 +145,14 @@ private final class LiveReplayHandle: ScreenReplayHandle, @unchecked Sendable {
         // Delegate callbacks arrive on ScreenCaptureKit's queue; polling keeps this wait cancellable.
         while !capture.events.isStopping {
             if capture.events.hasFailed {
-                let isOpen = (try? await LiveWindowStream.window(windowId)) != nil
-                return isOpen ? .systemStopped : .windowClosed
+                do {
+                    _ = try await ScreenNativeWindowLookup.window(windowId)
+                    return .systemStopped
+                } catch let error as SmithError where error.code == "window_not_found" {
+                    return .windowClosed
+                } catch {
+                    return .systemStopped
+                }
             }
             guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return nil }
         }
@@ -148,8 +178,7 @@ private final class LiveWindowStream: @unchecked Sendable {
     let stream: SCStream
     let events = LiveStreamEvents()
 
-    init(windowId: UInt32, shape: Shape) async throws {
-        let window = try await Self.window(windowId)
+    init(window: SCWindow, shape: Shape) {
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let configuration = SCStreamConfiguration()
         let longest = max(window.frame.width, window.frame.height, 1)
@@ -167,23 +196,9 @@ private final class LiveWindowStream: @unchecked Sendable {
         stream = SCStream(filter: filter, configuration: configuration, delegate: events)
     }
 
-    static func window(_ windowId: UInt32) async throws -> SCWindow {
-        guard CGPreflightScreenCaptureAccess() else { throw ScreenErrorTranslator.consentRequired }
-        return try await bounded(seconds: 5, timeout: ScreenErrorTranslator.consentRequired) {
-            // The host has no UI loop that initializes WindowServer for ScreenCaptureKit.
-            await MainActor.run { _ = NSApplication.shared }
-            try Task.checkCancellation()
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-            guard let window = content.windows.first(where: { $0.windowID == windowId && $0.isOnScreen }) else {
-                throw ScreenErrorTranslator.windowNotFound
-            }
-            return window
-        }
-    }
-
     func start() async throws {
         let stream = stream
-        try await Self.bounded(seconds: 10, timeout: ScreenErrorTranslator.consentRequired) {
+        try await ScreenNativeWindowLookup.bounded(seconds: 10, timeout: ScreenErrorTranslator.consentRequired) {
             try await stream.startCapture()
             // A start that lands after its deadline must not leave a stream capturing unobserved.
             if Task.isCancelled {
@@ -198,21 +213,10 @@ private final class LiveWindowStream: @unchecked Sendable {
         events.beginStopping()
         let stream = stream
         await Task {
-            _ = try? await Self.bounded(seconds: 5, timeout: ScreenErrorTranslator.captureFailed) {
+            _ = try? await ScreenNativeWindowLookup.bounded(seconds: 5, timeout: ScreenErrorTranslator.captureFailed) {
                 try await stream.stopCapture()
             }
         }.value
-    }
-
-    static func bounded<Value: Sendable>(
-        seconds: Int, timeout: SmithError, _ operation: @escaping @Sendable () async throws -> Value
-    ) async throws -> Value {
-        do {
-            return try await AsyncTimeout.withTimeout(after: .seconds(seconds), timeoutError: timeout,
-                                                      onCancel: {}, operation: operation)
-        } catch {
-            throw translated(error)
-        }
     }
 
     static func translated(_ error: any Error) -> any Error {
@@ -228,6 +232,7 @@ private final class LiveStreamEvents: NSObject, SCStreamDelegate, SCRecordingOut
     struct State {
         var recordingStarted = false
         var recordingFinished = false
+        var bufferingStarted = false
         var isStopping = false
         var failure: SmithError?
     }
@@ -256,31 +261,50 @@ private final class LiveStreamEvents: NSObject, SCStreamDelegate, SCRecordingOut
         }
     }
 
-    private func fail(_ error: any Error, interrupted: Bool) {
+    private static let interruptedError = SmithError(
+        code: "capture_interrupted", message: "Window capture was interrupted.",
+        exitCode: .runtimeOrUncertainFailure, retrySafe: true
+    )
+
+    private func fail(_ error: any Error, interrupted: Bool, ignoreWhileStopping: Bool) {
         var failure = ScreenErrorTranslator.translate(error)
         // A running capture that ends early is an interruption, whatever generic code the system reports.
         if interrupted, ["capture_failed", "window_not_found"].contains(failure.code) {
-            failure = SmithError(code: "capture_interrupted", message: "Window capture was interrupted.",
-                                 exitCode: .runtimeOrUncertainFailure, retrySafe: true)
+            failure = Self.interruptedError
         }
-        state.withLock { if !$0.isStopping, $0.failure == nil { $0.failure = failure } }
+        state.withLock {
+            if ignoreWhileStopping, $0.isStopping { return }
+            if $0.failure == nil { $0.failure = failure }
+        }
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: any Error) { fail(error, interrupted: true) }
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        fail(error, interrupted: true, ignoreWhileStopping: true)
+    }
 
     func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {
         state.withLock { $0.recordingStarted = true }
     }
 
     func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: any Error) {
-        fail(error, interrupted: false)
+        fail(error, interrupted: false, ignoreWhileStopping: false)
     }
 
     func recordingOutputDidFinishRecording(_ recordingOutput: SCRecordingOutput) {
         state.withLock { $0.recordingFinished = true }
     }
 
+    func clipBufferingOutputDidStartBuffering(_ clipBufferingOutput: SCClipBufferingOutput) {
+        state.withLock { $0.bufferingStarted = true }
+    }
+
+    func clipBufferingOutputDidStopBuffering(_ clipBufferingOutput: SCClipBufferingOutput) {
+        state.withLock {
+            if !$0.isStopping, $0.failure == nil { $0.failure = Self.interruptedError }
+        }
+    }
+
     func clipBufferingOutput(_ clipBufferingOutput: SCClipBufferingOutput, didFailWithError error: any Error) {
-        fail(error, interrupted: false)
+        fail(error, interrupted: false, ignoreWhileStopping: false)
     }
 }

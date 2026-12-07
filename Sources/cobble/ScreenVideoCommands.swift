@@ -94,9 +94,14 @@ struct ScreenBufferStart: CobbleCommand {
 
     var route: CommandRoute {
         .screenRead { host, config, scope in
-            let status = try await host.replayBuffer().start(windowId: windowId, options: startOptions,
-                                                             config: config, scope: scope)
-            return try renderPage(SmithPage(extras: EmptyOutcomeExtras(), results: [status]))
+            let service = try host.replayBuffer()
+            let status = try await service.start(windowId: windowId, options: startOptions,
+                                                 config: config, scope: scope)
+            var result = try renderPage(SmithPage(extras: EmptyOutcomeExtras(), results: [status]))
+            if let sessionId = status.sessionId {
+                result.onDeliveryFailure = { Task { await service.stopIfMatching(sessionId) } }
+            }
+            return result
         }
     }
 }

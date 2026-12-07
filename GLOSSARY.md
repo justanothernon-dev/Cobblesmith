@@ -277,7 +277,7 @@ A single JPEG or PNG image of a **Capture Target** published atomically to disk.
 _Avoid_: Frame dump, screen grab
 
 **Window Recording**:
-A video of one **Capture Target** lasting up to 30 seconds, with optional owner-only system audio.
+A video-only recording of one **Capture Target** lasting up to 30 seconds.
 _Avoid_: Screen cast, display video
 
 **Replay Buffer**:

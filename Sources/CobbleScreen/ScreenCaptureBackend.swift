@@ -26,14 +26,11 @@ extension ScreenCaptureBackend {
     }
 }
 
-public struct LiveScreenCaptureBackend: ScreenCaptureBackend {
-    public init() {}
-
-    public func preflightAccess() -> Bool { CGPreflightScreenCaptureAccess() }
-
-    private func content(onScreenOnly: Bool) async throws -> SCShareableContent {
-        guard preflightAccess() else { throw ScreenErrorTranslator.consentRequired }
-        return try await bounded(seconds: 5) {
+/// Shared bounded ScreenCaptureKit window lookup used by both still and video backends.
+enum ScreenNativeWindowLookup {
+    static func content(onScreenOnly: Bool) async throws -> SCShareableContent {
+        guard CGPreflightScreenCaptureAccess() else { throw ScreenErrorTranslator.consentRequired }
+        return try await bounded(seconds: 5, timeout: ScreenErrorTranslator.consentRequired) {
             // The host has no UI loop that initializes WindowServer for ScreenCaptureKit.
             await MainActor.run { _ = NSApplication.shared }
             try Task.checkCancellation()
@@ -41,21 +38,70 @@ public struct LiveScreenCaptureBackend: ScreenCaptureBackend {
         }
     }
 
-    public func shareableContent(onScreenOnly: Bool) async throws -> ScreenShareableSnapshot {
-        let content = try await content(onScreenOnly: onScreenOnly)
-        return ScreenShareableSnapshot(
-            windows: content.windows.map { Self.info($0, displays: content.displays) },
-            displays: content.displays.map { ScreenDisplayInfo(displayId: $0.displayID, frame: ScreenRect($0.frame)) }
-        )
-    }
-
-    fileprivate func nativeTarget(_ id: UInt32) async throws -> ScreenCaptureTarget {
+    static func window(_ id: UInt32) async throws -> (window: SCWindow, info: ScreenWindowInfo) {
         let content = try await content(onScreenOnly: true)
         guard let window = content.windows.first(where: { $0.windowID == id && $0.isOnScreen }) else {
             throw ScreenErrorTranslator.windowNotFound
         }
-        return ScreenCaptureTarget(info: Self.info(window, displays: content.displays)) { options in
-            try await bounded(seconds: 10) {
+        return (window, info(window, displays: content.displays))
+    }
+
+    static func bounded<Value: Sendable>(
+        seconds: Int, timeout: SmithError, _ operation: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        do {
+            return try await AsyncTimeout.withTimeout(after: .seconds(seconds), timeoutError: timeout,
+                                                      onCancel: {}, operation: operation)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw ScreenErrorTranslator.translate(error)
+        }
+    }
+
+    static func info(_ window: SCWindow, displays: [SCDisplay]) -> ScreenWindowInfo {
+        // A window straddling displays belongs to the display containing its largest visible area.
+        var bestId = kCGNullDirectDisplay
+        var bestArea = 0.0
+        for display in displays {
+            let rect = window.frame.intersection(display.frame)
+            guard !rect.isNull else { continue }
+            let area = rect.width * rect.height
+            if area > bestArea {
+                bestArea = area
+                bestId = display.displayID
+            }
+        }
+        let app = window.owningApplication
+        return ScreenWindowInfo(windowId: window.windowID, appName: app?.applicationName ?? "",
+                                bundleId: app?.bundleIdentifier, pid: app?.processID ?? 0, title: window.title,
+                                frame: ScreenRect(window.frame), onScreen: window.isOnScreen,
+                                displayId: bestId, windowLayer: window.windowLayer, active: window.isActive)
+    }
+}
+
+public struct LiveScreenCaptureBackend: ScreenCaptureBackend {
+    public init() {}
+
+    public func preflightAccess() -> Bool { CGPreflightScreenCaptureAccess() }
+
+    public func shareableContent(onScreenOnly: Bool) async throws -> ScreenShareableSnapshot {
+        let content = try await ScreenNativeWindowLookup.content(onScreenOnly: onScreenOnly)
+        return ScreenShareableSnapshot(
+            windows: content.windows.map { ScreenNativeWindowLookup.info($0, displays: content.displays) },
+            displays: content.displays.map { ScreenDisplayInfo(displayId: $0.displayID, frame: ScreenRect($0.frame)) }
+        )
+    }
+
+    func nativeWindow(_ id: UInt32) async throws -> (window: SCWindow, info: ScreenWindowInfo) {
+        try await ScreenNativeWindowLookup.window(id)
+    }
+
+    fileprivate func nativeTarget(_ id: UInt32) async throws -> ScreenCaptureTarget {
+        let resolved = try await ScreenNativeWindowLookup.window(id)
+        let window = resolved.window
+        return ScreenCaptureTarget(info: resolved.info) { options in
+            try await ScreenNativeWindowLookup.bounded(seconds: 10, timeout: ScreenErrorTranslator.consentRequired) {
                 let filter = SCContentFilter(desktopIndependentWindow: window)
                 let configuration = SCScreenshotConfiguration()
                 configuration.dynamicRange = .sdr
@@ -81,36 +127,6 @@ public struct LiveScreenCaptureBackend: ScreenCaptureBackend {
 
     public func captureWindow(windowId: UInt32, options: ScreenCaptureRenderOptions) async throws -> CGImage {
         try await nativeTarget(windowId).capture(options)
-    }
-
-    private static func info(_ window: SCWindow, displays: [SCDisplay]) -> ScreenWindowInfo {
-        // A window straddling displays belongs to the display containing its largest visible area.
-        let intersections = displays.map { display in
-            let rect = window.frame.intersection(display.frame)
-            return (id: display.displayID, area: rect.isNull ? 0 : rect.width * rect.height)
-        }
-        let display = intersections.filter { $0.area > 0 }.max { $0.area < $1.area }
-        let app = window.owningApplication
-        return ScreenWindowInfo(windowId: window.windowID, appName: app?.applicationName ?? "",
-                                bundleId: app?.bundleIdentifier, pid: app?.processID ?? 0, title: window.title,
-                                frame: ScreenRect(window.frame), onScreen: window.isOnScreen,
-                                displayId: display?.id ?? kCGNullDirectDisplay,
-                                windowLayer: window.windowLayer, active: window.isActive)
-    }
-
-    private func bounded<Value: Sendable>(
-        seconds: Int, _ operation: @escaping @Sendable () async throws -> Value
-    ) async throws -> Value {
-        do {
-            // Neither one-shot API starts a persistent stream. AsyncTimeout discards late results.
-            return try await AsyncTimeout.withTimeout(after: .seconds(seconds),
-                                                      timeoutError: ScreenErrorTranslator.consentRequired,
-                                                      onCancel: {}, operation: operation)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw ScreenErrorTranslator.translate(error)
-        }
     }
 }
 
