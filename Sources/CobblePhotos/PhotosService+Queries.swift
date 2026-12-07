@@ -31,9 +31,16 @@ extension PhotosService {
         let cursor = try request.cursor.map { try PhotoPageCursor(token: $0, sort: request.sort) }
         let geo = try PhotosGeoFilter(near: request.near, radiusKm: request.radiusKm)
         return try read(libraryPath: request.libraryPath, command: "photos query") { catalog, _ in
-            try catalog.captureQuery(request, geo: geo, cursor: cursor, limit: limit)
+            let snapshot = try catalog.captureQuery(request, geo: geo, cursor: cursor, limit: limit)
+            let enrichment = request.includeSearchLabels
+                ? try PhotoBatchEnrichment.capture(catalog: catalog, includeHidden: request.includeHidden)
+                : nil
+            return (snapshot, enrichment)
         } finish: { captured, library in
-            let page = try captured.page(request: request, geo: geo, library: library)
+            var page = try captured.0.page(request: request, geo: geo, library: library)
+            if let enrichment = captured.1 {
+                page = enrichment.apply(to: page, library: library)
+            }
             return PhotoPage(items: page.items.map { $0.with(view: request.view) }, total: page.total,
                              nextCursor: page.nextCursor, warnings: page.warnings)
         }

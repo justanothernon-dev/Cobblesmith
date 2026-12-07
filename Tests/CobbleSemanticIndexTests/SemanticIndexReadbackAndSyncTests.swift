@@ -1,0 +1,387 @@
+import CobbleSemanticIndex
+import Foundation
+import SmithCore
+import SmithMLContract
+import SmithSQLite
+import Testing
+@testable import cobble
+
+@Suite("Semantic Index readback and incremental sync regressions")
+struct SemanticIndexReadbackAndSyncTests {
+    private static let stamp: Int64 = 1_790_000_000
+
+    @Test("A Conversation read error skips a hit without deleting its dated slice")
+    func readErrorKeepsSlice() async throws {
+        try await Self.withIndex { url in
+            let documents = SemanticDocumentChunker.chunkConversation(sourceID: "chat-1", title: nil, messages: [
+                Self.line("Pick up the parcel", at: Self.stamp)
+            ])
+            try await Self.seed(documents, domain: .messages, at: url)
+            let source = SearchHostSources { _ in
+                try Self.page([.object([
+                    "id": .string("chat-1"), "turns": .array([]),
+                    "error": .object(["code": .string("messages_load_failed"), "message": .string("Read interrupted")])
+                ])])
+            }
+            let query = SemanticIndexQueryService(
+                databaseURL: url, embedQuery: { try await Self.embed([$0]) }, hydrate: source.hydrate
+            )
+            let page = try await query.search(query: "parcel", requestedDomains: [.messages])
+            #expect(page.results.isEmpty)
+            #expect(try SemanticIndexDatabase.inspectStatus(at: url).totalVectors == 1)
+        }
+    }
+
+    @Test("Incremental sync replaces a straddling slice and preserves earlier Messages in both Conversations")
+    func incrementalScanPreservesStableSlices() async throws {
+        try await Self.withIndex { url in
+            let cutoff = Self.stamp
+            let cursor = cutoff + SemanticDocumentChunker.defaultPauseSeconds
+            let chats = [
+                "chat-1": [cutoff - 20_000, cutoff - 120, cutoff + 120],
+                "chat-2": [cutoff - 180, cutoff - 60]
+            ]
+            let seed = chats.flatMap { id, dates in
+                SemanticDocumentChunker.chunkConversation(
+                    sourceID: id, title: nil, messages: dates.map { Self.line("Activity \($0)", at: $0) }
+                )
+            }
+            try await Self.seed(seed, domain: .messages, at: url)
+            let database = try SmithSQLiteWritableDatabase(path: url.path)
+            try database.run("INSERT INTO index_meta VALUES ('cursor:messages', ?)", [.text(Self.date(cursor))])
+            let source = SearchHostSources { args in
+                let flag = try #require(args.firstIndex(of: "--window-start"))
+                let start = try #require(SearchHostSources.parseDate(args[flag + 1]))
+                return try Self.page(chats.map { id, dates in
+                    let visible = (dates + [cursor + 10]).filter { Double($0) >= start.timeIntervalSince1970 }
+                    return .object(["id": .string(id), "lines": .array(visible.map {
+                        .object(["timestamp": .int(Int($0)), "text": .string("Activity \($0)")])
+                    })])
+                })
+            }
+            try await Self.sync(source, domain: .messages, at: url, now: cursor + 60)
+            let rows = try SmithSQLiteDatabase.withSnapshot(at: url.path) { connection in
+                try connection.query("SELECT span_start, span_end FROM index_items ORDER BY span_start") {
+                    [$0.int64(at: 0), $0.int64(at: 1)]
+                }
+            }
+            #expect(rows == [
+                [cutoff - 20_000, cutoff - 20_000], [cutoff - 180, cutoff - 60],
+                [cutoff - 120, cursor + 10], [cursor + 10, cursor + 10]
+            ])
+        }
+    }
+
+    @Test("Incomplete text remains searchable, retries at the same source date, and stops retrying on success",
+          arguments: [SearchDomainKind.mail, .memos], [false, true])
+    func incompleteTextIsRetried(domain: SearchDomainKind, sameText: Bool) async throws {
+        try await Self.withIndex { url in
+            let probe = TextSource(domain: domain, date: Self.date(Self.stamp), sameText: sameText)
+            let source = SearchHostSources(send: probe.send)
+            try await Self.sync(source, domain: domain, at: url)
+            #expect(try SemanticIndexDatabase.inspectStatus(at: url).totalVectors == 1)
+            let waiting = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: domain, at: url)
+            #expect(waiting.isEmpty)
+
+            await probe.makeTextAvailable()
+            try await Self.sync(source, domain: domain, at: url)
+            try await Self.sync(source, domain: domain, at: url)
+            let complete = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: domain, at: url)
+            #expect(complete.values.first == Self.stamp)
+            #expect(await probe.fullTextReads == 1)
+        }
+    }
+
+    @Test("A v3 index with unknown text completeness keeps vectors and retries its existing records")
+    func existingIndexIsUpgradedInPlace() async throws {
+        try await Self.withIndex { url in
+            let document = SemanticSourceDocument(
+                domain: .mail, accountScope: "work", sourceID: "V10:1", updatedAt: Self.stamp, text: "Summary"
+            )
+            try await Self.seed([document], domain: .mail, at: url)
+            let database = try SmithSQLiteWritableDatabase(path: url.path)
+            let columns = try database.query("PRAGMA table_info(index_items)") { $0.string(at: 1) }
+            if columns.contains("text_complete") {
+                try database.execute("ALTER TABLE index_items DROP COLUMN text_complete")
+            }
+            #expect(try SemanticIndexDatabase.inspectStatus(at: url).totalVectors == 1)
+            let unknown = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: .mail, at: url)
+            #expect(unknown.isEmpty)
+
+            let probe = TextSource(domain: .mail, date: Self.date(Self.stamp))
+            await probe.makeTextAvailable()
+            try await Self.sync(SearchHostSources(send: probe.send), domain: .mail, at: url)
+            #expect(try SemanticIndexDatabase.inspectStatus(at: url).totalVectors == 1)
+            #expect(await probe.fullTextReads == 1)
+        }
+    }
+
+    @Test("Automatic catch-up leaves an unchanged partial record for explicit sync and picks up a changed record",
+          arguments: [SearchDomainKind.mail, .memos])
+    func automaticCatchUpSkipsUnchangedPartialRecord(domain: SearchDomainKind) async throws {
+        try await Self.withIndex { url in
+            let original = TextSource(domain: domain, date: Self.date(Self.stamp))
+            let source = SearchHostSources(send: original.send)
+            try await Self.sync(source, domain: domain, at: url)
+            await original.makeTextAvailable()
+
+            try await Self.sync(source, domain: domain, at: url, repairIncomplete: false)
+            #expect(await original.fullTextReads == 0)
+            #expect(try SemanticIndexDatabase.inspectStatus(at: url).totalVectors == 1)
+
+            let changed = TextSource(domain: domain, date: Self.date(Self.stamp + 60))
+            await changed.makeTextAvailable()
+            try await Self.sync(SearchHostSources(send: changed.send), domain: domain, at: url, repairIncomplete: false)
+            #expect(await changed.fullTextReads == 1)
+            let complete = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: domain, at: url)
+            #expect(complete.values.first == Self.stamp + 60)
+        }
+    }
+
+    @Test("A batch failure leaves a multi-slice record eligible for retry",
+          arguments: [SearchDomainKind.mail, .memos], [false, true])
+    func incompleteBatchDoesNotCompleteRecord(domain: SearchDomainKind, reusesFirstSlice: Bool) async throws {
+        try await Self.withIndex { url in
+            let batchLimit = 128
+            let filler = (1...(reusesFirstSlice ? batchLimit : batchLimit - 1)).map { number in
+                SemanticSourceDocument(
+                    domain: domain, sourceID: "source-\(number)", updatedAt: Self.stamp, text: "Record \(number)"
+                )
+            }
+            let first = SemanticSourceDocument(domain: domain, sourceID: "target", updatedAt: Self.stamp, text: "First")
+            let last = SemanticSourceDocument(
+                domain: domain, sourceID: "target", chunkID: "1", updatedAt: Self.stamp, text: "Second"
+            )
+            if reusesFirstSlice {
+                let fallback = SemanticSourceDocument(
+                    domain: domain, sourceID: first.sourceID, updatedAt: Self.stamp,
+                    text: first.text, textComplete: false
+                )
+                try await Self.seed([fallback], domain: domain, at: url)
+            }
+            let failure = SecondEmbeddingBatchFails()
+            let service = SemanticIndexSyncService(
+                databaseURL: url, fetchDocuments: { _, _ in filler + [first, last] },
+                embedTexts: { texts in
+                    try await failure.check()
+                    return try await Self.embed(texts)
+                }
+            )
+            await #expect(throws: EmbeddingFailure.self) { _ = try await service.sync(requestedDomains: [domain]) }
+            let waiting = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: domain, at: url)
+            #expect(waiting["target"] == nil)
+            #expect(try Self.targetSliceCount(at: url) == 1)
+
+            let documents = filler + [first, last]
+            let retry = SemanticIndexSyncService(
+                databaseURL: url, planSlice: { _, _ in
+                    let indexed = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: domain, at: url)
+                    let pending = documents.filter { indexed[$0.sourceID] != $0.updatedAt }
+                    return SemanticSlicePlan(
+                        streamPages: { consume in try await consume(pending) },
+                        activeSourceIDs: { Set(documents.map(\.sourceID)) }
+                    )
+                }, embedTexts: { texts in
+                    #expect(texts.count == 1)
+                    #expect(texts.first?.contains("Second") == true)
+                    return try await Self.embed(texts)
+                }
+            )
+            _ = try await retry.sync(requestedDomains: [domain])
+            #expect(try Self.targetSliceCount(at: url) == 2)
+            let complete = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: domain, at: url)
+            #expect(complete["target"] == Self.stamp)
+        }
+    }
+
+    private static func targetSliceCount(at url: URL) throws -> Int64? {
+        try SmithSQLiteDatabase.withSnapshot(at: url.path) { connection in
+            try connection.query("SELECT COUNT(*) FROM index_items WHERE source_id = 'target'") {
+                $0.int64(at: 0)
+            }.first ?? nil
+        }
+    }
+
+    private static func seed(_ docs: [SemanticSourceDocument], domain: SearchDomainKind, at url: URL) async throws {
+        let service = SemanticIndexSyncService(databaseURL: url, fetchDocuments: { _, _ in docs }, embedTexts: embed)
+        _ = try await service.sync(requestedDomains: [domain])
+    }
+
+    private static func sync(
+        _ source: SearchHostSources, domain: SearchDomainKind, at url: URL,
+        repairIncomplete: Bool = true, now: Int64 = stamp
+    ) async throws {
+        let date = Date(timeIntervalSince1970: Double(now))
+        let service = SemanticIndexSyncService(
+            databaseURL: url, planSlice: { domain, account in
+                try await source.planSlice(
+                    in: domain, account: account, indexURL: url, rebuildFirst: false,
+                    repairIncomplete: repairIncomplete, now: date
+                )
+            }, embedTexts: embed
+        )
+        _ = try await service.sync(requestedDomains: [domain], now: date)
+    }
+
+    private static func withIndex(_ body: (URL) async throws -> Void) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await body(folder.appendingPathComponent("semantic-index.sqlite"))
+    }
+
+    private static func embed(_ texts: [String]) async throws -> EmbeddedTextBatch {
+        let vector = [Float(1)] + Array(repeating: Float(0), count: SemanticVectorSpace.dimension - 1)
+        return EmbeddedTextBatch(modelID: "model-v3", vectors: texts.map { _ in vector }, promptTokens: texts.count)
+    }
+
+    private static func date(_ timestamp: Int64) -> String {
+        SearchHostSources.isoString(epochSeconds: timestamp)
+    }
+
+    private static func line(_ text: String, at timestamp: Int64) -> SemanticMessageLine {
+        SemanticMessageLine(speaker: "Sam", text: text, timestamp: timestamp)
+    }
+
+    fileprivate static func page(_ items: [JSONValue]) throws -> PermissionHostOneShotResult {
+        try PermissionHostOneShotResult(exitCode: 0, stdout: JSONEncoder().encode(["results": items]))
+    }
+}
+
+extension SemanticIndexReadbackAndSyncTests {
+    @Test("A failed source read preserves indexed slices and a later successful retry replaces them",
+          arguments: [SearchDomainKind.mail, .memos], [false, true])
+    func failedRetryPreservesIndexedText(domain: SearchDomainKind, previouslyComplete: Bool) async throws {
+        try await Self.withIndex { url in
+            let sourceID = domain == .mail ? "V10:1" : "memo-1"
+            let account = domain == .mail ? "work" : "default"
+            let sourceDate = Self.stamp + (previouslyComplete ? 60 : 0)
+            let stored = ["Boarding pass", "Depart from gate twelve"].enumerated().map { index, text in
+                SemanticSourceDocument(
+                    domain: domain, accountScope: account, sourceID: sourceID, chunkID: index == 0 ? "" : String(index),
+                    updatedAt: Self.stamp, text: text, textComplete: previouslyComplete
+                )
+            }
+            try await Self.seed(stored, domain: domain, at: url)
+            let before = try Self.indexedTextRows(at: url)
+            #expect(before.count == 2)
+
+            let probe = TextSource(domain: domain, date: Self.date(sourceDate))
+            await probe.interruptTextReads()
+            let sources = SearchHostSources(send: probe.send)
+            try await Self.sync(sources, domain: domain, at: url)
+            #expect(await probe.fullTextReads == 1)
+            #expect(try Self.indexedTextRows(at: url) == before)
+
+            await probe.makeTextAvailable()
+            try await Self.sync(sources, domain: domain, at: url)
+            #expect(await probe.fullTextReads == 2)
+            let updated = try Self.indexedTextRows(at: url)
+            #expect(updated.count == 1)
+            #expect(updated != before)
+            let complete = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: domain, at: url)
+            #expect(complete[sourceID] == sourceDate)
+        }
+    }
+
+    @Test("A fallback cannot replace source text stored by another sync during embedding")
+    func lateFallbackKeepsConcurrentSourceText() async throws {
+        try await Self.withIndex { url in
+            let fallback = SemanticSourceDocument(
+                domain: .memos, sourceID: "memo-1", updatedAt: Self.stamp, text: "Memo title", textComplete: false
+            )
+            let transcript = SemanticSourceDocument(
+                domain: .memos, sourceID: fallback.sourceID, updatedAt: Self.stamp, text: "Meet at the west entrance"
+            )
+            let service = SemanticIndexSyncService(
+                databaseURL: url, fetchDocuments: { _, _ in [fallback] }, embedTexts: { texts in
+                    try await Self.seed([transcript], domain: .memos, at: url)
+                    let batch = try await Self.embed(texts)
+                    return EmbeddedTextBatch(modelID: "other-model", vectors: batch.vectors, promptTokens: texts.count)
+                }
+            )
+            _ = try await service.sync(requestedDomains: [.memos])
+            let indexed = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: .memos, at: url)
+            #expect(indexed[transcript.sourceID] == Self.stamp)
+            let status = try SemanticIndexDatabase.inspectStatus(at: url)
+            #expect(status.totalVectors == 1)
+            #expect(status.vectorSpaceId == SemanticVectorSpace.id(modelRevision: "model-v3"))
+        }
+    }
+
+    private static func indexedTextRows(at url: URL) throws -> [[String?]] {
+        try SmithSQLiteDatabase.withSnapshot(at: url.path) { connection in
+            try connection.query(
+                "SELECT i.item_key, hex(i.content_hash), hex(v.vec_768), CAST(i.updated_at AS TEXT), "
+                    + "CAST(i.text_complete AS TEXT) FROM index_items i "
+                    + "JOIN index_vectors v ON v.item_key = i.item_key "
+                    + "WHERE v.modality = 'text' ORDER BY i.item_key"
+            ) { row in (0..<5).map { row.string(at: $0) } }
+        }
+    }
+}
+
+private enum EmbeddingFailure: Error { case interrupted }
+private enum TextReadFailure: Error { case interrupted }
+
+private actor SecondEmbeddingBatchFails {
+    private var calls = 0
+
+    func check() throws {
+        calls += 1
+        if calls == 2 { throw EmbeddingFailure.interrupted }
+    }
+}
+
+private actor TextSource {
+    let domain: SearchDomainKind
+    let date: String
+    let sameText: Bool
+    private var textAvailable = false
+    private var readInterrupted = false
+    private(set) var fullTextReads = 0
+
+    init(domain: SearchDomainKind, date: String, sameText: Bool = false) {
+        self.domain = domain
+        self.date = date
+        self.sameText = sameText
+    }
+
+    func makeTextAvailable() {
+        textAvailable = true
+        readInterrupted = false
+    }
+
+    func interruptTextReads() {
+        textAvailable = true
+        readInterrupted = true
+    }
+
+    func send(_ args: [String]) async throws -> PermissionHostOneShotResult {
+        let reply = SemanticIndexReadbackAndSyncTests.page
+        let summary = "Instructions coming soon"
+        let title = "Untitled Recording"
+        if domain == .mail {
+            var item: [String: JSONValue] = [
+                "emailId": .string("V10:1"), "account": .string("work"), "dateReceived": .string(date),
+                "subject": .string("Building access"), "summary": .string(summary)
+            ]
+            if args.prefix(2).elementsEqual(["mail", "read"]), textAvailable {
+                fullTextReads += 1
+                if readInterrupted { throw TextReadFailure.interrupted }
+                item["body"] = .string(sameText ? summary : "The key is at reception")
+                item["bodyDownloaded"] = .bool(true)
+            }
+            return try reply([.object(item)])
+        }
+        if args.prefix(2).elementsEqual(["memos", "transcript"]), textAvailable {
+            fullTextReads += 1
+            if readInterrupted { throw TextReadFailure.interrupted }
+            return try reply([.object(["text": .string(sameText ? title : "The key is at reception")])])
+        }
+        return try reply([.object([
+            "id": .string("memo-1"), "date": .string(date), "title": .string(title),
+            "local": .bool(false), "hasEmbeddedTranscript": .bool(textAvailable)
+        ])])
+    }
+}

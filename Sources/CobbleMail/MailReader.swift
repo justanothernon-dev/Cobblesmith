@@ -8,7 +8,8 @@ public enum MailOperation: Equatable, Sendable {
     case accounts, mailboxes(path: String?), drafts
     case search([String], limit: Int? = Self.defaultListLimit), threads(limit: Int? = Self.defaultListLimit)
 
-    case get(String, wrap: Bool), read([String], limit: Int, wrap: Bool), thread(String, wrap: Bool)
+    case get(String, wrap: Bool), read([String], limit: Int, wrap: Bool), readIDs([String], wrap: Bool)
+    case thread(String, wrap: Bool)
     case draft(String, wrap: Bool), saveAttachment(MailAttachmentRequest)
 
     public static func search(_ text: String, limit: Int? = Self.defaultListLimit) -> Self {
@@ -22,7 +23,7 @@ public enum MailOperation: Equatable, Sendable {
 
     var defaultView: OutputView {
         switch self {
-        case .get, .read, .thread, .draft: .full
+        case .get, .read, .readIDs, .thread, .draft: .full
         default: .summary
         }
     }
@@ -102,7 +103,12 @@ public struct MailReader {
             try Self.select($0, view: view, operation: operation, files: files, decoded: verifiedBodies[$0.rowID])
         }
         return .emails(SmithPage(outcome: page.outcome, extras: page.extras,
-                                 results: try resolveParticipants(in: selected)))
+                                 results: try resolveIfNeeded(selected, for: operation)))
+    }
+
+    private func resolveIfNeeded(_ emails: [MailEmailItem], for operation: MailOperation) throws -> [MailEmailItem] {
+        if case .readIDs = operation { return emails }
+        return try resolveParticipants(in: emails)
     }
 
     private static func select(
@@ -115,7 +121,7 @@ public struct MailReader {
             return summary
         }
         switch operation {
-        case .get, .read, .thread, .draft:
+        case .get, .read, .readIDs, .thread, .draft:
             return try withBody(email, operation: operation, files: files, decoded: decoded)
         default:
             return email

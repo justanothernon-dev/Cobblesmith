@@ -43,6 +43,6 @@ When the Mail index is more than one hour out of date, reads still exit `0` and 
 
 ## Explicit boundaries and escape hatch
 
-- **Not for Apple Messages:** Use `skills/texting` (`cobble messages`) for iMessage and SMS Conversations.
+- **Not for Apple Messages:** Use `skills/texting` (`cobble messages`) for iMessage and SMS Conversations. For cross-domain meaning search or on-device triage classification, use `skills/search` (`cobble search`, `cobble classify`).
 - **No writes in Phase 1:** Creating or editing Drafts, moving/archiving/trashing/flagging Emails, and sending, replying, or forwarding are out of scope in Phase 1; handle those in Mail.app or a provider-native mail connector until write support ships.
 - **Server-only operations (escape hatch):** Hand these directly to **Mail.app or a provider-native mail connector** (such as a Gmail API, Microsoft Graph, or JMAP integration): body search over never-downloaded historical server mail, server-side label administration/colors/filters, provider-only settings or emoji reactions, provider web-UI URLs, and fetching uncached bodies or attachments while Mail.app is closed.

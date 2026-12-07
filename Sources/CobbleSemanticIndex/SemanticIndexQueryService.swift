@@ -3,7 +3,7 @@ import SmithCore
 import SmithMLContract
 import SmithSQLite
 
-/// Scope-filtered SQL candidate lookup, `vDSP_dotpr` ranking, and live Permission Host hydration + tombstoning.
+/// Scope-filtered SQL candidate lookup, `vDSP_dotpr` ranking, slice deduplication, and live hydration + tombstoning.
 package struct SemanticIndexQueryService: Sendable {
     package typealias QueryEmbedder = @Sendable (String) async throws -> EmbeddedTextBatch
     package typealias CandidateHydrator =
@@ -31,6 +31,8 @@ package struct SemanticIndexQueryService: Sendable {
         query: String,
         requestedDomains: [SearchDomainKind]? = nil,
         requestedAccount: String? = nil,
+        since: Int64? = nil,
+        before: Int64? = nil,
         limit: Int = 25,
         scopeToken: String? = nil,
         scopeDocument: ScopeFileDocument? = nil,
@@ -41,6 +43,11 @@ package struct SemanticIndexQueryService: Sendable {
         guard limit > 0 else {
             throw SmithError(code: "invalid_limit", message: "Pass a positive --limit.", exitCode: .usageError)
         }
+        if let since, let before, since > before {
+            throw SmithError(
+                code: "invalid_time_range", message: "--since must not be after --before.", exitCode: .usageError
+            )
+        }
         let slices = try SemanticIndexScope.resolve(
             requestedDomains: requestedDomains,
             defaultDomains: SearchDomainKind.allCases,
@@ -48,8 +55,6 @@ package struct SemanticIndexQueryService: Sendable {
             caller: SemanticIndexCaller(scopeToken: scopeToken, scopeDocument: scopeDocument, registry: registry)
         )
         let filter = SemanticIndexScope.sqlFilter(slices)
-
-        // Nothing indexed for this scope is settled before the query ever reaches the embedder.
         let spaces = try indexedVectorSpaces(filter)
         guard !spaces.isEmpty else { throw Self.notReady }
 
@@ -73,16 +78,26 @@ package struct SemanticIndexQueryService: Sendable {
             )
         }
 
-        let results = try await liveResults(
-            rankedCandidates(filter, space: activeSpace, queryVector: queryVector), limit: limit
+        let ranked = try rankedCandidates(
+            filter, space: activeSpace, since: since, before: before, queryVector: queryVector
         )
+        let results = try await liveResults(ranked, limit: limit)
         let status = try SemanticIndexDatabase.inspectStatus(
             at: databaseURL, now: now, staleAfterHours: staleAfterHours, scope: slices
         )
         return SmithPage(outcome: SmithOutcome(warnings: status.warning.map { [$0] }), results: results)
     }
 
-    /// Reads candidates live, best first, until `limit` of them are still there and readable.
+    static let defaultAccountScope = "default"
+
+    private static let notReady = SmithError(
+        code: "search_index_not_ready",
+        message: "The Semantic Index holds nothing for the domains and accounts this search may read.",
+        exitCode: .runtimeOrUncertainFailure,
+        remediation: "Run cobble search index sync.",
+        retrySafe: true
+    )
+
     private func liveResults(
         _ candidates: [SemanticHydrationCandidate], limit: Int
     ) async throws -> [SearchResultItem] {
@@ -96,31 +111,29 @@ package struct SemanticIndexQueryService: Sendable {
                     account: candidate.accountScope == Self.defaultAccountScope ? nil : candidate.accountScope,
                     id: candidate.sourceID,
                     score: candidate.score,
+                    spanStart: candidate.spanStart.map(Self.isoTimestamp),
+                    spanEnd: candidate.spanEnd.map(Self.isoTimestamp),
                     item: item
                 ))
             case .notFound:
-                // The source record is gone from its Apple store, so its vector goes too.
+                try withDatabase {
+                    try $0.deleteSource(
+                        domain: candidate.domain, accountScope: candidate.accountScope, sourceID: candidate.sourceID
+                    )
+                }
+            case .emptySlice:
                 try withDatabase { try $0.deleteItem(candidate.itemKey) }
-            case .denied:
+            case .denied, .unavailable:
                 continue
             }
         }
         return results
     }
 
-    /// The `account_scope` of a domain that has no accounts.
-    static let defaultAccountScope = "default"
+    private static func isoTimestamp(_ epochSeconds: Int64) -> String {
+        SemanticIndexDatabase.timestamp(Date(timeIntervalSince1970: TimeInterval(epochSeconds)))
+    }
 
-    private static let notReady = SmithError(
-        code: "search_index_not_ready",
-        message: "The Semantic Index holds nothing for the domains and accounts this search may read.",
-        exitCode: .runtimeOrUncertainFailure,
-        remediation: "Run cobble search index sync.",
-        retrySafe: true
-    )
-
-    /// Every `vector_space_id` that has a vector inside the allowed scope. A missing index file is not
-    /// created just to find it empty.
     private func indexedVectorSpaces(_ filter: (sql: String, bindings: [SmithSQLiteValue])) throws -> Set<String> {
         guard FileManager.default.fileExists(atPath: databaseURL.path) else { return [] }
         return try withDatabase { database in
@@ -132,36 +145,72 @@ package struct SemanticIndexQueryService: Sendable {
         }
     }
 
-    /// Scores every allowed item of the active space in one pass, best first. An item with both a text and a
-    /// media vector is scored by their normalized mean.
     private func rankedCandidates(
-        _ filter: (sql: String, bindings: [SmithSQLiteValue]), space: String, queryVector: [Float]
+        _ filter: (sql: String, bindings: [SmithSQLiteValue]),
+        space: String,
+        since: Int64?,
+        before: Int64?,
+        queryVector: [Float]
     ) throws -> [SemanticHydrationCandidate] {
-        let rows = try withDatabase { database in
-            try database.query(
-                "SELECT i.item_key, i.domain, i.account_scope, i.source_id, v.vec_768 FROM index_items i "
-                    + "JOIN index_vectors v ON v.item_key = i.item_key "
-                    + "WHERE \(filter.sql) AND v.vector_space_id = ?",
-                filter.bindings + [.text(space)]
-            ) { row -> (item: SemanticHydrationCandidate, blob: Data)? in
-                guard let itemKey = row.string(at: 0), let domain = row.string(at: 1).flatMap(SearchDomainKind.init),
-                      let account = row.string(at: 2), let sourceID = row.string(at: 3),
-                      let blob = row.data(at: 4) else { return nil }
-                let item = SemanticHydrationCandidate(
-                    itemKey: itemKey, domain: domain, accountScope: account, sourceID: sourceID, score: 0
-                )
-                return (item, blob)
-            }
-            .compactMap { $0 }
+        var sql = "SELECT i.item_key, i.domain, i.account_scope, i.source_id, i.chunk_id, "
+            + "i.span_start, i.span_end, v.vec_768 FROM index_items i "
+            + "JOIN index_vectors v ON v.item_key = i.item_key "
+            + "WHERE \(filter.sql) AND v.vector_space_id = ?"
+        var bindings = filter.bindings + [.text(space)]
+        if let since {
+            sql += " AND COALESCE(i.span_end, i.updated_at) >= ?"
+            bindings.append(.integer(since))
         }
-        return try Dictionary(grouping: rows, by: \.item.itemKey).values.compactMap { group in
+        if let before {
+            sql += " AND COALESCE(i.span_start, i.updated_at) <= ?"
+            bindings.append(.integer(before))
+        }
+        let rows = try withDatabase { database in
+            try database.query(sql, bindings, map: Self.decodeRow).compactMap { $0 }
+        }
+        let scoredSlices: [SemanticHydrationCandidate] = try Dictionary(grouping: rows, by: \.item.itemKey)
+            .values
+            .compactMap { group -> SemanticHydrationCandidate? in
             guard let item = group.first?.item else { return nil }
             return SemanticHydrationCandidate(
-                itemKey: item.itemKey, domain: item.domain, accountScope: item.accountScope, sourceID: item.sourceID,
+                itemKey: item.itemKey, domain: item.domain, accountScope: item.accountScope,
+                sourceID: item.sourceID, chunkID: item.chunkID, spanStart: item.spanStart, spanEnd: item.spanEnd,
                 score: try VectorScorer.dotProduct(query: queryVector, pooling: group.map(\.blob))
             )
         }
-        .sorted { ($1.score, $0.itemKey) < ($0.score, $1.itemKey) }
+        return Self.deduplicateAndSort(scoredSlices)
+    }
+
+    private static func decodeRow(
+        _ row: SmithSQLiteRow
+    ) -> (item: SemanticHydrationCandidate, blob: Data)? {
+        guard let itemKey = row.string(at: 0), let domain = row.string(at: 1).flatMap(SearchDomainKind.init),
+              let account = row.string(at: 2), let sourceID = row.string(at: 3),
+              let blob = row.data(at: 7) else { return nil }
+        let item = SemanticHydrationCandidate(
+            itemKey: itemKey, domain: domain, accountScope: account, sourceID: sourceID,
+            chunkID: row.string(at: 4) ?? "", spanStart: row.int64(at: 5), spanEnd: row.int64(at: 6), score: 0
+        )
+        return (item, blob)
+    }
+
+    /// Multi-slice whole records (Emails, Voice Memos, etc.) appear once at their strongest slice score, while
+    /// distinct dated Conversation session slices remain individual candidates.
+    private static func deduplicateAndSort(_ candidates: [SemanticHydrationCandidate]) -> [SemanticHydrationCandidate] {
+        var bestByGroup: [String: SemanticHydrationCandidate] = [:]
+        for candidate in candidates {
+            let groupKey = candidate.domain == .messages
+                ? candidate.itemKey
+                : "\(candidate.domain.rawValue)\u{0}\(candidate.accountScope.lowercased())\u{0}\(candidate.sourceID)"
+            if let existing = bestByGroup[groupKey] {
+                if (candidate.score, existing.itemKey) > (existing.score, candidate.itemKey) {
+                    bestByGroup[groupKey] = candidate
+                }
+            } else {
+                bestByGroup[groupKey] = candidate
+            }
+        }
+        return bestByGroup.values.sorted { ($1.score, $0.itemKey) < ($0.score, $1.itemKey) }
     }
 
     private func withDatabase<T>(_ body: (SemanticIndexDatabase) throws -> T) throws -> T {

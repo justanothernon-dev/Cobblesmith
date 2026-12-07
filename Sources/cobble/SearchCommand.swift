@@ -14,20 +14,20 @@ extension CommandRoute {
     }
 }
 
-/// `cobble search`: meaning-based search across domains over the zero-plaintext Semantic Index. The index
-/// and its Scope Token filtering live in `cobble`; only the vectors come from `cobble-ml` through `MLBridge`,
-/// and every result is read live through the Permission Host.
+/// `cobble search`: meaning-based search across all seven Apple domains over the zero-plaintext Semantic Index.
 struct SearchCLI: ParsableCommand {
+    static let allDomainNames = SearchDomainKind.allCases.map(\.rawValue).joined(separator: ", ")
+
     static let configuration = CommandConfiguration(
         commandName: "search",
-        abstract: "Search Emails, Conversations, Voice Memos, and Media Assets by meaning.",
-        discussion: "Run cobble search index sync first. Example: cobble search \"dentist receipt\" --domain mail",
+        abstract: "Search Emails, Conversations, Voice Memos, Media Assets, Events, Reminders, and Contact Cards.",
+        discussion: "Run cobble search index sync first. Example: cobble search \"dentist receipt\" --since 90d",
         subcommands: [Query.self, SearchIndexCLI.self],
         defaultSubcommand: Query.self
     )
 
     struct DomainOption: ParsableArguments {
-        @Option(help: "Comma-separated domains: mail, messages, memos, photos.")
+        @Option(help: "Comma-separated domains: mail, messages, memos, photos, calendar, reminders, contacts.")
         var domain: String?
 
         /// `nil` when `--domain` was left out, so each command applies its own default.
@@ -37,7 +37,7 @@ struct SearchCLI: ParsableCommand {
                 let names = domain.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
                 let parsed = names.compactMap(SearchDomainKind.init(rawValue:))
                 guard !parsed.isEmpty, parsed.count == names.count else {
-                    throw ValidationError("--domain takes a comma-separated list of mail, messages, memos, photos.")
+                    throw ValidationError("--domain takes a comma-separated list of \(SearchCLI.allDomainNames).")
                 }
                 return parsed
             }
@@ -55,6 +55,12 @@ struct SearchCLI: ParsableCommand {
         @OptionGroup var domainOption: DomainOption
         @Option(help: "Maximum results to return.") var limit = 25
         @Option(help: "Only this account, such as a Mail Account alias.") var account: String?
+        @Option(help: "Include slices at or after this time (30d, 12h, 2w, YYYY-MM-DD, or ISO-8601).")
+        var since: String?
+        @Option(help: "Include slices at or before this time (30d, 12h, 2w, YYYY-MM-DD, or ISO-8601).")
+        var before: String?
+        @Flag(help: "Skip automatic incremental catch-up when the Semantic Index is older than 15 minutes.")
+        var noSync = false
         @Argument(help: "What to look for, in plain words.") var query: String
 
         func validate() throws {
@@ -62,10 +68,26 @@ struct SearchCLI: ParsableCommand {
             guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ValidationError("Pass a search query.")
             }
+            let now = Date()
+            let sinceEpoch = try since.map { try SearchTimeParser.epochSeconds($0, now: now) }
+            let beforeEpoch = try before.map { try SearchTimeParser.epochSeconds($0, now: now) }
+            if let sinceEpoch, let beforeEpoch, sinceEpoch > beforeEpoch {
+                throw ValidationError("--since must not be after --before.")
+            }
         }
 
         var route: CommandRoute {
             .scopedSearch {
+                let now = Date()
+                let requestedDomains = try domainOption.domains
+                let sinceEpoch = try since.map { try SearchTimeParser.epochSeconds($0, now: now) }
+                let beforeEpoch = try before.map { try SearchTimeParser.epochSeconds($0, now: now) }
+                let scopeToken = ScopeToken.fromEnvironment()
+                if !noSync {
+                    try await Self.autoSyncIfStale(
+                        requestedDomains: requestedDomains, account: account, scopeToken: scopeToken, now: now
+                    )
+                }
                 let sources = SearchHostSources()
                 let service = SemanticIndexQueryService(
                     embedQuery: { try await MLBridge.embedTexts([$0]) },
@@ -73,41 +95,82 @@ struct SearchCLI: ParsableCommand {
                 )
                 return try renderPage(try await service.search(
                     query: query,
-                    requestedDomains: try domainOption.domains,
+                    requestedDomains: requestedDomains,
                     requestedAccount: account,
+                    since: sinceEpoch,
+                    before: beforeEpoch,
                     limit: limit,
-                    scopeToken: ScopeToken.fromEnvironment(),
+                    scopeToken: scopeToken,
+                    now: Date(),
                     staleAfterHours: try SearchSettings.staleAfterHours()
                 ))
             }
         }
+
+        private static func autoSyncIfStale(
+            requestedDomains: [SearchDomainKind]?,
+            account: String?,
+            scopeToken: String?,
+            now: Date
+        ) async throws {
+            let maxAge = try SearchSettings.autoSyncAfterMinutes()
+            let indexURL = SemanticIndexDatabase.defaultURL()
+            let slices = try SemanticIndexScope.resolve(
+                requestedDomains: requestedDomains,
+                defaultDomains: SearchDomainKind.allCases,
+                requestedAccount: account,
+                caller: SemanticIndexCaller(scopeToken: scopeToken)
+            )
+            let targetDomains: [SearchDomainKind]
+            if requestedDomains == nil {
+                let initialized = Set(try SemanticIndexDatabase.syncedDomains(at: indexURL))
+                targetDomains = slices.map(\.domain).filter(initialized.contains)
+            } else {
+                targetDomains = slices.map(\.domain)
+            }
+            guard !targetDomains.isEmpty, try SemanticIndexDatabase.needsAutoSync(
+                domains: targetDomains, account: account, at: indexURL, now: now, maxAgeMinutes: maxAge
+            ) else { return }
+            _ = try? await SearchCLI.sync(
+                domains: requestedDomains ?? targetDomains, account: account, rebuildFirst: false,
+                includeMedia: false, repairIncomplete: false
+            )
+        }
     }
 
     static func sync(
-        domains: [SearchDomainKind]?, account: String?, rebuildFirst: Bool, includeMedia: Bool
+        domains: [SearchDomainKind]?, account: String?, rebuildFirst: Bool, includeMedia: Bool,
+        repairIncomplete: Bool = true
     ) async throws -> SearchIndexStatus {
         let sources = SearchHostSources()
         let scopeToken = ScopeToken.fromEnvironment()
         let staleAfterHours = try SearchSettings.staleAfterHours()
+        let indexURL = SemanticIndexDatabase.defaultURL()
+        let syncNow = Date()
         let status = try await SemanticIndexSyncService(
-            fetchDocuments: { try await sources.documents(in: $0, account: $1) },
+            databaseURL: indexURL,
+            planSlice: { domain, sliceAccount in
+                try await sources.planSlice(
+                    in: domain, account: sliceAccount, indexURL: indexURL, rebuildFirst: rebuildFirst,
+                    repairIncomplete: repairIncomplete, now: syncNow
+                )
+            },
             embedTexts: { try await MLBridge.embedTexts($0) }
         ).sync(
             requestedDomains: domains,
             requestedAccount: account,
             scopeToken: scopeToken,
             rebuildFirst: rebuildFirst,
+            now: syncNow,
             staleAfterHours: staleAfterHours
         )
         guard includeMedia else { return status }
         try await syncMedia(domains: domains, account: account, scopeToken: scopeToken, sources: sources)
         return try SemanticIndexDatabase.inspectStatus(
-            at: SemanticIndexDatabase.defaultURL(), now: Date(), staleAfterHours: staleAfterHours
+            at: indexURL, now: Date(), staleAfterHours: staleAfterHours
         )
     }
 
-    /// `--include-media`: embeds Voice Memos audio and Media Asset previews of the synced domains the caller may
-    /// read, so a recording with no transcript or a photo with no caption is still found by a text query.
     private static func syncMedia(
         domains: [SearchDomainKind]?, account: String?, scopeToken: String?, sources: SearchHostSources
     ) async throws {
@@ -141,7 +204,8 @@ struct SearchIndexCLI: ParsableCommand {
 
     static let includeMediaHelp: ArgumentHelp = """
     Also embed Voice Memos audio and Media Asset previews of the synced memos and photos domains, so items \
-    with no transcript or caption are found too. Downloads the EmbeddingGemma 2 Audio and Vision models once.
+    with no transcript or scene labels are found by pixels or audio too. Downloads the EmbeddingGemma 2 Audio \
+    and Vision models once.
     """
 
     struct Status: CobbleCommand {
@@ -152,7 +216,6 @@ struct SearchIndexCLI: ParsableCommand {
 
         var route: CommandRoute {
             .scopedSearch {
-                // A Scope Token sees counts for its own domains and accounts only.
                 let scope = try ScopeToken.fromEnvironment().map { token in
                     try SemanticIndexScope.resolve(
                         requestedDomains: nil, defaultDomains: SearchDomainKind.allCases,
@@ -169,7 +232,8 @@ struct SearchIndexCLI: ParsableCommand {
 
     struct Sync: CobbleCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Index new and changed items; mail, messages and memos unless --domain says otherwise."
+            abstract: "Index new and changed items and retry incomplete text across all seven permitted domains "
+                + "unless --domain says otherwise."
         )
         @OptionGroup var options: CobbleOptions
         @OptionGroup var domainOption: SearchCLI.DomainOption
@@ -186,7 +250,6 @@ struct SearchIndexCLI: ParsableCommand {
         }
     }
 
-    /// Owner-only: a plain local route, so a Scope Token cannot wipe the shared index.
     struct Rebuild: CobbleCommand {
         static let configuration = CommandConfiguration(
             abstract: "Delete the indexed vectors and build them again."
@@ -205,13 +268,48 @@ struct SearchIndexCLI: ParsableCommand {
     }
 }
 
-/// `ml.searchStaleAfterHours` in `~/.config/cobble/config.json`: how old a sync may be before search warns.
+/// Parses relative windows (`20m`, `12h`, `30d`, `2w`, `1y`) or ISO-8601 dates/timestamps for `--since` / `--before`.
+enum SearchTimeParser {
+    static func epochSeconds(_ raw: String, now: Date = Date()) throws -> Int64 {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let units: [Character: Double] = ["m": 60, "h": 3_600, "d": 86_400, "w": 604_800, "y": 365 * 86_400]
+        if let unit = trimmed.last.flatMap({ units[$0] }), let count = Int(trimmed.dropLast()), count > 0 {
+            return Int64(now.addingTimeInterval(-Double(count) * unit).timeIntervalSince1970)
+        }
+        if let date = SearchHostSources.parseDate(trimmed) {
+            return Int64(date.timeIntervalSince1970)
+        }
+        throw ValidationError(
+            "Time bound '\(raw)' must be a window such as 30d, 12h, or 2w, or an ISO-8601 date or timestamp."
+        )
+    }
+}
+
+/// `ml` settings in `~/.config/cobble/config.json` governing Semantic Index staleness and auto-sync.
 enum SearchSettings {
+    private struct Settings: Decodable {
+        let searchStaleAfterHours: Int?
+        let searchAutoSyncAfterMinutes: Int?
+        let searchExcludeConversations: [String]?
+    }
+
+    /// Conversation IDs or one-to-one Handles left out of the Semantic Index (agent threads, second numbers).
+    static func excludedConversations(config: SmithConfig? = nil) throws -> [String] {
+        try (config ?? SmithConfigLoader.load())
+            .domainConfig(Settings.self, for: "ml")?.searchExcludeConversations ?? []
+    }
+
     static func staleAfterHours(config: SmithConfig? = nil) throws -> Int {
-        struct Settings: Decodable { let searchStaleAfterHours: Int? }
         let configured = try (config ?? SmithConfigLoader.load())
             .domainConfig(Settings.self, for: "ml")?.searchStaleAfterHours
         guard let configured, configured > 0 else { return SemanticIndexDatabase.defaultStaleAfterHours }
         return configured
+    }
+
+    static func autoSyncAfterMinutes(config: SmithConfig? = nil) throws -> Int {
+        let configured = try (config ?? SmithConfigLoader.load())
+            .domainConfig(Settings.self, for: "ml")?.searchAutoSyncAfterMinutes
+        guard let configured else { return SemanticIndexDatabase.defaultAutoSyncAfterMinutes }
+        return max(0, configured)
     }
 }

@@ -6,13 +6,13 @@ import Testing
 
 @Suite("Semantic Index incremental sync")
 struct SemanticIndexSyncTests {
-    @Test("A repeat sync embeds only changed items, in batches of at most 32, and tombstones vanished ones")
+    @Test("A repeat sync embeds only changed items, in batches of at most 128, and tombstones vanished ones")
     func repeatSyncEmbedsOnlyChangesAndTombstonesVanishedItems() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("cbl-sync-\(UUID().uuidString.prefix(8))", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let indexURL = dir.appendingPathComponent("semantic-index.sqlite")
-        let source = Recorder(memos: (1...40).map { "memo-\($0)" })
+        let source = Recorder(memos: (1...140).map { "memo-\($0)" })
         let service = SemanticIndexSyncService(
             databaseURL: indexURL,
             fetchDocuments: { _, _ in source.documents() },
@@ -27,21 +27,21 @@ struct SemanticIndexSyncTests {
         )
 
         let first = try await service.sync(requestedDomains: [.memos])
-        #expect(first.domainCounts == ["memos": 40])
-        #expect(first.totalVectors == 40)
+        #expect(first.domainCounts == ["memos": 140])
+        #expect(first.totalVectors == 140)
         #expect(first.vectorSpaceId == SemanticVectorSpace.id(modelRevision: "sample-model-rev1"))
-        #expect(source.batches() == [32, 8])
+        #expect(source.batches() == [128, 12])
 
         // Nothing changed: no text reaches the embedder again.
         _ = try await service.sync(requestedDomains: [.memos])
-        #expect(source.batches() == [32, 8])
+        #expect(source.batches() == [128, 12])
 
         // One recording changes and one disappears from the source.
-        source.change(edited: "memo-1", removed: "memo-40")
+        source.change(edited: "memo-1", removed: "memo-140")
         let third = try await service.sync(requestedDomains: [.memos])
-        #expect(source.batches() == [32, 8, 1])
-        #expect(third.domainCounts == ["memos": 39])
-        #expect(third.totalVectors == 39)
+        #expect(source.batches() == [128, 12, 1])
+        #expect(third.domainCounts == ["memos": 139])
+        #expect(third.totalVectors == 139)
         #expect(third.syncedAt != nil)
     }
 

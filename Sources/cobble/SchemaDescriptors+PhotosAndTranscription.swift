@@ -51,6 +51,14 @@ extension SchemaCatalog {
         SchemaBuilder.object(properties: [
             "searchStaleAfterHours": SchemaBuilder.integer(
                 "Hours after the last Semantic Index sync before cobble search warns (default 24)."
+            ),
+            "searchAutoSyncAfterMinutes": SchemaBuilder.integer(
+                "Minutes after the last sync before cobble search runs an incremental sync (default 15; 0 disables)."
+            ),
+            "searchExcludeConversations": SchemaBuilder.array(
+                items: SchemaBuilder.string("A Conversation ID, or the Handle of a one-to-one Conversation."),
+                description: "Conversations left out of the Semantic Index, such as agent threads. Self-chats are "
+                    + "always left out."
             )
         ])
     }
@@ -68,6 +76,8 @@ extension SchemaCatalog {
                         "account": SchemaBuilder.string("Account the item belongs to, such as a Mail Account alias."),
                         "id": SchemaBuilder.string("The item's ID in its own domain."),
                         "score": SchemaBuilder.number("Similarity to the query; higher is closer."),
+                        "spanStart": SchemaBuilder.string("ISO-8601 start of the matched time slice, when sliced."),
+                        "spanEnd": SchemaBuilder.string("ISO-8601 end of the matched time slice, when sliced."),
                         "item": SchemaBuilder.anyObject()
                     ],
                     required: ["domain", "id", "score", "item"],

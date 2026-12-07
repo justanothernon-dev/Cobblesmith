@@ -250,7 +250,9 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleSemanticIndexTests",
-        dependencies: ["SmithCore", "SmithSQLite", "SmithMLContract", "CobbleSemanticIndex", "SmithTestSupport"],
+        dependencies: [
+            "cobble", "SmithCore", "SmithSQLite", "SmithMLContract", "CobbleSemanticIndex", "SmithTestSupport"
+        ],
         plugins: lint
     ),
     .testTarget(

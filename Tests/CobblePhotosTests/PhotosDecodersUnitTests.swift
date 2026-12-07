@@ -22,16 +22,22 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
             BEGIN IMMEDIATE;
             INSERT INTO assets VALUES (1, \(first), \(second));
             INSERT INTO groups (rowid, category, content_string) VALUES
-            (1, 1500, 'Telescope' || char(0)), (2, 1510, 'Night Sky'), (3, 1520, 'Summit Tower');
-            INSERT INTO ga (groupid, assetid) VALUES (1, 1), (2, 1), (3, 1);
+            (1, 1500, 'Telescope' || char(0)), (2, 1510, 'Night Sky'), (3, 1520, 'Summit Tower'),
+            (4, 1203, 'CONFIRMATION XJ94K2'), (5, 2800, 'Receipt');
+            INSERT INTO ga (groupid, assetid) VALUES (1, 1), (2, 1), (3, 1), (4, 1), (5, 1);
             COMMIT;
             """)
         let service = Stage2DecoderSupport.makeService(home: root)
         let detail = try service.get(id: uuid, libraryPath: library.path)
         #expect((detail.outcome.warnings ?? []).isEmpty)
         #expect(detail.results.first?.searchLabels == PhotoSearchLabels(
-            labels: ["Telescope"], richLabels: ["Night Sky"], landmarks: ["Summit Tower"]
+            labels: ["Telescope"], richLabels: ["Night Sky"], landmarks: ["Summit Tower"],
+            detectedText: ["CONFIRMATION XJ94K2"], documentTypes: ["Receipt"]
         ))
+        let enriched = try service.query(PhotosQueryRequest(
+            libraryPath: library.path, includeSearchLabels: true, view: .full
+        ))
+        #expect(enriched.results.first?.searchLabels?.detectedText == ["CONFIRMATION XJ94K2"])
         let query = try service.query(PhotosQueryRequest(libraryPath: library.path, label: "telescope"))
         #expect(query.results.map(\.id) == [uuid])
     }
@@ -48,18 +54,27 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
                 LEOLexeme(lexemeID: 10, category: 4000, content: "Sailboat"),
                 LEOLexeme(lexemeID: 20, category: 4010, content: "Tall Ship"),
                 LEOLexeme(lexemeID: 30, category: 4020, content: "South Pier"),
-                LEOLexeme(lexemeID: 40, category: 4000, content: "PGPlacePierSearchableText")
+                LEOLexeme(lexemeID: 40, category: 4000, content: "PGPlacePierSearchableText"),
+                LEOLexeme(lexemeID: 50, category: 4120, content: "INVOICE 482"),
+                LEOLexeme(lexemeID: 60, category: 4080, content: "Document")
             ],
             items: ids.dropFirst().map {
-                let lexemes = SyntheticSearchAndPlaceGenerator.packLexemeIDs([10, 20, 30, 40], trailingExtraByte: 1)
+                let lexemes = SyntheticSearchAndPlaceGenerator.packLexemeIDs(
+                    [10, 20, 30, 40, 50, 60], trailingExtraByte: 1
+                )
                 return ($0.lowercased(), lexemes)
             }
         )
         let service = Stage2DecoderSupport.makeService(home: root)
         let detail = try service.get(id: ids[1], libraryPath: library.path)
         #expect(detail.results.first?.searchLabels == PhotoSearchLabels(
-            labels: ["Sailboat"], richLabels: ["Tall Ship"], landmarks: ["South Pier"]
+            labels: ["Sailboat"], richLabels: ["Tall Ship"], landmarks: ["South Pier"],
+            detectedText: ["INVOICE 482"], documentTypes: ["Document"]
         ))
+        let enriched = try service.query(PhotosQueryRequest(
+            libraryPath: library.path, limit: 2, includeSearchLabels: true
+        ))
+        #expect(enriched.results.contains { $0.searchLabels?.detectedText == ["INVOICE 482"] })
         var cursor: String?
         for expected in ids.dropFirst() {
             let output = try service.query(PhotosQueryRequest(

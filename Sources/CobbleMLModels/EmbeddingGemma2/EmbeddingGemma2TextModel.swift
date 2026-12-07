@@ -29,13 +29,17 @@ final class EmbeddingGemma2TextModel: Sendable {
     private let models: [Int: MLModel]
     private let packModel: MLModel
     private let table: Data
-    private let embedScale = Float(hiddenSize).squareRoot()
+    private let scaledBF16Table: [Float16]
 
     private init(tokenizer: EmbeddingGemma2Tokenizer, models: [Int: MLModel], packModel: MLModel, table: Data) {
         self.tokenizer = tokenizer
         self.models = models
         self.packModel = packModel
         self.table = table
+        let scale = Float(Self.hiddenSize).squareRoot()
+        self.scaledBF16Table = (0...Int(UInt16.max)).map { bits in
+            Float16(Float(bitPattern: UInt32(bits) << 16) * scale)
+        }
     }
 
     /// Loads `EmbeddingGemma2Text.mlmodelc`, `embeddings.bf16`, and `tokenizer.json` from `directory`.
@@ -74,30 +78,6 @@ final class EmbeddingGemma2TextModel: Sendable {
         return EmbeddingGemma2TextModel(
             tokenizer: tokenizer, models: models, packModel: try await function("pack_256"), table: table
         )
-    }
-
-    /// Groups token sequences into model calls: texts that fit share a 256-token `pack_256` call, up to
-    /// eight per call, and each longer text gets a call of its own.
-    static func plan(tokenCounts: [Int]) -> [Job] {
-        var bins: [[Int]] = []
-        var singles: [Int] = []
-        var current: [Int] = []
-        var used = 0
-        for (index, count) in tokenCounts.enumerated() {
-            guard count <= packLength else {
-                singles.append(index)
-                continue
-            }
-            if used + count > packLength || current.count == packSlots {
-                bins.append(current)
-                current = []
-                used = 0
-            }
-            current.append(index)
-            used += count
-        }
-        if !current.isEmpty { bins.append(current) }
-        return bins.map { Job(indices: $0, packed: true) } + singles.map { Job(indices: [$0], packed: false) }
     }
 
     /// One vector per token sequence, in order. Each sequence holds at most `maxLength` ids.
@@ -253,27 +233,95 @@ final class EmbeddingGemma2TextModel: Sendable {
         return Self.floats(of: vector, from: 0)
     }
 
-    /// Token rows (bf16 → × √512 → fp16) for `ids`, written contiguously at `destination`.
+    /// Token rows (bf16 → × √512 → fp16) for `ids`, written contiguously at `destination` via the 128 KB exact LUT.
     private func writeEmbeddings(_ ids: [Int32], to destination: UnsafeMutablePointer<Float16>) {
+        guard !ids.isEmpty else { return }
         let rows = table.count / (Self.hiddenSize * 2)
         table.withUnsafeBytes { raw in
             let bf16 = raw.bindMemory(to: UInt16.self)
-            for (position, id) in ids.enumerated() {
-                let row = min(max(Int(id), 0), rows - 1) * Self.hiddenSize
-                let target = destination + position * Self.hiddenSize
-                for column in 0..<Self.hiddenSize {
-                    target[column] = Float16(Float(bitPattern: UInt32(bf16[row + column]) << 16) * embedScale)
+            scaledBF16Table.withUnsafeBufferPointer { lut in
+                guard let lutBase = lut.baseAddress, let tableBase = bf16.baseAddress else { return }
+                var previousID: Int32?
+                for (position, id) in ids.enumerated() {
+                    let target = destination + position * Self.hiddenSize
+                    if previousID == id, position > 0 {
+                        target.update(from: destination + (position - 1) * Self.hiddenSize, count: Self.hiddenSize)
+                        continue
+                    }
+                    previousID = id
+                    let source = tableBase + min(max(Int(id), 0), rows - 1) * Self.hiddenSize
+                    for column in 0..<Self.hiddenSize {
+                        target[column] = lutBase[Int(source[column])]
+                    }
                 }
             }
         }
     }
 
-    private static func array(_ shape: [Int]) throws -> MLMultiArray {
+}
+
+extension EmbeddingGemma2TextModel {
+    private struct PackBin {
+        var used: Int
+        var indices: [Int]
+    }
+
+    /// Groups token sequences into model calls using best-fit decreasing packing: multiple `<= 256`-token texts
+    /// share one `pack_256` call (up to eight per call), while lone or `> 256`-token texts use `embed_<length>`.
+    static func plan(tokenCounts: [Int]) -> [Job] {
+        var packCandidates: [(index: Int, count: Int)] = []
+        var singles: [Int] = []
+        for (index, count) in tokenCounts.enumerated() {
+            if count <= packLength {
+                packCandidates.append((index, max(0, count)))
+            } else {
+                singles.append(index)
+            }
+        }
+        packCandidates.sort { lhs, rhs in
+            lhs.count != rhs.count ? lhs.count > rhs.count : lhs.index < rhs.index
+        }
+        let bins = bestFitBins(for: packCandidates)
+        var packedJobs: [Job] = []
+        for bin in bins {
+            if bin.indices.count >= 2 {
+                packedJobs.append(Job(indices: bin.indices, packed: true))
+            } else if let lone = bin.indices.first {
+                singles.append(lone)
+            }
+        }
+        singles.sort()
+        return packedJobs + singles.map { Job(indices: [$0], packed: false) }
+    }
+
+    private static func bestFitBins(for candidates: [(index: Int, count: Int)]) -> [PackBin] {
+        var bins: [PackBin] = []
+        for candidate in candidates {
+            var bestBin: Int?
+            var tightestRemaining = Int.max
+            for (binIndex, bin) in bins.enumerated() where bin.indices.count < packSlots {
+                let remaining = packLength - (bin.used + candidate.count)
+                if remaining >= 0, remaining < tightestRemaining {
+                    tightestRemaining = remaining
+                    bestBin = binIndex
+                }
+            }
+            if let bestBin {
+                bins[bestBin].used += candidate.count
+                bins[bestBin].indices.append(candidate.index)
+            } else {
+                bins.append(PackBin(used: candidate.count, indices: [candidate.index]))
+            }
+        }
+        return bins
+    }
+
+    fileprivate static func array(_ shape: [Int]) throws -> MLMultiArray {
         try MLMultiArray(shape: shape.map { NSNumber(value: $0) }, dataType: .float16)
     }
 
     /// `dimension` values starting at `start`, whether the model answered in fp16 or fp32.
-    private static func floats(of array: MLMultiArray, from start: Int) -> [Float] {
+    fileprivate static func floats(of array: MLMultiArray, from start: Int) -> [Float] {
         if array.dataType == .float16 {
             let pointer = array.dataPointer.assumingMemoryBound(to: Float16.self)
             return (0..<dimension).map { Float(pointer[start + $0]) }
@@ -282,7 +330,7 @@ final class EmbeddingGemma2TextModel: Sendable {
         return Array(UnsafeBufferPointer(start: pointer + start, count: dimension))
     }
 
-    private static func invalidAsset(_ reason: String) -> SmithError {
+    fileprivate static func invalidAsset(_ reason: String) -> SmithError {
         SmithError(
             code: "model_asset_invalid",
             message: "Invalid EmbeddingGemma 2 asset: \(reason).",
@@ -291,7 +339,7 @@ final class EmbeddingGemma2TextModel: Sendable {
         )
     }
 
-    private static func predictionFailed(_ reason: String) -> SmithError {
+    fileprivate static func predictionFailed(_ reason: String) -> SmithError {
         SmithError(
             code: "embedding_failed",
             message: "EmbeddingGemma 2 Text could not embed this batch: \(reason).",

@@ -43,6 +43,11 @@ struct MailPredicate {
         bindings.append(contentsOf: values)
     }
 
+    mutating func constrainValues(_ clause: String, _ values: [SmithSQLiteValue]) {
+        clauses.append(clause)
+        bindings.append(contentsOf: values)
+    }
+
     private mutating func appendMetadata(_ filter: MailSearchQuery.Filter) {
         switch filter {
         case let .read(read): clauses.append(read ? "(m.flags & 1) != 0" : "(m.flags & 1) = 0")

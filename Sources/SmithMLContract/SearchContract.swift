@@ -9,9 +9,12 @@ public enum SearchDomainKind: String, Codable, Sendable, Equatable, CaseIterable
     case messages
     case memos
     case photos
+    case calendar
+    case reminders
+    case contacts
 
-    /// Text-first domains indexed by default when `--domain` is omitted (`photos` stays opt-in).
-    public static let defaultSyncDomains: [Self] = [.mail, .messages, .memos]
+    /// Domains indexed by default when `--domain` is omitted.
+    public static let defaultSyncDomains: [Self] = Self.allCases
 }
 
 /// Canonical prefixes and vector space naming for `EmbeddingGemma 2` Text in the Semantic Index.
@@ -80,13 +83,25 @@ package struct SearchResultItem: Codable, Sendable, Equatable {
     package let account: String?
     package let id: String
     package let score: Double
+    package let spanStart: String?
+    package let spanEnd: String?
     package let item: JSONValue
 
-    package init(domain: String, account: String? = nil, id: String, score: Double, item: JSONValue) {
+    package init(
+        domain: String,
+        account: String? = nil,
+        id: String,
+        score: Double,
+        spanStart: String? = nil,
+        spanEnd: String? = nil,
+        item: JSONValue
+    ) {
         self.domain = domain
         self.account = account
         self.id = id
         self.score = score
+        self.spanStart = spanStart
+        self.spanEnd = spanEnd
         self.item = item
     }
 }

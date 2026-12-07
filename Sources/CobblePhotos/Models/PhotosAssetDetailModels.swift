@@ -188,16 +188,17 @@ public struct PhotoPlaceInfo: Sendable, Equatable {
     }
 }
 
-/// Search-index scene and landmark labels read from `psi.sqlite` (macOS 26) or `leo.sqlite` (macOS 27).
+/// Search-index scene, landmark, document-type, and Live Text OCR labels from `psi.sqlite` or `leo.sqlite`.
 public struct PhotoSearchLabels: Sendable, Equatable {
-    public let labels: [String]
-    public let richLabels: [String]
-    public let landmarks: [String]
+    public let labels: [String], richLabels: [String], landmarks: [String]
+    public let detectedText: [String], documentTypes: [String]
 
-    public init(labels: [String] = [], richLabels: [String] = [], landmarks: [String] = []) {
-        self.labels = labels
-        self.richLabels = richLabels
-        self.landmarks = landmarks
+    public init(
+        labels: [String] = [], richLabels: [String] = [], landmarks: [String] = [],
+        detectedText: [String] = [], documentTypes: [String] = []
+    ) {
+        self.labels = labels; self.richLabels = richLabels; self.landmarks = landmarks
+        self.detectedText = detectedText; self.documentTypes = documentTypes
     }
 }
 

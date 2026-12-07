@@ -9,7 +9,7 @@ import Testing
 
 @Suite("Privacy-Preserving Cross-Domain Semantic Index Acceptance")
 struct SemanticIndexAcceptanceTests {
-    @Test("S-09: zero plaintext stored on disk, 0600 backup-excluded file, and text-first default sync")
+    @Test("S-09: zero plaintext stored on disk, 0600 backup-excluded file, and 7-domain default sync")
     func zeroPlaintextPermissionsAndDefaultSyncDomains() async throws {
         let fixture = try Self.makeFixtureDirectory()
         defer { try? FileManager.default.removeItem(at: fixture.dir) }
@@ -18,9 +18,8 @@ struct SemanticIndexAcceptanceTests {
         let syncService = Self.makeCanarySyncService(indexURL: fixture.indexURL, syncedDomains: syncedDomains)
         let status = try await syncService.sync(now: fixture.syncTime)
         #expect(status.present)
-        #expect(status.totalVectors == 3)
-        #expect(Set(syncedDomains.snapshot()) == Set([.mail, .messages, .memos]))
-        #expect(!syncedDomains.snapshot().contains(.photos))
+        #expect(status.totalVectors == SearchDomainKind.allCases.count)
+        #expect(Set(syncedDomains.snapshot()) == Set(SearchDomainKind.allCases))
 
         var statInfo = stat()
         #expect(stat(fixture.indexURL.path, &statInfo) == 0)
@@ -199,7 +198,10 @@ extension SemanticIndexAcceptanceTests {
         "CANARY-MAIL-ALPHA-8472910-SECRET-RECEIPT",
         "CANARY-MSG-BRAVO-5920184-PRIVATE-TURN",
         "CANARY-MEMO-CHARLIE-3104829-VOICE-TRANSCRIPT",
-        "CANARY-PHOTO-DELTA-7619203-SCENE-CAPTION"
+        "CANARY-PHOTO-DELTA-7619203-SCENE-CAPTION",
+        "CANARY-CALENDAR-ECHO-9102834-AGENDA-NOTES",
+        "CANARY-REMINDER-FOXTROT-4510928-TASK-NOTES",
+        "CANARY-CONTACT-GOLF-6728190-CARD-NOTES"
     ]
 
     fileprivate static var testRegistry: DomainRegistry {
@@ -207,7 +209,10 @@ extension SemanticIndexAcceptanceTests {
             DomainDescriptor(id: "mail", requiresScopedAccounts: true),
             DomainDescriptor(id: "messages"),
             DomainDescriptor(id: "memos"),
-            DomainDescriptor(id: "photos")
+            DomainDescriptor(id: "photos"),
+            DomainDescriptor(id: "calendar"),
+            DomainDescriptor(id: "reminders"),
+            DomainDescriptor(id: "contacts")
         ])
     }
 
@@ -291,6 +296,21 @@ extension SemanticIndexAcceptanceTests {
             return [SemanticSourceDocument(
                 domain: .photos, sourceID: "asset-404",
                 updatedAt: 1_796_640_300, title: "Receipt Photo", text: Self.canaryMarkers[3]
+            )]
+        case .calendar:
+            return [SemanticSourceDocument(
+                domain: .calendar, sourceID: "event-505",
+                updatedAt: 1_796_640_400, title: "Roof Inspection", text: Self.canaryMarkers[4]
+            )]
+        case .reminders:
+            return [SemanticSourceDocument(
+                domain: .reminders, sourceID: "rem-606",
+                updatedAt: 1_796_640_500, title: "Buy Adapter", text: Self.canaryMarkers[5]
+            )]
+        case .contacts:
+            return [SemanticSourceDocument(
+                domain: .contacts, sourceID: "card-707",
+                updatedAt: 1_796_640_600, title: "Jordan Chen", text: Self.canaryMarkers[6]
             )]
         }
     }

@@ -224,6 +224,10 @@ public struct PhotoAssetSummary: Codable, Sendable, Equatable, Identifiable {
     public let location: PhotoCoordinate?
     public let scope: PhotoAssetScope
     public let originalFileSize: Int64?
+    public var albums: [String] = []
+    public var persons: [String] = []
+    public var place: PhotoPlaceInfo?
+    public var searchLabels: PhotoSearchLabels?
     /// Detail level used when encoding; `summary` omits `uti`, `keywords`, `rating`, `isHidden`,
     /// `burstCount` and `location`.
     public var view: OutputView = .summary
@@ -231,7 +235,7 @@ public struct PhotoAssetSummary: Codable, Sendable, Equatable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, filename, originalFilename, mediaKind, uti, subtypes, creationDate, width, height, duration
         case title, caption, keywords, rating, isFavorite, isHidden, isEdited, isBurst, burstCount, location
-        case scope, originalFileSize
+        case scope, originalFileSize, albums, persons, place, searchLabels
     }
 
     public init(
@@ -313,6 +317,10 @@ extension PhotoAssetSummary {
         location = try fields.decodeIfPresent(PhotoCoordinate.self, forKey: .location)
         scope = try fields.decodeIfPresent(PhotoAssetScope.self, forKey: .scope) ?? .personal
         originalFileSize = try fields.decodeIfPresent(Int64.self, forKey: .originalFileSize)
+        albums = try fields.decodeIfPresent([String].self, forKey: .albums) ?? []
+        persons = try fields.decodeIfPresent([String].self, forKey: .persons) ?? []
+        place = try fields.decodeIfPresent(PhotoPlaceInfo.self, forKey: .place)
+        searchLabels = try fields.decodeIfPresent(PhotoSearchLabels.self, forKey: .searchLabels)
         view = uti != nil || location != nil || !keywords.isEmpty ? .full : .summary
     }
 
@@ -336,6 +344,7 @@ extension PhotoAssetSummary {
         if isBurst { try fields.encode(true, forKey: .isBurst) }
         if scope != .personal { try fields.encode(scope, forKey: .scope) }
         try fields.encodeIfPresent(originalFileSize, forKey: .originalFileSize)
+        try encodeEnrichment(to: &fields)
         guard view == .full else { return }
         try fields.encodeIfPresent(nonEmpty(uti), forKey: .uti)
         if !keywords.isEmpty { try fields.encode(keywords, forKey: .keywords) }
@@ -343,6 +352,13 @@ extension PhotoAssetSummary {
         if isHidden { try fields.encode(true, forKey: .isHidden) }
         try fields.encodeIfPresent(burstCount, forKey: .burstCount)
         try fields.encodeIfPresent(location, forKey: .location)
+    }
+
+    private func encodeEnrichment(to fields: inout KeyedEncodingContainer<CodingKeys>) throws {
+        if !albums.isEmpty { try fields.encode(albums, forKey: .albums) }
+        if !persons.isEmpty { try fields.encode(persons, forKey: .persons) }
+        try fields.encodeIfPresent(place, forKey: .place)
+        if let searchLabels, !searchLabels.isEmpty { try fields.encode(searchLabels, forKey: .searchLabels) }
     }
 
     init(row: PhotoSQLRow) throws {
@@ -375,24 +391,6 @@ extension PhotoAssetSummary {
             isBurst: row.string("ZAVALANCHEUUID") != nil, burstCount: row.integer("burstCount"),
             location: PhotosModelConstants.coordinate(row), scope: scope,
             originalFileSize: row.integer64("ZORIGINALFILESIZE")
-        )
-    }
-}
-
-extension PhotoAssetDetail {
-    init(row: PhotoSQLRow, albumPaths: [String], burstMembers: [String]) throws {
-        let asset = try PhotoAssetSummary(row: row)
-        self.init(
-            id: asset.id, filename: asset.filename, originalFilename: asset.originalFilename,
-            mediaKind: asset.mediaKind, uti: asset.uti, subtypes: asset.subtypes, creationDate: asset.creationDate,
-            modificationDate: row.date("ZMODIFICATIONDATE"), addedDate: row.date("ZADDEDDATE"),
-            timezoneName: row.string("ZTIMEZONENAME"), timezoneOffsetSeconds: row.integer("ZTIMEZONEOFFSET"),
-            width: asset.width, height: asset.height, orientation: row.integer("ZORIENTATION"),
-            duration: asset.duration, title: asset.title, caption: asset.caption, keywords: asset.keywords,
-            rating: asset.rating,
-            isFavorite: asset.isFavorite, isHidden: asset.isHidden, isEdited: asset.isEdited, location: asset.location,
-            albums: albumPaths, burstId: row.string("ZAVALANCHEUUID"),
-            isBurstPick: asset.isBurst && row.integer("isPick") == 1, burstMemberIds: burstMembers
         )
     }
 }
