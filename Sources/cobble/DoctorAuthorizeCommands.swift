@@ -1,5 +1,6 @@
 import ArgumentParser
 import CobbleCalendar
+import CobbleSemanticIndex
 import SmithCore
 import SmithIdentity
 import SmithMLContract
@@ -25,10 +26,17 @@ struct Doctor: CobbleCommand {
         // and a dormant listener stays asleep.
         let mlRuntime = await MLBridge.observe()
         let mlListener = await MLBridge.listenerAgent().doctorListener()
+        // The Semantic Index is read through a read-only snapshot; an unreadable file reports presence only.
+        let semanticIndex = (try? SemanticIndexDatabase.inspectStatus()).map {
+            DoctorMLReport.SemanticIndex(present: $0.present, syncedAt: $0.syncedAt, vectorSpaceId: $0.vectorSpaceId)
+        }
         let report = try DoctorService(
             environment: environment,
             registry: .shared
-        ).evaluate(executionMode: executionMode, view: view, mlRuntime: mlRuntime, mlListener: mlListener)
+        ).evaluate(
+            executionMode: executionMode, view: view, mlRuntime: mlRuntime, mlListener: mlListener,
+            mlSemanticIndex: semanticIndex
+        )
         return try renderSingleton(report)
     }
 }

@@ -135,9 +135,11 @@ public struct DoctorMLReport: Codable, Sendable, Equatable {
     }
 
     /// Reads only file presence under `home`: it never contacts launchd, the listener's socket, or the network.
-    /// `listener` is what the caller already learned from `inspectLiveListener`, reported as given.
+    /// `listener` is what the caller already learned from `inspectLiveListener`, and `semanticIndex` what it
+    /// read from the Semantic Index file; both are reported as given.
     public static func inspect(
-        observation: MLRuntimeObservation, home: URL = SmithPaths.homeDirectoryURL(), listener: Listener? = nil
+        observation: MLRuntimeObservation, home: URL = SmithPaths.homeDirectoryURL(), listener: Listener? = nil,
+        semanticIndex: SemanticIndex? = nil
     ) -> DoctorMLReport {
         let files = FileManager.default
         return DoctorMLReport(
@@ -145,7 +147,7 @@ public struct DoctorMLReport: Codable, Sendable, Equatable {
             listener: listener ?? Listener(
                 plistInstalled: files.fileExists(atPath: MLRuntimePaths.listenerPlistURL(home: home).path)
             ),
-            semanticIndex: SemanticIndex(
+            semanticIndex: semanticIndex ?? SemanticIndex(
                 present: files.fileExists(atPath: MLRuntimePaths.semanticIndexURL(home: home).path)
             )
         )

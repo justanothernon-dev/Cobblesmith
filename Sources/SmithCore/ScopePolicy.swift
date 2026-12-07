@@ -23,6 +23,27 @@ public struct ScopeEntry: Codable, Sendable, Equatable {
         self.createdAt = createdAt
         self.domains = domains
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case tokenSha256, createdAt, domains
+    }
+
+    /// A file written by a newer Cobblesmith may carry optional capability entries this build does not know.
+    /// An entry under `domains` that is not a domain rule (or is `null`) grants nothing and is skipped, so
+    /// the rules this build does understand keep working. `domains` itself must still be an object.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tokenSha256 = try container.decode(String.self, forKey: .tokenSha256)
+        createdAt = try container.decode(String.self, forKey: .createdAt)
+        let entries = try container.nestedContainer(keyedBy: DynamicCodingKey.self, forKey: .domains)
+        var rules: [String: ScopeDomainRule] = [:]
+        for key in entries.allKeys {
+            if let rule = try? entries.decode(ScopeDomainRule.self, forKey: key) {
+                rules[key.stringValue] = rule
+            }
+        }
+        domains = rules
+    }
 }
 
 /// Top-level JSON document stored at `~/.config/cobble/scopes.json` (`0600`).
