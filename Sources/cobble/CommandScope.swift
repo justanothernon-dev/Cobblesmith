@@ -19,8 +19,9 @@ enum CommandScope {
               let descriptor = descriptor(arguments, registry: registry) else { return nil }
         let route = command.route
         let level = route.scopeLevel ?? (route.lane(.default).isSerializedWrite ? "rw" : "r")
+        let account = route.delegatesAccountScopeToDomain ? nil : (route.scopeAccount ?? requestedAccount(arguments))
         return ScopeAccessRequest(domainId: descriptor.id, requiredLevel: level,
-                                  requestedAccount: route.scopeAccount ?? requestedAccount(arguments),
+                                  requestedAccount: account,
                                   allowAccountScopedEnumeration: route.allowsAccountScopedEnumeration)
     }
 

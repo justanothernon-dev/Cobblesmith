@@ -76,6 +76,8 @@ struct CommandRoute {
     /// The account an account-scoped domain is asked for, when the command resolves one itself.
     var scopeAccount: String?
     var allowsAccountScopedEnumeration = false
+    /// When true, the domain service normalizes account aliases and raw identifiers against `ScopeDomainRule`.
+    var delegatesAccountScopeToDomain = false
     /// Replaces the plain forward to the Permission Host when the caller must validate first or recover a
     /// lost receipt. Such a command renders its own failures, so the host reports them unrendered.
     var callerHandoff: ((CallerHandoff) async throws -> PermissionHostOneShotResult)?

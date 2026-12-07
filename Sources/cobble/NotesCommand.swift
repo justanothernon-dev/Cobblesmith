@@ -31,6 +31,7 @@ extension CommandRoute {
         route.lane = { _ in .concurrent }
         route.scopeAccount = nil
         route.allowsAccountScopedEnumeration = true
+        route.delegatesAccountScopeToDomain = true
         return route
     }
 }
