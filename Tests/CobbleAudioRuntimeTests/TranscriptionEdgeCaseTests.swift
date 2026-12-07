@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import SmithCore
+@testable import SmithCore
 @testable import CobbleAudioRuntime
 import CobbleVoiceMemos
 @testable import SmithMLContract
@@ -104,10 +104,10 @@ struct TranscriptionEdgeCaseTests {
         try Data("NEW-JSON".utf8).write(to: stagedFirst)
         let missingSecond = dir.appendingPathComponent(".cobble-export-missing.tmp")
         #expect(throws: (any Error).self) {
-            try TranscriptExportCommitter.commit([
-                TranscriptExportCommitter.StagedFile(temp: stagedFirst, destination: jsonTarget),
-                TranscriptExportCommitter.StagedFile(temp: missingSecond, destination: srtTarget)
-            ])
+            try SmithPublishedFile.commit([
+                .init(temp: stagedFirst, destination: jsonTarget),
+                .init(temp: missingSecond, destination: srtTarget)
+            ], overwrite: true, policy: TranscriptExporter.publication)
         }
         #expect(try String(contentsOf: jsonTarget, encoding: .utf8) == "ORIGINAL-JSON")
         #expect(try String(contentsOf: srtTarget, encoding: .utf8) == "ORIGINAL-SRT")
@@ -117,13 +117,15 @@ struct TranscriptionEdgeCaseTests {
         try Data("OLD-BACKUP".utf8).write(to: concurrentBackup)
         let foreignTemp = dir.appendingPathComponent(".foreign.tmp")
         try Data("CONCURRENT-WRITER".utf8).write(to: foreignTemp)
-        let staleIdentity = TranscriptExportCommitter.fileIdentity(of: jsonTarget)
+        let descriptor = try SmithPathSafety.openOutputDirectory(dir)
+        defer { close(descriptor) }
+        let target = SmithPublishedFile.Entry(url: jsonTarget, directory: descriptor)
+        let staleIdentity = try #require(target.info())
         _ = Darwin.rename(foreignTemp.path, jsonTarget.path)
-        try TranscriptExportCommitter.rollback([
-            TranscriptExportCommitter.CommittedFile(
-                destination: jsonTarget, backup: concurrentBackup, publishedIdentity: staleIdentity
-            )
-        ])
+        try SmithPublishedFile.rollback([
+            .init(destination: target, backup: .init(url: concurrentBackup, directory: descriptor),
+                  identity: staleIdentity)
+        ], policy: TranscriptExporter.publication)
         #expect(try String(contentsOf: jsonTarget, encoding: .utf8) == "CONCURRENT-WRITER")
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: dir.path)
             .filter { $0.hasPrefix(".cobble-") }
