@@ -34,6 +34,12 @@ public struct EngineConfiguration: Sendable, Equatable {
     }
 }
 
+/// An engine that takes the media file as it is and decodes it itself, such as the Model Listener. Its
+/// timestamps are already on the file's own timeline.
+public protocol FileTranscriptionEngine: TranscriptionEngine {
+    func transcribe(fileAt url: URL, configuration: EngineConfiguration) async throws -> RawTranscriptionOutput
+}
+
 /// Loads an on-device engine, enforces offline operation, and transcribes audio with optional speaker labels.
 public protocol TranscriptionEngine: Sendable {
     func prepare(configuration: EngineConfiguration) async throws

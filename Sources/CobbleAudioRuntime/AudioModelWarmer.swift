@@ -34,33 +34,10 @@ public enum AudioModelWarmer {
     }
 
     private static func warmTextToSpeech(offline: Bool) async throws {
-        #if MLAudioTTS
-        // FluidAudio's offline switch is process-wide; `warm` runs one family at a time.
-        let previousMode = ModelHub.offlineMode
-        ModelHub.offlineMode = offline
-        defer { ModelHub.offlineMode = previousMode }
-        do {
-            try await PocketTtsSmallManager(model: .phonon31m).initialize()
-        } catch DownloadError.networkDisabled, DownloadError.modelMissing {
-            throw notCached("Phonon 31m", family: .tts)
-        } catch {
-            throw SmithError(
-                code: "model_load_failed",
-                message: "Could not load Phonon 31m: \(error.localizedDescription)",
-                exitCode: .runtimeOrUncertainFailure
-            )
-        }
-        #else
-        throw SmithError(
-            code: "capability_not_built",
-            message: "This cobble-ml was built without text-to-speech, so it has no tts models to warm.",
-            exitCode: .usageError,
-            remediation: "Rebuild with: \(MLRuntimePaths.buildCommand) --traits MLAudioTTS"
-        )
-        #endif
+        try await SpeechSynthesisService().prepare(model: .standard, offline: offline)
     }
 
-    private static func notCached(_ modelName: String, family: ModelFamily) -> SmithError {
+    static func notCached(_ modelName: String, family: ModelFamily) -> SmithError {
         SmithError(
             code: "model_not_cached",
             message: "\(modelName) is not in the local model cache and downloads are disabled.",

@@ -68,11 +68,14 @@ struct Transcribe: CobbleCommand {
                     exitCode: .usageError
                 )
             }
-            let bridge = try await MLBridge.verified()
             let cwd = FileManager.default.currentDirectoryPath
             guard let memo else {
-                return try await bridge.forward(mlArguments(callerCwd: cwd) + ["--"] + files)
+                let arguments = mlArguments(callerCwd: cwd) + ["--"] + files
+                return try await MLBridge.transcriptionTransport {
+                    try await MLBridge.verified().forward(arguments)
+                }.transcribe(.files(files.map { URL(fileURLWithPath: $0) }), options: transcriptionOptions(cwd: cwd))
             }
+            let bridge = try await MLBridge.verified()
             // `--direct`: this process reads the Voice Memos library itself, so it stages the audio too.
             let staged = try await VoiceMemoStagingService(store: LiveTSRPVoiceMemosStore()).stage(matching: memo)
             return try await transcribe(staged, through: bridge, callerCwd: cwd)
@@ -97,17 +100,33 @@ struct Transcribe: CobbleCommand {
         return try renderPage(SmithPage(results: batch.items, hasBatchPartialFailure: batch.partialFailure))
     }
 
-    /// Hands a staged Voice Memo to `cobble-ml` and removes the staging directory whether or not it succeeds.
+    /// Hands a staged Voice Memo to the Model Listener or `cobble-ml` and removes the staging directory
+    /// whether or not it succeeds.
     private func transcribe(
         _ staged: StagedVoiceMemo, through bridge: MLBridge, callerCwd: String
     ) async throws -> PermissionHostOneShotResult {
         defer { Self.removeStagingDirectory(staged.tempDir) }
         var arguments = mlArguments(callerCwd: callerCwd)
         arguments += ["--memo-id", staged.memo.id, "--memo-title", staged.memo.title]
-        if let library = LiveTSRPVoiceMemosStore().recordingsDirectory {
+        let library = LiveTSRPVoiceMemosStore().recordingsDirectory
+        if let library {
             arguments += ["--protected-root", library.path]
         }
-        return try await bridge.forward(arguments + ["--", staged.stagedPath])
+        let forwarded = arguments + ["--", staged.stagedPath]
+        return try await MLBridge.transcriptionTransport { try await bridge.forward(forwarded) }.transcribe(
+            .resolved(
+                URL(fileURLWithPath: staged.stagedPath),
+                source: TranscriptionSourceLabel(memoId: staged.memo.id, title: staged.memo.title),
+                protectedRoots: library.map { [$0] } ?? []
+            ),
+            options: transcriptionOptions(cwd: callerCwd)
+        )
+    }
+
+    private func transcriptionOptions(cwd: String) -> TranscriptionOptions {
+        contract.transcriptionOptions(view: viewOptions.view ?? Self.defaultView) { path in
+            URL(fileURLWithPath: SmithPaths.resolvePath(path, relativeTo: cwd)).standardizedFileURL.path
+        }
     }
 
     private func mlArguments(callerCwd: String) -> [String] {

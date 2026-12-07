@@ -19,6 +19,8 @@ final class ListenerActivity: Sendable {
         let idle: Duration
         let embeddingsIdle: Duration?
         let servedModelID: String?
+        /// How long ago each audio model last served a request.
+        let audioIdle: [String: Duration]
     }
 
     private struct State {
@@ -26,6 +28,7 @@ final class ListenerActivity: Sendable {
         var lastActivity: ContinuousClock.Instant
         var lastEmbeddings: ContinuousClock.Instant?
         var servedModelID: String?
+        var lastAudioUse: [String: ContinuousClock.Instant] = [:]
     }
 
     private let startedAt = ContinuousClock.now
@@ -54,6 +57,10 @@ final class ListenerActivity: Sendable {
         }
     }
 
+    func recordAudio(modelID: String) {
+        state.withLock { $0.lastAudioUse[modelID] = .now }
+    }
+
     var inFlight: Int {
         state.withLock { $0.inFlight }
     }
@@ -75,7 +82,8 @@ final class ListenerActivity: Sendable {
                 uptime: now - startedAt,
                 idle: now - $0.lastActivity,
                 embeddingsIdle: $0.lastEmbeddings.map { now - $0 },
-                servedModelID: $0.servedModelID
+                servedModelID: $0.servedModelID,
+                audioIdle: $0.lastAudioUse.mapValues { now - $0 }
             )
         }
     }
@@ -145,8 +153,9 @@ public struct ListenerTranscribeInput: Sendable, Equatable {
     }
 }
 
-/// The Model Listener: a loopback-only HTTP server that takes text in and returns vectors, loads a model
-/// only when a request needs it, and stops itself once idle so it holds no memory between bursts.
+/// The Model Listener: a loopback-only HTTP server that takes text or audio bytes in and returns vectors,
+/// audio, or transcript JSON, loads a model only when a request needs it, and stops itself once idle so it
+/// holds no memory between bursts.
 public final class ModelListenerServer: Sendable {
     private typealias Connection = HTTP1Channel.Value
     private typealias Bind = @Sendable (
@@ -165,9 +174,12 @@ public final class ModelListenerServer: Sendable {
     private let embeddings: TextEmbeddingService
     private let isCompilingEmbeddings: @Sendable () async -> Bool
     private let cachedModelIDs: @Sendable () -> [String]
-    private let speechHandler: SpeechHandler?
-    private let transcribeHandler: TranscribeHandler?
+    private let speechHandler: SpeechHandler
+    private let transcribeHandler: TranscribeHandler
+    private let loadedAudioModelIDs: @Sendable () async -> [String]
 
+    /// A handler left `nil` is served by this process's own models: speech through the `MLAudioTTS` build's
+    /// synthesis service, transcription through warm Parakeet Ultra. Neither loads until a request needs it.
     public init(
         embeddings: TextEmbeddingService,
         configuration: ModelListenerConfiguration = .init(),
@@ -180,9 +192,10 @@ public final class ModelListenerServer: Sendable {
         self.embeddings = embeddings
         self.isCompilingEmbeddings = isCompilingEmbeddings
         self.cachedModelIDs = cachedModelIDs
-        self.speechHandler = speechHandler
-        self.transcribeHandler = transcribeHandler
-        _ = (self.speechHandler, self.transcribeHandler)
+        let live = LiveListenerAudio()
+        self.speechHandler = speechHandler ?? { try await live.speech($0) }
+        self.transcribeHandler = transcribeHandler ?? { try await live.transcribe($0) }
+        loadedAudioModelIDs = { await live.loadedModelIDs() }
     }
 
     /// Binds `127.0.0.1:<port>` and serves it; `0` picks a free port, reported on the handle. There is no
@@ -276,8 +289,9 @@ public final class ModelListenerServer: Sendable {
         let router = Router()
         ListenerRoutes(
             embeddings: embeddings, configuration: configuration, isCompilingEmbeddings: isCompilingEmbeddings,
-            cachedModelIDs: cachedModelIDs, activity: activity
+            cachedModelIDs: cachedModelIDs, loadedAudioModelIDs: loadedAudioModelIDs, activity: activity
         ).register(on: router)
+        AudioRoutes(speech: speechHandler, transcribe: transcribeHandler, activity: activity).register(on: router)
         let responder = router.buildResponder()
         let quiet = Logging.Logger(label: "\(CobbleMLModels.logSubsystem).request") { _ in SwiftLogNoOpLogHandler() }
 

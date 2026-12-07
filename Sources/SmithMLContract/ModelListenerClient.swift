@@ -35,6 +35,30 @@ public struct ModelListenerClient: Sendable {
         return health.commit
     }
 
+    /// The client for a listener that answers and was built from `expectedCommit`. `nil` means there is no
+    /// listener to use: none is installed, or its job file was never loaded, or it is gone. A listener from
+    /// another commit is refused.
+    public static func verified(baseURL: URL?, expectedCommit: String) async throws -> ModelListenerClient? {
+        guard let baseURL else { return nil }
+        let client = ModelListenerClient(baseURL: baseURL)
+        let commit: String
+        do {
+            commit = try await client.commit()
+        } catch is Unreachable {
+            return nil
+        }
+        guard commit == expectedCommit else {
+            throw SmithError(
+                code: "ml_version_mismatch",
+                message: "The Model Listener was built from commit \(commit), "
+                    + "but cobble was built from \(expectedCommit).",
+                exitCode: .usageError,
+                remediation: "Rebuild both from one checkout with scripts/install-macos.sh."
+            )
+        }
+        return client
+    }
+
     /// Whether `modelID` is compiled on disk, so embedding it needs no download.
     public func isCached(modelID: String) async throws -> Bool {
         let reply = try await send(path: "v1/models", timeout: 30)
@@ -75,19 +99,21 @@ public struct ModelListenerClient: Sendable {
         }
     }
 
-    private struct Reply {
+    struct Reply {
         let status: Int
         let body: Data
         let retryAfterSeconds: Int?
         let windowed: Bool
     }
 
-    private func send(path: String, body: Data? = nil, timeout: TimeInterval) async throws -> Reply {
+    func send(
+        path: String, body: Data? = nil, contentType: String = "application/json", timeout: TimeInterval
+    ) async throws -> Reply {
         var request = URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: timeout)
         if let body {
             request.httpMethod = "POST"
             request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
         do {
             let (data, response) = try await session.data(for: request)
@@ -104,12 +130,12 @@ public struct ModelListenerClient: Sendable {
     }
 
     /// The listener's own error code and message when it sent one.
-    private static func failure(_ reply: Reply, fallback: String) -> SmithError {
+    static func failure(_ reply: Reply, fallback: String) -> SmithError {
         let detail = (try? JSONDecoder().decode(ListenerErrorReply.self, from: reply.body))?.error
         return SmithError(
             code: detail?.code ?? "ml_listener_failed",
             message: detail?.message ?? "\(fallback) (HTTP \(reply.status))",
-            exitCode: reply.status == 400 ? .usageError : .runtimeOrUncertainFailure,
+            exitCode: [400, 413, 501].contains(reply.status) ? .usageError : .runtimeOrUncertainFailure,
             retrySafe: reply.status == 503
         )
     }
@@ -172,23 +198,11 @@ public struct EmbeddingsTransport: Sendable {
     }
 
     public func embed(texts: [String], offline: Bool = false) async throws -> EmbeddedTextBatch {
-        guard let listenerBaseURL else { return try await subprocess(texts, offline) }
-        let client = ModelListenerClient(baseURL: listenerBaseURL)
-        let commit: String
-        do {
-            commit = try await client.commit()
-        } catch is ModelListenerClient.Unreachable {
-            // A job file that was never loaded, or a listener that is gone: the one-shot path still works.
+        // Without a listener to use, the one-shot path still works.
+        guard let client = try await ModelListenerClient.verified(
+            baseURL: listenerBaseURL, expectedCommit: expectedCommit
+        ) else {
             return try await subprocess(texts, offline)
-        }
-        guard commit == expectedCommit else {
-            throw SmithError(
-                code: "ml_version_mismatch",
-                message: "The Model Listener was built from commit \(commit), "
-                    + "but cobble was built from \(expectedCommit).",
-                exitCode: .usageError,
-                remediation: "Rebuild both from one checkout with scripts/install-macos.sh."
-            )
         }
         // The listener downloads a missing model on demand, which an offline request must never cause.
         if offline, try await !client.isCached(modelID: embeddingModelID ?? "") {

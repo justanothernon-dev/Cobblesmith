@@ -123,7 +123,7 @@ struct ListenerModelList: Encodable {
     }
 }
 
-/// The listener's routes. Every one is compute-only: text in, vectors or status out.
+/// The listener's embedding and status routes. Every one is compute-only: text in, vectors or status out.
 struct ListenerRoutes: Sendable {
     /// Far above any real embedding batch, and small enough that a stray upload is refused early.
     static let maxBodyBytes = 8 * 1024 * 1024
@@ -133,6 +133,7 @@ struct ListenerRoutes: Sendable {
     let configuration: ModelListenerConfiguration
     let isCompilingEmbeddings: @Sendable () async -> Bool
     let cachedModelIDs: @Sendable () -> [String]
+    let loadedAudioModelIDs: @Sendable () async -> [String]
     let activity: ListenerActivity
 
     func register(on router: Router<BasicRequestContext>) {
@@ -179,10 +180,11 @@ struct ListenerRoutes: Sendable {
         return response
     }
 
-    private static func failure(for error: SmithError) -> ListenerFailure {
-        let status: HTTPResponse.Status = switch error.exitCode {
-        case .usageError: .badRequest
-        case .notFound: .notFound
+    static func failure(for error: SmithError) -> ListenerFailure {
+        let status: HTTPResponse.Status = switch (error.code, error.exitCode) {
+        case ("capability_not_built", _): .notImplemented
+        case (_, .usageError): .badRequest
+        case (_, .notFound): .notFound
         default: .internalServerError
         }
         return ListenerFailure(status: status, code: error.code, message: error.message)
@@ -193,6 +195,18 @@ struct ListenerRoutes: Sendable {
         let modelID = snapshot.servedModelID ?? ModelManifest.embeddingGemma2TextModelID
         let loaded = await embeddings.isLoaded
         let loading = await embeddings.isLoading
+        let embeddingModels = loaded ? [
+            ListenerHealth.LoadedModel(
+                id: modelID, computeUnits: "cpuAndNeuralEngine",
+                idleSeconds: Self.wholeSeconds(snapshot.embeddingsIdle ?? snapshot.uptime)
+            )
+        ] : []
+        let audioModels = await loadedAudioModelIDs().map {
+            ListenerHealth.LoadedModel(
+                id: $0, computeUnits: "cpuAndNeuralEngine",
+                idleSeconds: Self.wholeSeconds(snapshot.audioIdle[$0] ?? snapshot.uptime)
+            )
+        }
         return ListenerHealth(
             version: SmithCore.version,
             commit: SmithCore.buildCommit,
@@ -202,12 +216,7 @@ struct ListenerRoutes: Sendable {
             idleSecondsRemaining: max(0, Self.wholeSeconds(configuration.idleTimeout - snapshot.idle)),
             traits: AudioRuntimeCapabilities.traits,
             compilingModels: loading ? [modelID] : [],
-            loadedModels: loaded ? [
-                ListenerHealth.LoadedModel(
-                    id: modelID, computeUnits: "cpuAndNeuralEngine",
-                    idleSeconds: Self.wholeSeconds(snapshot.embeddingsIdle ?? snapshot.uptime)
-                )
-            ] : []
+            loadedModels: embeddingModels + audioModels
         )
     }
 
