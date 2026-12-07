@@ -89,8 +89,8 @@ extension NotesShortcutsBridge {
     }
 
     private func createdNote(_ plan: NotesMarkdownCreatePlan, in folderKey: Int64?) throws -> NotesCreatedNote? {
-        try serviceConfiguration.withWriteReader(NotesWriteTargets(), requireWAL: true) { reader in
-            try reader.createdNote(after: plan, in: folderKey)
+        try serviceConfiguration.withWriteReader(NotesWriteTargets(), requireWAL: true, checkPermissions: false) {
+            try $0.createdNote(after: plan, in: folderKey)
         }
     }
 
@@ -106,16 +106,18 @@ extension NotesShortcutsBridge {
             throw SmithPublishErrorPolicy.standard.destinationExists(destination)
         }
         let target = NotesRichTarget(id: request.id, action: "export-pdf", ifRevision: nil, dryRun: false)
-        let read: @Sendable (Bool) throws -> NotesRichState = { requireWAL in
-            try serviceConfiguration.withWriteReader(NotesWriteTargets(note: target.id), requireWAL: requireWAL) {
-                try $0.richState(target.id, action: target.action, guarding: .export)
-            }
+        try serviceConfiguration.withWriteReader(NotesWriteTargets(note: target.id), requireWAL: false) { reader in
+            let row = try reader.note(matching: target.id)
+            guard !row.isLocked else { throw NotesErrors.noteLocked }
         }
-        _ = try read(false)
         let shortcutUUID = try await requireBridge([.exportPDF])
         try await ensureNotesReady()
         return try await executor.runUncancelled {
-            let state = try read(true)
+            let state = try serviceConfiguration.withWriteReader(
+                NotesWriteTargets(note: target.id), requireWAL: true, checkPermissions: false
+            ) {
+                try $0.richState(target.id, action: target.action, guarding: .export)
+            }
             let step = NotesRichStep(action: "export-pdf") { _, _ in true }
             let files = try NotesBridgeTemporaryFiles(
                 directory: temporaryDirectoryURL, request: step.requestJSON(for: state), outputExtension: "pdf"

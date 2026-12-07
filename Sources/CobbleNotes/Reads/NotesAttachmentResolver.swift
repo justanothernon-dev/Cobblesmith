@@ -20,7 +20,12 @@ struct NotesLocalFile {
 struct NotesAttachmentResolver {
     let storeRootURL: URL
 
-    func localFile(for row: NotesAttachmentRow, accountIdentifier: String) -> NotesLocalFile? {
+    func localFile(
+        for row: NotesAttachmentRow, accountIdentifier: String, cachedPreviews: [[String]: [String]]? = nil
+    ) -> NotesLocalFile? {
+        if row.typeUTI == NotesAttachmentRow.tableUTI || row.typeUTI.hasPrefix("com.apple.notes.inlinetextattachment") {
+            return nil
+        }
         let bases = [["Accounts", accountIdentifier], []]
         for base in bases {
             for candidate in mediaCandidates(row, base: base) {
@@ -31,9 +36,11 @@ struct NotesAttachmentResolver {
             for folder in ["FallbackPDFs", "FallbackImages"] {
                 if let file = firstFile(in: base + [folder, row.identifier]) { return file }
             }
-            let previews = names(in: base + ["Previews"]).filter { $0.hasPrefix(row.identifier) }
+            let previewDir = base + ["Previews"]
+            let allPreviews = cachedPreviews?[previewDir] ?? names(in: previewDir)
+            let previews = allPreviews.filter { $0.hasPrefix(row.identifier) }
             for name in previews {
-                if let file = regularFile(base + ["Previews", name]) { return file }
+                if let file = regularFile(previewDir + [name]) { return file }
             }
         }
         return nil
@@ -87,6 +94,10 @@ struct NotesAttachmentResolver {
             }
         }
         return nil
+    }
+
+    func previewNames(in components: [String]) -> [String] {
+        names(in: components)
     }
 
     private func names(in components: [String]) -> [String] {
@@ -160,10 +171,21 @@ extension NotesSQLiteReader {
     func attachmentCandidates(_ rows: [NotesAttachmentRow], of note: NotesNoteRow) -> [NotesAttachmentCandidate] {
         let account = scope.account(primaryKey: note.accountKey)
         let resolver = NotesAttachmentResolver(storeRootURL: storeRootURL)
+        var previewCache: [[String]: [String]] = [:]
+        if let account, rows.contains(where: {
+            $0.typeUTI != NotesAttachmentRow.tableUTI && !$0.typeUTI.hasPrefix("com.apple.notes.inlinetextattachment")
+        }) {
+            for base in [["Accounts", account.identifier], []] {
+                let dir = base + ["Previews"]
+                previewCache[dir] = resolver.previewNames(in: dir)
+            }
+        }
         return rows.map { row in
             NotesAttachmentCandidate(
                 row: row, noteId: note.identifier.uppercased(), account: account?.label ?? "",
-                file: account.flatMap { resolver.localFile(for: row, accountIdentifier: $0.identifier) }
+                file: account.flatMap {
+                    resolver.localFile(for: row, accountIdentifier: $0.identifier, cachedPreviews: previewCache)
+                }
             )
         }
     }

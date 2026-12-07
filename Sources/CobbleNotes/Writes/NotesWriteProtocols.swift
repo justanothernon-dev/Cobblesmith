@@ -36,11 +36,6 @@ public protocol NotesAppLaunching: Sendable {
     func launchHiddenForAuthorization() throws
 }
 
-/// Subprocess Shortcut execution seam populated in Slice 4.
-public protocol NotesShortcutsRunning: Sendable {
-    func runShortcut(uuid: String, inputJSON: Data) async throws -> Data
-}
-
 /// Deterministic clock and sleep seam for bounded WAL readback polling tests.
 public protocol NotesClock: Sendable {
     func nowMilliseconds() -> Int

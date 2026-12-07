@@ -32,6 +32,8 @@ public struct NotesDoctorDiagnostic: Codable, Sendable, Equatable {
 
 /// Self-describing registration entry point for the native Apple Notes domain (`cobble notes`).
 public enum CobbleNotesDomain {
+    static let bundleIdentifier = "com.apple.Notes"
+
     public static var descriptor: DomainDescriptor {
         makeDescriptor()
     }
@@ -57,12 +59,11 @@ public enum CobbleNotesDomain {
             requiresScopedAccounts: false,
             inspectPermissions: { _, environment in [automationProbe(environment)] },
             authorizePermissions: { _, environment in
-                let bundle = "com.apple.Notes"
-                let status = environment.automationAccess(bundleIdentifier: bundle)
+                let status = environment.automationAccess(bundleIdentifier: bundleIdentifier)
                 let prompt = environment.isInteractiveTTY && (status == .notDetermined || status == .onDemand)
                 if prompt {
                     try (launcher ?? LiveNotesAppLauncher()).launchHiddenForAuthorization()
-                    _ = environment.requestAutomationAccess(bundleIdentifier: bundle)
+                    _ = environment.requestAutomationAccess(bundleIdentifier: bundleIdentifier)
                 }
                 return [DomainAuthorizeOutcome(promptedKey: "notesAutomation", wasPrompted: prompt)]
             },
@@ -71,8 +72,7 @@ public enum CobbleNotesDomain {
             inspectDiagnosticsWithView: { mode, environment, _ in
                 let access = environment.inspectSnapshot(executionMode: mode).permissions.fullDiskAccess
                 let diagnostic = diagnose(
-                    storeRootURL: storeRootURL ?? SmithPaths.homeDirectoryURL()
-                        .appendingPathComponent("Library/Group Containers/group.com.apple.notes", isDirectory: true),
+                    storeRootURL: storeRootURL ?? NotesStoreLocator.defaultStoreRootURL(),
                     fullDiskAccess: access,
                     // Read from disk only: the manifest file and Notes' metadata, never the Shortcuts tool.
                     shortcutsBridgeInstalled: manifestStore.map { (try? $0.load()) != nil } ?? false,
@@ -88,7 +88,7 @@ public enum CobbleNotesDomain {
     }
 
     private static func automationProbe(_ environment: any SystemEnvironment) -> DomainPermissionProbe {
-        let status = environment.automationAccess(bundleIdentifier: "com.apple.Notes")
+        let status = environment.automationAccess(bundleIdentifier: bundleIdentifier)
         let remediations = status == .denied
             ? ["Allow Notes in System Settings > Privacy & Security > Automation > Cobblesmith > Notes."]
             : []

@@ -2,10 +2,10 @@ import Foundation
 import SmithCore
 
 extension NotesServiceConfiguration {
-    func withWriteReader<T>(_ targets: NotesWriteTargets, requireWAL: Bool,
+    func withWriteReader<T>(_ targets: NotesWriteTargets, requireWAL: Bool, checkPermissions: Bool = true,
                             _ body: (NotesSQLiteReader) throws -> T) throws -> T {
         let locator = NotesStoreLocator(self)
-        return try locator.withSnapshot(requireWAL: requireWAL) {
+        return try locator.withSnapshot(requireWAL: requireWAL, checkPermissions: checkPermissions) {
             try body(NotesSQLiteReader(snapshot: $0, configuration: self, storeRootURL: locator.storeRootURL,
                                        writeTargets: targets))
         }
@@ -34,7 +34,8 @@ extension NotesSQLiteReader {
                 (!isInTrash(folder) || (includeTrashFolder && folder.isTrash))
         }
         let exact = active.filter {
-            $0.identifier.caseInsensitiveCompare(target) == .orderedSame || coreID($0) == target
+            $0.identifier.caseInsensitiveCompare(target) == .orderedSame ||
+                coreID($0).caseInsensitiveCompare(target) == .orderedSame
         }
         let isID = target.hasPrefix("x-coredata://") || UUID(uuidString: target) != nil
         let matches = exact.isEmpty && !isID ? active.filter {

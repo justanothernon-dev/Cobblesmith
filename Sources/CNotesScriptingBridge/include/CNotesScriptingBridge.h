@@ -5,8 +5,6 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-FOUNDATION_EXPORT NSInteger CNSBScriptingBridgeStubVersion(void);
-
 FOUNDATION_EXPORT NSString * _Nullable CNSBCreateNote(NSString *containerCoreDataID, BOOL isFolder,
     NSString *htmlBody, NSInteger * _Nullable outAEError, NSError * _Nullable * _Nullable error);
 FOUNDATION_EXPORT BOOL CNSBUpdateNote(NSString *noteCoreDataID, NSString * _Nullable newTitle,

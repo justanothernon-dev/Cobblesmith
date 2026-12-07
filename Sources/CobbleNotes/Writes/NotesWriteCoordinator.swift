@@ -62,9 +62,11 @@ public struct NotesWriteCoordinator: Sendable {
             var attempts = 0
             repeat {
                 attempts += 1
-                if var receipt = try? serviceConfiguration.withWriteReader(plan.readbackTarget(key), requireWAL: true, {
-                    try plan.confirmed(in: $0, key: key)
-                }) {
+                if var receipt = try? serviceConfiguration.withWriteReader(
+                    plan.readbackTarget(key), requireWAL: true, checkPermissions: false, {
+                        try plan.confirmed(in: $0, key: key)
+                    }
+                ) {
                     receipt.readbackAttempts = attempts
                     receipt.elapsedMs = clock.nowMilliseconds() - start
                     return Page(outcome: SmithOutcome(), results: [receipt])

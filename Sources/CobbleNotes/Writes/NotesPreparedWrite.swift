@@ -55,7 +55,8 @@ struct NotesPreparedWrite {
         switch mutation {
         case .createFolder, .renameFolder, .trashFolder:
             guard let folder = reader.folders.values.first(where: {
-                reader.coreID($0) == key || $0.identifier.caseInsensitiveCompare(key) == .orderedSame
+                reader.coreID($0).caseInsensitiveCompare(key) == .orderedSame ||
+                    $0.identifier.caseInsensitiveCompare(key) == .orderedSame
             }) else { return nil }
             receipt = reader.folderReceipt(folder, action: preview.action)
         default:
@@ -63,7 +64,9 @@ struct NotesPreparedWrite {
             if let previousBodyVersion, note.dataOpt == previousBodyVersion { return nil }
             receipt = reader.noteReceipt(note, action: preview.action)
         }
-        guard receipt.coreDataId == key || receipt.id.caseInsensitiveCompare(key) == .orderedSame,
+        let matchesID = receipt.coreDataId?.caseInsensitiveCompare(key) == .orderedSame ||
+            receipt.id.caseInsensitiveCompare(key) == .orderedSame
+        guard matchesID,
               receipt.account == preview.account,
               preview.id.isEmpty || preview.id == receipt.id,
               receipt.trashed == preview.trashed else { return nil }

@@ -35,9 +35,13 @@ struct NotesStoreLocator {
             .appendingPathComponent("Library/Group Containers/group.com.apple.notes", isDirectory: true)
     }
 
-    func withSnapshot<T>(requireWAL: Bool = false, _ body: (NotesSQLSnapshot) throws -> T) throws -> T {
-        let access = environment.inspectSnapshot(executionMode: .permissionHost).permissions.fullDiskAccess
-        if access == .denied || access == .restricted { throw NotesErrors.fullDiskAccessRequired }
+    func withSnapshot<T>(
+        requireWAL: Bool = false, checkPermissions: Bool = true, _ body: (NotesSQLSnapshot) throws -> T
+    ) throws -> T {
+        if checkPermissions {
+            let access = environment.inspectSnapshot(executionMode: .permissionHost).permissions.fullDiskAccess
+            if access == .denied || access == .restricted { throw NotesErrors.fullDiskAccessRequired }
+        }
 
         let path = storeRootURL.appendingPathComponent("NoteStore.sqlite").path
         if Self.exists(path + "-shm") {
@@ -218,7 +222,10 @@ private final class NotesImmutableConnection {
         case SQLITE_FLOAT:
             return .real(sqlite3_column_double(statement, index))
         case SQLITE_TEXT:
-            return sqlite3_column_text(statement, index).map { .text(String(cString: $0)) } ?? .null
+            guard let bytes = sqlite3_column_text(statement, index) else { return .null }
+            let count = Int(sqlite3_column_bytes(statement, index))
+            let buffer = UnsafeRawBufferPointer(start: bytes, count: max(0, count))
+            return .text(String(bytes: buffer, encoding: .utf8) ?? String(cString: bytes))
         case SQLITE_BLOB:
             let count = Int(sqlite3_column_bytes(statement, index))
             guard count > 0, let bytes = sqlite3_column_blob(statement, index) else { return .blob(Data()) }

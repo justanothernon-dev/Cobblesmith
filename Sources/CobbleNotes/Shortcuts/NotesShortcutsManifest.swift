@@ -69,7 +69,7 @@ public struct NotesShortcutsManifestStore: Sendable {
         return manifest
     }
 
-    /// Stages a `0600` file beside the manifest and renames it into place.
+    /// Stages a `0600` file via `O_EXCL` beside the manifest, syncs it, and renames it into place.
     public func write(_ manifest: NotesShortcutsManifest) throws {
         let failure = SmithError(
             code: "notes_shortcut_manifest_write_failed",
@@ -81,11 +81,17 @@ public struct NotesShortcutsManifestStore: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(manifest),
-              (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil,
-              FileManager.default.createFile(
-                  atPath: staged.path, contents: data, attributes: [.posixPermissions: 0o600]
-              ) else { throw failure }
-        guard rename(staged.path, manifestURL.path) == 0 else {
+              (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil
+        else { throw failure }
+        let descriptor = Darwin.open(staged.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw failure }
+        let wroteAll: Bool = data.withUnsafeBytes { buffer in
+            guard let base = buffer.baseAddress else { return true }
+            return Darwin.write(descriptor, base, buffer.count) == buffer.count && fsync(descriptor) == 0
+        }
+        close(descriptor)
+        guard wroteAll, fchmodat(AT_FDCWD, staged.path, 0o600, AT_SYMLINK_NOFOLLOW) == 0,
+              rename(staged.path, manifestURL.path) == 0 else {
             try? FileManager.default.removeItem(at: staged)
             throw failure
         }

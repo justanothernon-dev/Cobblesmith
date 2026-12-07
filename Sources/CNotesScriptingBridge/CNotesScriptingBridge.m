@@ -1,8 +1,6 @@
 #import "CNotesScriptingBridge.h"
 #import "Internal/NotesSDEFDeclarations.h"
 
-NSInteger CNSBScriptingBridgeStubVersion(void) { return 1; }
-
 @interface CNSBDelegate : NSObject <SBApplicationDelegate>
 @property (nonatomic, strong) NSError *failure;
 @property (nonatomic) BOOL inserted;

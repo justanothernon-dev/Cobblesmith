@@ -138,7 +138,9 @@ extension NotesShortcutsBridge {
     }
 
     func readState(_ target: NotesRichTarget) throws -> NotesRichState {
-        try serviceConfiguration.withWriteReader(NotesWriteTargets(note: target.id), requireWAL: true) {
+        try serviceConfiguration.withWriteReader(
+            NotesWriteTargets(note: target.id), requireWAL: true, checkPermissions: false
+        ) {
             try $0.richState(target.id, action: target.action, guarding: .readback)
         }
     }

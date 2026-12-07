@@ -248,7 +248,7 @@ struct NotesSQLiteReader {
 extension NotesSQLiteReader {
     /// Core Data reference-date seconds as ISO-8601 UTC.
     static func timestamp(_ seconds: Double) -> String {
-        ISO8601DateFormatter().string(from: Date(timeIntervalSinceReferenceDate: seconds))
+        Date(timeIntervalSinceReferenceDate: seconds).ISO8601Format()
     }
 
     private func noteSelect(matchText: String?) -> NotesSQLFragment {

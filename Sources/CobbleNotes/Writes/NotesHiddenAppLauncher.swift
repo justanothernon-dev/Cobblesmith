@@ -28,9 +28,10 @@ public struct LiveNotesAppLauncher: NotesAppLaunching {
             try Self.startHidden(until: deadline)
             let locator = NotesStoreLocator(.init(storeRootURL: storeRootURL, environment: environment))
             while ContinuousClock.now < deadline {
-                try Self.checkAccess(environment)
                 do {
-                    _ = try locator.withSnapshot(requireWAL: true) { try $0.query("SELECT Z_VERSION FROM Z_METADATA") }
+                    _ = try locator.withSnapshot(requireWAL: true, checkPermissions: false) {
+                        try $0.query("SELECT Z_VERSION FROM Z_METADATA")
+                    }
                     return
                 } catch let error as SmithError where error.code == "notes_store_not_ready" {
                     try await Task.sleep(until: min(deadline, .now.advanced(by: .milliseconds(20))),
