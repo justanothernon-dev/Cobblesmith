@@ -35,3 +35,4 @@ Cobblesmith adopts a single rendering boundary (`SmithRenderer`) and unified out
 ## Changelog
 
 - 2026-12-07: [ADR 0013](0013-opt-in-ml-runtime-outside-permission-host.md) extends "True singletons (`doctor`, `authorize`, `stop-host`, and `mail index status|sync|rebuild`) render as flat minified sorted-key JSON objects without a `results` wrapper" to `cobble-ml status`, and to `cobble ml status` and `cobble search index status|sync|rebuild` when they ship. `cobble doctor` gains a top-level `ml` object in both views.
+- 2026-12-07: [ADR 0014](0014-split-notes-between-sqlite-reads-and-public-notes-writes.md) adds the Apple Notes domain (`SmithVision`, `CNotesScriptingBridge`, and `CobbleNotes`, with `allowDirect: false`, the `notes` **Write Lane**, and the `notesAutomation` probe), which will replace the standalone `apple-notes-mcp` in a later slice. The list of flat singletons will grow to include `cobble notes shortcuts status|install|uninstall` when they ship.

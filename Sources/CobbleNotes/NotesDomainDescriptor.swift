@@ -1,4 +1,3 @@
-import CNotesScriptingBridge
 import Foundation
 import SmithCore
 
@@ -34,20 +33,73 @@ public struct NotesDoctorDiagnostic: Codable, Sendable, Equatable {
 /// Self-describing registration entry point for the native Apple Notes domain (`cobble notes`).
 public enum CobbleNotesDomain {
     public static var descriptor: DomainDescriptor {
-        makeDescriptor(storeRootURL: nil)
+        makeDescriptor()
     }
 
     public static func makeDescriptor(storeRootURL: URL? = nil) -> DomainDescriptor {
-        _ = CNSBScriptingBridgeStubVersion()
-        return DomainDescriptor(
-            id: "notes_stub",
-            writeLane: nil,
-            capabilityLevels: [],
-            allowDirect: true
+        DomainDescriptor(
+            id: "notes",
+            writeLane: "notes",
+            capabilityLevels: ["r", "rw"],
+            allowDirect: false,
+            requiresScopedAccounts: false,
+            inspectPermissions: { _, environment in [automationProbe(environment)] },
+            validateConfig: { try NotesConfiguration.validate($0, url: $1) },
+            inspectDiagnosticsWithView: { mode, environment, _ in
+                let access = environment.inspectSnapshot(executionMode: mode).permissions.fullDiskAccess
+                let diagnostic = diagnose(
+                    storeRootURL: storeRootURL ?? SmithPaths.homeDirectoryURL()
+                        .appendingPathComponent("Library/Group Containers/group.com.apple.notes", isDirectory: true),
+                    fullDiskAccess: access
+                )
+                return [DomainDoctorDiagnostic(key: "notes", payload: try? JSONEncoder().encode(diagnostic))]
+            }
         )
     }
 
     public static func register(in registry: DomainRegistry = .shared) {
-        // Red-phase stub.
+        registry.register(descriptor)
+    }
+
+    private static func automationProbe(_ environment: any SystemEnvironment) -> DomainPermissionProbe {
+        let status = environment.automationAccess(bundleIdentifier: "com.apple.Notes")
+        let remediations = status == .denied
+            ? ["Allow Notes in System Settings > Privacy & Security > Automation > Cobblesmith > Notes."]
+            : []
+        return DomainPermissionProbe(
+            key: "notesAutomation",
+            status: status.rawValue,
+            isHealthy: status == .granted || status == .onDemand,
+            doctorRemediations: remediations
+        )
+    }
+
+    /// Reads file metadata and the 20-byte database header only; SQLite is never opened.
+    private static func diagnose(storeRootURL: URL, fullDiskAccess: TCCGrantState) -> NotesDoctorDiagnostic {
+        // Touching another app's Group Container without Full Disk Access can raise a macOS privacy prompt.
+        guard fullDiskAccess == .granted else {
+            return NotesDoctorDiagnostic(
+                fullDiskAccess: fullDiskAccess.rawValue,
+                storePresent: false, walMode: false, shmPresent: false, walBytes: 0
+            )
+        }
+        let files = FileManager.default
+        let store = storeRootURL.appendingPathComponent("NoteStore.sqlite")
+        let wal = try? files.attributesOfItem(atPath: store.path + "-wal")
+        return NotesDoctorDiagnostic(
+            fullDiskAccess: fullDiskAccess.rawValue,
+            storePresent: files.fileExists(atPath: store.path),
+            walMode: isWALMode(store),
+            shmPresent: files.fileExists(atPath: store.path + "-shm"),
+            walBytes: (wal?[.size] as? NSNumber)?.int64Value ?? 0
+        )
+    }
+
+    private static func isWALMode(_ store: URL) -> Bool {
+        guard let file = try? FileHandle(forReadingFrom: store) else { return false }
+        defer { try? file.close() }
+        guard let header = try? file.read(upToCount: 20), header.count == 20 else { return false }
+        // Bytes 18 and 19 are the file-format write and read versions; 2 means WAL.
+        return header[18] == 2 && header[19] == 2
     }
 }

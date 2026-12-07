@@ -130,7 +130,7 @@ _Avoid_: Todo, item, row, event
 
 **Subtask**:
 A child **Reminder** indented one level beneath a parent **Reminder** in the same **Reminder List**.
-_Avoid_: Checklist item, step, nested thread
+_Avoid_: Checklist item (for a Reminders Subtask; see Notes Checklist Item), step, nested thread
 
 **Early Reminder**:
 An advance-notice offset anchored to a **Reminder**'s due date in Apple Reminders, distinct from standalone time or location alarms.
@@ -183,3 +183,49 @@ _Avoid_: Vector database, search cache, body index, embeddings store
 **Label Score**:
 A read-only number saying how strongly one **Media Asset** matches one text label, produced by a local model for the caller to act on. It changes nothing in the **Photo Library** and grants no access by itself.
 _Avoid_: Tag, classification, keyword, **Scope Token**, confidence
+
+## Notes
+
+**Notes Account**:
+A backing Apple Notes store (such as iCloud or local "On My Mac") that owns **Notes Folders** and **Notes**, addressed by its stable identifier or an optional configured alias.
+_Avoid_: Mail Account, Calendar Source, profile
+
+**Notes Folder**:
+A named container inside a **Notes Account** that owns **Notes**, including system folders such as the default Notes folder and Recently Deleted.
+_Avoid_: Mailbox, Album, Reminder List, directory
+
+**Smart Folder**:
+A saved tag or filter query in Apple Notes that surfaces matching **Notes** without owning them.
+_Avoid_: Smart List, Smart Album, saved search
+
+**Note**:
+A rich document inside a **Notes Folder**, identified permanently across devices by its identifier.
+_Avoid_: Memo, document, row, Reminder notes field
+
+**Locked Note**:
+A password-protected **Note** whose metadata `cobble` lists while refusing access to its body or attachments and any change to it.
+_Avoid_: Encrypted note, private note, hidden note
+
+**Note Section**:
+A heading-delimited block inside a **Note** that content can be appended to.
+_Avoid_: Section (a Reminders **Section**), paragraph, chapter
+
+**Note Tag**:
+An inline hashtag that is present in a **Note**'s body.
+_Avoid_: Label, keyword, Person
+
+**Note Link**:
+An inline reference from one **Note** to another, resolved as found, missing, or unknown.
+_Avoid_: Backlink, URL, hyperlink
+
+**Checklist Item**:
+A checkbox paragraph inside a **Note** with its own identifier and checked state.
+_Avoid_: Subtask, Reminder, todo
+
+**Note Attachment**:
+A table, media file, scanned document, or drawing embedded in a **Note**.
+_Avoid_: Media Asset, file, Email attachment
+
+**Embedded Transcript**:
+The speech transcript that Apple Notes itself stores with an audio recording in a **Note**.
+_Avoid_: Voice Memo transcript, fresh transcription, caption
