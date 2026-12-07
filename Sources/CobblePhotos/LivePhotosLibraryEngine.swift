@@ -76,10 +76,22 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
         allowNetwork: Bool,
         timeoutSeconds: Double
     ) async throws -> PhotoPreviewRenderResult {
+        try await renderPreviewJPEG(
+            assetID: assetID, allowNetwork: allowNetwork, timeoutSeconds: timeoutSeconds, maxDimension: nil
+        )
+    }
+
+    public func renderPreviewJPEG(
+        assetID: String,
+        allowNetwork: Bool,
+        timeoutSeconds: Double,
+        maxDimension: Int?
+    ) async throws -> PhotoPreviewRenderResult {
         try await PhotoKitExportDriver.renderPreviewJPEG(
             assetID: assetID,
             allowNetwork: allowNetwork,
-            timeoutSeconds: timeoutSeconds
+            timeoutSeconds: timeoutSeconds,
+            maxDimension: maxDimension
         )
     }
 

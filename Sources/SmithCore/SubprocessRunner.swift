@@ -6,17 +6,20 @@ public struct SubprocessInvocation: Sendable, Equatable {
     public let executablePath: String
     public let arguments: [String]
     public let environment: [String: String]?
+    public let stdinData: Data?
     public let timeout: Duration
 
     public init(
         executablePath: String,
         arguments: [String] = [],
         environment: [String: String]? = nil,
+        stdinData: Data? = nil,
         timeout: Duration = .seconds(10)
     ) {
         self.executablePath = executablePath
         self.arguments = arguments
         self.environment = environment
+        self.stdinData = stdinData
         self.timeout = timeout
     }
 }

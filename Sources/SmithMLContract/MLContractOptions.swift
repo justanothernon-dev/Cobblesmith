@@ -89,3 +89,15 @@ public extension ParsableCommand {
         return SmithRenderer.renderError(error)
     }
 }
+
+/// Shared UTF-8 `--text-file` reader for local ML subcommands (`speak`, `classify`).
+public func readUTF8TextFile(atPath path: String) throws -> String {
+    guard let contents = try? String(contentsOf: URL(fileURLWithPath: path), encoding: .utf8) else {
+        throw SmithError(
+            code: "text_file_unreadable",
+            message: "Could not read UTF-8 text from \(path).",
+            exitCode: .usageError
+        )
+    }
+    return contents
+}

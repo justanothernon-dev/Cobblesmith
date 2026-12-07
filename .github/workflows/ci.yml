@@ -14,9 +14,13 @@ jobs:
         run: swift build --product cobble
       - name: cobble links no ML or HTTP server code
         run: |
-          if nm -gU "$(swift build --product cobble --show-bin-path)/cobble" \
-            | grep -E "FluidAudio|CoreML|NIOCore|NIOPosix|Hummingbird"; then
+          cobble_bin="$(swift build --product cobble --show-bin-path)/cobble"
+          if nm -gU "$cobble_bin" | grep -E "FluidAudio|CoreML|NIOCore|NIOPosix|Hummingbird"; then
             echo "::error::cobble exports ML or SwiftNIO symbols"
+            exit 1
+          fi
+          if otool -L "$cobble_bin" | grep -E "CoreML\.framework|Metal\.framework"; then
+            echo "::error::cobble dynamically links CoreML or Metal"
             exit 1
           fi
       - name: Test

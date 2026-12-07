@@ -17,6 +17,14 @@ extension PhotosCLI {
         @Flag(help: "Allow downloading evicted media from iCloud.") var download = false
         @Option(help: "Per-item iCloud download timeout in seconds.") var timeout: Double = 60.0
         @Flag(help: "Overwrite existing destination files.") var overwrite = false
+        @Option(help: "Maximum preview pixel dimension on the longest edge (preview variant only).")
+        var maxSize: Int?
+
+        func validate() throws {
+            guard let maxSize else { return }
+            guard maxSize > 0 else { throw ValidationError("--max-size must be a positive number of pixels.") }
+            guard variant == .preview else { throw ValidationError("--max-size needs --variant preview.") }
+        }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -31,7 +39,8 @@ extension PhotosCLI {
                 download: download,
                 timeoutSeconds: timeout,
                 overwrite: overwrite,
-                libraryPath: selection.path(host)
+                libraryPath: selection.path(host),
+                maxDimension: maxSize
             ))
             return try photosResponse(output)
         }

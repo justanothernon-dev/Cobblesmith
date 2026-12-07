@@ -8,6 +8,7 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 
 - `CobbleMessages` provides passive reads and watches and verified SIP-on writes through `cobble messages`. See the [texting Shipped Skill](skills/texting/SKILL.md).
 - `CobbleVoiceMemos` provides read-only Voice Memos browsing, embedded transcripts, and export through `cobble memos`, plus Apple Speech transcription. `cobble transcribe` runs its default engine (Parakeet Ultra, with optional diarization) in the separate `cobble-ml` executable, so `cobble` and the Permission Host link no ML code. See the [transcribe Shipped Skill](skills/transcribe/SKILL.md) and [ADR 0013](docs/adr/0013-opt-in-ml-runtime-outside-permission-host.md).
+- The opt-in `cobble-ml` runtime also serves `cobble speak` (text-to-speech, built only with the `MLAudioTTS` trait), `cobble photos score` (SigLIP 2 **Label Scores**), `cobble classify` (Decision 3.0 mini), and `cobble ml` (model warming, pruning, and the on-demand **Model Listener**). See [Speak, score, and classify with local models](#speak-score-and-classify-with-local-models).
 - `CobbleCalendar` provides Apple Calendar inventory, agenda and search reads, and previewable Event writes through `cobble calendar`. See the [calendar Shipped Skill](skills/calendar/SKILL.md).
 - `CobbleContacts` provides Apple Contacts search, duplicate detection, and previewable card writes through `cobble contacts`. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
 - `CobbleReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and previewable two-phase `EventKit` + `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
@@ -71,7 +72,7 @@ cobble scope list
 cobble scope revoke agent-triage
 ```
 
-Lists, lookups, and writes emit one JSON document with top-level `results` and one item per line. Fields such as `warnings` and `nextCursor` appear at the top level when present. Commands such as `doctor` and `mail index status` emit a single flat JSON object. `messages watch` emits one JSON object per frame.
+Lists, lookups, and writes emit one JSON document with top-level `results` and one item per line. Fields such as `warnings` and `nextCursor` appear at the top level when present. Commands such as `doctor`, `mail index status`, and `search index status` emit a single flat JSON object. `messages watch` emits one JSON object per frame.
 
 Use `--view summary` or `--view full` on commands with detail views. Absent fields follow the defaults documented by `cobble schema`. Explicit `false` and empty strings carry information, such as unavailable local audio and a silent recording.
 
@@ -101,6 +102,26 @@ cobble mail index sync
 ```
 
 Mail reads require Full Disk Access for `Cobblesmith.app`, always route through Permission Host v2 (`--direct` is refused outright), and never launch Mail.app. Configure account aliases under `mail.accounts` in `~/.config/cobble/config.json`, scope agents with explicit Mail Account aliases (`cobble scope create mail-reader --allow mail:r:work`), and pass `--account <alias>` or `--all-accounts` whenever more than one Mail Account is accessible. Server-only operations (body search over un-downloaded server history, server-side label administration/filters, provider-only settings/reactions, and uncached attachments) stay on Mail.app or a provider-native mail connector.
+
+## Search across domains by meaning
+
+```bash
+cobble search index sync
+cobble search "dentist receipt" --domain mail,messages --limit 10
+cobble search "sprint recap" --account work
+cobble search index status
+cobble search index sync --domain mail,messages,memos,photos
+cobble search index sync --domain memos,photos --include-media
+cobble search index rebuild
+```
+
+`cobble search` ranks items against a plain-words query using the **Semantic Index** at `~/.local/state/cobble/semantic-index.sqlite` (owner-only `0600`, excluded from backups). The index holds vectors, item IDs, and content hashes only: no Email, Message, transcript, or caption text is ever written to it. Vectors come from the opt-in `cobble-ml` runtime, and every result is read live through the Permission Host, so an item deleted since the last sync is dropped instead of shown.
+
+- **Sync first.** `cobble search index sync` indexes `mail`, `messages`, and `memos` by default; `photos` is opt-in with `--domain photos`. Unchanged items are not embedded again. `cobble search` returns `search_index_not_ready` until a sync has covered the domains it may read, and warns when the last sync is older than `ml.searchStaleAfterHours` in `~/.config/cobble/config.json` (default `24`).
+- **Media is opt-in.** `--include-media` on `cobble search index sync` or `rebuild` also embeds Voice Memos audio and `512 px` Media Asset previews with the EmbeddingGemma 2 Audio and Vision encoders (on the GPU, in the same vector space as text), so a recording with no transcript or a photo with no caption is found by a plain-words query. Media is staged into owner-only temporary directories that are removed after each batch; only the vector and a SHA-256 digest reach the index. An item with both text and media is ranked by the normalized mean of its two vectors. `cobble ml warm --models embeddings-media` downloads these models ahead of time; a default `warm` leaves them out.
+- **Scope Tokens apply.** Under `COBBLE_SCOPE_TOKEN`, search, sync, and status cover only the domains and accounts the token grants at `r`; naming an ungranted `--domain` or `--account` returns `scope_denied`. `cobble search index rebuild` is owner-only.
+- **After a model update,** `search_index_vector_space_mismatch` means the stored vectors came from a different model revision: run `cobble search index rebuild`.
+- The domain commands `cobble mail search`, `cobble messages search`, and `cobble photos query` stay exact and live; they take no semantic flags.
 
 ## Read and manage Reminders
 
@@ -159,6 +180,39 @@ cobble transcribe --memo 42
 `cobble transcribe` accepts macOS-supported audio and video files (including WAV, M4A, MP3, FLAC, CAF, QTA, MP4, and MOV) and runs Parakeet Ultra on-device by default. Add `--engine apple` to use Apple's on-device SpeechTranscriber in the Mac's current language. `--diarize` uses the default engine. Local files require no macOS privacy grants. The `--memo` example uses a recording ID and shares the Voice Memos permissions below. The default engine runs in `cobble-ml`, which `scripts/install-macos.sh` installs beside `cobble` unless you pass `--no-ml`; without it, `cobble transcribe` returns `capability_not_built` and `--engine apple` still works. The first run can download the selected engine's models. `--offline` requires them to be present locally. See `cobble transcribe --help` for output formats and model options.
 
 Inline output defaults to `summary`. Use `--view full` for timed `segments` and `--words` for word-level timestamps in either view. Caption exports and cached transcripts retain the segments in either view.
+
+With the **Model Listener** installed (`cobble ml listener install`), a plain `cobble transcribe` sends each file's bytes to the listener's warm Parakeet Ultra and prints the same results, exports, and spill receipts. Runs with `--diarize` or `--offline`, and files over 100 MB, use a one-shot `cobble-ml` process instead.
+
+## Speak, score, and classify with local models
+
+```bash
+cobble speak --out reply.wav "Your order is ready."
+cobble speak --model kokoro-v3 --voice af_heart --out reply.caf --text-file script.txt
+cobble photos score --labels "a photo of a receipt,a photo of a whiteboard" --since 30d --threshold 0.2
+cobble classify --schema choice --options '["receipt","invoice","note"]' --text "Total due 42.00"
+cobble ml warm --models asr,tts
+cobble ml listener install
+```
+
+Every model runs on-device in `cobble-ml`, never in `cobble` or `Cobblesmith.app` ([ADR 0013](docs/adr/0013-opt-in-ml-runtime-outside-permission-host.md)). The first use of a model downloads it to this Mac; `cobble ml warm` does that ahead of time, `cobble ml prune` removes model revisions the installed runtime no longer uses, and `--offline` on any of these commands refuses to download.
+
+- **`cobble speak`** writes speech to `--out` as 16-bit PCM `wav` or Opus in a `caf` container (the default for a `.caf` path) and prints a receipt with `path`, `format`, `model`, `voice`, `durationSeconds`, and `bytes`. Audio never goes to stdout, and `mp3` and `aac` are refused. The default model is Phonon 31m; `--model kokoro-v3` selects Kokoro v3. `--kokoro-folded` (or `"ml": {"kokoroFoldedGenerator": true}` in `~/.config/cobble/config.json`) asks for Kokoro's folded generator; the pinned FluidAudio `0.18.5` has none, so the request runs on standard Kokoro v3.
+- **Text-to-speech is opt-in.** Build it with `bash scripts/install-macos.sh --with-tts` or `swift build -c release --product cobble-ml --traits MLAudioTTS`. The trait turns on FluidAudio's `TTS` trait, which links `LuxTtsG2pResources` (pronunciation data under GPL-3.0-or-later and CC-BY-SA-4.0) into `cobble-ml` alone. A default build contains none of it, and `cobble speak` then returns `capability_not_built` with the rebuild command; `cobble schema speak` works in every build.
+- **`cobble photos score`** prints one read-only **Label Score** per Media Asset and label from SigLIP 2 and changes nothing in the Photo Library. See the [photos Shipped Skill](skills/photos/SKILL.md).
+- **`cobble classify`** answers one `choice`, `noul` (yes or no), or `score` question about text or an image with Decision 3.0 mini and prints every option's probability.
+- **`cobble ml listener install|uninstall|status`** manages the **Model Listener**, a loopback-only service on `127.0.0.1:30000` that macOS starts when a local client connects and that exits when idle. It serves `POST /v1/embeddings`, `POST /v1/audio/speech`, and `POST /v1/audio/transcriptions` (multipart upload, 100 MB cap) to bytes-only requests, and `cobble speak` and plain `cobble transcribe` reuse its loaded models. No command needs it: without a listener each run starts a one-shot `cobble-ml`.
+
+The models are downloaded at runtime and are not part of this repository. Their licenses, as listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#runtime-downloaded-model-licenses):
+
+| Model | Used by | License of the weights |
+| --- | --- | --- |
+| Parakeet Ultra | `cobble transcribe`, `/v1/audio/transcriptions` | CC-BY-4.0 |
+| Nemotron 3 | `cobble transcribe --diarize` | NVIDIA Open Model License |
+| Phonon 31m (`MLAudioTTS`) | `cobble speak`, `/v1/audio/speech` | Apache-2.0 |
+| Kokoro v3 (`MLAudioTTS`) | `cobble speak --model kokoro-v3` | Apache-2.0 |
+| EmbeddingGemma 2 | `/v1/embeddings` | Apache-2.0 per its model cards |
+| SigLIP 2 Base-256 | `cobble photos score` | Apache-2.0 |
+| Decision 3.0 mini | `cobble classify` | Apache-2.0 |
 
 ## Browse and export Voice Memos
 

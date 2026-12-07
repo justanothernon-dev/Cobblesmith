@@ -61,3 +61,53 @@ public actor CoalescedLoad<Value: Sendable> {
         for continuation in pending.values { continuation.resume(with: result) }
     }
 }
+
+/// Runs work one turn at a time in FIFO order; a caller cancelled while queued leaves the queue immediately.
+public actor SerialExecutionLane {
+    private var busy = false
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
+
+    public init() {}
+
+    public func run<Output: Sendable>(_ operation: @Sendable () async throws -> Output) async throws -> Output {
+        try await acquire()
+        defer { release() }
+        return try await operation()
+    }
+
+    public func acquire() async throws {
+        try Task.checkCancellation()
+        guard busy else {
+            busy = true
+            return
+        }
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else if busy {
+                    waiters.append((waiterID, continuation))
+                } else {
+                    busy = true
+                    continuation.resume()
+                }
+            }
+        } onCancel: {
+            Task { await self.cancel(waiterID) }
+        }
+    }
+
+    public func release() {
+        if waiters.isEmpty {
+            busy = false
+        } else {
+            waiters.removeFirst().continuation.resume()
+        }
+    }
+
+    private func cancel(_ waiterID: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == waiterID }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
+    }
+}

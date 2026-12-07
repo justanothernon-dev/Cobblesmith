@@ -104,7 +104,7 @@ struct PhotosExportCoordinator {
             } else {
                 let preview = try await engine.renderPreviewJPEG(
                     assetID: asset.localIdentifier, allowNetwork: request.download,
-                    timeoutSeconds: remaining
+                    timeoutSeconds: remaining, maxDimension: request.maxDimension
                 )
                 try preview.jpegData.write(to: temp)
                 degraded = preview.degraded
