@@ -19,7 +19,7 @@ extension CobblePhotosSuite.PhotosExportUnitTests {
 
         func code(_ path: String) -> String? {
             do {
-                _ = try PhotosPathSafety.validatedOutputDirectory(path, homeDirectory: root, systemLibrary: library)
+                _ = try PhotosService.outputDirectory(path, homeDirectory: root, systemLibrary: library)
                 return nil
             } catch let error as SmithError {
                 return error.code
@@ -32,7 +32,7 @@ extension CobblePhotosSuite.PhotosExportUnitTests {
         #expect(code(link.appendingPathComponent("exports").path) == "protected_output_path")
         #expect(code(library.appendingPathComponent("resources/x").path) == "protected_output_path")
         #expect(code(root.appendingPathComponent("exports").path) == nil)
-        #expect(PhotosPathSafety.sanitizeFilename("../a/b:c") == "_._a_b_c")
+        #expect(SmithPathSafety.sanitizeFilename("../a/b:c") == "_._a_b_c")
     }
 
     @Test("Missing Media Asset IDs fail with not_found before writing anything")
