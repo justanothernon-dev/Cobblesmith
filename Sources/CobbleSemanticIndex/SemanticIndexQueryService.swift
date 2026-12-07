@@ -132,28 +132,36 @@ package struct SemanticIndexQueryService: Sendable {
         }
     }
 
-    /// Scores every allowed vector of the active space in one pass, best first.
+    /// Scores every allowed item of the active space in one pass, best first. An item with both a text and a
+    /// media vector is scored by their normalized mean.
     private func rankedCandidates(
         _ filter: (sql: String, bindings: [SmithSQLiteValue]), space: String, queryVector: [Float]
     ) throws -> [SemanticHydrationCandidate] {
-        try withDatabase { database in
+        let rows = try withDatabase { database in
             try database.query(
                 "SELECT i.item_key, i.domain, i.account_scope, i.source_id, v.vec_768 FROM index_items i "
                     + "JOIN index_vectors v ON v.item_key = i.item_key "
                     + "WHERE \(filter.sql) AND v.vector_space_id = ?",
                 filter.bindings + [.text(space)]
-            ) { row -> SemanticHydrationCandidate? in
+            ) { row -> (item: SemanticHydrationCandidate, blob: Data)? in
                 guard let itemKey = row.string(at: 0), let domain = row.string(at: 1).flatMap(SearchDomainKind.init),
                       let account = row.string(at: 2), let sourceID = row.string(at: 3),
                       let blob = row.data(at: 4) else { return nil }
-                return SemanticHydrationCandidate(
-                    itemKey: itemKey, domain: domain, accountScope: account, sourceID: sourceID,
-                    score: try VectorScorer.dotProduct(query: queryVector, blob: blob)
+                let item = SemanticHydrationCandidate(
+                    itemKey: itemKey, domain: domain, accountScope: account, sourceID: sourceID, score: 0
                 )
+                return (item, blob)
             }
             .compactMap { $0 }
-            .sorted { ($1.score, $0.itemKey) < ($0.score, $1.itemKey) }
         }
+        return try Dictionary(grouping: rows, by: \.item.itemKey).values.compactMap { group in
+            guard let item = group.first?.item else { return nil }
+            return SemanticHydrationCandidate(
+                itemKey: item.itemKey, domain: item.domain, accountScope: item.accountScope, sourceID: item.sourceID,
+                score: try VectorScorer.dotProduct(query: queryVector, pooling: group.map(\.blob))
+            )
+        }
+        .sorted { ($1.score, $0.itemKey) < ($0.score, $1.itemKey) }
     }
 
     private func withDatabase<T>(_ body: (SemanticIndexDatabase) throws -> T) throws -> T {

@@ -72,10 +72,7 @@ struct SearchHostSources: Sendable {
     }
 
     private func run(_ arguments: [String]) async throws -> HostPage {
-        let result = try await client.sendOneShot(PermissionHostWireRequest(
-            kind: .oneShot, lane: .concurrent, buildCommit: SmithCore.buildCommit, callerCwd: callerCwd,
-            callerInteractiveTTY: false, arguments: arguments, scopeToken: scopeToken
-        ))
+        let result = try await send(arguments)
         if let page = try? JSONDecoder().decode(HostPage.self, from: result.stdout) { return page }
         if let envelope = try? JSONDecoder().decode(SmithErrorEnvelope.self, from: result.stdout) {
             throw SmithError(
@@ -89,6 +86,13 @@ struct SearchHostSources: Sendable {
             exitCode: .runtimeOrUncertainFailure,
             retrySafe: true
         )
+    }
+
+    private func send(_ arguments: [String]) async throws -> PermissionHostOneShotResult {
+        try await client.sendOneShot(PermissionHostWireRequest(
+            kind: .oneShot, lane: .concurrent, buildCommit: SmithCore.buildCommit, callerCwd: callerCwd,
+            callerInteractiveTTY: false, arguments: arguments, scopeToken: scopeToken
+        ))
     }
 
     private func conversationDocuments() async throws -> [SemanticSourceDocument] {
@@ -180,6 +184,147 @@ struct SearchHostSources: Sendable {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter.date(from: timestamp).map { Int64($0.timeIntervalSince1970) } ?? 0
     }
+}
+
+// MARK: - Media for opt-in multimodal indexing
+
+extension SearchHostSources {
+    /// Domains whose media `--include-media` embeds: Voice Memos audio and Media Asset previews.
+    static let mediaDomains: [SearchDomainKind] = [.memos, .photos]
+    /// Longest edge of the photo previews the vision encoder reads; every budget resizes below it.
+    static let previewMaxSize = 512
+    /// Staging failures that leave one item for a later sync instead of failing the batch.
+    private static let skippableStagingCodes: Set<String> = [
+        "voice_memo_icloud_only", "voice_memo_stage_failed", "voice_memo_not_found", "not_found",
+        "photo_export_failed", "asset_not_found"
+    ]
+
+    /// Every recording or image of `domain` the caller may read, with a fingerprint that changes when its media
+    /// does. Recordings that live only in iCloud and deleted ones are left out.
+    func mediaCandidates(in domain: SearchDomainKind) async throws -> [SemanticMediaCandidate] {
+        switch domain {
+        case .memos:
+            return try await run(["memos", "list", "--all"]).results.compactMap { memo in
+                guard let id = memo["id"]?.text, memo["local"] != .bool(false), memo["deleted"] != .bool(true) else {
+                    return nil
+                }
+                let date = memo["date"]?.text ?? ""
+                let duration: String
+                switch memo["duration"] {
+                case let .double(seconds)?: duration = String(seconds)
+                case let .int(seconds)?: duration = String(seconds)
+                default: duration = ""
+                }
+                return SemanticMediaCandidate(
+                    domain: .memos, sourceID: id, updatedAt: Self.epochSeconds(date), modality: .audio,
+                    fingerprint: "\(id):\(date):\(duration)"
+                )
+            }
+        case .photos:
+            return try await run(["photos", "query", "--all", "--media", "image"]).results.compactMap { asset in
+                guard let id = asset["id"]?.text else { return nil }
+                let created = asset["creationDate"]?.text ?? ""
+                return SemanticMediaCandidate(
+                    domain: .photos, sourceID: id, updatedAt: Self.epochSeconds(created), modality: .image,
+                    fingerprint: "\(id):\(created):\(asset["isEdited"] == .bool(true) ? "edited" : "original")"
+                )
+            }
+        case .mail, .messages:
+            return []
+        }
+    }
+
+    /// Copies one batch of media into `directory` through the Permission Host: Voice Memos via `memos stage`,
+    /// Media Assets as `512 px` previews via `photos export`. An item that cannot be staged is skipped.
+    func stageMedia(_ batch: [SemanticMediaCandidate], in directory: URL) async throws -> [StagedSemanticMedia] {
+        var staged: [StagedSemanticMedia] = []
+        for item in batch where item.domain == .memos {
+            if let file = try await skippingUnstageable({ try await stageMemo(item.sourceID, in: directory) }) {
+                staged.append(StagedSemanticMedia(candidate: item, stagedFileURL: file))
+            }
+        }
+        let photos = batch.filter { $0.domain == .photos }
+        guard !photos.isEmpty else { return staged }
+        // One export for the batch; when it fails, each asset is tried alone so one bad asset is skipped.
+        let ids = photos.map(\.sourceID)
+        let batchFiles = try await skippingUnstageable { try await exportPreviews(ids, to: directory) }
+        var files = batchFiles ?? [:]
+        if batchFiles == nil {
+            for photo in photos {
+                let one = try await skippingUnstageable { try await exportPreviews([photo.sourceID], to: directory) }
+                files.merge(one ?? [:]) { first, _ in first }
+            }
+        }
+        for photo in photos {
+            guard let file = files[photo.sourceID] else { continue }
+            staged.append(StagedSemanticMedia(candidate: photo, stagedFileURL: file))
+        }
+        return staged
+    }
+
+    /// Stages one recording in the Permission Host, moves its audio into `directory`, and removes the host's own
+    /// staging directory.
+    private func stageMemo(_ id: String, in directory: URL) async throws -> URL {
+        let reply = try await send(["memos", "stage", "--", id])
+        try Self.throwIfFailed(reply)
+        let memo = try Transcribe.stagedMemo(fromHostReply: reply.stdout)
+        defer { Transcribe.removeStagingDirectory(memo.tempDir) }
+        let source = URL(fileURLWithPath: memo.stagedPath)
+        let destination = directory.appendingPathComponent("\(UUID().uuidString).\(source.pathExtension)")
+        try FileManager.default.moveItem(at: source, to: destination)
+        return destination
+    }
+
+    /// Exports `ids` as previews into `directory`, keyed by Media Asset ID.
+    private func exportPreviews(_ ids: [String], to directory: URL) async throws -> [String: URL] {
+        let reply = try await send(
+            ["photos", "export"] + ids
+                + ["--out", directory.path, "--variant", "preview", "--max-size", String(Self.previewMaxSize)]
+        )
+        try Self.throwIfFailed(reply)
+        let receipts = (try? JSONDecoder().decode(PhotoExportReply.self, from: reply.stdout).results) ?? []
+        return receipts.reduce(into: [:]) { files, receipt in
+            if let path = receipt.files.first?.path { files[receipt.id] = URL(fileURLWithPath: path) }
+        }
+    }
+
+    private func skippingUnstageable<T>(_ body: () async throws -> T) async throws -> T? {
+        do {
+            return try await body()
+        } catch let error as SmithError where Self.skippableStagingCodes.contains(error.code) {
+            return nil
+        }
+    }
+
+    private static func throwIfFailed(_ reply: PermissionHostOneShotResult) throws {
+        guard reply.exitCode != 0 else { return }
+        if let envelope = try? JSONDecoder().decode(SmithErrorEnvelope.self, from: reply.stdout) {
+            throw SmithError(
+                exitCode: SmithExitCode(rawValue: reply.exitCode) ?? .runtimeOrUncertainFailure,
+                payload: envelope.error.withoutBuildInfo
+            )
+        }
+        throw SmithError(
+            code: "media_staging_failed",
+            message: "The Permission Host could not stage media for the Semantic Index (exit \(reply.exitCode)).",
+            exitCode: .runtimeOrUncertainFailure,
+            retrySafe: true
+        )
+    }
+}
+
+/// The part of a `photos export` reply media staging reads: each Media Asset's exported files.
+private struct PhotoExportReply: Decodable {
+    struct Receipt: Decodable {
+        let id: String
+        let files: [ExportedFile]
+    }
+
+    struct ExportedFile: Decodable {
+        let path: String
+    }
+
+    let results: [Receipt]
 }
 
 /// The Voice Memos listing of one search run, keyed by recording ID.

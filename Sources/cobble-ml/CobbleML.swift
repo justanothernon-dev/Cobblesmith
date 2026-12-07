@@ -31,7 +31,7 @@ struct CobbleML: ParsableCommand {
         version: "\(SmithCore.version) (\(SmithCore.buildCommit))",
         subcommands: [
             TranscribeML.self, MLStatus.self, WarmML.self, PruneML.self, EmbedML.self,
-            ServeML.self, ScorePhotosML.self, ClassifyML.self, SpeakML.self
+            ServeML.self, ScorePhotosML.self, ClassifyML.self, SpeakML.self, EmbedMediaML.self
         ]
     )
 

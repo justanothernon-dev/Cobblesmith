@@ -101,9 +101,22 @@ struct MLBridge: Sendable {
         TranscriptionTransport(listenerBaseURL: ModelListenerEndpoint.resolve(), subprocess: runSubprocess)
     }
 
+    /// Embeds recordings or images with a one-shot `cobble-ml embed-media`. The vectors share the text model's
+    /// ID and vector space, so a text query ranks them beside text.
+    static func embedMedia(_ request: EmbedMediaRequest, offline: Bool = false) async throws -> EmbeddedTextBatch {
+        let bridge = try await verified()
+        // Long recordings and a first-time compile of the GPU encoders run well past a minute.
+        let result = try await bridge.run(request.arguments(offline: offline), timeout: .seconds(2 * 60 * 60))
+        return try bridge.embeddedBatch(from: result)
+    }
+
     private func embedInSubprocess(_ texts: [String], offline: Bool) async throws -> EmbeddedTextBatch {
         let arguments = ["embed"] + texts.flatMap { ["--text", $0] } + (offline ? ["--offline"] : [])
-        let result = try await run(arguments, timeout: .seconds(60 * 60))
+        return try embeddedBatch(from: try await run(arguments, timeout: .seconds(60 * 60)))
+    }
+
+    /// The batch an `embed` or `embed-media` run printed, or the typed error it reported.
+    private func embeddedBatch(from result: SubprocessResult) throws -> EmbeddedTextBatch {
         if result.exitCode == 0, let batch = try? JSONDecoder().decode(EmbeddedTextBatch.self, from: result.stdout) {
             return batch
         }

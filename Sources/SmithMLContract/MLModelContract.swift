@@ -9,6 +9,8 @@ public enum ModelFamily: String, Codable, Sendable, CaseIterable, ExpressibleByA
     case tts
     case siglip2
     case d3Mini = "d3-mini"
+    /// EmbeddingGemma 2 Audio and Vision encoders for opt-in media search; never part of a default warm.
+    case embeddingsMedia = "embeddings-media"
 
     /// Parses a comma-separated `--models` value, keeping the caller's order and dropping repeats.
     public static func parseList(_ raw: String) throws -> [ModelFamily] {
@@ -31,7 +33,7 @@ public enum ModelFamily: String, Codable, Sendable, CaseIterable, ExpressibleByA
 public struct WarmContractOptions: ParsableArguments {
     @Option(
         help: """
-        Comma-separated model families to warm: embeddings, asr, tts, siglip2, d3-mini. \
+        Comma-separated model families to warm: embeddings, asr, tts, siglip2, d3-mini, embeddings-media. \
         Defaults to embeddings,asr, plus tts when text-to-speech is built.
         """,
         transform: { try ModelFamily.parseList($0) }

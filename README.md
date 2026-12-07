@@ -111,12 +111,14 @@ cobble search "dentist receipt" --domain mail,messages --limit 10
 cobble search "sprint recap" --account work
 cobble search index status
 cobble search index sync --domain mail,messages,memos,photos
+cobble search index sync --domain memos,photos --include-media
 cobble search index rebuild
 ```
 
 `cobble search` ranks items against a plain-words query using the **Semantic Index** at `~/.local/state/cobble/semantic-index.sqlite` (owner-only `0600`, excluded from backups). The index holds vectors, item IDs, and content hashes only: no Email, Message, transcript, or caption text is ever written to it. Vectors come from the opt-in `cobble-ml` runtime, and every result is read live through the Permission Host, so an item deleted since the last sync is dropped instead of shown.
 
 - **Sync first.** `cobble search index sync` indexes `mail`, `messages`, and `memos` by default; `photos` is opt-in with `--domain photos`. Unchanged items are not embedded again. `cobble search` returns `search_index_not_ready` until a sync has covered the domains it may read, and warns when the last sync is older than `ml.searchStaleAfterHours` in `~/.config/cobble/config.json` (default `24`).
+- **Media is opt-in.** `--include-media` on `cobble search index sync` or `rebuild` also embeds Voice Memos audio and `512 px` Media Asset previews with the EmbeddingGemma 2 Audio and Vision encoders (on the GPU, in the same vector space as text), so a recording with no transcript or a photo with no caption is found by a plain-words query. Media is staged into owner-only temporary directories that are removed after each batch; only the vector and a SHA-256 digest reach the index. An item with both text and media is ranked by the normalized mean of its two vectors. `cobble ml warm --models embeddings-media` downloads these models ahead of time; a default `warm` leaves them out.
 - **Scope Tokens apply.** Under `COBBLE_SCOPE_TOKEN`, search, sync, and status cover only the domains and accounts the token grants at `r`; naming an ungranted `--domain` or `--account` returns `scope_denied`. `cobble search index rebuild` is owner-only.
 - **After a model update,** `search_index_vector_space_mismatch` means the stored vectors came from a different model revision: run `cobble search index rebuild`.
 - The domain commands `cobble mail search`, `cobble messages search`, and `cobble photos query` stay exact and live; they take no semantic flags.

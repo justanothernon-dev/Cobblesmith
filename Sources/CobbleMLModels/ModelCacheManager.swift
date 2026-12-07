@@ -68,8 +68,11 @@ public struct ModelCacheManager: Sendable {
             switch family {
             case .asr, .tts:
                 try await warmExternally(family, offline: offline)
-            case .embeddings, .siglip2, .d3Mini:
-                for bundle in bundles where bundle.family == family {
+            case .embeddings, .siglip2, .d3Mini, .embeddingsMedia:
+                // Media tokens are embedded by the text model, so the media family warms it too.
+                for bundle in bundles where bundle.family == family
+                    || (family == .embeddingsMedia && bundle.family == .embeddings) {
+                    guard !compiledBundles.contains(bundle.id) else { continue }
                     _ = try await prepare(bundle, offline: offline, recheck: true)
                     compiledBundles.append(bundle.id)
                 }

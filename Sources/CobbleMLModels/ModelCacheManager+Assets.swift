@@ -257,7 +257,7 @@ extension ModelFamily {
     var computeUnits: MLComputeUnits {
         switch self {
         case .embeddings: .cpuAndNeuralEngine
-        case .siglip2, .d3Mini: .cpuAndGPU
+        case .siglip2, .d3Mini, .embeddingsMedia: .cpuAndGPU
         case .asr, .tts: .all
         }
     }

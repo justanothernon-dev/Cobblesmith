@@ -84,19 +84,51 @@ struct SearchCLI: ParsableCommand {
     }
 
     static func sync(
-        domains: [SearchDomainKind]?, account: String?, rebuildFirst: Bool
+        domains: [SearchDomainKind]?, account: String?, rebuildFirst: Bool, includeMedia: Bool
     ) async throws -> SearchIndexStatus {
         let sources = SearchHostSources()
-        return try await SemanticIndexSyncService(
+        let scopeToken = ScopeToken.fromEnvironment()
+        let staleAfterHours = try SearchSettings.staleAfterHours()
+        let status = try await SemanticIndexSyncService(
             fetchDocuments: { try await sources.documents(in: $0, account: $1) },
             embedTexts: { try await MLBridge.embedTexts($0) }
         ).sync(
             requestedDomains: domains,
             requestedAccount: account,
-            scopeToken: ScopeToken.fromEnvironment(),
+            scopeToken: scopeToken,
             rebuildFirst: rebuildFirst,
-            staleAfterHours: try SearchSettings.staleAfterHours()
+            staleAfterHours: staleAfterHours
         )
+        guard includeMedia else { return status }
+        try await syncMedia(domains: domains, account: account, scopeToken: scopeToken, sources: sources)
+        return try SemanticIndexDatabase.inspectStatus(
+            at: SemanticIndexDatabase.defaultURL(), now: Date(), staleAfterHours: staleAfterHours
+        )
+    }
+
+    /// `--include-media`: embeds Voice Memos audio and Media Asset previews of the synced domains the caller may
+    /// read, so a recording with no transcript or a photo with no caption is still found by a text query.
+    private static func syncMedia(
+        domains: [SearchDomainKind]?, account: String?, scopeToken: String?, sources: SearchHostSources
+    ) async throws {
+        let slices = try SemanticIndexScope.resolve(
+            requestedDomains: domains, defaultDomains: SearchDomainKind.defaultSyncDomains,
+            requestedAccount: account, caller: SemanticIndexCaller(scopeToken: scopeToken)
+        )
+        var candidates: [SemanticMediaCandidate] = []
+        for slice in slices where SearchHostSources.mediaDomains.contains(slice.domain)
+            && slice.accounts.map({ $0.contains(SemanticMediaCandidate.defaultAccountScope) }) ?? true {
+            candidates += try await sources.mediaCandidates(in: slice.domain)
+        }
+        guard !candidates.isEmpty else { return }
+        try await MediaIngestionService(
+            stageBatch: { try await sources.stageMedia($0, in: $1) },
+            embedMediaBatch: { modality, files in
+                try await MLBridge.embedMedia(EmbedMediaRequest(
+                    modality: modality == .audio ? .audio : .image, paths: files.map(\.path)
+                ))
+            }
+        ).ingest(candidates: candidates)
     }
 }
 
@@ -106,6 +138,11 @@ struct SearchIndexCLI: ParsableCommand {
         commandName: "index", abstract: "Manage the local Semantic Index.",
         subcommands: [Status.self, Sync.self, Rebuild.self]
     )
+
+    static let includeMediaHelp: ArgumentHelp = """
+    Also embed Voice Memos audio and Media Asset previews of the synced memos and photos domains, so items \
+    with no transcript or caption are found too. Downloads the EmbeddingGemma 2 Audio and Vision models once.
+    """
 
     struct Status: CobbleCommand {
         static let configuration = CommandConfiguration(
@@ -137,11 +174,13 @@ struct SearchIndexCLI: ParsableCommand {
         @OptionGroup var options: CobbleOptions
         @OptionGroup var domainOption: SearchCLI.DomainOption
         @Option(help: "Only this account, such as a Mail Account alias.") var account: String?
+        @Flag(help: SearchIndexCLI.includeMediaHelp) var includeMedia = false
 
         var route: CommandRoute {
             .scopedSearch {
                 try renderSingleton(try await SearchCLI.sync(
-                    domains: try domainOption.domains, account: account, rebuildFirst: false
+                    domains: try domainOption.domains, account: account, rebuildFirst: false,
+                    includeMedia: includeMedia
                 ))
             }
         }
@@ -154,11 +193,12 @@ struct SearchIndexCLI: ParsableCommand {
         )
         @OptionGroup var options: CobbleOptions
         @OptionGroup var domainOption: SearchCLI.DomainOption
+        @Flag(help: SearchIndexCLI.includeMediaHelp) var includeMedia = false
 
         var route: CommandRoute {
             .local { _, _ in
                 try renderSingleton(try await SearchCLI.sync(
-                    domains: try domainOption.domains, account: nil, rebuildFirst: true
+                    domains: try domainOption.domains, account: nil, rebuildFirst: true, includeMedia: includeMedia
                 ))
             }
         }

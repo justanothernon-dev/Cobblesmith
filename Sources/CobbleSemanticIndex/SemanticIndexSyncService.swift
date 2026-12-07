@@ -132,7 +132,8 @@ private struct SyncPart {
         var current: [String: Data] = [:]
         _ = try database.query(
             "SELECT i.item_key, i.content_hash FROM index_items i "
-                + "JOIN index_vectors v ON v.item_key = i.item_key AND v.vector_space_id = ? WHERE \(slice.sql)",
+                + "JOIN index_vectors v ON v.item_key = i.item_key AND v.vector_space_id = ? "
+                + "AND v.modality = 'text' WHERE \(slice.sql)",
             [.text(activeSpace)] + slice.bindings
         ) { row in
             if let key = row.string(at: 0) { current[key] = row.data(at: 1) }
@@ -146,16 +147,7 @@ private struct SyncPart {
     ) throws {
         let space = SemanticVectorSpace.id(modelRevision: batch.modelID)
         try database.transaction {
-            if let active = try database.meta("vector_space_id"), active != space,
-               try database.integers("SELECT COUNT(*) FROM index_vectors").first ?? 0 > 0 {
-                throw SmithError(
-                    code: "search_index_vector_space_mismatch",
-                    message: "The Semantic Index holds vectors from \(active), but the embedder now produces "
-                        + "\(space).",
-                    exitCode: .usageError,
-                    remediation: "Run cobble search index rebuild."
-                )
-            }
+            try database.adoptVectorSpace(space)
             for (document, vector) in zip(chunk, batch.vectors) {
                 try database.run(
                     "INSERT INTO index_items (item_key, domain, account_scope, source_id, updated_at, content_hash) "
@@ -166,17 +158,21 @@ private struct SyncPart {
                         .text(document.sourceID), .integer(document.updatedAt), .blob(contentHash(document))
                     ]
                 )
-                try database.run("DELETE FROM index_vectors WHERE item_key = ?", [.text(document.itemKey)])
+                // A media vector of the same item stays; search ranks the mean of both.
                 try database.run(
-                    "INSERT INTO index_vectors (item_key, vector_space_id, vec_768) VALUES (?, ?, ?)",
+                    "DELETE FROM index_vectors WHERE item_key = ? AND modality = 'text'", [.text(document.itemKey)]
+                )
+                try database.run(
+                    "INSERT INTO index_vectors (item_key, vector_space_id, modality, vec_768) VALUES (?, ?, 'text', ?)",
                     [.text(document.itemKey), .text(space), .blob(VectorScorer.encodeFloat32Blob(vector))]
                 )
             }
-            try database.setMeta("vector_space_id", space)
         }
     }
 
-    /// Tombstones every indexed item of this slice whose source record was not in the full fetch.
+    /// Tombstones the text of every indexed item of this slice whose source record was not in the full fetch.
+    /// An item with a media vector keeps it (a photo with no caption is fetched for its pixels, not its text);
+    /// live hydration removes it once the record itself is gone.
     func removeDisappeared(from database: SemanticIndexDatabase) throws {
         let fetched = Set(documents.map(\.itemKey))
         let indexed = try database.query(
@@ -185,7 +181,18 @@ private struct SyncPart {
         let gone = indexed.compactMap { $0 }.filter { !fetched.contains($0) }
         guard !gone.isEmpty else { return }
         try database.transaction {
-            for itemKey in gone { try database.deleteItem(itemKey) }
+            for itemKey in gone {
+                try database.run(
+                    "DELETE FROM index_vectors WHERE item_key = ? AND modality = 'text'", [.text(itemKey)]
+                )
+                try database.run(
+                    "DELETE FROM index_items WHERE item_key = ? AND media_hash IS NULL", [.text(itemKey)]
+                )
+                try database.run(
+                    "UPDATE index_items SET content_hash = media_hash WHERE item_key = ? AND media_hash IS NOT NULL",
+                    [.text(itemKey)]
+                )
+            }
         }
     }
 }

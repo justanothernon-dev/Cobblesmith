@@ -178,15 +178,70 @@ final class EmbeddingGemma2TextModel: Sendable {
 
     /// One `embed_<length>` call on the smallest function that fits `ids`; padding is masked out.
     private func embedSingle(_ ids: [Int32]) async throws -> [Float] {
-        guard let length = Self.lengths.first(where: { $0 >= ids.count }), let model = models[length] else {
-            throw Self.predictionFailed("no function fits \(ids.count) tokens")
+        try await run(count: ids.count) { destination, length in
+            writeEmbeddings(ids + [Int32](repeating: tokenizer.padId, count: length - ids.count), to: destination)
+        }
+    }
+
+    // MARK: - Media tokens
+
+    static let audioStartId: Int32 = 256_000 // <|audio>
+    static let audioEndId: Int32 = 258_883 // <audio|>
+    static let imageStartId: Int32 = 255_999 // <|image>
+    static let imageEndId: Int32 = 258_882 // <image|>
+
+    /// One audio window, `<bos> <|audio> tokens <audio|> <eos>`, where `tokens` are the first `count` rows of an
+    /// `EmbeddingGemma2Audio` output. The vector is L2-normalized and shares the text vector space.
+    func embed(audioTokens tokens: MLMultiArray, count: Int) async throws -> [Float] {
+        try await embed(media: tokens, count: count, start: Self.audioStartId, end: Self.audioEndId)
+    }
+
+    /// One image, `<bos> <|image> tokens <image|> <eos>`, with `tokens` from `EmbeddingGemma2Vision`. The
+    /// vector is L2-normalized and shares the text vector space.
+    func embed(imageTokens tokens: MLMultiArray, count: Int) async throws -> [Float] {
+        try await embed(media: tokens, count: count, start: Self.imageStartId, end: Self.imageEndId)
+    }
+
+    private func embed(media tokens: MLMultiArray, count: Int, start: Int32, end: Int32) async throws -> [Float] {
+        let total = count + 4
+        guard count > 0, tokens.shape.count >= 2, count <= tokens.shape[tokens.shape.count - 2].intValue,
+              (tokens.shape.last?.intValue ?? 0) >= Self.hiddenSize else {
+            throw Self.predictionFailed("the media encoder returned \(tokens.shape) for \(count) tokens")
+        }
+        let tokenStride = tokens.strides[tokens.strides.count - 2].intValue
+        let vector = try await run(count: total) { destination, length in
+            writeEmbeddings([tokenizer.bosId, start], to: destination)
+            let target = destination + 2 * Self.hiddenSize
+            let isHalf = tokens.dataType == .float16
+            for row in 0..<count {
+                for column in 0..<Self.hiddenSize {
+                    let index = row * tokenStride + column
+                    target[row * Self.hiddenSize + column] = isHalf
+                        ? tokens.dataPointer.assumingMemoryBound(to: Float16.self)[index]
+                        : Float16(tokens.dataPointer.assumingMemoryBound(to: Float.self)[index])
+                }
+            }
+            writeEmbeddings(
+                [end, tokenizer.eosId] + [Int32](repeating: tokenizer.padId, count: length - total),
+                to: destination + (2 + count) * Self.hiddenSize
+            )
+        }
+        return WindowedTextEmbedder.l2Normalized(vector)
+    }
+
+    /// One `embed_<length>` call on the smallest function that holds `count` rows: `fill` writes all `length`
+    /// fp16 input rows, and only the first `count` are attended.
+    private func run(
+        count: Int, fill: (UnsafeMutablePointer<Float16>, Int) throws -> Void
+    ) async throws -> [Float] {
+        guard let length = Self.lengths.first(where: { $0 >= count }), let model = models[length] else {
+            throw Self.predictionFailed("no function fits \(count) tokens")
         }
         let embeds = try Self.array([1, length, Self.hiddenSize])
         let mask = try Self.array([1, length])
         let maskPointer = mask.dataPointer.assumingMemoryBound(to: Float16.self)
-        let padded = ids + [Int32](repeating: tokenizer.padId, count: length - ids.count)
-        writeEmbeddings(padded, to: embeds.dataPointer.assumingMemoryBound(to: Float16.self))
-        for position in 0..<length { maskPointer[position] = position < ids.count ? 1 : 0 }
+        try fill(embeds.dataPointer.assumingMemoryBound(to: Float16.self), length)
+        for position in 0..<length { maskPointer[position] = position < count ? 1 : 0 }
         let input = try MLDictionaryFeatureProvider(dictionary: [
             "inputs_embeds": MLFeatureValue(multiArray: embeds), "attention_mask": MLFeatureValue(multiArray: mask)
         ])
