@@ -87,7 +87,7 @@ struct OutputTokenBudgetTests {
             ),
             phoneNumberMetadataReady: true,
             bundledSkills: [
-                "calendar", "cobblesmith-setup", "contacts", "mail",
+                "calendar", "cobblesmith-setup", "contacts", "mail", "notes",
                 "photos", "reminders", "texting", "transcribe"
             ]
         )
@@ -98,6 +98,7 @@ struct OutputTokenBudgetTests {
 
         let doctorSummary = try DoctorService(environment: env, registry: emptyRegistry)
             .evaluate(executionMode: .permissionHost, view: .summary)
+        #expect(doctorSummary.bundledSkills.contains("notes"))
         // The `ml` object arrived after the baseline was taken, so the ceiling is measured without it.
         let mlBytes = try SmithRenderer.makeEncoder().encode(["ml": doctorSummary.mlRuntime]).count - 1
         let doctorBytes = try SmithRenderer.renderSingleton(doctorSummary).stdout.count - mlBytes
