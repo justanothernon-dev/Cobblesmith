@@ -1,3 +1,4 @@
+import ArgumentParser
 import CryptoKit
 import Foundation
 import SmithCore
@@ -45,5 +46,77 @@ public struct PhotoPreviewScoreInput: Codable, Sendable, Equatable {
         self.mediaAssetId = mediaAssetId
         self.previewPath = previewPath
         self.degraded = degraded
+    }
+}
+
+/// Normalizes a caller's label list: trims each label, drops empty ones, and keeps the first spelling of
+/// labels that differ only by case, in the caller's order.
+public enum PhotoScoreLabels {
+    public static func normalized(_ labels: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for label in labels {
+            let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { continue }
+            result.append(trimmed)
+        }
+        return result
+    }
+
+    /// Splits a `--labels` value on commas and normalizes it.
+    public static func parse(csv: String) -> [String] {
+        normalized(csv.split(separator: ",", omittingEmptySubsequences: false).map(String.init))
+    }
+}
+
+/// The scoring flags `cobble photos score` and `cobble-ml score-photos` share, so the two never drift.
+public struct PhotosScoreContractOptions: ParsableArguments {
+    @Option(help: "Comma-separated labels to score each Media Asset against, such as receipt,whiteboard,blurry.")
+    public var labels: String
+
+    @Option(help: "Emit only scores at or above this value, between 0 and 1 (default 0 emits every score).")
+    public var threshold: Double = 0.0
+
+    @Flag(help: "Use only a SigLIP 2 model already on disk and disable downloads.")
+    public var offline = false
+
+    public init() {}
+
+    /// The trimmed, deduplicated labels in the caller's order.
+    public var labelList: [String] { PhotoScoreLabels.parse(csv: labels) }
+
+    public func validate() throws {
+        guard !labelList.isEmpty else { throw ValidationError("--labels needs at least one non-empty label.") }
+        guard threshold.isFinite, (0.0...1.0).contains(threshold) else {
+            throw ValidationError("--threshold must be between 0 and 1.")
+        }
+    }
+
+    /// These flags as `cobble-ml score-photos` arguments.
+    public var forwardedArguments: [String] {
+        var arguments = ["--labels", labelList.joined(separator: ","), "--threshold", String(threshold)]
+        if offline { arguments.append("--offline") }
+        return arguments
+    }
+}
+
+/// The batch file `cobble` writes beside the exported previews and `cobble-ml score-photos --inputs` reads.
+public struct PhotosScoreRequest: Codable, Sendable, Equatable {
+    public let inputs: [PhotoPreviewScoreInput]
+
+    public init(inputs: [PhotoPreviewScoreInput]) {
+        self.inputs = inputs
+    }
+
+    public static func decode(contentsOf url: URL) throws -> PhotosScoreRequest {
+        guard let data = try? Data(contentsOf: url),
+              let request = try? JSONDecoder().decode(PhotosScoreRequest.self, from: data) else {
+            throw SmithError(
+                code: "invalid_score_request",
+                message: "Expected a JSON object with an inputs array of preview files at \(url.path).",
+                exitCode: .usageError
+            )
+        }
+        return request
     }
 }
