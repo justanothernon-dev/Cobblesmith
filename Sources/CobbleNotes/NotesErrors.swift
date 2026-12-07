@@ -74,3 +74,24 @@ public enum NotesErrors {
         SmithError(code: code, message: message, exitCode: .usageError)
     }
 }
+
+extension NotesErrors {
+    static func blocked(_ code: String, _ message: String) -> SmithError {
+        SmithError(code: code, message: message, exitCode: .permissionOrGuardBlocked)
+    }
+
+    static var automationDenied: SmithError {
+        blocked("notes_automation_denied", "Allow Cobblesmith to control Notes in Automation settings.")
+    }
+
+    static var ambiguous: SmithError {
+        SmithError(code: "ambiguous_target", message: "Specify an exact Notes identifier or account.",
+                   exitCode: .ambiguousTarget)
+    }
+
+    public static func uncertain(_ context: String) -> SmithError {
+        SmithError(code: "uncertain_write", message: "Notes write could not be confirmed (\(context)).",
+                   exitCode: .runtimeOrUncertainFailure, retrySafe: false,
+                   hint: "Inspect the target in Notes before retrying.")
+    }
+}

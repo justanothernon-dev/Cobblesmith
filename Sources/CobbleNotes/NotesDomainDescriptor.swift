@@ -40,7 +40,6 @@ public enum CobbleNotesDomain {
         storeRootURL: URL? = nil,
         launcher: (any NotesAppLaunching)? = nil
     ) -> DomainDescriptor {
-        _ = launcher
         return DomainDescriptor(
             id: "notes",
             writeLane: "notes",
@@ -48,7 +47,18 @@ public enum CobbleNotesDomain {
             allowDirect: false,
             requiresScopedAccounts: false,
             inspectPermissions: { _, environment in [automationProbe(environment)] },
+            authorizePermissions: { _, environment in
+                let bundle = "com.apple.Notes"
+                let status = environment.automationAccess(bundleIdentifier: bundle)
+                let prompt = environment.isInteractiveTTY && (status == .notDetermined || status == .onDemand)
+                if prompt {
+                    try (launcher ?? LiveNotesAppLauncher()).launchHiddenForAuthorization()
+                    _ = environment.requestAutomationAccess(bundleIdentifier: bundle)
+                }
+                return [DomainAuthorizeOutcome(promptedKey: "notesAutomation", wasPrompted: prompt)]
+            },
             validateConfig: { try NotesConfiguration.validate($0, url: $1) },
+            makeWarmService: { _ in NotesSerialExecutor() },
             inspectDiagnosticsWithView: { mode, environment, _ in
                 let access = environment.inspectSnapshot(executionMode: mode).permissions.fullDiskAccess
                 let diagnostic = diagnose(

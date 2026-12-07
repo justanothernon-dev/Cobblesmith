@@ -210,6 +210,7 @@ struct NotesCursor: Equatable {
 
 /// The SQL-resident filters of one **Note** metadata query.
 struct NotesNoteFilter {
+    var includeDeleted = false
     var accountKeys: [Int64]
     var limit: Int
     var folderKeys: [Int64]?
