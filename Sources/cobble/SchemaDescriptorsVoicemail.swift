@@ -42,6 +42,30 @@ extension SchemaCatalog {
                     id: id, title: title, description: description, outcomeExtras: extras, item: item
                 )
             }
+        } + [voicemailAudioTarget(staging: false), voicemailAudioTarget(staging: true)]
+    }
+
+    private static func voicemailAudioTarget(staging: Bool) -> SchemaTargetDescriptor {
+        let verb = staging ? "stage" : "export"
+        let id = "voicemail." + verb
+        let title = "cobble voicemail \(verb) Output"
+        var properties = ["id": Field.string(), "fileType": Field.string(), "mimeType": Field.string()]
+        if staging {
+            properties["stagedPath"] = Field.string()
+            properties["tempDir"] = Field.string()
+        } else {
+            properties["saved"] = Field.string()
+            properties["bytes"] = Field.integer()
+        }
+        let item = Field.object(
+            properties: properties, required: properties.keys.filter { $0 != "mimeType" }.sorted(),
+            additionalProperties: .bool(false)
+        )
+        return SchemaTargetDescriptor(id: id, kind: "command", title: title, defaultView: .summary) { _ in
+            Field.listResponse(
+                id: id, title: title, description: staging ? "Staged Voicemail audio." : "Exported Voicemail audio.",
+                item: item
+            )
         }
     }
 
