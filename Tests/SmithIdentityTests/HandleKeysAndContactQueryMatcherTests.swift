@@ -81,7 +81,7 @@ struct HandleKeysAndContactQueryMatcherTests {
         #expect(jordanEmailOnly.handleKeys == ["jordan@example.com"])
     }
 
-    @Test("S-07: ContactQueryMatcher withholds candidates on ambiguous_contact, degrades passively, and migrates domains")
+    @Test("S-07: ContactQueryMatcher withholds candidates on ambiguous_contact, degrades passively, and migrates")
     func contactQueryMatcherAmbiguousDeniedAndDomainMigration() throws {
         let alexOne = makeCard(
             id: "card-2", displayName: "Alex Alpha", givenName: "Alex", familyName: "Alpha",
