@@ -18,12 +18,14 @@ struct Doctor: CobbleCommand {
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment,
         host: WarmHostInvocation?
-    ) throws -> PermissionHostOneShotResult {
+    ) async throws -> PermissionHostOneShotResult {
         let view = viewOptions.view ?? Self.defaultView
+        // Asks an installed cobble-ml for its status only; no model loads and no listener wakes.
+        let mlRuntime = await MLBridge.observe()
         let report = try DoctorService(
             environment: environment,
             registry: .shared
-        ).evaluate(executionMode: executionMode, view: view)
+        ).evaluate(executionMode: executionMode, view: view, mlRuntime: mlRuntime)
         return try renderSingleton(report)
     }
 }

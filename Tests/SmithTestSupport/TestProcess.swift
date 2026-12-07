@@ -66,7 +66,7 @@ package enum TestProcess {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
-        process.environment = environment
+        process.environment = environmentAvoidingScratchLock(arguments: arguments, environment: environment)
         process.currentDirectoryURL = workingDirectory
         if let standardInput { process.standardInput = standardInput }
         process.standardOutput = stdout
@@ -79,6 +79,21 @@ package enum TestProcess {
         guard finished else { throw POSIXError(.ETIMEDOUT) }
         return try TestProcessOutput(exitCode: process.terminationStatus, stdout: read(stdout),
                                      stderr: mergeStandardError ? "" : read(stderr))
+    }
+
+    /// `swift test` holds the package's scratch-directory lock for its whole run, so a `swift package` query
+    /// started by a test would wait on that lock until it timed out. Such a query only reads the manifest,
+    /// so it gets a scratch directory of its own.
+    private static func environmentAvoidingScratchLock(
+        arguments: [String], environment: [String: String]?
+    ) -> [String: String]? {
+        guard arguments.starts(with: ["swift", "package"]) else { return environment }
+        var resolved = environment ?? ProcessInfo.processInfo.environment
+        if resolved["SWIFTPM_BUILD_DIR"] == nil {
+            resolved["SWIFTPM_BUILD_DIR"] = FileManager.default.temporaryDirectory
+                .appendingPathComponent("cobble-swiftpm-queries", isDirectory: true).path
+        }
+        return resolved
     }
 
     private static func wait(timeout: Duration, until finished: () -> Bool) -> Bool {

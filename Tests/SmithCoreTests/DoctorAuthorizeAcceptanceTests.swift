@@ -149,6 +149,8 @@ struct DoctorAuthorizeAcceptanceTests {
         #expect(directJSON?["executionMode"] as? String == "direct")
         #expect(directJSON?["version"] as? String == SmithCore.version)
         #expect(directJSON?["phoneNumberMetadataReady"] as? Bool == true)
+        let directML = directJSON?["ml"] as? [String: Any]
+        #expect(directML?["versionMatches"] is Bool && directML?["listener"] is [String: Any])
 
         let missingHomeURL = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cbl-missing-doc-\(UUID().uuidString.prefix(8))", isDirectory: true)

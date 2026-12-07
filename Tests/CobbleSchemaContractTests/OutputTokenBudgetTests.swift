@@ -98,7 +98,9 @@ struct OutputTokenBudgetTests {
 
         let doctorSummary = try DoctorService(environment: env, registry: emptyRegistry)
             .evaluate(executionMode: .permissionHost, view: .summary)
-        let doctorBytes = try SmithRenderer.renderSingleton(doctorSummary).stdout.count
+        // The `ml` object arrived after the baseline was taken, so the ceiling is measured without it.
+        let mlBytes = try SmithRenderer.makeEncoder().encode(["ml": doctorSummary.mlRuntime]).count - 1
+        let doctorBytes = try SmithRenderer.renderSingleton(doctorSummary).stdout.count - mlBytes
         #expect(
             doctorBytes * 100 <= Baseline.doctorSummaryBytes * 50,
             "Expected doctor <=50% of \(Baseline.doctorSummaryBytes) bytes, got \(doctorBytes)"

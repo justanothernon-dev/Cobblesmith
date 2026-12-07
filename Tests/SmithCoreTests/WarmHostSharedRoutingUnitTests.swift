@@ -21,7 +21,7 @@ struct WarmHostSharedRoutingUnitTests {
             for args in [
                 ["doctor"], ["contacts", "find", "Fixture"], ["calendar", "calendars"],
                 ["memos", "export", "fixture-id", "--out", "audio.m4a"],
-                ["transcribe", "--memo", "fixture-id", "--out-dir", "transcripts"]
+                ["transcribe", "--engine", "apple", "--memo", "fixture-id", "--out-dir", "transcripts"]
             ] {
                 let reply = try await TestCLI.run(executable, args, home: home.path)
                 #expect(reply.exitCode == 0)

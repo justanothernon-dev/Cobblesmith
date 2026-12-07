@@ -1,7 +1,8 @@
 import ArgumentParser
+import CobbleVoiceMemos
 import Foundation
 import SmithCore
-import CobbleTranscription
+import SmithMLContract
 
 struct Transcribe: CobbleCommand {
     static let configuration = CommandConfiguration(
@@ -16,35 +17,29 @@ struct Transcribe: CobbleCommand {
     @Option(help: "Resolve and transcribe a Voice Memo by ID or title query.")
     var memo: String?
 
-    @Flag(help: "Include word-level timestamps.")
-    var words = false
-
     @Option(help: "On-device transcription engine.")
     var engine: TranscriptionEngineKind = .fluid
 
-    @Flag(help: "Use installed speech assets or cached models and disable downloads.")
-    var offline = false
-
-    @Flag(help: "Attach anonymous speaker labels using Nemotron 3 diarization (fluid only).")
-    var diarize = false
-
-    @Flag(help: "Keep long transcripts inline on stdout instead of spilling them to the cache.")
-    var inline = false
-
-    @Option(help: "Export format: json, txt, srt, vtt, or all. Requires --out or --out-dir.")
-    var format: TranscriptExportFormat?
-
-    @Option(help: "Export path for a single input file.")
-    var out: String?
-
-    @Option(help: "Export directory for one or more input files.")
-    var outDir: String?
-
+    @OptionGroup var contract: TranscribeContractOptions
     @OptionGroup var viewOptions: CobbleViewOptions
     @OptionGroup var options: CobbleOptions
+
     /// Reading Voice Memos needs the Permission Host's grants; local files and early usage errors stay local.
+    /// The fluid engine runs in `cobble-ml`, never in the host, so the host only stages a Voice Memo's audio
+    /// and the caller hands the staged copy to `cobble-ml`.
     var route: CommandRoute {
-        .host(rendered).runningLocally(when: memo == nil || !engine.supports(diarize: diarize))
+        let local = memo == nil || !engine.supports(diarize: contract.diarize)
+        var route = CommandRoute.host(rendered).runningLocally(when: local)
+        if !local, engine == .fluid, let memo {
+            route.callerHandoff = { call in
+                let bridge = try await MLBridge.verified()
+                let reply = try await call.send(["memos", "stage", "--", memo], .concurrent)
+                guard reply.exitCode == SmithExitCode.success.rawValue else { return reply }
+                let staged = try Self.stagedMemo(fromHostReply: reply.stdout)
+                return try await transcribe(staged, through: bridge, callerCwd: call.callerCwd)
+            }
+        }
+        return route
     }
 
     func validate() throws {
@@ -61,18 +56,34 @@ struct Transcribe: CobbleCommand {
         environment: any SystemEnvironment,
         host: WarmHostInvocation?
     ) async throws -> PermissionHostOneShotResult {
-        try engine.validate(configuration: .init(offline: offline, diarize: diarize))
-        let service = TranscriptionService(engine: engine.makeEngine())
-        let transcriptionOptions = TranscriptionOptions(
-            includeWords: words,
-            offline: offline,
-            diarize: diarize,
-            inline: inline,
-            format: format,
-            outPath: out.map { WarmHostInvocation.resolvePath($0, host: host) },
-            outDir: outDir.map { WarmHostInvocation.resolvePath($0, host: host) },
-            view: viewOptions.view ?? Self.defaultView
-        )
+        try engine.validate(configuration: contract.engineConfiguration)
+        switch engine {
+        case .apple:
+            return try await transcribeWithAppleSpeech(host: host)
+        case .fluid:
+            guard host == nil else {
+                throw SmithError(
+                    code: "unsupported_command",
+                    message: "The Permission Host stages Voice Memos; cobble-ml transcribes them for the caller.",
+                    exitCode: .usageError
+                )
+            }
+            let bridge = try await MLBridge.verified()
+            let cwd = FileManager.default.currentDirectoryPath
+            guard let memo else {
+                return try await bridge.forward(mlArguments(callerCwd: cwd) + ["--"] + files)
+            }
+            // `--direct`: this process reads the Voice Memos library itself, so it stages the audio too.
+            let staged = try await VoiceMemoStagingService(store: LiveTSRPVoiceMemosStore()).stage(matching: memo)
+            return try await transcribe(staged, through: bridge, callerCwd: cwd)
+        }
+    }
+
+    private func transcribeWithAppleSpeech(host: WarmHostInvocation?) async throws -> PermissionHostOneShotResult {
+        let service = TranscriptionService(engine: AppleSpeechTranscriptionEngine())
+        let transcriptionOptions = contract.transcriptionOptions(view: viewOptions.view ?? Self.defaultView) {
+            WarmHostInvocation.resolvePath($0, host: host)
+        }
         if let memo {
             let item = try await service.transcribeMemo(
                 matching: memo, store: LiveTSRPVoiceMemosStore(), options: transcriptionOptions
@@ -85,7 +96,44 @@ struct Transcribe: CobbleCommand {
         )
         return try renderPage(SmithPage(results: batch.items, hasBatchPartialFailure: batch.partialFailure))
     }
-}
 
-extension TranscriptionEngineKind: ExpressibleByArgument {}
-extension TranscriptExportFormat: ExpressibleByArgument {}
+    /// Hands a staged Voice Memo to `cobble-ml` and removes the staging directory whether or not it succeeds.
+    private func transcribe(
+        _ staged: StagedVoiceMemo, through bridge: MLBridge, callerCwd: String
+    ) async throws -> PermissionHostOneShotResult {
+        defer { Self.removeStagingDirectory(staged.tempDir) }
+        var arguments = mlArguments(callerCwd: callerCwd)
+        arguments += ["--memo-id", staged.memo.id, "--memo-title", staged.memo.title]
+        if let library = LiveTSRPVoiceMemosStore().recordingsDirectory {
+            arguments += ["--protected-root", library.path]
+        }
+        return try await bridge.forward(arguments + ["--", staged.stagedPath])
+    }
+
+    private func mlArguments(callerCwd: String) -> [String] {
+        ["transcribe"] + contract.forwardedArguments(view: viewOptions.view ?? Self.defaultView) { path in
+            URL(fileURLWithPath: SmithPaths.resolvePath(path, relativeTo: callerCwd)).standardizedFileURL.path
+        }
+    }
+
+    private static func stagedMemo(fromHostReply stdout: Data) throws -> StagedVoiceMemo {
+        struct Reply: Decodable { let results: [StagedVoiceMemo] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let staged = try? decoder.decode(Reply.self, from: stdout).results.first else {
+            throw SmithError(
+                code: "voice_memo_stage_failed",
+                message: "The Permission Host did not return a staged Voice Memo.",
+                exitCode: .runtimeOrUncertainFailure
+            )
+        }
+        return staged
+    }
+
+    /// Removes only a directory the staging service names, so a malformed reply cannot delete anything else.
+    private static func removeStagingDirectory(_ path: String) {
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        guard directory.lastPathComponent.hasPrefix(VoiceMemoStagingService.directoryPrefix) else { return }
+        try? FileManager.default.removeItem(at: directory)
+    }
+}

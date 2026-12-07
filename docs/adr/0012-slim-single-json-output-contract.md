@@ -31,3 +31,7 @@ Cobblesmith adopts a single rendering boundary (`SmithRenderer`) and unified out
 - `cobble authorize` emits flat `{manualSteps?, newlyGranted?, ok, permissions, prompted?}` while preserving all nine distinct macOS TCC states (`granted`, `not_determined`, `denied`, `restricted`, `write_only`, `limited`, `add_only`, `on_demand`, `unknown`).
 - Scripts branching on exit `5` inspect the root JSON key: `"error"` indicates a fatal abort, while `"results"` indicates a batch partial failure with per-item **Write Receipts**.
 - Legacy `SmithMeta`, `SmithEnvelope`, `SmithResponseEnvelope`, and `SmithJSONModel` global tree compaction have been deleted across all modules and tests.
+
+## Changelog
+
+- 2026-12-07: [ADR 0013](0013-opt-in-ml-runtime-outside-permission-host.md) extends "True singletons (`doctor`, `authorize`, `stop-host`, and `mail index status|sync|rebuild`) render as flat minified sorted-key JSON objects without a `results` wrapper" to `cobble-ml status`, and to `cobble ml status` and `cobble search index status|sync|rebuild` when they ship. `cobble doctor` gains a top-level `ml` object in both views.
