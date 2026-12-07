@@ -242,7 +242,10 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleModelListenerTests",
-        dependencies: ["SmithCore", "SmithMLContract", "CobbleMLModels", "CobbleModelListener", "SmithTestSupport"],
+        dependencies: [
+            "SmithCore", "SmithMLContract", "CobbleMLModels", "CobbleAudioRuntime",
+            "CobbleModelListener", "SmithTestSupport"
+        ],
         plugins: lint
     ),
     .testTarget(

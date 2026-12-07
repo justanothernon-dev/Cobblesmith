@@ -1,4 +1,6 @@
+import CobbleAudioRuntime
 import CobbleMLModels
+import Foundation
 import Hummingbird
 import HummingbirdCore
 import Logging
@@ -99,6 +101,50 @@ private final class ListenerConnections: Sendable {
     }
 }
 
+public struct ListenerSpeechInput: Sendable, Equatable {
+    public let input: String
+    public let model: String?
+    public let voice: String?
+    public let responseFormat: String?
+    public let kokoroFolded: Bool
+
+    public init(
+        input: String,
+        model: String? = nil,
+        voice: String? = nil,
+        responseFormat: String? = nil,
+        kokoroFolded: Bool = false
+    ) {
+        self.input = input
+        self.model = model
+        self.voice = voice
+        self.responseFormat = responseFormat
+        self.kokoroFolded = kokoroFolded
+    }
+}
+
+public struct ListenerTranscribeInput: Sendable, Equatable {
+    public let audioBytes: Data
+    public let filename: String
+    public let model: String?
+    public let language: String?
+    public let responseFormat: String?
+
+    public init(
+        audioBytes: Data,
+        filename: String,
+        model: String? = nil,
+        language: String? = nil,
+        responseFormat: String? = nil
+    ) {
+        self.audioBytes = audioBytes
+        self.filename = filename
+        self.model = model
+        self.language = language
+        self.responseFormat = responseFormat
+    }
+}
+
 /// The Model Listener: a loopback-only HTTP server that takes text in and returns vectors, loads a model
 /// only when a request needs it, and stops itself once idle so it holds no memory between bursts.
 public final class ModelListenerServer: Sendable {
@@ -112,21 +158,31 @@ public final class ModelListenerServer: Sendable {
     /// How long a stopping listener lets requests already in flight finish.
     private static let drainLimit = Duration.seconds(30)
 
+    public typealias SpeechHandler = @Sendable (ListenerSpeechInput) async throws -> EncodedAudioPayload
+    public typealias TranscribeHandler = @Sendable (ListenerTranscribeInput) async throws -> Data
+
     public let configuration: ModelListenerConfiguration
     private let embeddings: TextEmbeddingService
     private let isCompilingEmbeddings: @Sendable () async -> Bool
     private let cachedModelIDs: @Sendable () -> [String]
+    private let speechHandler: SpeechHandler?
+    private let transcribeHandler: TranscribeHandler?
 
     public init(
         embeddings: TextEmbeddingService,
         configuration: ModelListenerConfiguration = .init(),
         isCompilingEmbeddings: @escaping @Sendable () async -> Bool = { false },
-        cachedModelIDs: @escaping @Sendable () -> [String] = { [] }
+        cachedModelIDs: @escaping @Sendable () -> [String] = { [] },
+        speechHandler: SpeechHandler? = nil,
+        transcribeHandler: TranscribeHandler? = nil
     ) {
         self.configuration = configuration
         self.embeddings = embeddings
         self.isCompilingEmbeddings = isCompilingEmbeddings
         self.cachedModelIDs = cachedModelIDs
+        self.speechHandler = speechHandler
+        self.transcribeHandler = transcribeHandler
+        _ = (self.speechHandler, self.transcribeHandler)
     }
 
     /// Binds `127.0.0.1:<port>` and serves it; `0` picks a free port, reported on the handle. There is no
