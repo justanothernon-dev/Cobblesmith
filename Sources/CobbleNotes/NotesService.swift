@@ -120,29 +120,16 @@ public struct NotesService: Sendable {
     ) throws -> Data {
         guard let descriptor = resolver.open(file.components) else { throw NotesErrors.attachmentNotDownloaded }
         defer { close(descriptor) }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
-            throw NotesErrors.attachmentNotDownloaded
-        }
-        let maxBytes = LiveDocumentVisionExtractor.maxFileBytes
-        guard Int64(info.st_size) <= maxBytes else {
+        do {
+            return try SmithPathSafety.readRegularFile(
+                descriptor: descriptor, maxBytes: LiveDocumentVisionExtractor.maxFileBytes
+            )
+        } catch .tooLarge {
             throw SmithError(code: "vision_input_too_large", message: "The file exceeds the 32 MiB limit.",
                              exitCode: .usageError)
+        } catch {
+            throw NotesErrors.attachmentNotDownloaded
         }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 65_536)
-        while true {
-            let count = Darwin.read(descriptor, &buffer, buffer.count)
-            if count < 0 && errno == EINTR { continue }
-            guard count >= 0 else { throw NotesErrors.attachmentNotDownloaded }
-            if count == 0 { break }
-            guard Int64(data.count + count) <= maxBytes else {
-                throw SmithError(code: "vision_input_too_large", message: "The file exceeds the 32 MiB limit.",
-                                 exitCode: .usageError)
-            }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 
     public func exportAttachments(

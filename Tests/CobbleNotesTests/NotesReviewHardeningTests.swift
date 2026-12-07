@@ -19,7 +19,7 @@ struct NotesReviewHardeningTests {
                 INSERT INTO ZICCLOUDSYNCINGOBJECT (
                     Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZTITLE1, ZSNIPPET, ZACCOUNT7, ZFOLDER,
                     ZCREATIONDATE3, ZMODIFICATIONDATE1, ZISPASSWORDPROTECTED, ZISPINNED, ZMARKEDFORDELETION
-                ) VALUES (901, 11, 1, '90100000-0000-4000-8000-000000000901', 'Unrelated iCloud Sync',
+                ) VALUES (901, 12, 1, '90100000-0000-4000-8000-000000000901', 'Unrelated iCloud Sync',
                           'Something else entirely', 1, 10, 780000000, 780000000, 0, 0, 0);
                 """,
                 bindings: []
@@ -162,5 +162,33 @@ struct NotesReviewHardeningTests {
                 dryRun: true
             ))
         }
+    }
+
+    @Test("create --markdown without --title matches a Note whose rendered title strips Markdown syntax")
+    func createMarkdownMatchesFormattedBodyWithoutExplicitTitle() async throws {
+        let harness = try ShortcutsTestHarness(installValidManifest: true)
+        defer { harness.cleanup() }
+        let store = try #require(harness.writeHarness.store)
+        let bridge = harness.makeBridge()
+
+        harness.controller.onRun = { _, _, outURL, _ in
+            try store.bindInsert(
+                """
+                INSERT INTO ZICCLOUDSYNCINGOBJECT (
+                    Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZTITLE1, ZSNIPPET, ZACCOUNT7, ZFOLDER,
+                    ZCREATIONDATE3, ZMODIFICATIONDATE1, ZISPASSWORDPROTECTED, ZISPINNED, ZMARKEDFORDELETION
+                ) VALUES (903, 12, 1, '90300000-0000-4000-8000-000000000903', 'Weekly plan',
+                          'Ship native notes', 1, 10, 780000000, 780000000, 0, 0, 0);
+                """,
+                bindings: []
+            )
+            try Data("COBBLE_NOTES_BRIDGE_V1_OK".utf8).write(to: outURL)
+        }
+
+        let created = try await bridge.createMarkdown(NotesCreateRequest(
+            title: nil, body: "**Weekly** plan\n- Ship native notes", markdown: true, account: "work"
+        ))
+        let receipt = try #require(created.results.first)
+        #expect(receipt.id == "90300000-0000-4000-8000-000000000903" && receipt.engine == "shortcuts")
     }
 }

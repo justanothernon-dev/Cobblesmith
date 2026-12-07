@@ -1,6 +1,5 @@
 import ArgumentParser
 import CobbleNotes
-import Darwin
 import Foundation
 import SmithCore
 
@@ -170,48 +169,27 @@ struct NotesAttach: CobbleCommand {
     }
 
     private static func readCallerRegularFile(at path: String) throws -> Data {
-        let descriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else {
-            if errno == ELOOP {
-                throw SmithError(code: "invalid_attachment_file",
-                                 message: "Attach a regular file, not a folder or link.", exitCode: .usageError)
-            }
-            if errno == ENOENT {
-                throw SmithError(code: "not_found", message: "The requested attachment file was not found.",
-                                 exitCode: .notFound)
-            }
+        do {
+            return try SmithPathSafety.readRegularFileNoFollow(
+                at: path, maxBytes: Int64(NotesAttachRequest.maxInlineBytes)
+            )
+        } catch .symlink, .notRegularFile {
+            throw SmithError(code: "invalid_attachment_file",
+                             message: "Attach a regular file, not a folder or link.", exitCode: .usageError)
+        } catch .notFound {
+            throw SmithError(code: "not_found", message: "The requested attachment file was not found.",
+                             exitCode: .notFound)
+        } catch .permissionDenied {
             throw SmithError(code: "permission_denied",
                              message: "The caller does not have permission to read that attachment file.",
                              exitCode: .permissionOrGuardBlocked)
-        }
-        defer { close(descriptor) }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
-            throw SmithError(code: "invalid_attachment_file",
-                             message: "Attach a regular file, not a folder or link.", exitCode: .usageError)
-        }
-        let maxBytes = NotesAttachRequest.maxInlineBytes
-        guard Int64(info.st_size) <= Int64(maxBytes) else {
+        } catch .tooLarge {
             throw SmithError(code: "attachment_too_large",
                              message: "Attachment exceeds the 25 MiB limit.", exitCode: .usageError)
+        } catch {
+            throw SmithError(code: "invalid_attachment_file",
+                             message: "Could not read attachment file.", exitCode: .runtimeOrUncertainFailure)
         }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 65_536)
-        while true {
-            let count = Darwin.read(descriptor, &buffer, buffer.count)
-            if count < 0 && errno == EINTR { continue }
-            guard count >= 0 else {
-                throw SmithError(code: "invalid_attachment_file",
-                                 message: "Could not read attachment file.", exitCode: .runtimeOrUncertainFailure)
-            }
-            if count == 0 { break }
-            guard data.count + count <= maxBytes else {
-                throw SmithError(code: "attachment_too_large",
-                                 message: "Attachment exceeds the 25 MiB limit.", exitCode: .usageError)
-            }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 }
 

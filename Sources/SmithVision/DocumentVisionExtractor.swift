@@ -1,5 +1,4 @@
 import CoreGraphics
-import Darwin
 import Foundation
 import ImageIO
 import SmithCore
@@ -52,31 +51,13 @@ public struct LiveDocumentVisionExtractor: DocumentVisionExtractor {
     }
 
     private static func readRegularFileNoFollow(at path: String) throws -> Data {
-        let descriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else {
-            throw Self.failed("The input is not a readable file.")
-        }
-        defer { close(descriptor) }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
-            throw Self.failed("The input is not a readable file.")
-        }
-        guard Int64(info.st_size) <= Self.maxFileBytes else {
+        do {
+            return try SmithPathSafety.readRegularFileNoFollow(at: path, maxBytes: Self.maxFileBytes)
+        } catch .tooLarge {
             throw Self.tooLarge("The file exceeds the 32 MiB limit.")
+        } catch {
+            throw Self.failed("The input is not a readable file.")
         }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 65_536)
-        while true {
-            let count = Darwin.read(descriptor, &buffer, buffer.count)
-            if count < 0 && errno == EINTR { continue }
-            guard count >= 0 else { throw Self.failed("The input could not be read.") }
-            if count == 0 { break }
-            guard Int64(data.count + count) <= Self.maxFileBytes else {
-                throw Self.tooLarge("The file exceeds the 32 MiB limit.")
-            }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 
     public func extractDocument(from cgImage: CGImage) async throws -> SmithRecognizedDocument {

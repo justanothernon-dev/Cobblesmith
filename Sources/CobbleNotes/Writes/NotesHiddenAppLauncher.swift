@@ -54,8 +54,9 @@ public struct LiveNotesAppLauncher: NotesAppLaunching {
 
     private static func startHiddenAsync(until deadline: ContinuousClock.Instant) async throws {
         guard NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty else { return }
-        let opened = try await withThrowingTaskGroup(of: Bool.self) { group in
-            group.addTask {
+        let (stream, continuation) = AsyncThrowingStream<Bool, any Error>.makeStream()
+        let openTask = Task {
+            do {
                 let configuration = NSWorkspace.OpenConfiguration()
                 configuration.activates = false
                 configuration.addsToRecentItems = false
@@ -63,15 +64,27 @@ public struct LiveNotesAppLauncher: NotesAppLaunching {
                     at: URL(fileURLWithPath: "/System/Applications/Notes.app"),
                     configuration: configuration
                 )
-                return true
+                continuation.yield(true)
+                continuation.finish()
+            } catch {
+                continuation.finish(
+                    throwing: NotesErrors.storeNotReady("Notes could not be launched in the background.")
+                )
             }
-            group.addTask {
-                try await Task.sleep(until: deadline, clock: .continuous)
-                return false
-            }
-            let first = try await group.next() ?? false
-            group.cancelAll()
-            return first
+        }
+        let timerTask = Task {
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            continuation.yield(false)
+            continuation.finish()
+        }
+        defer {
+            openTask.cancel()
+            timerTask.cancel()
+        }
+        var opened = false
+        for try await value in stream {
+            opened = value
+            break
         }
         guard opened else { throw NotesErrors.storeNotReady("Notes could not be launched in the background.") }
     }

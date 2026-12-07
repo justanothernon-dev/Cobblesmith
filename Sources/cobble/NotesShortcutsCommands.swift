@@ -75,7 +75,7 @@ struct NotesShortcuts: ParsableCommand {
             abstract: "Forget the helper Shortcut; needs no Scope Token.")
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute {
-            .notesShortcuts(scopeLevel: "rw", serialized: false) { bridge, host in
+            .notesShortcuts(scopeLevel: "rw", serialized: true) { bridge, host in
                 try SmithRenderer.renderSingleton(await bridge.uninstall(scopeRule: host.context.scopeRule))
             }
         }

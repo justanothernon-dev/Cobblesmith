@@ -5,7 +5,8 @@ import SmithCore
 /// What a Markdown create resolved before dispatch, independent of the closed pre-write snapshot.
 private struct NotesMarkdownCreatePlan: Sendable {
     var preview: NotesWriteReceipt
-    var expectedBodyLine: String?
+    var explicitTitle: String?
+    var expectedFragments: [String]
     var accountKey: Int64
     var highestKey: Int64
     var folderKey: Int64?
@@ -156,40 +157,50 @@ private extension NotesSQLiteReader {
         }
         let highest = try snapshot.query("SELECT MAX(Z_PK) AS pk FROM \(NotesSchema.objectTable)").first?.int64("pk")
         let lines = (request.body ?? "").components(separatedBy: .newlines)
-            .map(NotesRichContent.headingText).filter { !$0.isEmpty }
+            .map(Self.plainMarkdownLine).filter { !$0.isEmpty }
         let title = request.title ?? lines.first
-        let expectedBodyLine = lines.first { $0 != title }
+        let expectedFragments = Array(lines.prefix(2))
         let preview = NotesWriteReceipt(
             id: "", account: container.owner.label, folderId: container.folder?.identifier,
             folderPath: container.folder?.path, title: title, action: "create", engine: "dryRun"
         )
         return NotesMarkdownCreatePlan(
-            preview: preview, expectedBodyLine: expectedBodyLine,
+            preview: preview, explicitTitle: request.title, expectedFragments: expectedFragments,
             accountKey: container.owner.primaryKey, highestKey: highest ?? 0,
             folderKey: container.folder?.primaryKey, folderCoreID: container.folder.map(coreID)
         )
     }
 
-    /// The one Note added to the account since the plan was made; when a title was supplied, never fall back
-    /// to an unrelated Note with a different title.
+    /// Strips common Markdown decorations so a rendered Notes title or snippet can be matched safely.
+    private static func plainMarkdownLine(_ raw: String) -> String {
+        var line = NotesRichContent.headingText(raw)
+        for prefix in ["- ", "* ", "+ ", "> "] where line.hasPrefix(prefix) {
+            line = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+        }
+        for marker in ["**", "__", "~~", "`", "*", "_"] {
+            line = line.replacingOccurrences(of: marker, with: "")
+        }
+        return line.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The one Note added to the account since the plan was made. An explicit `--title` must match; when no
+    /// title was supplied, the rendered title or body must match the Markdown fragments that were sent.
     func createdNote(after plan: NotesMarkdownCreatePlan, in folderKey: Int64?) throws -> NotesCreatedNote? {
         var filter = NotesNoteFilter(accountKeys: [plan.accountKey], limit: 20)
         filter.conditions = [NotesSQLFragment(sql: "n.Z_PK > ?", bindings: [.integer(plan.highestKey)])]
         let added = try noteRows(filter).filter { folderKey == nil || $0.folderKey == folderKey }
         var candidates: [NotesNoteRow]
-        if let expectedTitle = plan.preview.title {
-            candidates = added.filter { $0.title == expectedTitle }
+        if let explicitTitle = plan.explicitTitle {
+            candidates = added.filter { $0.title == explicitTitle }
         } else {
-            candidates = added
-        }
-        if let expectedLine = plan.expectedBodyLine, !candidates.isEmpty {
-            let matchingBody = candidates.filter { row in
-                if let snippet = row.snippet, snippet.localizedCaseInsensitiveContains(expectedLine) { return true }
-                guard let data = try? noteData(for: row.primaryKey),
-                      let body = try? renderedBody(data, for: row.primaryKey) else { return false }
-                return body.plainText.localizedCaseInsensitiveContains(expectedLine)
+            candidates = added.filter { row in
+                guard !plan.expectedFragments.isEmpty else { return true }
+                return matchesFragments(row, fragments: plan.expectedFragments)
             }
-            if !matchingBody.isEmpty || candidates.count > 1 { candidates = matchingBody }
+        }
+        if plan.explicitTitle != nil, candidates.count > 1, !plan.expectedFragments.isEmpty {
+            let narrowed = candidates.filter { matchesFragments($0, fragments: plan.expectedFragments) }
+            if !narrowed.isEmpty { candidates = narrowed }
         }
         guard candidates.count == 1, let row = candidates.first else { return nil }
         var receipt = noteReceipt(row, action: "create")
@@ -197,5 +208,13 @@ private extension NotesSQLiteReader {
         return NotesCreatedNote(
             coreDataID: schema.coreDataID(notePrimaryKey: row.primaryKey), folderKey: row.folderKey, receipt: receipt
         )
+    }
+
+    private func matchesFragments(_ row: NotesNoteRow, fragments: [String]) -> Bool {
+        let haystack = [row.title, row.snippet ?? ""].joined(separator: "\n")
+        if fragments.contains(where: { haystack.localizedCaseInsensitiveContains($0) }) { return true }
+        guard let data = try? noteData(for: row.primaryKey),
+              let body = try? renderedBody(data, for: row.primaryKey) else { return false }
+        return fragments.contains(where: { body.plainText.localizedCaseInsensitiveContains($0) })
     }
 }
