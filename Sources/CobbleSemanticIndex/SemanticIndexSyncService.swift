@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SmithCore
 import SmithMLContract
@@ -48,6 +49,7 @@ public struct SemanticIndexSyncService: Sendable {
         scopeDocument: ScopeFileDocument? = nil,
         registry: DomainRegistry = .shared,
         rebuildFirst: Bool = false,
+        allowPermissionSkip: Bool? = nil,
         now: Date = Date(),
         staleAfterHours: Int = SemanticIndexDatabase.defaultStaleAfterHours
     ) async throws -> SearchIndexStatus {
@@ -57,22 +59,27 @@ public struct SemanticIndexSyncService: Sendable {
             requestedAccount: requestedAccount,
             caller: SemanticIndexCaller(scopeToken: scopeToken, scopeDocument: scopeDocument, registry: registry)
         )
-        let writer = try IndexWriter(url: databaseURL)
+        let processLock = try await SyncProcessLock.acquire(for: databaseURL)
+        defer { processLock.release() }
+        let writer = try IndexWriter(url: databaseURL, allowSchemaReset: scopeToken == nil)
         if rebuildFirst {
             let fullReset = requestedDomains == nil && requestedAccount == nil && scopeToken == nil
             try await writer.resetSlices(slices, fullReset: fullReset)
         }
         let stamp = SemanticIndexDatabase.timestamp(now)
+        let canSkip = allowPermissionSkip ?? (requestedDomains == nil)
         var skippedWarnings: [String] = []
         var firstSkippedError: SmithError?
         var completedSlices = 0
 
         for slice in slices {
             for account in slice.accounts.map({ $0.map(Optional.some) }) ?? [nil] {
+                if slice.domain != .mail, let account,
+                   account.caseInsensitiveCompare("default") != .orderedSame { continue }
                 do {
                     try await syncOneSlice(domain: slice.domain, account: account, stamp: stamp, writer: writer)
                     completedSlices += 1
-                } catch let error as SmithError where requestedDomains == nil && Self.isSkippableOnDefaultSync(error) {
+                } catch let error as SmithError where canSkip && Self.isSkippableOnDefaultSync(error) {
                     if firstSkippedError == nil { firstSkippedError = error }
                     skippedWarnings.append("Skipped \(slice.domain.rawValue): \(error.message)")
                 }
@@ -167,8 +174,8 @@ public struct SemanticIndexSyncService: Sendable {
 /// Holds one open `SemanticIndexDatabase` handle (with cached prepared statements and WAL) across a `sync()` run.
 private actor IndexWriter {
     private let database: SemanticIndexDatabase
-    init(url: URL) throws {
-        database = try SemanticIndexDatabase(url: url)
+    init(url: URL, allowSchemaReset: Bool) throws {
+        database = try SemanticIndexDatabase(url: url, allowSchemaReset: allowSchemaReset)
         try database.ensureTextCompletenessColumn()
     }
 
@@ -198,6 +205,13 @@ private actor IndexWriter {
         }
         for sourceID in plan.removeSourceIDs?() ?? [] {
             try database.deleteSource(domain: domain, accountScope: account ?? "default", sourceID: sourceID)
+        }
+        for sourceID in plan.emptyWindowSourceIDs?() ?? [] {
+            if let start = plan.replaceWindowStart?(sourceID), start > Int64.min {
+                try database.deleteSourceWindow(
+                    domain: domain, accountScope: account ?? "default", sourceID: sourceID, from: start
+                )
+            }
         }
         for (key, value) in plan.commitMetadata?() ?? [:] { try database.setMeta(key, value) }
         let watermark = (["synced_at", domain.rawValue] + (account.map { [$0] } ?? [])).joined(separator: ":")
@@ -274,4 +288,56 @@ private actor PagePrefetchChannel {
         waitingReceiver?.resume(returning: nil)
         waitingReceiver = nil
     }
+}
+
+/// Cross-process advisory lock serializing sync, rebuild, and media ingestion per Semantic Index file so
+/// concurrent runs never interleave source planning, pruning, or incremental cursor publication.
+final class SyncProcessLock: @unchecked Sendable {
+    private var descriptor: Int32
+
+    private init(descriptor: Int32) { self.descriptor = descriptor }
+
+    static func acquire(for indexURL: URL) async throws -> SyncProcessLock {
+        let dir = indexURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        let lockPath = indexURL.path + ".sync.lock"
+        let descriptor = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else {
+            throw SmithError(
+                code: "search_index_busy", message: "Could not open Semantic Index sync lock.",
+                exitCode: .runtimeOrUncertainFailure, retrySafe: true
+            )
+        }
+        _ = chmod(lockPath, 0o600)
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            let err = errno
+            if err == EINTR { continue }
+            if err == EWOULDBLOCK || err == EAGAIN {
+                do {
+                    try await Task.sleep(for: .milliseconds(25))
+                } catch {
+                    close(descriptor)
+                    throw error
+                }
+                continue
+            }
+            close(descriptor)
+            throw SmithError(
+                code: "search_index_busy", message: "Could not lock the Semantic Index for sync.",
+                exitCode: .runtimeOrUncertainFailure, retrySafe: true
+            )
+        }
+        return SyncProcessLock(descriptor: descriptor)
+    }
+
+    func release() {
+        guard descriptor >= 0 else { return }
+        _ = flock(descriptor, LOCK_UN)
+        close(descriptor)
+        descriptor = -1
+    }
+
+    deinit { release() }
 }

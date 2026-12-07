@@ -91,6 +91,8 @@ public struct MediaIngestionService: Sendable {
         candidates: [SemanticMediaCandidate],
         now: Date = Date()
     ) async throws -> Int {
+        let processLock = try await SyncProcessLock.acquire(for: databaseURL)
+        defer { processLock.release() }
         let pending = try withDatabase { try Self.pending(candidates, in: $0) }
         var stored = 0
         for modality in [SemanticMediaModality.audio, .image] {

@@ -18,7 +18,7 @@ struct MessagesSemanticScanTests {
 
         let resolver = ContactResolver(
             store: FixtureContactStore(status: .granted, cards: [
-                ContactCard(id: "card-alex", displayName: "Alex Rivera", phoneHandles: ["+15550100101"])
+                ContactCard(id: "card-example", displayName: "Example Person", phoneHandles: ["+15550100101"])
             ])
         )
         let store = SQLiteChatStore(databaseURL: dbURL)
@@ -27,16 +27,16 @@ struct MessagesSemanticScanTests {
         #expect(page1.conversations.count == 1)
         #expect(page1.nextCursor == "1")
         #expect(page1.conversations[0].id == "iMessage;-;+15550100101")
-        #expect(page1.conversations[0].title == "Alex Rivera")
+        #expect(page1.conversations[0].title == "Example Person")
         #expect(page1.conversations[0].lines == [
-            MessagesSemanticLine(speaker: "Alex Rivera", text: "Roofing quote came in", timestamp: 1_710_000_000),
+            MessagesSemanticLine(speaker: "Example Person", text: "Roofing quote came in", timestamp: 1_710_000_000),
             MessagesSemanticLine(speaker: "Me", text: "Decoded from attributedBody", timestamp: 1_710_000_120)
         ])
 
         let afterCursor = Int64(page1.nextCursor ?? "0") ?? 0
         let page2 = try store.scanConversationsForIndexing(afterRowID: afterCursor, limit: 2, contactResolver: resolver)
         #expect(page2.nextCursor == nil)
-        #expect(page2.conversations.map(\.id) == ["SMS;-;88202", "iMessage;-;owner@example.com"])
+        #expect(page2.conversations.map(\.id) == ["SMS;-;55501", "iMessage;-;owner@example.com"])
         #expect(page2.conversations[0].lines.map(\.text) == ["Flight JL42 boarding at Gate B12"])
         #expect(page1.conversations[0].isSelfChat == nil)
         #expect(page2.conversations[0].isSelfChat == nil)
@@ -67,7 +67,7 @@ struct MessagesSemanticScanTests {
         let since = Date(timeIntervalSince1970: 1_720_000_000)
         let windowStart = Date(timeIntervalSince1970: 1_719_995_000)
         let delta = try store.scanConversationsForIndexing(since: since, windowStart: windowStart)
-        #expect(delta.conversations.map(\.id) == ["SMS;-;88202"])
+        #expect(delta.conversations.map(\.id) == ["SMS;-;55501"])
         #expect(delta.conversations[0].lines.map(\.text) == ["Flight JL42 boarding at Gate B12"])
     }
 }
@@ -127,9 +127,9 @@ extension MessagesSemanticScanTests {
                 + "VALUES (1, 'iMessage;-;+15550100101', '', '+15550100101')"
         )
         try writable.run(
-            "INSERT INTO chat (ROWID, guid, display_name, chat_identifier) VALUES (2, 'SMS;-;88202', NULL, '88202')"
+            "INSERT INTO chat (ROWID, guid, display_name, chat_identifier) VALUES (2, 'SMS;-;55501', NULL, '55501')"
         )
-        try writable.run("INSERT INTO handle (ROWID, id) VALUES (1, '+15550100101'), (2, '88202')")
+        try writable.run("INSERT INTO handle (ROWID, id) VALUES (1, '+15550100101'), (2, '55501')")
         try writable.run("INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (1, 1), (2, 2)")
 
         let archived = NSArchiver.archivedData(

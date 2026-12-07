@@ -26,6 +26,8 @@ public final class SemanticIndexDatabase {
         }
         database = try Self.translating { try SmithSQLiteWritableDatabase(path: url.path) }
         try Self.translating {
+            // WAL and synchronous PRAGMAs must execute outside transactions; SQLite rejects them in BEGIN IMMEDIATE.
+            try database.execute(Self.connectionPragmas)
             let stored = try? database.query(
                 "SELECT value FROM index_meta WHERE key = 'schema_version'"
             ) { $0.string(at: 0) }.first
@@ -77,14 +79,7 @@ public final class SemanticIndexDatabase {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         return try translating {
             try SmithSQLiteDatabase.withSnapshot(at: url.path) { connection in
-                let required: Set<String> = ["index_meta", "index_items", "index_vectors"]
-                guard try connection.tables().isSuperset(of: required) else { return [] }
-                let version = try connection.query(
-                    "SELECT value FROM index_meta WHERE key = 'schema_version'"
-                ) { $0.string(at: 0) }.first ?? nil
-                guard version == Self.schemaVersion else { return [] }
-                let total = try connection.query("SELECT COUNT(*) FROM index_vectors") { $0.int(at: 0) ?? 0 }.first ?? 0
-                guard total > 0 else { return [] }
+                guard try isInitializedV3(connection) else { return [] }
                 var present = Set(try connection.query("SELECT DISTINCT domain FROM index_items") {
                     $0.string(at: 0)
                 }.compactMap { $0 })
@@ -110,14 +105,7 @@ public final class SemanticIndexDatabase {
         guard maxAgeMinutes > 0, FileManager.default.fileExists(atPath: url.path) else { return false }
         return try translating {
             try SmithSQLiteDatabase.withSnapshot(at: url.path) { connection in
-                let required: Set<String> = ["index_meta", "index_items", "index_vectors"]
-                guard try connection.tables().isSuperset(of: required) else { return false }
-                let version = try connection.query(
-                    "SELECT value FROM index_meta WHERE key = 'schema_version'"
-                ) { $0.string(at: 0) }.first ?? nil
-                guard version == Self.schemaVersion else { return false }
-                let total = try connection.query("SELECT COUNT(*) FROM index_vectors") { $0.int(at: 0) ?? 0 }.first ?? 0
-                guard total > 0 else { return false }
+                guard try isInitializedV3(connection) else { return false }
                 var meta: [String: String] = [:]
                 _ = try connection.query(
                     "SELECT key, value FROM index_meta WHERE key = 'synced_at' OR key LIKE 'synced_at:%'"
@@ -258,6 +246,17 @@ extension SemanticIndexDatabase {
         )
     }
 
+    /// Removes slices at or after `from` for one source record (used when retractions empty a Messages window).
+    func deleteSourceWindow(
+        domain: SearchDomainKind, accountScope: String, sourceID: String, from start: Int64
+    ) throws {
+        try run(
+            "DELETE FROM index_items WHERE domain = ? AND account_scope COLLATE NOCASE = ? "
+                + "AND source_id = ? AND COALESCE(span_start, 0) >= ?",
+            [.text(domain.rawValue), .text(accountScope), .text(sourceID), .integer(start)]
+        )
+    }
+
     /// Folds the WAL back into the `0600` main database file after a sync run completes.
     func checkpointWAL() throws {
         try Self.translating { try database.execute("PRAGMA wal_checkpoint(TRUNCATE)") }
@@ -283,30 +282,20 @@ extension SemanticIndexDatabase {
 extension SemanticIndexDatabase {
     private static let textCompletenessColumn = "text_complete INTEGER NOT NULL DEFAULT 0"
 
+    private static let connectionPragmas = "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;"
+
     private static let schema = """
-    PRAGMA journal_mode = WAL;
-    PRAGMA synchronous = NORMAL;
     CREATE TABLE IF NOT EXISTS index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS index_items (
-        item_key TEXT PRIMARY KEY,
-        domain TEXT NOT NULL,
-        account_scope TEXT NOT NULL,
-        source_id TEXT NOT NULL,
-        chunk_id TEXT NOT NULL DEFAULT '',
-        span_start INTEGER,
-        span_end INTEGER,
-        updated_at INTEGER NOT NULL,
-        content_hash BLOB NOT NULL,
-        media_hash BLOB,
-        \(textCompletenessColumn)
+        item_key TEXT PRIMARY KEY, domain TEXT NOT NULL, account_scope TEXT NOT NULL,
+        source_id TEXT NOT NULL, chunk_id TEXT NOT NULL DEFAULT '', span_start INTEGER, span_end INTEGER,
+        updated_at INTEGER NOT NULL, content_hash BLOB NOT NULL, media_hash BLOB, \(textCompletenessColumn)
     );
     CREATE INDEX IF NOT EXISTS idx_index_items_domain_account ON index_items(domain, account_scope);
     CREATE INDEX IF NOT EXISTS idx_index_items_domain_source ON index_items(domain, account_scope, source_id);
     CREATE TABLE IF NOT EXISTS index_vectors (
         item_key TEXT NOT NULL REFERENCES index_items(item_key) ON DELETE CASCADE,
-        vector_space_id TEXT NOT NULL,
-        modality TEXT NOT NULL DEFAULT 'text',
-        vec_768 BLOB NOT NULL,
+        vector_space_id TEXT NOT NULL, modality TEXT NOT NULL DEFAULT 'text', vec_768 BLOB NOT NULL,
         PRIMARY KEY (item_key, vector_space_id, modality)
     );
     """
@@ -340,26 +329,43 @@ extension SemanticIndexDatabase {
         )
     }
 
+    private static func isInitializedV3(_ connection: SmithSQLiteConnection) throws -> Bool {
+        guard try connection.tables().isSuperset(of: ["index_meta", "index_items", "index_vectors"]) else {
+            return false
+        }
+        let version = try connection.query(
+            "SELECT value FROM index_meta WHERE key = 'schema_version'"
+        ) { $0.string(at: 0) }.first ?? nil
+        guard version == Self.schemaVersion else { return false }
+        return try !connection.query("SELECT 1 FROM index_vectors LIMIT 1") { _ in true }.isEmpty
+    }
+
     private static func oldestWatermark(
         meta: [String: String],
         scope: [SemanticIndexScopeSlice]?,
         counts: [String: Int]
     ) -> String? {
-        let activeDomains = scope.map { Set($0.map { $0.domain.rawValue }) } ?? Set(counts.keys)
+        let allowedByDomain: [String: Set<String>?] = scope.map { slices in
+            Dictionary(
+                slices.map { ($0.domain.rawValue, $0.accounts.map { Set($0.map { $0.lowercased() }) }) },
+                uniquingKeysWith: { first, _ in first }
+            )
+        } ?? Dictionary(uniqueKeysWithValues: counts.keys.map { ($0, nil) })
         let sliceKeys = meta.keys.filter { key in
             guard key.hasPrefix("synced_at:") else { return false }
-            let parts = key.split(separator: ":")
+            let parts = key.split(separator: ":", maxSplits: 2)
             guard parts.count >= 2 else { return false }
-            return activeDomains.contains(String(parts[1])) && (counts[String(parts[1])] ?? 0) > 0
+            let domain = String(parts[1])
+            guard let accountFilter = allowedByDomain[domain], (counts[domain] ?? 0) > 0 else { return false }
+            if let accounts = accountFilter, parts.count == 3 { return accounts.contains(parts[2].lowercased()) }
+            return accountFilter == nil || parts.count == 2
         }
         let formatter = ISO8601DateFormatter()
         let dated = sliceKeys.compactMap { key -> (String, Date)? in
             guard let raw = meta[key], let parsed = formatter.date(from: raw) else { return nil }
             return (raw, parsed)
         }
-        if let oldest = dated.min(by: { $0.1 < $1.1 }) {
-            return oldest.0
-        }
+        if let oldest = dated.min(by: { $0.1 < $1.1 }) { return oldest.0 }
         return meta["synced_at"] ?? meta["media_synced_at"]
     }
 

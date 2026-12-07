@@ -1,4 +1,4 @@
-import CobbleSemanticIndex
+@testable import CobbleSemanticIndex
 import Foundation
 import SmithCore
 import SmithMLContract
@@ -295,7 +295,15 @@ extension SemanticIndexReadbackAndSyncTests {
             )
             let service = SemanticIndexSyncService(
                 databaseURL: url, fetchDocuments: { _, _ in [fallback] }, embedTexts: { texts in
-                    try await Self.seed([transcript], domain: .memos, at: url)
+                    // Write the complete transcript straight to SQLite (bypassing the sync lock) to verify
+                    // SyncPage.store's DB-level defense against overwriting complete text with a stale fallback.
+                    let database = try SemanticIndexDatabase(url: url)
+                    try database.ensureTextCompletenessColumn()
+                    let page = SyncPage(domain: .memos, account: nil, documents: [transcript])
+                    _ = try page.beginWrite(in: database)
+                    let embedded = try await Self.embed([transcript.canonicalPrefixedText])
+                    try SyncPage.store([transcript], batch: embedded, in: database)
+                    try page.finishWrite(in: database, replaceWindowStart: nil)
                     let batch = try await Self.embed(texts)
                     return EmbeddedTextBatch(modelID: "other-model", vectors: batch.vectors, promptTokens: texts.count)
                 }

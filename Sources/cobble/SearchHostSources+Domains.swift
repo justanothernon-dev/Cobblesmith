@@ -20,17 +20,20 @@ extension SearchHostSources {
                 account: account, indexURL: indexURL, rebuildFirst: rebuildFirst, repairIncomplete: repairIncomplete
             )
         case .messages:
-            return try await planMessages(indexURL: indexURL, rebuildFirst: rebuildFirst, now: now)
+            return try await planMessages(account: account, indexURL: indexURL, rebuildFirst: rebuildFirst, now: now)
         case .memos:
             return try await planMemos(
                 indexURL: indexURL, rebuildFirst: rebuildFirst, repairIncomplete: repairIncomplete
             )
         case .photos:
-            let items = try await run(["photos", "query", "--all", "--view", "full", "--include-search-labels"]).results
-            let active = Set(items.compactMap { $0["id"]?.text })
+            let page = try await run(["photos", "query", "--all", "--view", "full", "--include-search-labels"])
+            let degraded = page.warnings?.contains { $0.localizedCaseInsensitiveContains("search index") } == true
+            let active = Set(page.results.compactMap { $0["id"]?.text })
             return SemanticSlicePlan(
-                streamPages: { consume in try await consume(items.flatMap(Self.mediaAssetDocuments)) },
-                activeSourceIDs: { active }
+                streamPages: { consume in
+                    try await consume(page.results.flatMap { Self.mediaAssetDocuments($0, textComplete: !degraded) })
+                },
+                activeSourceIDs: degraded ? nil : { @Sendable in active }
             )
         case .calendar:
             return try await planCalendar(now: now)
@@ -138,11 +141,19 @@ extension SearchHostSources {
     private func memoSlices(_ memo: JSONValue, id: String, updatedAt: Int64) async throws -> [SemanticSourceDocument] {
         let title = memo["title"]?.text
         if memo["hasEmbeddedTranscript"] == .bool(true),
-           let text = (try? await run(["memos", "transcript", id, "--view", "summary"]).results.first?["text"]?.text) {
-            return SemanticDocumentChunker.chunkTextRecord(
-                domain: .memos, sourceID: id, updatedAt: updatedAt, title: title, body: text,
-                maxTotalChars: SemanticDocumentChunker.defaultMaxTranscriptChars
-            )
+           let transcript = (try? await run(["memos", "transcript", id, "--view", "full"]).results.first) {
+            let timed = Self.timedSegments(from: transcript)
+            if !timed.isEmpty {
+                return SemanticDocumentChunker.chunkTimedSegments(
+                    sourceID: id, updatedAt: updatedAt, title: title, baseEpoch: updatedAt, segments: timed
+                )
+            }
+            if let text = transcript["text"]?.text {
+                return SemanticDocumentChunker.chunkTextRecord(
+                    domain: .memos, sourceID: id, updatedAt: updatedAt, title: title, body: text,
+                    maxTotalChars: SemanticDocumentChunker.defaultMaxTranscriptChars
+                )
+            }
         }
         if memo["local"] != .bool(false), let segments = await transcribeMemoInMemory(id: id, title: title) {
             if !segments.timed.isEmpty {
@@ -189,15 +200,18 @@ extension SearchHostSources {
         let decodedPage = try? JSONDecoder().decode(HostPage.self, from: result.stdout),
         let first: JSONValue = decodedPage.results.first else { return nil }
         let text = first["text"]?.text
-        let rawSegments: [JSONValue] = first["segments"]?.items ?? []
-        let timed = rawSegments.compactMap { seg -> SemanticTimedSegment? in
-            guard let line = seg["text"]?.text, !line.isEmpty else { return nil }
-            let start = Self.wholeSeconds(seg["start"])
-            let end = max(start, Self.wholeSeconds(seg["end"]))
-            return SemanticTimedSegment(startOffset: start, endOffset: end, text: line)
-        }
+        let timed = Self.timedSegments(from: first)
         guard text != nil || !timed.isEmpty else { return nil }
         return (text ?? "", timed)
+    }
+
+    private static func timedSegments(from payload: JSONValue) -> [SemanticTimedSegment] {
+        (payload["segments"]?.items ?? []).compactMap { seg -> SemanticTimedSegment? in
+            guard let line = seg["text"]?.text, !line.isEmpty else { return nil }
+            let start = wholeSeconds(seg["start"])
+            let end = max(start, wholeSeconds(seg["end"]))
+            return SemanticTimedSegment(startOffset: start, endOffset: end, text: line)
+        }
     }
 
     private static func wholeSeconds(_ value: JSONValue?) -> Int64 {
@@ -213,13 +227,14 @@ extension SearchHostSources {
     private func planCalendar(now: Date) async throws -> SemanticSlicePlan {
         let from = Self.isoString(epochSeconds: Int64(now.addingTimeInterval(-5 * 365 * 86_400).timeIntervalSince1970))
         let end = Self.isoString(epochSeconds: Int64(now.addingTimeInterval(2 * 365 * 86_400).timeIntervalSince1970))
-        let events = try await run([
+        let page = try await run([
             "calendar", "events", "--all-calendars", "--all", "--view", "full", "--from", from, "--to", end
-        ]).results
-        let active = Set(events.compactMap { $0["id"]?.text })
+        ])
+        let incomplete = (page.calendarsSkipped ?? 0) > 0 || (page.warnings?.isEmpty == false)
+        let active = Set(page.results.compactMap { $0["id"]?.text })
         return SemanticSlicePlan(
-            streamPages: { consume in try await consume(events.flatMap(Self.calendarDocuments)) },
-            activeSourceIDs: { active }
+            streamPages: { consume in try await consume(page.results.flatMap(Self.calendarDocuments)) },
+            activeSourceIDs: incomplete ? nil : { @Sendable in active }
         )
     }
 
@@ -241,7 +256,7 @@ extension SearchHostSources {
         )
     }
 
-    static func mediaAssetDocuments(_ asset: JSONValue) -> [SemanticSourceDocument] {
+    static func mediaAssetDocuments(_ asset: JSONValue, textComplete: Bool = true) -> [SemanticSourceDocument] {
         guard let id = asset["id"]?.text else { return [] }
         let keywords = (asset["keywords"]?.items ?? []).compactMap(\.text)
         let persons = (asset["persons"]?.items ?? []).compactMap(\.text)
@@ -267,7 +282,7 @@ extension SearchHostSources {
         guard !parts.isEmpty || asset["title"]?.text?.isEmpty == false else { return [] }
         return SemanticDocumentChunker.chunkTextRecord(
             domain: .photos, sourceID: id, updatedAt: epochSeconds(asset["creationDate"]?.text),
-            title: asset["title"]?.text, body: parts.joined(separator: "\n")
+            title: asset["title"]?.text, body: parts.joined(separator: "\n"), textComplete: textComplete
         )
     }
 

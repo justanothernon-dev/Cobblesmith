@@ -29,9 +29,11 @@ struct SearchHostSources: Sendable {
         self.send = send
     }
 
-    struct HostPage: Decodable {
+    struct HostPage: Decodable, Sendable {
         let results: [JSONValue]
         let nextCursor: String?
+        let warnings: [String]?
+        let calendarsSkipped: Int?
     }
 
     /// Reads one ranked candidate live under the caller's Scope Token, returning only matching Turns for a
@@ -85,13 +87,18 @@ struct SearchHostSources: Sendable {
         do {
             guard let item = try await run(arguments).results.first else { return .notFound }
             if let error = item["error"], error != .null { return .unavailable }
-            if sliced, (item["turns"]?.items ?? []).isEmpty { return .emptySlice }
+            if sliced, Self.hasNoActiveMessages(in: item["turns"]?.items ?? []) { return .emptySlice }
             return .found(item)
         } catch let error as SmithError where error.code == "scope_denied" {
             return .denied
         } catch let error as SmithError where Self.isNotFound(error) {
             return .notFound
         }
+    }
+
+    private static func hasNoActiveMessages(in turns: [JSONValue]) -> Bool {
+        let messages = turns.flatMap { $0["messages"]?.items ?? [] }
+        return !messages.contains { $0["isDeleted"] != .bool(true) }
     }
 
     private func hydrateMemo(_ candidate: SemanticHydrationCandidate) async throws -> SemanticHydrationOutcome {

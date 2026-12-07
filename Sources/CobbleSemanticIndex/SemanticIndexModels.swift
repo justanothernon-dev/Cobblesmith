@@ -3,7 +3,7 @@ import SmithCore
 import SmithMLContract
 
 extension SearchDomainKind {
-    var tracksTextCompletion: Bool { self == .mail || self == .memos }
+    var tracksTextCompletion: Bool { self == .mail || self == .memos || self == .photos }
 }
 
 /// Ephemeral source slice passed into `SemanticIndexSyncService` for embedding; its plaintext is never persisted.
@@ -65,19 +65,23 @@ public struct SemanticSlicePlan: Sendable {
     public let commitMetadata: (@Sendable () -> [String: String])?
     /// Source IDs to delete after streaming, such as Conversations the user excluded after they were indexed.
     public let removeSourceIDs: (@Sendable () -> Set<String>)?
+    /// Conversation IDs whose replacement window produced zero remaining lines (for example after retractions).
+    public let emptyWindowSourceIDs: (@Sendable () -> Set<String>)?
 
     public init(
         streamPages: @escaping @Sendable (PageConsumer) async throws -> Void,
         activeSourceIDs: (@Sendable () -> Set<String>?)? = nil,
         replaceWindowStart: ReplacementStart? = nil,
         commitMetadata: (@Sendable () -> [String: String])? = nil,
-        removeSourceIDs: (@Sendable () -> Set<String>)? = nil
+        removeSourceIDs: (@Sendable () -> Set<String>)? = nil,
+        emptyWindowSourceIDs: (@Sendable () -> Set<String>)? = nil
     ) {
         self.streamPages = streamPages
         self.activeSourceIDs = activeSourceIDs
         self.replaceWindowStart = replaceWindowStart
         self.commitMetadata = commitMetadata
         self.removeSourceIDs = removeSourceIDs
+        self.emptyWindowSourceIDs = emptyWindowSourceIDs
     }
 }
 

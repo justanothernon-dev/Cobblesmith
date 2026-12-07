@@ -69,9 +69,9 @@ struct SearchCLI: ParsableCommand {
                 throw ValidationError("Pass a search query.")
             }
             let now = Date()
-            let sinceEpoch = try since.map { try SearchTimeParser.epochSeconds($0, now: now) }
-            let beforeEpoch = try before.map { try SearchTimeParser.epochSeconds($0, now: now) }
-            if let sinceEpoch, let beforeEpoch, sinceEpoch > beforeEpoch {
+            let sinceDate = try since.map { try SearchTimeParser.parseDate($0, now: now) }
+            let beforeDate = try before.map { try SearchTimeParser.parseDate($0, now: now) }
+            if let sinceDate, let beforeDate, sinceDate > beforeDate {
                 throw ValidationError("--since must not be after --before.")
             }
         }
@@ -133,14 +133,14 @@ struct SearchCLI: ParsableCommand {
             ) else { return }
             _ = try? await SearchCLI.sync(
                 domains: requestedDomains ?? targetDomains, account: account, rebuildFirst: false,
-                includeMedia: false, repairIncomplete: false
+                includeMedia: false, repairIncomplete: false, allowPermissionSkip: requestedDomains == nil
             )
         }
     }
 
     static func sync(
         domains: [SearchDomainKind]?, account: String?, rebuildFirst: Bool, includeMedia: Bool,
-        repairIncomplete: Bool = true
+        repairIncomplete: Bool = true, allowPermissionSkip: Bool? = nil
     ) async throws -> SearchIndexStatus {
         let sources = SearchHostSources()
         let scopeToken = ScopeToken.fromEnvironment()
@@ -161,19 +161,20 @@ struct SearchCLI: ParsableCommand {
             requestedAccount: account,
             scopeToken: scopeToken,
             rebuildFirst: rebuildFirst,
+            allowPermissionSkip: allowPermissionSkip,
             now: syncNow,
             staleAfterHours: staleAfterHours
         )
         guard includeMedia else { return status }
-        try await syncMedia(domains: domains, account: account, scopeToken: scopeToken, sources: sources)
+        let slices = try await syncMedia(domains: domains, account: account, scopeToken: scopeToken, sources: sources)
         return try SemanticIndexDatabase.inspectStatus(
-            at: indexURL, now: Date(), staleAfterHours: staleAfterHours
+            at: indexURL, now: Date(), staleAfterHours: staleAfterHours, scope: scopeToken == nil ? nil : slices
         )
     }
 
     private static func syncMedia(
         domains: [SearchDomainKind]?, account: String?, scopeToken: String?, sources: SearchHostSources
-    ) async throws {
+    ) async throws -> [SemanticIndexScopeSlice] {
         let slices = try SemanticIndexScope.resolve(
             requestedDomains: domains, defaultDomains: SearchDomainKind.defaultSyncDomains,
             requestedAccount: account, caller: SemanticIndexCaller(scopeToken: scopeToken)
@@ -183,7 +184,7 @@ struct SearchCLI: ParsableCommand {
             && slice.accounts.map({ $0.contains(SemanticMediaCandidate.defaultAccountScope) }) ?? true {
             candidates += try await sources.mediaCandidates(in: slice.domain)
         }
-        guard !candidates.isEmpty else { return }
+        guard !candidates.isEmpty else { return slices }
         try await MediaIngestionService(
             stageBatch: { try await sources.stageMedia($0, in: $1) },
             embedMediaBatch: { modality, files in
@@ -192,6 +193,7 @@ struct SearchCLI: ParsableCommand {
                 ))
             }
         ).ingest(candidates: candidates)
+        return slices
     }
 }
 
@@ -270,22 +272,26 @@ struct SearchIndexCLI: ParsableCommand {
 
 /// Parses relative windows (`20m`, `12h`, `30d`, `2w`, `1y`) or ISO-8601 dates/timestamps for `--since` / `--before`.
 enum SearchTimeParser {
-    static func epochSeconds(_ raw: String, now: Date = Date()) throws -> Int64 {
+    static func parseDate(_ raw: String, now: Date = Date()) throws -> Date {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let units: [Character: Double] = ["m": 60, "h": 3_600, "d": 86_400, "w": 604_800, "y": 365 * 86_400]
         if let unit = trimmed.last.flatMap({ units[$0] }), let count = Int(trimmed.dropLast()), count > 0 {
-            let offset = -Double(count) * unit
-            let stamp = now.addingTimeInterval(offset).timeIntervalSince1970.rounded(.down)
-            if stamp.isFinite, let seconds = Int64(exactly: stamp) { return seconds }
+            let date = now.addingTimeInterval(-Double(count) * unit)
+            let stamp = date.timeIntervalSince1970.rounded(.down)
+            if stamp.isFinite, Int64(exactly: stamp) != nil { return date }
             throw ValidationError("Time bound '\(raw)' is out of range.")
         }
         if let date = SearchHostSources.parseDate(trimmed) {
             let stamp = date.timeIntervalSince1970.rounded(.down)
-            if stamp.isFinite, let seconds = Int64(exactly: stamp) { return seconds }
+            if stamp.isFinite, Int64(exactly: stamp) != nil { return date }
         }
         throw ValidationError(
             "Time bound '\(raw)' must be a window such as 30d, 12h, or 2w, or an ISO-8601 date or timestamp."
         )
+    }
+
+    static func epochSeconds(_ raw: String, now: Date = Date()) throws -> Int64 {
+        Int64(try parseDate(raw, now: now).timeIntervalSince1970.rounded(.down))
     }
 }
 
