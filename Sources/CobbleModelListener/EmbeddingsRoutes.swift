@@ -273,6 +273,10 @@ public actor EmbeddingsColdCompile {
     public func isCompiling() async -> Bool {
         switch phase {
         case .compiling:
+            if await service.isLoaded {
+                phase = .idle
+                return false
+            }
             return true
         case .failed:
             // The background load failed, so this request runs the load itself and reports why.
@@ -286,7 +290,7 @@ public actor EmbeddingsColdCompile {
         if isCompiledOnDisk() { return false }
         phase = .compiling
         Task {
-            let succeeded = await (try? service.embed(texts: ["warm"])) != nil
+            let succeeded = await (try? service.preload()) != nil
             finish(succeeded: succeeded)
         }
         return true

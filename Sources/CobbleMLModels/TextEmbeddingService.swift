@@ -32,6 +32,11 @@ public final class TextEmbeddingService: Sendable {
         get async { await loader.isLoading }
     }
 
+    /// Compiles and loads the model into memory without running an embedding batch.
+    public func preload() async throws {
+        _ = try await loader.value()
+    }
+
     public func embed(texts: [String]) async throws -> EmbeddedTextBatch {
         let backend = try await loader.value()
         return try await lane.run { try await backend.embed(texts: texts) }

@@ -176,11 +176,12 @@ struct ListenerRoutesTests {
     @Test("A request that finds the model uncompiled starts one background load and is told to retry")
     func coldCompileStartsOneBackgroundLoad() async throws {
         let loads = SharedBox<Int>(0)
+        let received = SharedBox<[String]>([])
         let release = AsyncStream<Void>.makeStream()
         let service = TextEmbeddingService {
             loads.update { $0 += 1 }
             for await _ in release.stream { break }
-            return StubEmbeddingBackend(received: .init([]))
+            return StubEmbeddingBackend(received: received)
         }
         let compiledOnDisk = SharedBox<Bool>(false)
         let gate = EmbeddingsColdCompile(service: service) { compiledOnDisk.value }
@@ -190,6 +191,7 @@ struct ListenerRoutesTests {
         while await !service.isLoaded { try await Task.sleep(for: .milliseconds(5)) }
         #expect(await !gate.isCompiling())
         #expect(loads.value == 1)
+        #expect(received.value.isEmpty)
 
         // A model that is already compiled loads inside the request, with no retry asked of the client.
         let compiled = EmbeddingsColdCompile(
