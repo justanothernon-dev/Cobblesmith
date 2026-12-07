@@ -82,6 +82,25 @@ struct MLBridge: Sendable {
         }.embed(texts: texts, offline: offline)
     }
 
+    /// Speaks `request.text` into its output file. An installed Model Listener synthesizes the audio and
+    /// `cobble` writes the file; without one, or when the listener has no speech model, a one-shot
+    /// `cobble-ml speak` does both.
+    static func speak(
+        _ request: SpeakRequest, subprocessArguments: [String]
+    ) async throws -> PermissionHostOneShotResult {
+        try await SpeechTransport(listenerBaseURL: ModelListenerEndpoint.resolve()) {
+            try await verified().forward(["speak"] + subprocessArguments)
+        }.speak(request)
+    }
+
+    /// The transport for a `cobble transcribe --engine fluid` run: an installed Model Listener's warm model
+    /// for a plain run, and otherwise `runSubprocess`, the one-shot `cobble-ml transcribe`.
+    static func transcriptionTransport(
+        runSubprocess: @escaping TranscriptionTransport.Subprocess
+    ) -> TranscriptionTransport {
+        TranscriptionTransport(listenerBaseURL: ModelListenerEndpoint.resolve(), subprocess: runSubprocess)
+    }
+
     private func embedInSubprocess(_ texts: [String], offline: Bool) async throws -> EmbeddedTextBatch {
         let arguments = ["embed"] + texts.flatMap { ["--text", $0] } + (offline ? ["--offline"] : [])
         let result = try await run(arguments, timeout: .seconds(60 * 60))

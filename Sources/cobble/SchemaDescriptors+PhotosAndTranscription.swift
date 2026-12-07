@@ -30,6 +30,9 @@ extension SchemaCatalog {
             },
             SchemaTargetDescriptor(id: "classify", kind: "command", title: "cobble classify Output") {
                 classifySchema()
+            },
+            SchemaTargetDescriptor(id: "speak", kind: "command", title: "cobble speak Output") {
+                speakSchema()
             }
         ] + ["install", "uninstall", "status"].map { verb in
             let id = "ml.listener.\(verb)"
@@ -106,6 +109,30 @@ extension SchemaCatalog {
                     "modelRevision": SchemaBuilder.string("Short pinned revision of the model.")
                 ],
                 required: ["kind", "probabilities", "bucket", "modelRevision"],
+                additionalProperties: .bool(false)
+            )
+        )
+    }
+
+    /// The one-receipt page `cobble speak` prints once the audio file is written.
+    private static func speakSchema() -> JSONValue {
+        SchemaBuilder.listResponse(
+            id: "speak",
+            title: "cobble speak Output",
+            description: "Receipt for the audio file a spoken reply was written to.",
+            item: SchemaBuilder.object(
+                properties: [
+                    "path": SchemaBuilder.string("Absolute path of the written audio file."),
+                    "format": SchemaBuilder.string(
+                        "Audio container: wav is 16-bit PCM, caf holds Opus.",
+                        enumValues: SpeechAudioContainerFormat.allCases.map(\.rawValue)
+                    ),
+                    "model": SchemaBuilder.string(enumValues: SpeechModelID.allCases.map(\.rawValue)),
+                    "voice": SchemaBuilder.string("The voice that spoke the text."),
+                    "durationSeconds": SchemaBuilder.number("Length of the audio, in seconds."),
+                    "bytes": SchemaBuilder.integer("Size of the written file, in bytes.")
+                ],
+                required: ["path", "format", "model", "voice", "durationSeconds", "bytes"],
                 additionalProperties: .bool(false)
             )
         )

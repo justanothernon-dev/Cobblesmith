@@ -11,7 +11,7 @@ import SmithMLContract
 struct ServeML: MLCommand {
     static let configuration = CommandConfiguration(
         commandName: "serve",
-        abstract: "Serve embeddings over loopback HTTP until idle.",
+        abstract: "Serve embeddings, speech, and transcription over loopback HTTP until idle.",
         discussion: """
         launchd runs this with --socket-activated when a client connects to 127.0.0.1:30000. \
         Use --port to run a listener by hand; it binds 127.0.0.1 only.
@@ -46,6 +46,7 @@ struct ServeML: MLCommand {
             configuration: ModelListenerConfiguration(idleTimeout: timeout),
             isCompilingEmbeddings: { await coldCompile.isCompiling() },
             cachedModelIDs: { AudioRuntimeCapabilities.cachedModels() + cache.cachedModelIDs() }
+            // No audio handlers are passed, so the server speaks and transcribes with this process's own models.
         )
         let handle = if let port {
             try await server.start(port: port)

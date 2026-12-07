@@ -6,6 +6,10 @@ import SmithCore
 public enum ModelListenerEndpoint {
     public static let port = 30_000
     public static let defaultIdleTimeout = "15m"
+    /// The largest request body `POST /v1/audio/transcriptions` accepts: 100 MB.
+    public static let maxAudioUploadBytes = 104_857_600
+    /// The speech-to-text model the listener serves.
+    public static let transcriptionModelID = "parakeet-ultra"
     /// Points `cobble` at a listener on another loopback port, for tests and local development.
     public static let baseURLOverrideVariable = "COBBLE_ML_LISTENER_URL"
 
