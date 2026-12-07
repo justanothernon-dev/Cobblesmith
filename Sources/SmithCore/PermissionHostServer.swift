@@ -149,7 +149,8 @@ public final class PermissionHostServer: @unchecked Sendable {
             let scopeRule = try scopeGate.authorize(request)
             let context = PermissionHostRequestContext(callerCwd: request.callerCwd,
                                                        callerInteractiveTTY: request.callerInteractiveTTY,
-                                                       scopeRule: scopeRule, config: cache.config)
+                                                       scopeRule: scopeRule, config: cache.config,
+                                                       scopeTokenDigest: request.scopeToken.map(ScopeToken.sha256Hex))
             let work = Work(request: request, context: context, peer: peer)
             if request.kind == .streaming {
                 try startStream(work)
@@ -287,14 +288,16 @@ private extension PermissionHostServer {
 
     func armIdle() {
         guard phase == .serving, let seconds = cache.config.resolvedHostIdleSeconds else { return }
-        guard seconds > 0 else { return dispose() }
+        if seconds <= 0, !hasActiveBackgroundWork() { return dispose() }
         let token = generation
         let timer = DispatchWorkItem { [weak self] in
             guard let self, phase == .serving, active == 0, generation == token else { return }
-            dispose()
+            // Warm background work (such as a Replay Buffer) restarts the idle wait instead of ending the host.
+            if hasActiveBackgroundWork() { armIdle() } else { dispose() }
         }
         idleTimer = timer
-        queue.asyncAfter(deadline: .now() + Double(seconds), execute: timer)
+        // A zero idle timeout still rechecks background work, so the host exits soon after that work ends.
+        queue.asyncAfter(deadline: .now() + max(Double(seconds), 0.25), execute: timer)
     }
 
     func drain(milliseconds: Int, completion: @escaping StopCompletion) {

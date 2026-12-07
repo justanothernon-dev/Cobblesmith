@@ -4,9 +4,9 @@ import SmithCore
 import SmithVision
 
 public struct ScreenService: Sendable {
-    private let backend: any ScreenCaptureBackend
+    let backend: any ScreenCaptureBackend
     private let visionExtractor: any DocumentVisionExtractor
-    private let homeDirectoryURL: URL
+    let homeDirectoryURL: URL
 
     public init(
         backend: any ScreenCaptureBackend = LiveScreenCaptureBackend(),

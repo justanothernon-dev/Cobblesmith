@@ -34,7 +34,12 @@ public enum CobbleScreenDomain {
                                  exitCode: .usageError)
             }
             try config.validated(at: url)
-        }
+        },
+        makeWarmService: { _ in ScreenWarmService() },
+        hostHooks: DomainHostHooks(
+            onDispose: { await ($0 as? ScreenWarmService)?.dispose() },
+            hasActiveBackgroundWork: { ($0 as? ScreenWarmService)?.hasActiveBackgroundWork ?? false }
+        )
     )
 
     public static func register(in registry: DomainRegistry = .shared) {

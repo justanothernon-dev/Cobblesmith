@@ -4,14 +4,14 @@ import SmithCore
 
 struct ScreenCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "screen", abstract: "Discover windows and capture a Screen Snapshot.",
-        subcommands: [ScreenWindows.self, ScreenCapture.self]
+        commandName: "screen", abstract: "Discover windows, capture a Screen Snapshot, and record or replay a window.",
+        subcommands: [ScreenWindows.self, ScreenCapture.self, ScreenRecord.self, ScreenBuffer.self]
     )
 }
 
 extension ScreenImageFormat: ExpressibleByArgument {}
 
-private extension CommandRoute {
+extension CommandRoute {
     static func screenRead(
         _ body: @escaping (WarmHostInvocation, CobbleScreenConfig, ScreenScopeContext) async throws
             -> PermissionHostOneShotResult
@@ -20,7 +20,8 @@ private extension CommandRoute {
         var route = CommandRoute.host { _, _, host in
             guard let host else { throw SmithError.directNotAllowed(domainId: id) }
             let config = host.context.config.domainConfig(CobbleScreenConfig.self, for: id) ?? .default
-            let scope = ScreenScopeContext(scopeRule: host.context.scopeRule, ownerTokenDigest: nil)
+            let scope = ScreenScopeContext(scopeRule: host.context.scopeRule,
+                                           ownerTokenDigest: host.context.scopeTokenDigest)
             return try await body(host, config, scope)
         }
         route.allowsAccountScopedEnumeration = true
