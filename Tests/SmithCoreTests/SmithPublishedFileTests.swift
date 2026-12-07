@@ -5,7 +5,7 @@ import Testing
 
 @Suite("SmithPathSafety and SmithPublishedFile Consolidation Acceptance")
 struct SmithPublishedFileTests {
-    private static let sixteenProtectedRelativeRoots = [
+    private static let eighteenProtectedRelativeRoots = [
         ".config/cobble",
         ".local/state/cobble",
         ".local/opt/cobble",
@@ -20,6 +20,8 @@ struct SmithPublishedFileTests {
         "Library/Preferences",
         "Library/Application Support/Cobblesmith",
         "Library/Application Support/AddressBook",
+        "Library/Application Support/CallHistoryDB",
+        "Library/Application Support/CallHistoryTransactions",
         "Library/Application Support/com.apple.TCC",
         "Pictures/Photos Library.photoslibrary"
     ]
@@ -36,9 +38,9 @@ struct SmithPublishedFileTests {
         let fakeHome = try makeTempDir(prefix: "smith-path-home")
         defer { try? FileManager.default.removeItem(at: fakeHome) }
 
-        #expect(SmithPathSafety.protectedHomeRelativePaths.count == 16)
+        #expect(SmithPathSafety.protectedHomeRelativePaths.count == 18)
         let declared = Set(SmithPathSafety.protectedHomeRelativePaths.map { $0.joined(separator: "/") })
-        #expect(declared == Set(Self.sixteenProtectedRelativeRoots))
+        #expect(declared == Set(Self.eighteenProtectedRelativeRoots))
 
         let extraRoot = fakeHome.appendingPathComponent("VoiceMemosVault", isDirectory: true)
         let groupContainers = fakeHome.appendingPathComponent("Library/Group Containers", isDirectory: true)
@@ -52,7 +54,7 @@ struct SmithPublishedFileTests {
             additionalProtectedRoots: [extraRoot],
             environment: ["HOME": fakeHome.path]
         )
-        for rel in Self.sixteenProtectedRelativeRoots {
+        for rel in Self.eighteenProtectedRelativeRoots {
             let inside = fakeHome.appendingPathComponent(rel).appendingPathComponent("nested/out.txt")
             assertSmithErrorCode("protected_output_path") {
                 _ = try SmithPathSafety.validateDestinationURL(inside, context: ctx)

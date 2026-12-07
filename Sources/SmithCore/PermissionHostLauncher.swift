@@ -66,11 +66,27 @@ public struct PermissionHostOneShotResult: Codable, Sendable, Equatable {
     public let exitCode: Int32
     public let stdout: Data
     public let stderr: Data
+    /// Optional host-side cleanup executed only if the reply is cancelled or fails to send to the caller.
+    public var onDeliveryFailure: (@Sendable () -> Void)?
 
-    public init(exitCode: Int32, stdout: Data = Data(), stderr: Data = Data()) {
+    enum CodingKeys: String, CodingKey {
+        case exitCode, stdout, stderr
+    }
+
+    public init(
+        exitCode: Int32,
+        stdout: Data = Data(),
+        stderr: Data = Data(),
+        onDeliveryFailure: (@Sendable () -> Void)? = nil
+    ) {
         self.exitCode = exitCode
         self.stdout = stdout
         self.stderr = stderr
+        self.onDeliveryFailure = onDeliveryFailure
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.exitCode == rhs.exitCode && lhs.stdout == rhs.stdout && lhs.stderr == rhs.stderr
     }
 
     /// Renders a failure the way the CLI reports it: an error envelope line on stdout plus its exit code.

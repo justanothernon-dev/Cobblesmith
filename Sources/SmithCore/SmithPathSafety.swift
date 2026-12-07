@@ -69,7 +69,7 @@ public struct SmithPathValidationContext: Sendable {
 
 /// Unified zero-dependency destination path guard and `O_NOFOLLOW` directory traversal helper.
 public enum SmithPathSafety {
-    /// The 16 protected home-relative directory roots blocked across all Cobblesmith file exports.
+    /// The 18 protected home-relative directory roots blocked across all Cobblesmith file exports.
     public static let protectedHomeRelativePaths: [[String]] = [
         [".config", "cobble"],
         [".local", "state", "cobble"],
@@ -85,6 +85,8 @@ public enum SmithPathSafety {
         ["Library", "Preferences"],
         ["Library", "Application Support", "Cobblesmith"],
         ["Library", "Application Support", "AddressBook"],
+        ["Library", "Application Support", "CallHistoryDB"],
+        ["Library", "Application Support", "CallHistoryTransactions"],
         ["Library", "Application Support", "com.apple.TCC"],
         ["Pictures", "Photos Library.photoslibrary"]
     ]

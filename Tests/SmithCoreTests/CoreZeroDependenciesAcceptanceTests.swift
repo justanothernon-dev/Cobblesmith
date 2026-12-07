@@ -3,7 +3,7 @@ import SmithCore
 import Testing
 
 @Suite("SmithCore Zero External Dependencies Contract Acceptance")
-struct CoreZeroDepsAcceptanceTests {
+struct CoreZeroDependenciesAcceptanceTests {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -38,6 +38,34 @@ struct CoreZeroDepsAcceptanceTests {
             encoding: .utf8
         )
         #expect(notices.contains("SmithIdentity"))
+    }
+
+    @Test("S-01: CobblePhone declares zero ML or external package dependencies and records mattt/iMCP donor notices")
+    func cobblePhoneHasZeroMLDependenciesAndRecordsDonorNotices() throws {
+        let manifest = try String(contentsOf: repoRoot.appendingPathComponent("Package.swift"), encoding: .utf8)
+        let phoneBlock = try extractTargetBlock(named: "CobblePhone", from: manifest)
+        #expect(phoneBlock.contains(#""SmithCore""#))
+        #expect(phoneBlock.contains(#""SmithSQLite""#))
+        #expect(phoneBlock.contains(#""SmithIdentity""#))
+        for forbidden in [
+            "FluidAudio", "CoreML", "CobbleMLModels", "CobbleAudioRuntime",
+            "CobbleModelListener", "Hummingbird", "MultipartKit", "TSRP", ".product("
+        ] {
+            #expect(!phoneBlock.contains(forbidden), "Unexpected dependency \(forbidden) in CobblePhone")
+        }
+
+        let notices = try String(
+            contentsOf: repoRoot.appendingPathComponent("THIRD_PARTY_NOTICES.md"),
+            encoding: .utf8
+        )
+        let donors = try String(
+            contentsOf: repoRoot.appendingPathComponent("UPSTREAM_DONORS.md"),
+            encoding: .utf8
+        )
+        #expect(notices.contains("mattt/iMCP"))
+        #expect(notices.contains("7afac2669d005fa37351c498ec8bdf04e9d1b7c5"))
+        #expect(donors.contains("mattt/iMCP"))
+        #expect(donors.contains("7afac2669d005fa37351c498ec8bdf04e9d1b7c5"))
     }
 
     private func extractTargetBlock(named targetName: String, from manifest: String) throws -> String {

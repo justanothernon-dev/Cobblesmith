@@ -7,8 +7,12 @@ enum CommandScope {
     /// The registered domain owning this invocation, named by its top-level subcommand.
     static func descriptor(_ arguments: [String], registry: DomainRegistry = .shared) -> DomainDescriptor? {
         guard let name = arguments.first(where: { !$0.hasPrefix("-") }) else { return nil }
-        // Transcription reads recordings under the Voice Memos domain's grant.
-        return registry.descriptor(for: name == "transcribe" ? "memos" : name)
+        guard name == "transcribe" else { return registry.descriptor(for: name) }
+        let flags = arguments.prefix { $0 != "--" }
+        func selects(_ option: String) -> Bool {
+            flags.contains { $0 == option || $0.hasPrefix(option + "=") }
+        }
+        return registry.descriptor(for: selects("--voicemail") && !selects("--memo") ? "voicemail" : "memos")
     }
 
     /// `nil` for commands outside every registered domain (`doctor`, `authorize`, `stop-host`, `scope`, `schema`).

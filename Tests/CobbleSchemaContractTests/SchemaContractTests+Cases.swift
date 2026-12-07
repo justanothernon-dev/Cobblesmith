@@ -195,7 +195,7 @@ extension SchemaContractTests {
             ]])
             return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
         }
-    ] + contactsCases + remindersCases + transcriptionCases
+    ] + contactsCases + remindersCases + transcriptionCases + callsCases + voicemailCases
 }
 
 extension SchemaContractTests {

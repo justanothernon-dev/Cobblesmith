@@ -170,6 +170,7 @@ public protocol SystemEnvironment: Sendable {
     var isInteractiveTTY: Bool { get }
     var isLiveEnvironment: Bool { get }
     func inspectSnapshot(executionMode: DoctorExecutionMode) -> SystemSnapshot
+    func fullDiskAccessState(executionMode: DoctorExecutionMode) -> TCCGrantState
     func requestContactsAccess() throws -> ContactsAccessStatus
     /// Shows the system Accessibility prompt; only `cobble authorize` may call this.
     func requestAccessibilityAccess() -> TCCGrantState
@@ -179,6 +180,9 @@ public protocol SystemEnvironment: Sendable {
 
 public extension SystemEnvironment {
     var isLiveEnvironment: Bool { true }
+    func fullDiskAccessState(executionMode: DoctorExecutionMode) -> TCCGrantState {
+        inspectSnapshot(executionMode: executionMode).permissions.fullDiskAccess
+    }
     func fixturePermissionStatus(for key: String) -> String? { nil }
     func requestFixturePermission(for key: String) throws -> String? { nil }
 }
