@@ -1,13 +1,13 @@
 import ArgumentParser
 import Foundation
+import CobbleVoiceMemos
 import SmithCore
-import CobbleTranscription
 
 struct Memos: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "memos",
         abstract: "Browse and export Apple Voice Memos.",
-        subcommands: [List.self, Search.self, Transcript.self, Export.self]
+        subcommands: [List.self, Search.self, Transcript.self, Export.self, Stage.self]
     )
 
     struct Filters: ParsableArguments {
@@ -146,6 +146,29 @@ struct Memos: ParsableCommand {
             let destination = URL(fileURLWithPath: WarmHostInvocation.resolvePath(out, host: host))
             let receipt = try await service.exportAudio(for: id, to: destination)
             return try renderPage(SmithPage(results: [receipt]))
+        }
+    }
+
+    /// Internal hand-off for `cobble transcribe --memo`: the Permission Host copies the recording's audio
+    /// into an owner-only temporary directory, and the caller removes that directory when it is done.
+    struct Stage: CobbleCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Stage a recording's audio for cobble transcribe.", shouldDisplay: false
+        )
+
+        @Argument(help: "Recording ID, UUID, or title query.")
+        var id: String
+
+        @OptionGroup var options: CobbleOptions
+        var route: CommandRoute { .host(rendered) }
+
+        func rendered(
+            executionMode: DoctorExecutionMode,
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
+        ) async throws -> PermissionHostOneShotResult {
+            let staged = try await VoiceMemoStagingService(store: LiveTSRPVoiceMemosStore()).stage(matching: id)
+            return try renderPage(SmithPage(results: [staged]))
         }
     }
 }

@@ -2,6 +2,19 @@
 
 All notable changes to Cobblesmith are documented in this file.
 
+## Unreleased — Opt-in ML runtime outside the Permission Host
+
+### Breaking Changes
+
+- **`cobble transcribe`'s default engine runs in `cobble-ml`:** Parakeet Ultra and Nemotron 3 diarization moved out of `cobble` into the sibling `cobble-ml` executable ([ADR 0013](docs/adr/0013-opt-in-ml-runtime-outside-permission-host.md)), so `cobble` and `Cobblesmith.app` link no ML code. `scripts/install-macos.sh` installs both by default. A build made with `swift build --product cobble` alone, or an install made with `--no-ml`, returns `capability_not_built` (exit `2`) for `--engine fluid`; `--engine apple`, `cobble memos`, and `cobble schema` need no `cobble-ml`. A `cobble-ml` built from a different commit is refused with `ml_version_mismatch`.
+- **`CobbleTranscription` library product removed:** It is split into `SmithMLContract` (shared transcription types and exporters), `CobbleVoiceMemos` (Voice Memos and Apple Speech), and `CobbleAudioRuntime` (`FluidAudio`, linked only by `cobble-ml`).
+- **`cobble transcribe --memo` with the default engine reports the staged copy:** The Permission Host copies the recording into an owner-only temporary directory for `cobble-ml`, and `cobble` removes it afterwards, so `file` names that temporary copy instead of the path inside the Voice Memos library. `memoId` and `title` still identify the recording. A recording that is not downloaded fails with `voice_memo_icloud_only`.
+
+### Added
+
+- **`ml` object on `cobble doctor`:** Reports where `cobble-ml` is, whether its commit matches, its traits and licenses, cached models, and whether the Model Listener job file and a Semantic Index exist, without loading a model.
+- **Installer flags:** `--no-ml` skips `cobble-ml`, `--with-tts` builds it with the opt-in `MLAudioTTS` trait, and `--install-listener` runs `cobble ml listener install` once that command ships.
+
 ## 0.1.0 — Slim Single-JSON Output Contract Cutover
 
 ### Breaking Changes

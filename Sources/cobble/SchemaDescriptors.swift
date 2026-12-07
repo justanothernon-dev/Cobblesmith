@@ -184,6 +184,7 @@ enum SchemaCatalog {
             "mail": mailDiagnosticSchema,
             "remindersRuntimeHealth": remindersRuntimeHealthSchema(view: view),
             "phoneNumberMetadataReady": SchemaBuilder.boolean(),
+            "ml": mlRuntimeDiagnosticSchema,
             "orphanedMessagesPids": SchemaBuilder.array(items: SchemaBuilder.integer(), defaultEmpty: true),
             "version": SchemaBuilder.string(),
             "commit": SchemaBuilder.string(),
@@ -207,7 +208,7 @@ enum SchemaCatalog {
             properties: properties,
             required: [
                 "healthy", "executionMode", "signatureKind", "permissions",
-                "phoneNumberMetadataReady", "version", "commit"
+                "phoneNumberMetadataReady", "ml", "version", "commit"
             ],
             additionalProperties: .bool(true)
         )

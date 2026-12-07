@@ -5,10 +5,11 @@ import CobbleMail
 import CobbleMessages
 import CobblePhotos
 import CobbleReminders
-import CobbleTranscription
+import CobbleVoiceMemos
 import Foundation
 import SmithCore
 import SmithIdentity
+import SmithMLContract
 import SmithSubprocess
 
 @main
@@ -160,29 +161,7 @@ struct Cobble: CobbleCommand {
         }
     }
 
-    /// Help and version text go to stdout with exit 0; validation and runtime failures become a plain `{error}`
-    /// JSON envelope on stdout with their mapped exit code.
     private static func result(for error: any Error) -> PermissionHostOneShotResult {
-        if error is SmithError {
-            return SmithRenderer.renderError(error)
-        }
-        let parserExitCode = exitCode(for: error)
-        let message = fullMessage(for: error)
-        if parserExitCode == .success {
-            let text = Data((message.isEmpty ? "" : message + "\n").utf8)
-            return PermissionHostOneShotResult(exitCode: SmithExitCode.success.rawValue, stdout: text, stderr: Data())
-        }
-        if parserExitCode == .validationFailure {
-            let cleaned = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            return SmithRenderer.renderError(
-                SmithError(
-                    code: "usage_error",
-                    message: cleaned.isEmpty ? "Invalid command arguments." : cleaned,
-                    exitCode: .usageError,
-                    hint: "Run cobble --help for available subcommands and flags."
-                )
-            )
-        }
-        return SmithRenderer.renderError(error)
+        renderedFailure(error, usageHint: "Run cobble --help for available subcommands and flags.")
     }
 }

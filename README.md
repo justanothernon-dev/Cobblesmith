@@ -7,7 +7,7 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `DomainRegistry`, and Permission Host v2), `SmithIdentity` (shared **Contact Resolution**), `SmithSQLite` (shared read-only WAL-aware SQLite), and `SmithSubprocess` (deadline-bounded external launches), backed by one unified, auto-expiring warm `Cobblesmith.app` Permission Host over `$HOME/.local/state/cobble/permission-host.sock`. The Permission Host starts on demand, verifies both socket peers with `LOCAL_PEERTOKEN` + `Security.framework`, serializes mutations on independent per-domain **Write Lanes** while reads and `watch` streams run concurrently, enforces optional per-agent **Scope Tokens** (`COBBLE_SCOPE_TOKEN`), expires after two idle hours (`hostIdleTimeout`, default `"2h"`), and releases any spawned secondary `Messages.app` instance after 30 idle minutes (`messages.secondaryIdleTimeout`, default `"30m"`).
 
 - `CobbleMessages` provides passive reads and watches and verified SIP-on writes through `cobble messages`. See the [texting Shipped Skill](skills/texting/SKILL.md).
-- `CobbleTranscription` provides on-device transcription and diarization through `cobble transcribe`, plus read-only Voice Memos browsing, embedded transcripts, and export through `cobble memos`. See the [transcribe Shipped Skill](skills/transcribe/SKILL.md).
+- `CobbleVoiceMemos` provides read-only Voice Memos browsing, embedded transcripts, and export through `cobble memos`, plus Apple Speech transcription. `cobble transcribe` runs its default engine (Parakeet Ultra, with optional diarization) in the separate `cobble-ml` executable, so `cobble` and the Permission Host link no ML code. See the [transcribe Shipped Skill](skills/transcribe/SKILL.md) and [ADR 0013](docs/adr/0013-opt-in-ml-runtime-outside-permission-host.md).
 - `CobbleCalendar` provides Apple Calendar inventory, agenda and search reads, and previewable Event writes through `cobble calendar`. See the [calendar Shipped Skill](skills/calendar/SKILL.md).
 - `CobbleContacts` provides Apple Contacts search, duplicate detection, and previewable card writes through `cobble contacts`. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
 - `CobbleReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and previewable two-phase `EventKit` + `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
@@ -35,7 +35,7 @@ Prerequisites: macOS 27 or later on Apple silicon, the macOS 27 SDK, and Swift 6
 Choose one route (see [ADR 0006](docs/adr/0006-install-and-skill-delivery.md)):
 
 ```bash
-# Standalone: installs Cobblesmith.app and cobble, and links the shipped skills
+# Standalone: installs Cobblesmith.app, cobble and cobble-ml, and links the shipped skills
 bash scripts/install-macos.sh
 
 # Plugin-guided: the Claude Code plugin delivers the skills, so skip linking
@@ -156,7 +156,7 @@ cobble transcribe --diarize --format srt --out-dir ./captions interview.mov conv
 cobble transcribe --memo 42
 ```
 
-`cobble transcribe` accepts macOS-supported audio and video files (including WAV, M4A, MP3, FLAC, CAF, QTA, MP4, and MOV) and runs Parakeet Ultra on-device by default. Add `--engine apple` to use Apple's on-device SpeechTranscriber in the Mac's current language. `--diarize` uses the default engine. Local files require no macOS privacy grants. The `--memo` example uses a recording ID and shares the Voice Memos permissions below. The first run can download the selected engine's models. `--offline` requires them to be present locally. See `cobble transcribe --help` for output formats and model options.
+`cobble transcribe` accepts macOS-supported audio and video files (including WAV, M4A, MP3, FLAC, CAF, QTA, MP4, and MOV) and runs Parakeet Ultra on-device by default. Add `--engine apple` to use Apple's on-device SpeechTranscriber in the Mac's current language. `--diarize` uses the default engine. Local files require no macOS privacy grants. The `--memo` example uses a recording ID and shares the Voice Memos permissions below. The default engine runs in `cobble-ml`, which `scripts/install-macos.sh` installs beside `cobble` unless you pass `--no-ml`; without it, `cobble transcribe` returns `capability_not_built` and `--engine apple` still works. The first run can download the selected engine's models. `--offline` requires them to be present locally. See `cobble transcribe --help` for output formats and model options.
 
 Inline output defaults to `summary`. Use `--view full` for timed `segments` and `--words` for word-level timestamps in either view. Caption exports and cached transcripts retain the segments in either view.
 

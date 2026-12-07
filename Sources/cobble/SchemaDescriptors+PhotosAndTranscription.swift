@@ -10,6 +10,7 @@ extension SchemaCatalog {
             memosTarget("search", defaultView: Memos.Filters.defaultView, item: memoSummarySchema),
             memosTarget("transcript", defaultView: Memos.Transcript.defaultView, item: memoTranscriptSchema),
             memosTarget("export") { _ in memoExportSchema() },
+            memosTarget("stage") { _ in memoStageSchema() },
             SchemaTargetDescriptor(
                 id: "transcribe",
                 kind: "command",
@@ -18,6 +19,45 @@ extension SchemaCatalog {
                 build: transcribeSchema
             )
         ]
+    }
+
+    /// The `ml` object on `cobble doctor`: passive status of the optional `cobble-ml` runtime.
+    static var mlRuntimeDiagnosticSchema: JSONValue {
+        let names = SchemaBuilder.array(items: SchemaBuilder.string())
+        let listener = SchemaBuilder.object(
+            properties: [
+                "plistInstalled": SchemaBuilder.boolean("Whether the Model Listener's launchd job is installed."),
+                "running": SchemaBuilder.boolean("Whether a Model Listener process is already running."),
+                "pid": SchemaBuilder.integer(),
+                "health": SchemaBuilder.anyObject()
+            ],
+            required: ["plistInstalled", "running"],
+            additionalProperties: .bool(false)
+        )
+        let semanticIndex = SchemaBuilder.object(
+            properties: [
+                "present": SchemaBuilder.boolean("Whether a Semantic Index exists on this Mac."),
+                "syncedAt": SchemaBuilder.string("ISO-8601 time of the last sync."),
+                "vectorSpaceId": SchemaBuilder.string()
+            ],
+            required: ["present"],
+            additionalProperties: .bool(false)
+        )
+        return SchemaBuilder.object(
+            properties: [
+                "binaryPath": SchemaBuilder.string("Where cobble-ml was found; absent when it is not installed."),
+                "commit": SchemaBuilder.string("The build commit cobble-ml reports."),
+                "versionMatches": SchemaBuilder.boolean("Whether cobble-ml was built from cobble's commit."),
+                "traits": names,
+                "licenses": names,
+                "cachedModels": names,
+                "listener": listener,
+                "semanticIndex": semanticIndex
+            ],
+            required: ["versionMatches", "traits", "licenses", "cachedModels", "listener", "semanticIndex"],
+            description: "Passive status of the optional local ML runtime.",
+            additionalProperties: .bool(false)
+        )
     }
 
     private static func memosTarget(
@@ -70,6 +110,18 @@ extension SchemaCatalog {
         }
         return SchemaBuilder.object(
             properties: properties, required: required, additionalProperties: .bool(false)
+        )
+    }
+
+    private static func memoStageSchema() -> JSONValue {
+        SchemaBuilder.object(
+            properties: [
+                "stagedPath": SchemaBuilder.string("Owner-only copy of the recording's audio."),
+                "tempDir": SchemaBuilder.string("Owner-only directory the caller removes when done."),
+                "memo": memoSummarySchema(view: .full)
+            ],
+            required: ["stagedPath", "tempDir", "memo"],
+            additionalProperties: .bool(false)
         )
     }
 

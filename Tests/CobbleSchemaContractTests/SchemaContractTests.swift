@@ -75,6 +75,30 @@ struct SchemaContractTests {
         }
     }
 
+    @Test("The doctor schema requires the ml object in both views and rejects undeclared ml fields")
+    func doctorSchemaRequiresTheMLObject() async throws {
+        let base = #""commit":"dev","executionMode":"direct","healthy":true,"permissions":{},"#
+            + #""phoneNumberMetadataReady":true,"signatureKind":"adhoc","version":"0.1.0""#
+        let installed = #""ml":{"binaryPath":"/opt/cobble/cobble-ml","cachedModels":["parakeet-ultra"],"#
+            + #""commit":"dev","licenses":["Apache-2.0","MIT"],"listener":{"pid":4242,"plistInstalled":true,"#
+            + #""running":true},"semanticIndex":{"present":true,"syncedAt":"2026-12-07T10:00:00Z","#
+            + #""vectorSpaceId":"space-1"},"traits":["Diarizer"],"versionMatches":true}"#
+        let undeclared = #""ml":{"cachedModels":[],"licenses":[],"listener":{"plistInstalled":false,"#
+            + #""running":false},"modelPath":"/tmp/model","semanticIndex":{"present":false},"traits":[],"#
+            + #""versionMatches":false}"#
+        for view in [OutputView.summary, .full] {
+            #expect(try await JSONSchemaChecker.violations(
+                response: "{\(base)}", command: ["doctor"], view: view
+            ) == ["$: missing required ml"])
+            #expect(try await JSONSchemaChecker.violations(
+                response: "{\(base),\(installed)}", command: ["doctor"], view: view
+            ).isEmpty)
+            #expect(try await JSONSchemaChecker.violations(
+                response: "{\(base),\(undeclared)}", command: ["doctor"], view: view
+            ) == ["$.ml: undeclared property modelPath"])
+        }
+    }
+
     @Test("The default Mail search schema excludes full-view fields")
     func mailSearchSummaryRejectsFullResponse() async throws {
         let violations = try await JSONSchemaChecker.violations(

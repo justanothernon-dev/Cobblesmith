@@ -1,0 +1,113 @@
+import Darwin
+import Foundation
+import SmithCore
+import SmithMLContract
+import SmithSubprocess
+
+/// Hands ML work from `cobble` to the sibling `cobble-ml` executable, so no model code links into `cobble`
+/// or the Permission Host. `cobble-ml`'s stdout and exit code come back verbatim.
+struct MLBridge: Sendable {
+    let executableURL: URL
+
+    /// Finds `cobble-ml` beside the running `cobble`, in the installed location, then on `PATH`.
+    static func locate(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) throws -> MLBridge {
+        guard let url = MLRuntimePaths.locateExecutable(
+            invokedExecutable: invokedExecutableURL(), environment: environment
+        ) else {
+            throw SmithError(
+                code: "capability_not_built",
+                message: "This command needs cobble-ml, which is not installed beside cobble or on PATH.",
+                exitCode: .usageError,
+                remediation: "Build cobble-ml with: \(MLRuntimePaths.buildCommand)"
+            )
+        }
+        return MLBridge(executableURL: url)
+    }
+
+    /// Locates `cobble-ml` and refuses one built from a different commit than this `cobble`.
+    static func verified() async throws -> MLBridge {
+        let bridge = try locate()
+        let status = try await bridge.status()
+        guard status.commit == SmithCore.buildCommit else {
+            throw SmithError(
+                code: "ml_version_mismatch",
+                message: "cobble-ml at \(bridge.executableURL.path) was built from commit \(status.commit), "
+                    + "but cobble was built from \(SmithCore.buildCommit).",
+                exitCode: .usageError,
+                remediation: "Rebuild both from one checkout with scripts/install-macos.sh."
+            )
+        }
+        return bridge
+    }
+
+    /// What `cobble doctor` reports: where `cobble-ml` is and what its `status` says. It loads no model,
+    /// and an absent or unresponsive `cobble-ml` is reported rather than thrown.
+    static func observe() async -> MLRuntimeObservation {
+        guard let bridge = try? locate() else { return .absent }
+        let path = bridge.executableURL.path
+        guard let status = try? await bridge.status(timeout: .seconds(5)) else {
+            return MLRuntimeObservation(binaryPath: path, commit: nil, traits: [], cachedModels: [])
+        }
+        return status.observation(binaryPath: path)
+    }
+
+    func status(timeout: Duration = .seconds(30)) async throws -> MLRuntimeStatus {
+        let result = try await run(["status"], timeout: timeout)
+        guard result.exitCode == 0,
+              let status = try? JSONDecoder().decode(MLRuntimeStatus.self, from: result.stdout) else {
+            throw SmithError(
+                code: "ml_runtime_failed",
+                message: "cobble-ml at \(executableURL.path) did not report its status.",
+                exitCode: .runtimeOrUncertainFailure,
+                remediation: "Rebuild cobble-ml with: \(MLRuntimePaths.buildCommand)"
+            )
+        }
+        return status
+    }
+
+    /// Runs one `cobble-ml` subcommand to completion and returns its output and exit code unchanged.
+    func forward(_ arguments: [String]) async throws -> PermissionHostOneShotResult {
+        // Long recordings and first-time model compiles run far past ordinary subprocess deadlines.
+        let result = try await run(arguments, timeout: .seconds(12 * 60 * 60))
+        return PermissionHostOneShotResult(exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr)
+    }
+
+    private func run(_ arguments: [String], timeout: Duration) async throws -> SubprocessResult {
+        let runner = SubprocessRunnerRegistry.defaultRunner ?? LiveSubprocessRunner()
+        do {
+            return try await runner.run(SubprocessInvocation(
+                executablePath: executableURL.path, arguments: arguments, timeout: timeout
+            ))
+        } catch let failure as SubprocessFailure {
+            throw SmithError(
+                code: "ml_runtime_failed",
+                message: "cobble-ml at \(executableURL.path) did not finish: \(Self.describe(failure))",
+                exitCode: .runtimeOrUncertainFailure
+            )
+        }
+    }
+
+    private static func describe(_ failure: SubprocessFailure) -> String {
+        switch failure {
+        case .timedOut(_, let timeout): "it ran past \(timeout)."
+        case .launchFailed(_, let message): "it could not start (\(message))."
+        case .signaled(_, let signal): "it stopped on signal \(signal)."
+        }
+    }
+
+    /// The path this process was launched from, before symlinks are resolved, so a copied or linked
+    /// `cobble` looks beside itself first.
+    static func invokedExecutableURL() -> URL? {
+        var size = UInt32(0)
+        _NSGetExecutablePath(nil, &size)
+        var buffer = [CChar](repeating: 0, count: Int(size))
+        if _NSGetExecutablePath(&buffer, &size) == 0,
+           let path = String(bytes: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, encoding: .utf8) {
+            return URL(fileURLWithPath: path)
+        }
+        guard let invoked = CommandLine.arguments.first, invoked.contains("/") else { return nil }
+        return URL(fileURLWithPath: invoked)
+    }
+}

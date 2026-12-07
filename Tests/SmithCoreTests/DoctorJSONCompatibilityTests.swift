@@ -58,4 +58,48 @@ struct DoctorJSONCompatibilityTests {
         #expect(summary["orphanedMessagesPids"] == nil)
         #expect(summary["healthy"] as? Bool == true)
     }
+
+    @Test("The ml object always carries its non-optional fields and omits absent optionals in both views")
+    func mlObjectKeepsItsShapeWhenCobbleMLIsAbsent() throws {
+        for view in [OutputView.summary, .full] {
+            let json = try doctorJSON(Self.registry(reporting: []), view: view)
+            let mlReport = try #require(json["ml"] as? [String: Any])
+            #expect(mlReport["versionMatches"] as? Bool == false)
+            #expect((mlReport["traits"] as? [String])?.isEmpty == true)
+            #expect((mlReport["licenses"] as? [String])?.isEmpty == true)
+            #expect((mlReport["cachedModels"] as? [String])?.isEmpty == true)
+            #expect(mlReport["binaryPath"] == nil && mlReport["commit"] == nil)
+            let listener = try #require(mlReport["listener"] as? [String: Any])
+            #expect(listener["running"] as? Bool == false && listener["plistInstalled"] is Bool)
+            #expect(listener["pid"] == nil && listener["health"] == nil)
+            #expect((mlReport["semanticIndex"] as? [String: Any])?["present"] is Bool)
+            #expect(json["healthy"] as? Bool == true)
+        }
+    }
+
+    @Test("An installed cobble-ml reports its commit, traits and licenses, and only a commit mismatch is unhealthy")
+    func mlObjectReportsInstalledRuntimeAndFlagsCommitMismatch() throws {
+        func report(commit: String, traits: [String]) throws -> DoctorReport {
+            try DoctorService(
+                environment: FixtureSystemEnvironment(snapshot: Self.snapshot), registry: DomainRegistry()
+            ).evaluate(executionMode: .permissionHost, mlRuntime: MLRuntimeObservation(
+                binaryPath: "/opt/cobble/cobble-ml", commit: commit, traits: traits, cachedModels: ["parakeet-ultra"]
+            ))
+        }
+
+        let matching = try report(commit: SmithCore.buildCommit, traits: ["Diarizer"])
+        #expect(matching.mlRuntime.versionMatches && matching.healthy)
+        #expect(matching.mlRuntime.licenses == ["Apache-2.0", "MIT"])
+        #expect(matching.mlRuntime.cachedModels == ["parakeet-ultra"])
+        let decoded = try JSONDecoder().decode(
+            DoctorReport.self, from: SmithRenderer.renderSingleton(matching).stdout
+        )
+        #expect(decoded.mlRuntime == matching.mlRuntime)
+        #expect(decoded.domainDiagnostics["ml"] == nil)
+
+        let stale = try report(commit: "0000000stale", traits: ["Diarizer", "MLAudioTTS"])
+        #expect(!stale.mlRuntime.versionMatches && !stale.healthy)
+        #expect(stale.mlRuntime.licenses == ["Apache-2.0", "CC-BY-SA-4.0", "GPL-3.0-or-later", "MIT"])
+        #expect(stale.remediations.contains { $0.contains("cobble-ml") })
+    }
 }

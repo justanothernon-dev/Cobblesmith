@@ -24,10 +24,14 @@ struct DomainIdentityMigrationAcceptanceTests {
         "ContactsAccessStatus"
     ]
 
-    @Test("Identity-consuming targets import SmithIdentity directly while Photos and Transcription omit it")
+    @Test("Identity-consuming targets import SmithIdentity directly while Photos, Voice Memos and ML targets omit it")
     func domainTargetsImportSmithIdentityDirectlyAndIsolatedDomainsOmitIt() throws {
         let manifest = try String(contentsOf: repoRoot.appendingPathComponent("Package.swift"), encoding: .utf8)
-        for isolated in ["CobblePhotos", "CobbleTranscription", "CobblePhotosTests", "CobbleTranscriptionTests"] {
+        let isolatedTargets = [
+            "CobblePhotos", "CobblePhotosTests", "SmithMLContract", "CobbleVoiceMemos", "CobbleAudioRuntime",
+            "CobbleVoiceMemosTests", "CobbleAudioRuntimeTests"
+        ]
+        for isolated in isolatedTargets {
             let block = try extractTargetBlock(named: isolated, from: manifest)
             #expect(!block.contains("SmithIdentity"), "Unexpected SmithIdentity in \(isolated)")
             #expect(!block.contains("PhoneNumberKit"), "Unexpected PhoneNumberKit in \(isolated)")
@@ -54,7 +58,11 @@ struct DomainIdentityMigrationAcceptanceTests {
             }
         }
 
-        for isolatedDir in ["Sources/CobblePhotos", "Sources/CobbleTranscription"] {
+        let isolatedDirs = [
+            "Sources/CobblePhotos", "Sources/SmithMLContract", "Sources/CobbleVoiceMemos",
+            "Sources/CobbleAudioRuntime", "Sources/cobble-ml"
+        ]
+        for isolatedDir in isolatedDirs {
             let files = try swiftFiles(in: repoRoot.appendingPathComponent(isolatedDir, isDirectory: true))
             for file in files {
                 let source = try String(contentsOf: file, encoding: .utf8)
