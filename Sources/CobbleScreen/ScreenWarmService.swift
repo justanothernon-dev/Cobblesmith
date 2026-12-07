@@ -178,7 +178,8 @@ public actor ScreenWarmService {
         slot = .stopping(id: id)
         if let reason { lastTermination = (ending.holder, reason) }
         for watcher in ending.watchers { watcher.cancel() }
-        await ending.handle.stop()
+        // Run teardown outside any watcher task that triggered end(_:reason:) and was just canceled above.
+        await Task { await ending.handle.stop() }.value
         if case .stopping(let stoppingId) = slot, stoppingId == id {
             slot = .idle
             activeFlag.store(false, ordering: .relaxed)

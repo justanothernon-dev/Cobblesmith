@@ -184,8 +184,8 @@ private final class LiveWindowStream: @unchecked Sendable {
         let longest = max(window.frame.width, window.frame.height, 1)
         let scale = min(max(Double(filter.pointPixelScale), 1), Double(shape.maxDimension) / longest)
         // Video encoders require even pixel dimensions.
-        configuration.width = max(2, Int((window.frame.width * scale / 2).rounded()) * 2)
-        configuration.height = max(2, Int((window.frame.height * scale / 2).rounded()) * 2)
+        configuration.width = max(2, Int(window.frame.width * scale) & ~1)
+        configuration.height = max(2, Int(window.frame.height * scale) & ~1)
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(shape.fps))
         configuration.showsCursor = shape.showCursor
         configuration.ignoreShadowsSingleWindow = !shape.includeShadows

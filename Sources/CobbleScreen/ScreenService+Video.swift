@@ -83,13 +83,15 @@ enum ScreenVideoPublisher {
     ) async throws -> Published {
         let url = try SmithPathSafety.validatedOutputFile(outPath, context: .init(homeDirectories: [homeDirectoryURL]))
         let policy = SmithPublishErrorPolicy.standard
-        // Refuse an existing target before spending the capture, and pin the destination directory across staging.
-        if !overwrite, FileManager.default.fileExists(atPath: url.path) { throw policy.destinationExists(url) }
         let directory = url.deletingLastPathComponent()
         let outputFD = try SmithPathSafety.openOutputDirectory(directory, ioError: { reason in
             policy.publishFailed("Could not open the export directory: \(String(cString: strerror(reason))).")
         })
         defer { close(outputFD) }
+        var existing = stat()
+        if !overwrite, fstatat(outputFD, url.lastPathComponent, &existing, AT_SYMLINK_NOFOLLOW) == 0 {
+            throw policy.destinationExists(url)
+        }
         // ScreenCaptureKit creates this file itself and picks the container from its extension.
         let tempName = ".cobble-export-\(UUID().uuidString).\(format.rawValue)"
         let temp = directory.appendingPathComponent(tempName)

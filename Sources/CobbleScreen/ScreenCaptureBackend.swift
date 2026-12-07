@@ -113,7 +113,7 @@ public struct LiveScreenCaptureBackend: ScreenCaptureBackend {
                     configuration.sourceRect = crop.cgRect
                     // Preserve the crop's aspect ratio on both standard and Retina displays.
                     let capScale = Double(options.maxDimension) / max(crop.width, crop.height)
-                    let scale = min(Double(filter.pointPixelScale), capScale)
+                    let scale = min(max(Double(filter.pointPixelScale), 1), capScale)
                     configuration.width = max(1, Int((crop.width * scale).rounded()))
                     configuration.height = max(1, Int((crop.height * scale).rounded()))
                 }
