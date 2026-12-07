@@ -38,10 +38,38 @@ public struct ContactQueryMatcher: Sendable {
         channel: ContactQueryChannel,
         strictNotFound: Bool = false
     ) throws -> ContactQueryMatch {
-        throw SmithError(code: "unimplemented", message: "ContactQueryMatcher.match stub")
+        let isDirect = channel == .email ? query.contains("@") : HandleKeys.looksLikeHandle(query)
+        if isDirect {
+            return ContactQueryMatch(handleKeys: HandleKeys.keys(query), fallbackNameOrHandleQuery: nil,
+                                     matchedDirectHandle: true)
+        }
+        do {
+            let card = try resolver.resolveByName(query)
+            let phones = channel == .email ? [] : card.phoneHandles.flatMap(HandleKeys.keys)
+            let emails = channel == .phone ? [] : card.emailHandles
+            let keys = SmithDeduplication.deduplicate(phones + emails, by: \.self)
+            return ContactQueryMatch(handleKeys: keys, fallbackNameOrHandleQuery: query, matchedDirectHandle: false)
+        } catch let error as SmithError where error.code == "ambiguous_target" {
+            throw Self.ambiguousContact()
+        } catch let error as SmithError where !strictNotFound && [
+            "contact_not_found", "contacts_permission_required", "contacts_access_denied"
+        ].contains(error.code) {
+            return ContactQueryMatch(handleKeys: [], fallbackNameOrHandleQuery: query, matchedDirectHandle: false)
+        }
     }
 
     public func displayNames(for handles: Set<String>) throws -> [String: String] {
-        [:]
+        var names: [String: String] = [:]
+        for match in try resolver.resolveHandles(Array(handles)) {
+            names[match.rawHandle] = match.contact?.displayName
+        }
+        return names
+    }
+
+    /// A scoped caller may learn that the name is ambiguous, but may not enumerate the candidates.
+    public static func ambiguousContact() -> SmithError {
+        SmithError(code: "ambiguous_contact",
+                   message: "Multiple Contact Cards matched that name. Pass an exact Handle instead.",
+                   exitCode: .ambiguousTarget)
     }
 }

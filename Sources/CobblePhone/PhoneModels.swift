@@ -8,7 +8,7 @@ public struct PhoneOutcomeExtras: SmithDomainOutcomeExtras, Codable, Sendable, E
 
     public init(syncedAt: Date? = nil, stoppedEarly: Bool? = nil) {
         self.syncedAt = syncedAt
-        self.stoppedEarly = stoppedEarly
+        self.stoppedEarly = stoppedEarly == true ? true : nil
     }
 }
 
@@ -23,11 +23,39 @@ public struct PhoneCursor: Sendable, Equatable {
     }
 
     public func encode() -> String {
-        ""
+        guard rawTimestamp.isFinite else { return "" }
+        let json = #"{"v":1,"ts":\#(rawTimestamp),"pk":\#(rowPK)}"#
+        return Self.base64URL(Data(json.utf8))
     }
 
     public static func decode(_ raw: String) throws -> PhoneCursor {
-        throw SmithError(code: "unimplemented", message: "PhoneCursor.decode stub")
+        let base64 = raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        let padding = String(repeating: "=", count: (4 - base64.utf8.count % 4) % 4)
+        guard let data = Data(base64Encoded: base64 + padding), base64URL(data) == raw,
+              let payload = try? JSONDecoder().decode(PhoneCursorPayload.self, from: data),
+              payload.version == 1, payload.timestamp.isFinite else {
+            throw PhoneErrors.usageError("Invalid --cursor value.", hint: "Pass nextCursor from the previous page.")
+        }
+        return PhoneCursor(rawTimestamp: payload.timestamp, rowPK: payload.rowPK)
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "=", with: "")
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+    }
+}
+
+private struct PhoneCursorPayload: Decodable {
+    let version: Int
+    let timestamp: Double
+    let rowPK: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case version = "v"
+        case timestamp = "ts"
+        case rowPK = "pk"
     }
 }
 

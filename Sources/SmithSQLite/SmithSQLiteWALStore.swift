@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SmithCore
 
@@ -14,7 +15,7 @@ public struct StoreFreshness: Sendable, Equatable {
     }
 
     public func isStale(threshold: TimeInterval, now: Date) -> Bool {
-        false
+        latestModifiedAt.map { now.timeIntervalSince($0) > threshold } ?? false
     }
 }
 
@@ -39,25 +40,54 @@ public struct SmithSQLiteWALStoreErrors: Sendable {
 public final class SmithSQLiteWALStore: Sendable {
     public static let defaultReaderPermits = 4
 
+    private let readers: DispatchSemaphore
+    private let policy: SmithSQLitePolicy
+
     public init(
         maxConcurrentReaders: Int = SmithSQLiteWALStore.defaultReaderPermits,
         policy: SmithSQLitePolicy = .default
-    ) {}
+    ) {
+        readers = DispatchSemaphore(value: max(0, maxConcurrentReaders))
+        self.policy = policy
+    }
 
     public static func shmPresent(at databaseURL: URL) -> Bool {
-        false
+        (try? shmIdentity(at: databaseURL)) != nil
+    }
+
+    private static func shmIdentity(at url: URL) throws -> (dev_t, ino_t)? {
+        var info = stat()
+        guard lstat(url.path + "-shm", &info) == 0 else {
+            let reason = errno
+            if reason == EACCES || reason == EPERM {
+                throw SmithSQLiteError.permissionDenied(errno: reason, sqliteCode: nil)
+            }
+            return nil
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return (info.st_dev, info.st_ino)
     }
 
     public static func walHeaderIndicatesWALMode(at databaseURL: URL) -> Bool {
-        false
+        guard let file = try? FileHandle(forReadingFrom: databaseURL) else { return false }
+        defer { try? file.close() }
+        guard let header = try? file.read(upToCount: 20), header.count == 20 else { return false }
+        return header.suffix(2) == Data([2, 2])
     }
 
     public static func walByteCount(at databaseURL: URL) -> Int64? {
-        nil
+        let attributes = try? FileManager.default.attributesOfItem(atPath: databaseURL.path + "-wal")
+        return (attributes?[.size] as? NSNumber)?.int64Value
     }
 
     public static func freshness(at databaseURL: URL) -> StoreFreshness {
-        StoreFreshness(mainModifiedAt: nil, walModifiedAt: nil, latestModifiedAt: nil)
+        func modified(_ path: String) -> Date? {
+            (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        }
+        let main = modified(databaseURL.path)
+        let wal = modified(databaseURL.path + "-wal")
+        return StoreFreshness(mainModifiedAt: main, walModifiedAt: wal,
+                              latestModifiedAt: [main, wal].compactMap { $0 }.max())
     }
 
     public func read<T>(
@@ -67,6 +97,28 @@ public final class SmithSQLiteWALStore: Sendable {
         errors: SmithSQLiteWALStoreErrors,
         _ body: (SmithSQLiteConnection) throws -> T
     ) throws -> T {
-        throw errors.notReady()
+        if let environment {
+            let state = environment.inspectSnapshot(executionMode: executionMode).permissions.fullDiskAccess
+            guard state == .granted else { throw errors.fullDiskAccessRequired(state) }
+        }
+        do {
+            guard let before = try Self.shmIdentity(at: databaseURL) else { throw errors.notReady() }
+            guard readers.wait(timeout: .now()) == .success else { throw errors.busy() }
+            defer { readers.signal() }
+            return try SmithSQLiteDatabase.withSnapshot(at: databaseURL.path, policy: policy) { database in
+                let mode = try database.query("PRAGMA journal_mode") { $0.string(at: 0) }
+                // Opening a database must not silently replace its existing shared-memory file.
+                guard mode.first == "wal", let after = try Self.shmIdentity(at: databaseURL), after == before else {
+                    throw errors.notReady()
+                }
+                return try body(database)
+            }
+        } catch SmithSQLiteError.permissionDenied {
+            throw errors.fullDiskAccessRequired(.denied)
+        } catch SmithSQLiteError.busy {
+            throw errors.busy()
+        } catch is SmithSQLiteError {
+            throw errors.notReady()
+        }
     }
 }
