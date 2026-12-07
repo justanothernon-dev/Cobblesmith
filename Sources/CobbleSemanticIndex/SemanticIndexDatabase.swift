@@ -167,7 +167,7 @@ public final class SemanticIndexDatabase {
                     present: true,
                     path: url.path,
                     vectorSpaceId: meta["vector_space_id"],
-                    syncedAt: meta["synced_at"],
+                    syncedAt: scope == nil ? meta["synced_at"] : effectiveSyncedAt,
                     domainCounts: counts,
                     totalVectors: vectors,
                     stale: warning != nil,
@@ -357,8 +357,10 @@ extension SemanticIndexDatabase {
             guard parts.count >= 2 else { return false }
             let domain = String(parts[1])
             guard let accountFilter = allowedByDomain[domain], (counts[domain] ?? 0) > 0 else { return false }
-            if let accounts = accountFilter, parts.count == 3 { return accounts.contains(parts[2].lowercased()) }
-            return accountFilter == nil || parts.count == 2
+            if let accounts = accountFilter {
+                return parts.count == 3 && accounts.contains(parts[2].lowercased())
+            }
+            return true
         }
         let formatter = ISO8601DateFormatter()
         let dated = sliceKeys.compactMap { key -> (String, Date)? in
@@ -366,7 +368,7 @@ extension SemanticIndexDatabase {
             return (raw, parsed)
         }
         if let oldest = dated.min(by: { $0.1 < $1.1 }) { return oldest.0 }
-        return meta["synced_at"] ?? meta["media_synced_at"]
+        return scope == nil ? (meta["synced_at"] ?? meta["media_synced_at"]) : nil
     }
 
     private static func staleWarning(syncedAt: String?, now: Date, staleAfterHours: Int) -> String? {

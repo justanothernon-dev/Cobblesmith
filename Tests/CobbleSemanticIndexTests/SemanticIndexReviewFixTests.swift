@@ -4,6 +4,7 @@ import SmithCore
 import SmithMLContract
 import SmithSQLite
 import Testing
+@testable import cobble
 
 @Suite("Semantic Index v2 Schema Upgrade, Scope Guards, and Empty-Window Pruning")
 struct SemanticIndexReviewFixTests {
@@ -55,6 +56,7 @@ struct SemanticIndexReviewFixTests {
         )
         #expect(scopedStatus.domainCounts == ["mail": 1])
         #expect(scopedStatus.totalVectors == 1)
+        #expect(scopedStatus.syncedAt == nil)
         let rebuilt = try await service.sync(rebuildFirst: true)
         #expect(rebuilt.domainCounts == ["mail": 2])
     }
@@ -165,6 +167,22 @@ struct SemanticIndexReviewFixTests {
         let finalStatus = try await taskTwo.value
         #expect(finalStatus.domainCounts == ["calendar": 2])
         #expect(finalStatus.totalVectors == 2)
+    }
+
+    @Test("Partial Calendar read with calendarsSkipped array decodes cleanly and preserves existing vectors")
+    func partialCalendarReadWithSkippedArrayPreservesVectors() async throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let indexURL = dir.appendingPathComponent("cal-partial.sqlite")
+        let payload = """
+        {"results":[{"id":"evt-1","title":"Checkup","startDate":"2026-12-07T10:00:00Z"}],\
+        "calendarsSkipped":[{"title":"Private","reason":"unavailable"}]}
+        """
+        let sources = SearchHostSources { _ in
+            PermissionHostOneShotResult(exitCode: 0, stdout: Data(payload.utf8))
+        }
+        let plan = try await sources.planSlice(in: .calendar, account: nil, indexURL: indexURL, rebuildFirst: false)
+        #expect(plan.activeSourceIDs?() == nil)
     }
 
     private static func makeTempDir() throws -> URL {

@@ -121,12 +121,14 @@ struct SearchCLI: ParsableCommand {
                 requestedAccount: account,
                 caller: SemanticIndexCaller(scopeToken: scopeToken)
             )
+            let nonDefaultAccount = account.map { $0.caseInsensitiveCompare("default") != .orderedSame } ?? false
+            let activeSlices = nonDefaultAccount ? slices.filter { $0.domain == .mail } : slices
             let targetDomains: [SearchDomainKind]
             if requestedDomains == nil {
                 let initialized = Set(try SemanticIndexDatabase.syncedDomains(at: indexURL))
-                targetDomains = slices.map(\.domain).filter(initialized.contains)
+                targetDomains = activeSlices.map(\.domain).filter(initialized.contains)
             } else {
-                targetDomains = slices.map(\.domain)
+                targetDomains = activeSlices.map(\.domain)
             }
             guard !targetDomains.isEmpty, try SemanticIndexDatabase.needsAutoSync(
                 domains: targetDomains, account: account, at: indexURL, now: now, maxAgeMinutes: maxAge

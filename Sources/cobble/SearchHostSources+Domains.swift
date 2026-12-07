@@ -143,12 +143,15 @@ extension SearchHostSources {
         if memo["hasEmbeddedTranscript"] == .bool(true),
            let transcript = (try? await run(["memos", "transcript", id, "--view", "full"]).results.first) {
             let timed = Self.timedSegments(from: transcript)
-            if !timed.isEmpty {
+            let fullText = transcript["text"]?.text
+            let timedChars = timed.reduce(0) { $0 + $1.text.filter { !$0.isWhitespace }.count }
+            let fullChars = (fullText ?? "").filter { !$0.isWhitespace }.count
+            if !timed.isEmpty, timedChars >= fullChars {
                 return SemanticDocumentChunker.chunkTimedSegments(
                     sourceID: id, updatedAt: updatedAt, title: title, baseEpoch: updatedAt, segments: timed
                 )
             }
-            if let text = transcript["text"]?.text {
+            if let text = fullText {
                 return SemanticDocumentChunker.chunkTextRecord(
                     domain: .memos, sourceID: id, updatedAt: updatedAt, title: title, body: text,
                     maxTotalChars: SemanticDocumentChunker.defaultMaxTranscriptChars
@@ -230,7 +233,7 @@ extension SearchHostSources {
         let page = try await run([
             "calendar", "events", "--all-calendars", "--all", "--view", "full", "--from", from, "--to", end
         ])
-        let incomplete = (page.calendarsSkipped ?? 0) > 0 || (page.warnings?.isEmpty == false)
+        let incomplete = (page.calendarsSkipped?.isEmpty == false) || (page.warnings?.isEmpty == false)
         let active = Set(page.results.compactMap { $0["id"]?.text })
         return SemanticSlicePlan(
             streamPages: { consume in try await consume(page.results.flatMap(Self.calendarDocuments)) },

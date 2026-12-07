@@ -33,7 +33,7 @@ struct SearchHostSources: Sendable {
         let results: [JSONValue]
         let nextCursor: String?
         let warnings: [String]?
-        let calendarsSkipped: Int?
+        let calendarsSkipped: [JSONValue]?
     }
 
     /// Reads one ranked candidate live under the caller's Scope Token, returning only matching Turns for a

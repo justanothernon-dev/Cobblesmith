@@ -310,7 +310,13 @@ final class SyncProcessLock: @unchecked Sendable {
                 exitCode: .runtimeOrUncertainFailure, retrySafe: true
             )
         }
-        _ = chmod(lockPath, 0o600)
+        guard fchmod(descriptor, 0o600) == 0 else {
+            close(descriptor)
+            throw SmithError(
+                code: "search_index_busy", message: "Could not secure Semantic Index sync lock permissions.",
+                exitCode: .runtimeOrUncertainFailure, retrySafe: true
+            )
+        }
         while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
             let err = errno
             if err == EINTR { continue }
