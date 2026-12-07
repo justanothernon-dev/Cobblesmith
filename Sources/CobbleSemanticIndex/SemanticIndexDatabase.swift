@@ -18,20 +18,35 @@ public final class SemanticIndexDatabase {
         MLRuntimePaths.semanticIndexURL(home: home)
     }
 
-    public init(url: URL = SemanticIndexDatabase.defaultURL()) throws {
+    public init(url: URL = SemanticIndexDatabase.defaultURL(), allowSchemaReset: Bool = true) throws {
         self.url = url
+        if !allowSchemaReset, let stored = try Self.readMetaValue("schema_version", at: url),
+           stored != Self.schemaVersion {
+            throw Self.schemaMismatchError(stored: stored)
+        }
         database = try Self.translating { try SmithSQLiteWritableDatabase(path: url.path) }
         try Self.translating {
-            try database.execute(Self.schema)
             let stored = try? database.query(
                 "SELECT value FROM index_meta WHERE key = 'schema_version'"
             ) { $0.string(at: 0) }.first
-            if stored == .some(nil) || stored == nil {
-                try stampSchemaVersion()
-            } else if stored != Self.schemaVersion {
+            if let stored, let version = stored, version != Self.schemaVersion {
+                guard allowSchemaReset else { throw Self.schemaMismatchError(stored: version) }
                 try recreate()
+                return
             }
+            try database.execute(Self.schema)
+            if stored == .some(nil) || stored == nil { try stampSchemaVersion() }
         }
+    }
+
+    static func schemaMismatchError(stored: String) -> SmithError {
+        SmithError(
+            code: "search_index_schema_mismatch",
+            message: "The Semantic Index uses schema \(stored), but this build requires schema \(schemaVersion).",
+            exitCode: .runtimeOrUncertainFailure,
+            remediation: "Run cobble search index rebuild.",
+            retrySafe: true
+        )
     }
 
     /// Reads the index without creating, migrating, or writing it, so `cobble doctor` stays passive.

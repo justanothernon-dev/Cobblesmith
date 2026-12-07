@@ -218,15 +218,15 @@ private actor PagePrefetchChannel {
 
     func send(_ page: [SemanticSourceDocument]) async throws {
         if cancelled { throw CancellationError() }
+        while buffered != nil && !cancelled {
+            try await withCheckedThrowingContinuation { waitingSender = $0 }
+        }
+        if cancelled { throw CancellationError() }
         if let receiver = waitingReceiver {
             waitingReceiver = nil
             receiver.resume(returning: page)
             return
         }
-        while buffered != nil && !cancelled {
-            try await withCheckedThrowingContinuation { waitingSender = $0 }
-        }
-        if cancelled { throw CancellationError() }
         buffered = page
     }
 
@@ -247,8 +247,15 @@ private actor PagePrefetchChannel {
     func finish() {
         guard terminal == nil else { return }
         terminal = .success(())
-        defer { waitingReceiver = nil }
-        waitingReceiver?.resume(returning: nil)
+        if let receiver = waitingReceiver {
+            waitingReceiver = nil
+            if let page = buffered {
+                buffered = nil
+                receiver.resume(returning: page)
+            } else {
+                receiver.resume(returning: nil)
+            }
+        }
     }
 
     func fail(_ error: any Error) {

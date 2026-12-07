@@ -2,6 +2,7 @@ import CobbleSemanticIndex
 import Foundation
 import SmithCore
 import SmithMLContract
+import SmithSQLite
 import Testing
 
 @Suite("Semantic Index v2 Multi-Slice Chunking, Date Bounds, Auto-Sync, and Shipped Skill")
@@ -193,6 +194,98 @@ struct SemanticIndexV2ChunkingAndQueryTests {
             domains: [.mail, .messages], at: indexURL, now: baseNow.addingTimeInterval(16 * 60)
         ))
     }
+}
+
+extension SemanticIndexV2ChunkingAndQueryTests {
+    @Test("Querying a mismatched schema version refuses without erasing the index")
+    func mismatchedSchemaPreservesIndex() async throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let legacyURL = dir.appendingPathComponent("legacy-v2.sqlite")
+        let legacyDB = try SmithSQLiteWritableDatabase(path: legacyURL.path)
+        try legacyDB.execute("CREATE TABLE index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        try legacyDB.run("INSERT INTO index_meta (key, value) VALUES ('schema_version', '2'), ('sentinel', 'keep')")
+
+        let queryLegacy = SemanticIndexQueryService(
+            databaseURL: legacyURL,
+            embedQuery: { _ in EmbeddedTextBatch(modelID: "model-v3", vectors: [Self.axis(0)], promptTokens: 2) },
+            hydrate: { _ in .notFound }
+        )
+        let mismatch = await #expect(throws: SmithError.self) {
+            _ = try await queryLegacy.search(query: "dentist", requestedDomains: [.calendar])
+        }
+        #expect(mismatch?.code == "search_index_schema_mismatch")
+        #expect(try SemanticIndexDatabase.readMetaValue("sentinel", at: legacyURL) == "keep")
+    }
+
+    @Test("Rescheduling a hash-identical Event refreshes updated_at without re-embedding")
+    func hashIdenticalEventRefreshesDateWithoutReembedding() async throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let indexURL = dir.appendingPathComponent("semantic-index.sqlite")
+        let tuesday: Int64 = 1_710_000_000
+        let friday: Int64 = 1_710_259_200
+        let dateBox = LockedValue<Int64>(tuesday)
+        let embedCount = LockedValue<Int>(0)
+        let sync = SemanticIndexSyncService(
+            databaseURL: indexURL,
+            fetchDocuments: { domain, _ in
+                guard domain == .calendar else { return [] }
+                return [SemanticSourceDocument(
+                    domain: .calendar, sourceID: "evt-1", updatedAt: dateBox.get(),
+                    title: "Dentist", text: "Downtown clinic"
+                )]
+            },
+            embedTexts: { texts in
+                embedCount.update { $0 += texts.count }
+                return EmbeddedTextBatch(
+                    modelID: "model-v3", vectors: texts.map { _ in Self.axis(0) }, promptTokens: texts.count
+                )
+            }
+        )
+        _ = try await sync.sync(requestedDomains: [.calendar])
+        dateBox.set(friday)
+        _ = try await sync.sync(requestedDomains: [.calendar])
+        #expect(embedCount.get() == 1)
+
+        let query = SemanticIndexQueryService(
+            databaseURL: indexURL,
+            embedQuery: { _ in EmbeddedTextBatch(modelID: "model-v3", vectors: [Self.axis(0)], promptTokens: 2) },
+            hydrate: { .found(.object(["id": .string($0.sourceID)])) }
+        )
+        let hits = try await query.search(query: "dentist", requestedDomains: [.calendar], since: friday - 60)
+        #expect(hits.results.map(\.id) == ["evt-1"])
+    }
+
+    @Test("Prefetch streaming delivers every burst page without dropping a final buffered page")
+    func prefetchStreamingDeliversEveryBurstPage() async throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let indexURL = dir.appendingPathComponent("burst-index.sqlite")
+        let pageCount = 24
+        let sync = SemanticIndexSyncService(
+            databaseURL: indexURL,
+            planSlice: { _, _ in
+                SemanticSlicePlan(streamPages: { consume in
+                    for idx in 0..<pageCount {
+                        try await consume([SemanticSourceDocument(
+                            domain: .reminders, sourceID: "rem-\(idx)", updatedAt: Int64(idx),
+                            title: "Task \(idx)", text: "Body \(idx)"
+                        )])
+                    }
+                })
+            },
+            embedTexts: { texts in
+                try await Task.sleep(for: .milliseconds(2))
+                return EmbeddedTextBatch(
+                    modelID: "model-v3", vectors: texts.map { _ in Self.axis(0) }, promptTokens: texts.count
+                )
+            }
+        )
+        let status = try await sync.sync(requestedDomains: [.reminders])
+        #expect(status.domainCounts == ["reminders": pageCount])
+        #expect(status.totalVectors == pageCount)
+    }
 
     @Test("Public-safe search Shipped Skill lives in skills/search/ and is cross-linked across domain skills")
     func searchShippedSkillPackaging() throws {
@@ -279,4 +372,14 @@ extension SemanticIndexV2ChunkingAndQueryTests {
         vec[1] = second
         return vec
     }
+}
+
+private final class LockedValue<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: T
+
+    init(_ value: T) { self.value = value }
+    func get() -> T { lock.withLock { value } }
+    func set(_ next: T) { lock.withLock { value = next } }
+    func update(_ body: (inout T) -> Void) { lock.withLock { body(&value) } }
 }

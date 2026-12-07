@@ -274,10 +274,14 @@ enum SearchTimeParser {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let units: [Character: Double] = ["m": 60, "h": 3_600, "d": 86_400, "w": 604_800, "y": 365 * 86_400]
         if let unit = trimmed.last.flatMap({ units[$0] }), let count = Int(trimmed.dropLast()), count > 0 {
-            return Int64(now.addingTimeInterval(-Double(count) * unit).timeIntervalSince1970)
+            let offset = -Double(count) * unit
+            let stamp = now.addingTimeInterval(offset).timeIntervalSince1970.rounded(.down)
+            if stamp.isFinite, let seconds = Int64(exactly: stamp) { return seconds }
+            throw ValidationError("Time bound '\(raw)' is out of range.")
         }
         if let date = SearchHostSources.parseDate(trimmed) {
-            return Int64(date.timeIntervalSince1970)
+            let stamp = date.timeIntervalSince1970.rounded(.down)
+            if stamp.isFinite, let seconds = Int64(exactly: stamp) { return seconds }
         }
         throw ValidationError(
             "Time bound '\(raw)' must be a window such as 30d, 12h, or 2w, or an ISO-8601 date or timestamp."

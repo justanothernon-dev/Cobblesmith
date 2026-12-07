@@ -25,21 +25,23 @@ final class EmbeddingGemma2TextModel: Sendable {
         let packed: Bool
     }
 
+    private static let scaledBF16Table: [Float16] = {
+        let scale = Float(hiddenSize).squareRoot()
+        return (0...Int(UInt16.max)).map { bits in
+            Float16(Float(bitPattern: UInt32(bits) << 16) * scale)
+        }
+    }()
+
     let tokenizer: EmbeddingGemma2Tokenizer
     private let models: [Int: MLModel]
     private let packModel: MLModel
     private let table: Data
-    private let scaledBF16Table: [Float16]
 
     private init(tokenizer: EmbeddingGemma2Tokenizer, models: [Int: MLModel], packModel: MLModel, table: Data) {
         self.tokenizer = tokenizer
         self.models = models
         self.packModel = packModel
         self.table = table
-        let scale = Float(Self.hiddenSize).squareRoot()
-        self.scaledBF16Table = (0...Int(UInt16.max)).map { bits in
-            Float16(Float(bitPattern: UInt32(bits) << 16) * scale)
-        }
     }
 
     /// Loads `EmbeddingGemma2Text.mlmodelc`, `embeddings.bf16`, and `tokenizer.json` from `directory`.
@@ -239,7 +241,7 @@ final class EmbeddingGemma2TextModel: Sendable {
         let rows = table.count / (Self.hiddenSize * 2)
         table.withUnsafeBytes { raw in
             let bf16 = raw.bindMemory(to: UInt16.self)
-            scaledBF16Table.withUnsafeBufferPointer { lut in
+            Self.scaledBF16Table.withUnsafeBufferPointer { lut in
                 guard let lutBase = lut.baseAddress, let tableBase = bf16.baseAddress else { return }
                 var previousID: Int32?
                 for (position, id) in ids.enumerated() {

@@ -136,6 +136,10 @@ package struct SemanticIndexQueryService: Sendable {
 
     private func indexedVectorSpaces(_ filter: (sql: String, bindings: [SmithSQLiteValue])) throws -> Set<String> {
         guard FileManager.default.fileExists(atPath: databaseURL.path) else { return [] }
+        if let version = try SemanticIndexDatabase.readMetaValue("schema_version", at: databaseURL),
+           version != SemanticIndexDatabase.schemaVersion {
+            throw SemanticIndexDatabase.schemaMismatchError(stored: version)
+        }
         return try withDatabase { database in
             Set(try database.query(
                 "SELECT DISTINCT v.vector_space_id FROM index_items i "
@@ -214,7 +218,7 @@ package struct SemanticIndexQueryService: Sendable {
     }
 
     private func withDatabase<T>(_ body: (SemanticIndexDatabase) throws -> T) throws -> T {
-        let database = try SemanticIndexDatabase(url: databaseURL)
+        let database = try SemanticIndexDatabase(url: databaseURL, allowSchemaReset: false)
         database.sqlObserver = sqlObserver
         return try body(database)
     }

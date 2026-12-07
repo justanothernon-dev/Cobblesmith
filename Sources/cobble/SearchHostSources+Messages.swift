@@ -20,9 +20,11 @@ extension SearchHostSources {
         } ?? [:]
         let replacementStart: SemanticSlicePlan.ReplacementStart = { rewinds[$0] ?? windowStart ?? Int64.min }
         let exclusions = try SearchSettings.excludedConversations()
-        let indexedIDs = rebuildFirst
-            ? []
-            : Array(try SemanticIndexDatabase.readIndexedTextTimestamps(domain: .messages, at: indexURL).keys)
+        let indexedIDs: [String] = if rebuildFirst || exclusions.isEmpty {
+            []
+        } else {
+            Array(try SemanticIndexDatabase.readIndexedTextTimestamps(domain: .messages, at: indexURL).keys)
+        }
         let excludedIDs = ConversationIDTracker()
         for id in indexedIDs where MessagesConversationExclusion.matches(id, patterns: exclusions) {
             excludedIDs.insert(id)

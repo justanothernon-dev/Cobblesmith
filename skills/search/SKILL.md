@@ -29,7 +29,7 @@ Use `cobble search --help`, `cobble search index --help`, and `cobble classify -
   - `mail`: slices downloaded local `.emlx` **Email** bodies and deduplicates multiple slices per **Email** at the strongest slice score.
   - `memos`: indexes Apple's embedded transcript when available, otherwise transcribes unindexed local recordings in memory with Parakeet Ultra (`--inline`, leaving no transcript cache file on disk).
   - `photos`: indexes title, caption, keywords, named **Persons**, **Albums**, places, and Apple Photos' scene, document-type, and Live Text OCR categories (`--include-media` on `index sync` or `rebuild` adds GPU pixel and raw-audio vectors for uncaptioned media).
-  - `calendar`, `reminders`, `contacts`: index **Events** (5 years back to 2 years ahead), **Reminders** (open and completed, with notes, tags, and **Subtasks**), and **Contact Cards** (names, organizations, roles, **Handles**, and permitted notes).
+  - `calendar`, `reminders`, `contacts`: index **Events** (5 years back to 2 years ahead), **Reminders** (open and completed, with notes, tags, and **Subtasks**), and **Contact Cards** (display names, nicknames, organizations, and **Handles**).
 
 ```bash
 cobble search index sync

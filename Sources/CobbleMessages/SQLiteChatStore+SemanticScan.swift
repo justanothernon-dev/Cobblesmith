@@ -210,7 +210,7 @@ extension SQLiteChatStore {
         let sql = """
             SELECT c.ROWID, c.guid, \(displayCol), \(identCol), \(lastCol), \(loginCol)
             FROM chat c
-            WHERE c.guid IS NOT NULL AND c.ROWID > ? \(activeFilter)
+            WHERE c.guid IS NOT NULL AND c.guid != '' AND c.ROWID > ? \(activeFilter)
             ORDER BY c.ROWID ASC LIMIT ?
             """
         // `activeFilter` follows `c.ROWID > ?`, so bind `[afterRowID] + activeBindings + [limit]`.

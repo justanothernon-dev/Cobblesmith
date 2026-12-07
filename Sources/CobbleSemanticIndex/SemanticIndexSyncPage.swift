@@ -124,9 +124,7 @@ struct SyncPage {
                 for itemKey in existing where !kept.contains(itemKey) {
                     try Self.deleteTextModality(itemKey: itemKey, in: database)
                 }
-                if domain.tracksTextCompletion {
-                    try Self.finalizeText(group, in: database)
-                }
+                try Self.finalizeMetadata(group, markTextComplete: domain.tracksTextCompletion, in: database)
             }
         }
     }
@@ -160,11 +158,16 @@ struct SyncPage {
         [.text(document.domain.rawValue), .text(document.accountScope), .text(document.sourceID)]
     }
 
-    private static func finalizeText(_ documents: [SemanticSourceDocument], in database: SemanticIndexDatabase) throws {
+    private static func finalizeMetadata(
+        _ documents: [SemanticSourceDocument], markTextComplete: Bool, in database: SemanticIndexDatabase
+    ) throws {
+        let sql = markTextComplete
+            ? "UPDATE index_items SET updated_at = ?, span_start = ?, span_end = ?, text_complete = 1 "
+                + "WHERE item_key = ?"
+            : "UPDATE index_items SET updated_at = ?, span_start = ?, span_end = ? WHERE item_key = ?"
         for doc in documents {
             try database.run(
-                "UPDATE index_items SET updated_at = ?, span_start = ?, span_end = ?, text_complete = 1 "
-                    + "WHERE item_key = ?",
+                sql,
                 [.integer(doc.updatedAt), doc.spanStart.map(SmithSQLiteValue.integer) ?? .null,
                  doc.spanEnd.map(SmithSQLiteValue.integer) ?? .null, .text(doc.itemKey)]
             )
