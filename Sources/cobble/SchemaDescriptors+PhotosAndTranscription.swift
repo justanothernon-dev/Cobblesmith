@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithMLContract
 
 extension SchemaCatalog {
     // MARK: - Voice Memos and Transcribe Targets
@@ -26,6 +27,9 @@ extension SchemaCatalog {
             },
             SchemaTargetDescriptor(id: "ml.prune", kind: "command", title: "cobble ml prune Output") {
                 mlPruneSchema()
+            },
+            SchemaTargetDescriptor(id: "classify", kind: "command", title: "cobble classify Output") {
+                classifySchema()
             }
         ]
     }
@@ -48,6 +52,34 @@ extension SchemaCatalog {
                     "labelSetHash": SchemaBuilder.string("SHA-256 of the sorted, normalized label set.")
                 ],
                 required: ["mediaAssetId", "label", "score", "modelRevision", "labelSetHash"],
+                additionalProperties: .bool(false)
+            )
+        )
+    }
+
+    /// The one-answer page `cobble classify` forwards from `cobble-ml`.
+    private static func classifySchema() -> JSONValue {
+        let kinds = ClassifySchemaKind.allCases.map(\.rawValue)
+        return SchemaBuilder.listResponse(
+            id: "classify",
+            title: "cobble classify Output",
+            description: "Decision 3.0 mini answer: each option's probability and the most probable option.",
+            item: SchemaBuilder.object(
+                properties: [
+                    "kind": SchemaBuilder.string(enumValues: kinds),
+                    "winner": SchemaBuilder.string("The most probable option key."),
+                    "probability": SchemaBuilder.number("The winner's probability."),
+                    "probabilities": SchemaBuilder.object(
+                        properties: [:],
+                        description: "Probability of each option key; they sum to 1.",
+                        additionalProperties: SchemaBuilder.number()
+                    ),
+                    "bucket": SchemaBuilder.string(
+                        "The text bucket that answered.", enumValues: ["E256", "E640", "E1536"]
+                    ),
+                    "modelRevision": SchemaBuilder.string("Short pinned revision of the model.")
+                ],
+                required: ["kind", "probabilities", "bucket", "modelRevision"],
                 additionalProperties: .bool(false)
             )
         )
