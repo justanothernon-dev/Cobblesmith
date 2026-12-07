@@ -22,16 +22,19 @@ extension MessagesReadService {
         }
         let historyRequest = MessageHistoryRequest(
             minTimestamp: effectiveLower,
-            maxTimestamp: window.effectiveUpperBound,
+            maxTimestamp: window.before,
             cursor: window.cursor,
             minTurnCount: options.all || limit != nil ? nil : MessagesReadService.defaultTurnCount,
             minLineCount: limit,
-            senderFilter: sender
+            senderFilter: sender,
+            historyChanges: window.since != nil ? .lookUp : .off
         )
         let loaded = await load(target.conversation, request: historyRequest)
         let withinWindow = loaded.messages.filter { message in
-            !message.isAction && window.contains(message)
-                && (context.map { message.timestamp >= $0 } ?? true)
+            message.isDisplayable && window.contains(message)
+                && (context.map {
+                    message.isActive(from: $0, to: window.before, includeChanges: window.since != nil)
+                } ?? true)
         }
         let turns = MessagesReadService.groupTurns(withinWindow).map { messages in
             messages.filter { sender.includes($0) && $0.decodeError == nil }

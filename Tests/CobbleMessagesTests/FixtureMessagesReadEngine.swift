@@ -26,6 +26,24 @@ final class FixtureMessagesReadEngine: MessagesReadEngine, @unchecked Sendable {
         lock.withLock { conversationsValue }
     }
 
+    func historyChanges(since: Date, before: Date?) async throws -> [String: [String: Date]] {
+        lock.withLock {
+            let upper = before ?? .distantFuture
+            var changes: [String: [String: Date]] = [:]
+            for (conversationID, messages) in messagesByConversationValue {
+                for message in messages {
+                    let candidates = [message.editedTimestamp, message.historyChangeTimestamp]
+                        .compactMap { $0 }
+                        .filter { $0 >= since && $0 <= upper }
+                    if let latest = candidates.max() {
+                        changes[conversationID, default: [:]][message.id] = latest
+                    }
+                }
+            }
+            return changes
+        }
+    }
+
     func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] {
         try lock.withLock {
             if let error = conversationErrorsValue[conversationId] {

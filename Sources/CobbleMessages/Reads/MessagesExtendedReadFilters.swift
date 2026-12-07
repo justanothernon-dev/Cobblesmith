@@ -22,9 +22,7 @@ public struct MessageReadWindow: Sendable {
     }
 
     public func contains(_ message: EngineMessageSnapshot) -> Bool {
-        let effectiveDate = message.editedTimestamp.map { max($0, message.timestamp) } ?? message.timestamp
-        if let since, effectiveDate < since { return false }
-        if let before, message.timestamp > before { return false }
+        guard message.isActive(from: since, to: before, includeChanges: since != nil) else { return false }
         return cursor?.precedes(MessagesCursor(message: message)) ?? true
     }
 }

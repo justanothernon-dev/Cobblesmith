@@ -122,16 +122,17 @@ struct MessagesReadRendering {
         for attachment in message.attachments {
             items.append(makeAttachment(attachment, warnings: &attachmentWarnings))
         }
+        let renderedText = message.isRetracted && message.text == "{{sender}} unsent a message" ? nil : message.text
         return MessageItem(
             id: message.id,
             timestamp: MessagesFormatting.timestampString(message.timestamp),
             from: includeSender ? participant(message.senderHandle, isSelf: message.isFromMe) : nil,
-            text: message.text,
+            text: renderedText,
             attachments: items,
             reactions: Self.groupReactions(message.reactions, names: names),
             threadRootId: message.linkedMessageId,
             editedAt: message.editedTimestamp.map(MessagesFormatting.timestampString),
-            isDeleted: message.isDeleted
+            isDeleted: message.isRetracted
         )
     }
 

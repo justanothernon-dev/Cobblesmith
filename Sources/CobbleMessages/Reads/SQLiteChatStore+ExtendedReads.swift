@@ -87,6 +87,83 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
         }
     }
 
+    /// Edits use Apple's edit-date index. Since retractions have no date index, probe
+    /// the target Conversation's metadata or read retractions once for an unscoped catch-up.
+    func historyChanges(
+        since: Date,
+        before: Date? = nil,
+        conversationID: String? = nil
+    ) throws -> [String: [String: Date]] {
+        let cutoff = max(1, MessagesFormatting.cocoaNanoseconds(since, rounding: .down))
+        let upperCutoff = before.map { MessagesFormatting.cocoaNanoseconds($0, rounding: .up) }
+        return try withReadOnlyDatabase { connection in
+            let columns = try connection.columns(in: "message")
+            var branches: [String] = []
+            var bindings: [SmithSQLiteValue] = []
+            if columns.contains("date_edited") {
+                let predicates = Self.changePredicates(
+                    column: "m.date_edited", cutoff: cutoff, upperCutoff: upperCutoff,
+                    conversationID: conversationID, into: &bindings
+                )
+                branches.append("""
+                    SELECT j.chat_id, m.guid, m.date_edited AS changed
+                    FROM message AS m
+                    CROSS JOIN chat_message_join AS j ON j.message_id = m.ROWID
+                    WHERE \(predicates)
+                    """)
+            }
+            if columns.contains("date_retracted") {
+                let retractions = conversationID == nil
+                    ? "message AS m CROSS JOIN chat_message_join AS j ON j.message_id = m.ROWID"
+                    : "chat_message_join AS j CROSS JOIN message AS m ON m.ROWID = j.message_id"
+                let predicates = Self.changePredicates(
+                    column: "m.date_retracted", cutoff: cutoff, upperCutoff: upperCutoff,
+                    conversationID: conversationID, into: &bindings
+                )
+                branches.append("""
+                    SELECT j.chat_id, m.guid, m.date_retracted AS changed
+                    FROM \(retractions)
+                    WHERE \(predicates)
+                    """)
+            }
+            guard !branches.isEmpty else { return [:] }
+            let sql = """
+                SELECT chat.guid, changes.guid, MAX(changes.changed) FROM (
+                    \(branches.joined(separator: "\nUNION ALL\n"))
+                ) AS changes
+                CROSS JOIN chat ON chat.ROWID = changes.chat_id
+                GROUP BY chat.guid, changes.guid
+                """
+            var changes: [String: [String: Date]] = [:]
+            try connection.forEachRow(sql, bindings: bindings) { row in
+                if let chat = row.string(at: 0), let guid = row.string(at: 1), let date = row.int64(at: 2) {
+                    changes[chat, default: [:]][guid] = MessagesFormatting.cocoaDate(date)
+                }
+            }
+            return changes
+        }
+    }
+
+    private static func changePredicates(
+        column: String,
+        cutoff: Int64,
+        upperCutoff: Int64?,
+        conversationID: String?,
+        into bindings: inout [SmithSQLiteValue]
+    ) -> String {
+        var clauses = ["\(column) >= ?"]
+        bindings.append(.integer(cutoff))
+        if let upperCutoff {
+            clauses.append("\(column) <= ?")
+            bindings.append(.integer(upperCutoff))
+        }
+        if let conversationID {
+            clauses.append("j.chat_id = (SELECT ROWID FROM chat WHERE guid = ?)")
+            bindings.append(.text(conversationID))
+        }
+        return clauses.joined(separator: " AND ")
+    }
+
     /// Instant O(1) index probe on `message_idx_date` to see if legacy Cocoa-second rows exist.
     private static func hasLegacySecondDates(_ connection: SmithSQLiteConnection) throws -> Bool {
         let threshold = MessagesFormatting.cocoaSecondsThreshold

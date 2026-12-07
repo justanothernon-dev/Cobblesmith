@@ -62,6 +62,28 @@ public struct EngineMessageSnapshot: Sendable, Equatable {
     public let isDeleted: Bool
     public let isAction: Bool
     public let decodeError: ConversationInlineError?
+    // SQLite's activity date can differ from the visible edit date, for example after a retraction.
+    var historyChangeTimestamp: Date?
+    var isRetracted: Bool {
+        isDeleted || (isAction && text == "{{sender}} unsent a message")
+    }
+
+    /// Ordinary Messages and retracted Messages appear in Conversation reads; other actions stay hidden.
+    var isDisplayable: Bool {
+        !isAction || isRetracted
+    }
+
+    func isActive(from lower: Date?, to upper: Date?, includeChanges: Bool) -> Bool {
+        let minDate = lower ?? .distantPast
+        let maxDate = upper ?? .distantFuture
+        if timestamp >= minDate && timestamp <= maxDate { return true }
+        guard includeChanges else { return false }
+        if let editedTimestamp, editedTimestamp >= minDate && editedTimestamp <= maxDate { return true }
+        if let historyChangeTimestamp, historyChangeTimestamp >= minDate && historyChangeTimestamp <= maxDate {
+            return true
+        }
+        return false
+    }
 
     public init(
         id: String,
@@ -113,7 +135,7 @@ public struct EngineConversationSnapshot: Sendable, Equatable {
     public let rowId: Int64
     public let type: String
     public let title: String?
-    public let timestamp: Date?
+    public internal(set) var timestamp: Date?
     public let isUnread: Bool
     public let unreadCount: Int
     public let isMarkedUnread: Bool
@@ -146,6 +168,13 @@ public struct EngineConversationSnapshot: Sendable, Equatable {
         self.participants = participants
         self.loadError = loadError
     }
+
+    func withActivityTimestamp(_ activityDate: Date?) -> EngineConversationSnapshot {
+        guard let activityDate, activityDate > (timestamp ?? .distantPast) else { return self }
+        var copy = self
+        copy.timestamp = activityDate
+        return copy
+    }
 }
 
 /// Outcome of resolving a local filesystem path for an attachment.
@@ -164,6 +193,8 @@ public protocol MessagesReadEngine: Sendable {
     func listConversations() async throws -> [EngineConversationSnapshot]
     func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot]
     func listConversationsWithWarnings() async throws -> ConversationListingResult
+    /// Activity times of Messages changed within `[since, before]`, keyed by Conversation ID and storage GUID.
+    func historyChanges(since: Date, before: Date?) async throws -> [String: [String: Date]]
     func listMessages(conversationId: String, request: MessageHistoryRequest) async throws -> [EngineMessageSnapshot]
     func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult?
     func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot?
@@ -185,6 +216,8 @@ extension MessagesReadEngine {
         -> [EngineMessageSnapshot] {
         try await listMessages(conversationId: conversationId)
     }
+
+    public func historyChanges(since: Date, before: Date? = nil) async throws -> [String: [String: Date]] { [:] }
 
     public func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult? { nil }
 

@@ -30,6 +30,10 @@ extension MessagesReadService {
         func contains(_ date: Date) -> Bool {
             date >= lower && date <= (upper ?? .distantFuture)
         }
+
+        func contains(_ message: EngineMessageSnapshot) -> Bool {
+            message.isActive(from: lower, to: upper, includeChanges: since != nil)
+        }
     }
 
     struct Page {
