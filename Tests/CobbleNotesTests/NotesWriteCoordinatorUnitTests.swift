@@ -108,11 +108,11 @@ struct NotesWriteCoordinatorUnitTests {
             try NotesSmokeReaper.validateSmokeName("Engineering")
         }
         try NotesSmokeReaper.validateSmokeName("cobble-ci-smoke-run1")
-        let reaped = try NotesSmokeReaper().reapOrphanedSmokeFolders(
-            serviceConfiguration: harness.serviceConfig,
-            bridge: harness.bridge
-        )
+        let reaper = NotesSmokeReaper()
+        let reaped = try await reaper.reapOrphanedSmokeFolders(using: harness.coordinator)
         #expect(reaped == [Self.smokeFolderUUID])
+        let remaining = try await reaper.reapOrphanedSmokeFolders(using: harness.coordinator)
+        #expect(remaining.isEmpty)
 
         harness.bridge.forcedError = NotesBridgeError(appleEventStatus: -1743, message: "Not authorized to send events")
         do {

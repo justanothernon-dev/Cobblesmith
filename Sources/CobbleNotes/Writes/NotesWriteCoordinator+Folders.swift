@@ -28,8 +28,13 @@ extension NotesWriteCoordinator {
     }
 
     public func trashFolder(_ request: NotesFolderTrashRequest) async throws -> Page {
+        try await trashFolder(request, requiringSmokePrefix: false)
+    }
+
+    func trashFolder(_ request: NotesFolderTrashRequest, requiringSmokePrefix: Bool) async throws -> Page {
         try await perform(.init(folder: request.folder), dryRun: request.dryRun) { reader in
             let folder = try reader.regularFolder(request.folder, account: request.account)
+            if requiringSmokePrefix { try NotesSmokeReaper.validateSmokeName(folder.name) }
             try reader.checkNoProtectedNotes(in: folder)
             var receipt = reader.folderReceipt(folder, action: "folder.trash")
             receipt.trashed = true

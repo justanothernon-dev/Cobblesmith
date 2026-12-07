@@ -10,17 +10,19 @@ public struct NotesSmokeReaper: Sendable {
         }
     }
 
-    public func reapOrphanedSmokeFolders(
-        serviceConfiguration: NotesServiceConfiguration,
-        bridge: any NotesBridgeControlling
-    ) throws -> [String] {
-        let targets = try serviceConfiguration.withWriteReader(.init(smoke: true), requireWAL: false) { reader in
+    public func reapOrphanedSmokeFolders(using coordinator: NotesWriteCoordinator) async throws -> [String] {
+        try await coordinator.prepareForWrite()
+        let targets = try coordinator.serviceConfiguration.withWriteReader(
+            .init(smoke: true), requireWAL: false
+        ) { reader in
             reader.folders.values.filter {
                 $0.name.hasPrefix(SmithSmokePrefix.requiredPrefix) && $0.type == 0 &&
                     $0.kind == "folder" && !reader.isInTrash($0)
-            }.sorted { $0.path.count > $1.path.count }.map { ($0.identifier, reader.coreID($0)) }
+            }.sorted { $0.path.count > $1.path.count }.map(\.identifier)
         }
-        for (_, key) in targets { try bridge.trashFolder(folderCoreDataID: key) }
-        return targets.map(\.0)
+        for id in targets {
+            _ = try await coordinator.trashFolder(.init(folder: id), requiringSmokePrefix: true)
+        }
+        return targets
     }
 }

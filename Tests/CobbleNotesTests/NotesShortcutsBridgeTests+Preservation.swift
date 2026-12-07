@@ -164,13 +164,6 @@ struct NotesShortcutsPreservationAndPDFTests {
             standardInput: .nullDevice
         )
         #expect(createdFolder.exitCode == 0)
-        defer {
-            Task {
-                _ = try? await TestProcess.run(
-                    executable: cobble, arguments: ["notes", "reap-smoke"], standardInput: .nullDevice
-                )
-            }
-        }
         try await verifyLiveNoteRichOps(cobble: cobble, folderName: folderName, suffix: suffix)
     }
 
@@ -190,18 +183,14 @@ struct NotesShortcutsPreservationAndPDFTests {
         )
         let noteId = try #require(((doc["results"] as? [[String: Any]])?.first)?["id"] as? String)
 
-        let appended = try await TestProcess.run(
-            executable: cobble,
-            arguments: ["notes", "append", noteId, "--markdown", "--text", "- Live step", "--section", "Plan"],
-            standardInput: .nullDevice
-        )
-        #expect(appended.exitCode == 0)
+        let appended = try await appendWhenIndexed(cobble: cobble, noteId: noteId)
+        #expect(appended.exitCode == 0, Comment(rawValue: appended.stdout))
 
         let chk = try await TestProcess.run(
             executable: cobble, arguments: ["notes", "checklist", noteId, "--add", "Smoke checklist item"],
             standardInput: .nullDevice
         )
-        #expect(chk.exitCode == 0)
+        #expect(chk.exitCode == 0, Comment(rawValue: chk.stdout))
 
         let pdfPath = "/tmp/cbl-live-pdf-\(suffix).pdf"
         defer { try? FileManager.default.removeItem(atPath: pdfPath) }
@@ -210,9 +199,29 @@ struct NotesShortcutsPreservationAndPDFTests {
             standardInput: .nullDevice
         )
         #expect(exported.exitCode == 0 && FileManager.default.fileExists(atPath: pdfPath))
+        let trashed = try await TestProcess.run(
+            executable: cobble, arguments: ["notes", "trash", noteId], standardInput: .nullDevice
+        )
+        #expect(trashed.exitCode == 0, Comment(rawValue: trashed.stdout))
         let reaped = try await TestProcess.run(
             executable: cobble, arguments: ["notes", "reap-smoke"], standardInput: .nullDevice
         )
-        #expect(reaped.exitCode == 0)
+        #expect(reaped.exitCode == 0, Comment(rawValue: reaped.stdout))
+    }
+
+    /// A new Note can reach the WAL before Shortcuts can find it. The refusal confirms no action ran.
+    private func appendWhenIndexed(cobble: URL, noteId: String) async throws -> TestProcessOutput {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(8)
+        while true {
+            let result = try await TestProcess.run(
+                executable: cobble,
+                arguments: ["notes", "append", noteId, "--markdown", "--text=- Live step", "--section", "Plan"],
+                standardInput: .nullDevice
+            )
+            let failure = SmithError.reported(stdout: Data(result.stdout.utf8), exitCode: result.exitCode)
+            guard failure?.code == "notes_shortcut_refused", clock.now < deadline else { return result }
+            try await Task.sleep(for: .milliseconds(500))
+        }
     }
 }

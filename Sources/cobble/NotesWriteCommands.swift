@@ -315,11 +315,7 @@ struct NotesReapSmoke: CobbleCommand {
     }
 
     func execute(_ service: NotesWriteCoordinator) async throws -> PermissionHostOneShotResult {
-        try await service.prepareForWrite()
-        let ids = try await service.executor.runUncancelled {
-            try NotesSmokeReaper().reapOrphanedSmokeFolders(serviceConfiguration: service.serviceConfiguration,
-                                                           bridge: service.bridge)
-        }
+        let ids = try await NotesSmokeReaper().reapOrphanedSmokeFolders(using: service)
         return try renderPage(SmithPage(results: ids))
     }
 }
