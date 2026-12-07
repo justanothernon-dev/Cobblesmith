@@ -151,6 +151,51 @@ public struct PermissionHostClient: Sendable {
         }
     }
 
+    /// Opens a streaming request, passes the first emitted line to `body`, and holds the peer socket open
+    /// until `body` exits (or this process dies), tying host-side temporary cleanup directly to peer EOF.
+    public func withStreamingLease(
+        _ request: PermissionHostWireRequest,
+        body: (String) async throws -> PermissionHostOneShotResult
+    ) async throws -> PermissionHostOneShotResult {
+        guard request.buildCommit == buildCommit else { throw POSIXError(.EINVAL) }
+        let (peer, line): (PermissionHostSocket, String) = try await permissionHostIO {
+            for attempt in 0...1 {
+                let socket = try connectOrLaunch()
+                let frame: PermissionHostFrame
+                do {
+                    try socket.send(request)
+                    frame = try socket.receive(PermissionHostFrame.self)
+                } catch {
+                    socket.disconnect()
+                    throw error
+                }
+                switch try {
+                    do { return try frame.checked() } catch { socket.disconnect(); throw error }
+                }() {
+                case let .line(firstLine):
+                    return (socket, firstLine)
+                case let .mismatch(instance) where attempt == 0:
+                    socket.disconnect()
+                    _ = try stopRunning(instance: instance)
+                case .mismatch:
+                    socket.disconnect()
+                    throw SmithError(
+                        code: "permission_host_version_mismatch",
+                        message: "Install the matching Cobblesmith.app.",
+                        exitCode: .permissionOrGuardBlocked,
+                        retrySafe: true
+                    )
+                default:
+                    socket.disconnect()
+                    throw POSIXError(.EPROTO)
+                }
+            }
+            throw POSIXError(.EPROTO)
+        }
+        defer { peer.disconnect() }
+        return try await body(line)
+    }
+
     private func exchange(_ request: PermissionHostWireRequest,
                           receive: (PermissionHostSocket) throws -> PermissionHostFrame)
         throws -> PermissionHostWireResponse {

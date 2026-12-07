@@ -21,13 +21,19 @@ struct DomainIdentityMigrationAcceptanceTests {
         "LiveContactStore",
         "FixtureContactStore",
         "HandleResolution",
-        "ContactsAccessStatus"
+        "ContactsAccessStatus",
+        "HandleKeys",
+        "ContactQueryMatcher",
+        "ContactQueryChannel",
+        "ContactQueryMatch"
     ]
 
     @Test("Identity-consuming targets import SmithIdentity directly while Photos, Voice Memos and ML targets omit it")
     func domainTargetsImportSmithIdentityDirectlyAndIsolatedDomainsOmitIt() throws {
         let manifest = try String(contentsOf: repoRoot.appendingPathComponent("Package.swift"), encoding: .utf8)
         let isolatedTargets = [
+            "CobbleMaps",
+            "CobbleNotes", "CobbleNotesTests", "SmithVision", "SmithVisionTests",
             "CobblePhotos", "CobblePhotosTests", "SmithMLContract", "CobbleVoiceMemos", "CobbleAudioRuntime",
             "CobbleVoiceMemosTests", "CobbleAudioRuntimeTests"
         ]
@@ -42,6 +48,7 @@ struct DomainIdentityMigrationAcceptanceTests {
             "Sources/CobbleContacts",
             "Sources/CobbleCalendar",
             "Sources/CobbleReminders",
+            "Sources/CobblePhone",
             "Sources/cobble"
         ]
         for relativeDir in identityModules {
@@ -59,6 +66,8 @@ struct DomainIdentityMigrationAcceptanceTests {
         }
 
         let isolatedDirs = [
+            "Sources/CobbleMaps",
+            "Sources/CobbleNotes", "Sources/SmithVision",
             "Sources/CobblePhotos", "Sources/SmithMLContract", "Sources/CobbleVoiceMemos",
             "Sources/CobbleAudioRuntime", "Sources/cobble-ml"
         ]

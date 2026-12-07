@@ -62,7 +62,8 @@ struct SchemaContractTests {
             ["ml", "listener", "status"], ["ml", "listener", "install"], ["ml", "listener", "uninstall"]
         ]
         let searchTargets = ["status", "sync", "rebuild"].map { ["search", "index", $0] }
-        for target in platformTargets + mailTargets + mlTargets + searchTargets {
+        let notesShortcutTargets = ["status", "install", "uninstall"].map { ["notes", "shortcuts", $0] }
+        for target in platformTargets + mailTargets + mlTargets + searchTargets + notesShortcutTargets {
             let emitted = try await TestProcess.run(
                 executable: binary, arguments: ["schema"] + target, standardInput: .nullDevice
             )
@@ -182,6 +183,24 @@ struct SchemaContractTests {
             response: SchemaFixtures.mailResponse(view: .full), command: ["mail", "search"]
         )
         #expect(violations == ["$.results[0]: undeclared property internetMessageId"])
+    }
+
+    @Test("S-15: The default calls list summary schema rejects full-only Call fields")
+    func callsListSummaryRejectsFullResponse() async throws {
+        let violations = try await JSONSchemaChecker.violations(
+            response: SchemaFixtures.callsResponse(view: .full), command: ["calls", "list"]
+        )
+        #expect(!violations.isEmpty)
+        #expect(violations.contains { $0.contains("undeclared property") })
+    }
+
+    @Test("S-15: The default voicemail list summary schema rejects full-only Voicemail fields")
+    func voicemailListSummaryRejectsFullResponse() async throws {
+        let violations = try await JSONSchemaChecker.violations(
+            response: SchemaFixtures.voicemailResponse(view: .full), command: ["voicemail", "list"]
+        )
+        #expect(!violations.isEmpty)
+        #expect(violations.contains { $0.contains("undeclared property") })
     }
 
     @Test("The Calendar fixture reports the skipped Calendar and reads it only in full view")

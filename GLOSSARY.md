@@ -37,7 +37,7 @@ A write that reached an Apple app or system store whose final state could not be
 _Avoid_: Failed send, retryable error
 
 **Handle**:
-A raw phone number or email address used to address a person in Apple Messages or Apple Mail before **Contact Resolution**.
+A raw phone number or email address used to address a person in Apple Messages, Apple Mail, Phone, or FaceTime before **Contact Resolution**.
 _Avoid_: Address, raw sender
 
 ## Messages
@@ -130,7 +130,7 @@ _Avoid_: Todo, item, row, event
 
 **Subtask**:
 A child **Reminder** indented one level beneath a parent **Reminder** in the same **Reminder List**.
-_Avoid_: Checklist item, step, nested thread
+_Avoid_: Checklist item (for a Reminders Subtask; see Notes Checklist Item), step, nested thread
 
 **Early Reminder**:
 An advance-notice offset anchored to a **Reminder**'s due date in Apple Reminders, distinct from standalone time or location alarms.
@@ -170,6 +170,24 @@ _Avoid_: From address, raw sender, author
 A **Handle** an **Email** is addressed to in its To, Cc, or Bcc fields.
 _Avoid_: Address, participant, contact
 
+## Phone
+
+**Call**:
+A cellular, FaceTime Audio, or FaceTime Video call record in macOS Call History (`ZCALLRECORD`), identified by its `ZUNIQUE_ID` string when present (or a local-only `pk-<n>` fallback excluded from cross-device indexing) and carrying direction (`incoming`, `outgoing`, or `missed`), duration, timestamp, service, and one or more remote **Handles**.
+_Avoid_: Call log entry, recent
+
+**Voicemail**:
+A carrier voicemail or FaceTime audio or video message synced to the Mac (`ZSTOREDMESSAGE`), identified by its uppercase 36-character `ZRECORDUUID` UUID and carrying a sender **Handle**, timestamp, duration, read state, kind (`carrier`, `facetime_audio`, `facetime_video`, or `unknown`), **Voicemail Mailbox**, an optional local audio file, and an optional Apple **Embedded Transcript**.
+_Avoid_: Voice message, visual voicemail, voice memo
+
+**Voicemail Mailbox**:
+The Phone app bucket holding a **Voicemail** (`inbox`, `blocked`, or `deleted`), distinct from an Apple Mail **Mailbox**.
+_Avoid_: Folder, voicemail box
+
+**Embedded Transcript**:
+Speech text stored locally by Apple inside a media container or SQLite archive, carrying an explicit `source` key: `apple_tsrp` for Voice Memos, `apple_notes` for Apple Notes audio attachments, and `apple_voicemail` for macOS **Voicemails**.
+_Avoid_: Caption, subtitle, generated transcript
+
 ## Local ML Runtime
 
 **Model Listener**:
@@ -183,3 +201,67 @@ _Avoid_: Vector database, search cache, body index, embeddings store
 **Label Score**:
 A read-only number saying how strongly one **Media Asset** matches one text label, produced by a local model for the caller to act on. It changes nothing in the **Photo Library** and grants no access by itself.
 _Avoid_: Tag, classification, keyword, **Scope Token**, confidence
+
+## Notes
+
+**Notes Account**:
+A backing Apple Notes store (such as iCloud or local "On My Mac") that owns **Notes Folders** and **Notes**, addressed by its stable identifier or an optional configured alias.
+_Avoid_: Mail Account, Calendar Source, profile
+
+**Notes Folder**:
+A named container inside a **Notes Account** that owns **Notes**, including system folders such as the default Notes folder and Recently Deleted.
+_Avoid_: Mailbox, Album, Reminder List, directory
+
+**Smart Folder**:
+A saved tag or filter query in Apple Notes that surfaces matching **Notes** without owning them.
+_Avoid_: Smart List, Smart Album, saved search
+
+**Note**:
+A rich document inside a **Notes Folder**, identified permanently across devices by its identifier.
+_Avoid_: Memo, document, row, Reminder notes field
+
+**Locked Note**:
+A password-protected **Note** whose metadata `cobble` lists while refusing access to its body or attachments and any change to it.
+_Avoid_: Encrypted note, private note, hidden note
+
+**Note Section**:
+A heading-delimited block inside a **Note** that content can be appended to.
+_Avoid_: Section (a Reminders **Section**), paragraph, chapter
+
+**Note Tag**:
+An inline hashtag that is present in a **Note**'s body.
+_Avoid_: Label, keyword, Person
+
+**Note Link**:
+An inline reference from one **Note** to another, resolved as found, missing, or unknown.
+_Avoid_: Backlink, URL, hyperlink
+
+**Checklist Item**:
+A checkbox paragraph inside a **Note** with its own identifier and checked state.
+_Avoid_: Subtask, Reminder, todo
+
+**Note Attachment**:
+A table, media file, scanned document, or drawing embedded in a **Note**.
+_Avoid_: Media Asset, file, Email attachment
+
+## Maps & Transit
+
+**Place**:
+A named point of interest or postal location returned by Apple `MapKit` (`MKMapItem`), carrying coordinates, compact address strings, and an optional reloadable **Place ID**.
+_Avoid_: POI, venue
+
+**Place ID**:
+A reloadable Apple Maps identifier (`MKMapItem.Identifier.rawValue`, optionally prefixed with `place:` on location flags) that reloads one **Place** through `MKMapItemRequest`.
+_Avoid_: Map ID, MUID, UUID
+
+**Directions Result**:
+A calculated walking, driving, or cycling itinerary between an explicit `--origin` and `--destination` returned by `MapKit` `MKDirections`, carrying resolved endpoints, distance, expected travel time, and turn-by-turn steps.
+_Avoid_: Path, trip, route
+
+**Transit Itinerary**:
+A door-to-door public transit journey combining walking steps and scheduled transit legs (line, headsign, departure and arrival stops, times, and stop count), computed by opt-in Google Routes API v2 under `maps:paid`.
+_Avoid_: Transit path, schedule
+
+**Transit Feed**:
+A keyless NYC MTA General Transit Feed Specification Realtime (GTFS-RT) protobuf feed (`api-endpoint.mta.info`) carrying live Subway, LIRR, or Metro-North arrivals or service alerts, resolved against cached static GTFS stop and station-complex data.
+_Avoid_: Subway API, live stream, timetable

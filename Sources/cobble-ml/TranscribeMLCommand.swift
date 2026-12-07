@@ -26,6 +26,9 @@ struct TranscribeML: MLCommand {
     var memoId: String?
 
     @Option(help: .hidden)
+    var voicemailId: String?
+
+    @Option(help: .hidden)
     var memoTitle: String?
 
     /// Directories exports must stay out of, such as the Voice Memos library a staged file came from.
@@ -36,8 +39,8 @@ struct TranscribeML: MLCommand {
         guard !files.isEmpty else {
             throw ValidationError("Pass one or more input files.")
         }
-        if memoId != nil || memoTitle != nil, files.count != 1 {
-            throw ValidationError("A staged Voice Memo is transcribed one file at a time.")
+        if memoId != nil || voicemailId != nil || memoTitle != nil, files.count != 1 {
+            throw ValidationError("A staged recording is transcribed one file at a time.")
         }
     }
 
@@ -55,10 +58,10 @@ struct TranscribeML: MLCommand {
             URL(fileURLWithPath: SmithPaths.resolvePath(path, relativeTo: cwd)).standardizedFileURL.path
         }
         let service = TranscriptionService(engine: FluidAudioTranscriptionEngine())
-        if memoId != nil || memoTitle != nil, let file = files.first {
+        if memoId != nil || voicemailId != nil || memoTitle != nil, let file = files.first {
             let item = try await service.transcribeResolvedAudio(
                 at: URL(fileURLWithPath: file),
-                source: TranscriptionSourceLabel(memoId: memoId, title: memoTitle),
+                source: TranscriptionSourceLabel(memoId: memoId, voicemailId: voicemailId, title: memoTitle),
                 options: options,
                 protectedRoots: protectedRoot.map { URL(fileURLWithPath: $0, isDirectory: true) }
             )

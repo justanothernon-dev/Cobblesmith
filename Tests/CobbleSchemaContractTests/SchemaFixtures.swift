@@ -1,6 +1,7 @@
 import CobbleCalendar
 @testable import CobbleMail
 import CobbleMessages
+import CobblePhone
 import Foundation
 import SmithCore
 import SmithIdentity
@@ -70,10 +71,13 @@ enum SchemaFixtures {
         let silentDetail = view == .full ? "," + silentSegments : ""
         let timedWords = #""words":[{"word":"Ready.","start":0.25,"end":0.75}]"#
         let spokenDetail = view == .full ? #","segments":[{"start":0.25,"end":0.75,"text":"Ready."}]"# : ""
+        let voicemailLine = #"{"file":"./staged.amr","voicemailId":"A1B2C3D4-E5F6-4789-ABCD-0123456789AB","#
+            + #""text":"Ready.","duration":1,"characters":6\#(spokenDetail)}"#
         return """
         {"results":[
         {"file":"./silent.wav","text":"","duration":1,"characters":0,"words":[]\(silentDetail)},
         {"file":"./speech.wav","text":"Ready.","duration":1,"characters":6,\(timedWords)\(spokenDetail)},
+        \(voicemailLine),
         {"file":"./field.m4a","saved":["./field.srt"],"duration":10,"characters":64},
         {"file":"./unknown.mkv","error":{"code":"unsupported_media","message":"Unsupported media.","retrySafe":false}}
         ]}
@@ -83,6 +87,117 @@ enum SchemaFixtures {
     static let presentMailIndex = MailBodyIndexStatus(
         present: true, storeVersion: "V10", watermarkRowId: 42, pendingCount: 0
     )
+
+    static func callsResponse(view: OutputView) throws -> String {
+        let callDate = Date(timeIntervalSince1970: 1_796_572_800)
+        let staleDate = Date(timeIntervalSince1970: 1_796_378_400)
+        let participant = PhoneParticipant(
+            handle: "+14155550101",
+            normalizedHandle: view == .full ? "+14155550101" : nil,
+            displayName: "Sample Caller"
+        )
+        let item = CallRecordItem(
+            id: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB",
+            date: callDate,
+            duration: 0,
+            direction: .missed,
+            service: .telephony,
+            media: .audio,
+            participants: [participant],
+            unread: true,
+            hasVoicemail: true,
+            serviceProvider: view == .full ? "com.apple.Telephony" : nil,
+            isoCountryCode: view == .full ? "us" : nil,
+            location: view == .full ? "San Francisco, CA" : nil,
+            originatingDevice: view == .full ? "iPhone" : nil,
+            junkConfidence: view == .full ? 0 : nil,
+            blockedByExtension: view == .full ? "CallFilter" : nil,
+            disconnectedCause: view == .full ? 14 : nil,
+            callTypeRaw: view == .full ? 1 : nil
+        )
+        let page = SmithPage(
+            outcome: SmithOutcome(
+                nextCursor: "eyJ2IjoxLCJ0cyI6ODE4MjY1NjAwLjAsInBrIjo0Mn0",
+                warnings: [
+                    "Local calls store last modified at \(staleDate.ISO8601Format()) (>24h ago); "
+                        + "macOS updates this database asynchronously."
+                ]
+            ),
+            extras: PhoneOutcomeExtras(syncedAt: staleDate),
+            results: [item]
+        )
+        return String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8) ?? ""
+    }
+
+    static func voicemailResponse(
+        view: OutputView,
+        includeSnippet: Bool = false,
+        includeInlineTranscript: Bool = false
+    ) throws -> String {
+        let created = Date(timeIntervalSince1970: 1_796_572_800)
+        let sender = PhoneParticipant(
+            handle: "+14155550101",
+            normalizedHandle: view == .full ? "+14155550101" : nil,
+            displayName: "Sample Caller"
+        )
+        let inline = (view == .full && includeInlineTranscript)
+            ? VoicemailInlineTranscript(
+                text: "Call back and confirm.",
+                confidence: 0.94,
+                segments: [VoicemailTranscriptSegment(text: "Call back and confirm.", confidence: 0.94)]
+            )
+            : nil
+        let item = VoicemailItem(
+            id: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB",
+            date: created,
+            modifiedAt: created,
+            duration: 18,
+            sender: sender,
+            kind: .carrier,
+            mailbox: .inbox,
+            unread: true,
+            hasTranscript: true,
+            hasAudio: true,
+            transcriptSnippet: includeSnippet ? "Call back and confirm." : nil,
+            fileType: view == .full ? "amr" : nil,
+            mimeType: view == .full ? "audio/amr" : nil,
+            callId: view == .full ? "11111111-2222-4333-8444-555555555555" : nil,
+            recipient: view == .full ? "+14155550100" : nil,
+            transcriptionStatus: view == .full ? 4 : nil,
+            transcriptType: view == .full ? "transcript" : nil,
+            transcript: inline
+        )
+        let extras = PhoneOutcomeExtras(stoppedEarly: includeSnippet)
+        let page = SmithPage(extras: extras, results: [item])
+        return String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8) ?? ""
+    }
+
+    static func voicemailTranscriptResponse(view: OutputView) throws -> String {
+        let item = VoicemailTranscriptItem(
+            id: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB",
+            text: "Call back and confirm.",
+            characters: 22,
+            confidence: 0.94,
+            segments: view == .full
+                ? [VoicemailTranscriptSegment(text: "Call back and confirm.", confidence: 0.94)]
+                : nil,
+            segmentsTruncated: view == .full ? true : nil
+        )
+        let page = SmithPage(extras: PhoneOutcomeExtras(), results: [item])
+        return String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8) ?? ""
+    }
+
+    static func voicemailExportResponse() throws -> String {
+        let receipt = VoicemailExportReceipt(
+            id: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB",
+            saved: "/tmp/A1B2C3D4-E5F6-4789-ABCD-0123456789AB.amr",
+            bytes: 1_024,
+            mimeType: "audio/amr",
+            fileType: "amr"
+        )
+        let page = SmithPage(extras: PhoneOutcomeExtras(), results: [receipt])
+        return String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8) ?? ""
+    }
 
     static func mailIndexResponse(_ status: MailBodyIndexStatus) throws -> String {
         String(bytes: try SmithRenderer.renderSingleton(status).stdout, encoding: .utf8) ?? ""
@@ -121,7 +236,7 @@ enum SchemaFixtures {
             fullDiskAccess: .granted,
             accessibility: .granted,
             automation: .onDemand,
-            extra: ["reminders": "granted"]
+            extra: ["notesAutomation": "on_demand", "reminders": "granted"]
         ),
         phoneNumberMetadataReady: true,
         bundledSkills: ["calendar", "contacts", "mail", "photos", "reminders", "texting", "transcribe"]

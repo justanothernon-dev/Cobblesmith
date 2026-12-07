@@ -2,7 +2,10 @@ import ArgumentParser
 import CobbleCalendar
 import CobbleContacts
 import CobbleMail
+import CobbleMaps
 import CobbleMessages
+import CobbleNotes
+import CobblePhone
 import CobblePhotos
 import CobbleReminders
 import CobbleSemanticIndex
@@ -22,7 +25,10 @@ struct Cobble: CobbleCommand {
         subcommands: [
             Doctor.self,
             Authorize.self,
+            CallsCLI.self,
+            VoicemailCLI.self,
             MailCLI.self,
+            MapsCLI.self,
             Messages.self,
             Transcribe.self,
             Memos.self,
@@ -34,6 +40,7 @@ struct Cobble: CobbleCommand {
             ContactsCLI.self,
             RemindersCLI.self,
             PhotosCLI.self,
+            NotesCLI.self,
             ScopeCLI.self,
             SchemaCommand.self,
             StopPermissionHost.self,
@@ -60,7 +67,12 @@ struct Cobble: CobbleCommand {
 
     static func registerBuiltInDomains(in registry: DomainRegistry = .shared) {
         CobbleContactsDomain.register(in: registry)
+        CobbleCallsDomain.register(in: registry)
+        CobbleVoicemailDomain.register(in: registry)
+        VoicemailCLI.Stage.registerStreamHandler(in: registry)
         CobbleMailDomain.register(in: registry)
+        CobbleMapsDomain.register(in: registry)
+        CobbleNotesDomain.register(in: registry)
         CobbleCalendarDomain.register(in: registry)
         CobbleRemindersDomain.register(in: registry)
         CobblePhotosDomain.register(in: registry)
@@ -73,6 +85,10 @@ struct Cobble: CobbleCommand {
         do {
             var parsed = try parseAsRoot(arguments)
             guard let command = parsed as? any CobbleCommand else {
+                let flags = arguments.prefix { $0 != "--" }
+                if flags.contains("--direct") {
+                    try CommandScope.requireInProcessAllowed(arguments, insideHost: false)
+                }
                 // ArgumentParser's built-in help command throws a clean exit with the selected help text.
                 try parsed.run()
                 return PermissionHostOneShotResult(exitCode: 0, stdout: Data(), stderr: Data())
@@ -137,8 +153,14 @@ struct Cobble: CobbleCommand {
         }
         let send: (_ arguments: [String], _ lane: PermissionHostWireRequest.Lane) async throws
             -> PermissionHostOneShotResult = { try await client.sendOneShot(request(.oneShot, $0, $1)) }
+        let lease: (_ arguments: [String], _ body: (String) async throws -> PermissionHostOneShotResult) async throws
+            -> PermissionHostOneShotResult = { args, body in
+                try await client.withStreamingLease(request(.streaming, args, .concurrent), body: body)
+            }
         if let handoff = route.callerHandoff {
-            return try await handoff(CallerHandoff(arguments: arguments, config: config, callerCwd: cwd, send: send))
+            return try await handoff(
+                CallerHandoff(arguments: arguments, config: config, callerCwd: cwd, send: send, lease: lease)
+            )
         }
         return try await send(arguments, route.lane(config))
     }

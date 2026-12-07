@@ -27,6 +27,7 @@ public final class PermissionHostServer: @unchecked Sendable {
     private let buildCommit: String
     private let instance = UUID()
     private let busyWaitMilliseconds: Int
+    private let registry: DomainRegistry
     private let stopDrainMilliseconds: Int
     private let onConfigReload: @Sendable (SmithConfig) -> Void
     private let onDispose: @Sendable () async throws -> Void
@@ -58,6 +59,7 @@ public final class PermissionHostServer: @unchecked Sendable {
         self.paths = paths
         self.buildCommit = buildCommit
         self.busyWaitMilliseconds = max(0, busyWaitMilliseconds)
+        self.registry = registry
         self.stopDrainMilliseconds = max(0, stopDrainMilliseconds)
         self.onConfigReload = onConfigReload
         self.onDispose = onDispose
@@ -167,7 +169,11 @@ public final class PermissionHostServer: @unchecked Sendable {
 
     private func enqueue(_ work: Work, domain: String) {
         writeLanes[domain]?.waiting.append(work)
-        queue.asyncAfter(deadline: .now() + .milliseconds(busyWaitMilliseconds)) { [weak self, weak peer = work.peer] in
+        // A domain whose writes outlast the default wait declares its own Write Lane budget.
+        let waitMs = registry.descriptor(for: domain)?.writeLaneWaitMilliseconds
+            ?? registry.allDescriptors().first(where: { $0.writeLane == domain })?.writeLaneWaitMilliseconds
+            ?? busyWaitMilliseconds
+        queue.asyncAfter(deadline: .now() + .milliseconds(waitMs)) { [weak self, weak peer = work.peer] in
             guard let self, let peer,
                   let index = writeLanes[domain]?.waiting.firstIndex(where: { $0.peer === peer })
             else { return }
@@ -185,7 +191,13 @@ public final class PermissionHostServer: @unchecked Sendable {
             defer { monitor.cancel() }
             let frame: PermissionHostFrame
             do {
-                frame = .result(try await oneShotHandler(work.request, work.context))
+                let result = try await oneShotHandler(work.request, work.context)
+                if Task.isCancelled {
+                    result.onDeliveryFailure?()
+                    frame = .failure(CancellationError())
+                } else {
+                    frame = .result(result)
+                }
             } catch {
                 frame = .failure(error)
             }
@@ -243,7 +255,13 @@ public final class PermissionHostServer: @unchecked Sendable {
     private func reply(_ frame: PermissionHostFrame, to peer: PermissionHostSocket,
                        then: @escaping @Sendable () -> Void = {}) {
         DispatchQueue.global().async {
-            try? peer.send(frame)
+            do {
+                try peer.send(frame)
+            } catch {
+                if case let .result(result) = frame {
+                    result.onDeliveryFailure?()
+                }
+            }
             then()
         }
     }

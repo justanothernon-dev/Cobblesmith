@@ -1,4 +1,5 @@
 import Foundation
+import SmithCore
 import SmithSQLite
 
 /// The Reminders a targeted read hydrates, by row key and identifier.
@@ -236,56 +237,17 @@ struct RemindersSQLiteMetadata {
     ]
 }
 
-// Inspect archives as property lists so no private Objective-C classes are instantiated.
 struct RemindersPropertyArchive {
-    private let objects: [Any]
-    private let root: [String: Any]
+    private let archive: SmithPropertyArchive
 
     init?(data: Data?) {
-        guard let data,
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
-              let xml = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
-              let text = String(bytes: xml, encoding: .utf8) else { return nil }
-        // Foundation recreates opaque archive UIDs when reading the original XML key.
-        let replaced = text.replacingOccurrences(of: "<key>CF$UID</key>", with: "<key>CobbleArchiveUID</key>")
-        guard let archive = try? PropertyListSerialization.propertyList(
-            from: Data(replaced.utf8), format: nil
-        ) as? [String: Any], archive["$archiver"] as? String == "NSKeyedArchiver",
-              let objects = archive["$objects"] as? [Any], let top = archive["$top"] as? [String: Any],
-              let root = Self.resolve(top["root"], objects: objects) as? [String: Any] else { return nil }
-        self.objects = objects
-        self.root = root
+        guard let data, let archive = try? SmithPropertyArchive(data: data) else { return nil }
+        self.archive = archive
     }
 
-    func color() -> String? {
-        let value = Self.resolve(root["ckSymbolicColorName"], objects: objects)
-        if let value = value as? String { return value }
-        return Self.resolve((value as? [String: Any])?["NS.string"], objects: objects) as? String
-    }
+    func color() -> String? { archive.string(for: "ckSymbolicColorName") }
 
-    func data(for key: String) -> Data? {
-        if let direct = Self.resolve(root[key], objects: objects) {
-            if let data = direct as? Data { return data }
-            if let wrapped = (direct as? [String: Any])?["NS.data"],
-               let data = Self.resolve(wrapped, objects: objects) as? Data {
-                return data
-            }
-        }
-        guard let keys = root["NS.keys"] as? [Any], let values = root["NS.objects"] as? [Any],
-              let index = keys.firstIndex(where: { Self.resolve($0, objects: objects) as? String == key }),
-              values.indices.contains(index) else { return nil }
-        return Self.resolve(values[index], objects: objects) as? Data
-    }
+    func data(for key: String) -> Data? { archive.data(for: key) }
 
-    func strings(for key: String) -> [String] {
-        let array = Self.resolve(root[key], objects: objects) as? [String: Any]
-        return (array?["NS.objects"] as? [Any] ?? []).compactMap {
-            Self.resolve($0, objects: objects) as? String
-        }
-    }
-
-    private static func resolve(_ value: Any?, objects: [Any]) -> Any? {
-        guard let index = (value as? [String: Int])?["CobbleArchiveUID"] else { return value }
-        return objects.indices.contains(index) ? objects[index] : nil
-    }
+    func strings(for key: String) -> [String] { archive.strings(for: key) }
 }

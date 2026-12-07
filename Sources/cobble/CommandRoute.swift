@@ -52,12 +52,14 @@ struct WarmHostInvocation: Sendable {
     }
 }
 
-/// What a caller-side hand-off works with: the invocation as typed, its config, and the send to the host.
+/// What a caller-side hand-off works with: the invocation as typed, its config, and host requests.
 struct CallerHandoff {
     let arguments: [String]
     let config: SmithConfig
     let callerCwd: String
     let send: (_ arguments: [String], _ lane: PermissionHostWireRequest.Lane) async throws
+        -> PermissionHostOneShotResult
+    let lease: (_ arguments: [String], _ body: (String) async throws -> PermissionHostOneShotResult) async throws
         -> PermissionHostOneShotResult
 }
 
@@ -76,6 +78,8 @@ struct CommandRoute {
     /// The account an account-scoped domain is asked for, when the command resolves one itself.
     var scopeAccount: String?
     var allowsAccountScopedEnumeration = false
+    /// When true, the domain service normalizes account aliases and raw identifiers against `ScopeDomainRule`.
+    var delegatesAccountScopeToDomain = false
     /// The command belongs to no single registered domain and intersects the caller's Scope Token with its
     /// own domains and accounts, so the caller-side check lets it through.
     var enforcesScopeItself = false

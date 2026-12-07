@@ -1,5 +1,6 @@
 import Foundation
 import SmithCore
+import SmithSQLite
 
 public enum CobbleMailDomain {
     public static func register(in registry: DomainRegistry = .shared) {
@@ -32,15 +33,8 @@ private struct MailDiagnostic: Encodable {
         let index = try? MailIndex.locate()
         storePresent = index != nil
         storeVersion = index?.version
-        shmPresent = index?.shmPresent ?? false
-        // The two file-format version bytes report WAL even after a clean shutdown, without opening SQLite.
-        if let index, let file = try? FileHandle(forReadingFrom: index.url) {
-            defer { try? file.close() }
-            let header = try? file.read(upToCount: 20)
-            walMode = header?.count == 20 && header?.suffix(2) == Data([2, 2])
-        } else {
-            walMode = false
-        }
+        shmPresent = index.map { SmithSQLiteWALStore.shmPresent(at: $0.url) } ?? false
+        walMode = index.map { SmithSQLiteWALStore.walHeaderIndicatesWALMode(at: $0.url) } ?? false
         // Doctor is owner-only. Scoped command freshness uses only its selected accounts.
         let newest = try? index?.read { database in
             try database.query("SELECT MAX(date_received) FROM messages") { $0.double(at: 0) }.first ?? nil

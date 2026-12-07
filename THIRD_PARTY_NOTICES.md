@@ -425,7 +425,7 @@ DEALINGS IN THE SOFTWARE.
 `CobblePhotos` adapts patterns from these upstream repositories, pinned at the tag or commit reviewed. It links none of them as a package dependency.
 
 - **RhetTbull/osxphotos** (`https://github.com/RhetTbull/osxphotos`, `v0.78.1`) — MIT License. `Photos.sqlite` schema constants, face, search-index, comment, and reverse-geocoded place decoding used by the read-only SQLite reads.
-- **tijs/ladder** (`https://github.com/tijs/ladder`, `e48e8e800596bbb7529cd6b279bd76cf5dbc3f7a`) — Apache License 2.0. `LadderKit` also informed the read-only SQLite patterns in `PhotosSQLiteStore.swift` and `PhotosSchemaResolver.swift`. Export path safety and coordination use adapted code. Modified adaptations live in `Sources/CobblePhotos/Export/PhotosPathSafety.swift` and `Sources/CobblePhotos/Export/PhotosExportCoordinator.swift`, which carry notices that Cobblesmith changed them (Apache-2.0 §4).
+- **tijs/ladder** (`https://github.com/tijs/ladder`, `e48e8e800596bbb7529cd6b279bd76cf5dbc3f7a`) — Apache License 2.0. `LadderKit` also informed the read-only SQLite patterns in `PhotosSQLiteStore.swift` and `PhotosSchemaResolver.swift`. Export path safety and coordination use adapted code. Modified adaptations live in `Sources/SmithCore/SmithPathSafety.swift` and `Sources/CobblePhotos/Export/PhotosExportCoordinator.swift`, which carry notices that Cobblesmith changed them (Apache-2.0 §4).
 - **CVERInc/snapsift** (`https://github.com/CVERInc/snapsift`, `eac9a97cf9c7bd346d57bed03392e5997bd80f89`) — MIT License. iCloud download policy, PhotoKit image requests, caption access, and Album writes.
 - **chrischall/swift-photos-automation** (`https://github.com/chrischall/swift-photos-automation`, `a98a692c663a972e2369fd450c1ceb4146cea5ff`) — MIT License. PhotoKit store and change-request patterns with lock-guarded state.
 - **albireo3754/photosindex-macos** (`https://github.com/albireo3754/photosindex-macos`, `440679580fb3bf9d2ede31cb2be3858e0ae3195a`) — MIT License. PhotoKit asset materialization and export planning.
@@ -812,7 +812,6 @@ SOFTWARE.
 
 ## Vendored and Adapted Repository Skills
 
-- **`.agents/skills/apple-notes/`** — Unedited skill from `sweetrb/apple-notes-mcp` (`https://github.com/sweetrb/apple-notes-mcp`), MIT License (full notice retained in `.agents/skills/apple-notes/LICENSE`).
 - **`.agents/skills/repository-management/`** — Adapted from GitHub's *Introduction to Repository Management* (`https://github.com/skills/introduction-to-repository-management`), MIT License, © 2025 GitHub Skills.
 
 ## Adapted Source Donors (`CobbleReminders` and `CReminderKit`)
@@ -965,6 +964,119 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Copyright (c) 2026 Mickael Palma
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Adapted Reference Patterns (CobbleNotes)
+
+`CobbleNotes` and `CNotesScriptingBridge` adapt patterns from these MIT-licensed projects onto Apple system frameworks and internal modules, with no new package dependency (see [ADR 0014](docs/adr/0014-split-notes-between-sqlite-reads-and-public-notes-writes.md) and [UPSTREAM_DONORS.md](UPSTREAM_DONORS.md)).
+
+- **TopoText** (`https://github.com/mattt/TopoText`, `0.4.1`, commit `2d0172dd480c43da0f0ce4eab5d37e7dd8a2d13c`): note, table, and schema decoding.
+- **notes-cli** (`https://github.com/Ehrax/notes-cli`, commit `29dfcf2d40f2194e859db6e817052c2849510590`): Objective-C `ScriptingBridge` note creation.
+- **iMCP** (`https://github.com/mattt/iMCP`, commit `7afac2669d005fa37351c498ec8bdf04e9d1b7c5`): search budgets, link status, and HTML escaping.
+- **apple-notes-mcp** (`https://github.com/sweetrb/apple-notes-mcp`, commit `9afde30ad9e656059732df0fb6c9adc1482e5ee6`): audio recording transcript decoding, inline hashtag and note-link handling, and local attachment path resolution.
+
+### mattt/TopoText License
+
+```text
+Copyright 2026 Mattt (https://mat.tt)
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### Ehrax/notes-cli License
+
+```text
+MIT License
+
+Copyright (c) 2026 Alexander Rasputin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Adapted Reference Patterns (CobblePhone)
+
+[mattt/iMCP](https://github.com/mattt/iMCP/tree/7afac2669d005fa37351c498ec8bdf04e9d1b7c5), commit `7afac2669d005fa37351c498ec8bdf04e9d1b7c5`, MIT License, Copyright (c) 2025 Mattt. `CobblePhone` adapts Call History and Voicemail reference patterns from `App/Services/Phone.swift`, `App/Services/Voicemail.swift`, and `App/Services/VoicemailStore.swift`.
+
+### mattt/iMCP License
+
+```text
+Copyright 2025 Mattt (https://mat.tt)
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### sweetrb/apple-notes-mcp License
+
+```text
+MIT License
+
+Copyright (c) 2025 Rob Sweet
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

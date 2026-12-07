@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import SmithCore
 
@@ -101,43 +100,39 @@ extension TranscriptExporter {
         return plan
     }
 
-    /// Refuses writing inside Apple Group Containers or any protected library root (symlinks resolved).
+    /// Refuses writing inside shared protected locations or any caller-supplied library root.
     public static func ensureSafeWriteDestination(
         _ destination: URL,
         protectedRoots: [URL] = [],
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) throws {
-        let roots = appleProtectedLibraryRoots(environment: environment) + protectedRoots
-        let resolvedDestination = try canonicalPath(destination)
-        for root in roots {
-            let resolvedRoot = try canonicalPath(root)
-            if resolvedDestination == resolvedRoot || resolvedDestination.hasPrefix(resolvedRoot + "/") {
-                throw SmithError(
+        _ = try validatedDestination(destination, protectedRoots: protectedRoots, environment: environment)
+    }
+
+    private static func validatedDestination(
+        _ destination: URL, protectedRoots: [URL], environment: [String: String]
+    ) throws -> URL {
+        let extraPhotosRoots = [
+            SmithPaths.homeDirectoryURL(environment: environment),
+            FileManager.default.homeDirectoryForCurrentUser
+        ].map { $0.appendingPathComponent("Library/Photos", isDirectory: true) }
+        let context = SmithPathValidationContext(
+            additionalProtectedRoots: extraPhotosRoots + protectedRoots, environment: environment,
+            policy: .init(invalidPath: invalidPath, protectedPath: { _ in
+                SmithError(
                     code: "overwrite_refused",
                     message: "Refusing to write inside protected container or library at \(destination.path).",
                     exitCode: .usageError,
                     hint: "Choose a destination outside Apple Group Containers and Apple app library folders."
                 )
-            }
-        }
+            })
+        )
+        return try SmithPathSafety.validateDestinationURL(destination, context: context)
     }
 
-    private static func appleProtectedLibraryRoots(environment: [String: String]) -> [URL] {
-        var homes: [URL] = [SmithPaths.homeDirectoryURL(environment: environment)]
-        if let pwDir = getpwuid(getuid())?.pointee.pw_dir {
-            homes.append(URL(fileURLWithPath: String(cString: pwDir), isDirectory: true))
-        }
-        let subpaths = [
-            "Library/Group Containers", "Library/Mail", "Library/Messages",
-            "Library/Calendars", "Library/Photos", "Library/Application Support/AddressBook"
-        ]
-        var seen: Set<String> = []
-        return homes.flatMap { home in
-            subpaths.compactMap { subpath in
-                let root = home.appendingPathComponent(subpath, isDirectory: true)
-                return seen.insert(root.standardizedFileURL.path).inserted ? root : nil
-            }
-        }
+    private static func invalidPath(_ message: String) -> SmithError {
+        SmithError(code: "overwrite_refused", message: message, exitCode: .usageError,
+                   hint: "Use a direct destination path without circular or deeply chained symlinks.")
     }
 
     private static func validate(inputs: [URL], options: TranscriptionOptions) throws {
@@ -224,27 +219,8 @@ extension TranscriptExporter {
     }
 
     /// Resolves symlinks for existing and dangling paths; fails closed when symlink depth exceeds the limit.
-    static func canonicalPath(_ url: URL, depth: Int = 0) throws -> String {
-        let standardized = url.standardizedFileURL
-        let path = standardized.path
-        guard depth < 32 else {
-            throw SmithError(
-                code: "overwrite_refused",
-                message: "Refusing destination with excessive symlink depth at \(url.path).",
-                exitCode: .usageError,
-                hint: "Use a direct destination path without circular or deeply chained symlinks."
-            )
-        }
-        if path == "/" { return path }
-        if FileManager.default.fileExists(atPath: path) { return standardized.resolvingSymlinksInPath().path }
-        if let linkTarget = try? FileManager.default.destinationOfSymbolicLink(atPath: path) {
-            let resolved = URL(fileURLWithPath: linkTarget, relativeTo: standardized.deletingLastPathComponent())
-            return try canonicalPath(resolved, depth: depth + 1)
-        }
-        let parentURL = standardized.deletingLastPathComponent()
-        if parentURL.path == path { return path }
-        let parent = try canonicalPath(parentURL, depth: depth)
-        return (parent as NSString).appendingPathComponent(standardized.lastPathComponent)
+    private static func canonicalPath(_ url: URL) throws -> String {
+        try SmithPathSafety.resolvedPath(url, onSymlinkLimit: invalidPath).path
     }
 
     /// File-name-safe stem preserving Unicode letters and digits while replacing punctuation and spaces.
@@ -282,12 +258,11 @@ extension TranscriptExporter {
         protectedRoots: [URL] = [],
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) throws -> [String] {
-        var staged: [TranscriptExportCommitter.StagedFile] = []
         var seenDestinations: Set<String> = []
         do {
-            for target in targets {
-                let resolved = try canonicalPath(target.url)
-                guard seenDestinations.insert(resolved).inserted else {
+            let files = try targets.map { target in
+                let url = try validatedDestination(target.url, protectedRoots: protectedRoots, environment: environment)
+                guard seenDestinations.insert(url.path).inserted else {
                     throw SmithError(
                         code: "overwrite_refused",
                         message: "Multiple export targets resolve to the same destination at \(target.url.path).",
@@ -295,55 +270,33 @@ extension TranscriptExporter {
                         hint: "Choose distinct output paths that do not symlink to the same file."
                     )
                 }
+                return (url, try render(item, format: target.format))
             }
-            for target in targets {
-                let entry = try stageTarget(
-                    target, item: item, protectedRoots: protectedRoots, environment: environment
-                )
-                staged.append(entry)
-            }
-            try TranscriptExportCommitter.commit(staged)
+            try SmithPublishedFile.writeBatch(files, overwrite: true, policy: publication)
             return targets.map(\.url.path)
         } catch let error as SmithError {
-            for entry in staged { try? FileManager.default.removeItem(at: entry.temp) }
             throw error
         } catch {
-            for entry in staged { try? FileManager.default.removeItem(at: entry.temp) }
-            throw SmithError(
-                code: "export_failed",
-                message: "Could not write export files: \(error.localizedDescription)",
-                exitCode: .runtimeOrUncertainFailure
-            )
+            throw exportFailed("Could not write export files: \(error.localizedDescription)")
         }
     }
 
-    private static func stageTarget(
-        _ target: ExportTarget,
-        item: TranscriptionResultItem,
-        protectedRoots: [URL],
-        environment: [String: String]
-    ) throws -> TranscriptExportCommitter.StagedFile {
-        try ensureSafeWriteDestination(target.url, protectedRoots: protectedRoots, environment: environment)
-        try ensureSafeWriteDestination(
-            target.url.deletingLastPathComponent(), protectedRoots: protectedRoots, environment: environment
+    static let publication: SmithPublishErrorPolicy = {
+        var policy = SmithPublishErrorPolicy(
+            destinationExists: { exportFailed("Export destination already exists at \($0.path).") },
+            protectedTarget: exportFailed, publishFailed: exportFailed,
+            rollbackFailed: {
+                SmithError(code: "export_failed", message: "Export failed and could not restore "
+                           + $0.joined(separator: "; ") + ".", exitCode: .runtimeOrUncertainFailure, retrySafe: false,
+                           hint: "Inspect the published file and move the backup back before retrying.")
+            }
         )
-        let resolvedDestination = URL(fileURLWithPath: try canonicalPath(target.url))
-        let stagingParent = resolvedDestination.deletingLastPathComponent()
-        try ensureSafeWriteDestination(stagingParent, protectedRoots: protectedRoots, environment: environment)
+        policy.discardBackupOnReplacement = true
+        return policy
+    }()
 
-        var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: resolvedDestination.path, isDirectory: &isDir), isDir.boolValue {
-            throw SmithError(
-                code: "export_failed",
-                message: "Cannot overwrite directory at \(target.url.path).",
-                exitCode: .runtimeOrUncertainFailure
-            )
-        }
-        let contents = try render(item, format: target.format)
-        try FileManager.default.createDirectory(at: stagingParent, withIntermediateDirectories: true)
-        let tempURL = stagingParent.appendingPathComponent(".cobble-export-\(UUID().uuidString).tmp")
-        try contents.write(to: tempURL, options: .withoutOverwriting)
-        return TranscriptExportCommitter.StagedFile(temp: tempURL, destination: resolvedDestination)
+    private static func exportFailed(_ message: String) -> SmithError {
+        SmithError(code: "export_failed", message: message, exitCode: .runtimeOrUncertainFailure)
     }
 
     /// Writes the full transcript item as JSON under `directory` with a collision-free unique name.
@@ -356,11 +309,12 @@ extension TranscriptExporter {
         let stem = clampedUTF8Prefix(sanitizedStem(source), maxBytes: maxSpillStemLength)
         let uniqueID = UUID().uuidString.lowercased()
         let url = directory.appendingPathComponent("\(stem)-\(uniqueID).json")
-        try ensureSafeWriteDestination(url, protectedRoots: protectedRoots)
+        let destination = try validatedDestination(
+            url, protectedRoots: protectedRoots, environment: ProcessInfo.processInfo.environment
+        )
         let json = try encodeItemJSON(item)
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try json.write(to: url, options: .withoutOverwriting)
+            try SmithPublishedFile.writeData(json, to: destination, overwrite: false, policy: publication)
         } catch {
             throw SmithError(
                 code: "export_failed",
