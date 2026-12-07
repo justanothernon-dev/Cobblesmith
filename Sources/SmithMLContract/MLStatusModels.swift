@@ -8,7 +8,7 @@ public struct MLRuntimeStatus: Codable, Sendable, Equatable {
     public let commit: String
     /// Package traits compiled into this `cobble-ml`, such as `Diarizer` and `MLAudioTTS`.
     public let traits: [String]
-    /// Models already on disk, named by their cache directory.
+    /// Models already on disk: audio models by cache directory name, Core ML models by model ID.
     public let cachedModels: [String]
 
     public init(

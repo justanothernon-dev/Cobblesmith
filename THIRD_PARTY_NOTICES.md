@@ -149,7 +149,7 @@ This product contains a derivation of the lock implementation and various
 scripts from SwiftNIO (Apache License 2.0, https://github.com/apple/swift-nio).
 ```
 
-### Apache License, Version 2.0 (swift-log, FluidAudio, and VBx)
+### Apache License, Version 2.0 (swift-log, FluidAudio, FluidUse, and VBx)
 
 ```text
                                  Apache License
@@ -984,6 +984,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Adapted Source and Runtime-Downloaded Models (`CobbleMLModels`)
+
+`CobbleMLModels` links into the `cobble-ml` executable only, never into `cobble` or `Cobblesmith.app`.
+
+- **FluidInference/FluidUse** (`https://github.com/FluidInference/FluidUse`, `v0.4.0`, commit `b51f7adfbade197f0a9c802e34ba8a98cd4ecbc9`) — Apache License 2.0 (license text above; the upstream repository ships no `NOTICE` file). `Sources/CobbleMLModels/EmbeddingGemma2/` adapts its EmbeddingGemma 2 text manager, Gemma BPE tokenizer, and memory-mapped token-table loader (`EmbeddingGemma2Manager.swift`, `EmbeddingGemma2Tokenizer.swift`). `ModelManifest.swift` and `ModelCacheManager` take the pinned Hugging Face repositories, revisions, and SHA-256 digests, and the download, verify, and compile pattern, from its `EmbeddingGemma2ModelStore.swift`, `SigLIP2ModelStore.swift`, and `D3ModelStore.swift`. Changes from upstream: text only (no audio or vision), no automatic task prefixes, typed `SmithError` failures, a revision-keyed cache under `~/Library/Caches/Cobblesmith/models/`, and source packages removed once the compiled model is verified. Each adapted source file names its origin in a header comment.
+- **EmbeddingGemma 2 Text weights** (`https://huggingface.co/FluidInference/embeddinggemma-2-coreml`, revision `70fcf18f32c8cffc173fea982d5652d0bd1de8ea`) — a Core ML conversion of Google's `google/embeddinggemma-2`. `cobble ml warm` or the first embedding request downloads the files to the user's Mac at runtime; this repository neither bundles nor redistributes them. Both model cards declare Apache License 2.0 (checked 2026-12-07), and the model cards remain the authority for the terms that apply to the downloaded weights.
 
 ## Release Attribution Policy
 

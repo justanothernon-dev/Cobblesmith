@@ -237,7 +237,7 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleMLModelsTests",
-        dependencies: ["SmithCore", "CobbleMLModels"],
+        dependencies: ["SmithCore", "SmithMLContract", "CobbleMLModels", "SmithTestSupport"],
         plugins: lint
     ),
     .testTarget(

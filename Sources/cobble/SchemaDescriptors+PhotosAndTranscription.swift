@@ -17,8 +17,50 @@ extension SchemaCatalog {
                 title: "cobble transcribe Output",
                 defaultView: Transcribe.defaultView,
                 build: transcribeSchema
-            )
+            ),
+            SchemaTargetDescriptor(id: "ml.warm", kind: "command", title: "cobble ml warm Output") {
+                mlWarmSchema()
+            },
+            SchemaTargetDescriptor(id: "ml.prune", kind: "command", title: "cobble ml prune Output") {
+                mlPruneSchema()
+            }
         ]
+    }
+
+    /// The flat receipt `cobble ml warm` forwards from `cobble-ml`.
+    private static func mlWarmSchema() -> JSONValue {
+        let families = ["embeddings", "asr", "tts", "siglip2", "d3-mini"]
+        return SchemaBuilder.singletonResponse(
+            id: "ml.warm",
+            title: "cobble ml warm Output",
+            description: "Receipt for the model families that are now ready on disk.",
+            properties: [
+                "warmedFamilies": SchemaBuilder.array(items: SchemaBuilder.string(enumValues: families)),
+                "compiledBundles": SchemaBuilder.array(
+                    items: SchemaBuilder.string("Core ML model ID whose compiled model was verified.")
+                ),
+                "cacheRoot": SchemaBuilder.string("Directory holding the Core ML model cache.")
+            ],
+            required: ["warmedFamilies", "compiledBundles", "cacheRoot"],
+            additionalProperties: .bool(false)
+        )
+    }
+
+    /// The flat receipt `cobble ml prune` forwards from `cobble-ml`.
+    private static func mlPruneSchema() -> JSONValue {
+        SchemaBuilder.singletonResponse(
+            id: "ml.prune",
+            title: "cobble ml prune Output",
+            description: "Receipt for the cached model revisions that were removed.",
+            properties: [
+                "removedDirectories": SchemaBuilder.array(
+                    items: SchemaBuilder.string("Removed model revision directory.")
+                ),
+                "freedBytes": SchemaBuilder.integer("Disk space freed, in bytes.")
+            ],
+            required: ["removedDirectories", "freedBytes"],
+            additionalProperties: .bool(false)
+        )
     }
 
     /// The `ml` object on `cobble doctor`: passive status of the optional `cobble-ml` runtime.

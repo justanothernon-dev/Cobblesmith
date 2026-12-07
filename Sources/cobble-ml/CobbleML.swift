@@ -1,4 +1,5 @@
 import ArgumentParser
+import CobbleMLModels
 import Foundation
 import os
 import SmithCore
@@ -11,7 +12,7 @@ protocol MLCommand: ParsableCommand {
 
 /// Unified Logging and signposts for `cobble-ml`, so stdout stays JSON and stderr stays quiet on success.
 enum MLRuntimeLog {
-    static let subsystem = "dev.cobblesmith.ml"
+    static let subsystem = CobbleMLModels.logSubsystem
 
     static func logger(_ category: String) -> os.Logger {
         os.Logger(subsystem: subsystem, category: category)
@@ -28,7 +29,7 @@ struct CobbleML: ParsableCommand {
         commandName: MLRuntimePaths.executableName,
         abstract: "Opt-in local ML runtime for Cobblesmith. cobble runs it; it holds no Apple app access.",
         version: "\(SmithCore.version) (\(SmithCore.buildCommit))",
-        subcommands: [TranscribeML.self, MLStatus.self]
+        subcommands: [TranscribeML.self, MLStatus.self, WarmML.self, PruneML.self, EmbedML.self]
     )
 
     static func main() async {
