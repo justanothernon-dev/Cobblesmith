@@ -1,6 +1,8 @@
 import Foundation
 import SmithCore
 
+public enum CobbleMLModels {}
+
 public enum ModelFamily: String, Codable, Sendable, CaseIterable {
     case embeddings
     case asr

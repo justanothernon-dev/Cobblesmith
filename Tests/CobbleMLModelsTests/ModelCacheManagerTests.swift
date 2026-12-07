@@ -26,7 +26,7 @@ struct ModelCacheManagerTests {
         defer { try? FileManager.default.removeItem(at: tempRoot) }
 
         let syntheticBundle = Self.makeSyntheticEmbeddingsBundle()
-        let externalFamilies = Mutex<[ModelFamily]>([])
+        let externalFamilies = LockedBox<[ModelFamily]>([])
         let manager = Self.makeVerifyingCacheManager(
             cacheRoot: tempRoot,
             bundle: syntheticBundle,
@@ -35,7 +35,7 @@ struct ModelCacheManagerTests {
 
         let receipt = try await manager.warm(families: nil, offline: false)
         #expect(receipt.warmedFamilies == [.embeddings, .asr])
-        #expect(externalFamilies.withLock { $0 } == [.asr])
+        #expect(externalFamilies.value == [.asr])
 
         let revDir = tempRoot
             .appendingPathComponent(syntheticBundle.descriptor.repoSlug, isDirectory: true)
@@ -106,9 +106,9 @@ struct ModelCacheManagerTests {
 
     @Test("S-06: Four parallel 32-text cold embedding requests coalesce into a single model load")
     func fourConcurrentColdLoadsCoalesceToSingleModelInstance() async throws {
-        let loadCount = Mutex(0)
-        let activeEmbeds = Mutex(0)
-        let maxConcurrentEmbeds = Mutex(0)
+        let loadCount = LockedBox(0)
+        let activeEmbeds = LockedBox(0)
+        let maxConcurrentEmbeds = LockedBox(0)
         let service = Self.makeCoalescedTestService(
             loadCount: loadCount,
             activeEmbeds: activeEmbeds,
@@ -129,8 +129,8 @@ struct ModelCacheManagerTests {
             return collected
         }
 
-        #expect(loadCount.withLock { $0 } == 1)
-        #expect(maxConcurrentEmbeds.withLock { $0 } == 1)
+        #expect(loadCount.value == 1)
+        #expect(maxConcurrentEmbeds.value == 1)
         #expect(batches.count == 4)
         for caller in 0..<4 {
             let batch = try #require(batches[caller])
@@ -148,7 +148,7 @@ struct ModelCacheManagerTests {
     private static func makeVerifyingCacheManager(
         cacheRoot: URL,
         bundle: SyntheticBundle,
-        externalFamilies: Mutex<[ModelFamily]>
+        externalFamilies: LockedBox<[ModelFamily]>
     ) -> ModelCacheManager {
         ModelCacheManager(
             cacheRoot: cacheRoot,
@@ -178,9 +178,9 @@ struct ModelCacheManagerTests {
     }
 
     private static func makeCoalescedTestService(
-        loadCount: Mutex<Int>,
-        activeEmbeds: Mutex<Int>,
-        maxConcurrentEmbeds: Mutex<Int>
+        loadCount: LockedBox<Int>,
+        activeEmbeds: LockedBox<Int>,
+        maxConcurrentEmbeds: LockedBox<Int>
     ) -> TextEmbeddingService {
         TextEmbeddingService {
             try await Task.sleep(for: .milliseconds(60))
@@ -238,6 +238,25 @@ struct ModelCacheManagerTests {
             assets: assets
         )
         return SyntheticBundle(descriptor: descriptor, payloadsBySuffix: payloads)
+    }
+}
+
+private final class LockedBox<Value: Sendable>: Sendable {
+    private let mutex: Mutex<Value>
+
+    init(_ initial: Value) {
+        mutex = Mutex(initial)
+    }
+
+    var value: Value {
+        mutex.withLock { $0 }
+    }
+
+    @discardableResult
+    func withLock<Result: Sendable>(_ body: (inout Value) throws -> Result) rethrows -> Result {
+        try mutex.withLock { state in
+            try body(&state)
+        }
     }
 }
 
