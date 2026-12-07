@@ -77,7 +77,7 @@ struct MLBridge: Sendable {
     /// Embeds `texts` exactly as given. An installed Model Listener serves them from its warm model;
     /// without one, a one-shot `cobble-ml embed` does. With `offline` no model is ever downloaded.
     static func embedTexts(_ texts: [String], offline: Bool = false) async throws -> EmbeddedTextBatch {
-        try await EmbeddingsTransport(listenerBaseURL: ModelListenerEndpoint.resolve()) { texts, offline in
+        try await EmbeddingsTransport(listenerBaseURL: listenerBaseURL()) { texts, offline in
             try await verified().embedInSubprocess(texts, offline: offline)
         }.embed(texts: texts, offline: offline)
     }
@@ -88,7 +88,7 @@ struct MLBridge: Sendable {
     static func speak(
         _ request: SpeakRequest, subprocessArguments: [String]
     ) async throws -> PermissionHostOneShotResult {
-        try await SpeechTransport(listenerBaseURL: ModelListenerEndpoint.resolve()) {
+        try await SpeechTransport(listenerBaseURL: listenerBaseURL()) {
             try await verified().forward(["speak"] + subprocessArguments)
         }.speak(request)
     }
@@ -98,7 +98,29 @@ struct MLBridge: Sendable {
     static func transcriptionTransport(
         runSubprocess: @escaping TranscriptionTransport.Subprocess
     ) -> TranscriptionTransport {
-        TranscriptionTransport(listenerBaseURL: ModelListenerEndpoint.resolve(), subprocess: runSubprocess)
+        TranscriptionTransport(listenerBaseURL: listenerBaseURL(), subprocess: runSubprocess)
+    }
+
+    /// Uses an explicit loopback override when set; otherwise uses the installed LaunchAgent listener only when
+    /// this `cobble` resolves to the installed `cobble-ml` rather than an uninstalled `.build` sibling binary.
+    private static func listenerBaseURL(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL? {
+        if environment[ModelListenerEndpoint.baseURLOverrideVariable] != nil {
+            return ModelListenerEndpoint.resolve(environment: environment)
+        }
+        let home = SmithPaths.homeDirectoryURL(environment: environment)
+        if let located = MLRuntimePaths.locateExecutable(
+            invokedExecutable: invokedExecutableURL(), environment: environment
+        ) {
+            let locatedPath = located.resolvingSymlinksInPath().standardizedFileURL.path
+            let installedPath = MLRuntimePaths.installedExecutableURL(home: home)
+                .resolvingSymlinksInPath().standardizedFileURL.path
+            if locatedPath != installedPath {
+                return nil
+            }
+        }
+        return ModelListenerEndpoint.resolve(home: home, environment: environment)
     }
 
     /// Embeds recordings or images with a one-shot `cobble-ml embed-media`. The vectors share the text model's

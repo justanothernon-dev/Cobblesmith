@@ -21,16 +21,13 @@ struct Doctor: CobbleCommand {
         route.callerHandoff = { call in
             let reply = try await call.send(call.arguments, .concurrent)
             guard reply.exitCode == SmithExitCode.success.rawValue,
-                  var object = try? JSONDecoder().decode([String: JSONValue].self, from: reply.stdout),
+                  let object = try? JSONDecoder().decode([String: JSONValue].self, from: reply.stdout),
                   object["ml"] != nil else {
                 return reply
             }
             let mlReport = await Self.inspectCallerMLReport()
-            if let mlData = try? JSONEncoder().encode(mlReport),
-               let mlJSON = try? JSONDecoder().decode(JSONValue.self, from: mlData) {
-                object["ml"] = mlJSON
-            }
-            return try SmithRenderer.renderSingleton(object)
+            let merged = DoctorMLReport.merging(mlReport, intoDoctorJSON: object)
+            return try SmithRenderer.renderSingleton(merged)
         }
         return route
     }

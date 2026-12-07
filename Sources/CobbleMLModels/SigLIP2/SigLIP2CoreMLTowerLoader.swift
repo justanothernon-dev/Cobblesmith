@@ -52,12 +52,25 @@ public actor SigLIP2CoreMLTowerLoader: SigLIP2TowerLoader {
         )
     }
 
+    /// Wraps bare zero-shot labels (such as `"receipt"` or `"drinks menu"`) in SigLIP 2's canonical caption prompt
+    /// while passing caller-supplied caption phrases through unchanged.
+    public static func zeroShotPrompt(for label: String) -> String {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        let captionPrefixes = ["this is ", "a photo ", "an image ", "a picture ", "a screenshot "]
+        if captionPrefixes.contains(where: { lower.hasPrefix($0) })
+            || trimmed.hasSuffix(".") || trimmed.hasSuffix("?") || trimmed.hasSuffix("!") {
+            return trimmed
+        }
+        return "This is a photo of \(trimmed)."
+    }
+
     /// One L2-normalized text embedding per label, from the text tower.
     public func embedLabels(_ labels: [String]) async throws -> [[Float]] {
         let model = try await textTower()
         var embeddings: [[Float]] = []
         for label in labels {
-            let ids = try tokenizer.encode(label)
+            let ids = try tokenizer.encode(Self.zeroShotPrompt(for: label))
             let input = try MLMultiArray(shape: [1, NSNumber(value: ids.count)], dataType: .int32)
             let pointer = input.dataPointer.assumingMemoryBound(to: Int32.self)
             for (index, id) in ids.enumerated() { pointer[index] = id }

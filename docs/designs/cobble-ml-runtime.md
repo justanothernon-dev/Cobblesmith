@@ -277,7 +277,7 @@ Four structural problems block running local Core ML models and on-demand speech
 - **Per-domain ingestion specification (`cobble search index sync [--domain mail,messages,memos,photos]`):**
   - **Default domains when `--domain` is omitted:** text-first domains (`mail`, `messages`, `memos`) intersected with the caller's **Scope Token** grants; **`photos` stays opt-in** via `--domain photos` (or `--domain mail,messages,memos,photos`).
   - **Canonical prefixes (feeding `prefix_hash`):** query prefix `"task: search result | query: "`, document prefix `"title: <title-or-none> | text: "`.
-  - **Keys, hashes, watermarks, and tombstoning:** `item_key = "<domain>:<account_scope>:<source_id>"`, `content_hash = SHA-256(canonical_text)`. Skip re-embedding unchanged `content_hash` rows. Advance per-domain `synced_at` watermark only after a full batch commits. Delete `index_items` (cascading to `index_vectors`) whenever a `source_id` disappears on a full sync or returns `*_not_found` during query hydration.
+  - **Keys, hashes, watermarks, and tombstoning:** `item_key = "<domain>:<account_scope>:<source_id>"`, `content_hash = SHA-256(canonical_text)`. Skip re-embedding unchanged `content_hash` rows. Advance per-domain `synced_at` watermark only after a full batch commits. Delete `index_items` (cascading to `index_vectors`) whenever a `source_id` disappears on a full sync (except for the rolling `messages` window, where older un-fetched conversations stay indexed and deleted messages age out on query hydration) or returns `*_not_found` during query hydration.
   - **Chunking:** Embed text ≤ 450 Gemma tokens in one pass; longer inputs use `WindowedTextEmbedder` (Slice 4) via `MLBridge`.
 
 | Domain | Included by Default | Source Command (via Permission Host) | Embedded Fields | `account_scope` |
@@ -642,12 +642,12 @@ Each scenario maps to a deterministic automated test locked before implementatio
 - **Compilation & Lint (Default + All-Traits):**
   - Default zero-ML `cobble` build: `swift build --product cobble && swift test && swiftlint --strict && swift package plugin --allow-writing-to-package-directory swiftlint --strict`.
   - Full ML build: `swift build --product cobble-ml --traits MLAudioTTS && swift test --traits MLAudioTTS && swiftlint --strict && swift package plugin --allow-writing-to-package-directory swiftlint --strict`.
-- **Schema & Boundary Gates:** `CobbleMLBoundaryTests`, `CobbleSchemaContractTests`, and `nm -gU ~/Applications/Cobblesmith.app/Contents/MacOS/cobble | rg -i "FluidAudio|CoreML|NIO"` (0 matches) pass in both default and `MLAudioTTS` builds.
+- **Schema & Boundary Gates:** `CobbleMLBoundaryTests`, `CobbleSchemaContractTests`, `otool -L`, and `nm -gU ~/Applications/Cobblesmith.app/Contents/MacOS/cobble | rg "FluidAudio|CoreML|NIOCore|NIOPosix|Hummingbird"` (0 matches) pass in both default and `MLAudioTTS` builds.
 - **Live macOS 27 Verification (through installed `Cobblesmith.app` + `cobble-ml` on Apple M5 Pro):**
   - Install via `scripts/install-macos.sh --with-tts --install-listener` and verify `codesign -dv ~/Applications/Cobblesmith.app` matches the existing signing identity and `cobble-ml` sits outside `Cobblesmith.app`.
   - Run `cobble ml warm`, confirm `.mlmodelc` exists and `.mlpackage` was deleted, verify `pgrep -x cobble-ml` returns no PID while dormant, and run `cobble doctor` confirming `ml` status reports without spawning `cobble-ml` (`pgrep -x cobble-ml` still empty).
   - Send live `POST http://127.0.0.1:30000/v1/embeddings` (verify socket wake from 0 MB, exact prefix pass-through, `403` with `Origin: https://example.com`, and idle exit back to 0 MB via `pgrep -x cobble-ml`), live `POST /v1/audio/speech` (`wav` + `.caf` Opus + `400` on `mp3`), live `POST /v1/audio/transcriptions` (`multipart/form-data`), and CLI `cobble transcribe` / `cobble speak` confirming warm listener reuse.
-  - Run `cobble search index sync --domain mail` and `cobble search "<query>" --domain mail`, verify `strings ~/.local/state/cobble/semantic-index.sqlite` contains zero **Email** body text, and run `cobble photos score --labels "receipt,whiteboard,blurry" --limit 10` piped into `cobble photos album add "Receipts Review" --dry-run`.
+  - Run `cobble search index sync --domain mail` and `cobble search "<query>" --domain mail`, verify `strings ~/.local/state/cobble/semantic-index.sqlite` contains zero **Email** body text, and run `cobble photos score --labels "receipt,whiteboard,blurry" --since 90d --limit 10` piped into `cobble photos album add "<album>" --dry-run`.
 
 --------------------------------------------------------------------------------
 

@@ -188,11 +188,36 @@ public struct DoctorMLReport: Codable, Sendable, Equatable {
     }
 
     /// A step for `cobble doctor` when an installed `cobble-ml` cannot serve this `cobble`.
-    var remediations: [String] {
+    public var remediations: [String] {
         guard binaryPath != nil, let commit, !versionMatches else { return [] }
         return [
             "cobble-ml was built from commit \(commit), which differs from cobble. "
                 + "Reinstall both with scripts/install-macos.sh."
         ]
+    }
+
+    /// Folds a caller-observed `DoctorMLReport` into the Permission Host's `doctor` JSON object, updating `ml`,
+    /// `remediations`, and `healthy` so `cobble doctor` and `cobble doctor --direct` agree without waking `cobble-ml`
+    /// inside `Cobblesmith.app`.
+    package static func merging(
+        _ mlReport: DoctorMLReport,
+        intoDoctorJSON object: [String: JSONValue]
+    ) -> [String: JSONValue] {
+        var merged = object
+        if let mlData = try? JSONEncoder().encode(mlReport),
+           let mlJSON = try? JSONDecoder().decode(JSONValue.self, from: mlData) {
+            merged["ml"] = mlJSON
+        }
+        guard !mlReport.remediations.isEmpty else { return merged }
+        var steps: [JSONValue] = []
+        if case .array(let existing) = merged["remediations"] {
+            steps.append(contentsOf: existing)
+        }
+        for step in mlReport.remediations where !steps.contains(.string(step)) {
+            steps.append(.string(step))
+        }
+        merged["remediations"] = .array(steps)
+        merged["healthy"] = .bool(false)
+        return merged
     }
 }
