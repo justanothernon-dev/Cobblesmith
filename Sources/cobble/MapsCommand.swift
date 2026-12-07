@@ -12,9 +12,16 @@ struct MapsCLI: ParsableCommand {
         commandName: "maps", abstract: "Find places, plan routes, and export Apple Maps imagery.",
         subcommands: [
             Search.self, Place.self, Geocode.self, Reverse.self, Directions.self,
-            ETA.self, Snapshot.self, LookAround.self
+            ETA.self, Snapshot.self, LookAround.self, MTA.self, Transit.self
         ]
     )
+
+    static func timestamp(_ raw: String) throws -> Date {
+        guard let value = raw.wholeMatch(of: Date.ISO8601FormatStyle())?.output else {
+            throw SmithError(code: "usage_error", message: "Supply an ISO-8601 timestamp.", exitCode: .usageError)
+        }
+        return value
+    }
 }
 
 extension MapsCLI {
@@ -100,16 +107,9 @@ extension MapsCLI {
         @Option(help: "ISO-8601 arrival time. Mutually exclusive with --depart-at.") var arriveBy: String?
 
         func options(defaultMode: MapTransportMode) throws -> MapRouteOptions {
-            func date(_ raw: String) throws -> Date {
-                guard let value = raw.wholeMatch(of: Date.ISO8601FormatStyle())?.output else {
-                    throw SmithError(
-                        code: "usage_error", message: "Supply an ISO-8601 timestamp.", exitCode: .usageError)
-                }
-                return value
-            }
             var options = MapRouteOptions(mode: mode ?? defaultMode)
-            options.departureDate = try departAt.map(date)
-            options.arrivalDate = try arriveBy.map(date)
+            options.departureDate = try departAt.map(MapsCLI.timestamp)
+            options.arrivalDate = try arriveBy.map(MapsCLI.timestamp)
             return options
         }
     }

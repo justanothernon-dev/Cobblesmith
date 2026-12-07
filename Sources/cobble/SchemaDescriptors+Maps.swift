@@ -2,7 +2,9 @@ import CobbleMaps
 import SmithCore
 
 extension SchemaCatalog {
-    static var mapsTargets: [SchemaTargetDescriptor] {
+    static var mapsTargets: [SchemaTargetDescriptor] { mapKitTargets + mapsTransitTargets }
+
+    private static var mapKitTargets: [SchemaTargetDescriptor] {
         ["search", "place", "geocode", "reverse", "directions", "eta", "snapshot", "look-around"].map { verb in
             let id = "maps.\(verb)"
             let title = "cobble maps \(verb) Output"
@@ -84,5 +86,94 @@ extension SchemaCatalog {
             required.append("steps")
         }
         return Schema.object(properties: fields, required: required, additionalProperties: .bool(false))
+    }
+}
+
+extension SchemaCatalog {
+    private static var mapsTransitTargets: [SchemaTargetDescriptor] {
+        typealias Schema = SchemaBuilder
+        let feedExtras = [
+            "feedTimestamp": Schema.string("When the oldest Transit Feed read was generated."),
+            "cacheAgeSeconds": Schema.integer("Seconds since a cached Transit Feed was fetched.")
+        ]
+        let provider = ["provider": Schema.string(enumValues: ["google_routes_v2"])]
+        func target(
+            _ id: String, _ extras: [String: JSONValue], _ item: @escaping @Sendable (OutputView) -> JSONValue
+        ) -> SchemaTargetDescriptor {
+            let title = "cobble \(id.replacingOccurrences(of: ".", with: " ")) Output"
+            return SchemaTargetDescriptor(id: id, kind: "command", title: title, defaultView: .summary) { view in
+                Schema.listResponse(
+                    id: id, title: title, description: "Transit results (\(view.rawValue) view).",
+                    outcomeExtras: extras, item: item(view))
+            }
+        }
+        return [
+            target("maps.mta.arrivals", feedExtras, mtaArrivalItem),
+            target("maps.mta.alerts", feedExtras, mtaAlertItem),
+            target("maps.transit", provider) { _ in transitItem() }
+        ]
+    }
+
+    private static func mtaArrivalItem(view: OutputView) -> JSONValue {
+        typealias Schema = SchemaBuilder
+        let string = Schema.string()
+        var fields = [
+            "routeId": string, "stopId": string, "stopName": string, "tripId": string,
+            "direction": Schema.string(enumValues: ["north", "south", "inbound", "outbound", "unknown"]),
+            "arrivalTime": string, "minutesAway": Schema.integer(), "assignedTrack": string
+        ]
+        if view == .full { fields["trainStatus"] = string }
+        return Schema.object(
+            properties: fields, required: ["routeId", "stopId", "direction", "arrivalTime", "minutesAway", "tripId"],
+            additionalProperties: .bool(false))
+    }
+
+    private static func mtaAlertItem(view: OutputView) -> JSONValue {
+        typealias Schema = SchemaBuilder
+        let string = Schema.string()
+        var fields = [
+            "id": string, "lines": Schema.array(items: string), "effect": string,
+            "header": Schema.string("External text; fenced with --wrap-untrusted."),
+            "description": Schema.string("External text; capped at 240 characters in the summary view."),
+            "descriptionTruncated": Schema.boolean(defaultFalse: true)
+        ]
+        if view == .full {
+            fields["activePeriods"] = Schema.array(
+                items: Schema.object(
+                    properties: ["start": string, "end": string], additionalProperties: .bool(false)),
+                defaultEmpty: true)
+        }
+        return Schema.object(
+            properties: fields, required: ["id", "lines", "header"], additionalProperties: .bool(false))
+    }
+
+    private static func transitItem() -> JSONValue {
+        typealias Schema = SchemaBuilder
+        let string = Schema.string()
+        let integer = Schema.integer()
+        let endpoint = Schema.object(
+            properties: [
+                "coordinate": Schema.object(
+                    properties: ["lat": Schema.number(), "lon": Schema.number()],
+                    required: ["lat", "lon"], additionalProperties: .bool(false)),
+                "name": string, "id": string
+            ],
+            required: ["coordinate"], additionalProperties: .bool(false))
+        let leg = Schema.object(
+            properties: [
+                "mode": Schema.string(enumValues: ["walk", "subway", "bus", "train", "light_rail", "rail"]),
+                "distanceMeters": integer, "durationSeconds": integer, "instruction": string, "line": string,
+                "headsign": string, "agency": string, "departureStop": string, "arrivalStop": string,
+                "departureTime": string, "arrivalTime": string, "stopCount": integer
+            ],
+            required: ["mode"], additionalProperties: .bool(false))
+        return Schema.object(
+            properties: [
+                "origin": endpoint, "destination": endpoint, "durationSeconds": integer,
+                "distanceMeters": integer, "departureTime": string, "arrivalTime": string,
+                "legs": Schema.array(items: leg)
+            ],
+            required: ["origin", "destination", "durationSeconds", "distanceMeters", "legs"],
+            additionalProperties: .bool(false))
     }
 }
