@@ -1,33 +1,6 @@
 import Foundation
 import SmithCore
 
-/// Production `NotesShortcutsControlling` implementation backed by `SmithSubprocess` and `NSWorkspace`.
-public struct LiveNotesShortcutsController: NotesShortcutsControlling {
-    public init() {}
-
-    public func listInstalledShortcuts() async throws -> [InstalledShortcutInfo] {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
-    }
-
-    public func signWorkflow(unsignedURL _: URL, signedURL _: URL) async throws {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
-    }
-
-    public func openShortcutForImport(_: URL) async throws {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
-    }
-
-    public func runShortcut(
-        uuid _: String,
-        inputFiles _: [URL],
-        outputURL _: URL,
-        outputTypeUTI _: String,
-        timeoutMilliseconds _: Int
-    ) async throws {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
-    }
-}
-
 /// Coordinates opt-in UUID-pinned macOS 27 Shortcuts rich operations inside `NotesSerialExecutor` with
 /// pre-/post-write `SmithSQLite` WAL readback and native-object preservation verification.
 public struct NotesShortcutsBridge: Sendable {
@@ -78,59 +51,108 @@ public struct NotesShortcutsBridge: Sendable {
     public typealias PDFPage = SmithPage<EmptyOutcomeExtras, NotesPDFExportReceipt>
 
     public func status() async -> NotesShortcutsStatusReport {
-        NotesShortcutsStatusReport(
-            installed: false,
+        let inspection = probe.inspect()
+        let manifest = try? manifestStore.load()
+        var manifestValid = false
+        if manifest != nil, let installed = try? await controller.listInstalledShortcuts() {
+            manifestValid = (try? manifestStore.loadVerified(installedShortcuts: installed)) != nil
+        }
+        return NotesShortcutsStatusReport(
+            installed: manifestStore.exists(),
             shortcutName: NotesShortcutsManifest.shortcutName,
-            manifestValid: false,
-            metadataPresent: false
+            shortcutUUID: manifest?.shortcutUUID,
+            workflowVersion: manifest?.workflowVersion,
+            installedAt: manifest?.installedAt,
+            manifestValid: manifestValid,
+            metadataPresent: inspection.metadataPresent,
+            availableActions: inspection.availableActions,
+            missingRequirements: inspection.missingRequirements
         )
     }
 
     public func install(
-        callerInteractiveTTY _: Bool,
-        scopeRule _: ScopeDomainRule?,
-        pollTimeoutMilliseconds _: Int = 30_000
+        callerInteractiveTTY: Bool,
+        scopeRule: ScopeDomainRule?,
+        pollTimeoutMilliseconds: Int = 30_000
     ) async throws -> NotesShortcutsInstallReceipt {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
+        guard scopeRule == nil else {
+            throw SmithError.scopeDenied("Only the owner can install the helper Shortcut; unset the Scope Token.")
+        }
+        guard callerInteractiveTTY else {
+            throw SmithError(
+                code: "interactive_tty_required",
+                message: "Installing the helper Shortcut needs an interactive terminal to confirm the import.",
+                exitCode: .usageError
+            )
+        }
+        let known = Set(try await controller.listInstalledShortcuts().map { $0.uuid.uppercased() })
+        let workspace = temporaryDirectoryURL.appendingPathComponent("install-\(UUID().uuidString)", isDirectory: true)
+        // Shortcuts names the import after the file, and reads it after the open call returns.
+        let signed = workspace.appendingPathComponent(NotesShortcutsManifest.shortcutName + ".shortcut")
+        let cleanup = SmithSignalCleanup.register { try? FileManager.default.removeItem(at: workspace) }
+        defer {
+            SmithSignalCleanup.unregister(cleanup)
+            try? FileManager.default.removeItem(at: workspace)
+        }
+        do {
+            let unsigned = workspace.appendingPathComponent("bridge.unsigned.shortcut")
+            try FileManager.default.createDirectory(
+                at: workspace, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            )
+            try NotesShortcutsWorkflowGenerator.generateUnsignedPlistData().write(to: unsigned)
+            try await controller.signWorkflow(unsignedURL: unsigned, signedURL: signed)
+        } catch {
+            throw SmithError(
+                code: "notes_shortcut_sign_failed", message: "The helper Shortcut could not be signed.",
+                exitCode: .runtimeOrUncertainFailure, retrySafe: true
+            )
+        }
+        try await controller.openShortcutForImport(signed)
+        let uuid = try await importedShortcutUUID(excluding: known, timeoutMilliseconds: pollTimeoutMilliseconds)
+        let manifest = NotesShortcutsManifest(
+            shortcutUUID: uuid, installedAt: ISO8601DateFormatter().string(from: Date())
+        )
+        try manifestStore.write(manifest)
+        return NotesShortcutsInstallReceipt(
+            installed: true, shortcutName: NotesShortcutsManifest.shortcutName, shortcutUUID: uuid,
+            workflowVersion: manifest.workflowVersion, installedAt: manifest.installedAt,
+            manifestPath: manifestStore.manifestURL.path
+        )
     }
 
-    public func uninstall(scopeRule _: ScopeDomainRule?) async throws -> NotesShortcutsUninstallReceipt {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
+    public func uninstall(scopeRule: ScopeDomainRule?) async throws -> NotesShortcutsUninstallReceipt {
+        guard scopeRule == nil else {
+            throw SmithError.scopeDenied("Only the owner can uninstall the helper Shortcut; unset the Scope Token.")
+        }
+        let existed = manifestStore.exists()
+        let manifest = try manifestStore.removeIfPresent()
+        return NotesShortcutsUninstallReceipt(
+            removedManifest: existed, shortcutName: NotesShortcutsManifest.shortcutName,
+            shortcutUUID: manifest?.shortcutUUID,
+            manualCleanupHint: "Remove \(NotesShortcutsManifest.shortcutName) in Shortcuts.app if no longer needed."
+        )
     }
 
-    public func createMarkdown(_: NotesCreateRequest) async throws -> WritePage {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
-    }
-
-    public func append(_: NotesAppendRequest) async throws -> WritePage {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
-    }
-
-    public func setPinned(_: NotesPinRequest) async throws -> WritePage {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
-    }
-
-    public func attach(_: NotesAttachRequest) async throws -> WritePage {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
-    }
-
-    public func checklist(_: NotesChecklistRequest) async throws -> WritePage {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
-    }
-
-    public func createTable(_: NotesTableCreateRequest) async throws -> WritePage {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
-    }
-
-    public func mutateTags(_: NotesTagMutationRequest) async throws -> WritePage {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
-    }
-
-    public func addLink(_: NotesLinkAddRequest) async throws -> WritePage {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
-    }
-
-    public func exportPDF(_: NotesExportPDFRequest) async throws -> PDFPage {
-        throw SmithError(code: "unimplemented", message: "Unimplemented", exitCode: .runtimeOrUncertainFailure)
+    /// Waits for the import the person confirms in Shortcuts: a newly added Shortcut wins; once the wait
+    /// runs out, one that already carried the name is accepted.
+    private func importedShortcutUUID(excluding known: Set<String>, timeoutMilliseconds: Int) async throws -> String {
+        let deadline = clock.nowMilliseconds() + timeoutMilliseconds
+        var named: [InstalledShortcutInfo] = []
+        while true {
+            if let installed = try? await controller.listInstalledShortcuts() {
+                named = installed.filter { $0.name == NotesShortcutsManifest.shortcutName }
+                if let added = named.first(where: { !known.contains($0.uuid.uppercased()) }) { return added.uuid }
+            }
+            let remaining = deadline - clock.nowMilliseconds()
+            if remaining <= 0 { break }
+            try await clock.sleep(milliseconds: min(250, remaining))
+        }
+        if let existing = named.last { return existing.uuid }
+        throw SmithError(
+            code: "notes_shortcut_import_timeout",
+            message: "\(NotesShortcutsManifest.shortcutName) did not appear in Shortcuts in time.",
+            exitCode: .runtimeOrUncertainFailure, retrySafe: true,
+            hint: "Confirm the import sheet in Shortcuts, then run the install again."
+        )
     }
 }
