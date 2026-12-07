@@ -40,21 +40,21 @@ struct PhotosFaceCropExporter {
     func run(
         _ clusters: [Cluster], in directory: URL
     ) async throws -> (people: [PhotoPersonInfo], warnings: [String]) {
-        let output = try PhotosPathSafety.openOutputDirectory(directory)
+        let output = try SmithPathSafety.openOutputDirectory(
+            directory, policy: SmithPublishErrorPolicy.standard.pathErrors
+        )
         defer { close(output) }
         let scratch = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                   appropriateFor: directory, create: true)
-        var files: [PhotosPublishedFile.Stage] = []
+        var files: [SmithPublishedFile.Stage] = []
         defer {
             for file in files { unlink(file.temp.path) }
             rmdir(scratch.path)
         }
         let stage = { (data: Data, filename: String) throws -> String in
-            let destination = try PhotosPathSafety.childURL(in: directory, filename: filename)
-            let temp = try PhotosExportCoordinator.makeTempFile(in: scratch)
+            let destination = try SmithPathSafety.childURL(in: directory, filename: filename)
+            let temp = try SmithPublishedFile.makeTemporaryFile(in: scratch, contents: data)
             files.append(.init(temp: temp, destination: destination))
-            try data.write(to: temp)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
             return destination.path
         }
         var people: [PhotoPersonInfo] = []
@@ -66,8 +66,9 @@ struct PhotosFaceCropExporter {
                 warnings.append(warning)
             }
         }
-        warnings += try PhotosPublishedFile.publishAll(
-            files, to: directory, in: output, scratch: scratch, overwrite: request.overwrite
+        warnings += try SmithPublishedFile.publishAll(
+            files, context: .init(directory: directory, outputFD: output, scratch: scratch,
+                           overwrite: request.overwrite, policy: PhotosExportCoordinator.publishPolicy)
         )
         return (people, warnings)
     }

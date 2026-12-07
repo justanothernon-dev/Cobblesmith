@@ -1,13 +1,13 @@
 import Darwin
 import Foundation
-import SmithCore
+@testable import SmithCore
 @testable import CobbleAudioRuntime
 @testable import SmithMLContract
 import SmithTestSupport
 import Testing
 
 @Suite("Transcript export committer rollback")
-struct TranscriptExportCommitterTests {
+struct TranscriptRollbackTests {
     @Test("A failed restore keeps the published file and the surviving backup and reports the backup path")
     func failedRestoreKeepsPublishedFileAndBackup() throws {
         let dir = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-restore-fail")
@@ -21,13 +21,14 @@ struct TranscriptExportCommitterTests {
         try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
         try Data("PREVIOUS".utf8).write(to: backup.appendingPathComponent("child.txt"))
 
-        let published = TranscriptExportCommitter.fileIdentity(of: destination)
+        let descriptor = try SmithPathSafety.openOutputDirectory(dir)
+        defer { close(descriptor) }
+        let target = SmithPublishedFile.Entry(url: destination, directory: descriptor)
+        let published = try #require(target.info())
         let error = try #require(throws: SmithError.self) {
-            try TranscriptExportCommitter.rollback([
-                TranscriptExportCommitter.CommittedFile(
-                    destination: destination, backup: backup, publishedIdentity: published
-                )
-            ])
+            try SmithPublishedFile.rollback([
+                .init(destination: target, backup: .init(url: backup, directory: descriptor), identity: published)
+            ], policy: TranscriptExporter.publication)
         }
 
         #expect(error.code == "export_failed")
@@ -47,12 +48,13 @@ struct TranscriptExportCommitterTests {
         let backup = dir.appendingPathComponent(".cobble-backup-ok.tmp")
         try Data("PREVIOUS".utf8).write(to: backup)
 
-        try TranscriptExportCommitter.rollback([
-            TranscriptExportCommitter.CommittedFile(
-                destination: destination, backup: backup,
-                publishedIdentity: TranscriptExportCommitter.fileIdentity(of: destination)
-            )
-        ])
+        let descriptor = try SmithPathSafety.openOutputDirectory(dir)
+        defer { close(descriptor) }
+        let target = SmithPublishedFile.Entry(url: destination, directory: descriptor)
+        let published = try #require(target.info())
+        try SmithPublishedFile.rollback([
+            .init(destination: target, backup: .init(url: backup, directory: descriptor), identity: published)
+        ], policy: TranscriptExporter.publication)
 
         #expect(try String(contentsOf: destination, encoding: .utf8) == "PREVIOUS")
         #expect(!FileManager.default.fileExists(atPath: backup.path))

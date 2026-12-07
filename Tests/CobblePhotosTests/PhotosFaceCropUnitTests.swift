@@ -57,7 +57,7 @@ struct PhotosFaceCropUnitTests {
             PhotosFaceCropCandidate(assetID: id, faceBox: nil, bodyBox: nil, captureDate: nil, duplicateGroup: 1)
         }
         let request = PhotosPeopleCropExportRequest(samples: 3, outputPath: root.path, cropSize: 64)
-        let directory = try PhotosPathSafety.validatedOutputDirectory(
+        let directory = try PhotosService.outputDirectory(
             request.outputPath, homeDirectory: root, systemLibrary: root.appendingPathComponent("System.photoslibrary")
         )
         let result = try await PhotosFaceCropExporter(engine: engine, request: request)
@@ -89,7 +89,7 @@ struct PhotosFaceCropUnitTests {
             PhotosFaceCropCandidate(assetID: $0, faceBox: nil, bodyBox: nil, captureDate: nil, duplicateGroup: nil)
         }
         let request = PhotosPeopleCropExportRequest(samples: 1, outputPath: root.path, cropSize: 64)
-        let directory = try PhotosPathSafety.validatedOutputDirectory(
+        let directory = try PhotosService.outputDirectory(
             request.outputPath, homeDirectory: root, systemLibrary: root.appendingPathComponent("System.photoslibrary")
         )
         let result = try await PhotosFaceCropExporter(engine: engine, request: request)
