@@ -3,6 +3,7 @@ import CobbleCalendar
 import CobbleContacts
 import CobbleMail
 import CobbleMessages
+import CobbleNotes
 import CobblePhotos
 import CobbleReminders
 import CobbleVoiceMemos
@@ -56,6 +57,7 @@ struct Cobble: CobbleCommand {
     static func registerBuiltInDomains(in registry: DomainRegistry = .shared) {
         CobbleContactsDomain.register(in: registry)
         CobbleMailDomain.register(in: registry)
+        CobbleNotesDomain.register(in: registry)
         CobbleCalendarDomain.register(in: registry)
         CobbleRemindersDomain.register(in: registry)
         CobblePhotosDomain.register(in: registry)

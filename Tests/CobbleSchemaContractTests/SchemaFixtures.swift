@@ -121,7 +121,7 @@ enum SchemaFixtures {
             fullDiskAccess: .granted,
             accessibility: .granted,
             automation: .onDemand,
-            extra: ["reminders": "granted"]
+            extra: ["notesAutomation": "on_demand", "reminders": "granted"]
         ),
         phoneNumberMetadataReady: true,
         bundledSkills: ["calendar", "contacts", "mail", "photos", "reminders", "texting", "transcribe"]

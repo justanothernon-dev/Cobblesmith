@@ -93,6 +93,24 @@ package final class FixtureSystemEnvironment: SystemEnvironment, @unchecked Send
         return TCCGrantState(rawValue: updated) ?? .granted
     }
 
+    package func automationAccess(bundleIdentifier: String) -> TCCGrantState {
+        let status = fixturePermissionStatus(for: Self.automationKey(for: bundleIdentifier))
+        return status.flatMap(TCCGrantState.init(rawValue:)) ?? .onDemand
+    }
+
+    package func requestAutomationAccess(bundleIdentifier: String) -> TCCGrantState {
+        let updated = try? requestFixturePermission(for: Self.automationKey(for: bundleIdentifier))
+        return updated.flatMap(TCCGrantState.init(rawValue:)) ?? .granted
+    }
+
+    private static func automationKey(for bundleIdentifier: String) -> String {
+        switch bundleIdentifier {
+        case "com.apple.MobileSMS": "automation"
+        case "com.apple.Notes": "notesAutomation"
+        default: "automation:\(bundleIdentifier)"
+        }
+    }
+
     private func replacePermissionsLocked(_ updatedPermissions: PermissionSummary) {
         snapshotValue = SystemSnapshot(
             bundleIdentifier: snapshotValue.bundleIdentifier,
