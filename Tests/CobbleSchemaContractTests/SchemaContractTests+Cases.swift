@@ -195,7 +195,6 @@ extension SchemaContractTests {
         ]
     }
 
-extension SchemaContractTests {
     private static var transcriptionCases: [Case] {
         OutputView.allCases.flatMap { view in
             [

@@ -67,7 +67,7 @@ struct CallsSQLiteReadAcceptanceTests {
             checkpointAfter: false
         )
 
-        try verifyFullDiskAccessRefusals(at: fixture.databaseURL)
+        verifyFullDiskAccessRefusals(at: fixture.databaseURL)
 
         let resolver = ContactResolver(store: makeContactStore())
         let freshService = CallsService(
@@ -317,7 +317,8 @@ private extension CallsSQLiteReadAcceptanceTests {
 private extension CallsFixtureBuilder {
     func insertCallWithoutOptionalColumns() throws {
         let cols = "ZUNIQUE_ID, ZDATE, ZDURATION, ZORIGINATED, ZANSWERED, ZADDRESS, ZSERVICE_PROVIDER"
-        let vals = "'55555555-5555-4555-8555-555555555555', 818265600.0, 12.0, 0, 1, '+14155550101', 'com.apple.Telephony'"
+        let vals = "'55555555-5555-4555-8555-555555555555', 818265600.0, 12.0, 0, 1, "
+            + "'+14155550101', 'com.apple.Telephony'"
         try execute("INSERT INTO ZCALLRECORD (\(cols)) VALUES (\(vals));")
     }
 }
