@@ -75,6 +75,9 @@ struct SmithPublishedFileTests {
         assertSmithErrorCode("invalid_output_path") {
             _ = try SmithPathSafety.validatedOutputDirectory("   ", context: ctx)
         }
+        assertSmithErrorCode("invalid_output_path") {
+            _ = try SmithPathSafety.validatedOutputFile("   ", context: ctx)
+        }
     }
 
     @Test("Preserves caller-specific error codes, canonical root aliases, and filename sanitization")
@@ -244,6 +247,42 @@ struct SmithPublishedFileTests {
         #expect(notices.contains("Sources/SmithCore/SmithPathSafety.swift"))
         #expect(!notices.contains("PhotosPathSafety.swift"))
         #expect(!notices.contains("SmithPublishedFile.swift"))
+    }
+}
+
+extension SmithPublishedFileTests {
+    @Test("Terminates on dot-dot segments after missing paths, re-resolves sibling symlinks, and accepts ./file")
+    func handlesDotDotAfterMissingSegmentsAndRelativeDotSlashFiles() throws {
+        let fakeHome = try makeTempDir(prefix: "smith-dotdot-home")
+        defer { try? FileManager.default.removeItem(at: fakeHome) }
+        let safeDir = fakeHome.appendingPathComponent("safe", isDirectory: true)
+        let mailDir = fakeHome.appendingPathComponent("Library/Mail", isDirectory: true)
+        try FileManager.default.createDirectory(at: safeDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: mailDir, withIntermediateDirectories: true)
+        let siblingLink = fakeHome.appendingPathComponent("link-to-mail")
+        try FileManager.default.createSymbolicLink(at: siblingLink, withDestinationURL: mailDir)
+
+        let ctx = SmithPathValidationContext(homeDirectories: [fakeHome], environment: ["HOME": fakeHome.path])
+        let collapsedSafe = URL(fileURLWithPath: safeDir.path + "/missing/../out.txt")
+        let validatedSafe = try SmithPathSafety.validateDestinationURL(collapsedSafe, context: ctx)
+        #expect(validatedSafe.lastPathComponent == "out.txt")
+
+        let escapedViaMissingParent = URL(
+            fileURLWithPath: safeDir.path + "/missing/../../link-to-mail/escaped.txt"
+        )
+        assertSmithErrorCode("protected_output_path") {
+            _ = try SmithPathSafety.validateDestinationURL(escapedViaMissingParent, context: ctx)
+        }
+
+        let relativeDotSlash = try SmithPathSafety.validatedOutputFile("./architecture-preview.pdf", context: ctx)
+        #expect(relativeDotSlash.lastPathComponent == "architecture-preview.pdf")
+        assertSmithErrorCode("invalid_output_path") {
+            _ = try SmithPathSafety.validatedOutputFile(
+                "./architecture-preview.pdf",
+                requireAbsolute: true,
+                context: ctx
+            )
+        }
     }
 
     private func makeTempDir(prefix: String) throws -> URL {
