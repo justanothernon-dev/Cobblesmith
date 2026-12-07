@@ -6,7 +6,7 @@ import SmithCore
 public struct NotesShortcutsBridge: Sendable {
     public static let defaultShortcutDeadlineMilliseconds = 20_000
     public static let defaultReadbackTimeoutMilliseconds = 2_000
-    public static let requiredWriteLaneWaitMilliseconds = 25_000
+    public static let requiredWriteLaneWaitMilliseconds = 30_000
 
     public let serviceConfiguration: NotesServiceConfiguration
     public let scriptingBridge: any NotesBridgeControlling
@@ -133,21 +133,19 @@ public struct NotesShortcutsBridge: Sendable {
         )
     }
 
-    /// Waits for the import the person confirms in Shortcuts: a newly added Shortcut wins; once the wait
-    /// runs out, one that already carried the name is accepted.
+    /// Waits for a newly imported Shortcut confirmed by the person in Shortcuts. Never falls back to an
+    /// already-existing Shortcut on timeout.
     private func importedShortcutUUID(excluding known: Set<String>, timeoutMilliseconds: Int) async throws -> String {
         let deadline = clock.nowMilliseconds() + timeoutMilliseconds
-        var named: [InstalledShortcutInfo] = []
         while true {
             if let installed = try? await controller.listInstalledShortcuts() {
-                named = installed.filter { $0.name == NotesShortcutsManifest.shortcutName }
+                let named = installed.filter { $0.name == NotesShortcutsManifest.shortcutName }
                 if let added = named.first(where: { !known.contains($0.uuid.uppercased()) }) { return added.uuid }
             }
             let remaining = deadline - clock.nowMilliseconds()
             if remaining <= 0 { break }
             try await clock.sleep(milliseconds: min(250, remaining))
         }
-        if let existing = named.last { return existing.uuid }
         throw SmithError(
             code: "notes_shortcut_import_timeout",
             message: "\(NotesShortcutsManifest.shortcutName) did not appear in Shortcuts in time.",

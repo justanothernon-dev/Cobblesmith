@@ -25,7 +25,7 @@ public struct LiveNotesAppLauncher: NotesAppLaunching {
         }
         try await Self.flights.wait(for: storeRootURL) {
             let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-            try Self.startHidden(until: deadline)
+            try await Self.startHiddenAsync(until: deadline)
             let locator = NotesStoreLocator(.init(storeRootURL: storeRootURL, environment: environment))
             while ContinuousClock.now < deadline {
                 do {
@@ -50,6 +50,30 @@ public struct LiveNotesAppLauncher: NotesAppLaunching {
 
     public func launchHiddenForAuthorization() throws {
         try Self.startHidden(until: .now.advanced(by: .seconds(5)))
+    }
+
+    private static func startHiddenAsync(until deadline: ContinuousClock.Instant) async throws {
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty else { return }
+        let opened = try await withThrowingTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = false
+                configuration.addsToRecentItems = false
+                _ = try await NSWorkspace.shared.openApplication(
+                    at: URL(fileURLWithPath: "/System/Applications/Notes.app"),
+                    configuration: configuration
+                )
+                return true
+            }
+            group.addTask {
+                try await Task.sleep(until: deadline, clock: .continuous)
+                return false
+            }
+            let first = try await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        guard opened else { throw NotesErrors.storeNotReady("Notes could not be launched in the background.") }
     }
 
     private static func startHidden(until deadline: ContinuousClock.Instant) throws {

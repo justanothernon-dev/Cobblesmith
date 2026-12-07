@@ -1,5 +1,6 @@
 import ArgumentParser
 import CobbleNotes
+import Darwin
 import Foundation
 import SmithCore
 
@@ -81,6 +82,7 @@ struct NotesAppend: CobbleCommand {
 
     func forwarded(_ call: CallerHandoff) throws -> [String] {
         var fixed = ["notes", "append", id]
+        if let view = viewOptions.view { fixed.append("--view=" + view.rawValue) }
         if markdown { fixed.append("--markdown") }
         if let section { fixed.append("--section=" + section) }
         if prepend { fixed.append("--prepend") }
@@ -126,16 +128,90 @@ struct NotesAttach: CobbleCommand {
     @OptionGroup var options: CobbleOptions
     @OptionGroup var viewOptions: CobbleViewOptions
     @Argument(help: "Note identifier.") var id: String
-    @Option(help: "File to attach.") var file: String
+    @Option(help: "File to attach.") var file: String?
+    @Option(help: .hidden) var fileName: String?
+    @Option(help: .hidden) var fileBase64: String?
     @Option(help: "Expected Note revision.") var ifRevision: String?
     @Flag(help: "Preview this write.") var dryRun = false
+
+    func validate() throws {
+        let hasInline = fileName != nil && fileBase64 != nil
+        guard (file != nil) != hasInline, (fileName == nil) == (fileBase64 == nil) else {
+            throw ValidationError("Pass --file with the local file to attach.")
+        }
+    }
+
     var route: CommandRoute {
-        .notesRich(.init(operation: "attach", targetId: id), dryRun: dryRun) { bridge, host in
-            try await renderPage(bridge.attach(.init(
-                id: id, filePath: WarmHostInvocation.resolvePath(file, host: host), ifRevision: ifRevision,
-                dryRun: dryRun
+        .notesRich(.init(operation: "attach", targetId: id), dryRun: dryRun, forwarded: forwarded) { bridge, _ in
+            guard file == nil, let fileName, let fileBase64, let data = Data(base64Encoded: fileBase64) else {
+                throw SmithError(
+                    code: "invalid_attachment_source", message: "The caller must read attachment files.",
+                    exitCode: .usageError
+                )
+            }
+            return try await renderPage(bridge.attach(.init(
+                id: id, fileName: fileName, fileData: data, ifRevision: ifRevision, dryRun: dryRun
             )))
         }
+    }
+
+    /// Only the caller opens `--file`, with `O_NOFOLLOW`, so the Permission Host never reads a path under FDA.
+    func forwarded(_ call: CallerHandoff) throws -> [String] {
+        guard let file else { return call.arguments }
+        let path = SmithPaths.resolvePath(file, relativeTo: call.callerCwd)
+        let data = try Self.readCallerRegularFile(at: path)
+        var args = ["notes", "attach", id]
+        if let view = viewOptions.view { args.append("--view=" + view.rawValue) }
+        args.append("--file-name=" + URL(fileURLWithPath: path).lastPathComponent)
+        args.append("--file-base64=" + data.base64EncodedString())
+        if let ifRevision { args.append("--if-revision=" + ifRevision) }
+        if dryRun { args.append("--dry-run") }
+        return args
+    }
+
+    private static func readCallerRegularFile(at path: String) throws -> Data {
+        let descriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            if errno == ELOOP {
+                throw SmithError(code: "invalid_attachment_file",
+                                 message: "Attach a regular file, not a folder or link.", exitCode: .usageError)
+            }
+            if errno == ENOENT {
+                throw SmithError(code: "not_found", message: "The requested attachment file was not found.",
+                                 exitCode: .notFound)
+            }
+            throw SmithError(code: "permission_denied",
+                             message: "The caller does not have permission to read that attachment file.",
+                             exitCode: .permissionOrGuardBlocked)
+        }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            throw SmithError(code: "invalid_attachment_file",
+                             message: "Attach a regular file, not a folder or link.", exitCode: .usageError)
+        }
+        let maxBytes = NotesAttachRequest.maxInlineBytes
+        guard Int64(info.st_size) <= Int64(maxBytes) else {
+            throw SmithError(code: "attachment_too_large",
+                             message: "Attachment exceeds the 25 MiB limit.", exitCode: .usageError)
+        }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let count = Darwin.read(descriptor, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count >= 0 else {
+                throw SmithError(code: "invalid_attachment_file",
+                                 message: "Could not read attachment file.", exitCode: .runtimeOrUncertainFailure)
+            }
+            if count == 0 { break }
+            guard data.count + count <= maxBytes else {
+                throw SmithError(code: "attachment_too_large",
+                                 message: "Attachment exceeds the 25 MiB limit.", exitCode: .usageError)
+            }
+            data.append(buffer, count: count)
+        }
+        return data
     }
 }
 
@@ -198,6 +274,7 @@ struct NotesTable: ParsableCommand {
 
         func forwarded(_ call: CallerHandoff) throws -> [String] {
             var fixed = ["notes", "table", "create", id]
+            if let view = viewOptions.view { fixed.append("--view=" + view.rawValue) }
             if let name { fixed.append("--name=" + name) }
             if let ifRevision { fixed.append("--if-revision=" + ifRevision) }
             if dryRun { fixed.append("--dry-run") }

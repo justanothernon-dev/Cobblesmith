@@ -40,7 +40,7 @@ struct NotesStoreLocator {
     ) throws -> T {
         if checkPermissions {
             let access = environment.inspectSnapshot(executionMode: .permissionHost).permissions.fullDiskAccess
-            if access == .denied || access == .restricted { throw NotesErrors.fullDiskAccessRequired }
+            if access != .granted { throw NotesErrors.fullDiskAccessRequired }
         }
 
         let path = storeRootURL.appendingPathComponent("NoteStore.sqlite").path

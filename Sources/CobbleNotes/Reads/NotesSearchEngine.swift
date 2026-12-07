@@ -79,12 +79,29 @@ extension NotesSQLiteReader {
         }
     }
 
-    /// The uppercased note identifier inside `applenotes://showNote?identifier=<UUID>`.
+    /// The uppercased note identifier inside `applenotes://showNote?identifier=<UUID>`,
+    /// `applenotes:note/<UUID>`, or `applenotes://note/<UUID>`.
     static func noteLinkTarget(_ url: String) -> String? {
-        guard let components = URLComponents(string: url), components.scheme?.lowercased() == "applenotes",
-              components.host?.lowercased() == "shownote" else { return nil }
-        let identifier = components.queryItems?.first { $0.name.lowercased() == "identifier" }?.value
-        return identifier.flatMap { $0.isEmpty ? nil : $0.uppercased() }
+        guard let components = URLComponents(string: url),
+              components.scheme?.lowercased() == "applenotes" else { return nil }
+        let host = components.host?.lowercased()
+        if host == "shownote" {
+            let identifier = components.queryItems?.first { $0.name.lowercased() == "identifier" }?.value
+            return identifier.flatMap { $0.isEmpty ? nil : $0.uppercased() }
+        }
+        if host == "note" {
+            let candidate = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                .split(separator: "/").first.map(String.init) ?? ""
+            return candidate.isEmpty ? nil : candidate.uppercased()
+        }
+        let path = components.path
+        let lowerPath = path.lowercased()
+        if lowerPath.hasPrefix("note/") || lowerPath.hasPrefix("/note/") {
+            let dropCount = lowerPath.hasPrefix("/note/") ? 6 : 5
+            let candidate = path.dropFirst(dropCount).split(separator: "/").first.map(String.init) ?? ""
+            return candidate.isEmpty ? nil : candidate.uppercased()
+        }
+        return nil
     }
 
     private func inlineRows(for notePrimaryKey: Int64) throws -> [NotesSQLRow] {
@@ -132,11 +149,11 @@ struct NotesSearchEngine {
         var scan = Scan()
         var results: [NoteReadItem] = []
         for row in rows.prefix(scanLimit) where results.count < limit {
+            let matched = try matches(row, query: query, text: text ?? "", scan: &scan)
+            if scan.decodeCapReached { break }
             scan.scanned += 1
             scan.last = row
-            if try matches(row, query: query, text: text ?? "", scan: &scan) {
-                results.append(reader.item(for: row, view: query.view))
-            }
+            if matched { results.append(reader.item(for: row, view: query.view)) }
         }
         var warnings: [String] = []
         let scanCapReached = scan.scanned == scanLimit && rows.count > scanLimit && results.count < limit

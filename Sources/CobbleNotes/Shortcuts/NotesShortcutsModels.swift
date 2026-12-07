@@ -99,14 +99,29 @@ public struct NotesPinRequest: Sendable, Equatable {
 
 /// Parameters for `cobble notes attach <id> --file <path>`.
 public struct NotesAttachRequest: Sendable, Equatable {
+    public static let maxInlineBytes = 25 * 1_024 * 1_024
+
     public var id: String
-    public var filePath: String
+    public var filePath: String?
+    public var fileName: String?
+    public var fileData: Data?
     public var ifRevision: String?
     public var dryRun: Bool
 
     public init(id: String, filePath: String, ifRevision: String? = nil, dryRun: Bool = false) {
         self.id = id
         self.filePath = filePath
+        self.fileName = nil
+        self.fileData = nil
+        self.ifRevision = ifRevision
+        self.dryRun = dryRun
+    }
+
+    public init(id: String, fileName: String, fileData: Data, ifRevision: String? = nil, dryRun: Bool = false) {
+        self.id = id
+        self.filePath = nil
+        self.fileName = fileName
+        self.fileData = fileData
         self.ifRevision = ifRevision
         self.dryRun = dryRun
     }

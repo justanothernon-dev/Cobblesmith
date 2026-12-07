@@ -30,6 +30,7 @@ extension NotesWriteCoordinator {
     public func trashFolder(_ request: NotesFolderTrashRequest) async throws -> Page {
         try await perform(.init(folder: request.folder), dryRun: request.dryRun) { reader in
             let folder = try reader.regularFolder(request.folder, account: request.account)
+            try reader.checkNoProtectedNotes(in: folder)
             var receipt = reader.folderReceipt(folder, action: "folder.trash")
             receipt.trashed = true
             return NotesPreparedWrite(mutation: .trashFolder(reader.coreID(folder)), preview: receipt)
@@ -59,6 +60,29 @@ private extension NotesSQLiteReader {
             """, [.integer(account), parent.map { .integer($0) } ?? .null, .integer(except ?? -1), .text(name)])
         if !siblings.isEmpty {
             throw NotesErrors.blocked("duplicate_folder", "A sibling folder already has this name.")
+        }
+    }
+
+    func checkNoProtectedNotes(in folder: NotesFolderRecord) throws {
+        guard let account = folder.accountKey else { return }
+        let rows = try snapshot.query("""
+            WITH RECURSIVE subtree(pk) AS (
+                SELECT ?
+                UNION
+                SELECT f.Z_PK FROM \(NotesSchema.objectTable) f JOIN subtree ON \(schema.sql(.folderParent, "f")) = pk
+                WHERE f.Z_ENT = \(schema.entity("ICFolder")) AND \(schema.sql(.folderAccount, "f")) = ?
+                  AND \(schema.live("f"))
+            )
+            SELECT MAX(CASE WHEN COALESCE(\(schema.sql(.locked, "n")), 0) != 0 THEN 1 ELSE 0 END) AS locked,
+                   MAX(CASE WHEN \(schema.sql(.shareData, "n")) IS NOT NULL THEN 1 ELSE 0 END) AS shared
+            FROM \(NotesSchema.objectTable) n
+            WHERE n.Z_ENT = \(schema.entity("ICNote")) AND \(schema.visibleNote("n"))
+              AND \(schema.sql(.noteAccount, "n")) = ?
+              AND \(schema.sql(.noteFolder, "n")) IN (SELECT pk FROM subtree)
+            """, [.integer(folder.primaryKey), .integer(account), .integer(account)])
+        if rows.first?.bool("locked") == true { throw NotesErrors.noteLocked }
+        if rows.first?.bool("shared") == true {
+            throw NotesErrors.blocked("note_shared", "This folder contains a shared Note.")
         }
     }
 }

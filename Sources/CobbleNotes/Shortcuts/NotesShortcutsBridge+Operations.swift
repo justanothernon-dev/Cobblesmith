@@ -36,14 +36,30 @@ extension NotesShortcutsBridge {
             id: request.id, action: "attach", ifRevision: request.ifRevision, dryRun: request.dryRun
         )
         return try await performRich(target, requiring: [.attach]) { _, _ in
+            if let data = request.fileData {
+                guard data.count <= NotesAttachRequest.maxInlineBytes else {
+                    throw NotesErrors.usage("attachment_too_large", "Attachment exceeds the 25 MiB limit.")
+                }
+                let rawName = request.fileName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !rawName.isEmpty, rawName != ".", rawName != "..",
+                      !rawName.contains("/"), !rawName.contains("\0") else {
+                    throw NotesErrors.usage("invalid_attachment_file", "Supply a valid attachment filename.")
+                }
+                return [NotesRichStep(action: "add-file", attachmentData: (name: rawName, data: data)) {
+                    !$1.attachmentIDs.subtracting($0.attachmentIDs).isEmpty
+                }]
+            }
+            guard let filePath = request.filePath else {
+                throw NotesErrors.usage("invalid_attachment_file", "Supply an attachment file.")
+            }
             var info = stat()
-            guard request.filePath.hasPrefix("/"), lstat(request.filePath, &info) == 0 else {
+            guard filePath.hasPrefix("/"), lstat(filePath, &info) == 0 else {
                 throw NotesErrors.notFound("attachment file")
             }
             guard info.st_mode & S_IFMT == S_IFREG else {
                 throw NotesErrors.usage("invalid_attachment_file", "Attach a regular file, not a folder or link.")
             }
-            return [NotesRichStep(action: "add-file", attachmentURL: URL(fileURLWithPath: request.filePath)) {
+            return [NotesRichStep(action: "add-file", attachmentURL: URL(fileURLWithPath: filePath)) {
                 !$1.attachmentIDs.subtracting($0.attachmentIDs).isEmpty
             }]
         }
@@ -95,12 +111,7 @@ extension NotesShortcutsBridge {
         }
         guard !matches.isEmpty else { throw NotesErrors.notFound("Checklist Item") }
         try probe.requireSupport(for: .checklistState)
-        guard target.dryRun else {
-            throw NotesErrors.intentUnavailable("This helper Shortcut version cannot change Checklist Item state.")
-        }
-        var receipt = state.receipt
-        receipt.engine = "dryRun"
-        return WritePage(outcome: SmithOutcome(dryRun: true), results: [receipt])
+        throw NotesErrors.intentUnavailable("This helper Shortcut version cannot change Checklist Item state.")
     }
 
     public func createTable(_ request: NotesTableCreateRequest) async throws -> WritePage {

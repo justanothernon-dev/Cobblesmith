@@ -5,6 +5,7 @@ import SmithCore
 /// What a Markdown create resolved before dispatch, independent of the closed pre-write snapshot.
 private struct NotesMarkdownCreatePlan: Sendable {
     var preview: NotesWriteReceipt
+    var expectedBodyLine: String?
     var accountKey: Int64
     var highestKey: Int64
     var folderKey: Int64?
@@ -154,25 +155,42 @@ private extension NotesSQLiteReader {
             )
         }
         let highest = try snapshot.query("SELECT MAX(Z_PK) AS pk FROM \(NotesSchema.objectTable)").first?.int64("pk")
-        let title = request.title ?? (request.body ?? "").components(separatedBy: .newlines)
-            .map(NotesRichContent.headingText).first { !$0.isEmpty }
+        let lines = (request.body ?? "").components(separatedBy: .newlines)
+            .map(NotesRichContent.headingText).filter { !$0.isEmpty }
+        let title = request.title ?? lines.first
+        let expectedBodyLine = lines.first { $0 != title }
         let preview = NotesWriteReceipt(
             id: "", account: container.owner.label, folderId: container.folder?.identifier,
             folderPath: container.folder?.path, title: title, action: "create", engine: "dryRun"
         )
         return NotesMarkdownCreatePlan(
-            preview: preview, accountKey: container.owner.primaryKey, highestKey: highest ?? 0,
+            preview: preview, expectedBodyLine: expectedBodyLine,
+            accountKey: container.owner.primaryKey, highestKey: highest ?? 0,
             folderKey: container.folder?.primaryKey, folderCoreID: container.folder.map(coreID)
         )
     }
 
-    /// The one Note added to the account since the plan was made; a title, when given, must match.
+    /// The one Note added to the account since the plan was made; when a title was supplied, never fall back
+    /// to an unrelated Note with a different title.
     func createdNote(after plan: NotesMarkdownCreatePlan, in folderKey: Int64?) throws -> NotesCreatedNote? {
         var filter = NotesNoteFilter(accountKeys: [plan.accountKey], limit: 20)
         filter.conditions = [NotesSQLFragment(sql: "n.Z_PK > ?", bindings: [.integer(plan.highestKey)])]
         let added = try noteRows(filter).filter { folderKey == nil || $0.folderKey == folderKey }
-        let titled = added.filter { $0.title == plan.preview.title }
-        let candidates = plan.preview.title == nil || titled.isEmpty ? added : titled
+        var candidates: [NotesNoteRow]
+        if let expectedTitle = plan.preview.title {
+            candidates = added.filter { $0.title == expectedTitle }
+        } else {
+            candidates = added
+        }
+        if let expectedLine = plan.expectedBodyLine, !candidates.isEmpty {
+            let matchingBody = candidates.filter { row in
+                if let snippet = row.snippet, snippet.localizedCaseInsensitiveContains(expectedLine) { return true }
+                guard let data = try? noteData(for: row.primaryKey),
+                      let body = try? renderedBody(data, for: row.primaryKey) else { return false }
+                return body.plainText.localizedCaseInsensitiveContains(expectedLine)
+            }
+            if !matchingBody.isEmpty || candidates.count > 1 { candidates = matchingBody }
+        }
         guard candidates.count == 1, let row = candidates.first else { return nil }
         var receipt = noteReceipt(row, action: "create")
         receipt.engine = "shortcuts"

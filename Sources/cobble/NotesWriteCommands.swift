@@ -162,6 +162,7 @@ struct NotesCreate: CobbleCommand {
     func forwarded(_ call: CallerHandoff) throws -> [String] {
         guard content.bodyFile != nil || content.htmlFile != nil else { return call.arguments }
         var args = ["notes", "create"]
+        if let view = viewOptions.view { args.append("--view=" + view.rawValue) }
         if let account { args.append("--account=" + account) }
         if let folder { args.append("--folder=" + folder) }
         if markdown { args.append("--markdown") }
@@ -193,6 +194,7 @@ struct NotesUpdate: CobbleCommand {
     func forwarded(_ call: CallerHandoff) throws -> [String] {
         guard content.bodyFile != nil || content.htmlFile != nil else { return call.arguments }
         var args = ["notes", "update", id]
+        if let view = viewOptions.view { args.append("--view=" + view.rawValue) }
         if let ifRevision { args.append("--if-revision=" + ifRevision) }
         if dryRun { args.append("--dry-run") }
         return try content.forwardFiles(args, cwd: call.callerCwd)

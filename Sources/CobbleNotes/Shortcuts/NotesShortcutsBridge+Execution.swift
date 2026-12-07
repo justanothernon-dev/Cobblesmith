@@ -18,6 +18,7 @@ struct NotesRichStep: Sendable {
     var change = ""
     var tag = ""
     var attachmentURL: URL?
+    var attachmentData: (name: String, data: Data)?
     var verify: @Sendable (_ before: NotesRichState, _ after: NotesRichState) -> Bool
 
     func requestJSON(for state: NotesRichState) -> Data {
@@ -32,23 +33,42 @@ struct NotesRichStep: Sendable {
 struct NotesBridgeTemporaryFiles {
     let request: URL
     let output: URL
+    let attachment: URL?
+    private let attachmentDir: URL?
     private let cleanup: UUID
 
-    init(directory: URL, request data: Data, outputExtension: String) throws {
+    init(
+        directory: URL, request data: Data, outputExtension: String,
+        attachmentData: (name: String, data: Data)? = nil
+    ) throws {
         let stem = "notes-bridge-" + UUID().uuidString
         let request = directory.appendingPathComponent(stem + ".json")
         let output = directory.appendingPathComponent(stem + "." + outputExtension)
+        let attDir = attachmentData.map { _ in directory.appendingPathComponent(stem + "-att", isDirectory: true) }
+        let attURL = attachmentData.flatMap { attDir?.appendingPathComponent($0.name) }
         self.request = request
         self.output = output
+        attachment = attURL
+        attachmentDir = attDir
+        let toClean = [request, output] + (attDir.map { [$0] } ?? [])
         cleanup = SmithSignalCleanup.register {
-            for url in [request, output] { try? FileManager.default.removeItem(at: url) }
+            for url in toClean { try? FileManager.default.removeItem(at: url) }
         }
         let files = FileManager.default
         let mode: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
         let prepared = (try? files.createDirectory(
             at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
         )) != nil
-        guard prepared, files.createFile(atPath: request.path, contents: data, attributes: mode),
+        var stagedAttachment = true
+        if let attachmentData, let attDir, let attURL {
+            let dirOK = (try? files.createDirectory(
+                at: attDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            )) != nil
+            stagedAttachment = dirOK && files.createFile(
+                atPath: attURL.path, contents: attachmentData.data, attributes: mode
+            )
+        }
+        guard prepared, stagedAttachment, files.createFile(atPath: request.path, contents: data, attributes: mode),
               files.createFile(atPath: output.path, contents: nil, attributes: mode) else {
             remove()
             throw SmithError(
@@ -60,7 +80,9 @@ struct NotesBridgeTemporaryFiles {
 
     func remove() {
         SmithSignalCleanup.unregister(cleanup)
-        for url in [request, output] { try? FileManager.default.removeItem(at: url) }
+        for url in [request, output] + (attachmentDir.map { [$0] } ?? []) {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     /// Every key is present as a string, so the workflow never prompts for a missing value.
@@ -150,12 +172,14 @@ extension NotesShortcutsBridge {
         _ step: NotesRichStep, state: NotesRichState, shortcutUUID: String, context: String
     ) async throws {
         let files = try NotesBridgeTemporaryFiles(
-            directory: temporaryDirectoryURL, request: step.requestJSON(for: state), outputExtension: "txt"
+            directory: temporaryDirectoryURL, request: step.requestJSON(for: state), outputExtension: "txt",
+            attachmentData: step.attachmentData
         )
         defer { files.remove() }
+        let attachmentFile = files.attachment ?? step.attachmentURL
         do {
             try await controller.runShortcut(
-                uuid: shortcutUUID, inputFiles: [files.request] + (step.attachmentURL.map { [$0] } ?? []),
+                uuid: shortcutUUID, inputFiles: [files.request] + (attachmentFile.map { [$0] } ?? []),
                 outputURL: files.output, outputTypeUTI: "public.plain-text",
                 timeoutMilliseconds: shortcutDeadlineMilliseconds
             )

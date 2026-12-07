@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import SmithCore
@@ -32,23 +33,50 @@ public struct LiveDocumentVisionExtractor: DocumentVisionExtractor {
 
     public func extractDocument(from url: URL) async throws -> SmithRecognizedDocument {
         try await bounded {
-            let file = url.resolvingSymlinksInPath()
-            let values = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard values.isRegularFile == true, let size = values.fileSize else {
-                throw Self.failed("The input is not a readable file.")
-            }
-            guard Int64(size) <= Self.maxFileBytes else {
-                throw Self.tooLarge("The file exceeds the 32 MiB limit.")
-            }
-            // Read once so the checks and the recognizer see the same bytes.
-            let data = try Data(contentsOf: file)
-            guard Int64(data.count) <= Self.maxFileBytes else {
-                throw Self.tooLarge("The file exceeds the 32 MiB limit.")
-            }
+            let data = try Self.readRegularFileNoFollow(at: url.path)
             return data.starts(with: Data("%PDF".utf8))
                 ? try await Self.recognizePDF(data)
                 : try await Self.recognizeImage(data)
         }
+    }
+
+    public func extractDocument(from data: Data) async throws -> SmithRecognizedDocument {
+        guard Int64(data.count) <= Self.maxFileBytes else {
+            throw Self.tooLarge("The file exceeds the 32 MiB limit.")
+        }
+        return try await bounded {
+            data.starts(with: Data("%PDF".utf8))
+                ? try await Self.recognizePDF(data)
+                : try await Self.recognizeImage(data)
+        }
+    }
+
+    private static func readRegularFileNoFollow(at path: String) throws -> Data {
+        let descriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            throw Self.failed("The input is not a readable file.")
+        }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            throw Self.failed("The input is not a readable file.")
+        }
+        guard Int64(info.st_size) <= Self.maxFileBytes else {
+            throw Self.tooLarge("The file exceeds the 32 MiB limit.")
+        }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let count = Darwin.read(descriptor, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count >= 0 else { throw Self.failed("The input could not be read.") }
+            if count == 0 { break }
+            guard Int64(data.count + count) <= Self.maxFileBytes else {
+                throw Self.tooLarge("The file exceeds the 32 MiB limit.")
+            }
+            data.append(buffer, count: count)
+        }
+        return data
     }
 
     public func extractDocument(from cgImage: CGImage) async throws -> SmithRecognizedDocument {

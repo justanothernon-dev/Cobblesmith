@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SmithCore
 import SmithVision
@@ -94,17 +95,54 @@ public struct NotesService: Sendable {
         attachmentId: String? = nil,
         extractDocument: Bool = false
     ) async throws -> SmithPage<EmptyOutcomeExtras, NotesAttachmentInspectItem> {
+        let locator = NotesStoreLocator(configuration)
         let candidates = try read { try $0.attachmentCandidates(noteId: noteId, attachmentId: attachmentId) }
+        let resolver = NotesAttachmentResolver(storeRootURL: locator.storeRootURL)
         var items: [NotesAttachmentInspectItem] = []
         for candidate in candidates {
             var document: SmithRecognizedDocument?
             if extractDocument, attachmentId != nil || Self.isRecognizable(candidate) {
                 guard let file = candidate.file else { throw NotesErrors.attachmentNotDownloaded }
-                document = try await configuration.visionExtractor.extractDocument(from: file.url)
+                if let live = configuration.visionExtractor as? LiveDocumentVisionExtractor {
+                    let data = try Self.readContainedAttachment(file, resolver: resolver)
+                    document = try await live.extractDocument(from: data)
+                } else {
+                    document = try await configuration.visionExtractor.extractDocument(from: file.url)
+                }
             }
             items.append(candidate.inspectItem(extractedDocument: document))
         }
         return SmithPage(results: items)
+    }
+
+    private static func readContainedAttachment(
+        _ file: NotesLocalFile, resolver: NotesAttachmentResolver
+    ) throws -> Data {
+        guard let descriptor = resolver.open(file.components) else { throw NotesErrors.attachmentNotDownloaded }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            throw NotesErrors.attachmentNotDownloaded
+        }
+        let maxBytes = LiveDocumentVisionExtractor.maxFileBytes
+        guard Int64(info.st_size) <= maxBytes else {
+            throw SmithError(code: "vision_input_too_large", message: "The file exceeds the 32 MiB limit.",
+                             exitCode: .usageError)
+        }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let count = Darwin.read(descriptor, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count >= 0 else { throw NotesErrors.attachmentNotDownloaded }
+            if count == 0 { break }
+            guard Int64(data.count + count) <= maxBytes else {
+                throw SmithError(code: "vision_input_too_large", message: "The file exceeds the 32 MiB limit.",
+                                 exitCode: .usageError)
+            }
+            data.append(buffer, count: count)
+        }
+        return data
     }
 
     public func exportAttachments(
