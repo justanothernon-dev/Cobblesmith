@@ -126,6 +126,64 @@ enum SchemaFixtures {
         return String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8) ?? ""
     }
 
+    static func voicemailResponse(
+        view: OutputView,
+        includeSnippet: Bool = false,
+        includeInlineTranscript: Bool = false
+    ) throws -> String {
+        let created = Date(timeIntervalSince1970: 1_796_572_800)
+        let sender = PhoneParticipant(
+            handle: "+14155550101",
+            normalizedHandle: view == .full ? "+14155550101" : nil,
+            displayName: "Sample Caller"
+        )
+        let inline = (view == .full && includeInlineTranscript)
+            ? VoicemailInlineTranscript(
+                text: "Call back and confirm.",
+                confidence: 0.94,
+                segments: [VoicemailTranscriptSegment(text: "Call back and confirm.", confidence: 0.94)]
+            )
+            : nil
+        let item = VoicemailItem(
+            id: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB",
+            date: created,
+            modifiedAt: created,
+            duration: 18,
+            sender: sender,
+            kind: .carrier,
+            mailbox: .inbox,
+            unread: true,
+            hasTranscript: true,
+            hasAudio: true,
+            transcriptSnippet: includeSnippet ? "Call back and confirm." : nil,
+            fileType: view == .full ? "amr" : nil,
+            mimeType: view == .full ? "audio/amr" : nil,
+            callId: view == .full ? "11111111-2222-4333-8444-555555555555" : nil,
+            recipient: view == .full ? "+14155550100" : nil,
+            transcriptionStatus: view == .full ? 4 : nil,
+            transcriptType: view == .full ? "transcript" : nil,
+            transcript: inline
+        )
+        let extras = PhoneOutcomeExtras(stoppedEarly: includeSnippet)
+        let page = SmithPage(extras: extras, results: [item])
+        return String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8) ?? ""
+    }
+
+    static func voicemailTranscriptResponse(view: OutputView) throws -> String {
+        let item = VoicemailTranscriptItem(
+            id: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB",
+            text: "Call back and confirm.",
+            characters: 22,
+            confidence: 0.94,
+            segments: view == .full
+                ? [VoicemailTranscriptSegment(text: "Call back and confirm.", confidence: 0.94)]
+                : nil,
+            segmentsTruncated: view == .full ? true : nil
+        )
+        let page = SmithPage(extras: PhoneOutcomeExtras(), results: [item])
+        return String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8) ?? ""
+    }
+
     static func mailIndexResponse(_ status: MailBodyIndexStatus) throws -> String {
         String(bytes: try SmithRenderer.renderSingleton(status).stdout, encoding: .utf8) ?? ""
     }

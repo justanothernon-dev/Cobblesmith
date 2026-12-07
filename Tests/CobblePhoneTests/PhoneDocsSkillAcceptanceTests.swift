@@ -26,7 +26,8 @@ struct PhoneDocsSkillAcceptanceTests {
         #expect(content.contains("name: phone"))
         for term in [
             "cobble calls", "list", "get", "calls:r", "--direct", "direct_not_allowed",
-            "full_disk_access_required", "calls_store_not_ready", "ambiguous_contact"
+            "full_disk_access_required", "calls_store_not_ready", "ambiguous_contact",
+            "cobble voicemail", "voicemail:r", "--wrap-untrusted", "voicemail_store_not_ready"
         ] {
             #expect(content.contains(term), "Expected skills/phone/SKILL.md to mention \(term)")
         }
@@ -37,6 +38,9 @@ struct PhoneDocsSkillAcceptanceTests {
         let glossary = try String(contentsOf: repoRoot.appendingPathComponent("GLOSSARY.md"), encoding: .utf8)
         #expect(glossary.contains("## Phone"))
         #expect(glossary.contains("**Call**:"))
+        #expect(glossary.contains("**Voicemail**:"))
+        #expect(glossary.contains("**Voicemail Mailbox**:"))
+        #expect(glossary.contains("apple_voicemail"))
         #expect(glossary.contains("Phone, or FaceTime") || glossary.contains("Phone or FaceTime"))
 
         let adrFiles = [
@@ -120,7 +124,9 @@ struct PhoneDocsSkillAcceptanceTests {
             repoRoot.appendingPathComponent("skills/phone/SKILL.md"),
             repoRoot.appendingPathComponent("docs/designs/cobble-phone.md"),
             repoRoot.appendingPathComponent("Sources/cobble/CallsCommand.swift"),
-            repoRoot.appendingPathComponent("Sources/cobble/SchemaDescriptorsCalls.swift")
+            repoRoot.appendingPathComponent("Sources/cobble/SchemaDescriptorsCalls.swift"),
+            repoRoot.appendingPathComponent("Sources/cobble/VoicemailCommand.swift"),
+            repoRoot.appendingPathComponent("Sources/cobble/SchemaDescriptorsVoicemail.swift")
         ]
         for folder in ["Sources/CobblePhone", "Tests/CobblePhoneTests"] {
             let dir = repoRoot.appendingPathComponent(folder, isDirectory: true)

@@ -23,6 +23,7 @@ struct Cobble: CobbleCommand {
             Doctor.self,
             Authorize.self,
             CallsCLI.self,
+            VoicemailCLI.self,
             MailCLI.self,
             Messages.self,
             Transcribe.self,
@@ -58,6 +59,7 @@ struct Cobble: CobbleCommand {
     static func registerBuiltInDomains(in registry: DomainRegistry = .shared) {
         CobbleContactsDomain.register(in: registry)
         CobbleCallsDomain.register(in: registry)
+        CobbleVoicemailDomain.register(in: registry)
         CobbleMailDomain.register(in: registry)
         CobbleCalendarDomain.register(in: registry)
         CobbleRemindersDomain.register(in: registry)

@@ -116,6 +116,15 @@ struct SchemaContractTests {
         #expect(violations.contains { $0.contains("undeclared property") })
     }
 
+    @Test("S-15: The default voicemail list summary schema rejects full-only Voicemail fields")
+    func voicemailListSummaryRejectsFullResponse() async throws {
+        let violations = try await JSONSchemaChecker.violations(
+            response: SchemaFixtures.voicemailResponse(view: .full), command: ["voicemail", "list"]
+        )
+        #expect(!violations.isEmpty)
+        #expect(violations.contains { $0.contains("undeclared property") })
+    }
+
     @Test("The Calendar fixture reports the skipped Calendar and reads it only in full view")
     func calendarFixtureCoversReadAndSkipped() throws {
         let service = SchemaFixtures.calendarService()
