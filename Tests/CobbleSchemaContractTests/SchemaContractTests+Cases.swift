@@ -2,6 +2,7 @@ import CobbleCalendar
 import CobbleContacts
 @testable import CobbleMail
 import CobbleMessages
+import CobblePhone
 import CobblePhotos
 import CobbleReminders
 import Foundation
@@ -175,8 +176,24 @@ extension SchemaContractTests {
             ]])
             return try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
         }
-    ] + contactsCases + remindersCases + transcriptionCases
+    ] + contactsCases + remindersCases + transcriptionCases + callsCases
 }
+
+extension SchemaContractTests {
+    private static var callsCases: [Case] {
+        [
+            Case(schema: ["calls", "list"], view: .summary) { try SchemaFixtures.callsResponse(view: .summary) },
+            Case(schema: ["calls", "list"], view: .full) { try SchemaFixtures.callsResponse(view: .full) },
+            Case(schema: ["calls", "get"], view: .summary) { try SchemaFixtures.callsResponse(view: .summary) },
+            Case(schema: ["calls", "get"], view: .full) { try SchemaFixtures.callsResponse(view: .full) },
+            Case(schema: ["calls", "get"]) { try SchemaFixtures.callsResponse(view: .full) },
+            Case(schema: ["error"]) {
+                let err = PhoneErrors.callsStoreNotReady()
+                let envelope = SmithErrorEnvelope(error: err.payload.withBuildInfo(version: "0.1.0", commit: "dev"))
+                return try #require(String(bytes: try SmithRenderer.renderSingleton(envelope).stdout, encoding: .utf8))
+            }
+        ]
+    }
 
 extension SchemaContractTests {
     private static var transcriptionCases: [Case] {

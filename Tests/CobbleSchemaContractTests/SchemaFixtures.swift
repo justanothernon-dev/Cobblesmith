@@ -1,6 +1,7 @@
 import CobbleCalendar
 @testable import CobbleMail
 import CobbleMessages
+import CobblePhone
 import Foundation
 import SmithCore
 import SmithIdentity
@@ -83,6 +84,47 @@ enum SchemaFixtures {
     static let presentMailIndex = MailBodyIndexStatus(
         present: true, storeVersion: "V10", watermarkRowId: 42, pendingCount: 0
     )
+
+    static func callsResponse(view: OutputView) throws -> String {
+        let callDate = Date(timeIntervalSince1970: 1_796_572_800)
+        let staleDate = Date(timeIntervalSince1970: 1_796_378_400)
+        let participant = PhoneParticipant(
+            handle: "+14155550101",
+            normalizedHandle: view == .full ? "+14155550101" : nil,
+            displayName: "Sample Caller"
+        )
+        let item = CallRecordItem(
+            id: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB",
+            date: callDate,
+            duration: 0,
+            direction: .missed,
+            service: .telephony,
+            media: .audio,
+            participants: [participant],
+            unread: true,
+            hasVoicemail: true,
+            serviceProvider: view == .full ? "com.apple.Telephony" : nil,
+            isoCountryCode: view == .full ? "us" : nil,
+            location: view == .full ? "San Francisco, CA" : nil,
+            originatingDevice: view == .full ? "iPhone" : nil,
+            junkConfidence: view == .full ? 0 : nil,
+            blockedByExtension: view == .full ? "CallFilter" : nil,
+            disconnectedCause: view == .full ? 14 : nil,
+            callTypeRaw: view == .full ? 1 : nil
+        )
+        let page = SmithPage(
+            outcome: SmithOutcome(
+                nextCursor: "eyJ2IjoxLCJ0cyI6ODE4MjY1NjAwLjAsInBrIjo0Mn0",
+                warnings: [
+                    "Local calls store last modified at \(staleDate.ISO8601Format()) (>24h ago); "
+                        + "macOS updates this database asynchronously."
+                ]
+            ),
+            extras: PhoneOutcomeExtras(syncedAt: staleDate),
+            results: [item]
+        )
+        return String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8) ?? ""
+    }
 
     static func mailIndexResponse(_ status: MailBodyIndexStatus) throws -> String {
         String(bytes: try SmithRenderer.renderSingleton(status).stdout, encoding: .utf8) ?? ""
