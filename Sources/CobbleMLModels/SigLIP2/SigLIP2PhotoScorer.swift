@@ -44,14 +44,15 @@ public struct SigLIP2PhotoScorer: Sendable {
         labels: [String],
         threshold: Double = 0.0
     ) async throws -> [PhotoLabelScoreItem] {
-        let labels = PhotoScoreLabels.normalized(labels)
-        guard !labels.isEmpty else {
-            throw SmithError(
-                code: "usage_error", message: "Pass at least one non-empty label to score.", exitCode: .usageError
-            )
-        }
+        let labels = try Self.validated(labels)
         guard !inputs.isEmpty else { return [] }
-        let labelSetHash = PhotoLabelScoreItem.computeLabelSetHash(labels: labels)
+        return try await session(labels: labels, threshold: threshold).scoreBatch(inputs)
+    }
+
+    /// Loads the model once for a run of batches: embeds the label set on the text tower, releases that
+    /// tower, and returns a session whose batches all share the one image tower.
+    public func session(labels: [String], threshold: Double = 0.0) async throws -> SigLIP2ScoringSession {
+        let labels = try Self.validated(labels)
         let loader = try await makeTowerLoader()
         let labelEmbeddings: [[Float]]
         do {
@@ -61,6 +62,43 @@ public struct SigLIP2PhotoScorer: Sendable {
             throw error
         }
         await loader.unloadTextTower()
+        return SigLIP2ScoringSession(
+            loader: loader, labels: labels, labelEmbeddings: labelEmbeddings, threshold: threshold
+        )
+    }
+
+    private static func validated(_ labels: [String]) throws -> [String] {
+        let labels = PhotoScoreLabels.normalized(labels)
+        guard !labels.isEmpty else {
+            throw SmithError(
+                code: "usage_error", message: "Pass at least one non-empty label to score.", exitCode: .usageError
+            )
+        }
+        return labels
+    }
+}
+
+/// A loaded SigLIP 2 model with its label set already embedded. Every `scoreBatch` reuses the same image
+/// tower, which loads on the first batch and stays in memory until the session is released.
+public struct SigLIP2ScoringSession: Sendable {
+    private let loader: any SigLIP2TowerLoader
+    private let labels: [String]
+    private let labelEmbeddings: [[Float]]
+    private let labelSetHash: String
+    private let threshold: Double
+
+    fileprivate init(
+        loader: any SigLIP2TowerLoader, labels: [String], labelEmbeddings: [[Float]], threshold: Double
+    ) {
+        self.loader = loader
+        self.labels = labels
+        self.labelEmbeddings = labelEmbeddings
+        self.labelSetHash = PhotoLabelScoreItem.computeLabelSetHash(labels: labels)
+        self.threshold = threshold
+    }
+
+    public func scoreBatch(_ inputs: [PhotoPreviewScoreInput]) async throws -> [PhotoLabelScoreItem] {
+        guard !inputs.isEmpty else { return [] }
         let raw = try await loader.scoreImages(inputs, labels: labels, labelEmbeddings: labelEmbeddings)
         return raw.filter { $0.score >= threshold }.map { score in
             PhotoLabelScoreItem(
@@ -71,6 +109,25 @@ public struct SigLIP2PhotoScorer: Sendable {
                 modelRevision: loader.modelRevision,
                 labelSetHash: labelSetHash
             )
+        }
+    }
+
+    /// Serves newline-delimited `PhotosScoreRequest` lines until `nextLine` returns `nil`, writing one
+    /// newline-terminated `PhotosScoreBatchReply` line per request. The first failure ends the stream.
+    public func serve(nextLine: () -> String?, write: (Data) throws -> Void) async throws {
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        while let line = nextLine() {
+            guard !line.allSatisfy(\.isWhitespace) else { continue }
+            guard let request = try? decoder.decode(PhotosScoreRequest.self, from: Data(line.utf8)) else {
+                throw SmithError(
+                    code: "invalid_score_request",
+                    message: "Expected one JSON object with an inputs array of preview files per line.",
+                    exitCode: .usageError
+                )
+            }
+            let reply = PhotosScoreBatchReply(results: try await scoreBatch(request.inputs))
+            try write(try encoder.encode(reply) + Data("\n".utf8))
         }
     }
 }

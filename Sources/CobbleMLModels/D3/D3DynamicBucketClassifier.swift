@@ -143,6 +143,10 @@ public actor D3DynamicBucketRuntime {
 
     public nonisolated let modelRevision: String
     public nonisolated let idleTimeout: Duration
+    private let maxIdleBuckets: Int
+    private var users: [D3BucketID: Int] = [:]
+    /// Oldest first. Contains only buckets whose last user has finished.
+    private var idleOrder: [D3BucketID] = []
     private let now: @Sendable () -> ContinuousClock.Instant
     private let loadBucket: @Sendable (D3BucketID) async throws -> any D3BucketInstance
     private var loaded: [D3BucketID: LoadedBucket] = [:]
@@ -156,11 +160,13 @@ public actor D3DynamicBucketRuntime {
     public init(
         modelRevision: String = "31d0a53b",
         idleTimeout: Duration = .seconds(300),
+        maxIdleBuckets: Int = 1,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         loadBucket: @escaping @Sendable (D3BucketID) async throws -> any D3BucketInstance
     ) {
         self.modelRevision = modelRevision
         self.idleTimeout = idleTimeout
+        self.maxIdleBuckets = max(0, maxIdleBuckets)
         self.now = now
         self.loadBucket = loadBucket
     }
@@ -169,26 +175,65 @@ public actor D3DynamicBucketRuntime {
         Set(loaded.keys)
     }
 
-    /// Drops every bucket that has not been used for `idleTimeout`.
-    public func evictExpiredBuckets() {
+    public var bucketIdleTimes: [D3BucketID: Duration] {
         let current = now()
-        let expired = loaded.filter { current - $0.value.lastUsed >= idleTimeout }
-            .keys.sorted { $0.rawValue < $1.rawValue }
-        guard !expired.isEmpty else { return }
-        let signposter = CobbleMLModels.signposter("d3")
-        let interval = signposter.beginInterval("bucket-evict")
-        for bucketID in expired {
-            loaded[bucketID] = nil
-            CobbleMLModels.logger("d3").info("Evicted idle bucket \(bucketID.rawValue, privacy: .public)")
-        }
-        signposter.endInterval("bucket-evict", interval)
+        return Dictionary(uniqueKeysWithValues: loaded.map { id, entry in
+            (id, users[id] == nil ? current - entry.lastUsed : .zero)
+        })
     }
 
-    /// The bucket, loaded now if it is not in memory, marked as just used.
-    public func bucket(_ bucketID: D3BucketID) async throws -> any D3BucketInstance {
+    public func evictExpiredBuckets() {
+        let current = now()
+        for id in idleOrder where loaded[id].map({ current - $0.lastUsed >= idleTimeout }) == true {
+            evict(id)
+        }
+    }
+
+    private func evict(_ id: D3BucketID) {
+        let signposter = CobbleMLModels.signposter("d3")
+        let interval = signposter.beginInterval("bucket-evict", id: signposter.makeSignpostID())
+        defer { signposter.endInterval("bucket-evict", interval) }
+        idleOrder.removeAll { $0 == id }
+        loaded[id] = nil
+        CobbleMLModels.logger("d3").info("Evicted idle bucket \(id.rawValue, privacy: .public)")
+    }
+
+    /// Holds a lease across loading and prediction, including every suspension and throwing exit.
+    public func withBucket<T: Sendable>(
+        _ id: D3BucketID, perform: @Sendable (any D3BucketInstance) async throws -> T
+    ) async throws -> T {
         evictExpiredBuckets()
+        users[id, default: 0] += 1
+        idleOrder.removeAll { $0 == id }
+        defer { release(id) }
+        return try await perform(instance(for: id))
+    }
+
+    private func release(_ id: D3BucketID) {
+        guard let count = users[id] else { return }
+        if count > 1 {
+            users[id] = count - 1
+            return
+        }
+        users[id] = nil
+        guard loaded[id] != nil else { return }
+        loaded[id]?.lastUsed = now()
+        idleOrder.append(id)
+        trimIdlePeers(of: id, to: maxIdleBuckets)
+    }
+
+    private func trimIdlePeers(of id: D3BucketID, to limit: Int) {
+        let peers = idleOrder.filter { $0.isTextBucket == id.isTextBucket }
+        for oldest in peers.dropLast(limit) { evict(oldest) }
+    }
+
+    /// Loads and returns a bucket. Predictions use a scoped lease instead.
+    public func bucket(_ bucketID: D3BucketID) async throws -> any D3BucketInstance {
+        try await withBucket(bucketID) { $0 }
+    }
+
+    private func instance(for bucketID: D3BucketID) async throws -> any D3BucketInstance {
         if let cached = loaded[bucketID] {
-            loaded[bucketID]?.lastUsed = now()
             return cached.instance
         }
         let load = pending[bucketID] ?? startLoad(bucketID)
@@ -196,7 +241,6 @@ public actor D3DynamicBucketRuntime {
             let instance = try await load.value()
             if pending[bucketID] === load { pending[bucketID] = nil }
             if let cached = loaded[bucketID] {
-                loaded[bucketID]?.lastUsed = now()
                 return cached.instance
             }
             loaded[bucketID] = LoadedBucket(instance: instance, lastUsed: now())
@@ -210,10 +254,8 @@ public actor D3DynamicBucketRuntime {
 
     /// Answers one question from the smallest text bucket that holds its prompt.
     public func classify(_ input: D3BucketInput) async throws -> ClassifyResult {
-        evictExpiredBuckets()
         let bucketID = try D3BucketID.textBucket(forTokens: input.tokenCount)
-        let instance = try await bucket(bucketID)
-        let probabilities = try await instance.evaluate(input)
+        let probabilities = try await withBucket(bucketID) { try await $0.evaluate(input) }
         return Self.result(
             kind: input.kind, optionKeys: input.optionKeys, probabilities: probabilities,
             bucket: bucketID, modelRevision: modelRevision
@@ -254,6 +296,8 @@ public actor D3DynamicBucketRuntime {
     }
 
     private func startLoad(_ bucketID: D3BucketID) -> CoalescedLoad<any D3BucketInstance> {
+        // Release an idle peer before Core ML allocates its replacement.
+        trimIdlePeers(of: bucketID, to: max(0, maxIdleBuckets - 1))
         let loader = loadBucket
         let load = CoalescedLoad<any D3BucketInstance> {
             let signposter = CobbleMLModels.signposter("d3")
@@ -269,6 +313,18 @@ public actor D3DynamicBucketRuntime {
 }
 
 public extension D3DynamicBucketRuntime {
+    /// Maximum idle buckets of each kind. Zero releases each bucket after its final use.
+    static func maxIdleBuckets(configuredIn config: SmithConfig) throws -> Int {
+        struct Settings: Decodable { let d3MaxIdleBuckets: Int? }
+        guard let data = config.domainConfigs["ml"] else { return 1 }
+        guard let settings = try? JSONDecoder().decode(Settings.self, from: data),
+              (settings.d3MaxIdleBuckets ?? 1) >= 0 else {
+            throw SmithError(code: "invalid_config", message: "ml.d3MaxIdleBuckets needs a nonnegative integer.",
+                             exitCode: .usageError)
+        }
+        return settings.d3MaxIdleBuckets ?? 1
+    }
+
     /// `ml.d3BucketIdleTimeout` from the user's config, such as `"5m"`; `"never"` keeps buckets loaded until
     /// the process exits. An unset value means five minutes; an unparseable one fails with `invalid_config`.
     static func idleTimeout(

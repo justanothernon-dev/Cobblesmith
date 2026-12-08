@@ -61,6 +61,7 @@ struct SearchCLI: ParsableCommand {
         var before: String?
         @Flag(help: "Skip automatic incremental catch-up when the Semantic Index is older than 15 minutes.")
         var noSync = false
+        @Flag(help: "Rerank top hydrated hits with Decision 3.0 mini.") var rerank = false
         @Argument(help: "What to look for, in plain words.") var query: String
 
         func validate() throws {
@@ -88,6 +89,7 @@ struct SearchCLI: ParsableCommand {
                         requestedDomains: requestedDomains, account: account, scopeToken: scopeToken, now: now
                     )
                 }
+                let reranker = rerank ? try Self.reranker() : nil
                 let sources = SearchHostSources()
                 let service = SemanticIndexQueryService(
                     embedQuery: { try await MLBridge.embedTexts([$0]) },
@@ -102,8 +104,15 @@ struct SearchCLI: ParsableCommand {
                     limit: limit,
                     scopeToken: scopeToken,
                     now: Date(),
-                    staleAfterHours: try SearchSettings.staleAfterHours()
+                    staleAfterHours: try SearchSettings.staleAfterHours(),
+                    reranker: reranker
                 ))
+            }
+        }
+
+        private static func reranker() throws -> SearchReranker {
+            SearchReranker(timeout: .seconds(try SearchSettings.rerankTimeoutSeconds())) {
+                try await MLBridge.classifyYesNo(question: $0, texts: $1)
             }
         }
 
@@ -302,6 +311,7 @@ enum SearchSettings {
     private struct Settings: Decodable {
         let searchStaleAfterHours: Int?
         let searchAutoSyncAfterMinutes: Int?
+        let searchRerankTimeoutSeconds: Int?
         let searchExcludeConversations: [String]?
     }
 
@@ -315,6 +325,13 @@ enum SearchSettings {
         let configured = try (config ?? SmithConfigLoader.load())
             .domainConfig(Settings.self, for: "ml")?.searchStaleAfterHours
         guard let configured, configured > 0 else { return SemanticIndexDatabase.defaultStaleAfterHours }
+        return configured
+    }
+
+    static func rerankTimeoutSeconds(config: SmithConfig? = nil) throws -> Int {
+        let configured = try (config ?? SmithConfigLoader.load())
+            .domainConfig(Settings.self, for: "ml")?.searchRerankTimeoutSeconds
+        guard let configured, configured > 0 else { return SearchReranker.defaultTimeoutSeconds }
         return configured
     }
 

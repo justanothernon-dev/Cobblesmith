@@ -1,0 +1,168 @@
+import Darwin
+import Foundation
+import SmithCore
+import SmithMLContract
+import Subprocess
+import System
+
+/// The one `cobble-ml score-photos --stream` child of a `cobble photos score` run. Each batch is one JSON
+/// line down its stdin and one JSON line back, so SigLIP 2 loads once for the whole run. The child and
+/// the batch directory in use are registered for signal cleanup, and `run` returns only once the child has
+/// exited, whether the run finished, failed, or was cancelled.
+final class PhotosScoreStreamChild: @unchecked Sendable {
+    /// How long a finished run waits for the child to exit by itself after its stdin closes.
+    static let completionGrace: Duration = .seconds(5)
+    /// How long the child gets after SIGTERM before SIGKILL.
+    static let terminateGrace: Duration = .seconds(2)
+
+    private typealias Lines = SubprocessOutputSequence.StringSequence<UTF8>.AsyncIterator
+
+    private let writer: StandardInputWriter
+    private let terminate: @Sendable () async -> Void
+    private let lock = NSLock()
+    private var lines: Lines
+    private var activeDirectory: URL?
+
+    private init(writer: StandardInputWriter, lines: Lines, terminate: @escaping @Sendable () async -> Void) {
+        self.writer = writer
+        self.lines = lines
+        self.terminate = terminate
+    }
+
+    /// Starts the child, hands it to `body`, then closes its stdin and waits `completionGrace` for it to
+    /// exit before SIGTERM and SIGKILL. When `body` throws, the child is terminated at once.
+    static func run<Value: Sendable>(
+        executableURL: URL, arguments: [String], body: (PhotosScoreStreamChild) async throws -> Value
+    ) async throws -> Value {
+        let teardown = [TeardownStep.gracefulShutDown(allowedDurationToNextStep: terminateGrace)]
+        var options = PlatformOptions()
+        options.teardownSequence = teardown
+        let finished = try await launchFailureTranslated(executableURL) {
+            try await Subprocess.run(
+                .path(FilePath(executableURL.path)), arguments: Arguments(arguments), platformOptions: options,
+                input: .inputWriter, output: .sequence, error: .currentStandardError
+            ) { execution -> Result<Value, any Error> in
+                let pid = execution.processIdentifier.value
+                let child = PhotosScoreStreamChild(
+                    writer: execution.standardInputWriter,
+                    lines: execution.standardOutput
+                        .strings(separatedBy: .unicodeScalarSequence(["\n"]), bufferingPolicy: .unbounded)
+                        .makeAsyncIterator(),
+                    terminate: { await execution.teardown(using: teardown) }
+                )
+                // Both set after the launch so the child inherits neither ignored disposition. A child
+                // that died early must fail the next write, not kill cobble with SIGPIPE.
+                let previousPipeHandler = signal(SIGPIPE, SIG_IGN)
+                let token = SmithSignalCleanup.register {
+                    kill(pid, SIGKILL)
+                    child.removeActiveDirectory()
+                }
+                defer {
+                    SmithSignalCleanup.unregister(token)
+                    signal(SIGPIPE, previousPipeHandler)
+                }
+                do {
+                    let value = try await body(child)
+                    _ = await child.closeAndDrain()
+                    return .success(value)
+                } catch {
+                    await child.terminate()
+                    return .failure(error)
+                }
+            }
+        }
+        do {
+            return try finished.closureResult.get()
+        } catch let failure as ChildFailure {
+            throw failure.reported(status: finished.terminationStatus)
+        }
+    }
+
+    /// Names the batch directory a signal must remove; the batch runner removes it in every other case.
+    func setActiveDirectory(_ directory: URL) {
+        lock.withLock { activeDirectory = directory }
+    }
+
+    /// Sends one batch and returns its Label Scores, or throws what the child printed instead.
+    func score(_ request: PhotosScoreRequest) async throws -> [PhotoLabelScoreItem] {
+        let line = try JSONEncoder().encode(request) + Data("\n".utf8)
+        let wrote = (try? await writer.write(Array(line))) != nil
+        let reply = wrote ? await nextLine() : nil
+        if let reply, let decoded = try? JSONDecoder().decode(PhotosScoreBatchReply.self, from: Data(reply.utf8)) {
+            return decoded.results
+        }
+        try Task.checkCancellation()
+        let printed = ([reply].compactMap { $0 } + (await closeAndDrain())).joined(separator: "\n")
+        throw ChildFailure(stdout: Data(printed.utf8))
+    }
+
+    private func nextLine() async -> String? {
+        var iterator = lines
+        defer { lines = iterator }
+        return try? await iterator.next()
+    }
+
+    /// Closes the child's stdin and reads its remaining stdout until it exits, terminating it if that
+    /// takes longer than `completionGrace`.
+    private func closeAndDrain() async -> [String] {
+        try? await writer.finish()
+        let terminate = terminate
+        return await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                guard (try? await Task.sleep(for: Self.completionGrace)) != nil else { return }
+                await terminate()
+            }
+            var rest: [String] = []
+            while let line = await nextLine() { rest.append(line) }
+            group.cancelAll()
+            return rest
+        }
+    }
+
+    private func removeActiveDirectory() {
+        if let directory = lock.withLock({ activeDirectory }) {
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    private static func launchFailureTranslated<Value>(
+        _ executableURL: URL, _ operation: () async throws -> Value
+    ) async throws -> Value {
+        do {
+            return try await operation()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw SmithError(
+                code: "ml_runtime_failed",
+                message: "cobble-ml at \(executableURL.path) could not run its scoring stream.",
+                exitCode: .runtimeOrUncertainFailure
+            )
+        }
+    }
+
+    /// What the child printed in place of a batch's Label Scores.
+    private struct ChildFailure: Error {
+        let stdout: Data
+
+        /// The child's own typed error and exit code, exactly as a one-shot cobble-ml failure comes back.
+        func reported(status: TerminationStatus) -> any Error {
+            if case let .exited(code) = status, code != 0,
+               SmithError.reported(stdout: stdout, exitCode: code) != nil {
+                return PhotosScoreForwardedReply(
+                    result: PermissionHostOneShotResult(exitCode: code, stdout: stdout, stderr: Data())
+                )
+            }
+            return SmithError(
+                code: "ml_runtime_failed",
+                message: "cobble-ml stopped before returning Label Scores for a batch.",
+                exitCode: .runtimeOrUncertainFailure
+            )
+        }
+    }
+}
+
+/// A reply that is not a success, returned to the caller exactly as it came back.
+struct PhotosScoreForwardedReply: Error {
+    let result: PermissionHostOneShotResult
+}

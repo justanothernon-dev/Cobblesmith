@@ -38,7 +38,8 @@ package struct SemanticIndexQueryService: Sendable {
         scopeDocument: ScopeFileDocument? = nil,
         registry: DomainRegistry = .shared,
         now: Date = Date(),
-        staleAfterHours: Int = SemanticIndexDatabase.defaultStaleAfterHours
+        staleAfterHours: Int = SemanticIndexDatabase.defaultStaleAfterHours,
+        reranker: SearchReranker? = nil
     ) async throws -> SmithPage<EmptyOutcomeExtras, SearchResultItem> {
         guard limit > 0 else {
             throw SmithError(code: "invalid_limit", message: "Pass a positive --limit.", exitCode: .usageError)
@@ -81,11 +82,12 @@ package struct SemanticIndexQueryService: Sendable {
         let ranked = try rankedCandidates(
             filter, space: activeSpace, since: since, before: before, queryVector: queryVector
         )
-        let results = try await liveResults(ranked, limit: limit)
+        let (results, rerankWarning) = try await topResults(ranked, query: query, limit: limit, reranker: reranker)
         let status = try SemanticIndexDatabase.inspectStatus(
             at: databaseURL, now: now, staleAfterHours: staleAfterHours, scope: slices
         )
-        return SmithPage(outcome: SmithOutcome(warnings: status.warning.map { [$0] }), results: results)
+        let warnings = [status.warning, rerankWarning].compactMap { $0 }
+        return SmithPage(outcome: SmithOutcome(warnings: warnings.isEmpty ? nil : warnings), results: results)
     }
 
     static let defaultAccountScope = "default"
@@ -97,6 +99,18 @@ package struct SemanticIndexQueryService: Sendable {
         remediation: "Run cobble search index sync.",
         retrySafe: true
     )
+
+    private func topResults(
+        _ ranked: [SemanticHydrationCandidate], query: String, limit: Int, reranker: SearchReranker?
+    ) async throws -> (results: [SearchResultItem], warning: String?) {
+        guard let reranker else { return (try await liveResults(ranked, limit: limit), nil) }
+        let judgeLimit = SearchReranker.candidateLimit(for: limit)
+        let window = try await liveResults(ranked, limit: max(limit, judgeLimit))
+        let judged = Array(window.prefix(judgeLimit))
+        let tail = window.count > judgeLimit ? Array(window.dropFirst(judgeLimit)) : []
+        let reranked = await reranker.rerank(judged, query: query)
+        return (Array((reranked.results + tail).prefix(limit)), reranked.warning)
+    }
 
     private func liveResults(
         _ candidates: [SemanticHydrationCandidate], limit: Int

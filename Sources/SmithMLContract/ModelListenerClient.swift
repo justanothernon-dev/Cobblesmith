@@ -11,11 +11,15 @@ public struct ModelListenerClient: Sendable {
     private let session: URLSession
 
     public init(baseURL: URL = ModelListenerEndpoint.defaultBaseURL) {
-        self.baseURL = baseURL
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = [:]
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: configuration)
+        self.init(baseURL: baseURL, session: URLSession(configuration: configuration))
+    }
+
+    init(baseURL: URL, session: URLSession) {
+        self.baseURL = baseURL
+        self.session = session
     }
 
     /// The listener's `/health` reply, or `nil` when it does not answer in time. Connecting wakes a dormant
@@ -210,4 +214,70 @@ public struct EmbeddingsTransport: Sendable {
         }
         return try await client.embed(texts: texts)
     }
+}
+
+public extension ModelListenerClient {
+    /// Sends a flat request so an invalid single item retains its normal fatal CLI error.
+    func classify(_ item: ClassifyBatchItem, relativeTo cwd: String, offline: Bool = false) async throws
+        -> ClassifyResult {
+        let body = try ListenerClassifyInput.encode(item, id: nil, relativeTo: cwd, offline: offline)
+        guard body.count <= ListenerClassifyInput.maxRequestBytes else { throw ListenerClassifyInput.tooLarge }
+        return try await classifyReply(body, count: 1, as: ClassifyResult.self)[0]
+    }
+
+    /// Reads images one at a time and sends bounded requests. Locally unreadable items keep their places
+    /// alongside the results from the listener.
+    func classify(_ lines: [ClassifyBatchLine], relativeTo cwd: String, offline: Bool = false) async throws
+        -> [ClassifyBatchResultItem] {
+        var results = [ClassifyBatchResultItem?](repeating: nil, count: lines.count)
+        var chunk = ListenerClassifyChunk(offline: offline)
+
+        func flush(_ chunk: ListenerClassifyChunk) async throws {
+            guard !chunk.indices.isEmpty else { return }
+            let reply = try await classifyReply(
+                chunk.payload, count: chunk.indices.count, as: ClassifyBatchResultItem.self
+            )
+            for (index, answer) in zip(chunk.indices, reply) { results[index] = answer }
+        }
+
+        for (index, line) in lines.enumerated() {
+            let bytes: Data
+            let hasImage: Bool
+            do {
+                let item = try line.item.get()
+                hasImage = item.imagePath != nil
+                bytes = try ListenerClassifyInput.encode(item, id: line.id, relativeTo: cwd)
+            } catch {
+                results[index] = ClassifyBatchResultItem(id: line.id, error: error)
+                continue
+            }
+            if !chunk.fits(bytes: bytes.count, image: hasImage) {
+                try await flush(chunk)
+                chunk = ListenerClassifyChunk(offline: offline)
+            }
+            guard chunk.fits(bytes: bytes.count, image: hasImage) else {
+                results[index] = ClassifyBatchResultItem(id: line.id, error: ListenerClassifyInput.tooLarge)
+                continue
+            }
+            chunk.append(bytes, at: index, image: hasImage)
+        }
+        try await flush(chunk)
+        return results.compactMap { $0 }
+    }
+
+    private func classifyReply<Item: Decodable>(
+        _ payload: Data, count: Int, as _: Item.Type
+    ) async throws -> [Item] {
+        let reply = try await send(path: "v1/classify", body: payload, timeout: 3_600)
+        guard reply.status == 200,
+              let page = try? JSONDecoder().decode(ListenerClassifyPage<Item>.self, from: reply.body),
+              page.results.count == count else {
+            throw Self.failure(reply, fallback: "The Model Listener returned an incomplete classification reply.")
+        }
+        return page.results
+    }
+}
+
+private struct ListenerClassifyPage<Item: Decodable>: Decodable {
+    let results: [Item]
 }

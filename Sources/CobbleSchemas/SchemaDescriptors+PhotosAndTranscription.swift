@@ -55,6 +55,9 @@ extension SchemaCatalog {
             "searchAutoSyncAfterMinutes": SchemaBuilder.integer(
                 "Minutes after the last sync before cobble search runs an incremental sync (default 15; 0 disables)."
             ),
+            "searchRerankTimeoutSeconds": SchemaBuilder.integer(
+                "Seconds cobble search --rerank waits for the classifier before keeping vector order (default 30)."
+            ),
             "searchExcludeConversations": SchemaBuilder.array(
                 items: SchemaBuilder.string("A Conversation ID, or the Handle of a one-to-one Conversation."),
                 description: "Conversations left out of the Semantic Index, such as agent threads. Self-chats are "
@@ -69,13 +72,18 @@ extension SchemaCatalog {
             SchemaBuilder.listResponse(
                 id: "search",
                 title: "cobble search Output",
-                description: "Semantic Index matches, best first, each read live from its Apple app.",
+                description: "Semantic Index matches, best first, each read live from its Apple app. "
+                    + "Top-level warnings report a stale index or a skipped --rerank.",
                 item: SchemaBuilder.object(
                     properties: [
                         "domain": SchemaBuilder.string(enumValues: SearchDomainKind.allCases.map(\.rawValue)),
                         "account": SchemaBuilder.string("Account the item belongs to, such as a Mail Account alias."),
                         "id": SchemaBuilder.string("The item's ID in its own domain."),
                         "score": SchemaBuilder.number("Similarity to the query; higher is closer."),
+                        "rerankScore": SchemaBuilder.number(
+                            "Probability (0 to 1) that the item answers the query. Present only when --rerank "
+                                + "succeeded, and results are then ordered by it."
+                        ),
                         "spanStart": SchemaBuilder.string("ISO-8601 start of the matched time slice, when sliced."),
                         "spanEnd": SchemaBuilder.string("ISO-8601 end of the matched time slice, when sliced."),
                         "item": SchemaBuilder.anyObject()
@@ -157,15 +165,24 @@ extension SchemaCatalog {
         )
     }
 
-    /// The one-answer page `cobble classify` forwards from `cobble-ml`.
+    /// The page `cobble classify` forwards from `cobble-ml`: one answer, or one `ClassifyBatchResultItem` per
+    /// `--jsonl` line.
     private static func classifySchema() -> JSONValue {
         let kinds = ClassifySchemaKind.allCases.map(\.rawValue)
         return SchemaBuilder.listResponse(
             id: "classify",
             title: "cobble classify Output",
-            description: "Decision 3.0 mini answer: each option's probability and the most probable option.",
-            item: SchemaBuilder.object(
+            description: "Decision 3.0 mini answers: each option's probability and the most probable option. "
+                + "A --jsonl run lists one item per line in input order, each with either the answer or an error.",
+            item: answerOrError(SchemaBuilder.object(
                 properties: [
+                    "id": SchemaBuilder.string("--jsonl only: the line's id."),
+                    "error": SchemaBuilder.object(
+                        properties: ["code": SchemaBuilder.string(), "message": SchemaBuilder.string()],
+                        required: ["code", "message"],
+                        description: "--jsonl only: why this line has no answer; the answer fields are then absent.",
+                        additionalProperties: .bool(false)
+                    ),
                     "kind": SchemaBuilder.string(enumValues: kinds),
                     "winner": SchemaBuilder.string("The most probable option key."),
                     "probability": SchemaBuilder.number("The winner's probability."),
@@ -179,10 +196,20 @@ extension SchemaCatalog {
                     ),
                     "modelRevision": SchemaBuilder.string("Short pinned revision of the model.")
                 ],
-                required: ["kind", "probabilities", "bucket", "modelRevision"],
                 additionalProperties: .bool(false)
-            )
+            ))
         )
+    }
+
+    /// A classify item holds either the whole answer or an error.
+    private static func answerOrError(_ item: JSONValue) -> JSONValue {
+        guard case .object(var node) = item else { return item }
+        let answer = ["kind", "probabilities", "bucket", "modelRevision"]
+        node["anyOf"] = .array([
+            .object(["required": .array(answer.map(JSONValue.string))]),
+            .object(["required": .array([.string("error")])])
+        ])
+        return .object(node)
     }
 
     /// The one-receipt page `cobble speak` prints once the audio file is written.

@@ -68,10 +68,65 @@ struct MLBridge: Sendable {
     }
 
     /// Runs one `cobble-ml` subcommand to completion and returns its output and exit code unchanged.
-    func forward(_ arguments: [String]) async throws -> PermissionHostOneShotResult {
+    func forward(_ arguments: [String], stdinData: Data? = nil) async throws -> PermissionHostOneShotResult {
         // Long recordings and first-time model compiles run far past ordinary subprocess deadlines.
-        let result = try await run(arguments, timeout: .seconds(12 * 60 * 60))
+        let result = try await run(arguments, stdinData: stdinData, timeout: .seconds(12 * 60 * 60))
         return PermissionHostOneShotResult(exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr)
+    }
+
+    static func classify(_ contract: ClassifyContractOptions) async throws -> PermissionHostOneShotResult {
+        let cwd = FileManager.default.currentDirectoryPath
+        func resolve(_ path: String) -> String { SmithPaths.resolvePath(path, relativeTo: cwd) }
+        let input = try contract.jsonl.map { try ClassifyBatchInput.read(path: $0 == "-" ? "-" : resolve($0)) }
+        let lines = try input.map { try ClassifyBatchInput.parse($0, defaults: contract) }
+        guard let client = try await ModelListenerClient.verified(
+            baseURL: listenerBaseURL(), expectedCommit: SmithCore.buildCommit
+        ) else {
+            let arguments = contract.forwardedArguments(resolvePath: resolve)
+            return try await verified().forward(["classify"] + arguments, stdinData: input)
+        }
+
+        if let lines {
+            let items = try await client.classify(lines, relativeTo: cwd, offline: contract.offline)
+            return try SmithRenderer.renderList(SmithPage(results: items, hasBatchPartialFailure: items.contains {
+                $0.error != nil
+            }))
+        }
+        let text = try contract.text ?? contract.textFile.map { try readUTF8TextFile(atPath: resolve($0)) } ?? ""
+        let item = ClassifyBatchItem(options: try contract.optionSet(), question: contract.question,
+                                     text: text, imagePath: contract.image)
+        let answer = try await client.classify(item, relativeTo: cwd, offline: contract.offline)
+        return try SmithRenderer.renderList(SmithPage(results: [answer]))
+    }
+
+    /// Asks one yes-or-no `question` about each of `texts` in a single batch, answering in input order: on the
+    /// Model Listener's warm model, or a one-shot `cobble-ml classify --jsonl`. It never downloads a model.
+    static func classifyYesNo(question: String, texts: [String]) async throws -> [ClassifyBatchResultItem] {
+        if let client = try await ModelListenerClient.verified(
+            baseURL: listenerBaseURL(), expectedCommit: SmithCore.buildCommit
+        ) {
+            let options = try ClassifyOptionSet.parse(nil, kind: .noul)
+            let lines = texts.map {
+                let item = ClassifyBatchItem(options: options, question: question, text: $0)
+                return ClassifyBatchLine(id: nil, item: .success(item))
+            }
+            return try await client.classify(lines, relativeTo: "/", offline: true)
+        }
+        let input = try texts.map { try JSONEncoder().encode(["text": $0]) }.joined(separator: Data("\n".utf8))
+        let result = try await verified().forward(
+            ["classify", "--schema", "noul", "--question", question, "--jsonl", "-", "--offline"],
+            stdinData: Data(input)
+        )
+        // Exit 5 still carries a page, with the failed lines' errors inline.
+        struct ClassifyFallbackPage: Decodable { let results: [ClassifyBatchResultItem] }
+        if let page = try? JSONDecoder().decode(ClassifyFallbackPage.self, from: result.stdout) {
+            return page.results
+        }
+        throw SmithError.reported(stdout: result.stdout, exitCode: result.exitCode) ?? SmithError(
+            code: "ml_runtime_failed",
+            message: "cobble-ml returned no classifications (exit \(result.exitCode)).",
+            exitCode: .runtimeOrUncertainFailure
+        )
     }
 
     /// Embeds `texts` exactly as given. An installed Model Listener serves them from its warm model;

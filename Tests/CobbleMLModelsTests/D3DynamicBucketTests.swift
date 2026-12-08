@@ -16,6 +16,7 @@ struct D3DynamicBucketTests {
         let runtime = D3DynamicBucketRuntime(
             modelRevision: "31d0a53b",
             idleTimeout: .seconds(300),
+            maxIdleBuckets: 2,
             now: { clock.now },
             loadBucket: { bucketID in
                 loadHistory.record(bucketID)
