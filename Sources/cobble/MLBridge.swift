@@ -74,15 +74,20 @@ struct MLBridge: Sendable {
         return PermissionHostOneShotResult(exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr)
     }
 
-    static func classify(_ contract: ClassifyContractOptions) async throws -> PermissionHostOneShotResult {
+    static func classify<Input>(
+        _ contract: ClassifyOptions<Input>, batchInput: Data? = nil
+    ) async throws -> PermissionHostOneShotResult {
         let cwd = FileManager.default.currentDirectoryPath
         func resolve(_ path: String) -> String { SmithPaths.resolvePath(path, relativeTo: cwd) }
-        let input = try contract.jsonl.map { try ClassifyBatchInput.read(path: $0 == "-" ? "-" : resolve($0)) }
+        let input = try batchInput ?? contract.jsonl.map {
+            try ClassifyBatchInput.read(path: $0 == "-" ? "-" : resolve($0))
+        }
         let lines = try input.map { try ClassifyBatchInput.parse($0, defaults: contract) }
         guard let client = try await ModelListenerClient.verified(
             baseURL: listenerBaseURL(), expectedCommit: SmithCore.buildCommit
         ) else {
-            let arguments = contract.forwardedArguments(resolvePath: resolve)
+            var arguments = contract.forwardedArguments(resolvePath: resolve)
+            if batchInput != nil { arguments += ["--jsonl", "-"] }
             return try await verified().forward(["classify"] + arguments, stdinData: input)
         }
 
@@ -117,6 +122,10 @@ struct MLBridge: Sendable {
             ["classify", "--schema", "noul", "--question", question, "--jsonl", "-", "--offline"],
             stdinData: Data(input)
         )
+        return try batchClassifications(from: result)
+    }
+
+    static func batchClassifications(from result: PermissionHostOneShotResult) throws -> [ClassifyBatchResultItem] {
         // Exit 5 still carries a page, with the failed lines' errors inline.
         struct ClassifyFallbackPage: Decodable { let results: [ClassifyBatchResultItem] }
         if let page = try? JSONDecoder().decode(ClassifyFallbackPage.self, from: result.stdout) {

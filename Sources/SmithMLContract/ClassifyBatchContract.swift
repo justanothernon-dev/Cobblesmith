@@ -111,7 +111,9 @@ public enum ClassifyBatchInput {
 
     /// Splits `data` into lines, skipping blank ones. Input that is empty, over `maxItems`, or holds a line
     /// that is not a JSON object fails as a whole; a bad field fails only its own line.
-    public static func parse(_ data: Data, defaults: ClassifyContractOptions) throws -> [ClassifyBatchLine] {
+    public static func parse<Input>(
+        _ data: Data, defaults: ClassifyOptions<Input>
+    ) throws -> [ClassifyBatchLine] {
         guard let contents = String(data: data, encoding: .utf8) else { throw usage("--jsonl input is not UTF-8.") }
         // Split on the newline scalar: "\r\n" is one Character, and JSON may hold U+2028 inside a string.
         let lines = contents.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)

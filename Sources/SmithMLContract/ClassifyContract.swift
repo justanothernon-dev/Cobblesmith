@@ -152,8 +152,22 @@ public struct ClassifyOptionSet: Sendable, Equatable {
     }
 }
 
-/// The flags `cobble classify` and `cobble-ml classify` share, so the two never drift.
-public struct ClassifyContractOptions: ParsableArguments {
+/// Additional input supplied by the calling executable, if any.
+public protocol ClassifyInputOptions: ParsableArguments {
+    var selectedInputOption: String? { get }
+}
+
+public struct LocalClassifyInput: ClassifyInputOptions {
+    public init() {}
+    public var selectedInputOption: String? { nil }
+}
+
+public typealias ClassifyContractOptions = ClassifyOptions<LocalClassifyInput>
+
+/// Shared classification flags. Only the caller can supply a Photos input.
+public struct ClassifyOptions<Input: ClassifyInputOptions>: ParsableArguments {
+    @OptionGroup public var input: Input
+
     @Option(help: "Question shape: choice, noul (yes or no), or score (ordered levels).")
     public var schema: ClassifySchemaKind?
 
@@ -192,6 +206,9 @@ public struct ClassifyContractOptions: ParsableArguments {
     public init() {}
 
     public func validate() throws {
+        if let option = input.selectedInputOption, text != nil || textFile != nil || image != nil || jsonl != nil {
+            throw ValidationError("Pass \(option) without --text, --text-file, --image, or --jsonl.")
+        }
         if jsonl != nil {
             if text != nil || textFile != nil || image != nil {
                 throw ValidationError("Pass --jsonl without --text, --text-file, or --image.")
@@ -206,7 +223,7 @@ public struct ClassifyContractOptions: ParsableArguments {
         if text != nil, textFile != nil {
             throw ValidationError("Pass either --text or --text-file, not both.")
         }
-        if text == nil, textFile == nil, image == nil {
+        if input.selectedInputOption == nil, text == nil, textFile == nil, image == nil {
             throw ValidationError("Pass --text, --text-file, or --image.")
         }
         try validateOptions()

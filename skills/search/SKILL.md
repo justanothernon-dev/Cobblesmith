@@ -34,6 +34,10 @@ cobble search "dentist receipt" --since 1y --limit 10
 cobble search "airport pickup" --domain messages,calendar --since 2026-01-01 --before 2026-04-01
 ```
 
+Preview adding Photos hits to an existing user Album with
+`cobble search "train receipt" --domain photos | cobble photos album add "Receipts Review" --stdin --dry-run`.
+See the [photos skill](../photos/SKILL.md) for Album review and batch edits.
+
 ## Writing high-signal queries
 
 - **Phrase queries like the text you want back.** Meaning search returns text that reads like the query, so write concrete words the record would contain rather than a label for them: `"thinking of you, when can I see you"` finds more than `"<name> flirting"`. Leave the Mac owner's name out, because their own lines are stored as `Me` and a name pulls in chats where other people greet them.

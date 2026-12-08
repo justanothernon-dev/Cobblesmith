@@ -41,11 +41,14 @@ extension PhotosCLI {
         )
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute {
-            .write(to: CobblePhotosDomain.descriptor, dryRun: dryRun, rendered)
-                .runningLocally(when: requiresLocalValidation)
+            let write = CommandRoute.write(to: CobblePhotosDomain.descriptor, dryRun: dryRun, rendered)
+            if requiresLocalValidation { return write.runningLocally(when: true) }
+            return editInput.jsonl == nil ? batchInput.handingOff(write) : editInput.handingOff(write)
         }
         @OptionGroup var selection: LibraryOption
-        @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var ids: [String]
+        @OptionGroup var batchInput: PhotosBatchInput
+        @OptionGroup var editInput: PhotosBatchEditInput
+        @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var ids: [String] = []
         @Option(help: "Unsupported in PhotoKit; use --caption instead.") var title: String?
         @Flag(inversion: .prefixedNo, help: "Set or clear favorite status.") var favorite: Bool?
         @Flag(inversion: .prefixedNo, help: "Set or clear hidden status.") var hidden: Bool?
@@ -63,13 +66,35 @@ extension PhotosCLI {
 
         var requiresLocalValidation: Bool { title != nil }
 
+        private var hasSharedEdits: Bool {
+            [title, creationDate, location, caption].contains { $0 != nil }
+                || favorite != nil || hidden != nil || rating != nil
+                || clearLocation || clearCaption || clearKeywords || !addKeywords.isEmpty || !removeKeywords.isEmpty
+        }
+
+        func validate() throws {
+            guard editInput.isRequested else { return try batchInput.validate(positional: ids) }
+            let otherInput = !ids.isEmpty || batchInput.readsStdin || batchInput.idsFrom != nil || hasSharedEdits
+            guard !otherInput, editInput.jsonl == nil || editInput.batchJson == nil else {
+                throw ValidationError(
+                    "--jsonl carries each Media Asset's ID and edits; pass no other IDs, ID input, or edit flags."
+                )
+            }
+        }
+
         func rendered(
             executionMode: DoctorExecutionMode,
             environment: any SystemEnvironment,
             host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
+            if editInput.isRequested {
+                return try renderPage(await PhotosService().editAssetsBatch(
+                    editInput.resolve(host: host), dryRun: dryRun, libraryPath: selection.path(host)
+                ))
+            }
+            let batch = try batchInput.resolve(positional: ids, host: host)
             let output = try await PhotosService().editAssets(PhotosEditRequest(
-                ids: ids,
+                ids: batch.ids,
                 title: title,
                 favorite: favorite,
                 hidden: hidden,
@@ -85,7 +110,7 @@ extension PhotosCLI {
                 dryRun: dryRun,
                 libraryPath: selection.path(host)
             ))
-            return try renderPage(output)
+            return try renderPage(batch.annotating(output))
         }
     }
 
@@ -120,20 +145,28 @@ struct PhotosAlbumCreate: CobbleCommand {
 struct PhotosAlbumAdd: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "add", abstract: "Add Media Assets to a user Album.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .write(to: CobblePhotosDomain.descriptor, dryRun: dryRun, rendered) }
+    var route: CommandRoute {
+        batchInput.handingOff(.write(to: CobblePhotosDomain.descriptor, dryRun: dryRun, rendered))
+    }
     @OptionGroup var selection: PhotosCLI.LibraryOption
+    @OptionGroup var batchInput: PhotosBatchInput
     @Argument(help: "Target user Album UUID, path, or title.") var album: String
-    @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var assetIDs: [String]
+    @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var assetIDs: [String] = []
     @Flag(help: "Preview membership additions without writing.") var dryRun = false
+
+    func validate() throws {
+        try batchInput.validate(positional: assetIDs)
+    }
 
     func rendered(
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment,
         host: WarmHostInvocation?
     ) async throws -> PermissionHostOneShotResult {
-        try photosResponse(await PhotosService().addAlbumMembers(
-            album: album, assetIDs: assetIDs, dryRun: dryRun, libraryPath: selection.path(host)
-        ))
+        let batch = try batchInput.resolve(positional: assetIDs, host: host)
+        return try photosResponse(batch.annotating(await PhotosService().addAlbumMembers(
+            album: album, assetIDs: batch.ids, dryRun: dryRun, libraryPath: selection.path(host)
+        )))
     }
 }
 
@@ -143,19 +176,27 @@ struct PhotosAlbumRemove: CobbleCommand {
         abstract: "Remove Media Asset links from a user Album without deleting them from the library."
     )
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .write(to: CobblePhotosDomain.descriptor, dryRun: dryRun, rendered) }
+    var route: CommandRoute {
+        batchInput.handingOff(.write(to: CobblePhotosDomain.descriptor, dryRun: dryRun, rendered))
+    }
     @OptionGroup var selection: PhotosCLI.LibraryOption
+    @OptionGroup var batchInput: PhotosBatchInput
     @Argument(help: "Target user Album UUID, path, or title.") var album: String
-    @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var assetIDs: [String]
+    @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var assetIDs: [String] = []
     @Flag(help: "Preview membership removals without writing.") var dryRun = false
+
+    func validate() throws {
+        try batchInput.validate(positional: assetIDs)
+    }
 
     func rendered(
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment,
         host: WarmHostInvocation?
     ) async throws -> PermissionHostOneShotResult {
-        try photosResponse(await PhotosService().removeAlbumMembers(
-            album: album, assetIDs: assetIDs, dryRun: dryRun, libraryPath: selection.path(host)
-        ))
+        let batch = try batchInput.resolve(positional: assetIDs, host: host)
+        return try photosResponse(batch.annotating(await PhotosService().removeAlbumMembers(
+            album: album, assetIDs: batch.ids, dryRun: dryRun, libraryPath: selection.path(host)
+        )))
     }
 }
