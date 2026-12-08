@@ -18,7 +18,7 @@ struct Send: CobbleCommand {
     var route: CommandRoute { .messagesWrite(self, flags, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var guards: MessageContentGuards
-    @Argument(help: "Conversation GUID, Handle or Contact Card name.") var target: String?
+    @Argument(help: "Conversation GUID, Handle, Contact Card name or group title.") var target: String?
     @Option(name: .customLong("to"), help: "Conversation target.") var namedTarget: String?
     @Option(name: .customLong("text"), help: "Text item. Repeat for additional items.") var texts: [String] = []
     @Option(help: "File to send before the texts.") var file: String?

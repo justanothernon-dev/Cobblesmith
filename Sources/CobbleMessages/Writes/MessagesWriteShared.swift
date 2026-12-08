@@ -47,6 +47,11 @@ enum MessagesWriteShared {
         guard !query.isEmpty else { throw targetNotFound() }
         if let exact = try await readEngine.lookupConversation(query) { return exact.id }
         if query.contains(";") { throw targetNotFound() }
+        if let titled = try await MessagesTargetMatching.resolveTitle(
+            query, engine: readEngine, contactResolver: contactResolver
+        ) {
+            return titled.id
+        }
         if let resolved = try await resolveByHandlesOrName(
             query, readEngine: readEngine, contactResolver: contactResolver
         ) {

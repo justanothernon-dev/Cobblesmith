@@ -56,6 +56,11 @@ extension MessagesReadService {
         if query.split(separator: ";", maxSplits: 2).count == 3 {
             throw Self.conversationNotFound
         }
+        if let titled = try await MessagesTargetMatching.resolveTitle(
+            query, engine: engine, contactResolver: contactResolver
+        ) {
+            return Target(conversation: titled, handles: [])
+        }
         let handles: Set<String>
         do {
             handles = try targetHandles(query)

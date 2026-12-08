@@ -190,7 +190,6 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
     public func storageGuid(for message: EngineMessageSnapshot) -> String {
         messageGUID(fromID: message.id)
     }
-
     public func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] {
         if extendedHistory {
             return try await fetchBoundedMessages(
@@ -258,7 +257,8 @@ extension LiveBeeperMessagesEngine {
                 isMarkedUnread: meta.isMarkedUnread,
                 lastActivityIsReactionOnly: meta.isReactionOnly,
                 participants: snap.participants,
-                loadError: snap.loadError
+                loadError: snap.loadError,
+                lastSpeakerIsSelf: meta.lastSpeakerIsSelf
             )
         }
     }
