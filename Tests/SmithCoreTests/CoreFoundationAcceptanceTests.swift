@@ -24,11 +24,12 @@ struct CoreFoundationAcceptanceTests {
         )
         #expect(phoneNumberKit != nil)
         #expect(phoneNumberKit == (try PackagePins.resolvedVersion(identity: "phonenumberkit", repoRoot: repoRoot)))
-        #expect(manifest.contains("SwiftLintBuildToolPlugin"))
+        #expect(!manifest.contains("SwiftLintBuildToolPlugin"))
 
         let ciURL = repoRoot.appendingPathComponent(".github/workflows/ci.yml")
         let ciWorkflow = try String(contentsOf: ciURL, encoding: .utf8)
         #expect(ciWorkflow.contains("runs-on: xcode-27"))
+        #expect(ciWorkflow.contains("swiftlint lint --strict"))
 
         let coreTargetBlock = try PackageManifestParser.extractTargetBlock(named: "SmithCore", from: manifest)
         #expect(!coreTargetBlock.contains("PhoneNumberKit"))

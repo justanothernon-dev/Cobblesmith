@@ -2,7 +2,7 @@
 
 Swift project.
 
-- `swift build` lints through the SwiftLint build plugin (errors fail the build). Before reporting a Swift change done, run `swift build`, `swift test` and `swiftlint --strict`; CI runs the same three on macOS.
+- Before reporting a Swift change done, run `swift build`, `swift test`, and `swiftlint lint --strict`; CI runs the same checks on macOS with the standalone `swiftlint` binary (`.agents/checks.json` runs `swiftlint --strict --quiet` locally after Swift edits).
 - Read `CODING_STANDARDS.md` and `GLOSSARY.md` before changing Swift code, CLI contracts, or Shipped Skills.
 - `.agents/checks.json` names the post-edit Swift build and lint checks; keep them at zero errors.
 - This repository is public. Keep personal data, credentials and private notes out of every commit. Cobblesmith is a Swift-first redesign around reliable upstream packages and native Apple frameworks; earlier private scripts serve only as a behaviour reference, and all test fixtures use invented data.

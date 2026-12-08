@@ -272,9 +272,22 @@ struct LocalTranscriptionAcceptanceTests {
 
     private func targetSection(named targetName: String, in manifest: String) throws -> String {
         let start = try #require(manifest.range(of: "name: \"\(targetName)\""))
-        let tail = manifest[start.lowerBound...]
-        let end = tail.range(of: "plugins: lint")
-        return end.map { String(tail[..<$0.upperBound]) } ?? String(tail)
+        let openIndex = try #require(manifest[..<start.lowerBound].lastIndex(of: "("))
+        var depth = 0
+        var cursor = openIndex
+        while cursor < manifest.endIndex {
+            let char = manifest[cursor]
+            if char == "(" {
+                depth += 1
+            } else if char == ")" {
+                depth -= 1
+                if depth == 0 {
+                    return String(manifest[openIndex...cursor])
+                }
+            }
+            cursor = manifest.index(after: cursor)
+        }
+        return String(manifest[openIndex...])
     }
 
     private func encodeFirstResult(_ item: TranscriptionResultItem) throws -> [String: Any] {

@@ -272,9 +272,7 @@ Build, test, and lint from the repository root on macOS:
 ```bash
 swift build
 swift test
-swiftlint --strict
-# or without a globally installed swiftlint:
-# swift package plugin --allow-writing-to-package-directory swiftlint --strict
+swiftlint lint --strict
 ```
 
 Optional local Xcode agent skills (`swiftui-specialist`, `swiftui-whats-new-27`, `device-interaction`, `modernize-tests`, `xctrace`) are intentionally excluded from git under Apple's Xcode license; export them locally on macOS with `xcrun agent skills export --output-dir <dir>` and copy any you want into `.agents/skills/` (with symlinks in `.claude/skills/`).

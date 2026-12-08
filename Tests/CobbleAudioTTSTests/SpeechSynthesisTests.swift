@@ -17,6 +17,7 @@ struct SpeechSynthesisTests {
     #if MLAudioTTS
     @Test("With MLAudioTTS, an offline request speaks from the cache or reports model_not_cached")
     func offlineSpeechNeverDownloads() async throws {
+        #expect(AudioRuntimeCapabilities.traits.contains("MLAudioTTS"))
         let service = SpeechSynthesisService()
         do {
             let speech = try await service.synthesize(SpeechSynthesisRequest(text: "Hello.", offline: true))
@@ -33,6 +34,7 @@ struct SpeechSynthesisTests {
     #else
     @Test("Without MLAudioTTS, speech and tts warming report capability_not_built and name the trait")
     func absentTraitIsReported() async throws {
+        #expect(!AudioRuntimeCapabilities.traits.contains("MLAudioTTS"))
         let service = SpeechSynthesisService()
         await #expect { try await service.synthesize(SpeechSynthesisRequest(text: "Hello.")) } throws: { error in
             let failure = error as? SmithError

@@ -4,35 +4,253 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
-  build:
+  classify:
+    name: Classify CI lanes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      is_draft: ${{ steps.lanes.outputs.is_draft }}
+      run_swift: ${{ steps.lanes.outputs.run_swift }}
+      run_all_traits: ${{ steps.lanes.outputs.run_all_traits }}
+    steps:
+      - name: Determine required lanes
+        id: lanes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "is_draft=false" >> "$GITHUB_OUTPUT"
+            echo "run_swift=true" >> "$GITHUB_OUTPUT"
+            echo "run_all_traits=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$IS_DRAFT" = "true" ]; then
+            echo "is_draft=true" >> "$GITHUB_OUTPUT"
+            echo "run_swift=false" >> "$GITHUB_OUTPUT"
+            echo "run_all_traits=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "is_draft=false" >> "$GITHUB_OUTPUT"
+
+          if ! files="$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')"; then
+            echo "::warning::Failed to list PR files; defaulting to full CI."
+            echo "run_swift=true" >> "$GITHUB_OUTPUT"
+            echo "run_all_traits=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          file_count="$(wc -l <<< "$files" | tr -d ' ')"
+          if [ -z "$files" ] || [ "$file_count" -ge 3000 ]; then
+            echo "::warning::PR file list empty or at GitHub 3,000-file cap (${file_count}); defaulting to full CI."
+            echo "run_swift=true" >> "$GITHUB_OUTPUT"
+            echo "run_all_traits=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Only skip Swift builds when every changed or renamed path is outside Swift sources,
+          # manifests, workflows, and docs/skills read by Swift acceptance tests.
+          safe_skip_re='^(\.github/workflows/markdown-lint\.yml|\.markdownlint-cli2\.jsonc|\.github/PULL_REQUEST_TEMPLATE\.md|\.github/ISSUE_TEMPLATE/.*|\.github/CODEOWNERS|SECURITY\.md|CONTRIBUTING\.md|LICENSE|docs/assets/.*)$'
+          if grep -qvE "$safe_skip_re" <<< "$files"; then
+            echo "run_swift=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_swift=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          ml_traits_re='^(Package\.swift|Package\.resolved|\.github/workflows/ci\.yml|\.swiftlint\.yml|Sources/SmithCore/.*|Sources/SmithMLContract/.*|Sources/CobbleMLModels/.*|Sources/CobbleAudioRuntime/.*|Sources/CobbleModelListener/.*|Sources/cobble-ml/.*|Tests/CobbleAudioTTSTests/.*|Tests/CobbleAudioRuntimeTests/.*|Tests/CobbleMLModelsTests/.*|Tests/CobbleModelListenerTests/.*|Tests/CobbleMLBoundaryTests/.*)$'
+          if grep -qE "$ml_traits_re" <<< "$files"; then
+            echo "run_all_traits=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_all_traits=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  swift-build-test:
+    name: Swift lint, build, and test
+    needs: classify
+    if: needs.classify.outputs.is_draft == 'false' && needs.classify.outputs.run_swift == 'true'
     runs-on: xcode-27
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - name: Build cobble (SwiftLint plugin runs here)
-        run: swift build --product cobble
-      - name: cobble links no ML or HTTP server code
+
+      - name: Compute toolchain fingerprint
+        id: toolchain
         run: |
-          cobble_bin="$(swift build --product cobble --show-bin-path)/cobble"
-          if nm -gU "$cobble_bin" | grep -E "FluidAudio|CoreML|NIOCore|NIOPosix|Hummingbird"; then
+          swift --version
+          swift_hash="$(swift --version | shasum -a 256 | awk '{print substr($1, 1, 12)}')"
+          echo "swift_hash=${swift_hash}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore standalone SwiftLint binary
+        id: swiftlint-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/swiftlint/0.65.1
+          key: swiftlint-macos-0.65.1
+
+      - name: Lint with standalone SwiftLint (warnings fail)
+        run: |
+          set -euo pipefail
+          lint_dir="$HOME/.cache/swiftlint/0.65.1"
+          lint_bin="$lint_dir/swiftlint"
+          if [ ! -x "$lint_bin" ]; then
+            mkdir -p "$lint_dir"
+            tmp_zip="$(mktemp /tmp/swiftlint.XXXXXX)"
+            trap 'rm -f "$tmp_zip"' EXIT
+            curl -fsSL "https://github.com/realm/SwiftLint/releases/download/0.65.1/portable_swiftlint.zip" -o "$tmp_zip"
+            echo "c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0  $tmp_zip" | shasum -a 256 -c -
+            unzip -qo "$tmp_zip" swiftlint -d "$lint_dir"
+            chmod +x "$lint_bin"
+          fi
+          export PATH="$lint_dir:$PATH"
+          swiftlint lint --strict --reporter github-actions-logging
+
+      - name: Save standalone SwiftLint binary
+        if: steps.swiftlint-cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/swiftlint/0.65.1
+          key: swiftlint-macos-0.65.1
+
+      - name: Restore SwiftPM build cache
+        id: swiftpm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: swiftpm-default-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            swiftpm-default-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-
+
+      - name: Build cobble, cobble-ml, and tests
+        run: swift build --build-tests --disable-index-store --force-resolved-versions
+
+      - name: Verify cobble links no ML or HTTP server code
+        run: |
+          set -euo pipefail
+          bin_dir="$(swift build --disable-index-store --show-bin-path)"
+          cobble_bin="$bin_dir/cobble"
+          test -x "$cobble_bin"
+          test -x "$bin_dir/cobble-ml"
+          nm_out="$(nm -gU "$cobble_bin")"
+          if grep -E "FluidAudio|CoreML|NIOCore|NIOPosix|Hummingbird" <<< "$nm_out"; then
             echo "::error::cobble exports ML or SwiftNIO symbols"
             exit 1
           fi
-          if otool -L "$cobble_bin" | grep -E "CoreML\.framework|Metal\.framework"; then
+          otool_out="$(otool -L "$cobble_bin")"
+          if grep -E "CoreML\.framework|Metal\.framework" <<< "$otool_out"; then
             echo "::error::cobble dynamically links CoreML or Metal"
             exit 1
           fi
+
       - name: Test
-        run: swift test
-      - name: Lint through the package plugin, warnings fail
-        run: swift package plugin --allow-writing-to-package-directory swiftlint --strict --reporter github-actions-logging
+        run: swift test --skip-build --disable-xctest --disable-index-store
+
+      - name: Report cache footprint
+        if: steps.swiftpm-cache.outputs.cache-hit != 'true'
+        run: du -sh .build .build/* 2>/dev/null || true
+
+      - name: Save SwiftPM build cache
+        if: steps.swiftpm-cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+        uses: actions/cache/save@v6
+        with:
+          path: .build
+          key: swiftpm-default-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-${{ hashFiles('Package.resolved') }}
 
   all-traits:
+    name: All-traits MLAudioTTS check
+    needs: classify
+    if: needs.classify.outputs.is_draft == 'false' && needs.classify.outputs.run_all_traits == 'true'
     runs-on: xcode-27
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+
+      - name: Compute toolchain fingerprint
+        id: toolchain
+        run: |
+          swift --version
+          swift_hash="$(swift --version | shasum -a 256 | awk '{print substr($1, 1, 12)}')"
+          echo "swift_hash=${swift_hash}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore MLAudioTTS SwiftPM cache
+        id: tts-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: swiftpm-mlaudiotts-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            swiftpm-mlaudiotts-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-
+
       - name: Build cobble-ml with text-to-speech
-        run: swift build --product cobble-ml --traits MLAudioTTS
+        run: swift build --product cobble-ml --traits MLAudioTTS --disable-index-store --force-resolved-versions
+
       - name: Test with text-to-speech
-        run: swift test --traits MLAudioTTS
+        run: |
+          set -euo pipefail
+          swift test --traits MLAudioTTS --test-product CobbleAudioTTSTests --disable-xctest --disable-index-store --force-resolved-versions 2>&1 | tee /tmp/tts-tests.log
+          if ! grep -Eq "With MLAudioTTS.*passed" /tmp/tts-tests.log; then
+            echo "::error::Expected MLAudioTTS-enabled speech test to run and pass"
+            exit 1
+          fi
+
+      - name: Report MLAudioTTS cache footprint
+        if: steps.tts-cache.outputs.cache-hit != 'true'
+        run: du -sh .build .build/* 2>/dev/null || true
+
+      - name: Save MLAudioTTS SwiftPM cache
+        if: steps.tts-cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+        uses: actions/cache/save@v6
+        with:
+          path: .build
+          key: swiftpm-mlaudiotts-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-${{ hashFiles('Package.resolved') }}
+
+  build:
+    name: build
+    needs: [classify, swift-build-test, all-traits]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce required CI result
+        env:
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+          IS_DRAFT: ${{ needs.classify.outputs.is_draft }}
+          RUN_SWIFT: ${{ needs.classify.outputs.run_swift }}
+          RUN_ALL_TRAITS: ${{ needs.classify.outputs.run_all_traits }}
+          SWIFT_RESULT: ${{ needs.swift-build-test.result }}
+          ALL_TRAITS_RESULT: ${{ needs.all-traits.result }}
+        run: |
+          set -euo pipefail
+          if [ "$CLASSIFY_RESULT" != "success" ]; then
+            echo "::error::Lane classification failed ($CLASSIFY_RESULT)."
+            exit 1
+          fi
+          if [ "$IS_DRAFT" != "false" ]; then
+            echo "::notice::Draft pull request — mark Ready for review to run macOS CI checks."
+            exit 1
+          fi
+          if [ "$RUN_SWIFT" != "false" ] && [ "$SWIFT_RESULT" != "success" ]; then
+            echo "::error::Swift build and test lane did not succeed ($SWIFT_RESULT)."
+            exit 1
+          fi
+          if [ "$RUN_ALL_TRAITS" != "false" ] && [ "$ALL_TRAITS_RESULT" != "success" ]; then
+            echo "::error::All-traits MLAudioTTS lane did not succeed ($ALL_TRAITS_RESULT)."
+            exit 1
+          fi
+          echo "CI gate passed (run_swift=$RUN_SWIFT, run_all_traits=$RUN_ALL_TRAITS)."

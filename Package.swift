@@ -2,10 +2,6 @@
 
 import PackageDescription
 
-let lint: [Target.PluginUsage] = [
-    .plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")
-]
-
 // Diarization is always on. FluidAudio's copyleft `TTS` trait is on only under this package's opt-in
 // `MLAudioTTS` trait, and only `CobbleAudioRuntime` (linked by `cobble-ml`, never `cobble`) uses FluidAudio.
 let fluidAudioTraits: Set<Package.Dependency.Trait> = [
@@ -16,29 +12,25 @@ let targets: [Target] = [
     .target(
         name: "SmithSQLite",
         dependencies: ["SmithCore"],
-        linkerSettings: [.linkedLibrary("sqlite3")],
-        plugins: lint
+        linkerSettings: [.linkedLibrary("sqlite3")]
     ),
     .target(
         name: "SmithCore",
-        dependencies: [],
-        plugins: lint
+        dependencies: []
     ),
     .target(
         name: "SmithIdentity",
         dependencies: [
             "SmithCore",
             .product(name: "PhoneNumberKit", package: "PhoneNumberKit")
-        ],
-        plugins: lint
+        ]
     ),
     .target(
         name: "SmithSubprocess",
         dependencies: [
             "SmithCore",
             .product(name: "Subprocess", package: "swift-subprocess")
-        ],
-        plugins: lint
+        ]
     ),
     .target(
         name: "CobbleMail",
@@ -46,8 +38,7 @@ let targets: [Target] = [
         linkerSettings: [
             .linkedLibrary("sqlite3"),
             .linkedFramework("Security")
-        ],
-        plugins: lint
+        ]
     ),
     .target(
         name: "CobbleMessages",
@@ -57,8 +48,7 @@ let targets: [Target] = [
             "SmithIdentity",
             .product(name: "IMessage", package: "platform-imessage"),
             .product(name: "PlatformSDK", package: "platform-imessage")
-        ],
-        plugins: lint
+        ]
     ),
     // Zero-ML contract shared by `cobble` and `cobble-ml`: transcription DTOs, option groups and exporters.
     .target(
@@ -66,8 +56,7 @@ let targets: [Target] = [
         dependencies: [
             "SmithCore",
             .product(name: "ArgumentParser", package: "swift-argument-parser")
-        ],
-        plugins: lint
+        ]
     ),
     .target(
         name: "CobbleVoiceMemos",
@@ -75,19 +64,16 @@ let targets: [Target] = [
             "SmithCore",
             "SmithMLContract",
             .product(name: "TSRP", package: "TSRP")
-        ],
-        plugins: lint
+        ]
     ),
     .target(
         name: "CobbleSemanticIndex",
-        dependencies: ["SmithCore", "SmithSQLite", "SmithMLContract"],
-        plugins: lint
+        dependencies: ["SmithCore", "SmithSQLite", "SmithMLContract"]
     ),
     // Everything below this line links only into `cobble-ml`, never into `cobble` or the Permission Host.
     .target(
         name: "CobbleMLModels",
-        dependencies: ["SmithCore", "SmithMLContract"],
-        plugins: lint
+        dependencies: ["SmithCore", "SmithMLContract"]
     ),
     .target(
         name: "CobbleAudioRuntime",
@@ -95,8 +81,7 @@ let targets: [Target] = [
             "SmithCore",
             "SmithMLContract",
             .product(name: "FluidAudio", package: "FluidAudio")
-        ],
-        plugins: lint
+        ]
     ),
     .target(
         name: "CobbleModelListener",
@@ -107,18 +92,15 @@ let targets: [Target] = [
             "CobbleAudioRuntime",
             .product(name: "Hummingbird", package: "hummingbird"),
             .product(name: "MultipartKit", package: "multipart-kit")
-        ],
-        plugins: lint
+        ]
     ),
     .target(
         name: "CobbleCalendar",
-        dependencies: ["SmithCore", "SmithIdentity"],
-        plugins: lint
+        dependencies: ["SmithCore", "SmithIdentity"]
     ),
     .target(
         name: "CobbleContacts",
-        dependencies: ["SmithCore", "SmithIdentity"],
-        plugins: lint
+        dependencies: ["SmithCore", "SmithIdentity"]
     ),
     .target(
         name: "CReminderKit",
@@ -132,8 +114,7 @@ let targets: [Target] = [
         linkerSettings: [
             .linkedFramework("MapKit"), .linkedFramework("CoreLocation"),
             .linkedFramework("AppKit"), .linkedFramework("ImageIO")
-        ],
-        plugins: lint
+        ]
     ),
     .target(
         name: "CobbleReminders",
@@ -147,19 +128,16 @@ let targets: [Target] = [
             .linkedFramework("EventKit"),
             .linkedFramework("MapKit"),
             .linkedFramework("CoreLocation")
-        ],
-        plugins: lint
+        ]
     ),
     .target(
         name: "CobblePhotos",
-        dependencies: ["SmithCore", "SmithSQLite", "SmithSubprocess"],
-        plugins: lint
+        dependencies: ["SmithCore", "SmithSQLite", "SmithSubprocess"]
     ),
     .target(
         name: "SmithVision",
         dependencies: ["SmithCore"],
-        linkerSettings: [.linkedFramework("Vision")],
-        plugins: lint
+        linkerSettings: [.linkedFramework("Vision")]
     ),
     .target(
         name: "CNotesScriptingBridge",
@@ -184,22 +162,19 @@ let targets: [Target] = [
             .linkedLibrary("z"),
             .linkedFramework("AppKit"),
             .linkedFramework("ApplicationServices")
-        ],
-        plugins: lint
+        ]
     ),
     .target(
         name: "CobblePhone",
         dependencies: ["SmithCore", "SmithSQLite", "SmithIdentity"],
-        linkerSettings: [.linkedLibrary("sqlite3")],
-        plugins: lint
+        linkerSettings: [.linkedLibrary("sqlite3")]
     ),
     .target(
         name: "CobbleScreen", dependencies: ["SmithCore", "SmithVision"],
         linkerSettings: [
             .linkedFramework("ScreenCaptureKit"), .linkedFramework("CoreGraphics"), .linkedFramework("AVFoundation"),
             .linkedFramework("ImageIO"), .linkedFramework("UniformTypeIdentifiers")
-        ],
-        plugins: lint
+        ]
     ),
     .executableTarget(
         name: "cobble",
@@ -208,8 +183,7 @@ let targets: [Target] = [
             "SmithMLContract", "CobbleVoiceMemos", "CobbleSemanticIndex", "CobbleCalendar", "CobbleContacts",
             "CobbleReminders", "CobbleMaps", "CobblePhotos", "CobbleNotes", "CobblePhone", "CobbleScreen",
             .product(name: "ArgumentParser", package: "swift-argument-parser")
-        ],
-        plugins: lint
+        ]
     ),
     .executableTarget(
         name: "cobble-ml",
@@ -220,98 +194,86 @@ let targets: [Target] = [
             "CobbleAudioRuntime",
             "CobbleModelListener",
             .product(name: "ArgumentParser", package: "swift-argument-parser")
-        ],
-        plugins: lint
+        ]
     ),
     .target(
         name: "SmithTestSupport",
         dependencies: ["SmithCore", "SmithIdentity", "SmithMLContract", "CobbleCalendar", "CobbleVoiceMemos"],
-        path: "Tests/SmithTestSupport",
-        plugins: lint
+        path: "Tests/SmithTestSupport"
     ),
     .testTarget(
         name: "SmithSQLiteTests",
-        dependencies: ["SmithSQLite", "SmithCore", "SmithTestSupport"],
-        plugins: lint
+        dependencies: ["SmithSQLite", "SmithCore", "SmithTestSupport"]
     ),
     .testTarget(
         name: "SmithIdentityTests",
-        dependencies: ["SmithIdentity", "SmithTestSupport"],
-        plugins: lint
+        dependencies: ["SmithIdentity", "SmithTestSupport"]
     ),
     .testTarget(
         name: "SmithCoreTests",
-        dependencies: ["SmithCore", "SmithSubprocess", "SmithTestSupport"],
-        plugins: lint
+        dependencies: ["SmithCore", "SmithSubprocess", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleMessagesTests",
-        dependencies: ["CobbleMessages", "SmithCore", "SmithIdentity", "SmithTestSupport"],
-        plugins: lint
+        dependencies: ["CobbleMessages", "SmithCore", "SmithIdentity", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleMLBoundaryTests",
-        dependencies: ["SmithCore", "SmithTestSupport"],
-        plugins: lint
+        dependencies: ["SmithCore", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleVoiceMemosTests",
-        dependencies: ["SmithCore", "SmithMLContract", "CobbleVoiceMemos", "SmithTestSupport"],
-        plugins: lint
+        dependencies: ["SmithCore", "SmithMLContract", "CobbleVoiceMemos", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleAudioRuntimeTests",
         dependencies: [
             "SmithCore", "SmithMLContract", "CobbleAudioRuntime", "CobbleVoiceMemos", "SmithTestSupport"
-        ],
-        plugins: lint
+        ]
+    ),
+    .testTarget(
+        name: "CobbleAudioTTSTests",
+        dependencies: ["SmithCore", "SmithMLContract", "CobbleAudioRuntime"]
     ),
     .testTarget(
         name: "CobbleMLModelsTests",
-        dependencies: ["SmithCore", "SmithMLContract", "CobbleMLModels", "SmithTestSupport"],
-        plugins: lint
+        dependencies: ["SmithCore", "SmithMLContract", "CobbleMLModels", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleModelListenerTests",
         dependencies: [
             "SmithCore", "SmithMLContract", "CobbleMLModels", "CobbleAudioRuntime",
             "CobbleModelListener", "SmithTestSupport"
-        ],
-        plugins: lint
+        ]
     ),
     .testTarget(
-        name: "CobbleSemanticIndexTests", dependencies: [
+        name: "CobbleSemanticIndexTests",
+        dependencies: [
             "cobble", "SmithCore", "SmithSQLite", "SmithMLContract", "CobbleSemanticIndex", "SmithTestSupport"
-        ], plugins: lint
+        ]
     ),
     .testTarget(
         name: "CobbleCalendarTests",
-        dependencies: ["SmithCore", "SmithIdentity", "CobbleCalendar", "SmithTestSupport"],
-        plugins: lint
+        dependencies: ["SmithCore", "SmithIdentity", "CobbleCalendar", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleContactsTests",
-        dependencies: ["SmithCore", "SmithIdentity", "CobbleContacts", "SmithTestSupport"],
-        plugins: lint
+        dependencies: ["SmithCore", "SmithIdentity", "CobbleContacts", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleRemindersTests",
-        dependencies: ["SmithCore", "SmithIdentity", "CobbleReminders", "CReminderKit", "SmithTestSupport"],
-        plugins: lint
+        dependencies: ["SmithCore", "SmithIdentity", "CobbleReminders", "CReminderKit", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobblePhotosTests",
-        dependencies: ["SmithCore", "SmithMLContract", "CobblePhotos", "SmithTestSupport"],
-        plugins: lint
+        dependencies: ["SmithCore", "SmithMLContract", "CobblePhotos", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleMapsTests",
-        dependencies: ["CobbleMaps", "SmithCore", "SmithTestSupport"],
-        plugins: lint
+        dependencies: ["CobbleMaps", "SmithCore", "SmithTestSupport"]
     ),
     .testTarget(
-        name: "CobbleScreenTests", dependencies: ["CobbleScreen", "SmithCore", "SmithVision", "SmithTestSupport"],
-        plugins: lint
+        name: "CobbleScreenTests", dependencies: ["CobbleScreen", "SmithCore", "SmithVision", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleSchemaContractTests",
@@ -320,33 +282,28 @@ let targets: [Target] = [
             "CobbleMaps", "CobbleMessages", "CobbleNotes", "CobblePhone", "CobblePhotos", "CobbleReminders",
             "CobbleScreen", "SmithTestSupport"
         ],
-        exclude: ["Fixtures"],
-        plugins: lint
+        exclude: ["Fixtures"]
     ),
     .testTarget(
         name: "CobblePhoneTests",
         dependencies: [
             "CobblePhone", "SmithCore", "SmithSQLite", "SmithIdentity", "SmithMLContract", "SmithTestSupport"
         ],
-        linkerSettings: [.linkedLibrary("sqlite3")],
-        plugins: lint
+        linkerSettings: [.linkedLibrary("sqlite3")]
     ),
     .testTarget(
         name: "CobbleMailTests",
         dependencies: ["CobbleMail", "SmithIdentity", "SmithCore", "SmithSQLite", "SmithTestSupport"],
-        linkerSettings: [.linkedLibrary("sqlite3")],
-        plugins: lint
+        linkerSettings: [.linkedLibrary("sqlite3")]
     ),
     .testTarget(
         name: "SmithVisionTests",
-        dependencies: ["SmithVision", "SmithCore"],
-        plugins: lint
+        dependencies: ["SmithVision", "SmithCore"]
     ),
     .testTarget(
         name: "CobbleNotesTests",
         dependencies: ["CobbleNotes", "SmithCore", "SmithSQLite", "SmithVision", "SmithTestSupport"],
-        linkerSettings: [.linkedLibrary("sqlite3")],
-        plugins: lint
+        linkerSettings: [.linkedLibrary("sqlite3")]
     )
 ]
 
@@ -386,7 +343,6 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.2"),
         .package(url: "https://github.com/PhoneNumberKit/PhoneNumberKit.git", exact: "5.0.15"),
-        .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins.git", from: "0.65.1"),
         .package(url: "https://github.com/beeper/platform-imessage.git", exact: "0.26.3"),
         .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.5", traits: fluidAudioTraits),
                 // Pin 2.18.1 with `traits: []`: Hummingbird enables `ConfigurationSupport` when `CI` is set,
