@@ -1,20 +1,20 @@
 import Foundation
 import SmithCore
 
-struct SchemaTargetDescriptor: Sendable {
-    let id: String
-    let kind: String
-    let title: String
-    let build: @Sendable (OutputView?) -> JSONValue
+package struct SchemaTargetDescriptor: Sendable {
+    package let id: String
+    package let kind: String
+    package let title: String
+    package let build: @Sendable (OutputView?) -> JSONValue
 
-    init(id: String, kind: String, title: String, build: @escaping @Sendable () -> JSONValue) {
+    package init(id: String, kind: String, title: String, build: @escaping @Sendable () -> JSONValue) {
         self.id = id
         self.kind = kind
         self.title = title
         self.build = { _ in build() }
     }
 
-    init(
+    package init(
         id: String,
         kind: String,
         title: String,
@@ -28,7 +28,19 @@ struct SchemaTargetDescriptor: Sendable {
     }
 }
 
-enum SchemaBuilder {
+package enum SchemaDefaultViews {
+    package static let callsList: OutputView = .summary
+    package static let callsGet: OutputView = .full
+    package static let voicemailList: OutputView = .summary
+    package static let voicemailSearch: OutputView = .summary
+    package static let voicemailGet: OutputView = .full
+    package static let voicemailTranscript: OutputView = .full
+    package static let memosFilters: OutputView = .summary
+    package static let memosTranscript: OutputView = .full
+    package static let transcribe: OutputView = .summary
+}
+
+package enum SchemaBuilder {
     static let draft202012 = "https://json-schema.org/draft/2020-12/schema"
     static let baseID = "https://cobblesmith.dev/schemas"
 

@@ -1,5 +1,6 @@
 import ArgumentParser
 import CobblePhone
+import CobbleSchemas
 import CobbleVoiceMemos
 import Foundation
 import SmithCore
@@ -10,7 +11,7 @@ struct Transcribe: CobbleCommand {
         commandName: "transcribe",
         abstract: "Transcribe local media files, a Voice Memo, or a Voicemail on-device."
     )
-    static let defaultView: OutputView = .summary
+    static let defaultView: OutputView = SchemaDefaultViews.transcribe
 
     @Argument(help: "Local AMR, WAV, M4A, QTA, CAF, MP4, or MOV files.")
     var files: [String] = []

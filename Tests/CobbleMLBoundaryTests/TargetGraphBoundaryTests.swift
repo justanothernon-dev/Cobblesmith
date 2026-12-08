@@ -7,6 +7,7 @@ import Testing
 struct TargetGraphBoundaryTests {
     private static let zeroMLRoots: Set<String> = [
         "CobbleMaps",
+        "CobbleSchemas",
         "CobbleScreen",
         "cobble",
         "CobbleVoiceMemos",
@@ -16,6 +17,7 @@ struct TargetGraphBoundaryTests {
 
     private static let requiredTargets: Set<String> = [
         "cobble",
+        "CobbleSchemas",
         "CobbleVoiceMemos",
         "CobbleSemanticIndex",
         "SmithMLContract",
@@ -117,12 +119,7 @@ struct TargetGraphBoundaryTests {
     }
 
     private static func loadPackageTargets() async throws -> [String: [String: Any]] {
-        let describeRun = try await TestProcess.run(
-            executable: URL(fileURLWithPath: "/usr/bin/env"),
-            arguments: ["swift", "package", "describe", "--type", "json"],
-            workingDirectory: TestCLI.repoRoot,
-            timeout: .seconds(120)
-        )
+        let describeRun = try await TestPackageInspection.shared.packageDescribeJSON()
         #expect(describeRun.exitCode == 0, "swift package describe failed: \(describeRun.stderr)")
         let packageJSON = try #require(
             try JSONSerialization.jsonObject(with: Data(describeRun.stdout.utf8)) as? [String: Any]
@@ -135,11 +132,7 @@ struct TargetGraphBoundaryTests {
     }
 
     private static func leakingMLOrNIOSymbols(in binary: URL) async throws -> [Substring] {
-        let nmRun = try await TestProcess.run(
-            executable: URL(fileURLWithPath: "/usr/bin/nm"),
-            arguments: ["-gU", binary.path],
-            timeout: .seconds(60)
-        )
+        let nmRun = try await TestPackageInspection.shared.nmOutput(flags: ["-gU"], for: binary)
         #expect(nmRun.exitCode == 0)
         return nmRun.stdout.split(separator: "\n").filter { line in
             line.contains("FluidAudio")

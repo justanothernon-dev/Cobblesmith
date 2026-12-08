@@ -124,9 +124,9 @@ struct PhoneDocsSkillAcceptanceTests {
             repoRoot.appendingPathComponent("skills/phone/SKILL.md"),
             repoRoot.appendingPathComponent("docs/designs/cobble-phone.md"),
             repoRoot.appendingPathComponent("Sources/cobble/CallsCommand.swift"),
-            repoRoot.appendingPathComponent("Sources/cobble/SchemaDescriptorsCalls.swift"),
+            repoRoot.appendingPathComponent("Sources/CobbleSchemas/SchemaDescriptorsCalls.swift"),
             repoRoot.appendingPathComponent("Sources/cobble/VoicemailCommand.swift"),
-            repoRoot.appendingPathComponent("Sources/cobble/SchemaDescriptorsVoicemail.swift")
+            repoRoot.appendingPathComponent("Sources/CobbleSchemas/SchemaDescriptorsVoicemail.swift")
         ]
         for folder in ["Sources/CobblePhone", "Tests/CobblePhoneTests"] {
             let dir = repoRoot.appendingPathComponent(folder, isDirectory: true)

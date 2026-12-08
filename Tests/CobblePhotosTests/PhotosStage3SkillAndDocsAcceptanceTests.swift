@@ -74,7 +74,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
     }
 
     @Test("CLI help lists duplicates, query scope and size flags, and people cluster and crop flags")
-    func cliHelpCoversDuplicatesQueryScopeAndPeopleCropFlags() throws {
+    func cliHelpCoversDuplicatesQueryScopeAndPeopleCropFlags() async throws {
         let expectations: [[String]: [String]] = [
             ["photos", "duplicates", "--help"]: [
                 "--verify-hash", "--include-perceptual", "--min-bytes", "--scope",
@@ -89,7 +89,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
             ]
         ]
         for (arguments, flags) in expectations {
-            let help = try PhotosCLITestHelper.run(arguments)
+            let help = try await PhotosCLITestHelper.run(arguments)
             #expect(help.exitCode == 0)
             for flag in flags {
                 #expect(help.stdout.contains(flag), "Missing \(flag) in cobble \(arguments.joined(separator: " "))")

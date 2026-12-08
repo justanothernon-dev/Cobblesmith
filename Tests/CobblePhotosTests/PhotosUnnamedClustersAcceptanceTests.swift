@@ -6,18 +6,18 @@ import Testing
 
 extension CobblePhotosSuite.PhotosUnnamedClustersAcceptanceTests {
     @Test("People keeps named-only default and surfaces opt-in unnamed Face Clusters with filters and samples")
-    func peopleNamedDefaultAndOptInUnnamedClusters() throws {
+    func peopleNamedDefaultAndOptInUnnamedClusters() async throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-unnamed-people")
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = try ClusterFixture.makeClusterBundle(in: root)
 
-        let defaultRun = try PhotosCLITestHelper.run(["photos", "people", "--library", bundle.path, "--direct"])
+        let defaultRun = try await PhotosCLITestHelper.run(["photos", "people", "--library", bundle.path, "--direct"])
         #expect(defaultRun.exitCode == 0)
         let defaultItems = try ClusterFixture.results(from: defaultRun.stdout)
         #expect(defaultItems.map { $0["id"] as? String } == [ClusterFixture.namedHumanID, ClusterFixture.namedDogID])
         #expect(defaultItems.allSatisfy { ($0["isNamed"] as? Bool) == true })
 
-        let optInRun = try PhotosCLITestHelper.run([
+        let optInRun = try await PhotosCLITestHelper.run([
             "photos", "people", "--library", bundle.path, "--include-unnamed", "--samples", "2", "--direct"
         ])
         #expect(optInRun.exitCode == 0, "Unnamed people failed: \(optInRun.stdout) \(optInRun.stderr)")
@@ -42,17 +42,17 @@ extension CobblePhotosSuite.PhotosUnnamedClustersAcceptanceTests {
         let namedHuman = try #require(optInItems.first { $0["id"] as? String == ClusterFixture.namedHumanID })
         #expect(namedHuman["verifiedType"] as? String == "user_verified")
 
-        try ClusterFixture.assertFilterAndValidationFlags(bundlePath: bundle.path)
+        try await ClusterFixture.assertFilterAndValidationFlags(bundlePath: bundle.path)
     }
 
     @Test("People --unnamed-only lists Face Clusters by asset count, honors filters, and rejects --include-unnamed")
-    func peopleUnnamedOnly() throws {
+    func peopleUnnamedOnly() async throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-unnamed-only")
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = try ClusterFixture.makeClusterBundle(in: root)
         let base = ["photos", "people", "--library", bundle.path, "--direct", "--unnamed-only"]
 
-        let sampled = try PhotosCLITestHelper.run(base + ["--samples", "2"])
+        let sampled = try await PhotosCLITestHelper.run(base + ["--samples", "2"])
         #expect(sampled.exitCode == 0, "Unnamed-only people failed: \(sampled.stdout) \(sampled.stderr)")
         let items = try ClusterFixture.results(from: sampled.stdout)
         #expect(items.map { $0["id"] as? String } == [ClusterFixture.unnamedHumanID, ClusterFixture.unnamedCatID])
@@ -67,14 +67,14 @@ extension CobblePhotosSuite.PhotosUnnamedClustersAcceptanceTests {
             (["--limit", "1"], [ClusterFixture.unnamedHumanID])
         ]
         for (flags, expected) in expectations {
-            let run = try PhotosCLITestHelper.run(base + flags)
+            let run = try await PhotosCLITestHelper.run(base + flags)
             #expect(run.exitCode == 0)
             #expect(try ClusterFixture.results(from: run.stdout).compactMap { $0["id"] as? String } == expected)
         }
 
         let cropDir = root.appendingPathComponent("crops").path
         for extra in [[], ["--export-crops", cropDir]] {
-            let conflict = try PhotosCLITestHelper.run(base + ["--include-unnamed"] + extra)
+            let conflict = try await PhotosCLITestHelper.run(base + ["--include-unnamed"] + extra)
             #expect(conflict.exitCode == 2)
             let error = try PhotosCLITestHelper.parseJSON(conflict.stdout)["error"] as? [String: Any]
             #expect(error?["code"] as? String == "usage_error")
@@ -83,12 +83,12 @@ extension CobblePhotosSuite.PhotosUnnamedClustersAcceptanceTests {
     }
 
     @Test("Query --person matches unnamed Face Cluster UUIDs and get exposes clusterId while keeping personId named")
-    func queryByClusterUUIDAndGetClusterId() throws {
+    func queryByClusterUUIDAndGetClusterId() async throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-cluster-query-get")
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = try ClusterFixture.makeClusterBundle(in: root)
 
-        let byUUID = try PhotosCLITestHelper.run([
+        let byUUID = try await PhotosCLITestHelper.run([
             "photos", "query", "--library", bundle.path,
             "--person", ClusterFixture.unnamedHumanID.lowercased(), "--direct"
         ])
@@ -99,13 +99,13 @@ extension CobblePhotosSuite.PhotosUnnamedClustersAcceptanceTests {
             ClusterFixture.clusterAssetDistinct, ClusterFixture.multiFaceAssetID
         ]))
 
-        let byPlaceholder = try PhotosCLITestHelper.run([
+        let byPlaceholder = try await PhotosCLITestHelper.run([
             "photos", "query", "--library", bundle.path, "--person", "_UNKNOWN_", "--direct"
         ])
         #expect(byPlaceholder.exitCode == 0)
         #expect(try ClusterFixture.results(from: byPlaceholder.stdout).isEmpty)
 
-        let getRun = try PhotosCLITestHelper.run([
+        let getRun = try await PhotosCLITestHelper.run([
             "photos", "get", ClusterFixture.multiFaceAssetID, "--library", bundle.path, "--direct"
         ])
         #expect(getRun.exitCode == 0)
@@ -210,14 +210,14 @@ private enum ClusterFixture {
             """)
     }
 
-    static func assertFilterAndValidationFlags(bundlePath: String) throws {
-        let minFaces = try PhotosCLITestHelper.run([
+    static func assertFilterAndValidationFlags(bundlePath: String) async throws {
+        let minFaces = try await PhotosCLITestHelper.run([
             "photos", "people", "--library", bundlePath, "--include-unnamed", "--min-faces", "3", "--direct"
         ])
         #expect(minFaces.exitCode == 0)
         #expect(try results(from: minFaces.stdout).map { $0["id"] as? String } == [unnamedHumanID])
 
-        let pets = try PhotosCLITestHelper.run([
+        let pets = try await PhotosCLITestHelper.run([
             "photos", "people", "--library", bundlePath, "--include-unnamed",
             "--detection-kind", "dog", "--detection-kind", "cat", "--direct"
         ])
@@ -226,13 +226,13 @@ private enum ClusterFixture {
             namedDogID, unnamedCatID
         ]))
 
-        let limited = try PhotosCLITestHelper.run([
+        let limited = try await PhotosCLITestHelper.run([
             "photos", "people", "--library", bundlePath, "--include-unnamed", "--limit", "2", "--direct"
         ])
         #expect(limited.exitCode == 0)
         #expect(try results(from: limited.stdout).count == 2)
 
-        let badMin = try PhotosCLITestHelper.run([
+        let badMin = try await PhotosCLITestHelper.run([
             "photos", "people", "--library", bundlePath, "--include-unnamed", "--min-faces", "0", "--direct"
         ])
         #expect(badMin.exitCode == 2)

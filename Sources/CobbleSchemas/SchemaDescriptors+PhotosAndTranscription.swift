@@ -7,16 +7,16 @@ extension SchemaCatalog {
 
     static var memosAndTranscribeTargets: [SchemaTargetDescriptor] {
         [
-            memosTarget("list", defaultView: Memos.Filters.defaultView, item: memoSummarySchema),
-            memosTarget("search", defaultView: Memos.Filters.defaultView, item: memoSummarySchema),
-            memosTarget("transcript", defaultView: Memos.Transcript.defaultView, item: memoTranscriptSchema),
+            memosTarget("list", defaultView: SchemaDefaultViews.memosFilters, item: memoSummarySchema),
+            memosTarget("search", defaultView: SchemaDefaultViews.memosFilters, item: memoSummarySchema),
+            memosTarget("transcript", defaultView: SchemaDefaultViews.memosTranscript, item: memoTranscriptSchema),
             memosTarget("export") { _ in memoExportSchema() },
             memosTarget("stage") { _ in memoStageSchema() },
             SchemaTargetDescriptor(
                 id: "transcribe",
                 kind: "command",
                 title: "cobble transcribe Output",
-                defaultView: Transcribe.defaultView,
+                defaultView: SchemaDefaultViews.transcribe,
                 build: transcribeSchema
             ),
             SchemaTargetDescriptor(id: "photos.score", kind: "command", title: "cobble photos score Output") {

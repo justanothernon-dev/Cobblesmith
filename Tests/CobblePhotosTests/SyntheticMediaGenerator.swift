@@ -1,13 +1,45 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
-import SmithCore
 import ImageIO
-import Synchronization
+import SmithCore
 import UniformTypeIdentifiers
 
 enum SyntheticMediaGenerator {
-    private static let movieCache = Mutex<[String: Data]>([:])
+    /// Serializes `AVAssetWriter` H.264 encodes to one active session at a time while coalescing
+    /// repeated `cacheKey` requests so virtualized macOS CI runners never deadlock headless VideoToolbox.
+    private actor MovieEncoder {
+        static let shared = MovieEncoder()
+        private var cache: [String: Data] = [:]
+        private var busy = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func movieData(width: Int, height: Int, liveContentIdentifier: String?) async throws -> Data {
+            let cacheKey = "\(width)x\(height):\(liveContentIdentifier ?? "")"
+            if let cached = cache[cacheKey] { return cached }
+            while busy {
+                await withCheckedContinuation { waiters.append($0) }
+            }
+            busy = true
+            defer {
+                busy = false
+                let pending = waiters
+                waiters.removeAll()
+                for waiter in pending { waiter.resume() }
+            }
+            if let cached = cache[cacheKey] { return cached }
+            let tempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("cobble-synth-\(UUID().uuidString).mov")
+            defer { try? FileManager.default.removeItem(at: tempURL) }
+            try await SyntheticMediaGenerator.encodeQuickTimeMovie(
+                to: tempURL, width: width, height: height, liveContentIdentifier: liveContentIdentifier
+            )
+            let bytes = try Data(contentsOf: tempURL)
+            cache[cacheKey] = bytes
+            return bytes
+        }
+    }
+
     static func writeStillImage(
         to url: URL,
         type: UTType = .jpeg,
@@ -60,17 +92,10 @@ enum SyntheticMediaGenerator {
         height: Int = 48,
         liveContentIdentifier: String? = nil
     ) async throws {
-        let cacheKey = "\(width)x\(height):\(liveContentIdentifier ?? "")"
-        if let cached = movieCache.withLock({ $0[cacheKey] }) {
-            try cached.write(to: url, options: .atomic)
-            return
-        }
-        try await encodeQuickTimeMovie(
-            to: url, width: width, height: height, liveContentIdentifier: liveContentIdentifier
+        let bytes = try await MovieEncoder.shared.movieData(
+            width: width, height: height, liveContentIdentifier: liveContentIdentifier
         )
-        if let bytes = try? Data(contentsOf: url) {
-            movieCache.withLock { $0[cacheKey] = bytes }
-        }
+        try bytes.write(to: url, options: .atomic)
     }
 
     private static func encodeQuickTimeMovie(

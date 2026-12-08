@@ -116,9 +116,9 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
 
     @Test("People returns invalid_query for zero and negative numeric options",
           arguments: ["--min-faces", "--limit", "--samples"])
-    func invalidPeopleOption(_ flag: String) throws {
+    func invalidPeopleOption(_ flag: String) async throws {
         for value in ["0", "-1"] {
-            let result = try PhotosCLITestHelper.run(["photos", "people", flag, value, "--direct"])
+            let result = try await PhotosCLITestHelper.run(["photos", "people", flag, value, "--direct"])
             #expect(result.exitCode == 2)
             let error = try PhotosCLITestHelper.parseJSON(result.stdout)["error"] as? [String: Any]
             #expect(error?["code"] as? String == "invalid_query")

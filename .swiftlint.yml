@@ -8,10 +8,10 @@ strict: false
 check_for_updates: false
 custom_rules:
   # cobble and the Permission Host must build identically with or without the opt-in MLAudioTTS trait,
-  # so trait-conditional code lives only in cobble-ml and its libraries, never under Sources/cobble.
+  # so trait-conditional code lives only in cobble-ml and its libraries, never under Sources/cobble or Sources/CobbleSchemas.
   no_ml_audio_tts_condition_in_cobble:
     name: "No MLAudioTTS condition in cobble"
-    included: "Sources/cobble/.*\\.swift"
+    included: "(Sources/cobble|Sources/CobbleSchemas)/.*\\.swift"
     regex: "#(if|elseif)[^\\n]*\\bMLAudioTTS\\b"
-    message: "Sources/cobble must not branch on MLAudioTTS; put trait-conditional code in cobble-ml's targets."
+    message: "Sources/cobble and Sources/CobbleSchemas must not branch on MLAudioTTS; put trait-conditional code in cobble-ml's targets."
     severity: error

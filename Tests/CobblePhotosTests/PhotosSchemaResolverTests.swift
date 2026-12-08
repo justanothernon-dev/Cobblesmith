@@ -19,6 +19,21 @@ extension CobblePhotosSuite.PhotosSchemaResolverTests {
         ))
     }
 
+    func withAsyncLibrary(
+        band: SyntheticPhotosSchemaBand = .band261,
+        _ body: (URL, OpaquePointer, PhotosService) async throws -> Void
+    ) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: root, band: band)
+        let path = bundle.appendingPathComponent("database/Photos.sqlite").path
+        let database = try PhotosSQLiteTestBuilder.openReadWrite(path: path)
+        defer { sqlite3_close(database) }
+        try await body(bundle, database, PhotosService(
+            discoveryConfig: .init(homeDirectory: root, spotlightLibraryPaths: [])
+        ))
+    }
+
     @Test("A burst without a visible pick falls back deterministically, counting hidden but excluding trash")
     func burstFallback() throws {
         try withLibrary { library, database, service in

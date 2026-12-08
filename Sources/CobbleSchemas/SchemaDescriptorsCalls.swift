@@ -15,9 +15,9 @@ extension SchemaCatalog {
 
     static var callsTargets: [SchemaTargetDescriptor] {
         [
-            callsTarget("list", defaultView: CallsCLI.List.defaultView,
+            callsTarget("list", defaultView: SchemaDefaultViews.callsList,
                         description: "Call History records, newest first."),
-            callsTarget("get", defaultView: CallsCLI.Get.defaultView,
+            callsTarget("get", defaultView: SchemaDefaultViews.callsGet,
                         description: "One Call History record by ID.")
         ]
     }

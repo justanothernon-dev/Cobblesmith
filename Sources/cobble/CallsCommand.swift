@@ -1,5 +1,6 @@
 import ArgumentParser
 import CobblePhone
+import CobbleSchemas
 import Foundation
 import SmithCore
 import SmithIdentity
@@ -26,7 +27,7 @@ struct CallsCLI: ParsableCommand {
             commandName: "list",
             abstract: "List recent Call History records."
         )
-        static let defaultView: OutputView = .summary
+        static let defaultView: OutputView = SchemaDefaultViews.callsList
 
         @Option(help: "incoming, outgoing, or missed.") var direction: String?
         @Option(help: "telephony, facetime, or other.") var service: String?
@@ -79,7 +80,7 @@ struct CallsCLI: ParsableCommand {
             commandName: "get",
             abstract: "Fetch one Call History record by ID."
         )
-        static let defaultView: OutputView = .full
+        static let defaultView: OutputView = SchemaDefaultViews.callsGet
 
         @Argument(help: "Call ID (ZUNIQUE_ID or local-only pk-<n>).") var id: String
         @OptionGroup var viewOptions: CobbleViewOptions

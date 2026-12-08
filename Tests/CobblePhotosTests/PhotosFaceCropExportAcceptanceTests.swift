@@ -51,7 +51,7 @@ extension CobblePhotosSuite.PhotosFaceCropExportAcceptanceTests {
         ))
         #expect(overwritten.results.first?.exportedCrops?.count == 1)
 
-        let cliBadSize = try PhotosCLITestHelper.run([
+        let cliBadSize = try await PhotosCLITestHelper.run([
             "photos", "people", "--include-unnamed", "--export-crops", outDir.path, "--crop-size", "16", "--direct"
         ])
         #expect(cliBadSize.exitCode == 2)

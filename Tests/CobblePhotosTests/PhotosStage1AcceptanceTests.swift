@@ -216,7 +216,7 @@ private enum Stage1Support {
 
         let lockReady = DispatchSemaphore(value: 0)
         let lockFinished = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             if let transient = try? PhotosSQLiteTestBuilder.openReadWrite(path: busyDB) {
                 try? PhotosSQLiteTestBuilder.exec(transient, "BEGIN EXCLUSIVE;")
                 try? PhotosSQLiteTestBuilder.exec(

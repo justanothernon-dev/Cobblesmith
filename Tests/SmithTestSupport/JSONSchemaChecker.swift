@@ -1,24 +1,42 @@
+import CobbleSchemas
 import Foundation
 import SmithCore
 
 /// Checks a decoded JSON value against the JSON Schema subset `cobble schema` emits:
 /// `type`, `properties`, `required`, `items`, `additionalProperties`, `enum` and `const`.
 package enum JSONSchemaChecker {
+    package static func schemaObject(
+        for command: [String],
+        view: OutputView? = nil
+    ) throws -> [String: Any] {
+        let normalized = SchemaCatalog.normalizedTarget(for: command)
+        guard let schemaValue = SchemaCatalog.schema(for: normalized, view: view) else {
+            throw SmithError(
+                code: "not_found",
+                message: "Unknown schema target '\(normalized)'.",
+                exitCode: .notFound
+            )
+        }
+        let rendered = try SmithRenderer.renderSingleton(schemaValue)
+        let document = try JSONSerialization.jsonObject(with: rendered.stdout)
+        guard let schema = document as? [String: Any] else {
+            throw SmithError(code: "invalid_schema", message: "Expected a JSON Schema object.")
+        }
+        return schema
+    }
+
     package static func violations(
         response: String,
         command: [String],
         view: OutputView? = nil
     ) async throws -> [String] {
-        let binary = try await TestCLI.buildIfMissing()
-        var args = ["schema"] + command
-        if let view {
-            args += ["--view", view.rawValue]
+        let normalized = SchemaCatalog.normalizedTarget(for: command)
+        guard let schemaValue = SchemaCatalog.schema(for: normalized, view: view) else {
+            return ["Unknown schema target '\(normalized)'."]
         }
-        let emitted = try await TestProcess.run(executable: binary, arguments: args,
-                                                standardInput: .nullDevice)
-        guard emitted.exitCode == 0 else { return ["Schema command exited with status \(emitted.exitCode)."] }
         let value = try JSONSerialization.jsonObject(with: Data(response.utf8))
-        let document = try JSONSerialization.jsonObject(with: Data(emitted.stdout.utf8))
+        let rendered = try SmithRenderer.renderSingleton(schemaValue)
+        let document = try JSONSerialization.jsonObject(with: rendered.stdout)
         guard let schema = document as? [String: Any] else { return ["Expected a JSON Schema object."] }
         return violations(of: value, against: schema)
     }

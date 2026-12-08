@@ -6,7 +6,7 @@ import Testing
 
 extension CobblePhotosSuite.PhotosQueryScopeSizeAcceptanceTests {
     @Test("Query exposes scope, omitted personal scope, and originalFileSize across macOS 26 and 27 schemas")
-    func queryExposesScopeIsSharedAndOriginalFileSize() throws {
+    func queryExposesScopeIsSharedAndOriginalFileSize() async throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-scope-fields")
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -14,40 +14,41 @@ extension CobblePhotosSuite.PhotosQueryScopeSizeAcceptanceTests {
             let withCol = try ScopeSizeFixture.makeScopedBundle(
                 in: root, name: "WithScope-\(band.modelVersion).photoslibrary", band: band, includeBundleScopeCol: true
             )
-            try ScopeSizeFixture.assertDefaultScopeFields(bundlePath: withCol.path)
+            try await ScopeSizeFixture.assertDefaultScopeFields(bundlePath: withCol.path)
 
             let withoutCol = try ScopeSizeFixture.makeScopedBundle(
                 in: root, name: "NoScope-\(band.modelVersion).photoslibrary", band: band, includeBundleScopeCol: false
             )
-            try ScopeSizeFixture.assertDefaultScopeFields(bundlePath: withoutCol.path)
+            try await ScopeSizeFixture.assertDefaultScopeFields(bundlePath: withoutCol.path)
         }
     }
 
     @Test("Query filters by scope, shared flags, and byte bounds, and rejects conflicting or negative inputs")
-    func queryFiltersScopeSharedAndSizeBounds() throws {
+    func queryFiltersScopeSharedAndSizeBounds() async throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-scope-filters")
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = try ScopeSizeFixture.makeScopedBundle(
             in: root, name: "FilterScope.photoslibrary", band: .band261, includeBundleScopeCol: true
         )
 
-        #expect(try ScopeSizeFixture.queryIDs(bundle.path, extra: ["--scope", "personal"]) == [ScopeSizeFixture.persID])
-        #expect(try ScopeSizeFixture.queryIDs(bundle.path, extra: ["--scope", "shared_album"]) == [
+        let personal = try await ScopeSizeFixture.queryIDs(bundle.path, extra: ["--scope", "personal"])
+        #expect(personal == [ScopeSizeFixture.persID])
+        #expect(try await ScopeSizeFixture.queryIDs(bundle.path, extra: ["--scope", "shared_album"]) == [
             ScopeSizeFixture.sharedID
         ])
-        #expect(try ScopeSizeFixture.queryIDs(bundle.path, extra: ["--scope", "syndicated"]) == [
+        #expect(try await ScopeSizeFixture.queryIDs(bundle.path, extra: ["--scope", "syndicated"]) == [
             ScopeSizeFixture.syndID
         ])
-        #expect(Set(try ScopeSizeFixture.queryIDs(bundle.path, extra: ["--shared"])) == Set([
+        #expect(Set(try await ScopeSizeFixture.queryIDs(bundle.path, extra: ["--shared"])) == Set([
             ScopeSizeFixture.sharedID, ScopeSizeFixture.syndID
         ]))
-        #expect(try ScopeSizeFixture.queryIDs(bundle.path, extra: ["--no-shared"]) == [ScopeSizeFixture.persID])
+        #expect(try await ScopeSizeFixture.queryIDs(bundle.path, extra: ["--no-shared"]) == [ScopeSizeFixture.persID])
 
-        let bounded = try ScopeSizeFixture.queryIDs(
+        let bounded = try await ScopeSizeFixture.queryIDs(
             bundle.path, extra: ["--min-bytes", "2000000", "--max-bytes", "5000000"]
         )
         #expect(Set(bounded) == Set([ScopeSizeFixture.persID, ScopeSizeFixture.sharedID]))
-        let minOnly = try ScopeSizeFixture.queryIDs(bundle.path, extra: ["--min-bytes", "4000000"])
+        let minOnly = try await ScopeSizeFixture.queryIDs(bundle.path, extra: ["--min-bytes", "4000000"])
         #expect(minOnly == [ScopeSizeFixture.persID])
 
         let invalidArgs: [[String]] = [
@@ -59,7 +60,9 @@ extension CobblePhotosSuite.PhotosQueryScopeSizeAcceptanceTests {
             ["--min-bytes", "5000", "--max-bytes", "1000"]
         ]
         for args in invalidArgs {
-            let run = try PhotosCLITestHelper.run(["photos", "query", "--library", bundle.path, "--direct"] + args)
+            let run = try await PhotosCLITestHelper.run(
+                ["photos", "query", "--library", bundle.path, "--direct"] + args
+            )
             #expect(run.exitCode == 2, "Expected exit 2 for \(args), got \(run.exitCode)")
             let json = try PhotosCLITestHelper.parseJSON(run.stdout)
             #expect((json["error"] as? [String: Any])?["code"] as? String == "invalid_query")
@@ -67,7 +70,7 @@ extension CobblePhotosSuite.PhotosQueryScopeSizeAcceptanceTests {
     }
 
     @Test("Query sorts by size descending with deterministic tie-breaks and cursor pagination on SQL and rich paths")
-    func querySortsBySizeAndPaginatesWithCursor() throws {
+    func querySortsBySizeAndPaginatesWithCursor() async throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-size-sort")
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = try ScopeSizeFixture.makeSizeSortBundle(in: root)
@@ -76,12 +79,14 @@ extension CobblePhotosSuite.PhotosQueryScopeSizeAcceptanceTests {
             ScopeSizeFixture.sizeDID, ScopeSizeFixture.sizeNullID
         ]
 
-        let sqlPaged = try ScopeSizeFixture.collectPagedIDs(bundle.path, extra: ["--sort", "size", "--limit", "2"])
+        let sqlPaged = try await ScopeSizeFixture.collectPagedIDs(
+            bundle.path, extra: ["--sort", "size", "--limit", "2"]
+        )
         #expect(sqlPaged.ids == expected)
         #expect(sqlPaged.total == 5)
         #expect(sqlPaged.pageCount == 3)
 
-        let richPaged = try ScopeSizeFixture.collectPagedIDs(
+        let richPaged = try await ScopeSizeFixture.collectPagedIDs(
             bundle.path, extra: ["--place", "Coastal", "--sort", "size", "--limit", "2"]
         )
         #expect(richPaged.ids == expected)
@@ -187,8 +192,8 @@ private enum ScopeSizeFixture {
         return bundle
     }
 
-    static func assertDefaultScopeFields(bundlePath: String) throws {
-        let run = try PhotosCLITestHelper.run(["photos", "query", "--library", bundlePath, "--direct"])
+    static func assertDefaultScopeFields(bundlePath: String) async throws {
+        let run = try await PhotosCLITestHelper.run(["photos", "query", "--library", bundlePath, "--direct"])
         #expect(run.exitCode == 0)
         let json = try PhotosCLITestHelper.parseJSON(run.stdout)
         let items = try #require(json["results"] as? [[String: Any]])
@@ -212,15 +217,15 @@ private enum ScopeSizeFixture {
         #expect(synd["originalFileSize"] == nil)
     }
 
-    static func queryIDs(_ bundlePath: String, extra: [String]) throws -> [String] {
-        let run = try PhotosCLITestHelper.run(["photos", "query", "--library", bundlePath, "--direct"] + extra)
+    static func queryIDs(_ bundlePath: String, extra: [String]) async throws -> [String] {
+        let run = try await PhotosCLITestHelper.run(["photos", "query", "--library", bundlePath, "--direct"] + extra)
         #expect(run.exitCode == 0, "Query failed: \(run.stdout) \(run.stderr)")
         let json = try PhotosCLITestHelper.parseJSON(run.stdout)
         let items = try #require(json["results"] as? [[String: Any]])
         return items.compactMap { $0["id"] as? String }
     }
 
-    static func collectPagedIDs(_ bundlePath: String, extra: [String]) throws -> PagedResult {
+    static func collectPagedIDs(_ bundlePath: String, extra: [String]) async throws -> PagedResult {
         var ids: [String] = []
         var cursor: String?
         var total = 0
@@ -228,7 +233,7 @@ private enum ScopeSizeFixture {
         while pages < 10 {
             var args = ["photos", "query", "--library", bundlePath, "--direct"] + extra
             if let cursor { args += ["--cursor", cursor] }
-            let run = try PhotosCLITestHelper.run(args)
+            let run = try await PhotosCLITestHelper.run(args)
             #expect(run.exitCode == 0, "Paged query failed: \(run.stdout) \(run.stderr)")
             let json = try PhotosCLITestHelper.parseJSON(run.stdout)
             let meta = json

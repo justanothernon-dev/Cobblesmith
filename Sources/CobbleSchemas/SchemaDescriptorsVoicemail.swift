@@ -16,8 +16,8 @@ extension SchemaCatalog {
 
     static var voicemailTargets: [SchemaTargetDescriptor] {
         let views: [(String, OutputView)] = [
-            ("list", VoicemailCLI.List.defaultView), ("search", VoicemailCLI.Search.defaultView),
-            ("get", VoicemailCLI.Get.defaultView), ("transcript", VoicemailCLI.Transcript.defaultView)
+            ("list", SchemaDefaultViews.voicemailList), ("search", SchemaDefaultViews.voicemailSearch),
+            ("get", SchemaDefaultViews.voicemailGet), ("transcript", SchemaDefaultViews.voicemailTranscript)
         ]
         let descriptions = [
             "list": "Voicemail records, newest first.",

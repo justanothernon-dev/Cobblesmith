@@ -29,7 +29,7 @@ extension CobblePhotosSuite.PhotosStage1CatalogAcceptanceTests {
     }
 
     @Test("Query, get, and albums enforce trashed/hidden/burst rules, nested/cyclic folders, and 25-item pagination")
-    func queryGetAlbumsVisibilityBurstsCyclesAndPagination() throws {
+    func queryGetAlbumsVisibilityBurstsCyclesAndPagination() async throws {
         let root = try Stage1CatalogSupport.makeTempDir(prefix: "cobble-photos-core")
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -50,7 +50,7 @@ extension CobblePhotosSuite.PhotosStage1CatalogAcceptanceTests {
         #expect(secondPage.outcome.nextCursor == nil)
 
         try Stage1CatalogSupport.assertVisibilityAndBurstQueries(service: service, bundlePath: bundle.path)
-        try Stage1CatalogSupport.assertGetDetailsAndAlbumHierarchy(service: service, bundle: bundle)
+        try await Stage1CatalogSupport.assertGetDetailsAndAlbumHierarchy(service: service, bundle: bundle)
     }
 }
 
@@ -92,7 +92,7 @@ private enum Stage1CatalogSupport {
         #expect(favSearch.results.first?.location == PhotoCoordinate(latitude: 40.7128, longitude: -74.0060))
     }
 
-    static func assertGetDetailsAndAlbumHierarchy(service: PhotosService, bundle: URL) throws {
+    static func assertGetDetailsAndAlbumHierarchy(service: PhotosService, bundle: URL) async throws {
         let zeroLoc = try service.get(id: equatorUUID, libraryPath: bundle.path).results.first
         #expect(zeroLoc?.location == PhotoCoordinate(latitude: 0.0, longitude: 0.0))
         #expect(try service.get(id: hiddenUUID, libraryPath: bundle.path).results.first?.isHidden == true)
@@ -116,7 +116,7 @@ private enum Stage1CatalogSupport {
         let albumsWithHidden = try service.albums(libraryPath: bundle.path, includeHidden: true)
         #expect(try #require(albumsWithHidden.results.first { $0.path == "Trips/Japan" }).assetCount == 2)
 
-        let cliOut = try PhotosCLITestHelper.run([
+        let cliOut = try await PhotosCLITestHelper.run([
             "photos", "query", "--library", bundle.path, "--limit", "2", "--direct"
         ])
         #expect(cliOut.exitCode == 0)
