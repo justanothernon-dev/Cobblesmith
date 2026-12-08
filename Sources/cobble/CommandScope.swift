@@ -7,11 +7,12 @@ enum CommandScope {
     /// The registered domain owning this invocation, named by its top-level subcommand.
     static func descriptor(_ arguments: [String], registry: DomainRegistry = .shared) -> DomainDescriptor? {
         guard let name = arguments.first(where: { !$0.hasPrefix("-") }) else { return nil }
-        guard name == "transcribe" else { return registry.descriptor(for: name) }
         let flags = arguments.prefix { $0 != "--" }
         func selects(_ option: String) -> Bool {
             flags.contains { $0 == option || $0.hasPrefix(option + "=") }
         }
+        if name == "classify" { return selects("--photo-id") ? registry.descriptor(for: "photos") : nil }
+        guard name == "transcribe" else { return registry.descriptor(for: name) }
         return registry.descriptor(for: selects("--voicemail") && !selects("--memo") ? "voicemail" : "memos")
     }
 
@@ -22,6 +23,8 @@ enum CommandScope {
         guard let command = (parsed ?? (try? Cobble.parseAsRoot(arguments))) as? any CobbleCommand,
               let descriptor = descriptor(arguments, registry: registry) else { return nil }
         let route = command.route
+        // A local classification can contain option-looking text or questions. Only Photos reads get its grant.
+        if command is Classify, !route.isHostServed { return nil }
         let level = route.scopeLevel ?? (route.lane(.default).isSerializedWrite ? "rw" : "r")
         let account = route.delegatesAccountScopeToDomain ? nil : (route.scopeAccount ?? requestedAccount(arguments))
         return ScopeAccessRequest(domainId: descriptor.id, requiredLevel: level,

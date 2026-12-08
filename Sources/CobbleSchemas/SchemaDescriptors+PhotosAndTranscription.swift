@@ -165,22 +165,23 @@ extension SchemaCatalog {
         )
     }
 
-    /// The page `cobble classify` forwards from `cobble-ml`: one answer, or one `ClassifyBatchResultItem` per
-    /// `--jsonl` line.
+    /// One answer for local text or an image, or one batch item per input line or Media Asset.
     private static func classifySchema() -> JSONValue {
         let kinds = ClassifySchemaKind.allCases.map(\.rawValue)
         return SchemaBuilder.listResponse(
             id: "classify",
             title: "cobble classify Output",
-            description: "Decision 3.0 mini answers: each option's probability and the most probable option. "
-                + "A --jsonl run lists one item per line in input order, each with either the answer or an error.",
+            description: "Decision 3.0 mini answers with each option's probability and the most probable option. "
+                + "With --jsonl or --photo-id, results follow input order and each item contains an answer or error. "
+                + "--photo-id accepts up to 500 unique Media Asset IDs and classifies previews sized by --max-size "
+                + "(default 512, maximum 1024 pixels on the longest edge).",
             item: answerOrError(SchemaBuilder.object(
                 properties: [
-                    "id": SchemaBuilder.string("--jsonl only: the line's id."),
+                    "id": SchemaBuilder.string("The --jsonl line ID or canonical --photo-id Media Asset UUID."),
                     "error": SchemaBuilder.object(
                         properties: ["code": SchemaBuilder.string(), "message": SchemaBuilder.string()],
                         required: ["code", "message"],
-                        description: "--jsonl only: why this line has no answer; the answer fields are then absent.",
+                        description: "For --jsonl or --photo-id, why this input has no answer.",
                         additionalProperties: .bool(false)
                     ),
                     "kind": SchemaBuilder.string(enumValues: kinds),

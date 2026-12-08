@@ -52,24 +52,42 @@ extension PhotosService {
         }
         let edit = try PhotoEditPlan(request)
         return try await write("edit", libraryPath: request.libraryPath, dryRun: request.dryRun) { _ in
-            let assets = try requireAssets(request.ids)
-            if let locked = assets.first(where: { !$0.canEditProperties }) {
-                throw PhotosErrorTranslator.lockedAsset(locked.id)
-            }
-            let previews = assets.map { edit.receipt($0) }
-            let changes = previews.filter { !$0.changedFields.isEmpty }
-            guard !request.dryRun, !changes.isEmpty else { return previews }
-            let changedIDs = Set(changes.map(\.id))
-            let mutations = assets.filter { changedIDs.contains($0.id) }.map { edit.mutation($0.localIdentifier) }
-            let updated = try await libraryEngine.applyAssetEdits(mutations)
-            let snapshots = Dictionary(updated.map { ($0.id, $0.snapshot) }, uniquingKeysWith: { first, _ in first })
-            guard updated.count == changes.count, changes.allSatisfy({ change in
-                snapshots[change.id].map { edit.verified($0, expected: change.after) } == true
-            }) else { throw PhotosErrorTranslator.uncertain("the edited Media Assets") }
-            return previews.map {
-                PhotoEditReceipt(id: $0.id, changedFields: $0.changedFields, before: $0.before,
-                                 after: snapshots[$0.id] ?? $0.before)
-            }
+            try await applyEdits(requireAssets(request.ids).map { (edit, $0) }, dryRun: request.dryRun)
+        }
+    }
+
+    /// Per-asset edits in one PhotoKit commit: a missing or locked Media Asset means nothing is written.
+    public func editAssetsBatch(
+        _ items: [PhotosBatchEditItem], dryRun: Bool, libraryPath: String?
+    ) async throws -> PhotosResult<PhotoEditReceipt> {
+        let plans = try PhotosBatchEditParser.plans(items, dryRun: dryRun, libraryPath: libraryPath)
+        return try await write("edit", libraryPath: libraryPath, dryRun: dryRun) { _ in
+            // The plans name distinct Media Assets, so the records come back one per plan, in order.
+            let assets = try requireAssets(items.map { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) })
+            return try await applyEdits(Array(zip(plans, assets)), dryRun: dryRun)
+        }
+    }
+
+    private func applyEdits(
+        _ edits: [(plan: PhotoEditPlan, asset: PhotoEngineAssetRecord)], dryRun: Bool
+    ) async throws -> [PhotoEditReceipt] {
+        if let locked = edits.first(where: { !$0.asset.canEditProperties }) {
+            throw PhotosErrorTranslator.lockedAsset(locked.asset.id)
+        }
+        let planned = edits.map { (plan: $0.plan, asset: $0.asset, preview: $0.plan.receipt($0.asset)) }
+        let previews = planned.map(\.preview)
+        let changes = planned.filter { !$0.preview.changedFields.isEmpty }
+        guard !dryRun, !changes.isEmpty else { return previews }
+        let updated = try await libraryEngine.applyAssetEdits(
+            changes.map { $0.plan.mutation($0.asset.localIdentifier) }
+        )
+        let snapshots = Dictionary(updated.map { ($0.id, $0.snapshot) }, uniquingKeysWith: { first, _ in first })
+        guard updated.count == changes.count, changes.allSatisfy({ change in
+            snapshots[change.preview.id].map { change.plan.verified($0, expected: change.preview.after) } == true
+        }) else { throw PhotosErrorTranslator.uncertain("the edited Media Assets") }
+        return previews.map {
+            PhotoEditReceipt(id: $0.id, changedFields: $0.changedFields, before: $0.before,
+                             after: snapshots[$0.id] ?? $0.before)
         }
     }
 
