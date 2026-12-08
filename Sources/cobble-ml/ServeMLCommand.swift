@@ -11,7 +11,7 @@ import SmithMLContract
 struct ServeML: MLCommand {
     static let configuration = CommandConfiguration(
         commandName: "serve",
-        abstract: "Serve embeddings, speech, and transcription over loopback HTTP until idle.",
+        abstract: "Serve classification, embeddings, speech, and transcription over loopback HTTP until idle.",
         discussion: """
         launchd runs this with --socket-activated when a client connects to 127.0.0.1:30000. \
         Use --port to run a listener by hand; it binds 127.0.0.1 only.
@@ -34,7 +34,10 @@ struct ServeML: MLCommand {
     }
 
     func rendered() async throws -> PermissionHostOneShotResult {
-        let timeout = try ModelListenerEndpoint.idleTimeout(flag: idleTimeout, config: SmithConfigLoader.load())
+        let config = try SmithConfigLoader.load()
+        let timeout = try ModelListenerEndpoint.idleTimeout(flag: idleTimeout, config: config)
+        let bucketTimeout = try D3DynamicBucketRuntime.idleTimeout(configuredIn: config)
+        let bucketLimit = try D3DynamicBucketRuntime.maxIdleBuckets(configuredIn: config)
         let cache = ModelCacheManager.live()
         let embeddingModelID = ModelManifest.embeddingGemma2TextModelID
         let embeddings = TextEmbeddingService.embeddingGemma2Text(cache: cache)
@@ -45,7 +48,10 @@ struct ServeML: MLCommand {
             embeddings: embeddings,
             configuration: ModelListenerConfiguration(idleTimeout: timeout),
             isCompilingEmbeddings: { await coldCompile.isCompiling() },
-            cachedModelIDs: { AudioRuntimeCapabilities.cachedModels() + cache.cachedModelIDs() }
+            cachedModelIDs: { AudioRuntimeCapabilities.cachedModels() + cache.cachedModelIDs() },
+            loadClassifier: {
+                try await D3MiniClassifier.load(cache: cache, idleTimeout: bucketTimeout, maxIdleBuckets: bucketLimit)
+            }
             // No audio handlers are passed, so the server speaks and transcribes with this process's own models.
         )
         let handle = if let port {

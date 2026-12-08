@@ -135,6 +135,7 @@ struct ListenerRoutes: Sendable {
     let isCompilingEmbeddings: @Sendable () async -> Bool
     let cachedModelIDs: @Sendable () -> [String]
     let loadedAudioModelIDs: @Sendable () async -> [String]
+    let classifier: ListenerClassifier
     let activity: ListenerActivity
 
     func register(on router: Router<BasicRequestContext>) {
@@ -196,7 +197,7 @@ struct ListenerRoutes: Sendable {
         return ListenerFailure(status: status, code: error.code, message: error.message)
     }
 
-    private static func tooLarge(limit: Int) -> Response {
+    static func tooLarge(limit: Int) -> Response {
         var response = ListenerFailure(
             status: .contentTooLarge,
             code: "payload_too_large",
@@ -223,6 +224,11 @@ struct ListenerRoutes: Sendable {
                 idleSeconds: Self.wholeSeconds(snapshot.audioIdle[$0] ?? snapshot.uptime)
             )
         }
+        let buckets = await classifier.bucketIdleTimes.sorted { $0.key.rawValue < $1.key.rawValue }.map {
+            ListenerHealth.LoadedModel(
+                id: $0.key.rawValue, computeUnits: "cpuAndGPU", idleSeconds: Self.wholeSeconds($0.value)
+            )
+        }
         return ListenerHealth(
             version: SmithCore.version,
             commit: SmithCore.buildCommit,
@@ -232,7 +238,7 @@ struct ListenerRoutes: Sendable {
             idleSecondsRemaining: max(0, Self.wholeSeconds(configuration.idleTimeout - snapshot.idle)),
             traits: AudioRuntimeCapabilities.traits,
             compilingModels: loading ? [modelID] : [],
-            loadedModels: embeddingModels + audioModels
+            loadedModels: embeddingModels + audioModels + buckets
         )
     }
 

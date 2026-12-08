@@ -153,9 +153,8 @@ public struct ListenerTranscribeInput: Sendable, Equatable {
     }
 }
 
-/// The Model Listener: a loopback-only HTTP server that takes text or audio bytes in and returns vectors,
-/// audio, or transcript JSON, loads a model only when a request needs it, and stops itself once idle so it
-/// holds no memory between bursts.
+/// The loopback Model Listener serves classification, embeddings, and audio. It loads each model on demand
+/// and stops when idle.
 public final class ModelListenerServer: Sendable {
     private typealias Connection = HTTP1Channel.Value
     private typealias Bind = @Sendable (
@@ -171,6 +170,8 @@ public final class ModelListenerServer: Sendable {
     public typealias TranscribeHandler = @Sendable (ListenerTranscribeInput) async throws -> Data
 
     public let configuration: ModelListenerConfiguration
+    private let classifier: ListenerClassifier
+    private let evictionInterval: Duration
     private let embeddings: TextEmbeddingService
     private let isCompilingEmbeddings: @Sendable () async -> Bool
     private let cachedModelIDs: @Sendable () -> [String]
@@ -186,8 +187,15 @@ public final class ModelListenerServer: Sendable {
         isCompilingEmbeddings: @escaping @Sendable () async -> Bool = { false },
         cachedModelIDs: @escaping @Sendable () -> [String] = { [] },
         speechHandler: SpeechHandler? = nil,
-        transcribeHandler: TranscribeHandler? = nil
+        transcribeHandler: TranscribeHandler? = nil,
+        evictionInterval: Duration = .seconds(30),
+        loadClassifier: @escaping @Sendable () async throws -> any WarmD3Classifying = {
+            try await D3MiniClassifier.load(maxIdleBuckets: 1)
+        }
     ) {
+        self.classifier = ListenerClassifier(lane: embeddings.lane, load: loadClassifier)
+        precondition(evictionInterval > .zero)
+        self.evictionInterval = evictionInterval
         self.configuration = configuration
         self.embeddings = embeddings
         self.isCompilingEmbeddings = isCompilingEmbeddings
@@ -245,6 +253,7 @@ public final class ModelListenerServer: Sendable {
         Self.log.info("Listening on 127.0.0.1:\(port, privacy: .public)")
 
         let serving = Task {
+            async let _: Void = evictBucketsWhileServing()
             await withDiscardingTaskGroup { group in
                 try? await server.executeThenClose { inbound in
                     for try await connection in inbound {
@@ -255,8 +264,7 @@ public final class ModelListenerServer: Sendable {
             }
             Self.log.info("Stopped")
         }
-        let idleTimeout = configuration.idleTimeout
-        let idleExit = Task {
+        let idleExit = Task { [idleTimeout = configuration.idleTimeout] in
             while let wait = activity.timeUntilIdle(after: idleTimeout) {
                 do { try await Task.sleep(for: wait) } catch { return }
             }
@@ -274,6 +282,13 @@ public final class ModelListenerServer: Sendable {
         )
     }
 
+    private func evictBucketsWhileServing() async {
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: evictionInterval) } catch { return }
+            await classifier.evictExpiredBuckets()
+        }
+    }
+
     /// Once no new connection can arrive: lets requests in flight finish, then closes what is left open.
     private static func drain(_ activity: ListenerActivity, then connections: ListenerConnections) async {
         let deadline = ContinuousClock.now + drainLimit
@@ -289,8 +304,10 @@ public final class ModelListenerServer: Sendable {
         let router = Router()
         ListenerRoutes(
             embeddings: embeddings, configuration: configuration, isCompilingEmbeddings: isCompilingEmbeddings,
-            cachedModelIDs: cachedModelIDs, loadedAudioModelIDs: loadedAudioModelIDs, activity: activity
+            cachedModelIDs: cachedModelIDs, loadedAudioModelIDs: loadedAudioModelIDs, classifier: classifier,
+            activity: activity
         ).register(on: router)
+        ClassifyRoutes(classifier: classifier).register(on: router)
         AudioRoutes(speech: speechHandler, transcribe: transcribeHandler, activity: activity).register(on: router)
         let responder = router.buildResponder()
         let quiet = Logging.Logger(label: "\(CobbleMLModels.logSubsystem).request") { _ in SwiftLogNoOpLogHandler() }

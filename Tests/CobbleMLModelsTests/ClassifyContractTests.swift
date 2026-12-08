@@ -101,6 +101,40 @@ struct ClassifyContractTests {
         #expect(!FileManager.default.fileExists(atPath: recorded.path))
     }
 
+    @Test("cobble classify --jsonl checks input before starting cobble-ml, then hands it the lines on stdin")
+    func cobbleClassifyForwardsBatch() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-jsonl-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cobble = try await Self.stageCobbleBesideStubML(in: root)
+        let recorded = root.appendingPathComponent("arguments.txt")
+        let lines = #"{"id":"a","imagePath":"scan.png"}"# + "\n"
+        try lines.write(to: root.appendingPathComponent("items.jsonl"), atomically: true, encoding: .utf8)
+        try "{nope\n".write(to: root.appendingPathComponent("bad.jsonl"), atomically: true, encoding: .utf8)
+        func run(_ arguments: [String]) async throws -> TestProcessOutput {
+            var environment = ProcessInfo.processInfo.environment
+            environment["HOME"] = root.appendingPathComponent("home").path
+            environment["PATH"] = "/usr/bin:/bin"
+            environment.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
+            return try await TestProcess.run(
+                executable: cobble, arguments: arguments, environment: environment, workingDirectory: root,
+                standardInput: .nullDevice
+            )
+        }
+
+        let malformed = try await run(["classify", "--schema", "noul", "--jsonl", "bad.jsonl"])
+        #expect(malformed.exitCode == SmithExitCode.usageError.rawValue)
+        #expect(malformed.stdout.contains(#""code":"usage_error""#))
+        let empty = try await run(["classify", "--schema", "noul", "--jsonl", "-"])
+        #expect(empty.exitCode == SmithExitCode.usageError.rawValue)
+        #expect(!FileManager.default.fileExists(atPath: recorded.path))
+
+        let answer = try await run(["classify", "--schema", "noul", "--jsonl", "items.jsonl"])
+        #expect(answer.exitCode == 0)
+        #expect(try String(contentsOf: recorded, encoding: .utf8) == "classify\n--schema\nnoul\n--jsonl\n-\n")
+        #expect(try String(contentsOf: root.appendingPathComponent("stdin.txt"), encoding: .utf8) == lines)
+    }
+
     @Test("cobble-ml classify --offline with no cached model fails with model_not_cached after checking input")
     func cobbleMLClassifyOffline() async throws {
         let cobble = try await TestCLI.buildIfMissing()
@@ -153,6 +187,7 @@ struct ClassifyContractTests {
             exit 0
         fi
         printf '%s\\n' "$@" > "\(root.appendingPathComponent("arguments.txt").path)"
+        if [[ " $* " == *" --jsonl "* ]]; then cat > "\(root.appendingPathComponent("stdin.txt").path)"; fi
         printf '%s\\n' '\(answer)'
         """
         let stub = bin.appendingPathComponent(MLRuntimePaths.executableName)

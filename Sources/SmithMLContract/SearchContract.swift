@@ -83,6 +83,8 @@ package struct SearchResultItem: Codable, Sendable, Equatable {
     package let account: String?
     package let id: String
     package let score: Double
+    /// The classifier's "yes" probability, present only when `--rerank` succeeded.
+    package var rerankScore: Double?
     package let spanStart: String?
     package let spanEnd: String?
     package let item: JSONValue

@@ -155,7 +155,7 @@ public struct ClassifyOptionSet: Sendable, Equatable {
 /// The flags `cobble classify` and `cobble-ml classify` share, so the two never drift.
 public struct ClassifyContractOptions: ParsableArguments {
     @Option(help: "Question shape: choice, noul (yes or no), or score (ordered levels).")
-    public var schema: ClassifySchemaKind
+    public var schema: ClassifySchemaKind?
 
     @Option(
         parsing: .unconditional,
@@ -178,18 +178,41 @@ public struct ClassifyContractOptions: ParsableArguments {
     @Option(help: "Image to classify, alone or with the text.")
     public var image: String?
 
+    @Option(
+        help: ArgumentHelp(
+            "Classify many items in one run: a JSON Lines file, or - for stdin. Each line may set id, text, "
+                + "imagePath, schema, question, and options."
+        )
+    )
+    public var jsonl: String?
+
     @Flag(help: "Use only a model already on disk and disable downloads.")
     public var offline = false
 
     public init() {}
 
     public func validate() throws {
+        if jsonl != nil {
+            if text != nil || textFile != nil || image != nil {
+                throw ValidationError("Pass --jsonl without --text, --text-file, or --image.")
+            }
+            // Lines may supply what the shared flags leave out, so only a complete pair is checked here.
+            if schema != nil, options != nil { try validateOptions() }
+            return
+        }
+        if schema == nil {
+            throw ValidationError("Missing expected argument '--schema <schema>'.")
+        }
         if text != nil, textFile != nil {
             throw ValidationError("Pass either --text or --text-file, not both.")
         }
         if text == nil, textFile == nil, image == nil {
             throw ValidationError("Pass --text, --text-file, or --image.")
         }
+        try validateOptions()
+    }
+
+    private func validateOptions() throws {
         do {
             _ = try optionSet()
         } catch let error as SmithError {
@@ -197,19 +220,25 @@ public struct ClassifyContractOptions: ParsableArguments {
         }
     }
 
-    /// The parsed `--options` for `--schema`.
+    /// The parsed `--options` for `--schema`, which a single-item run requires.
     public func optionSet() throws -> ClassifyOptionSet {
-        try ClassifyOptionSet.parse(options, kind: schema)
+        guard let schema else {
+            throw SmithError(code: "usage_error", message: "Pass --schema.", exitCode: .usageError)
+        }
+        return try ClassifyOptionSet.parse(options, kind: schema)
     }
 
     /// These flags as `cobble-ml classify` arguments, with file paths made absolute by `resolvePath`.
     public func forwardedArguments(resolvePath: (String) -> String) -> [String] {
-        var arguments = ["--schema", schema.rawValue]
+        var arguments: [String] = []
+        if let schema { arguments += ["--schema", schema.rawValue] }
         if let options { arguments += ["--options", options] }
         if let question { arguments += ["--question", question] }
         if let text { arguments += ["--text", text] }
         if let textFile { arguments += ["--text-file", resolvePath(textFile)] }
         if let image { arguments += ["--image", resolvePath(image)] }
+        // The caller has already read the input, so it travels on stdin whatever its source was.
+        if jsonl != nil { arguments += ["--jsonl", "-"] }
         if offline { arguments.append("--offline") }
         return arguments
     }

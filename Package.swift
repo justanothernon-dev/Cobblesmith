@@ -181,13 +181,13 @@ let targets: [Target] = [
         dependencies: ["SmithCore", "SmithMLContract", "CobbleMaps", "CobblePhone"]
     ),
     .executableTarget(
-        name: "cobble",
-        dependencies: [
+        name: "cobble", dependencies: [
             "SmithCore", "SmithIdentity", "SmithSubprocess", "CobbleMail", "CobbleMessages",
             "SmithMLContract", "CobbleVoiceMemos", "CobbleSemanticIndex", "CobbleCalendar", "CobbleContacts",
             "CobbleReminders", "CobbleMaps", "CobblePhotos", "CobbleNotes", "CobblePhone", "CobbleScreen",
             "CobbleSchemas",
-            .product(name: "ArgumentParser", package: "swift-argument-parser")
+            .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            .product(name: "Subprocess", package: "swift-subprocess")
         ]
     ),
     .executableTarget(

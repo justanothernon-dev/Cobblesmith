@@ -191,11 +191,11 @@ _Avoid_: Caption, subtitle, generated transcript
 ## Local ML Runtime
 
 **Model Listener**:
-The opt-in loopback service inside `cobble-ml` that macOS starts when a local client connects and that exits when idle, taking text, audio, or image bytes in and returning vectors, audio, or transcript JSON. It holds no macOS privacy approvals and never serves Apple app data or file paths.
+The opt-in loopback service inside `cobble-ml` that macOS starts on demand for embeddings, speech, transcription, and single or batch classification of text or image bytes (`POST /v1/classify`). It exits when idle, holds no macOS privacy approvals, and never serves Apple app data or file paths.
 _Avoid_: **Permission Host**, model server, daemon, embedding server
 
 **Semantic Index**:
-The local store that `cobble` keeps of vectors, canonical keys, and metadata for meaning-based search across domains, holding no **Email** or **Message** body text. Readable results are fetched live through the **Permission Host** under the caller's **Scope Token**.
+The local store that `cobble` keeps of vectors, canonical keys, and metadata for meaning-based search across domains, holding no **Email** or **Message** body text. Readable results are fetched live through the **Permission Host** under the caller's **Scope Token**. `cobble search --rerank` can reorder them by a local model's `rerankScore`, which is never stored.
 _Avoid_: Vector database, search cache, body index, embeddings store
 
 **Label Score**:

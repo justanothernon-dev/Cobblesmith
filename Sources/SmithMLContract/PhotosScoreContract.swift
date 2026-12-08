@@ -100,7 +100,17 @@ public struct PhotosScoreContractOptions: ParsableArguments {
     }
 }
 
-/// The batch file `cobble` writes beside the exported previews and `cobble-ml score-photos --inputs` reads.
+/// One batch's Label Scores. `cobble-ml score-photos --stream` writes it as a single JSON line per request.
+public struct PhotosScoreBatchReply: Codable, Sendable, Equatable {
+    public let results: [PhotoLabelScoreItem]
+
+    public init(results: [PhotoLabelScoreItem]) {
+        self.results = results
+    }
+}
+
+/// One batch of previews to score: the file `cobble-ml score-photos --inputs` reads, and the single JSON
+/// line `cobble` writes per batch to `cobble-ml score-photos --stream`.
 public struct PhotosScoreRequest: Codable, Sendable, Equatable {
     public let inputs: [PhotoPreviewScoreInput]
 

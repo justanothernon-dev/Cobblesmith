@@ -3,7 +3,7 @@ import Foundation
 import SmithCore
 import SmithMLContract
 
-/// `cobble classify`: answers one question about text or an image with Decision 3.0 mini. The model runs in
+/// `cobble classify`: answers questions about text or images with Decision 3.0 mini. The model runs in
 /// `cobble-ml` through `MLBridge`, never in `cobble` or the Permission Host.
 struct Classify: CobbleCommand {
     static let configuration = CommandConfiguration(
@@ -17,9 +17,7 @@ struct Classify: CobbleCommand {
 
     var route: CommandRoute {
         .local { _, _ in
-            let cwd = FileManager.default.currentDirectoryPath
-            let arguments = contract.forwardedArguments { SmithPaths.resolvePath($0, relativeTo: cwd) }
-            return try await MLBridge.verified().forward(["classify"] + arguments)
+            try await MLBridge.classify(contract)
         }
     }
 }

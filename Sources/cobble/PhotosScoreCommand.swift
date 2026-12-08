@@ -5,8 +5,9 @@ import SmithCore
 import SmithMLContract
 
 /// Read-only zero-shot label scoring. The Permission Host finds the Media Assets and exports small previews one
-/// batch at a time into a private temporary directory, `cobble-ml` scores them with SigLIP 2 on the GPU, and
-/// the directory is removed before the next batch. Nothing in the Photo Library changes.
+/// batch at a time into a private temporary directory, one `cobble-ml score-photos --stream` child scores
+/// every batch with SigLIP 2 on the GPU, and each directory is removed before the next batch. Nothing in the
+/// Photo Library changes.
 struct PhotosScore: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "score",
@@ -71,8 +72,15 @@ struct PhotosScore: CobbleCommand {
         let bridge = try await MLBridge.verified()
         do {
             let assetIDs = try await resolveAssetIDs(send: send)
-            let items = try await PhotosScoreBatchRunner().run(ids: assetIDs) { batch, directory in
-                try await scoreBatch(batch, in: directory, send: send, bridge: bridge)
+            guard !assetIDs.isEmpty else { return try renderPage(SmithPage(results: [PhotoLabelScoreItem]())) }
+            // The model loads in the child while the first batch's previews export.
+            let items = try await PhotosScoreStreamChild.run(
+                executableURL: bridge.executableURL,
+                arguments: ["score-photos", "--stream"] + contract.forwardedArguments
+            ) { child in
+                try await PhotosScoreBatchRunner().run(ids: assetIDs) { batch, directory in
+                    try await scoreBatch(batch, in: directory, send: send, child: child)
+                }
             }
             return try renderPage(SmithPage(results: items))
         } catch let forwarded as PhotosScoreForwardedReply {
@@ -80,22 +88,18 @@ struct PhotosScore: CobbleCommand {
         }
     }
 
-    /// Exports one batch's previews into `directory`, lists them in `inputs.json`, and scores them.
+    /// Exports one batch's previews into `directory` and scores them on the streaming child.
     private func scoreBatch(
-        _ batch: [String], in directory: URL, send: Send, bridge: MLBridge
+        _ batch: [String], in directory: URL, send: Send, child: PhotosScoreStreamChild
     ) async throws -> [PhotoLabelScoreItem] {
+        child.setActiveDirectory(directory)
         let exported = try Self.succeeded(await send(
             ["photos", "export", "--out", directory.path, "--variant", "preview",
              "--max-size", String(maxSize), "--"] + batch
         ))
-        let request = PhotosScoreRequest(inputs: try Self.previewInputs(fromExportReply: exported.stdout))
-        let manifest = directory.appendingPathComponent("inputs.json")
-        try JSONEncoder().encode(request).write(to: manifest, options: .withoutOverwriting)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: manifest.path)
-        let scored = try Self.succeeded(await bridge.forward(
-            ["score-photos"] + contract.forwardedArguments + ["--inputs", manifest.path]
-        ))
-        return try Self.decode(PhotosScoreItemsReply.self, from: scored.stdout, what: "Label Scores").results
+        return try await child.score(
+            PhotosScoreRequest(inputs: try Self.previewInputs(fromExportReply: exported.stdout))
+        )
     }
 
     private func resolveAssetIDs(send: Send) async throws -> [String] {
@@ -183,11 +187,6 @@ struct PhotosScore: CobbleCommand {
     }
 }
 
-/// A reply that is not a success, returned to the caller exactly as it came back.
-private struct PhotosScoreForwardedReply: Error {
-    let result: PermissionHostOneShotResult
-}
-
 private struct PhotosScoreQueryReply: Decodable {
     struct Asset: Decodable { let id: String }
     let results: [Asset]
@@ -206,8 +205,4 @@ private struct PhotosScoreExportReceipt: Decodable {
 
 private struct PhotosScoreExportReply: Decodable {
     let results: [PhotosScoreExportReceipt]
-}
-
-private struct PhotosScoreItemsReply: Decodable {
-    let results: [PhotoLabelScoreItem]
 }
