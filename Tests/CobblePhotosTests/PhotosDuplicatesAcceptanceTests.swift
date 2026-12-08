@@ -6,7 +6,7 @@ import Testing
 
 extension CobblePhotosSuite.PhotosDuplicatesAcceptanceTests {
     @Test("Duplicates groups personal exact copies, picks deterministic keeper, excludes shared, and supports options")
-    func duplicatesPersonalExactKeeperAndOptions() throws {
+    func duplicatesPersonalExactKeeperAndOptions() async throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-dups-exact")
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -14,7 +14,7 @@ extension CobblePhotosSuite.PhotosDuplicatesAcceptanceTests {
             let bundle = try DuplicatesFixture.makeExactBundle(
                 in: root, name: "Exact-\(band.modelVersion).photoslibrary", band: band
             )
-            let run = try PhotosCLITestHelper.run(["photos", "duplicates", "--library", bundle.path, "--direct"])
+            let run = try await PhotosCLITestHelper.run(["photos", "duplicates", "--library", bundle.path, "--direct"])
             #expect(run.exitCode == 0, "duplicates failed: \(run.stdout) \(run.stderr)")
             let json = try PhotosCLITestHelper.parseJSON(run.stdout)
             let meta = json
@@ -41,17 +41,17 @@ extension CobblePhotosSuite.PhotosDuplicatesAcceptanceTests {
             #expect(DuplicatesFixture.extraIDs(groupC) == [DuplicatesFixture.smallPlainID])
             #expect((groupC["reclaimableBytes"] as? NSNumber)?.int64Value == 1_500_000)
 
-            try DuplicatesFixture.assertOptionFlags(bundlePath: bundle.path)
+            try await DuplicatesFixture.assertOptionFlags(bundlePath: bundle.path)
         }
     }
 
     @Test("Duplicates --verify-hash splits collisions, reports offloaded files, and --include-perceptual adds groups")
-    func duplicatesVerifyHashAndPerceptualGroups() throws {
+    func duplicatesVerifyHashAndPerceptualGroups() async throws {
         let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-dups-hash-percep")
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = try DuplicatesFixture.makeHashAndPerceptualBundle(in: root)
 
-        let hashed = try PhotosCLITestHelper.run([
+        let hashed = try await PhotosCLITestHelper.run([
             "photos", "duplicates", "--library", bundle.path, "--verify-hash", "--direct"
         ])
         #expect(hashed.exitCode == 0, "verify-hash failed: \(hashed.stdout) \(hashed.stderr)")
@@ -70,7 +70,7 @@ extension CobblePhotosSuite.PhotosDuplicatesAcceptanceTests {
         let unverified = confirmed["unverifiedAssetIds"] as? [String] ?? []
         #expect(!warnings.isEmpty || unverified.contains(DuplicatesFixture.hashOffloadedID))
 
-        let perceptual = try PhotosCLITestHelper.run([
+        let perceptual = try await PhotosCLITestHelper.run([
             "photos", "duplicates", "--library", bundle.path, "--include-perceptual", "--direct"
         ])
         #expect(perceptual.exitCode == 0, "include-perceptual failed: \(perceptual.stdout) \(perceptual.stderr)")
@@ -206,22 +206,22 @@ private enum DuplicatesFixture {
         return bundle
     }
 
-    static func assertOptionFlags(bundlePath: String) throws {
-        let minBytes = try PhotosCLITestHelper.run([
+    static func assertOptionFlags(bundlePath: String) async throws {
+        let minBytes = try await PhotosCLITestHelper.run([
             "photos", "duplicates", "--library", bundlePath, "--min-bytes", "5000000", "--direct"
         ])
         #expect(minBytes.exitCode == 0)
         let minGroups = try #require(try PhotosCLITestHelper.parseJSON(minBytes.stdout)["results"] as? [[String: Any]])
         #expect(minGroups.count == 1)
 
-        let limited = try PhotosCLITestHelper.run([
+        let limited = try await PhotosCLITestHelper.run([
             "photos", "duplicates", "--library", bundlePath, "--limit", "1", "--direct"
         ])
         #expect(limited.exitCode == 0)
         let limGroups = try #require(try PhotosCLITestHelper.parseJSON(limited.stdout)["results"] as? [[String: Any]])
         #expect(limGroups.count == 1)
 
-        let syndicated = try PhotosCLITestHelper.run([
+        let syndicated = try await PhotosCLITestHelper.run([
             "photos", "duplicates", "--library", bundlePath, "--scope", "syndicated", "--direct"
         ])
         #expect(syndicated.exitCode == 0)
@@ -230,7 +230,7 @@ private enum DuplicatesFixture {
         )
         #expect(syndGroups.count == 1)
 
-        let withHidden = try PhotosCLITestHelper.run([
+        let withHidden = try await PhotosCLITestHelper.run([
             "photos", "duplicates", "--library", bundlePath, "--include-hidden", "--direct"
         ])
         #expect(withHidden.exitCode == 0)
@@ -241,7 +241,7 @@ private enum DuplicatesFixture {
         #expect(extraIDs(groupA).contains(imgHiddenCopyID))
 
         for bad in [["--min-bytes=-1"], ["--limit", "0"]] {
-            let errRun = try PhotosCLITestHelper.run(
+            let errRun = try await PhotosCLITestHelper.run(
                 ["photos", "duplicates", "--library", bundlePath, "--direct"] + bad
             )
             #expect(errRun.exitCode == 2)

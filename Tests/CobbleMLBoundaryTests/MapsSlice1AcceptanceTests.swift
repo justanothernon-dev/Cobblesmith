@@ -274,12 +274,7 @@ private extension MapsSlice1AcceptanceTests {
     }
 
     static func loadPackageTargets() async throws -> [String: [String: Any]] {
-        let describeRun = try await TestProcess.run(
-            executable: URL(fileURLWithPath: "/usr/bin/env"),
-            arguments: ["swift", "package", "describe", "--type", "json"],
-            workingDirectory: TestCLI.repoRoot,
-            timeout: .seconds(120)
-        )
+        let describeRun = try await TestPackageInspection.shared.packageDescribeJSON()
         #expect(describeRun.exitCode == 0)
         let json = try #require(
             try JSONSerialization.jsonObject(with: Data(describeRun.stdout.utf8)) as? [String: Any]

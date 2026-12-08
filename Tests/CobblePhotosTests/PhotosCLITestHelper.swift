@@ -5,8 +5,13 @@ import SmithCore
 enum PhotosCLITestHelper {
     static let repoRoot = TestCLI.repoRoot
 
-    static func run(_ arguments: [String]) throws -> TestProcessOutput {
-        try TestProcess.runSync(executable: TestCLI.executable(), arguments: arguments)
+    static func run(_ arguments: [String]) async throws -> TestProcessOutput {
+        let executable = try await TestCLI.buildIfMissing()
+        return try await TestProcess.run(
+            executable: executable,
+            arguments: arguments,
+            standardInput: .nullDevice
+        )
     }
 
     static func parseJSON(_ text: String) throws -> [String: Any] {

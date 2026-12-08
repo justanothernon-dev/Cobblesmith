@@ -97,7 +97,7 @@ struct PhotosFaceCropUnitTests {
         #expect(result.people.first?.exportedCrops?.map(\.assetId) == ["GOOD"])
 
         for extra in [["--crop-size", "5000"], ["--include-context"], ["--download"]] {
-            let run = try PhotosCLITestHelper.run(["photos", "people", "--direct"] + extra)
+            let run = try await PhotosCLITestHelper.run(["photos", "people", "--direct"] + extra)
             #expect(run.exitCode == 2)
             let err = try PhotosCLITestHelper.parseJSON(run.stdout)["error"] as? [String: Any]
             #expect(err?["code"] as? String == "invalid_query")

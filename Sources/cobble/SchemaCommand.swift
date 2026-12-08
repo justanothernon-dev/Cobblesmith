@@ -1,4 +1,5 @@
 import ArgumentParser
+import CobbleSchemas
 import Foundation
 import SmithCore
 
@@ -37,10 +38,7 @@ struct SchemaCommand: CobbleCommand {
             return try renderPage(SmithPage(results: summaries))
         }
 
-        let normalized = target
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { !$0.isEmpty }
-            .joined(separator: ".")
+        let normalized = SchemaCatalog.normalizedTarget(for: target)
 
         guard let schema = SchemaCatalog.schema(for: normalized, view: view) else {
             throw SmithError(

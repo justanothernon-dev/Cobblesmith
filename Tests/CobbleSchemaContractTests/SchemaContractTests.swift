@@ -4,6 +4,7 @@ import CobbleContacts
 import CobbleMessages
 import CobblePhotos
 import CobbleReminders
+import CobbleSchemas
 import Foundation
 import SmithCore
 import SmithIdentity
@@ -53,24 +54,24 @@ struct SchemaContractTests {
     }
 
     @Test("No singleton schema declares a top-level error property")
-    func singletonSchemasProhibitTopLevelError() async throws {
-        let binary = try await TestCLI.buildIfMissing()
-        let platformTargets = [["doctor"], ["doctor", "--view", "full"], ["authorize"], ["stop-host"]]
-        let mailTargets = ["status", "sync", "rebuild"].map { ["mail", "index", $0] }
+    func singletonSchemasProhibitTopLevelError() throws {
+        let platformTargets: [([String], OutputView?)] = [
+            (["doctor"], nil),
+            (["doctor"], .full),
+            (["authorize"], nil),
+            (["stop-host"], nil)
+        ]
+        let mailTargets = ["status", "sync", "rebuild"].map { (["mail", "index", $0], OutputView?.none) }
         let mlTargets = [
             ["ml", "status"], ["ml", "warm"], ["ml", "prune"],
             ["ml", "listener", "status"], ["ml", "listener", "install"], ["ml", "listener", "uninstall"]
-        ]
-        let searchTargets = ["status", "sync", "rebuild"].map { ["search", "index", $0] }
-        let notesShortcutTargets = ["status", "install", "uninstall"].map { ["notes", "shortcuts", $0] }
-        for target in platformTargets + mailTargets + mlTargets + searchTargets + notesShortcutTargets {
-            let emitted = try await TestProcess.run(
-                executable: binary, arguments: ["schema"] + target, standardInput: .nullDevice
-            )
-            #expect(emitted.exitCode == 0)
-            let schema = try #require(
-                try JSONSerialization.jsonObject(with: Data(emitted.stdout.utf8)) as? [String: Any]
-            )
+        ].map { ($0, OutputView?.none) }
+        let searchTargets = ["status", "sync", "rebuild"].map { (["search", "index", $0], OutputView?.none) }
+        let notesShortcutTargets = ["status", "install", "uninstall"].map {
+            (["notes", "shortcuts", $0], OutputView?.none)
+        }
+        for (target, view) in platformTargets + mailTargets + mlTargets + searchTargets + notesShortcutTargets {
+            let schema = try JSONSchemaChecker.schemaObject(for: target, view: view)
             let props = schema["properties"] as? [String: Any] ?? [:]
             #expect(props["error"] == nil, "Singleton schema \(target) must not declare top-level error")
             #expect(props["meta"] == nil && props["results"] == nil)
@@ -79,6 +80,51 @@ struct SchemaContractTests {
                 #expect(violations == ["$: undeclared property error"])
             }
         }
+    }
+
+    @Test("cobble schema CLI matches SchemaCatalog for --list, summary, full view, and unknown target")
+    func schemaCLISubprocessSmokeMatchesCatalog() async throws {
+        let binary = try await TestCLI.buildIfMissing()
+
+        let listRun = try await TestProcess.run(
+            executable: binary, arguments: ["schema", "--list"], standardInput: .nullDevice
+        )
+        #expect(listRun.exitCode == 0)
+        let listJSON = try #require(
+            try JSONSerialization.jsonObject(with: Data(listRun.stdout.utf8)) as? [String: Any]
+        )
+        let listed = try #require(listJSON["results"] as? [[String: Any]])
+        #expect(listed.compactMap { $0["target"] as? String } == SchemaCatalog.allTargets.map(\.id))
+
+        let doctorRun = try await TestProcess.run(
+            executable: binary, arguments: ["schema", "doctor"], standardInput: .nullDevice
+        )
+        #expect(doctorRun.exitCode == 0)
+        let expectedDoctor = try SmithRenderer.renderSingleton(
+            try #require(SchemaCatalog.schema(for: "doctor"))
+        ).stdout
+        #expect(Data(doctorRun.stdout.utf8) == expectedDoctor)
+
+        let fullRun = try await TestProcess.run(
+            executable: binary,
+            arguments: ["schema", "contacts", "find", "--view", "full"],
+            standardInput: .nullDevice
+        )
+        #expect(fullRun.exitCode == 0)
+        let expectedFull = try SmithRenderer.renderSingleton(
+            try #require(SchemaCatalog.schema(for: "contacts.find", view: .full))
+        ).stdout
+        #expect(Data(fullRun.stdout.utf8) == expectedFull)
+
+        let missingRun = try await TestProcess.run(
+            executable: binary, arguments: ["schema", "nonexistent-target"], standardInput: .nullDevice
+        )
+        #expect(missingRun.exitCode == SmithExitCode.notFound.rawValue)
+        #expect(missingRun.stderr.isEmpty)
+        let missingJSON = try #require(
+            try JSONSerialization.jsonObject(with: Data(missingRun.stdout.utf8)) as? [String: Any]
+        )
+        #expect((missingJSON["error"] as? [String: Any])?["code"] as? String == "not_found")
     }
 
     @Test("The doctor schema requires the ml object in both views and rejects undeclared ml fields")

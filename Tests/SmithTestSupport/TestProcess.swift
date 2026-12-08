@@ -8,7 +8,7 @@ package struct TestProcessOutput: Sendable {
 }
 
 private actor SubprocessGate {
-    private var availableSlots = ProcessInfo.processInfo.environment["CI"] == nil ? 4 : 1
+    private var availableSlots = ProcessInfo.processInfo.environment["CI"] == nil ? 4 : 3
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     func withSlot<Value: Sendable>(_ operation: @Sendable () async throws -> Value) async rethrows -> Value {

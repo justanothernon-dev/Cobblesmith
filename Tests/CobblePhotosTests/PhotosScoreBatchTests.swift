@@ -7,8 +7,6 @@ import Testing
 extension CobblePhotosSuite {
     @Suite("Photos score batches, temporary preview cleanup, and review Album piping")
     struct PhotosScoreBatchTests {
-        init() async throws { try await CobblePhotosSuite.awaitCIHeadroom() }
-
         @Test("S-13: each batch of at most 32 Media Assets gets its own 0700 directory, removed before the next")
         func batchesUseOwnerOnlyDirectoriesRemovedBeforeTheNextBatch() async throws {
             let root = try Stage2WritesSupport.makeTempDir(prefix: "cobble-score-batches")

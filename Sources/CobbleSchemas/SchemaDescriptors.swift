@@ -1,8 +1,8 @@
 import Foundation
 import SmithCore
 
-enum SchemaCatalog {
-    static let allTargets: [SchemaTargetDescriptor] =
+package enum SchemaCatalog {
+    package static let allTargets: [SchemaTargetDescriptor] =
         configAndCoreTargets + messagesTargets + calendarAndContactsTargets
         + mapsTargets + remindersTargets + photosTargets + memosAndTranscribeTargets + mailTargets
         + notesTargets + screenTargets
@@ -12,7 +12,14 @@ enum SchemaCatalog {
         uniqueKeysWithValues: allTargets.map { ($0.id, $0) }
     )
 
-    static func schema(for id: String, view: OutputView? = nil) -> JSONValue? {
+    package static func normalizedTarget(for components: [String]) -> String {
+        components
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+            .joined(separator: ".")
+    }
+
+    package static func schema(for id: String, view: OutputView? = nil) -> JSONValue? {
         targetsByID[id]?.build(view)
     }
 

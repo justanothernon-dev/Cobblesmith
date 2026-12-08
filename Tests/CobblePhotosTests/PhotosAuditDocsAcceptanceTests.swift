@@ -40,7 +40,7 @@ extension CobblePhotosSuite.PhotosAuditDocsAcceptanceTests {
     }
 
     @Test("README and CLI help stay aligned on duplicates, scope/size filters, and face crop export")
-    func readmeAndCLIHelpCoverNewPhotosAuditCommands() throws {
+    func readmeAndCLIHelpCoverNewPhotosAuditCommands() async throws {
         let readme = try String(
             contentsOf: PhotosCLITestHelper.repoRoot.appendingPathComponent("README.md"),
             encoding: .utf8
@@ -51,23 +51,23 @@ extension CobblePhotosSuite.PhotosAuditDocsAcceptanceTests {
         #expect(!readme.lowercased().contains("/users/"))
         #expect(!readme.lowercased().contains("linear.app"))
 
-        let photosHelp = try PhotosCLITestHelper.run(["photos", "--help"])
+        let photosHelp = try await PhotosCLITestHelper.run(["photos", "--help"])
         #expect(photosHelp.exitCode == 0)
         #expect(photosHelp.stdout.contains("duplicates"))
 
-        let dupHelp = try PhotosCLITestHelper.run(["photos", "duplicates", "--help"])
+        let dupHelp = try await PhotosCLITestHelper.run(["photos", "duplicates", "--help"])
         #expect(dupHelp.exitCode == 0)
         for flag in ["--verify-hash", "--include-perceptual", "--min-bytes", "--scope"] {
             #expect(dupHelp.stdout.contains(flag))
         }
 
-        let queryHelp = try PhotosCLITestHelper.run(["photos", "query", "--help"])
+        let queryHelp = try await PhotosCLITestHelper.run(["photos", "query", "--help"])
         #expect(queryHelp.exitCode == 0)
         for flag in ["--scope", "--shared", "--min-bytes", "--max-bytes", "--sort"] {
             #expect(queryHelp.stdout.contains(flag))
         }
 
-        let peopleHelp = try PhotosCLITestHelper.run(["photos", "people", "--help"])
+        let peopleHelp = try await PhotosCLITestHelper.run(["photos", "people", "--help"])
         #expect(peopleHelp.exitCode == 0)
         let peopleFlags = [
             "--include-unnamed", "--unnamed-only", "--min-faces", "--samples", "--export-crops", "--crop-size"

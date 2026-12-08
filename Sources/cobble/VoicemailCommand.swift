@@ -1,5 +1,6 @@
 import ArgumentParser
 import CobblePhone
+import CobbleSchemas
 import Foundation
 import SmithCore
 import SmithIdentity
@@ -69,7 +70,7 @@ struct VoicemailCLI: ParsableCommand {
             commandName: "list",
             abstract: "List synced Voicemail records."
         )
-        static let defaultView: OutputView = .summary
+        static let defaultView: OutputView = SchemaDefaultViews.voicemailList
 
         @Option(help: "Sender Contact name or Handle.") var from: String?
         @Option(help: "Lower time bound (20m, 12h, 3d, 2w, today, YYYY-MM-DD, ISO-8601).") var since: String?
@@ -99,7 +100,7 @@ struct VoicemailCLI: ParsableCommand {
             commandName: "search",
             abstract: "Search Voicemail senders and Apple Embedded Transcripts within bounded scan budgets."
         )
-        static let defaultView: OutputView = .summary
+        static let defaultView: OutputView = SchemaDefaultViews.voicemailSearch
 
         @Argument(help: "Text to find in sender names, Handles, and transcripts.") var query: String
         @Option(help: "Sender Contact name or Handle.") var from: String?
@@ -131,7 +132,7 @@ struct VoicemailCLI: ParsableCommand {
             commandName: "get",
             abstract: "Fetch one Voicemail record by canonical UUID."
         )
-        static let defaultView: OutputView = .full
+        static let defaultView: OutputView = SchemaDefaultViews.voicemailGet
 
         @Argument(help: "Voicemail UUID.") var id: String
         @Flag(help: "Fence transcript text as untrusted content.") var wrapUntrusted = false
@@ -152,7 +153,7 @@ struct VoicemailCLI: ParsableCommand {
             commandName: "transcript",
             abstract: "Read a Voicemail's Apple Embedded Transcript."
         )
-        static let defaultView: OutputView = .full
+        static let defaultView: OutputView = SchemaDefaultViews.voicemailTranscript
 
         @Argument(help: "Voicemail UUID.") var id: String
         @Flag(help: "Fence transcript text as untrusted content.") var wrapUntrusted = false

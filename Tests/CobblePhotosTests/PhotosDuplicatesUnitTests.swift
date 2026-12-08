@@ -6,11 +6,9 @@ import Testing
 extension CobblePhotosSuite {
     @Suite("Photos duplicates audit edge cases")
     struct PhotosDuplicatesUnitTests {
-        init() async throws { try await CobblePhotosSuite.awaitCIHeadroom() }
-
         @Test("Keeper uses added date and uppercase UUID after Album and edit priority")
-        func keeperPriority() throws {
-            try withLibrary { bundle, handle in
+        func keeperPriority() async throws {
+            try await withLibrary { bundle, handle in
                 for key in 1...5 { try insertAsset(key, in: handle) }
                 try PhotosSQLiteTestBuilder.exec(handle, """
                     UPDATE ZASSET SET ZADDEDDATE = NULL WHERE Z_PK = 1;
@@ -43,8 +41,8 @@ extension CobblePhotosSuite {
         }
 
         @Test("Video tolerance includes the boundary without chaining longer spans")
-        func videoTolerance() throws {
-            try withLibrary { bundle, handle in
+        func videoTolerance() async throws {
+            try await withLibrary { bundle, handle in
                 for (offset, duration) in [12.05, 12.15, 12.24, 20.0, 20.101].enumerated() {
                     try insertAsset(offset + 1, kind: 1, duration: duration, in: handle)
                 }
@@ -57,8 +55,8 @@ extension CobblePhotosSuite {
         }
 
         @Test("Absent perceptual column leaves exact matching available")
-        func missingPerceptualColumn() throws {
-            try withLibrary { bundle, handle in
+        func missingPerceptualColumn() async throws {
+            try await withLibrary { bundle, handle in
                 for key in 1...2 { try insertAsset(key, in: handle) }
                 let matches = try PhotosService().duplicates(.init(libraryPath: bundle.path, includePerceptual: true))
                     .results
@@ -68,8 +66,8 @@ extension CobblePhotosSuite {
         }
 
         @Test("Hash verification excludes symlinks outside originals")
-        func symlinkEscape() throws {
-            try withLibrary { bundle, handle in
+        func symlinkEscape() async throws {
+            try await withLibrary { bundle, handle in
                 for key in 1...3 { try insertAsset(key, in: handle) }
                 let fileManager = FileManager.default
                 let originals = bundle.appendingPathComponent("originals/0")
@@ -92,14 +90,14 @@ extension CobblePhotosSuite {
         }
 
         @Test("CLI preserves total bytes before limiting and validates negative option values")
-        func totalsAndBounds() throws {
-            try withLibrary { bundle, handle in
+        func totalsAndBounds() async throws {
+            try await withLibrary { bundle, handle in
                 for key in 1...4 { try insertAsset(key, in: handle) }
                 try PhotosSQLiteTestBuilder.exec(handle, """
                     UPDATE ZADDITIONALASSETATTRIBUTES SET ZORIGINALFILESIZE = 8 WHERE Z_PK IN (3, 4);
                     """)
                 let arguments = ["photos", "duplicates", "--library", bundle.path, "--direct"]
-                let limited = try PhotosCLITestHelper.run(arguments + ["--limit", "1"])
+                let limited = try await PhotosCLITestHelper.run(arguments + ["--limit", "1"])
                 try #require(limited.exitCode == 0)
                 let json = try PhotosCLITestHelper.parseJSON(limited.stdout)
                 let meta = json
@@ -113,7 +111,7 @@ extension CobblePhotosSuite {
                 #expect(extras.first?["isShared"] == nil)
 
                 for flag in ["--min-bytes", "--limit"] {
-                    let invalid = try PhotosCLITestHelper.run(["photos", "duplicates", flag, "-1"])
+                    let invalid = try await PhotosCLITestHelper.run(["photos", "duplicates", flag, "-1"])
                     #expect(invalid.exitCode == 2)
                     let error = try PhotosCLITestHelper.parseJSON(invalid.stdout)["error"] as? [String: Any]
                     #expect(error?["code"] as? String == "invalid_query")
@@ -122,8 +120,8 @@ extension CobblePhotosSuite {
         }
 
         @Test("Perceptual groups exclude assets already covered by exact matches without double-counting")
-        func perceptualExcludesCoveredExactAssets() throws {
-            try withLibrary { bundle, handle in
+        func perceptualExcludesCoveredExactAssets() async throws {
+            try await withLibrary { bundle, handle in
                 try PhotosSQLiteTestBuilder.exec(
                     handle, "ALTER TABLE ZASSET ADD COLUMN ZDUPLICATEPERCEPTUALMATCHINGALBUM INTEGER;"
                 )
@@ -143,7 +141,7 @@ extension CobblePhotosSuite {
             }
         }
 
-        private func withLibrary(_ body: (URL, OpaquePointer) throws -> Void) throws {
+        private func withLibrary(_ body: (URL, OpaquePointer) async throws -> Void) async throws {
             let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-duplicates-unit")
             defer { try? FileManager.default.removeItem(at: root) }
             let bundle = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: root)
@@ -151,7 +149,7 @@ extension CobblePhotosSuite {
                 path: bundle.appendingPathComponent("database/Photos.sqlite").path
             )
             defer { sqlite3_close(handle) }
-            try body(bundle, handle)
+            try await body(bundle, handle)
         }
 
         private func insertAsset(_ key: Int, kind: Int = 0, duration: Double = 0, in handle: OpaquePointer) throws {
