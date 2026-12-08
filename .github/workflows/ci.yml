@@ -90,6 +90,31 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Restore deterministic git commit timestamps
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+          out = subprocess.check_output(
+              ["git", "log", "--first-parent", "-m", "--format=%x00T:%ct%x00", "--name-only", "-z"]
+          )
+          mtimes = {}
+          cur_ts = None
+          for token in out.split(b"\x00"):
+              token = token.strip(b"\n")
+              if not token:
+                  continue
+              if token.startswith(b"T:"):
+                  cur_ts = int(token[2:])
+              elif token not in mtimes and cur_ts is not None:
+                  mtimes[token] = cur_ts
+          for raw_path, ts in mtimes.items():
+              if os.path.lexists(raw_path) and not os.path.islink(raw_path):
+                  os.utime(raw_path, (ts, ts))
+          print(f"Restored deterministic commit timestamps for {len(mtimes)} tracked files.")
+          PY
 
       - name: Compute toolchain fingerprint
         id: toolchain
@@ -133,10 +158,12 @@ jobs:
         id: swiftpm-cache
         uses: actions/cache/restore@v6
         with:
-          path: .build
-          key: swiftpm-default-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-${{ hashFiles('Package.resolved') }}
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm/manifests
+          key: swiftpm-default-v2-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-${{ hashFiles('Package.resolved') }}
           restore-keys: |
-            swiftpm-default-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-
+            swiftpm-default-v2-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-
 
       - name: Build cobble, cobble-ml, and tests
         run: swift build --build-tests --disable-index-store --force-resolved-versions
@@ -164,14 +191,16 @@ jobs:
 
       - name: Report cache footprint
         if: steps.swiftpm-cache.outputs.cache-hit != 'true'
-        run: du -sh .build .build/* 2>/dev/null || true
+        run: du -sh .build .build/* ~/Library/Caches/org.swift.swiftpm/manifests 2>/dev/null || true
 
       - name: Save SwiftPM build cache
         if: steps.swiftpm-cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
         uses: actions/cache/save@v6
         with:
-          path: .build
-          key: swiftpm-default-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-${{ hashFiles('Package.resolved') }}
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm/manifests
+          key: swiftpm-default-v2-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-${{ hashFiles('Package.resolved') }}
 
   all-traits:
     name: All-traits MLAudioTTS check
@@ -181,6 +210,31 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Restore deterministic git commit timestamps
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+          out = subprocess.check_output(
+              ["git", "log", "--first-parent", "-m", "--format=%x00T:%ct%x00", "--name-only", "-z"]
+          )
+          mtimes = {}
+          cur_ts = None
+          for token in out.split(b"\x00"):
+              token = token.strip(b"\n")
+              if not token:
+                  continue
+              if token.startswith(b"T:"):
+                  cur_ts = int(token[2:])
+              elif token not in mtimes and cur_ts is not None:
+                  mtimes[token] = cur_ts
+          for raw_path, ts in mtimes.items():
+              if os.path.lexists(raw_path) and not os.path.islink(raw_path):
+                  os.utime(raw_path, (ts, ts))
+          print(f"Restored deterministic commit timestamps for {len(mtimes)} tracked files.")
+          PY
 
       - name: Compute toolchain fingerprint
         id: toolchain
@@ -193,10 +247,12 @@ jobs:
         id: tts-cache
         uses: actions/cache/restore@v6
         with:
-          path: .build
-          key: swiftpm-mlaudiotts-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-${{ hashFiles('Package.resolved') }}
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm/manifests
+          key: swiftpm-mlaudiotts-v2-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-${{ hashFiles('Package.resolved') }}
           restore-keys: |
-            swiftpm-mlaudiotts-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-
+            swiftpm-mlaudiotts-v2-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-
 
       - name: Build cobble-ml with text-to-speech
         run: swift build --product cobble-ml --traits MLAudioTTS --disable-index-store --force-resolved-versions
@@ -212,14 +268,16 @@ jobs:
 
       - name: Report MLAudioTTS cache footprint
         if: steps.tts-cache.outputs.cache-hit != 'true'
-        run: du -sh .build .build/* 2>/dev/null || true
+        run: du -sh .build .build/* ~/Library/Caches/org.swift.swiftpm/manifests 2>/dev/null || true
 
       - name: Save MLAudioTTS SwiftPM cache
         if: steps.tts-cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
         uses: actions/cache/save@v6
         with:
-          path: .build
-          key: swiftpm-mlaudiotts-v1-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-${{ hashFiles('Package.resolved') }}
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm/manifests
+          key: swiftpm-mlaudiotts-v2-${{ runner.os }}-${{ steps.toolchain.outputs.swift_hash }}-${{ hashFiles('Package.resolved') }}
 
   build:
     name: build
