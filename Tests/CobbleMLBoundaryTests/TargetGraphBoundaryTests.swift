@@ -186,7 +186,7 @@ struct TargetGraphBoundaryTests {
                 collected.insert(dep)
                 queue.append(dep)
             }
-            for product in productDeps where product != "SwiftLintBuildToolPlugin" {
+            for product in productDeps {
                 collected.insert(product)
             }
         }

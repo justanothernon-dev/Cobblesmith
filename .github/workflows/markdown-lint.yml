@@ -2,8 +2,17 @@ name: Markdown lint
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    paths:
+      - "AGENTS.md"
+      - "docs/adr/**/*.md"
+      - "skills/**/*.md"
+      - ".agents/skills/repository-management/SKILL.md"
+      - ".markdownlint-cli2.jsonc"
+      - ".github/workflows/markdown-lint.yml"
+
+concurrency:
+  group: markdown-lint-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint:

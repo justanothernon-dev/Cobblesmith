@@ -199,8 +199,7 @@ struct MapsSlice1AcceptanceTests {
         let targets = try await Self.loadPackageTargets()
         let mapsTarget = try #require(targets["CobbleMaps"], "Missing CobbleMaps target")
         let targetDeps = mapsTarget["target_dependencies"] as? [String] ?? []
-        let productDeps = (mapsTarget["product_dependencies"] as? [String] ?? [])
-            .filter { $0 != "SwiftLintBuildToolPlugin" }
+        let productDeps = mapsTarget["product_dependencies"] as? [String] ?? []
         #expect(targetDeps == ["SmithCore"])
         #expect(productDeps.isEmpty)
         #expect(targets["CobbleMapsTests"] != nil)
