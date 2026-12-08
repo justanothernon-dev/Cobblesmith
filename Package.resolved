@@ -1,5 +1,5 @@
 {
-  "originHash" : "1c2a5685b40f6639f9e3d92c93a547e803ad1a38dc437a85696155b9948b9a5e",
+  "originHash" : "59488fa709bb326866978b4fed0f919edcfdd8e8038cabb55870caa71c71c91f",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/beeper/BetterSwiftAX.git",
       "state" : {
-        "revision" : "f036ed42c73a87010f63fb3acc981542eca8f214",
-        "version" : "0.3.0"
+        "revision" : "b329f6fd8b52c8fc15caec26d406526af24d294f",
+        "version" : "0.5.0"
       }
     },
     {
@@ -78,8 +78,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/beeper/platform-imessage.git",
       "state" : {
-        "revision" : "f8a671049d48985d8187b83a7e36eed588c483f6",
-        "version" : "0.26.3"
+        "revision" : "d08daa7670336633124c9d49cec3fc954caa5715",
+        "version" : "0.26.6"
       }
     },
     {

@@ -5,8 +5,8 @@ Cobblesmith is licensed under the MIT License (see [LICENSE](LICENSE)). This fil
 ## Swift Package Dependencies
 
 - **PhoneNumberKit** (`https://github.com/PhoneNumberKit/PhoneNumberKit`, `5.0.15`) — MIT License (linked in `SmithIdentity`, with `PhoneNumberKit_PhoneNumberKit.bundle` metadata packaged inside `Cobblesmith.app` and beside the standalone CLI).
-- **platform-imessage** (`https://github.com/beeper/platform-imessage`, pinned exactly to `0.26.2`) — MIT License per its `license.txt` and `readme.md` (its `IMessage` and `PlatformSDK` products are linked in `CobbleMessages`, which transitively link `BetterSwiftAX` and `ExceptionCatcher`).
-- **BetterSwiftAX** (`https://github.com/beeper/BetterSwiftAX`, `0.3.0`) — MIT License (transitive dependency of `beeper/platform-imessage`).
+- **platform-imessage** (`https://github.com/beeper/platform-imessage`, pinned exactly to `0.26.6`) — MIT License per its `license.txt` and `readme.md` (its `IMessage` and `PlatformSDK` products are linked in `CobbleMessages`, which transitively link `BetterSwiftAX` and `ExceptionCatcher`).
+- **BetterSwiftAX** (`https://github.com/beeper/BetterSwiftAX`, `0.5.0`) — MIT License (transitive dependency of `beeper/platform-imessage`).
 - **ExceptionCatcher** (`https://github.com/sindresorhus/ExceptionCatcher`, `2.2.1`) — MIT License (transitive dependency of `beeper/platform-imessage`).
 - **swift-log** (`https://github.com/apple/swift-log`, `1.17.2`) — Apache License 2.0 (transitive dependency of `beeper/platform-imessage`; `NOTICE.txt` retained below).
 - **swift-argument-parser** (`https://github.com/apple/swift-argument-parser`) — Apache License 2.0 with Runtime Library Exception.
