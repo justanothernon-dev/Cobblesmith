@@ -39,7 +39,8 @@ struct MessagesExpectLatestOrderingTests {
           ('elsewhere', 2000, 'Other chat', 1, 0, 0, 0, 0);
         INSERT INTO chat_message_join (chat_id, message_id, message_date) VALUES
           (1, 1, 2000), (1, 2, 3000), (1, 3, 2000), (1, 4, 1000), (1, 5, 2000), (1, 6, 2500),
-          (1, 7, 4000), (1, 8, 4500), (1, 9, 5000), (1, 10, 1500), (2, 11, 2000);
+          (1, 7, 4000), (1, 8, 4500), (1, 9, 5000), (1, 10, 1500), (2, 11, 2000),
+          (1, 2, 3000);
         """
         try #require(sqlite3_exec(database, schema, nil, nil, nil) == SQLITE_OK)
         return (SQLiteChatStore(databaseURL: url), url)
@@ -51,7 +52,8 @@ struct MessagesExpectLatestOrderingTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let unseen = try store.newestIncomingMessages(conversationId: Self.chat, afterMessageId: "anchor")
         // older-high (higher ROWID), tie-low (lower ROWID), edited-old, tapback, group-event and self-later
-        // must not block; tie-high and newer-low are genuinely after what the caller read.
+        // must not block; tie-high and newer-low are genuinely after what the caller read, and newer-low's
+        // duplicate join row still yields it once.
         #expect(unseen.map(\.id) == ["tie-high", "newer-low"])
         #expect(unseen.first?.sender == "+15550100101")
     }

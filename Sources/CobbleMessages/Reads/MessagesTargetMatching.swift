@@ -22,20 +22,34 @@ enum MessagesTargetMatching {
 
     /// The lone group whose title equals `raw`, or `nil` when no group title matches. A title that
     /// matches another title or any Contact Card of that name exits `10` rather than guessing, and
-    /// a degraded Contacts grant fails closed because that clash cannot be checked.
+    /// a degraded Contacts grant fails closed because that clash cannot be checked. Title matches are
+    /// counted before loading, so a group that fails to load can never narrow the choice to one.
     static func resolveTitle(
         _ raw: String,
         engine: any MessagesReadEngine,
         contactResolver: ContactResolver
     ) async throws -> EngineConversationSnapshot? {
         let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty, !query.contains(";"), !MessagesHandle.looksLikeHandle(query) else { return nil }
-        let titled = try await engine.conversations(matchingTitle: query)
-            .filter { isTitledGroup($0, query) }
-            .sorted { $0.id < $1.id }
-        guard !titled.isEmpty else { return nil }
+        guard !query.isEmpty, !isConversationID(query), !MessagesHandle.looksLikeHandle(query) else { return nil }
+        let ids = try await engine.conversationIDs(matchingTitle: query)
+        guard !ids.isEmpty else { return nil }
+        let snapshots = try await engine.listConversations(matchingIDs: ids)
+        let loaded = Dictionary(snapshots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var titled: [EngineConversationSnapshot] = []
+        var unloaded: [String] = []
+        for id in ids.sorted() {
+            guard let snapshot = loaded[id], snapshot.loadError == nil else { unloaded.append(id); continue }
+            if isTitledGroup(snapshot, query) { titled.append(snapshot) }
+        }
+        guard !titled.isEmpty || !unloaded.isEmpty else { return nil }
         let cards = try contactResolver.searchByName(query)
-        if titled.count == 1 && cards.isEmpty { return titled[0] }
+        if titled.count == 1 && unloaded.isEmpty && cards.isEmpty { return titled[0] }
+        if titled.isEmpty && unloaded.count == 1 && cards.isEmpty {
+            throw SmithError(
+                code: "messages_load_failed", message: "The Conversation with that title could not be read.",
+                exitCode: .runtimeOrUncertainFailure, retrySafe: true, hint: "Retry, or use its Conversation ID."
+            )
+        }
         var candidates = titled.map {
             SmithCandidate(
                 id: $0.id,
@@ -43,6 +57,7 @@ enum MessagesTargetMatching {
                 handles: $0.participants.filter { !$0.isSelf }.map(\.handle)
             )
         }
+        candidates += unloaded.map { SmithCandidate(id: $0, displayName: query, handles: []) }
         for card in cards {
             candidates.append(try await cardCandidate(card, engine: engine))
         }
@@ -54,6 +69,11 @@ enum MessagesTargetMatching {
             hint: "Choose one candidate by id. A Contact Card with no Conversation needs new --to.",
             candidates: candidates
         )
+    }
+
+    /// Only a `service;-|+;id` Conversation ID is excluded, so a title may itself contain `;`.
+    static func isConversationID(_ query: String) -> Bool {
+        query.split(separator: ";", maxSplits: 2, omittingEmptySubsequences: false).count == 3
     }
 
     /// A Contact Card candidate is retryable: its one-to-one Conversation id, else its first Handle.
@@ -82,17 +102,20 @@ extension SQLiteChatStore {
     }
 }
 
-// Both live engines answer title targets with one indexed lookup, never by listing every Conversation.
+// Both live engines answer title and card lookups with indexed queries, never by listing every Conversation.
 extension LiveBeeperMessagesEngine {
-    public func conversations(matchingTitle title: String) async throws -> [EngineConversationSnapshot] {
-        let ids = try chatStore.conversationGuids(matchingTitle: title)
+    public func conversationIDs(matchingTitle title: String) async throws -> Set<String> {
+        try chatStore.conversationGuids(matchingTitle: title)
+    }
+
+    public func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot] {
+        let ids = Set(try chatStore.conversationGuids(matchingHandles: handles))
         return ids.isEmpty ? [] : try await listConversations(matchingIDs: ids)
     }
 }
 
 extension LiveBeeperMessagesWriteEngine {
-    public func conversations(matchingTitle title: String) async throws -> [EngineConversationSnapshot] {
-        let ids = try store.conversationGuids(matchingTitle: title)
-        return ids.isEmpty ? [] : try await listConversations(matchingIDs: ids)
+    public func conversationIDs(matchingTitle title: String) async throws -> Set<String> {
+        try store.conversationGuids(matchingTitle: title)
     }
 }

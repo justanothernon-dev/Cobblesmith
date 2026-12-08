@@ -94,7 +94,8 @@ extension SQLiteChatStore {
     /// `message.date` in nanoseconds; very old stores wrote seconds, which would otherwise sort first.
     static func normalizedDateSQL(_ alias: String) -> String {
         let threshold = MessagesFormatting.cocoaSecondsThreshold
-        return "(CASE WHEN ABS(\(alias).date) <= \(threshold) THEN \(alias).date * 1000000000 ELSE \(alias).date END)"
+        return "(CASE WHEN \(alias).date BETWEEN -\(threshold) AND \(threshold) "
+            + "THEN \(alias).date * 1000000000 ELSE \(alias).date END)"
     }
 
     public func matchingConversations(normalizedHandles: Set<String>) throws -> [ParticipantConversationSnapshot] {

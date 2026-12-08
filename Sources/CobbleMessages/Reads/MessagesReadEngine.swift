@@ -203,8 +203,8 @@ public protocol MessagesReadEngine: Sendable {
     func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult?
     func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot?
     func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot]
-    /// Group Conversations whose real title equals `title` (case and surrounding whitespace ignored).
-    func conversations(matchingTitle title: String) async throws -> [EngineConversationSnapshot]
+    /// IDs of Conversations whose title equals `title` (case and surrounding whitespace ignored), before loading.
+    func conversationIDs(matchingTitle title: String) async throws -> Set<String>
     func storageGuid(for message: EngineMessageSnapshot) -> String
     func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot]
     func resolveAttachmentPath(
@@ -240,8 +240,8 @@ extension MessagesReadEngine {
         try await listConversations().filter { ids.contains($0.id) }
     }
 
-    public func conversations(matchingTitle title: String) async throws -> [EngineConversationSnapshot] {
-        try await listConversations().filter { MessagesTargetMatching.isTitledGroup($0, title) }
+    public func conversationIDs(matchingTitle title: String) async throws -> Set<String> {
+        Set(try await listConversations().filter { MessagesTargetMatching.isTitledGroup($0, title) }.map(\.id))
     }
 
     public func storageGuid(for message: EngineMessageSnapshot) -> String {

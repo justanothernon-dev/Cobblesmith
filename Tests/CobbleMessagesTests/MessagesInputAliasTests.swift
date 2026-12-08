@@ -37,7 +37,11 @@ struct MessagesInputAliasTests {
         let alone = try await TestCLI.runIsolated(
             TestCLI.executable(), ["messages", "thread", target, "--limit", "1"], home: home.path, environment: isolated
         )
-        #expect(alone.exitCode != SmithExitCode.usageError.rawValue)
+        // Parsing passed: the isolated run reaches host routing and stops there.
+        #expect(alone.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
+        let aloneError = (try JSONSerialization.jsonObject(with: Data(alone.stdout.utf8)) as? [String: Any])?["error"]
+            as? [String: Any]
+        #expect(aloneError?["code"] as? String == "permission_host_missing")
         let help = try await TestCLI.run(TestCLI.executable(), ["messages", "thread", "--help"])
         #expect(!help.stdout.contains("--limit"))
     }
