@@ -350,7 +350,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.2"),
         .package(url: "https://github.com/PhoneNumberKit/PhoneNumberKit.git", exact: "5.0.15"),
-        .package(url: "https://github.com/beeper/platform-imessage.git", exact: "0.26.3"),
+        .package(url: "https://github.com/beeper/platform-imessage.git", exact: "0.26.6"),
         .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.5", traits: fluidAudioTraits),
                 // Pin 2.18.1 with `traits: []`: Hummingbird enables `ConfigurationSupport` when `CI` is set,
         // pulling `swift-configuration` 1.x against 0.2.0 and crashing SwiftPM's PubGrub solver.
