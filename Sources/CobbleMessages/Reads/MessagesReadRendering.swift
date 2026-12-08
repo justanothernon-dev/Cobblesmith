@@ -27,6 +27,7 @@ struct MessagesReadRendering {
         _ snapshot: EngineConversationSnapshot,
         groups: [[EngineMessageSnapshot]],
         error: ConversationInlineError?,
+        fallbackLatestMessageId: String? = nil,
         attachmentWarnings: inout [String]
     ) -> ConversationReadItem {
         let windowEmpty = groups.isEmpty && error == nil
@@ -40,7 +41,7 @@ struct MessagesReadRendering {
             title: Self.nonEmptyTitle(snapshot.title),
             label: label(snapshot, speakers: groups.compactMap { $0.last.flatMap(speaker) }),
             participantCount: snapshot.participants.isEmpty ? members.count : snapshot.participants.count,
-            latestMessageId: turns.last?.messages.last?.id,
+            latestMessageId: turns.last?.messages.last?.id ?? fallbackLatestMessageId,
             unread: snapshot.isUnread || snapshot.isMarkedUnread,
             unreadCount: snapshot.unreadCount > 0 ? snapshot.unreadCount : nil,
             markedUnread: snapshot.isMarkedUnread,

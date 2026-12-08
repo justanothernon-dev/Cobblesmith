@@ -26,11 +26,15 @@ struct MessagesThread: CobbleCommand {
     var route: CommandRoute { .messagesRead(self, read) }
     @OptionGroup var window: MessagesExtendedWindowOptions
 
-    @Argument(help: "Conversation ID, Handle, or Contact Card name.")
+    @Argument(help: "Conversation ID, Handle, Contact Card name, or group title.")
     var target: String
 
     @Option(help: "Number of Messages to return.")
     var lines: Int?
+
+    /// Hidden synonym for `--lines`: callers reach for `--limit` from the list verbs.
+    @Option(name: .customLong("limit"), help: .hidden)
+    var limitAlias: Int?
 
     @Option(help: "How far back Turns reach (default: 5d for the latest Turns).")
     var contextSince: String?
@@ -38,9 +42,13 @@ struct MessagesThread: CobbleCommand {
     @Flag(help: "Return all Messages within the requested time bounds.")
     var all = false
 
+    func validate() throws {
+        if lines != nil && limitAlias != nil { throw ValidationError("Pass --lines or --limit, not both.") }
+    }
+
     var read: @Sendable (MessagesReadService) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         let query = MessagesThreadOptions(
-            target: target, lines: lines, since: window.since, before: window.before,
+            target: target, lines: lines ?? limitAlias, since: window.since, before: window.before,
             all: all, from: window.from, contextSince: contextSince, cursor: window.cursor,
             view: viewOptions.view ?? Self.defaultView
         )
@@ -60,7 +68,10 @@ struct Search: CobbleCommand {
     @Argument(help: "Case-insensitive text to find.")
     var query: String
 
-    @Option(name: .customLong("in"), help: "Search within a Conversation ID, Handle, or Contact Card name.")
+    @Option(
+        name: .customLong("in"),
+        help: "Search within a Conversation ID, Handle, Contact Card name, or group title."
+    )
     var inTarget: String?
 
     @Flag(help: "Include only Messages with attachments.")

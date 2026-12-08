@@ -44,7 +44,8 @@ struct CLIContractMessagesAcceptanceTests {
         #expect((grouped["senders"] as? [String])?.count == 3)
 
         let attachment = try #require((firstMsg["attachments"] as? [[String: Any]])?.first)
-        #expect(attachment["path"] == nil && attachment["mime"] == nil && attachment["fileSize"] == nil)
+        #expect(attachment["path"] as? String == "/tmp/agenda.pdf")
+        #expect(attachment["mime"] == nil && attachment["fileSize"] == nil)
         #expect(attachment["fileName"] as? String == "agenda.pdf")
 
         // Pre-cutover legacy envelope UTF-8 bytes on this 26-member untitled group fixture: 2,520 bytes.

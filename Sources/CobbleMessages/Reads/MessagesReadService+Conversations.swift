@@ -82,6 +82,9 @@ extension MessagesReadService {
                 nextCursor = owed.last.map { MessagesCursor(conversation: $0.snapshot).token }
                 break
             }
+            // chat.db sees outgoing rows Beeper cannot map (Apple Cash, app messages); it may only drop a
+            // Conversation, never add one, and ignores a `before` bound it cannot apply.
+            if window.upper == nil && conversation.lastSpeakerIsSelf == true { continue }
             let loaded = await load(conversation, request: MessageHistoryRequest(
                 minTimestamp: window.lower, maxTimestamp: window.upper, minTurnCount: Self.defaultTurnCount
             ))
@@ -167,7 +170,9 @@ extension MessagesReadService {
         var attachmentWarnings: [String] = []
         let items = zip(loaded, grouped).map { entry, groups in
             renderer.conversation(
-                entry.snapshot, groups: groups, error: entry.error, attachmentWarnings: &attachmentWarnings
+                entry.snapshot, groups: groups, error: entry.error,
+                fallbackLatestMessageId: Self.newestDisplayableId(entry.messages, upper: window.upper),
+                attachmentWarnings: &attachmentWarnings
             )
         }
         let warnings = seed.extraWarnings + loaded.compactMap { entry in
@@ -175,6 +180,12 @@ extension MessagesReadService {
         } + attachmentWarnings
         return readPage(items, nextCursor: seed.nextCursor, warnings: warnings, contactsAccess: resolved.access,
                         automatedHidden: seed.automatedHidden)
+    }
+
+    /// Fills `latestMessageId` when the context window holds no Turns, so a caller can still reply or anchor.
+    private static func newestDisplayableId(_ messages: [EngineMessageSnapshot], upper: Date?) -> String? {
+        messages.filter { $0.isDisplayable && $0.timestamp <= (upper ?? .distantFuture) }
+            .max { MessagesFormatting.MessageSortKey($0) < MessagesFormatting.MessageSortKey($1) }?.id
     }
 
     private static func turnGroups(_ loaded: LoadedConversation, window: ReadWindow) -> [[EngineMessageSnapshot]] {

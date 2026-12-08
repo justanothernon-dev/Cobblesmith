@@ -210,11 +210,7 @@ private struct MessageMetadataQuery {
         case searchRows(limit: Int?)
     }
 
-    private static let secondsThreshold = MessagesFormatting.cocoaSecondsThreshold
-    private static let legacyDate = """
-        (CASE WHEN message.date BETWEEN -\(secondsThreshold) AND \(secondsThreshold)
-              THEN message.date * 1000000000 ELSE message.date END)
-        """
+    private static let legacyDate = SQLiteChatStore.normalizedDateSQL("message")
 
     let sql: String
     let bindings: [SmithSQLiteValue]

@@ -20,7 +20,9 @@ extension MessagesAdvancedWriteService {
         if lower == "sticker" {
             throw unsupportedSIPOnError(feature: "Sticker reactions")
         }
-        if ["heart", "like", "dislike", "laugh", "emphasize", "question"].contains(lower) { return lower }
+        // Messages shows these tapbacks as "love" and "haha"; accept the words people actually use.
+        let named = ["love": "heart", "haha": "laugh"][lower] ?? lower
+        if ["heart", "like", "dislike", "laugh", "emphasize", "question"].contains(named) { return named }
         let scalars = value.unicodeScalars
         // ASCII digits, # and * have the emoji property only as bases for keycap sequences.
         let emoji = scalars.contains { $0.properties.isEmoji && !$0.isASCII }

@@ -63,11 +63,11 @@ extension SchemaCatalog {
             "id": SchemaBuilder.string(),
             "type": SchemaBuilder.string(),
             "fileName": SchemaBuilder.string(),
+            "path": SchemaBuilder.string("Local file path when the attachment is on disk."),
             "voiceNote": SchemaBuilder.boolean(defaultFalse: true),
             "loading": SchemaBuilder.boolean(defaultFalse: true)
         ]
         if view == .full {
-            properties["path"] = SchemaBuilder.string("Local file path.")
             properties["mime"] = SchemaBuilder.string()
             properties["fileSize"] = SchemaBuilder.integer()
         }

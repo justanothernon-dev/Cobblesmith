@@ -18,7 +18,7 @@ struct MessageContentGuards: ParsableArguments {
 }
 
 private struct ConversationArgument: ParsableArguments {
-    @Argument(help: "Conversation GUID, Handle or Contact Card name.") var target: String?
+    @Argument(help: "Conversation GUID, Handle, Contact Card name or group title.") var target: String?
     @Option(name: .customLong("to"), help: "Conversation target.") var named: String?
 
     func resolve() throws -> String {

@@ -20,15 +20,15 @@ That is the whole surface. For today's activity use `recent --since today`; for 
 ## Reading output
 
 - **Missing keys mean the default.** A missing boolean (`unread`, `markedUnread`, `reactionOnly`, `automated`, `windowEmpty`, `isDeleted`, `voiceNote`, `loading`, `isSelf`) is `false`; a missing `attachments` or `reactions` is empty.
-- **`--view summary|full`.** `owe`, `unread`, `recent`, `search` and `who` default to `summary`: no `participants` list and attachments carry only `id`, `type`, `fileName`, `voiceNote`, `loading`. `thread` defaults to `full`, which adds every member in `participants` and each attachment's `path`, `mime` and `fileSize`. Pass `--view full` on the others when you need a member list or a file path.
-- **Conversations.** `participantCount` counts everyone including the user. `title` appears only when the Conversation has a real title; an untitled group gets a `label` (up to three names, active speakers first, then `+N`). `latestMessageId` is the newest Message, ready for `reply`, `react` or `--expect-latest` without another `thread` read.
+- **`--view summary|full`.** `owe`, `unread`, `recent`, `search` and `who` default to `summary`: no `participants` list and attachments carry `id`, `type`, `fileName`, `path` (when the file is on disk), `voiceNote`, `loading`. `thread` defaults to `full`, which adds every member in `participants` and each attachment's `mime` and `fileSize`. Pass `--view full` on the others when you need a member list.
+- **Conversations.** `participantCount` counts everyone including the user. `title` appears only when the Conversation has a real title; an untitled group gets a `label` (up to three names, active speakers first, then `+N`). `latestMessageId` is the newest Message, ready for `reply`, `react` or `--expect-latest` without another `thread` read. On `unread`, `owe` and `recent` it is present even when `windowEmpty` is true and `turns` is empty, so check `windowEmpty` before reading the last Turn.
 - **Turns and Messages.** Each Turn carries its sender once in `from` (`handle`, `name` when known). Messages outside a Turn (`search` hits, `watch` frames) carry their own `from`. `reactions` are grouped as `{"count", "emoji", "senders"}` with sender names, or Handles when unnamed.
 - **`watch` frames.** `message.*` frames carry the Message with `from` and grouped `reactions`; `reaction.*` frames carry `reaction: {emoji, sender}`; only `conversation.updated` carries `participants`. There is no `--view` on `watch`.
 
 ## Targets and IDs
 
-- A target is a Conversation ID, a Handle (phone number or email) or a Contact Card name. Read first, then write with the `id` of the Conversation you read, so the write lands in the Conversation the user saw.
-- A name that matches several Conversations or Contact Cards exits `10` with `candidates`. Unless prior context in the session uniquely identifies one candidate, show the candidates to the user and ask them to pick before writing; choosing silently can text the wrong person.
+- A target is a Conversation ID, a Handle (phone number or email), a Contact Card name, or a group Conversation's exact title (any case). Read first, then write with the `id` of the Conversation you read, so the write lands in the Conversation the user saw.
+- A name that matches several Conversations or Contact Cards exits `10` with `candidates`, including a group title that is also a Contact Card name or another group's title. A Contact Card candidate with no Conversation carries its Handle as `id` and is reachable only through `new --to`. Unless prior context in the session uniquely identifies one candidate, show the candidates to the user and ask them to pick before writing; choosing silently can text the wrong person.
 - `--message` and `--expect-latest` take a Message `id` from `thread` or `search` output.
 
 ## Exit codes

@@ -1,4 +1,5 @@
 import Foundation
+import IMessage
 import SmithCore
 import SmithIdentity
 import SmithSQLite
@@ -40,35 +41,61 @@ extension SQLiteChatStore {
         }
     }
 
+    /// Incoming Messages `thread` would show after the freshness anchor. "After" follows `thread` order (Message
+    /// date, then `ROWID`): an older row can carry a larger `ROWID`, so `ROWID` alone would block on old traffic.
+    /// Tapbacks and system or group events never count, and a multipart anchor (`GUID_1`) is its bare row.
     public func newestIncomingMessages(
         conversationId: String, afterMessageId: String
     ) throws -> [SmithErrorMessagePreview] {
-        let anchorSQL = """
-        SELECT m.ROWID FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID
-        JOIN chat c ON c.ROWID = j.chat_id WHERE c.guid = ? AND m.guid = ?
-        """
-        let messageSQL = """
-        SELECT m.guid, m.date, h.id, m.text FROM chat c
-        JOIN chat_message_join j ON j.chat_id = c.ROWID JOIN message m ON m.ROWID = j.message_id
-        LEFT JOIN handle h ON h.ROWID = m.handle_id
-        WHERE c.guid = ? AND m.ROWID > ? AND m.is_from_me = 0 ORDER BY m.ROWID
-        """
+        let anchorGuid = messageGUID(fromID: afterMessageId)
         return try withReadOnlyDatabase { connection in
-            let anchors = try connection.query(anchorSQL, bindings: [.text(conversationId), .text(afterMessageId)]) {
-                $0.int64(at: 0)
+            let columns = try connection.columns(in: "message")
+            let sortDate = Self.normalizedDateSQL("m")
+            let anchorSQL = """
+            SELECT \(sortDate), m.ROWID FROM message m JOIN chat_message_join j ON j.message_id = m.ROWID
+            JOIN chat c ON c.ROWID = j.chat_id WHERE c.guid = ? AND m.guid = ? LIMIT 1
+            """
+            let anchorBindings: [SmithSQLiteValue] = [.text(conversationId), .text(anchorGuid)]
+            let anchors = try connection.query(anchorSQL, bindings: anchorBindings) { row in
+                row.int64(at: 0).flatMap { date in row.int64(at: 1).map { (date: date, rowId: $0) } }
             }
             guard let anchor = anchors.first ?? nil else {
                 throw SmithError(code: "message_not_found", message: "Freshness anchor missing from Conversation.",
                                  exitCode: .notFound, retrySafe: true, hint: "Read the Conversation again.")
             }
-            return try connection.query(messageSQL, bindings: [.text(conversationId), .integer(anchor)]) { row in
+            let visible = (columns.contains("item_type") ? " AND COALESCE(m.item_type, 0) = 0" : "")
+                + (columns.contains("is_system_message") ? " AND COALESCE(m.is_system_message, 0) = 0" : "")
+                + (columns.contains("associated_message_type")
+                    ? " AND NOT (COALESCE(m.associated_message_type, 0) BETWEEN 2000 AND 3007)" : "")
+            let messageSQL = """
+            SELECT m.guid, m.date, h.id, m.text FROM chat c
+            JOIN chat_message_join j ON j.chat_id = c.ROWID JOIN message m ON m.ROWID = j.message_id
+            LEFT JOIN handle h ON h.ROWID = m.handle_id
+            WHERE c.guid = ? AND m.is_from_me = 0\(visible)
+              AND (\(sortDate) > ? OR (\(sortDate) = ? AND m.ROWID > ?))
+            ORDER BY \(sortDate), m.ROWID
+            """
+            let bindings: [SmithSQLiteValue] = [
+                .text(conversationId), .integer(anchor.date), .integer(anchor.date), .integer(anchor.rowId)
+            ]
+            var seen = Set<String>()
+            return try connection.query(messageSQL, bindings: bindings) { row -> SmithErrorMessagePreview? in
+                let guid = row.string(at: 0) ?? ""
+                guard seen.insert(guid).inserted else { return nil }
                 let date = MessagesFormatting.cocoaDate(row.int64(at: 1) ?? 0)
                 return SmithErrorMessagePreview(
-                    id: row.string(at: 0) ?? "", timestamp: MessagesFormatting.timestampString(date),
+                    id: guid, timestamp: MessagesFormatting.timestampString(date),
                     sender: row.string(at: 2) ?? "", text: row.string(at: 3)
                 )
-            }
+            }.compactMap { $0 }
         }
+    }
+
+    /// `message.date` in nanoseconds; very old stores wrote seconds, which would otherwise sort first.
+    static func normalizedDateSQL(_ alias: String) -> String {
+        let threshold = MessagesFormatting.cocoaSecondsThreshold
+        return "(CASE WHEN \(alias).date BETWEEN -\(threshold) AND \(threshold) "
+            + "THEN \(alias).date * 1000000000 ELSE \(alias).date END)"
     }
 
     public func matchingConversations(normalizedHandles: Set<String>) throws -> [ParticipantConversationSnapshot] {

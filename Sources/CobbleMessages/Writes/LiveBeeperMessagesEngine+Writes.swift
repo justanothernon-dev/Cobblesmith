@@ -271,7 +271,6 @@ extension LiveBeeperMessagesWriteEngine {
         let ids = Set(try store.conversationGuids(matchingHandles: handles))
         return ids.isEmpty ? [] : try await listConversations(matchingIDs: ids)
     }
-
     public func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
         let platform = try session.api()
         guard let sent = try await platform.getMessage(threadID: conversationId, messageID: messageId) else {

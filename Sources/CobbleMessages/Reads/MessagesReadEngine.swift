@@ -142,6 +142,8 @@ public struct EngineConversationSnapshot: Sendable, Equatable {
     public let lastActivityIsReactionOnly: Bool
     public let participants: [EngineParticipantSnapshot]
     public let loadError: ConversationInlineError?
+    /// Whether `chat.db` says the user sent the newest visible non-reaction Message; `nil` when unknown.
+    public let lastSpeakerIsSelf: Bool?
 
     public init(
         id: String,
@@ -154,7 +156,8 @@ public struct EngineConversationSnapshot: Sendable, Equatable {
         isMarkedUnread: Bool = false,
         lastActivityIsReactionOnly: Bool = false,
         participants: [EngineParticipantSnapshot] = [],
-        loadError: ConversationInlineError? = nil
+        loadError: ConversationInlineError? = nil,
+        lastSpeakerIsSelf: Bool? = nil
     ) {
         self.id = id
         self.rowId = rowId
@@ -167,6 +170,7 @@ public struct EngineConversationSnapshot: Sendable, Equatable {
         self.lastActivityIsReactionOnly = lastActivityIsReactionOnly
         self.participants = participants
         self.loadError = loadError
+        self.lastSpeakerIsSelf = lastSpeakerIsSelf
     }
 
     func withActivityTimestamp(_ activityDate: Date?) -> EngineConversationSnapshot {
@@ -199,6 +203,8 @@ public protocol MessagesReadEngine: Sendable {
     func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult?
     func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot?
     func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot]
+    /// IDs of Conversations whose title equals `title` (case and surrounding whitespace ignored), before loading.
+    func conversationIDs(matchingTitle title: String) async throws -> Set<String>
     func storageGuid(for message: EngineMessageSnapshot) -> String
     func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot]
     func resolveAttachmentPath(
@@ -232,6 +238,10 @@ extension MessagesReadEngine {
 
     public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
         try await listConversations().filter { ids.contains($0.id) }
+    }
+
+    public func conversationIDs(matchingTitle title: String) async throws -> Set<String> {
+        Set(try await listConversations().filter { MessagesTargetMatching.isTitledGroup($0, title) }.map(\.id))
     }
 
     public func storageGuid(for message: EngineMessageSnapshot) -> String {

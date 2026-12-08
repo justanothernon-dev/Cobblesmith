@@ -82,10 +82,10 @@ public struct MessageAttachmentItem: Codable, Sendable, Equatable {
         self.loading = loading ? true : nil
     }
 
-    /// The `summary` view keeps what identifies an attachment and drops path, MIME type, and size.
+    /// The `summary` view keeps what identifies and opens an attachment and drops MIME type and size.
     func summarized() -> MessageAttachmentItem {
         MessageAttachmentItem(
-            id: id, type: type, fileName: fileName, voiceNote: voiceNote == true, loading: loading == true
+            id: id, type: type, path: path, fileName: fileName, voiceNote: voiceNote == true, loading: loading == true
         )
     }
 }

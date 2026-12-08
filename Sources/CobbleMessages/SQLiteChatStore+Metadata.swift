@@ -7,6 +7,8 @@ struct ChatUnreadMetadata: Sendable, Equatable {
     let isUnread: Bool
     let isMarkedUnread: Bool
     let isReactionOnly: Bool
+    /// `is_from_me` of the newest visible, non-reaction, non-retracted row; `nil` when the chat has none.
+    let lastSpeakerIsSelf: Bool?
 }
 
 struct MessageMutationState: Sendable, Equatable {
@@ -31,9 +33,14 @@ extension SQLiteChatStore {
             let orderDateExpr = joinCols.contains("message_date") ? "cm.message_date" : "m.date"
             let subAssocExpr = msgCols.contains("associated_message_type")
                 ? "COALESCE(m2.associated_message_type, 0)" : "0"
+            let speakerAssocExpr = msgCols.contains("associated_message_type")
+                ? "COALESCE(ms.associated_message_type, 0)" : "0"
+            let speakerKeptExpr = msgCols.contains("date_retracted") ? "COALESCE(ms.date_retracted, 0) = 0" : "1"
+            let speakerOrderExpr = joinCols.contains("message_date") ? "cms.message_date" : "ms.date"
             let columns = MetadataColumns(
                 lastRead: lastReadExpr, dateRead: dateReadExpr, assoc: assocExpr,
-                orderDate: orderDateExpr, subAssoc: subAssocExpr
+                orderDate: orderDateExpr, subAssoc: subAssocExpr,
+                speakerAssoc: speakerAssocExpr, speakerKept: speakerKeptExpr, speakerOrder: speakerOrderExpr
             )
             var result: [String: ChatUnreadMetadata] = [:]
             for chunk in Self.chunked(guids, size: 400) {
@@ -50,6 +57,9 @@ extension SQLiteChatStore {
         let assoc: String
         let orderDate: String
         let subAssoc: String
+        let speakerAssoc: String
+        let speakerKept: String
+        let speakerOrder: String
     }
 
     private static func chatMetadataSQL(count: Int, columns: MetadataColumns) -> String {
@@ -68,7 +78,13 @@ extension SQLiteChatStore {
                              AND m2.item_type = 0 AND m2.is_finished = 1 AND m2.is_system_message = 0
                              AND NOT (\(columns.subAssoc) BETWEEN 2000 AND 3007)
                        )
-                   ELSE 0 END AS has_unread_non_reaction
+                   ELSE 0 END AS has_unread_non_reaction,
+                   (SELECT ms.is_from_me FROM chat_message_join cms
+                    JOIN message ms ON ms.ROWID = cms.message_id
+                    WHERE cms.chat_id = c.ROWID
+                      AND ms.item_type = 0 AND ms.is_finished = 1 AND ms.is_system_message = 0
+                      AND NOT (\(columns.speakerAssoc) BETWEEN 2000 AND 3007) AND \(columns.speakerKept)
+                    ORDER BY \(columns.speakerOrder) DESC, cms.message_id DESC LIMIT 1) AS last_from_me
             FROM chat c
             LEFT JOIN (
                 SELECT c2.ROWID AS chat_id,
@@ -99,6 +115,19 @@ extension SQLiteChatStore {
         }
     }
 
+    /// Every Conversation with a non-empty `chat.display_name` (the source of a group's title). Matching
+    /// happens in Swift so live and fixture engines compare titles the same way.
+    func titledConversations() throws -> [(guid: String, title: String)] {
+        try withReadOnlyDatabase { connection in
+            guard try connection.columns(in: "chat").contains("display_name") else { return [] }
+            let sql = "SELECT guid, display_name FROM chat WHERE display_name IS NOT NULL AND display_name <> ''"
+            return try connection.query(sql) { row -> (guid: String, title: String)? in
+                guard let guid = row.string(at: 0), let title = row.string(at: 1) else { return nil }
+                return (guid, title)
+            }.compactMap { $0 }
+        }
+    }
+
     private static func readChatMetadataChunk(
         _ connection: SmithSQLiteConnection,
         sql: String,
@@ -115,13 +144,15 @@ extension SQLiteChatStore {
             let dateRead = row.int64(at: 5) ?? 0
             let assocType = row.int64(at: 6) ?? 0
             let hasUnreadNonReaction = row.bool(at: 7)
+            let lastSpeakerIsSelf: Bool? = row.value(at: 8) == .null ? nil : row.bool(at: 8)
             let isMarkedUnread = isUnread && (
                 dateRead > 0 || (lastReadTimestamp > 0 && lastReadTimestamp >= latestDate)
             )
             let isReactionOnly = isUnread && !isMarkedUnread && (2000...3007).contains(assocType)
                 && !hasUnreadNonReaction
             result[guid] = ChatUnreadMetadata(
-                rowId: rowId, isUnread: isUnread, isMarkedUnread: isMarkedUnread, isReactionOnly: isReactionOnly
+                rowId: rowId, isUnread: isUnread, isMarkedUnread: isMarkedUnread, isReactionOnly: isReactionOnly,
+                lastSpeakerIsSelf: lastSpeakerIsSelf
             )
         }
     }

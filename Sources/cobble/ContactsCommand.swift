@@ -12,7 +12,7 @@ struct ContactsCLI: ParsableCommand {
     @OptionGroup var options: CobbleOptions
 
     fileprivate struct Find: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "Search Contact Cards.")
+        static let configuration = CommandConfiguration(abstract: "Search Contact Cards.", aliases: ["search"])
 
         static let defaultView: OutputView = .summary
 
