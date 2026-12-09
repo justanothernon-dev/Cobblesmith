@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import SmithCore
+@testable import SmithCore
 import Testing
 
 @Suite("PermissionHost Unit Tests")
@@ -80,21 +80,49 @@ struct PermissionHostUnitTests {
         await box.clear()
     }
 
-    @Test("PermissionHostWireRequest.Lane encodes concurrent and domain serializedWrite lanes")
+    @Test("PermissionHostWireRequest.Lane encodes concurrent and domain serializedWrite and rejects bare string")
     func laneWireCompatibility() throws {
         let encodedConcurrent = try JSONEncoder().encode(PermissionHostWireRequest.Lane.concurrent)
         #expect(String(data: encodedConcurrent, encoding: .utf8) == "\"concurrent\"")
-        let decodedV1Write = try JSONDecoder().decode(
-            PermissionHostWireRequest.Lane.self,
-            from: Data("\"serializedWrite\"".utf8)
+        let decodedConcurrent = try JSONDecoder().decode(
+            PermissionHostWireRequest.Lane.self, from: Data("\"concurrent\"".utf8)
         )
-        #expect(decodedV1Write == .serializedWrite)
+        #expect(decodedConcurrent == .concurrent)
+        #expect(throws: DecodingError.self) {
+            _ = try JSONDecoder().decode(
+                PermissionHostWireRequest.Lane.self,
+                from: Data("\"serializedWrite\"".utf8)
+            )
+        }
         let domainLane = PermissionHostWireRequest.Lane.serializedWrite(domain: "calendar")
         let roundTrip = try JSONDecoder().decode(
             PermissionHostWireRequest.Lane.self,
             from: JSONEncoder().encode(domainLane)
         )
         #expect(roundTrip == domainLane)
+    }
+
+    @Test("PermissionHostSocket rejects frames over 32 MiB with EMSGSIZE and reports peerEffectiveUID")
+    func socketEnforcesMaxFrameBytesAndPeerEffectiveUID() throws {
+        var pair: [Int32] = [0, 0]
+        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        let reader = try PermissionHostSocket(owning: pair[0])
+        let writer = try PermissionHostSocket(owning: pair[1])
+        #expect(reader.peerEffectiveUID == geteuid())
+        #expect(PermissionHostSocket.maxFrameBytes == 32 * 1024 * 1024)
+
+        var oversized = UInt32(PermissionHostSocket.maxFrameBytes + 1).bigEndian
+        let written = withUnsafeBytes(of: &oversized) { buffer in
+            Darwin.write(writer.descriptor, buffer.baseAddress, buffer.count)
+        }
+        #expect(written == MemoryLayout<UInt32>.size)
+
+        do {
+            _ = try reader.receive(PermissionHostWireRequest.self)
+            Issue.record("Expected EMSGSIZE for frame exceeding 32 MiB")
+        } catch let error as POSIXError {
+            #expect(error.code == .EMSGSIZE)
+        }
     }
 }
 

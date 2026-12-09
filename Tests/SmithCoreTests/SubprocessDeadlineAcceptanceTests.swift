@@ -1,14 +1,8 @@
 import Foundation
 import SmithCore
 import SmithSubprocess
+import Synchronization
 import Testing
-
-private struct StalledOpenRunner: SubprocessRunner {
-    func run(_ invocation: SubprocessInvocation) async throws -> SubprocessResult {
-        try await Task.sleep(for: invocation.timeout)
-        throw SubprocessFailure.timedOut(executablePath: invocation.executablePath, timeout: invocation.timeout)
-    }
-}
 
 @Suite("Subprocess Deadline and Process Replacement Acceptance")
 struct SubprocessDeadlineAcceptanceTests {
@@ -55,20 +49,26 @@ struct SubprocessDeadlineAcceptanceTests {
         #expect(elapsed < .seconds(3))
     }
 
-    @Test("Cold Permission Host launch bounds /usr/bin/open inside deadline and returns retry-safe timeout")
-    func coldPermissionHostLaunchBoundsStalledOpenWithinDeadline() async throws {
+    @Test("Cold Permission Host launch bounds native openApplication inside deadline and returns retry-safe timeout")
+    func coldPermissionHostLaunchBoundsStalledNativeLaunchWithinDeadline() async throws {
         let tempHome = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cbl-sub-\(UUID().uuidString.prefix(8))", isDirectory: true)
         let fakeApp = tempHome.appendingPathComponent("Applications/Cobblesmith.app", isDirectory: true)
         try FileManager.default.createDirectory(at: fakeApp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempHome) }
 
+        let capturedEnv = Mutex<[String: String]>([:])
+        let capturedArgs = Mutex<[String]>([])
         let paths = PermissionHostPaths.default(environment: ["HOME": tempHome.path])
         let client = PermissionHostClient(
             paths: paths,
             buildCommit: "deadline-test",
             launchTimeout: .milliseconds(180),
-            subprocessRunner: StalledOpenRunner(),
+            appLauncher: { _, args, env, _ in
+                capturedArgs.withLock { $0 = args }
+                capturedEnv.withLock { $0 = env }
+                // Intentionally never invoke completion to simulate a stalled LaunchServices open.
+            },
             appBundleURLOverride: fakeApp
         )
         let request = PermissionHostWireRequest(
@@ -89,6 +89,8 @@ struct SubprocessDeadlineAcceptanceTests {
             #expect(error.retrySafe == true)
         }
         #expect(started.duration(to: ContinuousClock.now) < .seconds(3))
+        #expect(capturedArgs.withLock { $0 } == ["serve-host"])
+        #expect(capturedEnv.withLock { $0 }["HOME"] == tempHome.path)
     }
 
     @Test("Production Sources replace all raw Process() call sites and attribute swift-subprocess")

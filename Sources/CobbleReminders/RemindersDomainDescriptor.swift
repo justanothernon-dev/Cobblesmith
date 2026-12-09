@@ -1,7 +1,6 @@
 import EventKit
 import Foundation
 import SmithCore
-import Synchronization
 
 /// Self-registration descriptor, EventKit permission probes, and config validation for Apple Reminders.
 public enum CobbleRemindersDomain {
@@ -17,18 +16,17 @@ public enum CobbleRemindersDomain {
         }
     }
 
-    public static func requestAccess() throws -> RemindersAccessStatus {
+    public static func requestAccess() async throws -> RemindersAccessStatus {
         let store = EKEventStore()
-        let completion = DispatchSemaphore(value: 0)
-        let failed = Mutex(false)
-        store.requestFullAccessToReminders { _, error in
-            failed.withLock { $0 = error != nil }
-            completion.signal()
+        var failed = false
+        do {
+            _ = try await store.requestFullAccessToReminders()
+        } catch {
+            failed = true
         }
-        withExtendedLifetime(store) { completion.wait() }
 
         let status = authorizationStatus()
-        if status == .notDetermined, failed.withLock({ $0 }) {
+        if status == .notDetermined, failed {
             throw SmithError(
                 code: "reminders_authorization_failed",
                 message: "Could not request Reminders full access.",
@@ -52,7 +50,7 @@ public enum CobbleRemindersDomain {
                 inspectPermissions(executionMode: executionMode, environment: environment)
             },
             authorizePermissions: { _, environment in
-                try authorizePermissions(environment: environment)
+                try await authorizePermissions(environment: environment)
             },
             validateConfig: { rawData, url in
                 try validateConfig(rawData: rawData, url: url)
@@ -110,7 +108,9 @@ public enum CobbleRemindersDomain {
         ]
     }
 
-    private static func authorizePermissions(environment: any SystemEnvironment) throws -> [DomainAuthorizeOutcome] {
+    private static func authorizePermissions(
+        environment: any SystemEnvironment
+    ) async throws -> [DomainAuthorizeOutcome] {
         let rawStatus: String
         if environment.isLiveEnvironment {
             rawStatus = authorizationStatus().rawValue
@@ -122,7 +122,7 @@ public enum CobbleRemindersDomain {
         let shouldPrompt = rawStatus == RemindersAccessStatus.notDetermined.rawValue
         if shouldPrompt {
             if environment.isLiveEnvironment {
-                _ = try requestAccess()
+                _ = try await requestAccess()
             } else {
                 _ = try environment.requestFixturePermission(for: "reminders")
             }

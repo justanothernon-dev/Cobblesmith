@@ -17,10 +17,8 @@ public enum CobblePhotosDomain {
         }
     }
 
-    public static func requestAccess() -> PhotosAccessStatus {
-        let completion = DispatchSemaphore(value: 0)
-        PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in completion.signal() }
-        completion.wait()
+    public static func requestAccess() async -> PhotosAccessStatus {
+        _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         return authorizationStatus()
     }
 
@@ -77,7 +75,7 @@ public enum CobblePhotosDomain {
             let shouldPrompt = rawStatus == PhotosAccessStatus.notDetermined.rawValue
             if shouldPrompt {
                 if environment.isLiveEnvironment {
-                    _ = requestAccess()
+                    _ = await requestAccess()
                 } else {
                     _ = try environment.requestFixturePermission(for: "photos")
                 }

@@ -91,23 +91,3 @@ public enum SubprocessRunnerRegistry {
         storage.withLock { $0 = runner }
     }
 }
-
-public extension PermissionHostClient {
-    init(
-        paths: PermissionHostPaths = .default(),
-        buildCommit: String = SmithCore.buildCommit,
-        launchTimeout: Duration,
-        subprocessRunner: any SubprocessRunner,
-        appBundleURLOverride: URL? = nil
-    ) {
-        self.init(
-            paths: paths,
-            buildCommit: buildCommit,
-            stopDrainMilliseconds: 15_000,
-            spawner: nil,
-            launchTimeout: launchTimeout,
-            subprocessRunner: subprocessRunner,
-            appBundleURLOverride: appBundleURLOverride
-        )
-    }
-}

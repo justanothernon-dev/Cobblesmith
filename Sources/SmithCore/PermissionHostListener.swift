@@ -37,7 +37,7 @@ final class PermissionHostListener {
                 guard (try? peerVerifier.verifyPeer(socketDescriptor: descriptor)) != nil else {
                     return peer.disconnect()
                 }
-                peer.setTimeouts(sendMilliseconds: 10_000)
+                peer.setTimeouts(sendMilliseconds: 10_000, receiveMilliseconds: 5_000)
                 accept(peer)
             }
             source.resume()

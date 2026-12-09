@@ -30,17 +30,18 @@ struct RemindersPermissionsUnitTests {
         }
     }
 
-    @Test func redirectedAuthorizeLeavesRemindersUndetermined() {
+    @Test func redirectedAuthorizeLeavesRemindersUndetermined() async {
         let fixture = environment(.notDetermined)
-        #expect(throws: SmithError.self) {
-            try AuthorizeService(environment: fixture, registry: registry).authorize(executionMode: .direct)
+        await #expect(throws: SmithError.self) {
+            try await AuthorizeService(environment: fixture, registry: registry).authorize(executionMode: .direct)
         }
         #expect(fixture.requestRemindersCallCount == 0)
     }
 
-    @Test func deniedPromptReportsOneManualStep() throws {
+    @Test func deniedPromptReportsOneManualStep() async throws {
         let fixture = environment(.notDetermined, interactive: true)
-        let report = try AuthorizeService(environment: fixture, registry: registry).authorize(executionMode: .direct)
+        let report = try await AuthorizeService(environment: fixture, registry: registry)
+            .authorize(executionMode: .direct)
         #expect(report.prompted.contains("reminders"))
         #expect(report.permissions.reminders == .denied)
         #expect(report.manualSteps.count == 1)

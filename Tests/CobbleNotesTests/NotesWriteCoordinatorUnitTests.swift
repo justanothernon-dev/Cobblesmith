@@ -169,19 +169,19 @@ struct NotesWriteCoordinatorUnitTests {
     }
 
     @Test("S-18: Interactive authorize launches Notes.app hidden and prompts Automation when undecided")
-    func interactiveAuthorizeLaunchesHiddenAndPromptsWhenUndecided() throws {
+    func interactiveAuthorizeLaunchesHiddenAndPromptsWhenUndecided() async throws {
         let launcher = MockNotesAppLauncher()
         let descriptor = CobbleNotesDomain.makeDescriptor(launcher: launcher)
         let authorize = try #require(descriptor.authorizePermissions)
 
         let undecidedEnv = MockNotesAppLauncher.makeAutomationEnv(initial: .onDemand, afterPrompt: .granted)
-        let outcomes = try authorize(.permissionHost, undecidedEnv)
+        let outcomes = try await authorize(.permissionHost, undecidedEnv)
         #expect(launcher.authLaunchCalls == 1)
         #expect(undecidedEnv.requestCallCount(for: "notesAutomation") == 1)
         #expect(outcomes == [DomainAuthorizeOutcome(promptedKey: "notesAutomation", wasPrompted: true)])
 
         let grantedEnv = MockNotesAppLauncher.makeAutomationEnv(initial: .granted, afterPrompt: .granted)
-        let secondOutcomes = try authorize(.permissionHost, grantedEnv)
+        let secondOutcomes = try await authorize(.permissionHost, grantedEnv)
         #expect(grantedEnv.requestCallCount(for: "notesAutomation") == 0)
         #expect(secondOutcomes == [DomainAuthorizeOutcome(promptedKey: "notesAutomation", wasPrompted: false)])
     }

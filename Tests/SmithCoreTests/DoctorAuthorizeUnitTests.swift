@@ -53,14 +53,14 @@ struct DoctorAuthorizeUnitTests {
     }
 
     @Test("Authorize prompts once for Accessibility when it is not granted and reports the new state")
-    func authorizePromptsForMissingAccessibility() throws {
+    func authorizePromptsForMissingAccessibility() async throws {
         let environment = FixtureSystemEnvironment(
             snapshot: snapshot(permissions(accessibility: .denied, automation: .onDemand)),
             isInteractiveTTY: true,
             accessibilityAfterPrompt: .granted
         )
 
-        let report = try AuthorizeService(environment: environment).authorize(executionMode: .permissionHost)
+        let report = try await AuthorizeService(environment: environment).authorize(executionMode: .permissionHost)
 
         #expect(environment.requestAccessibilityCallCount == 1)
         #expect(report.prompted == ["accessibility"])
@@ -70,7 +70,7 @@ struct DoctorAuthorizeUnitTests {
     }
 
     @Test("Authorize leaves a previous Contacts decision alone and lists each outstanding manual grant")
-    func authorizeReportsManualGrantsWithoutReprompting() throws {
+    func authorizeReportsManualGrantsWithoutReprompting() async throws {
         let permissions = PermissionSummary(
             contacts: .denied,
             fullDiskAccess: .denied,
@@ -92,7 +92,7 @@ struct DoctorAuthorizeUnitTests {
             isInteractiveTTY: true
         )
 
-        let report = try AuthorizeService(environment: environment).authorize(executionMode: .direct)
+        let report = try await AuthorizeService(environment: environment).authorize(executionMode: .direct)
 
         #expect(report.permissions == permissions)
         #expect(report.newlyGranted.isEmpty)

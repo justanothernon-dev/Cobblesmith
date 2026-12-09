@@ -41,6 +41,8 @@ public final class PermissionHostServer: @unchecked Sendable {
     private var idleTimer: DispatchWorkItem?
     private var generation = 0
     private var active = 0
+    private var inFlightHandshakes = 0
+    private var idlePendingAfterHandshake = false
     // A domain has an entry exactly while one of its writers is active.
     private var writeLanes: [String: DomainWriteLaneState] = [:]
     private var streams: [Int32: PermissionHostStream] = [:]
@@ -106,13 +108,21 @@ public final class PermissionHostServer: @unchecked Sendable {
     }
 
     private func readRequest(_ peer: PermissionHostSocket) {
-        guard phase != .stopped else { return }
+        guard phase == .serving || phase == .draining else {
+            peer.disconnect()
+            return
+        }
         handshakes[peer.descriptor] = peer
+        inFlightHandshakes += 1
         DispatchQueue.global().async {
             let request = try? peer.receive(PermissionHostWireRequest.self)
             self.queue.async {
                 self.handshakes[peer.descriptor] = nil
-                if let request { self.receive(request, peer: peer) }
+                self.inFlightHandshakes -= 1
+                if let request {
+                    self.receive(request, peer: peer)
+                }
+                self.finishHandshakeIdleOrDrainCheck()
             }
         }
     }
@@ -162,6 +172,7 @@ public final class PermissionHostServer: @unchecked Sendable {
     private func beginWork() {
         active += 1
         generation += 1
+        idlePendingAfterHandshake = false
         idleTimer?.cancel()
         idleTimer = nil
     }
@@ -250,9 +261,21 @@ public final class PermissionHostServer: @unchecked Sendable {
             }
         }
     }
+}
 
-    private func reply(_ frame: PermissionHostFrame, to peer: PermissionHostSocket,
-                       then: @escaping @Sendable () -> Void = {}) {
+private extension PermissionHostServer {
+    func finishHandshakeIdleOrDrainCheck() {
+        guard active == 0, inFlightHandshakes == 0 else { return }
+        if phase == .draining {
+            dispose()
+        } else if phase == .serving, idlePendingAfterHandshake {
+            idlePendingAfterHandshake = false
+            armIdle()
+        }
+    }
+
+    func reply(_ frame: PermissionHostFrame, to peer: PermissionHostSocket,
+               then: @escaping @Sendable () -> Void = {}) {
         DispatchQueue.global().async {
             do {
                 try peer.send(frame)
@@ -264,21 +287,28 @@ public final class PermissionHostServer: @unchecked Sendable {
             then()
         }
     }
-}
-
-private extension PermissionHostServer {
     func endWork() {
         active -= 1
         guard active == 0 else { return }
-        if phase == .draining { dispose() } else { armIdle() }
+        if phase == .draining {
+            if inFlightHandshakes == 0 { dispose() }
+        } else {
+            idlePendingAfterHandshake = false
+            armIdle()
+        }
     }
 
     func armIdle() {
         guard phase == .serving, let seconds = cache.config.resolvedHostIdleSeconds else { return }
-        if seconds <= 0, !hasActiveBackgroundWork() { return dispose() }
+        if seconds <= 0, !hasActiveBackgroundWork(), inFlightHandshakes == 0 { return dispose() }
         let token = generation
         let timer = DispatchWorkItem { [weak self] in
             guard let self, phase == .serving, active == 0, generation == token else { return }
+            if inFlightHandshakes > 0 {
+                idlePendingAfterHandshake = true
+                idleTimer = nil
+                return
+            }
             // Warm background work (such as a Replay Buffer) restarts the idle wait instead of ending the host.
             if hasActiveBackgroundWork() { armIdle() } else { dispose() }
         }
@@ -299,7 +329,10 @@ private extension PermissionHostServer {
         }
         guard phase == .serving else { return }
         phase = .draining
+        idlePendingAfterHandshake = false
         idleTimer?.cancel()
+        idleTimer = nil
+        for peer in handshakes.values { peer.disconnect() }
         // Queued writers in every lane are refused; active writers hold `active` until they finish.
         for domain in writeLanes.keys {
             for work in writeLanes[domain]?.waiting ?? [] {
@@ -308,7 +341,7 @@ private extension PermissionHostServer {
             writeLanes[domain]?.waiting.removeAll()
         }
         for stream in streams.values { stream.cancel() }
-        if active == 0 { dispose() }
+        if active == 0, inFlightHandshakes == 0 { dispose() }
     }
 
     func dispose() {

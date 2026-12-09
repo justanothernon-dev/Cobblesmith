@@ -32,7 +32,7 @@ extension CobblePhotosSuite.PhotosStage1AcceptanceTests {
     }
 
     @Test("Doctor passively checks Photos Read/Write status and authorize prompts only when not_determined")
-    func doctorAndAuthorizePhotosPermissions() throws {
+    func doctorAndAuthorizePhotosPermissions() async throws {
         let registry = DomainRegistry(descriptors: [CobblePhotosDomain.descriptor])
         let grantedEnv = FixtureSystemEnvironment(snapshot: Stage1Support.makeSnapshot(photos: .granted),
                                                   isInteractiveTTY: true)
@@ -59,7 +59,7 @@ extension CobblePhotosSuite.PhotosStage1AcceptanceTests {
                 #expect(doctor.remediations.contains { $0.contains("cobble authorize") })
             }
 
-            let auth = try AuthorizeService(environment: env, registry: registry)
+            let auth = try await AuthorizeService(environment: env, registry: registry)
                 .authorize(executionMode: .permissionHost)
             if status == .notDetermined {
                 #expect(

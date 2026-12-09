@@ -135,7 +135,7 @@ public struct AuthorizeService: Sendable {
         }
     }
 
-    public func authorize(executionMode: DoctorExecutionMode) throws -> AuthorizeReport {
+    public func authorize(executionMode: DoctorExecutionMode) async throws -> AuthorizeReport {
         try requireInteractiveTTY()
         let descriptors = registry.allDescriptors()
         var before = environment.inspectSnapshot(executionMode: executionMode).permissions
@@ -148,7 +148,7 @@ public struct AuthorizeService: Sendable {
         var prompted: [String: Bool] = [:]
         for descriptor in descriptors {
             guard let authorize = descriptor.authorizePermissions else { continue }
-            for outcome in try authorize(executionMode, environment) {
+            for outcome in try await authorize(executionMode, environment) {
                 prompted[outcome.promptedKey] = outcome.wasPrompted
             }
         }

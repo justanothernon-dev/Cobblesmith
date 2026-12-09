@@ -10,27 +10,30 @@ public struct PermissionHostClient: Sendable {
     private let spawner: Spawner?
     private let peerVerifier: any PeerCodeVerifier
     private let launchTimeout: Duration
-    private let subprocessRunner: (any SubprocessRunner)?
+    private let appLauncher: LivePermissionHostLauncher.AppLauncher?
     private let appBundleURLOverride: URL?
 
     public init(paths: PermissionHostPaths = .default(), buildCommit: String = SmithCore.buildCommit,
                 stopDrainMilliseconds: Int = 15_000,
                 peerVerifier: any PeerCodeVerifier = LivePeerCodeVerifier(), spawner: Spawner? = nil) {
         self.init(paths: paths, buildCommit: buildCommit, stopDrainMilliseconds: stopDrainMilliseconds,
-                  spawner: spawner, launchTimeout: .seconds(10), subprocessRunner: nil, appBundleURLOverride: nil,
+                  spawner: spawner, launchTimeout: .seconds(10), appLauncher: nil, appBundleURLOverride: nil,
                   peerVerifier: peerVerifier)
     }
 
-    init(paths: PermissionHostPaths, buildCommit: String, stopDrainMilliseconds: Int, spawner: Spawner?,
-         launchTimeout: Duration, subprocessRunner: (any SubprocessRunner)?, appBundleURLOverride: URL?,
-         peerVerifier: any PeerCodeVerifier = LivePeerCodeVerifier()) {
+    package init(paths: PermissionHostPaths = .default(), buildCommit: String = SmithCore.buildCommit,
+                 stopDrainMilliseconds: Int = 15_000, spawner: Spawner? = nil,
+                 launchTimeout: Duration = .seconds(10),
+                 appLauncher: LivePermissionHostLauncher.AppLauncher? = nil,
+                 appBundleURLOverride: URL? = nil,
+                 peerVerifier: any PeerCodeVerifier = LivePeerCodeVerifier()) {
         self.peerVerifier = peerVerifier
         self.paths = paths
         self.buildCommit = buildCommit
         self.stopDrainMilliseconds = max(0, stopDrainMilliseconds)
         self.spawner = spawner
         self.launchTimeout = launchTimeout
-        self.subprocessRunner = subprocessRunner
+        self.appLauncher = appLauncher
         self.appBundleURLOverride = appBundleURLOverride
     }
 
@@ -68,7 +71,7 @@ public struct PermissionHostClient: Sendable {
 
     private func connectOrLaunch() throws -> PermissionHostSocket {
         if let peer = try connectIfRunning() { return peer }
-        // One cold-start deadline covers lock acquisition, `/usr/bin/open`, and waiting for the socket.
+        // One cold-start deadline covers lock acquisition, native app open, and waiting for the socket.
         let deadline = ContinuousClock.now + launchTimeout
         let launchLock = try acquireLaunchLock(deadline: deadline)
         defer {
@@ -84,7 +87,7 @@ public struct PermissionHostClient: Sendable {
             try LivePermissionHostLauncher.spawnWarmHost(
                 paths: paths,
                 deadline: deadline,
-                runner: subprocessRunner ?? SubprocessRunnerRegistry.defaultRunner,
+                appLauncher: appLauncher,
                 appBundleURLOverride: appBundleURLOverride
             )
         }
@@ -93,23 +96,6 @@ public struct PermissionHostClient: Sendable {
             Thread.sleep(forTimeInterval: 0.025)
         } while ContinuousClock.now < deadline
         throw SmithError.permissionHostStartTimeout
-    }
-
-    /// Serializes cold `open -n Cobblesmith.app` launches within the caller's bounded launch deadline.
-    private func acquireLaunchLock(deadline: ContinuousClock.Instant) throws -> Int32 {
-        let dir = try paths.openOwnedDirectory(create: true)
-        defer { close(dir) }
-        let lockPath = paths.directory.appendingPathComponent(".permission-host-launch.lock").path
-        let descriptor = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard descriptor >= 0 else { return -1 }
-        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
-            if errno != EWOULDBLOCK || ContinuousClock.now >= deadline {
-                close(descriptor)
-                throw SmithError.permissionHostStartTimeout
-            }
-            Thread.sleep(forTimeInterval: 0.015)
-        }
-        return descriptor
     }
 
     public func sendOneShot(_ request: PermissionHostWireRequest) async throws -> PermissionHostWireResponse {
@@ -273,6 +259,23 @@ public struct PermissionHostClient: Sendable {
 }
 
 private extension PermissionHostClient {
+    /// Serializes cold Permission Host launches within the caller's bounded launch deadline.
+    func acquireLaunchLock(deadline: ContinuousClock.Instant) throws -> Int32 {
+        let dir = try paths.openOwnedDirectory(create: true)
+        defer { close(dir) }
+        let lockPath = paths.directory.appendingPathComponent(".permission-host-launch.lock").path
+        let descriptor = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else { return -1 }
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            if errno != EWOULDBLOCK || ContinuousClock.now >= deadline {
+                close(descriptor)
+                throw SmithError.permissionHostStartTimeout
+            }
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        return descriptor
+    }
+
     // Exclude cold starters while removing stale state. Only an explicit force request takes the signal path.
     func cleanOrSignal(
         force: Bool,

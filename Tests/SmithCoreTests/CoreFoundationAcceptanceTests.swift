@@ -226,6 +226,30 @@ struct CoreFoundationAcceptanceTests {
         #expect(removedFull.exitCode == SmithExitCode.usageError.rawValue)
     }
 
+    @Test("SmithTextTruncation enforces exact maxCharacters grapheme bounds for 0, 1, 8, and 300")
+    func textTruncationEnforcesExactGraphemeBounds() {
+        #expect(SmithTextTruncation.truncate("hello", maxCharacters: 0) == ("", true))
+        #expect(SmithTextTruncation.truncate("   ", maxCharacters: 0) == ("", false))
+        #expect(SmithTextTruncation.truncate("hello", maxCharacters: 1) == ("…", true))
+        #expect(SmithTextTruncation.truncate("A", maxCharacters: 1) == ("A", false))
+
+        let emoji12 = String(repeating: "👨‍👩‍👧‍👦", count: 12)
+        let emoji8 = SmithTextTruncation.truncate(emoji12, maxCharacters: 8)
+        #expect(emoji8.truncated == true)
+        #expect(emoji8.text.count == 8)
+        #expect(emoji8.text == String(repeating: "👨‍👩‍👧‍👦", count: 7) + "…")
+
+        let longText = String(repeating: "a", count: 400)
+        let clipped300 = SmithTextTruncation.truncate(longText, maxCharacters: 300)
+        #expect(clipped300.truncated == true)
+        #expect(clipped300.text.count == 300)
+        #expect(clipped300.text.hasSuffix("…"))
+
+        let exact300 = String(repeating: "b", count: 300)
+        let kept300 = SmithTextTruncation.truncate(exact300, maxCharacters: 300)
+        #expect(kept300.truncated == false && kept300.text.count == 300)
+    }
+
     private static func locateCobbleExecutable(repoRoot: URL) async throws -> URL {
         let candidates = [
             repoRoot.appendingPathComponent(".build/debug/cobble"),

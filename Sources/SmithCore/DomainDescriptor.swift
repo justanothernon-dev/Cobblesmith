@@ -107,7 +107,7 @@ public struct DomainDescriptor: Sendable {
     public let writeLaneWaitMilliseconds: Int?
     public let allowDirect: Bool
     public let inspectPermissions: @Sendable (DoctorExecutionMode, any SystemEnvironment) -> [DomainPermissionProbe]
-    public let authorizePermissions: (@Sendable (DoctorExecutionMode, any SystemEnvironment) throws
+    public let authorizePermissions: (@Sendable (DoctorExecutionMode, any SystemEnvironment) async throws
         -> [DomainAuthorizeOutcome])?
     public let validateConfig: (@Sendable (Data, URL) throws -> Void)?
     /// Reads an idle timeout this domain's config section still carries; the host honours it when the
@@ -130,7 +130,7 @@ public struct DomainDescriptor: Sendable {
         ) -> [DomainPermissionProbe] = { _, _ in [] },
         authorizePermissions: (@Sendable (
             DoctorExecutionMode, any SystemEnvironment
-        ) throws -> [DomainAuthorizeOutcome])? = nil,
+        ) async throws -> [DomainAuthorizeOutcome])? = nil,
         validateConfig: (@Sendable (Data, URL) throws -> Void)? = nil,
         hostIdleTimeout: (@Sendable (Data) -> String?)? = nil,
         makeWarmService: (@Sendable (WarmHostServiceContext) -> any Sendable)? = nil,

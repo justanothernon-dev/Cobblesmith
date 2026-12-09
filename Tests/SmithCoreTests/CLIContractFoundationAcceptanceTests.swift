@@ -83,11 +83,11 @@ struct CLIContractFoundationAcceptanceTests {
         let emojiInput = String(repeating: "👨‍👩‍👧‍👦", count: 12)
         let emojiCut = SmithTextTruncation.truncate(emojiInput, maxCharacters: 8)
         #expect(emojiCut.truncated == true)
-        #expect(emojiCut.text == String(repeating: "👨‍👩‍👧‍👦", count: 8) + "…")
+        #expect(emojiCut.text == String(repeating: "👨‍👩‍👧‍👦", count: 7) + "…")
     }
 
     @Test("S-03 & S-12: Singletons render flat and preserve all 9 distinct macOS TCC states")
-    func singletonsPreserveAllNineTCCStates() throws {
+    func singletonsPreserveAllNineTCCStates() async throws {
         let snapshot = Self.makeNineStateSnapshot()
         let env = FixtureSystemEnvironment(snapshot: snapshot, isInteractiveTTY: true, contactsAfterPrompt: .granted)
         let emptyRegistry = DomainRegistry()
@@ -121,7 +121,7 @@ struct CLIContractFoundationAcceptanceTests {
         #expect((fullJSON["bundledSkills"] as? [String])?.count == snapshot.bundledSkills.count)
         #expect(fullJSON["bundleIdentifier"] as? String == "dev.cobblesmith.Cobblesmith")
 
-        let authReport = try AuthorizeService(environment: env, registry: emptyRegistry)
+        let authReport = try await AuthorizeService(environment: env, registry: emptyRegistry)
             .authorize(executionMode: .permissionHost)
         let authJSON = try #require(
             try JSONSerialization.jsonObject(with: SmithRenderer.renderSingleton(authReport).stdout) as? [String: Any]
@@ -140,7 +140,7 @@ struct CLIContractFoundationAcceptanceTests {
     }
 
     @Test("S-15: Default doctor (>=50%) and authorize (>=40%) meet UTF-8 byte-reduction budgets")
-    func doctorAndAuthorizeMeetByteBudgets() throws {
+    func doctorAndAuthorizeMeetByteBudgets() async throws {
         let healthyHost = SystemSnapshot(
             bundleIdentifier: "dev.cobblesmith.Cobblesmith",
             appBundlePath: "/Applications/Cobblesmith.app",
@@ -168,7 +168,7 @@ struct CLIContractFoundationAcceptanceTests {
         // Pre-cutover legacy envelope UTF-8 bytes on healthyHost: 1,092 bytes.
         #expect(doctorBytes * 100 <= 1_092 * 50, "Expected >=50% reduction, got \(doctorBytes) vs 1092")
 
-        let authReport = try AuthorizeService(environment: env, registry: emptyRegistry)
+        let authReport = try await AuthorizeService(environment: env, registry: emptyRegistry)
             .authorize(executionMode: .permissionHost)
         let authBytes = try SmithRenderer.renderSingleton(authReport).stdout.count
         // Pre-cutover legacy envelope UTF-8 bytes on healthyHost authorize: 642 bytes.

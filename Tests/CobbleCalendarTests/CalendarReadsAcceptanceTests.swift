@@ -12,7 +12,7 @@ struct CalendarReadsAcceptanceTests {
     private static let utc = TimeZone(secondsFromGMT: 0) ?? .current
 
     @Test("Doctor reports Calendars read-only status without prompting; authorize prompts when not determined")
-    func doctorAndAuthorizeCalendarsFlow() throws {
+    func doctorAndAuthorizeCalendarsFlow() async throws {
         let registry = DomainRegistry(descriptors: [CobbleCalendarDomain.descriptor])
         let notDetEnv = FixtureSystemEnvironment(
             snapshot: CalendarReadsFixtures.snapshot(calendars: .notDetermined),
@@ -41,7 +41,7 @@ struct CalendarReadsAcceptanceTests {
             isInteractiveTTY: true,
             calendarsAfterPrompt: .granted
         )
-        let authReport = try AuthorizeService(
+        let authReport = try await AuthorizeService(
             environment: authEnv, registry: registry
         ).authorize(executionMode: .permissionHost)
         #expect(authEnv.requestCalendarsCallCount == 1)

@@ -1,7 +1,6 @@
 import EventKit
 import Foundation
 import SmithCore
-import Synchronization
 
 /// Self-registration descriptor and EventKit permission probes for Apple Calendar.
 public enum CobbleCalendarDomain {
@@ -16,18 +15,17 @@ public enum CobbleCalendarDomain {
         }
     }
 
-    public static func requestAccess() throws -> CalendarsAccessStatus {
+    public static func requestAccess() async throws -> CalendarsAccessStatus {
         let store = EKEventStore()
-        let completion = DispatchSemaphore(value: 0)
-        let failed = Mutex(false)
-        store.requestFullAccessToEvents { _, error in
-            failed.withLock { $0 = error != nil }
-            completion.signal()
+        var failed = false
+        do {
+            _ = try await store.requestFullAccessToEvents()
+        } catch {
+            failed = true
         }
-        withExtendedLifetime(store) { completion.wait() }
 
         let status = authorizationStatus()
-        if status == .notDetermined, failed.withLock({ $0 }) {
+        if status == .notDetermined, failed {
             throw SmithError(
                 code: "calendars_authorization_failed",
                 message: "Could not request Calendars full access.",
@@ -93,7 +91,7 @@ public enum CobbleCalendarDomain {
             let shouldPrompt = rawStatus == CalendarsAccessStatus.notDetermined.rawValue
             if shouldPrompt {
                 if environment.isLiveEnvironment {
-                    _ = try requestAccess()
+                    _ = try await requestAccess()
                 } else {
                     _ = try environment.requestFixturePermission(for: "calendars")
                 }
