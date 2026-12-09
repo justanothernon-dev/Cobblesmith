@@ -39,17 +39,6 @@ public struct LiveDocumentVisionExtractor: DocumentVisionExtractor {
         }
     }
 
-    public func extractDocument(from data: Data) async throws -> SmithRecognizedDocument {
-        guard Int64(data.count) <= Self.maxFileBytes else {
-            throw Self.tooLarge("The file exceeds the 32 MiB limit.")
-        }
-        return try await bounded {
-            data.starts(with: Data("%PDF".utf8))
-                ? try await Self.recognizePDF(data)
-                : try await Self.recognizeImage(data)
-        }
-    }
-
     private static func readRegularFileNoFollow(at path: String) throws -> Data {
         do {
             return try SmithPathSafety.readRegularFileNoFollow(at: path, maxBytes: Self.maxFileBytes)
@@ -204,13 +193,11 @@ public struct LiveDocumentVisionExtractor: DocumentVisionExtractor {
         // The first request in a process can spend far longer than the deadline loading Apple's model, and
         // cancelling it abandons that load. An unstructured task lets it finish so a retry can succeed.
         let observations = try await Task {
-            try await RecognizeDocumentsRequest().perform(on: image, orientation: orientation)
+            var request = RecognizeDocumentsRequest()
+            request.barcodeDetectionOptions.enabled = true
+            return try await request.perform(on: image, orientation: orientation)
         }.value
         let containers = observations.map(\.document)
-        var barcodes = containers.flatMap(\.barcodes)
-        if barcodes.isEmpty {
-            barcodes = try await DetectBarcodesRequest().perform(on: image, orientation: orientation)
-        }
         return SmithRecognizedDocument(
             text: containers.map(\.text.transcript).joined(separator: "\n"),
             paragraphs: containers.flatMap(\.paragraphs).map(\.transcript),
@@ -229,7 +216,7 @@ public struct LiveDocumentVisionExtractor: DocumentVisionExtractor {
                 )
             },
             lists: containers.flatMap(\.lists).map { SmithRecognizedList(items: $0.items.map(\.itemString)) },
-            barcodes: barcodes.compactMap { barcode in
+            barcodes: containers.flatMap(\.barcodes).compactMap { barcode in
                 barcode.payloadString.map {
                     SmithRecognizedBarcode(symbology: String(describing: barcode.symbology), payload: $0)
                 }

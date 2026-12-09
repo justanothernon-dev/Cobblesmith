@@ -1,4 +1,4 @@
-import CobbleNotes
+@testable import CobbleNotes
 import Foundation
 import SmithCore
 import SmithTestSupport
@@ -6,52 +6,47 @@ import Testing
 
 @Suite("CobbleNotes Slice 4 Opt-In macOS 27 Shortcuts Capability and Manifest Guards")
 struct NotesShortcutsBridgeTests {
-    @Test("S-16a: Missing notes-shortcuts.json refuses rich commands while dry-run previews")
-    func missingManifestRefusesRichCommandsAndDryRunPreviews() async throws {
+    @Test("S-16a: Missing notes-shortcuts.json refuses rich commands")
+    func missingManifestRefusesRichCommands() async throws {
         let harness = try ShortcutsTestHarness(installValidManifest: false)
         defer { harness.cleanup() }
         let bridge = harness.makeBridge()
         let noteId = NotesWriteCoordinatorUnitTests.richNoteUUID
 
-        let dry = try await bridge.append(
-            NotesAppendRequest(id: noteId, text: "Preview", markdown: true, dryRun: true)
-        )
-        #expect(dry.outcome.dryRun == true)
-        #expect(dry.results.first?.engine == "dryRun")
-        #expect(harness.controller.runCount == 0)
-
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.append(NotesAppendRequest(id: noteId, text: "Hi"))
+            _ = try await bridge.append(
+                id: noteId, text: "Hi", markdown: false, section: nil, prepend: false, ifRevision: nil
+            )
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.setPinned(NotesPinRequest(id: noteId, pinned: true))
+            _ = try await bridge.setPinned(id: noteId, pinned: true, ifRevision: nil)
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.attach(NotesAttachRequest(id: noteId, filePath: harness.metadataURL.path))
+            _ = try await bridge.attach(
+                id: noteId, fileData: Data("payload".utf8), filename: "note.txt", ifRevision: nil
+            )
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.checklist(NotesChecklistRequest(id: noteId, addItems: ["One"]))
+            _ = try await bridge.checklist(id: noteId, addItems: ["One"], ifRevision: nil)
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.createTable(NotesTableCreateRequest(id: noteId, csv: "A,B\n1,2"))
+            _ = try await bridge.createTable(id: noteId, csv: "A,B\n1,2", name: nil, ifRevision: nil)
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.mutateTags(NotesTagMutationRequest(id: noteId, tags: ["ship"], adding: true))
+            _ = try await bridge.mutateTags(id: noteId, tags: ["ship"], adding: true, ifRevision: nil)
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
             _ = try await bridge.addLink(
-                NotesLinkAddRequest(id: noteId, targetNoteId: ShortcutsTestHarness.peerWorkNoteUUID)
+                id: noteId, targetNoteId: ShortcutsTestHarness.peerWorkNoteUUID, label: nil, ifRevision: nil
             )
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
             _ = try await bridge.exportPDF(
-                NotesExportPDFRequest(id: noteId, outputPath: harness.writeHarness.rootURL.path + "/out.pdf")
+                id: noteId, outputPath: harness.writeHarness.rootURL.path + "/out.pdf", overwrite: false
             )
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.createMarkdown(
-                NotesCreateRequest(title: "MD", body: "## Heading", markdown: true, account: "work")
-            )
+            _ = try await bridge.createMarkdown(title: "MD", body: "## Heading", folder: nil, account: "work")
         }
         #expect(harness.controller.runCount == 0)
     }
@@ -65,18 +60,20 @@ struct NotesShortcutsBridgeTests {
 
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: harness.manifestURL.path)
         await expectNotesSmithError("notes_shortcut_invalid", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.append(NotesAppendRequest(id: noteId, text: "Blocked"))
+            _ = try await bridge.append(
+                id: noteId, text: "Blocked", markdown: false, section: nil, prepend: false, ifRevision: nil
+            )
         }
 
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: harness.manifestURL.path)
         harness.controller.installed = []
         await expectNotesSmithError("notes_shortcut_invalid", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.setPinned(NotesPinRequest(id: noteId, pinned: true))
+            _ = try await bridge.setPinned(id: noteId, pinned: true, ifRevision: nil)
         }
     }
 
-    @Test("S-16c: extract.actionsdata drift detection, checklist state guard, and duplicate checklist label refusal")
-    func probeDriftChecklistStateAndDuplicateLabelGuards() async throws {
+    @Test("S-16c: extract.actionsdata drift detection for Markdown appends")
+    func probeMarkdownParameterDrift() async throws {
         let harness = try ShortcutsTestHarness(installValidManifest: true)
         defer { harness.cleanup() }
 
@@ -86,25 +83,11 @@ struct NotesShortcutsBridgeTests {
 
         await expectNotesSmithError("notes_intent_unavailable", exit: .permissionOrGuardBlocked) {
             _ = try await driftedBridge.append(
-                NotesAppendRequest(id: NotesWriteCoordinatorUnitTests.richNoteUUID, text: "**bold**", markdown: true)
+                id: NotesWriteCoordinatorUnitTests.richNoteUUID, text: "**bold**", markdown: true, section: nil,
+                prepend: false, ifRevision: nil
             )
         }
 
-        let defaultBridge = harness.makeBridge(checklistStateSupported: false)
-        await expectNotesSmithError("ambiguous_checklist_item", exit: .permissionOrGuardBlocked) {
-            _ = try await defaultBridge.checklist(NotesChecklistRequest(
-                id: ShortcutsTestHarness.dupChecklistNoteUUID,
-                itemTarget: "Repeat item",
-                state: .check
-            ))
-        }
-        await expectNotesSmithError("notes_intent_unavailable", exit: .permissionOrGuardBlocked) {
-            _ = try await defaultBridge.checklist(NotesChecklistRequest(
-                id: NotesWriteCoordinatorUnitTests.richNoteUUID,
-                itemTarget: "Existing checklist",
-                state: .check
-            ))
-        }
     }
 
     @Test("S-16d: Owner-only shortcuts install and uninstall refuse Scope Tokens, non-TTY install, and sign failure")
@@ -221,5 +204,151 @@ func expectNotesSmithError(
         }
     } catch {
         Issue.record("Expected SmithError(\(code)), got \(error)")
+    }
+}
+
+extension NotesShortcutsBridgeTests {
+    @Test("Table and link actions require native Markdown metadata")
+    func tableAndLinkRequireMarkdownMetadata() throws {
+        let harness = try ShortcutsTestHarness()
+        defer { harness.cleanup() }
+        try ShortcutsTestHarness.writeFullMetadataFixture(to: harness.metadataURL, omitParameter: "interpretAsMarkdown")
+        let probe = NotesAppIntentsProbe(metadataURL: harness.metadataURL)
+        for operation: NotesRichOperation in [.tableCreate, .linkAdd] {
+            let failure = #expect(throws: SmithError.self) { try probe.requireSupport(for: operation) }
+            #expect(failure?.code == "notes_intent_unavailable")
+            #expect(failure?.message.contains("AppendToNoteLinkAction.interpretAsMarkdown") == true)
+        }
+        #expect(!probe.inspect().availableActions.contains("SetChecklistItemChecked" + "LinkActionv2"))
+    }
+
+    @Test("A v1 manifest is rejected and a missing v2 success marker is uncertain")
+    func rejectsOldManifestAndMissingMarker() async throws {
+        let harness = try ShortcutsTestHarness()
+        defer { harness.cleanup() }
+        let bridge = harness.makeBridge()
+        let id = NotesWriteCoordinatorUnitTests.richNoteUUID
+        try ShortcutsTestHarness.writeRawManifest(
+            to: harness.manifestURL, mode: 0o600, uuid: ShortcutsTestHarness.shortcutUUID, version: 1
+        )
+        await expectNotesSmithError("notes_shortcut_invalid", exit: .permissionOrGuardBlocked) {
+            _ = try await bridge.setPinned(id: id, pinned: true, ifRevision: nil)
+        }
+        #expect(harness.controller.runCount == 0)
+        try ShortcutsTestHarness.writeRawManifest(
+            to: harness.manifestURL, mode: 0o600, uuid: ShortcutsTestHarness.shortcutUUID
+        )
+        harness.controller.onRun = { _, _, _, _ in }
+        await expectNotesSmithError("uncertain_write", exit: .runtimeOrUncertainFailure, retrySafe: false) {
+            _ = try await bridge.setPinned(id: id, pinned: true, ifRevision: nil)
+        }
+        await expectNotesSmithError("uncertain_write", exit: .runtimeOrUncertainFailure, retrySafe: false) {
+            _ = try await bridge.createMarkdown(title: "New plan", body: "Body", folder: nil, account: "work")
+        }
+        #expect(harness.controller.runCount == 2)
+    }
+
+    @Test("Cold Markdown create dispatches directly and reports the folder after a transient move miss",
+          arguments: [false, true])
+    func coldMarkdownCreateAndMoveRetry(expires: Bool) async throws {
+        let harness = try ShortcutsTestHarness()
+        defer { harness.cleanup() }
+        harness.writeHarness.closeStore()
+        let bridge = harness.makeBridge(moveRetryTimeoutMilliseconds: expires ? 20 : 450)
+        harness.controller.onRun = { request, _, output, _ in
+            #expect(harness.writeHarness.store == nil)
+            #expect(request["action"] == "create-markdown")
+            #expect(request["text"] == "# New plan\n\nBody")
+            try harness.writeHarness.reopenStore()
+            try harness.publishMarkdownNote()
+            try Data("COBBLE_NOTES_BRIDGE_V2_OK".utf8).write(to: output)
+        }
+        var moveAttempts = 0
+        harness.writeHarness.bridge.onDispatch = {
+            moveAttempts += 1
+            if moveAttempts == 1 || expires {
+                throw NotesBridgeError(appleEventStatus: -1728, message: "Note not indexed yet")
+            }
+        }
+        if expires {
+            await expectNotesSmithError("uncertain_write", exit: .runtimeOrUncertainFailure, retrySafe: false) {
+                _ = try await bridge.createMarkdown(
+                    title: "New plan", body: "Body", folder: "SharedName", account: "work"
+                )
+            }
+        } else {
+            let page = try await bridge.createMarkdown(title: "New plan", body: "Body",
+                                                       folder: "SharedName", account: "work")
+            #expect(page.results.first?.folderId == NotesWriteCoordinatorUnitTests.dupWorkFolderUUID)
+            #expect(page.results.first?.folderPath == "SharedName")
+        }
+        #expect(moveAttempts == 2)
+        #expect(NotesShortcutsBridge.requiredWriteLaneWaitMilliseconds == 40_000)
+        #expect(CobbleNotesDomain.descriptor.writeLaneWaitMilliseconds == 40_000)
+    }
+
+    @Test("Cancelled Shortcut caller finishes Markdown create, rich write, and PDF export",
+          arguments: ["create-markdown", "set-pinned", "export-pdf"])
+    func shortcutDispatchSurvivesCallerCancellation(action: String) async throws {
+        let harness = try ShortcutsTestHarness()
+        defer { harness.cleanup() }
+        let store = try #require(harness.writeHarness.store)
+        let bridge = harness.makeBridge()
+        let cancellation = NotesDispatchCancellation()
+        harness.controller.onRun = { request, _, output, _ in
+            #expect(request["action"] == action)
+            try cancellation.cancelCallerDuringDispatch()
+            switch action {
+            case "create-markdown":
+                try harness.publishMarkdownNote()
+            case "set-pinned":
+                try store.exec("UPDATE ZICCLOUDSYNCINGOBJECT SET ZISPINNED = 1 WHERE Z_PK = 111;")
+            default:
+                try Data("%PDF-1.7".utf8).write(to: output)
+                return
+            }
+            try Data("COBBLE_NOTES_BRIDGE_V2_OK".utf8).write(to: output)
+        }
+        let id = NotesWriteCoordinatorUnitTests.richNoteUUID
+        let output = harness.writeHarness.rootURL.appendingPathComponent("proof.pdf")
+        let caller = Task {
+            switch action {
+            case "create-markdown":
+                let page = try await bridge.createMarkdown(
+                    title: "New plan", body: "Body", folder: nil, account: "work"
+                )
+                return page.results.first?.id == NotesWriteCoordinatorUnitTests.createdNoteUUID
+            case "set-pinned":
+                let page = try await bridge.setPinned(id: id, pinned: true, ifRevision: nil)
+                return page.results.first?.readbackAttempts == 1
+            default:
+                let page = try await bridge.exportPDF(id: id, outputPath: output.path, overwrite: false)
+                let receipt = try #require(page.results.first)
+                let published = try Data(contentsOf: output)
+                return receipt.id == id && published == Data("%PDF-1.7".utf8)
+            }
+        }
+        cancellation.cancelOnDispatch(caller)
+        #expect(try await caller.value)
+        #expect(caller.isCancelled)
+    }
+
+    @Test("Same-title legacy-HTML Note fails closed in host-side Shortcut uniqueness check")
+    func legacyHTMLSameTitleFailsClosed() async throws {
+        let harness = try ShortcutsTestHarness()
+        defer { harness.cleanup() }
+        let store = try #require(harness.writeHarness.store)
+        try store.exec("""
+        INSERT INTO ZICCLOUDSYNCINGOBJECT
+        (Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZACCOUNT7, ZFOLDER, ZTITLE1, ZLEGACYNOTEHTMLSTRING)
+        VALUES (199, 12, 1, 'D9000000-0000-4000-8000-000000000099', 1, 10, 'Rich Title', '<div>legacy</div>');
+        """)
+        let bridge = harness.makeBridge()
+        await expectNotesSmithError("notes_shortcut_refused", exit: .permissionOrGuardBlocked) {
+            _ = try await bridge.setPinned(
+                id: NotesWriteCoordinatorUnitTests.richNoteUUID, pinned: true, ifRevision: nil
+            )
+        }
+        #expect(harness.controller.runCount == 0)
     }
 }

@@ -93,8 +93,8 @@ struct NotesDomainRegistrationTests {
         assertInvalidConfig { try NotesConfiguration.validate(blankAccountId, url: configURL) }
     }
 
-    @Test("Slice 1 lands GLOSSARY Notes terms, ADR 0014")
-    func glossaryAdr0014AndSmokePrefixReuseExist() throws {
+    @Test("Notes domain docs are present")
+    func glossaryAdr0014Exist() throws {
         let glossary = try String(contentsOf: repoRoot.appendingPathComponent("GLOSSARY.md"), encoding: .utf8)
         let requiredTerms = [
             "## Notes", "**Notes Account**:", "**Notes Folder**:", "**Smart Folder**:", "**Note**:",

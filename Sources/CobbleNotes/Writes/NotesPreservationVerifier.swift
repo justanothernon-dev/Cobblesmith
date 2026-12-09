@@ -10,9 +10,9 @@ enum NotesPreservationVerifier {
         if note.hasChecklist || note.attachmentCount > 0 { throw rich }
         let schema = reader.schema
         let attachments = try reader.snapshot.query("""
-            SELECT 1 FROM \(NotesSchema.objectTable) a WHERE
+            SELECT 1 FROM \(NotesSchema.objectTable) a WHERE \(schema.live("a")) AND (
                 (a.Z_ENT = \(schema.entity("ICInlineAttachment")) AND \(schema.sql(.inlineNote, "a")) = ?)
-                OR (a.Z_ENT = \(schema.entity("ICAttachment")) AND \(schema.sql(.attachmentNote, "a")) = ?)
+                OR (a.Z_ENT = \(schema.entity("ICAttachment")) AND \(schema.sql(.attachmentNote, "a")) = ?))
             LIMIT 1
             """, [.integer(note.primaryKey), .integer(note.primaryKey)])
         guard attachments.isEmpty else { throw rich }

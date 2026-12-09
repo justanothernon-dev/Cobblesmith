@@ -1,6 +1,6 @@
 // CRDT table decoding adapted from mattt/TopoText 0.4.1 (MIT License, Copyright 2025 Mattt).
 // Modified for Cobblesmith: shared mergeable-data object graph, nested-table depth and cycle limits,
-// and gzip-or-raw input with a decompressed-byte ceiling.
+// a logical cell cap, and gzip-or-raw input with a decompressed-byte ceiling.
 
 import Foundation
 
@@ -82,9 +82,11 @@ struct NotesMergeableGraph {
     }
 }
 
-/// CRDT `ICTable` mergeable-data decoder (`maximumDepth = 4`, cycle protection, deleted-row filtering).
+/// CRDT `ICTable` mergeable-data decoder (`maximumDepth = 4`, `10_000` cells, cycle protection,
+/// deleted-row filtering).
 public enum NotesTableDecoder {
     public static let defaultMaxDepth = 4
+    public static let maxCells = 10_000
 
     public static func decode(
         gzippedData: Data,
@@ -118,6 +120,7 @@ public enum NotesTableDecoder {
         let columnPositions = layout.columnPositions
         // Every table has a row and a column, so an empty grid means the format is not the one read here.
         guard !rowPositions.isEmpty, !columnPositions.isEmpty else { throw NotesDecodingError.unrecognized }
+        guard rowPositions.count <= maxCells / columnPositions.count else { throw NotesDecodingError.unrecognized }
 
         var rows = [[String]](
             repeating: [String](repeating: "", count: columnPositions.count), count: rowPositions.count
@@ -128,7 +131,7 @@ public enum NotesTableDecoder {
             }
             for cell in cells(of: column, in: graph) {
                 guard let rowPosition = rowPositions[cell.rowIndex] else { continue }
-                rows[rowPosition][columnPosition] = cellText(
+                rows[rowPosition][columnPosition] = try cellText(
                     cell.note, walk: walk, depth: depth, ancestors: ancestors
                 )
             }
@@ -208,7 +211,7 @@ public enum NotesTableDecoder {
     /// A cell's text. A nested table attachment is flattened in place while depth and ancestry allow it.
     private static func cellText(
         _ note: NotesProtoMessage, walk: NestedWalk, depth: Int, ancestors: Set<String>
-    ) -> String {
+    ) throws -> String {
         var text = ""
         for segment in NotesDocument(note: note).segments {
             guard let identifier = segment.run.attachmentID else {
@@ -216,10 +219,10 @@ public enum NotesTableDecoder {
                 continue
             }
             text += segment.text.replacingOccurrences(of: "\u{FFFC}", with: "")
-            guard depth < walk.maxDepth, !ancestors.contains(identifier), let data = walk.tables[identifier],
-                  let nested = try? decode(
-                      data, walk: walk, depth: depth + 1, ancestors: ancestors.union([identifier])
-                  ) else { continue }
+            guard depth < walk.maxDepth, !ancestors.contains(identifier), let data = walk.tables[identifier] else {
+                continue
+            }
+            let nested = try decode(data, walk: walk, depth: depth + 1, ancestors: ancestors.union([identifier]))
             text += nested.rows.map { $0.joined(separator: ", ") }.joined(separator: "; ")
         }
         return text.replacingOccurrences(of: "\u{2028}", with: "\n").trimmingCharacters(in: .newlines)

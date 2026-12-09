@@ -1,30 +1,14 @@
-import CobbleNotes
+@testable import CobbleNotes
 import Foundation
 import SmithCore
 import SmithTestSupport
 import Synchronization
 
-final class MockNotesAppLauncher: NotesAppLaunching, @unchecked Sendable {
+final class MockNotesAppLauncher: @unchecked Sendable {
     private let lock = NSLock()
-    private var readyCalls = 0
     private var authCalls = 0
-    var onEnsureReady: (() -> Void)?
 
-    var ensureReadyCalls: Int {
-        lock.withLock { readyCalls }
-    }
-
-    var authLaunchCalls: Int {
-        lock.withLock { authCalls }
-    }
-
-    func ensureReadyForWrite(storeRootURL: URL, environment: any SystemEnvironment) async throws {
-        let callback: (() -> Void)? = lock.withLock {
-            readyCalls += 1
-            return onEnsureReady
-        }
-        callback?()
-    }
+    var authLaunchCalls: Int { lock.withLock { authCalls } }
 
     func launchHiddenForAuthorization() throws {
         lock.withLock { authCalls += 1 }
@@ -54,17 +38,13 @@ final class MockNotesAppLauncher: NotesAppLaunching, @unchecked Sendable {
     }
 }
 
-final class MockNotesBridge: NotesBridgeControlling, @unchecked Sendable {
+final class MockNotesBridge: NotesBridgeSending, @unchecked Sendable {
     private let lock = NSLock()
-    let rootURL: URL
     weak var activeStore: SyntheticNotesSQLiteStore?
     private var calls = 0
     private var createdHTML: String?
+    var onDispatch: (() throws -> Void)?
     var forcedError: NotesBridgeError?
-
-    init(rootURL: URL) {
-        self.rootURL = rootURL
-    }
 
     var callCount: Int { lock.withLock { calls } }
     var lastCreatedHTML: String? { lock.withLock { createdHTML } }
@@ -73,6 +53,33 @@ final class MockNotesBridge: NotesBridgeControlling, @unchecked Sendable {
         try lock.withLock {
             calls += 1
             if let forcedError { throw forcedError }
+        }
+    }
+
+    func send(_ mutation: NotesPreparedWrite.Mutation) throws -> String {
+        try onDispatch?()
+        switch mutation {
+        case let .create(container, html):
+            return try createNote(containerCoreDataID: container.coreID, isFolder: container.folder != nil,
+                                  htmlBody: html)
+        case let .update(id, title, html):
+            try updateNote(noteCoreDataID: id, newTitle: title, htmlBody: html)
+            return id
+        case let .move(id, destination):
+            try moveNote(noteCoreDataID: id, destinationFolderCoreDataID: destination)
+            return id
+        case let .trash(id):
+            try trashNote(noteCoreDataID: id)
+            return id
+        case let .createFolder(container, name):
+            return try createFolder(parentCoreDataID: container.coreID, parentIsFolder: container.folder != nil,
+                                    name: name)
+        case let .renameFolder(id, name):
+            try renameFolder(folderCoreDataID: id, newName: name)
+            return id
+        case let .trashFolder(id):
+            try trashFolder(folderCoreDataID: id)
+            return id
         }
     }
 
@@ -107,7 +114,7 @@ final class MockNotesBridge: NotesBridgeControlling, @unchecked Sendable {
     func updateNote(noteCoreDataID: String, newTitle: String?, htmlBody: String?) throws {
         try recordCallAndCheckForcedError()
         guard let notePK = primaryKey(from: noteCoreDataID), let store = activeStore else { return }
-        let title = newTitle ?? "Release Checklist"
+        let title = NotesPreparedWrite.normalized(newTitle) ?? "Release Checklist"
         let zdata = try NotesProtobufFixtures.encodeNoteZData([SyntheticNoteRun(text: "\(title)\nUpdated")])
         try store.bindInsert(
             "UPDATE ZICNOTEDATA SET Z_OPT = Z_OPT + 1, ZDATA = ? WHERE ZNOTE = ?;",
@@ -158,7 +165,7 @@ final class MockNotesBridge: NotesBridgeControlling, @unchecked Sendable {
         guard let folderPK = primaryKey(from: folderCoreDataID), let store = activeStore else { return }
         try store.bindInsert(
             "UPDATE ZICCLOUDSYNCINGOBJECT SET Z_OPT = Z_OPT + 1, ZTITLE2 = ? WHERE Z_PK = ?;",
-            bindings: [newName, folderPK]
+            bindings: [NotesPreparedWrite.normalized(newName), folderPK]
         )
     }
 
@@ -172,33 +179,24 @@ final class MockNotesBridge: NotesBridgeControlling, @unchecked Sendable {
     }
 }
 
-final class ExecutionOrderTracker: Sendable {
-    private let items = Mutex<[String]>([])
+/// Cancels the outer task from inside dispatch, then tests the dispatched task's cancellation state.
+final class NotesDispatchCancellation: Sendable {
+    private let caller = Mutex<(@Sendable () -> Void)?>(nil)
+    private let ready = DispatchSemaphore(value: 0)
 
-    var events: [String] { items.withLock { $0 } }
-
-    func record(_ event: String) {
-        items.withLock { $0.append(event) }
+    func cancelOnDispatch<Result: Sendable>(_ task: Task<Result, Error>) {
+        caller.withLock { $0 = { task.cancel() } }
+        ready.signal()
     }
 
-    func waitUntilContains(_ target: String) async throws {
-        for _ in 0..<200 {
-            if events.contains(target) { return }
-            try await Task.sleep(for: .milliseconds(5))
+    func cancelCallerDuringDispatch() throws {
+        guard ready.wait(timeout: .now() + 2) == .success else {
+            throw SmithError(code: "test_timeout", message: "Caller was not available to cancel.")
         }
-    }
-}
-
-final class AsyncGate: Sendable {
-    private let opened = Mutex(false)
-
-    func open() {
-        opened.withLock { $0 = true }
-    }
-
-    func wait() async {
-        while !opened.withLock({ $0 }) {
-            try? await Task.sleep(for: .milliseconds(5))
+        caller.withLock { callback in
+            callback?()
+            callback = nil
         }
+        try Task.checkCancellation()
     }
 }
