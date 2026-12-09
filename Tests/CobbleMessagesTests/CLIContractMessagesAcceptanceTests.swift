@@ -1,4 +1,4 @@
-import CobbleMessages
+@testable import CobbleMessages
 import Foundation
 import SmithCore
 import SmithIdentity
@@ -50,10 +50,6 @@ struct CLIContractMessagesAcceptanceTests {
 
         // Pre-cutover legacy envelope UTF-8 bytes on this 26-member untitled group fixture: 2,520 bytes.
         #expect(summaryResult.stdout.count * 100 <= 2_520 * 35)
-        let summaryText = String(data: summaryResult.stdout, encoding: .utf8) ?? ""
-        #expect(try await JSONSchemaChecker.violations(
-            response: summaryText, command: ["messages", "owe"], view: .summary
-        ).isEmpty)
 
         let fullPage = try await service.owe(MessagesReadOptions(view: .full))
         let fullResult = try fullPage.renderOutcomePage()
@@ -64,10 +60,6 @@ struct CLIContractMessagesAcceptanceTests {
         let fullMsgs = fullTurns?.first?["messages"] as? [[String: Any]]
         let fullAttach = (fullMsgs?.first?["attachments"] as? [[String: Any]])?.first
         #expect(fullAttach?["path"] as? String == "/tmp/agenda.pdf")
-        let fullText = String(data: fullResult.stdout, encoding: .utf8) ?? ""
-        #expect(try await JSONSchemaChecker.violations(
-            response: fullText, command: ["messages", "owe"], view: .full
-        ).isEmpty)
     }
 
     @Test("S-06 & S-07: Degraded Contacts read exits 0 with warnings; batch partial write failure exits 5")
@@ -151,13 +143,74 @@ struct CLIContractMessagesAcceptanceTests {
             }
         )
         let snapshotLines = collected.withLock { $0 }
-        try await Self.assertWatchFramesAndSchemas(snapshotLines)
+        try Self.assertWatchFrames(snapshotLines)
     }
 
-    private static func assertWatchFramesAndSchemas(_ snapshotLines: [String]) async throws {
-        for line in snapshotLines {
-            #expect(try await JSONSchemaChecker.violations(response: line, command: ["messages", "watch"]).isEmpty)
+    @Test("Messages owe, who, and watch normalize empty chat titles ('') to nil")
+    func messagesEmptyStringTitleNormalizedToNil() async throws {
+        let engine = Self.makeEmptyTitleMessagesEngine()
+        let resolver = ContactResolver(store: FixtureContactStore(status: .granted))
+        let service = MessagesReadService(engine: engine, contactResolver: resolver)
+
+        let oweRendered = try SmithRenderer.renderList(await service.owe(MessagesReadOptions(view: .summary)))
+        let oweRoot = try #require(try JSONSerialization.jsonObject(with: oweRendered.stdout) as? [String: Any])
+        let oweItems = try #require(oweRoot["results"] as? [[String: Any]])
+        let groupItem = try #require(oweItems.first { $0["type"] as? String == "group" })
+        let singleItem = try #require(oweItems.first { $0["type"] as? String == "single" })
+        #expect(groupItem["title"] == nil && (groupItem["label"] as? String)?.isEmpty == false)
+        #expect(singleItem["title"] == nil)
+
+        let whoRendered = try SmithRenderer.renderList(await service.who(query: "+14155550191", view: .summary))
+        let whoRoot = try #require(try JSONSerialization.jsonObject(with: whoRendered.stdout) as? [String: Any])
+        let whoItems = try #require(whoRoot["results"] as? [[String: Any]])
+        #expect(whoItems.allSatisfy { $0["title"] == nil })
+
+        let watchEvent = LiveBeeperMessagesWatchEngine.conversationUpdate(
+            id: "iMessage;+;chat8888", patch: ["title": "", "isPinned": true]
+        )
+        if case let .conversationUpdated(_, _, _, pinned, title) = watchEvent {
+            #expect(pinned == true && title == nil)
+        } else {
+            Issue.record("Expected .conversationUpdated watch event")
         }
+    }
+
+    private static func makeEmptyTitleMessagesEngine() -> FixtureMessagesReadEngine {
+        let groupChat = EngineConversationSnapshot(
+            id: "iMessage;+;chat8888", rowId: 1, type: "group", title: "",
+            timestamp: Date(timeIntervalSince1970: 1_796_457_600), isUnread: true, unreadCount: 1,
+            participants: [
+                EngineParticipantSnapshot(handle: "+14155550190", isSelf: true),
+                EngineParticipantSnapshot(handle: "+14155550191", isSelf: false),
+                EngineParticipantSnapshot(handle: "+14155550192", isSelf: false)
+            ]
+        )
+        let singleChat = EngineConversationSnapshot(
+            id: "iMessage;-;+14155550191", rowId: 2, type: "single", title: "",
+            timestamp: Date(timeIntervalSince1970: 1_796_457_500), isUnread: true, unreadCount: 1,
+            participants: [
+                EngineParticipantSnapshot(handle: "+14155550190", isSelf: true),
+                EngineParticipantSnapshot(handle: "+14155550191", isSelf: false)
+            ]
+        )
+        return FixtureMessagesReadEngine(
+            conversations: [groupChat, singleChat],
+            messagesByConversation: [
+                groupChat.id: [EngineMessageSnapshot(
+                    id: "msg-g", rowId: 10, threadId: groupChat.id,
+                    timestamp: Date(timeIntervalSince1970: 1_796_457_600),
+                    senderHandle: "+14155550191", isFromMe: false, text: "Ping"
+                )],
+                singleChat.id: [EngineMessageSnapshot(
+                    id: "msg-s", rowId: 11, threadId: singleChat.id,
+                    timestamp: Date(timeIntervalSince1970: 1_796_457_600),
+                    senderHandle: "+14155550191", isFromMe: false, text: "Ping"
+                )]
+            ]
+        )
+    }
+
+    private static func assertWatchFrames(_ snapshotLines: [String]) throws {
         let decoded = try snapshotLines.compactMap {
             try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
         }

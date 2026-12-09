@@ -57,8 +57,8 @@ struct D3BatchClassifierTests {
         #expect(items.last?.winner == "receipt")
         let page = try D3BatchClassifier.render(items)
         #expect(page.exitCode == SmithExitCode.runtimeOrUncertainFailure.rawValue)
-        let rendered = try #require(String(data: page.stdout, encoding: .utf8))
-        #expect(try await JSONSchemaChecker.violations(response: rendered, command: ["classify"]).isEmpty)
+        let rendered = try #require(try JSONSerialization.jsonObject(with: page.stdout) as? [String: Any])
+        #expect((rendered["results"] as? [[String: Any]])?.count == items.count)
     }
 
     @Test("A batch with no runnable line loads no model")

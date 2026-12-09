@@ -23,18 +23,12 @@ struct CLIContractMailAcceptanceTests {
             #expect(out.exitCode == 0 && out.stderr.isEmpty)
             let obj = try #require(try JSONSerialization.jsonObject(with: Data(out.stdout.utf8)) as? [String: Any])
             #expect(obj["meta"] == nil && obj["results"] == nil && obj["present"] is Bool)
-            #expect(try await JSONSchemaChecker.violations(
-                response: out.stdout, command: ["mail", "index", indexVerb]
-            ).isEmpty)
         }
 
         let searchOut = try await harness.run(
             ["mail", "search", "--account", "work", "is:unread"], scopeToken: Self.workToken
         )
         #expect(searchOut.exitCode == 0 && searchOut.stderr.isEmpty)
-        #expect(try await JSONSchemaChecker.violations(
-            response: searchOut.stdout, command: ["mail", "search"], view: .summary
-        ).isEmpty)
 
         let searchRoot = try #require(
             try JSONSerialization.jsonObject(with: Data(searchOut.stdout.utf8)) as? [String: Any]
@@ -63,9 +57,6 @@ struct CLIContractMailAcceptanceTests {
             ["mail", "search", "--account", "work", "--limit", "1", "--view", "full", "is:unread"],
             scopeToken: Self.workToken
         )
-        #expect(try await JSONSchemaChecker.violations(
-            response: fullOut.stdout, command: ["mail", "search"], view: .full
-        ).isEmpty)
         let fullRoot = try #require(try JSONSerialization.jsonObject(with: Data(fullOut.stdout.utf8)) as? [String: Any])
         let fullFirst = try #require((fullRoot["results"] as? [[String: Any]])?.first)
         #expect(fullFirst["internetMessageId"] is String)
@@ -106,6 +97,22 @@ struct CLIContractMailAcceptanceTests {
         #expect(staleRoot["syncedAt"] is String && staleRoot["newestDateReceived"] is String)
         let warnings = try #require(staleRoot["warnings"] as? [String])
         #expect(warnings.contains { $0.hasPrefix("Mail index last updated at ") && $0.hasSuffix(" (>1h ago).") })
+    }
+
+    @Test("Mail unnamed sender, empty subject, and empty summary omit empty strings")
+    func mailOmitsEmptyStringSentinels() throws {
+        var mailItem = MailEmailItem(
+            rowID: 1, accountID: "A1", mailboxPath: "INBOX", account: "Personal", emailId: "V10:1",
+            subject: "", summary: "", dateReceived: nil, unread: true, flagged: nil,
+            sender: MailParticipant(handle: "archive@example.test", displayName: "")
+        )
+        mailItem.selectSummary()
+        let mailPage = MailReadResult.emails(SmithPage(extras: MailOutcomeExtras(), results: [mailItem]))
+        let mailData = try mailPage.render().stdout
+        let root = try #require(try JSONSerialization.jsonObject(with: mailData) as? [String: Any])
+        let mailObj = try #require((root["results"] as? [[String: Any]])?.first)
+        let senderObj = try #require(mailObj["sender"] as? [String: Any])
+        #expect(senderObj["name"] == nil && mailObj["subject"] == nil && mailObj["summary"] == nil)
     }
 
     private struct MailBundle {

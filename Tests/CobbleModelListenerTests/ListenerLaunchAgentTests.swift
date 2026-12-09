@@ -187,19 +187,13 @@ struct ListenerLaunchAgentTests {
     }
 
     @Test("cobble ml listener writes, reports, and removes the job file, and doctor then reports it installed")
-    func cliInstallStatusUninstallMatchTheirSchemas() async throws {
+    func cliInstallStatusUninstall() async throws {
         let cobble = try await TestCLI.buildIfMissing()
         let home = try Self.temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
         func run(_ arguments: [String]) async throws -> [String: Any] {
             let output = try await TestCLI.runIsolated(cobble, arguments, home: home.path)
             #expect(output.exitCode == 0, "\(arguments): \(output.stdout)")
-            if arguments.first == "ml" {
-                let violations = try await JSONSchemaChecker.violations(
-                    response: output.stdout, command: Array(arguments.prefix(3))
-                )
-                #expect(violations.isEmpty, "\(violations)")
-            }
             return try #require(try JSONSerialization.jsonObject(with: Data(output.stdout.utf8)) as? [String: Any])
         }
         let plistPath = MLRuntimePaths.listenerPlistURL(home: home).path

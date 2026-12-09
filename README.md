@@ -64,7 +64,7 @@ Run `cobble doctor` to check the install, privacy grants, Mail store readiness, 
 
 Compare the reported `version` with the checkout and the reported `commit` with `git rev-parse --short=12 HEAD`.
 
-## Scope Tokens, JSON output, and schemas
+## Scope Tokens and JSON output
 
 Owner shells without `COBBLE_SCOPE_TOKEN` have full access with zero extra setup. To restrict a specific coding agent or automation run to selected domains, capability levels, or accounts, create a **Scope Token** stored as a SHA-256 digest in `~/.config/cobble/scopes.json` (`0600`, cached in memory with zero runtime Keychain prompts):
 
@@ -78,17 +78,12 @@ cobble scope revoke agent-triage
 
 Lists, lookups, and writes emit one JSON document with top-level `results` and one item per line. Fields such as `warnings` and `nextCursor` appear at the top level when present. Commands such as `doctor`, `mail index status`, and `search index status` emit a single flat JSON object. `messages watch` emits one JSON object per frame.
 
-Use `--view summary` or `--view full` on commands with detail views. Absent fields follow the defaults documented by `cobble schema`. Explicit `false` and empty strings carry information, such as unavailable local audio and a silent recording.
+Use `--view summary` or `--view full` on commands with detail views. Missing booleans mean `false`, missing arrays mean `[]`, and missing optional keys mean absent (`nil`). Explicit `false` and empty strings carry information, such as unavailable local audio and a silent recording.
 
 A batch that has failed items exits `5` with per-item results. A fatal error returns a top-level `error` object. On exit `5`, check which key is present before retrying.
 
 ```bash
 cobble doctor --view full
-cobble schema --list
-cobble schema config
-cobble schema scopes
-cobble schema doctor
-cobble schema memos transcript --view summary
 ```
 
 ## Read Mail
@@ -238,7 +233,7 @@ cobble ml listener install
 Every model runs on-device in `cobble-ml`, never in `cobble` or `Cobblesmith.app` ([ADR 0013](docs/adr/0013-opt-in-ml-runtime-outside-permission-host.md)). The first use of a model downloads it to this Mac; `cobble ml warm` does that ahead of time, `cobble ml prune` removes model revisions the installed runtime no longer uses, and `--offline` on any of these commands refuses to download.
 
 - **`cobble speak`** writes speech to `--out` as 16-bit PCM `wav` or Opus in a `caf` container (the default for a `.caf` path) and prints a receipt with `path`, `format`, `model`, `voice`, `durationSeconds`, and `bytes`. Audio never goes to stdout, and `mp3` and `aac` are refused. The default model is Phonon 31m; `--model kokoro-v3` selects Kokoro v3. `--kokoro-folded` (or `"ml": {"kokoroFoldedGenerator": true}` in `~/.config/cobble/config.json`) asks for Kokoro's folded generator; the pinned FluidAudio `0.18.5` has none, so the request runs on standard Kokoro v3.
-- **Text-to-speech is opt-in.** Build it with `bash scripts/install-macos.sh --with-tts` or `swift build -c release --product cobble-ml --traits MLAudioTTS`. The trait turns on FluidAudio's `TTS` trait, which links `LuxTtsG2pResources` (pronunciation data under GPL-3.0-or-later and CC-BY-SA-4.0) into `cobble-ml` alone. A default build contains none of it, and `cobble speak` then returns `capability_not_built` with the rebuild command; `cobble schema speak` works in every build.
+- **Text-to-speech is opt-in.** Build it with `bash scripts/install-macos.sh --with-tts` or `swift build -c release --product cobble-ml --traits MLAudioTTS`. The trait turns on FluidAudio's `TTS` trait, which links `LuxTtsG2pResources` (pronunciation data under GPL-3.0-or-later and CC-BY-SA-4.0) into `cobble-ml` alone. A default build contains none of it, and `cobble speak` then returns `capability_not_built` with the rebuild command.
 - **`cobble photos score`** prints one read-only **Label Score** per Media Asset and label from SigLIP 2 and changes nothing in the Photo Library. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - **`cobble classify`** answers a `choice`, `noul` (yes or no), or `score` question with Decision 3.0 mini and prints every option's probability. Use `--photo-id <id>` to classify Media Assets from the System Photo Library. This mode requires `photos:r` when using a Scope Token and returns a Media Asset ID with each result.
 - **`cobble ml listener install|uninstall|status`** manages the **Model Listener**, a loopback-only service on `127.0.0.1:30000` that macOS starts when a local client connects and that exits when idle. It serves `POST /v1/embeddings`, `POST /v1/audio/speech`, `POST /v1/audio/transcriptions` (multipart upload, 100 MB cap), and `POST /v1/classify`. `cobble classify` sends text or image bytes, including preview bytes for `--photo-id`. `cobble speak` and plain `cobble transcribe` also reuse its loaded models. No command needs it: without a listener each run starts a one-shot `cobble-ml`.

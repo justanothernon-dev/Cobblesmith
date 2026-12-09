@@ -118,22 +118,6 @@ struct DynamicDomainRegistryAcceptanceTests {
         let presentKeys = Set(permissions?.keys.map { $0 } ?? [])
         #expect(presentKeys.isSuperset(of: requiredKeys))
 
-        let configSchemaOut = try await TestProcess.run(
-            executable: binary,
-            arguments: ["schema", "config"],
-            standardInput: .nullDevice
-        )
-        #expect(configSchemaOut.exitCode == 0)
-        #expect(configSchemaOut.stdout.contains(#""notes""#))
-
-        let doctorSchemaOut = try await TestProcess.run(
-            executable: binary,
-            arguments: ["schema", "doctor"],
-            standardInput: .nullDevice
-        )
-        #expect(doctorSchemaOut.exitCode == 0)
-        #expect(doctorSchemaOut.stdout.contains(#""notes""#))
-
         if let range = output.stdout.range(of: #""permissions":{"#) {
             let tail = output.stdout[range.upperBound...]
             if let end = tail.firstIndex(of: "}") {

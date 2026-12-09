@@ -5,17 +5,6 @@ import Testing
 
 @Suite("CobbleMaps Slice 1 Acceptance (S-01..S-05, S-09)")
 struct MapsSlice1AcceptanceTests {
-    private static let slice1Schemas: [[String]] = [
-        ["maps", "search"],
-        ["maps", "place"],
-        ["maps", "geocode"],
-        ["maps", "reverse"],
-        ["maps", "directions"],
-        ["maps", "eta"],
-        ["maps", "snapshot"],
-        ["maps", "look-around"]
-    ]
-
     @Test("S-01: maps:r Scope Token authorizes maps commands without Permission Host; missing maps scope exits 4")
     func scopeTokenLadderAndZeroPermissionHost() async throws {
         let binary = try await TestCLI.buildIfMissing()
@@ -223,27 +212,6 @@ struct MapsSlice1AcceptanceTests {
                      "**Transit Itinerary**:", "**Transit Feed**:"] {
             #expect(glossary.contains(term), "Missing Glossary term \(term)")
         }
-
-        let binary = try await TestCLI.buildIfMissing()
-        for command in Self.slice1Schemas {
-            let emitted = try await TestProcess.run(
-                executable: binary, arguments: ["schema"] + command, standardInput: .nullDevice
-            )
-            #expect(emitted.exitCode == 0, "cobble schema \(command) failed: \(emitted.stdout)")
-            let schema = try #require(
-                try JSONSerialization.jsonObject(with: Data(emitted.stdout.utf8)) as? [String: Any]
-            )
-            #expect((schema["$schema"] as? String)?.contains("2020-12") == true)
-        }
-
-        let searchSample = #"{"results":[{"category":"cafe","cityWithContext":"New York, NY","#
-            + #""coordinate":{"lat":40.749102,"lon":-73.986411},"distanceMeters":98,"#
-            + #""id":"I7B12FA349C102E4A","name":"Sample Coffee Roasters","#
-            + #""shortAddress":"12 W 34th St, New York"}]}"#
-        let violations = try await JSONSchemaChecker.violations(
-            response: searchSample, command: ["maps", "search"], view: .summary
-        )
-        #expect(violations.isEmpty, "Schema violations: \(violations)")
     }
 }
 

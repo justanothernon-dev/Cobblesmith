@@ -176,16 +176,11 @@ let targets: [Target] = [
             .linkedFramework("ImageIO"), .linkedFramework("UniformTypeIdentifiers")
         ]
     ),
-    .target(
-        name: "CobbleSchemas",
-        dependencies: ["SmithCore", "SmithMLContract", "CobbleMaps", "CobblePhone"]
-    ),
     .executableTarget(
         name: "cobble", dependencies: [
             "SmithCore", "SmithIdentity", "SmithSubprocess", "CobbleMail", "CobbleMessages",
             "SmithMLContract", "CobbleVoiceMemos", "CobbleSemanticIndex", "CobbleCalendar", "CobbleContacts",
             "CobbleReminders", "CobbleMaps", "CobblePhotos", "CobbleNotes", "CobblePhone", "CobbleScreen",
-            "CobbleSchemas",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
             .product(name: "Subprocess", package: "swift-subprocess")
         ]
@@ -204,7 +199,7 @@ let targets: [Target] = [
     .target(
         name: "SmithTestSupport",
         dependencies: [
-            "SmithCore", "SmithIdentity", "SmithMLContract", "CobbleCalendar", "CobbleVoiceMemos", "CobbleSchemas"
+            "SmithCore", "SmithIdentity", "SmithMLContract", "CobbleCalendar", "CobbleVoiceMemos"
         ],
         path: "Tests/SmithTestSupport"
     ),
@@ -281,15 +276,6 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleScreenTests", dependencies: ["CobbleScreen", "SmithCore", "SmithVision", "SmithTestSupport"]
-    ),
-    .testTarget(
-        name: "CobbleSchemaContractTests",
-        dependencies: [
-            "SmithCore", "SmithIdentity", "SmithVision", "CobbleCalendar", "CobbleContacts", "CobbleMail",
-            "CobbleMaps", "CobbleMessages", "CobbleNotes", "CobblePhone", "CobblePhotos", "CobbleReminders",
-            "CobbleScreen", "CobbleSchemas", "SmithTestSupport"
-        ],
-        exclude: ["Fixtures"]
     ),
     .testTarget(
         name: "CobblePhoneTests",

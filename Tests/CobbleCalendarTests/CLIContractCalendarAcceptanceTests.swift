@@ -31,10 +31,6 @@ struct CLIContractCalendarAcceptanceTests {
 
         // Pre-cutover legacy envelope UTF-8 bytes measured on this 4-event week fixture: 1,236 bytes.
         #expect(summaryRendered.stdout.count * 100 <= 1_236 * 70)
-        let summaryString = String(data: summaryRendered.stdout, encoding: .utf8) ?? ""
-        #expect(try await JSONSchemaChecker.violations(
-            response: summaryString, command: ["calendar", "week"], view: .summary
-        ).isEmpty)
 
         let fullPage = try service.week(options: CalendarReadOptions(view: .full))
         let fullRendered = try fullPage.renderOutcomePage()
@@ -44,10 +40,6 @@ struct CLIContractCalendarAcceptanceTests {
         #expect(firstFull["calendarId"] as? String == "cal-work")
         #expect(firstFull["availability"] as? String == "busy")
         #expect(firstFull["notes"] as? String == "Dial-in details and agenda doc.")
-        let fullString = String(data: fullRendered.stdout, encoding: .utf8) ?? ""
-        #expect(try await JSONSchemaChecker.violations(
-            response: fullString, command: ["calendar", "week"], view: .full
-        ).isEmpty)
 
         let calendarsRendered = try (service.calendars()).renderOutcomePage()
         let calendarsRoot = try #require(
@@ -69,6 +61,28 @@ struct CLIContractCalendarAcceptanceTests {
         #expect((root["calendarsSkipped"] as? [[String: Any]])?.isEmpty == false)
         #expect((root["calendarsRead"] as? [[String: Any]])?.isEmpty == false)
         #expect((root["results"] as? [[String: Any]])?.count == 4)
+    }
+
+    @Test("Calendar write receipt omits false/empty keys and get --view summary omits detail fields")
+    func calendarWriteReceiptAndSummaryGetOmitRedundantKeys() throws {
+        let calReceipt = CalendarWriteReceipt(
+            action: "delete", deleted: true, calendar: "Work", calendarId: "C-1", source: "iCloud"
+        )
+        let calPage = SmithPage(extras: CalendarOutcomeExtras(), results: [calReceipt])
+        let calRoot = try #require(
+            try JSONSerialization.jsonObject(with: try SmithRenderer.renderList(calPage).stdout) as? [String: Any]
+        )
+        let calObj = try #require((calRoot["results"] as? [[String: Any]])?.first)
+        #expect(calObj["dryRun"] == nil && calObj["changes"] == nil && calObj["existingAttendees"] == nil)
+
+        let service = Self.makeWeekService(failingCalendarID: nil)
+        let eventID = try #require(try service.week().results.first?.id)
+        let summaryGetRendered = try service.get(id: eventID, view: .summary).renderOutcomePage()
+        let summaryGetRoot = try #require(
+            try JSONSerialization.jsonObject(with: summaryGetRendered.stdout) as? [String: Any]
+        )
+        let summaryItem = try #require((summaryGetRoot["results"] as? [[String: Any]])?.first)
+        #expect(summaryItem["calendarId"] == nil && summaryItem["availability"] == nil)
     }
 
     private static func makeWeekService(failingCalendarID: String?) -> CalendarService {

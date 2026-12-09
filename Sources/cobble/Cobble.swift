@@ -44,7 +44,6 @@ struct Cobble: CobbleCommand {
             NotesCLI.self,
             ScreenCLI.self,
             ScopeCLI.self,
-            SchemaCommand.self,
             StopPermissionHost.self,
             ServePermissionHost.self
         ]

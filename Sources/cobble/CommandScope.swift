@@ -36,7 +36,7 @@ enum CommandScope {
     static func authorizeCaller(_ command: any CobbleCommand, _ arguments: [String]) throws {
         if command.options.direct == true { try requireInProcessAllowed(arguments, insideHost: false) }
         guard let token = ScopeToken.fromEnvironment() else { return }
-        if command is Cobble || command is ServePermissionHost || command is SchemaCommand { return }
+        if command is Cobble || command is ServePermissionHost { return }
         // Cross-domain search intersects the token's grants with its own domains and accounts.
         if command.route.enforcesScopeItself { return }
         guard let request = accessRequest(arguments, command: command) else {

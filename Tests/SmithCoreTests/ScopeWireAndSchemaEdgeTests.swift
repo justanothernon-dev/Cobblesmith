@@ -67,34 +67,18 @@ struct ScopeWireAndSchemaEdgeTests {
         #expect(roundTrip == domainLane)
     }
 
-    @Test("Schema catalog aligns with real subcommands, doctor signatureKind, watch timestamp, and fatal errors")
-    func schemaAlignmentAndFatalErrorRendering() async throws {
+    @Test("Fatal CLI errors include retrySafe and version metadata and removed schema command fails with usage_error")
+    func removedSchemaCommandAndFatalErrorRendering() async throws {
         let binary = try await locateCobbleBinary()
         let home = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cbl-rev-sch-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
 
-        let listOut = try await TestCLI.runIsolated(binary, ["schema", "--list"], home: home.path)
-        #expect(listOut.exitCode == 0)
-        #expect(listOut.stdout.contains("\"contacts.find\""))
-        #expect(listOut.stdout.contains("\"calendar.calendars\""))
-        #expect(listOut.stdout.contains("\"messages.who\""))
-        #expect(!listOut.stdout.contains("\"contacts.search\""))
-        #expect(!listOut.stdout.contains("\"contacts.list\""))
-        #expect(!listOut.stdout.contains("\"photos.large\""))
-
-        let doctorSchema = try await TestCLI.runIsolated(binary, ["schema", "doctor"], home: home.path)
-        #expect(doctorSchema.stdout.contains("\"signatureKind\""))
-        #expect(!doctorSchema.stdout.contains("\"signing\""))
-
-        let watchSchema = try await TestCLI.runIsolated(binary, ["schema", "messages", "watch"], home: home.path)
-        #expect(watchSchema.stdout.contains("\"timestamp\""))
-
-        let notFoundErr = try await TestCLI.runIsolated(binary, ["schema", "nonexistent"], home: home.path)
-        #expect(notFoundErr.exitCode == SmithExitCode.notFound.rawValue)
-        #expect(notFoundErr.stdout.contains("\"retrySafe\":false"))
-        #expect(notFoundErr.stdout.contains("\"version\":\"\(SmithCore.version)\""))
+        let removedSchema = try await TestCLI.runIsolated(binary, ["schema", "--list"], home: home.path)
+        #expect(removedSchema.exitCode == SmithExitCode.usageError.rawValue)
+        #expect(removedSchema.stdout.contains("\"retrySafe\":false"))
+        #expect(removedSchema.stdout.contains("\"version\":\"\(SmithCore.version)\""))
     }
 
     private func locateCobbleBinary() async throws -> URL {

@@ -170,16 +170,8 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         #expect(scopeDenied.stdout.contains("scope_denied"))
     }
 
-    @Test("S-06: schemas validate and skills/photos/SKILL.md documents Pass 3 pipes")
-    func schemasAndShippedSkills() async throws {
-        let cobble = try await TestCLI.buildIfMissing()
-        for schemaArgs in [["schema", "photos", "edit"], ["schema", "photos", "album", "add"], ["schema", "classify"]] {
-            let run = try await TestProcess.run(
-                executable: cobble, arguments: schemaArgs, standardInput: .nullDevice
-            )
-            #expect(run.exitCode == 0)
-        }
-
+    @Test("S-06: skills/photos/SKILL.md documents Pass 3 pipes")
+    func shippedSkillsDocumentPass3Pipes() throws {
         let photosSkill = try String(
             contentsOf: PhotosCLITestHelper.repoRoot.appendingPathComponent("skills/photos/SKILL.md"),
             encoding: .utf8

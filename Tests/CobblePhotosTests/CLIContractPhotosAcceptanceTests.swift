@@ -38,10 +38,6 @@ extension CobblePhotosSuite {
 
             // Pre-cutover legacy envelope UTF-8 bytes measured on this 4-asset System Photo Library query: 2,036 bytes.
             #expect(summaryRendered.stdout.count * 100 <= 2_036 * 70)
-            let summaryString = String(data: summaryRendered.stdout, encoding: .utf8) ?? ""
-            #expect(try await JSONSchemaChecker.violations(
-                response: summaryString, command: ["photos", "query"], view: .summary
-            ).isEmpty)
 
             let fullRendered = try (service.query(PhotosQueryRequest(view: .full))).renderOutcomePage()
             let fullRoot = try #require(
@@ -52,10 +48,6 @@ extension CobblePhotosSuite {
             #expect(firstFull["uti"] as? String == "public.heic")
             #expect((firstFull["keywords"] as? [String])?.contains("coast") == true)
             #expect(firstFull["location"] != nil)
-            let fullString = String(data: fullRendered.stdout, encoding: .utf8) ?? ""
-            #expect(try await JSONSchemaChecker.violations(
-                response: fullString, command: ["photos", "query"], view: .full
-            ).isEmpty)
         }
 
         @Test("S-05: Photos query on non-system library emits libraryPath without isSystemLibrary")
@@ -72,6 +64,42 @@ extension CobblePhotosSuite {
                 try JSONSerialization.jsonObject(with: nonSysRendered.stdout) as? [String: Any]
             )
             #expect(nonSysRoot["libraryPath"] is String && nonSysRoot["isSystemLibrary"] == nil)
+        }
+
+        @Test("Photos detail, people, and album write receipts omit false flags, empty arrays, and empty strings")
+        func photosModelsOmitFalseAndEmptySentinels() throws {
+            func firstResult<T: Encodable & Sendable>(_ items: [T]) throws -> [String: Any] {
+                let data = try SmithRenderer.renderList(SmithPage(extras: PhotosOutcomeExtras(), results: items)).stdout
+                let root = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+                return try #require((root["results"] as? [[String: Any]])?.first)
+            }
+
+            let detailSummary = try firstResult([PhotoAssetDetail(
+                id: "ASSET-1", filename: "IMG_0001.JPG", mediaKind: "image", uti: "public.jpeg",
+                keywords: ["beach"], rating: 4, location: PhotoCoordinate(latitude: 37.7, longitude: -122.4),
+                view: .summary
+            )])
+            #expect(detailSummary["uti"] == nil && detailSummary["keywords"] == nil && detailSummary["rating"] == nil)
+            #expect(detailSummary["location"] == nil && detailSummary["isFavorite"] == nil)
+            #expect(detailSummary["isHidden"] == nil && detailSummary["isEdited"] == nil)
+            #expect(detailSummary["albums"] == nil && detailSummary["persons"] == nil)
+            #expect(detailSummary["resources"] == nil)
+
+            let emptyDetail = try firstResult([PhotoAssetDetail(
+                id: "ASSET-EMPTY", filename: "IMG_0099.HEIC", originalFilename: "",
+                mediaKind: "image", timezoneName: "", title: "", caption: "", view: .summary
+            )])
+            #expect(emptyDetail["originalFilename"] == nil && emptyDetail["title"] == nil)
+            #expect(emptyDetail["caption"] == nil && emptyDetail["timezoneName"] == nil)
+
+            let personObj = try firstResult([PhotoPersonInfo(
+                id: "P-1", displayName: "Unknown", fullName: "", detectionKind: .dog, assetCount: 3, isNamed: false
+            )])
+            #expect(personObj["isFavorite"] == nil && personObj["fullName"] == nil)
+            #expect(personObj["isNamed"] as? Bool == false)
+
+            let albumObj = try firstResult([PhotoAlbumWriteReceipt(action: "create", id: "ALB-1", title: "Summer")])
+            #expect(albumObj["dryRun"] == nil && albumObj["addedIds"] == nil && albumObj["removedIds"] == nil)
         }
 
         private static func seedAssets(in bundle: URL) throws {

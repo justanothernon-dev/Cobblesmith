@@ -1,5 +1,4 @@
 import ArgumentParser
-import CobbleSchemas
 import CobbleVoiceMemos
 import Foundation
 import SmithCore
@@ -12,7 +11,7 @@ struct Memos: ParsableCommand {
     )
 
     struct Filters: ParsableArguments {
-        static let defaultView: OutputView = SchemaDefaultViews.memosFilters
+        static let defaultView: OutputView = .summary
 
         @Option(help: "Folder name or numeric ID.")
         var folder: String?
@@ -106,7 +105,7 @@ struct Memos: ParsableCommand {
 
     struct Transcript: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Read an embedded Apple transcript.")
-        static let defaultView: OutputView = SchemaDefaultViews.memosTranscript
+        static let defaultView: OutputView = .full
 
         @Argument(help: "Recording ID or UUID.")
         var id: String

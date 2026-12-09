@@ -93,16 +93,8 @@ struct AudioRoutesAcceptanceTests {
         )
     }
 
-    @Test("S-02b: cobble schema speak works unconditionally and absent MLAudioTTS returns capability_not_built")
-    func schemaSpeakWorksAndAbsentTraitReturnsCapabilityNotBuilt() async throws {
-        let cobbleBinary = try await TestCLI.buildIfMissing()
-        let schemaRun = try await TestProcess.run(
-            executable: cobbleBinary,
-            arguments: ["schema", "speak"],
-            standardInput: .nullDevice
-        )
-        #expect(schemaRun.exitCode == 0)
-
+    @Test("S-02b: SpeakReceipt renders expected fields and absent MLAudioTTS returns capability_not_built")
+    func speakReceiptAndAbsentTraitReturnsCapabilityNotBuilt() async throws {
         let receipt = SpeakReceipt(
             path: "/tmp/reply.wav",
             format: "wav",
@@ -111,11 +103,11 @@ struct AudioRoutesAcceptanceTests {
             durationSeconds: 1.25,
             bytes: 60_044
         )
-        let rendered = try #require(
-            String(data: try SmithRenderer.renderList(SmithPage(results: [receipt])).stdout, encoding: .utf8)
-        )
-        let violations = try await JSONSchemaChecker.violations(response: rendered, command: ["speak"])
-        #expect(violations.isEmpty, "Schema violations: \(violations)")
+        let rendered = try SmithRenderer.renderList(SmithPage(results: [receipt])).stdout
+        let root = try #require(try JSONSerialization.jsonObject(with: rendered) as? [String: Any])
+        let item = try #require((root["results"] as? [[String: Any]])?.first)
+        #expect(item["format"] as? String == "wav" && item["model"] as? String == "phonon31m")
+        #expect(item["bytes"] as? Int == 60_044)
 
         #if !MLAudioTTS
         let cobbleML = try await Self.buildDefaultCobbleML()
