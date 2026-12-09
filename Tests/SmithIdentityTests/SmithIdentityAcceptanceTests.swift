@@ -68,4 +68,50 @@ struct SmithIdentityAcceptanceTests {
             #expect(error.candidates?.count == 2)
         }
     }
+
+    @Test("S-13: PhoneNumberKit stays pinned at 5.0.15 and the hand-rolled NANP parser is gone")
+    func phoneNumberKitPinAndNoCustomParser() throws {
+        #expect(try PackagePins.resolvedVersion(identity: "phonenumberkit", repoRoot: repoRoot) == "5.0.15")
+        let catalog = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/SmithIdentity/ContactCatalog.swift"),
+            encoding: .utf8
+        )
+        #expect(!catalog.contains("nanpNumber"))
+        #expect(!catalog.contains("parseFormattedTenDigits"))
+        let identity = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/SmithIdentity/SmithIdentity.swift"),
+            encoding: .utf8
+        )
+        #expect(identity.contains("LiveSystemEnvironment.phoneNumberMetadataBundle(in:"))
+        #expect(!identity.contains("PhoneNumberKit_PhoneNumberKit.bundle"))
+    }
+
+    @Test("S-13: Metadata packaged in an app's Contents/Resources loads without the module fallback")
+    func packagedMetadataBundleLoads() async throws {
+        let builtBundle = try await TestCLI.buildIfMissing().deletingLastPathComponent()
+            .appendingPathComponent("PhoneNumberKit_PhoneNumberKit.bundle", isDirectory: true)
+        try #require(FileManager.default.fileExists(atPath: builtBundle.path), "PhoneNumberKit resources not built")
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-pnk-app-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("Fixture.app", isDirectory: true)
+        let resources = app.appendingPathComponent("Contents/Resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        try Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict>
+        <key>CFBundleIdentifier</key><string>dev.cobblesmith.Fixture</string>
+        </dict></plist>
+        """.utf8).write(to: app.appendingPathComponent("Contents/Info.plist"))
+        try FileManager.default.copyItem(
+            at: builtBundle, to: resources.appendingPathComponent("PhoneNumberKit_PhoneNumberKit.bundle")
+        )
+
+        let bundle = try #require(Bundle(url: app))
+        let located = try #require(LiveSystemEnvironment.phoneNumberMetadataBundle(in: bundle))
+        #expect(located.bundleURL.standardizedFileURL.path.hasPrefix(resources.standardizedFileURL.path))
+        #expect(SmithIdentity.canParseSamplePhoneNumber(
+            "(415) 555-0142", in: bundle, allowModuleFallback: false
+        ) == "+14155550142")
+    }
 }

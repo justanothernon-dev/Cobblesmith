@@ -42,6 +42,8 @@ public enum SubprocessFailure: Error, Sendable, Equatable {
     case timedOut(executablePath: String, timeout: Duration)
     case launchFailed(executablePath: String, message: String)
     case signaled(executablePath: String, signal: Int32)
+    /// The child wrote more than `limit` bytes to stdout or stderr.
+    case outputLimitExceeded(executablePath: String, limit: Int)
 }
 
 /// Narrow seam for running bounded child processes without blocking indefinitely.

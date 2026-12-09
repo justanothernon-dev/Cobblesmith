@@ -109,4 +109,37 @@ struct SubprocessDeadlineAcceptanceTests {
         )
         #expect(notices.contains("swift-subprocess"))
     }
+
+    @Test("S-15: Output past 16 MiB on stdout or stderr fails as outputLimitExceeded, not launchFailed",
+          arguments: [" 2>/dev/null", " >&2"])
+    func liveSubprocessRunnerReportsOutputLimit(redirect: String) async throws {
+        let runner = LiveSubprocessRunner()
+        let failure = await #expect(throws: SubprocessFailure.self) {
+            _ = try await runner.run(SubprocessInvocation(
+                executablePath: "/bin/sh",
+                arguments: ["-c", "/bin/dd if=/dev/zero bs=1048576 count=17\(redirect)"],
+                timeout: .seconds(10)
+            ))
+        }
+        #expect(failure == .outputLimitExceeded(executablePath: "/bin/sh", limit: LiveSubprocessRunner.outputLimit))
+        #expect(LiveSubprocessRunner.outputLimit == 16 * 1024 * 1024)
+    }
+
+    @Test("S-15: Output within the limit is returned whole, with and without stdin")
+    func liveSubprocessRunnerReturnsBoundedOutput() async throws {
+        let runner = LiveSubprocessRunner()
+        let large = try await runner.run(SubprocessInvocation(
+            executablePath: "/bin/sh",
+            arguments: ["-c", "/bin/dd if=/dev/zero bs=1048576 count=2 2>/dev/null; echo warn >&2"],
+            timeout: .seconds(10)
+        ))
+        #expect(large.exitCode == 0)
+        #expect(large.stdout.count == 2 * 1024 * 1024)
+        #expect(large.stderr == Data("warn\n".utf8))
+
+        let piped = try await runner.run(SubprocessInvocation(
+            executablePath: "/bin/cat", stdinData: Data("fixture-input".utf8), timeout: .seconds(5)
+        ))
+        #expect(piped.stdout == Data("fixture-input".utf8))
+    }
 }

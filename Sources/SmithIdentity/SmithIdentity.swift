@@ -4,31 +4,16 @@ import PhoneNumberKit
 
 /// Loads PhoneNumberKit metadata from packaged `.app` and CLI locations without trapping on `Bundle.module`.
 enum PhoneNumberMetadataLoader {
-    private static let bundleName = "PhoneNumberKit_PhoneNumberKit.bundle"
-
     static func makeUtility(
         in bundle: Bundle = .main,
         allowModuleFallback: Bool = true
     ) -> PhoneNumberUtility? {
-        let roots = [
-            bundle.resourceURL,
-            bundle.bundleURL,
-            bundle.executableURL?.deletingLastPathComponent(),
-            bundle.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent()
-        ]
-        for root in roots.compactMap({ $0 }) {
-            let resourceURL = root.appendingPathComponent(bundleName, isDirectory: true)
-            guard let resourceBundle = Bundle(url: resourceURL),
-                  let metadataURL = resourceBundle.url(forResource: "PhoneNumberMetadata", withExtension: "json"),
-                  let data = try? Data(contentsOf: metadataURL) else {
-                continue
-            }
+        if let resourceBundle = LiveSystemEnvironment.phoneNumberMetadataBundle(in: bundle),
+           let metadataURL = resourceBundle.url(forResource: "PhoneNumberMetadata", withExtension: "json"),
+           let data = try? Data(contentsOf: metadataURL) {
             return PhoneNumberUtility(metadataCallback: { data })
         }
-        guard allowModuleFallback else {
-            return nil
-        }
-        return PhoneNumberUtility()
+        return allowModuleFallback ? PhoneNumberUtility() : nil
     }
 }
 

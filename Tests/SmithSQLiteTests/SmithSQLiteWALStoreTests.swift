@@ -219,4 +219,29 @@ struct SmithSQLiteWALStoreTests {
         #expect(mailIndexSource.contains("SmithSQLiteWALStore"))
         #expect(!mailIndexSource.contains("DispatchSemaphore(value: 4)"))
     }
+
+    @Test("S-14: A failing query surfaces store_query_failed (exit 5, not retry-safe) instead of store not ready")
+    func queryFailureMapsToStoreQueryFailed() throws {
+        let fixture = try WALTestDatabase()
+        let store = SmithSQLiteWALStore()
+        let grantedEnv = makeEnvironment(fullDiskAccess: .granted)
+
+        let error = #expect(throws: SmithError.self) {
+            try store.read(at: fixture.databaseURL, environment: grantedEnv, errors: Self.testErrors) { connection in
+                try connection.query("SELECT missing_column FROM records") { $0.string(at: 0) }
+            }
+        }
+        #expect(error?.code == "store_query_failed")
+        #expect(error?.exitCode == .runtimeOrUncertainFailure)
+        #expect(error?.retrySafe == false)
+        #expect(error?.message.hasPrefix("The local Apple store query failed: ") == true)
+        #expect(error?.message.contains("missing_column") == true)
+
+        // Errors that are not query failures keep their own mapping.
+        let missing = fixture.directoryURL.appendingPathComponent("Absent.sqlitedb")
+        let notReady = #expect(throws: SmithError.self) {
+            try store.read(at: missing, environment: grantedEnv, errors: Self.testErrors) { _ in 1 }
+        }
+        #expect(notReady?.code == "test_store_not_ready")
+    }
 }

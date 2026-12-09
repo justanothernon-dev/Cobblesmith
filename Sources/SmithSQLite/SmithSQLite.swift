@@ -173,6 +173,11 @@ public struct SmithSQLiteRow: Sendable, Equatable {
 
 /// Entry point for strictly read-only SQLite snapshot reads.
 public enum SmithSQLiteDatabase {
+    /// Runs `body` once inside a read-only snapshot.
+    ///
+    /// `.busy` is retried only while the snapshot is being set up (open, `PRAGMA query_only`, `BEGIN DEFERRED`
+    /// when transactional, and a schema-page read-lock probe). Once `body` starts, including its commit, a
+    /// `.busy` propagates so rows the caller already observed are never replayed.
     public static func withSnapshot<T>(
         at path: String,
         policy: SmithSQLitePolicy = .default,
@@ -183,8 +188,9 @@ public enum SmithSQLiteDatabase {
         var attempt = 0
 
         while true {
+            let snapshot: Snapshot
             do {
-                return try openAndRunSnapshot(at: path, policy: policy, body)
+                snapshot = try openSnapshot(at: path, policy: policy)
             } catch let error as SmithSQLiteError {
                 guard case .busy = error, attempt < maxRetries else {
                     throw error
@@ -193,52 +199,22 @@ public enum SmithSQLiteDatabase {
                 if backoffSeconds > 0 {
                     Thread.sleep(forTimeInterval: backoffSeconds)
                 }
+                continue
             }
+            return try snapshot.run(transactional: policy.useDeferredSnapshotTransaction, body)
         }
     }
 
-    private static func openAndRunSnapshot<T>(
-        at path: String,
-        policy: SmithSQLitePolicy,
-        _ body: (SmithSQLiteConnection) throws -> T
-    ) throws -> T {
-        try verifyReadablePath(path)
+    /// An open read-only connection whose snapshot setup finished; it closes after `run`.
+    private struct Snapshot {
+        let handle: OpaquePointer
+        let connection: SmithSQLiteConnection
 
-        var handle: OpaquePointer?
-        let openCode = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil)
-        let openErrno = errno
-        defer {
-            if let handle {
-                sqlite3_close(handle)
+        func run<T>(transactional: Bool, _ body: (SmithSQLiteConnection) throws -> T) throws -> T {
+            defer { close() }
+            guard transactional else {
+                return try body(connection)
             }
-        }
-
-        guard openCode == SQLITE_OK, let handle else {
-            throw translateOpenError(
-                path: path,
-                code: openCode,
-                database: handle,
-                fallbackErrno: openErrno
-            )
-        }
-
-        sqlite3_extended_result_codes(handle, 1)
-
-        guard sqlite3_db_readonly(handle, "main") == 1 else {
-            throw SmithSQLiteError.notReadOnly(path: path)
-        }
-
-        let timeoutCode = sqlite3_busy_timeout(handle, max(0, policy.busyTimeoutMilliseconds))
-        guard timeoutCode == SQLITE_OK else {
-            throw translateError(code: timeoutCode, database: handle)
-        }
-
-        let connection = SmithSQLiteConnection(handle: handle)
-        defer { connection.invalidate() }
-        try connection.execute("PRAGMA query_only = ON;")
-
-        if policy.useDeferredSnapshotTransaction {
-            try connection.execute("BEGIN DEFERRED;")
             do {
                 let result = try body(connection)
                 try connection.commitIfActive()
@@ -249,7 +225,57 @@ public enum SmithSQLiteDatabase {
             }
         }
 
-        return try body(connection)
+        func close() {
+            connection.rollbackIfActive()
+            connection.invalidate()
+            sqlite3_close(handle)
+        }
+    }
+
+    private static func openSnapshot(at path: String, policy: SmithSQLitePolicy) throws -> Snapshot {
+        try verifyReadablePath(path)
+
+        var handle: OpaquePointer?
+        let openCode = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil)
+        let openErrno = errno
+
+        guard openCode == SQLITE_OK, let handle else {
+            let error = translateOpenError(
+                path: path,
+                code: openCode,
+                database: handle,
+                fallbackErrno: openErrno
+            )
+            if let handle {
+                sqlite3_close(handle)
+            }
+            throw error
+        }
+
+        let snapshot = Snapshot(handle: handle, connection: SmithSQLiteConnection(handle: handle))
+        do {
+            sqlite3_extended_result_codes(handle, 1)
+
+            guard sqlite3_db_readonly(handle, "main") == 1 else {
+                throw SmithSQLiteError.notReadOnly(path: path)
+            }
+
+            let timeoutCode = sqlite3_busy_timeout(handle, max(0, policy.busyTimeoutMilliseconds))
+            guard timeoutCode == SQLITE_OK else {
+                throw translateError(code: timeoutCode, database: handle)
+            }
+
+            try snapshot.connection.execute("PRAGMA query_only = ON;")
+            if policy.useDeferredSnapshotTransaction {
+                try snapshot.connection.execute("BEGIN DEFERRED;")
+            }
+            // Take the schema-page read lock now so lock contention surfaces before `body` observes rows.
+            _ = try snapshot.connection.query("SELECT count(*) FROM sqlite_master;") { _ in () }
+            return snapshot
+        } catch {
+            snapshot.close()
+            throw error
+        }
     }
 
     private static func verifyReadablePath(_ path: String) throws {

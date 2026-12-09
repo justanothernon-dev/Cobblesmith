@@ -19,3 +19,7 @@ Cobblesmith originated under the working name `GrannySwift` (`granny` CLI, `Gran
 - Runtime configuration, warm Permission Host IPC, caches, Application Support data, and environment overrides move cleanly to `~/.config/cobble/config.json`, `~/.local/state/cobble/permission-host.{sock,json}`, `~/Library/Caches/Cobblesmith/transcripts/`, `~/Library/Application Support/Cobblesmith/messages/`, and `COBBLE_*` (preparing cleanly for `COBBLE_SCOPE_TOKEN` in future scope work).
 - Existing machines upgrading from the pre-rename `Granny.app` install perform a one-time cutover: trust `Cobblesmith Local Code Signing` if prompted, run `cobble authorize` to grant macOS TCC permissions to `Cobblesmith.app`, and migrate any custom `~/.config/granny/config.json` to `~/.config/cobble/config.json`.
 - Updates module, CLI, app, and skill naming across [ADR 0001](./0001-domain-routes-and-module-layout.md) through [ADR 0009](./0009-macos-27-deployment-floor.md) while keeping this record as the historical note for the `GrannySwift` to `Cobblesmith` transition.
+
+## Changelog
+
+- 2026-12-09: [ADR 0018](0018-core-pruning-schema-scope-retirement-and-hardened-host.md) retires **Scope Tokens**, so the cutover's "before new modules and scope tokens ship" no longer describes a live feature; `COBBLE_SCOPE_TOKEN` and `~/.config/cobble/scopes.json` are no longer read.

@@ -196,4 +196,115 @@ struct SmithSQLiteAcceptanceTests {
         releaseDone.wait()
         #expect(values == [7, 8])
     }
+
+    /// A rollback-journal database whose writer holds an exclusive lock until `release` runs on another thread.
+    private final class LockedDatabase: @unchecked Sendable {
+        let path: String
+        private let writer: OpaquePointer
+
+        init() throws {
+            path = FileManager.default.temporaryDirectory
+                .appendingPathComponent("cobble-prebody-\(UUID().uuidString).db").path
+            var handle: OpaquePointer?
+            guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK,
+                  let handle else {
+                throw NSError(domain: "LockedDatabase", code: 1)
+            }
+            writer = handle
+            sqlite3_exec(writer, "PRAGMA journal_mode=DELETE; CREATE TABLE t(x INT); INSERT INTO t VALUES (7);",
+                         nil, nil, nil)
+            sqlite3_exec(writer, "BEGIN EXCLUSIVE; INSERT INTO t VALUES (8);", nil, nil, nil)
+        }
+
+        func release(after delay: DispatchTimeInterval) -> DispatchSemaphore {
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+                sqlite3_exec(self.writer, "COMMIT;", nil, nil, nil)
+                done.signal()
+            }
+            return done
+        }
+
+        deinit {
+            sqlite3_close(writer)
+            try? FileManager.default.removeItem(atPath: path)
+            try? FileManager.default.removeItem(atPath: path + "-journal")
+        }
+    }
+
+    @Test("S-14: Lock contention retries during snapshot setup and runs body exactly once", arguments: [true, false])
+    func preBodyBusyRetriesBeforeBodyRuns(transactional: Bool) throws {
+        let database = try LockedDatabase()
+        let released = database.release(after: .milliseconds(60))
+        defer { released.wait() }
+        var invocations = 0
+        let policy = SmithSQLitePolicy(
+            busyTimeoutMilliseconds: 15, maxBusyRetries: 10, retryBackoffMilliseconds: 20,
+            useDeferredSnapshotTransaction: transactional
+        )
+
+        let values = try SmithSQLiteDatabase.withSnapshot(at: database.path, policy: policy) { conn in
+            invocations += 1
+            return try conn.query("SELECT x FROM t ORDER BY x") { $0.int("x") ?? 0 }
+        }
+
+        #expect(values == [7, 8])
+        #expect(invocations == 1)
+    }
+
+    @Test("S-14: Exhausted setup retries fail as .busy before body ever runs", arguments: [true, false])
+    func exhaustedSetupRetriesNeverReachBody(transactional: Bool) throws {
+        let database = try LockedDatabase()
+        let released = database.release(after: .milliseconds(400))
+        defer { released.wait() }
+        var observedRows = 0
+        let policy = SmithSQLitePolicy(
+            busyTimeoutMilliseconds: 10, maxBusyRetries: 5, retryBackoffMilliseconds: 10,
+            useDeferredSnapshotTransaction: transactional
+        )
+
+        // Setup cannot finish while the writer holds its exclusive lock, so the snapshot is never handed to body.
+        #expect(throws: SmithSQLiteError.self) {
+            try SmithSQLiteDatabase.withSnapshot(at: database.path, policy: policy) { _ in observedRows += 1 }
+        }
+        #expect(observedRows == 0)
+    }
+
+    @Test("S-14: A failed commit after body returns propagates and never re-runs body")
+    func commitFailureNeverReplaysBody() throws {
+        let fixture = try WALFixture()
+        var invocations = 0
+
+        // Body ends the snapshot transaction and opens one whose COMMIT fails on a deferred foreign key.
+        let error = #expect(throws: SmithSQLiteError.self) {
+            try SmithSQLiteDatabase.withSnapshot(at: fixture.path) { conn in
+                invocations += 1
+                try conn.execute("""
+                COMMIT; PRAGMA query_only = OFF; PRAGMA foreign_keys = ON;
+                CREATE TEMP TABLE parent(id INTEGER PRIMARY KEY);
+                CREATE TEMP TABLE child(parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);
+                BEGIN; INSERT INTO temp.child VALUES (42);
+                """)
+            }
+        }
+        #expect(invocations == 1)
+        guard case .queryFailed = error else {
+            Issue.record("Expected the commit to fail with .queryFailed, got \(String(describing: error))")
+            return
+        }
+    }
+
+    @Test("S-14: A plain snapshot hands body an autocommit connection with no open transaction")
+    func plainSnapshotOpensNoTransaction() throws {
+        let fixture = try WALFixture()
+        let plain = SmithSQLitePolicy(useDeferredSnapshotTransaction: false)
+        try SmithSQLiteDatabase.withSnapshot(at: fixture.path, policy: plain) { conn in
+            try conn.execute("BEGIN DEFERRED; COMMIT;")
+        }
+        #expect(throws: SmithSQLiteError.self) {
+            try SmithSQLiteDatabase.withSnapshot(at: fixture.path) { conn in
+                try conn.execute("BEGIN DEFERRED;")
+            }
+        }
+    }
 }

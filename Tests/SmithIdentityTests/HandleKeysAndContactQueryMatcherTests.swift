@@ -124,4 +124,25 @@ struct HandleKeysAndContactQueryMatcherTests {
         #expect(messagesHandle.contains("HandleKeys"))
         #expect(mailContacts.contains("ContactQueryMatcher"))
     }
+
+    @Test("S-13: A foreign Contact Card expands only to its exact E.164 key, never a 10-digit suffix")
+    func contactQueryMatcherKeepsForeignCardsOffDomesticSuffixes() throws {
+        let overseas = makeCard(
+            id: "card-4", displayName: "Robin Overseas", givenName: "Robin", familyName: "Overseas",
+            phones: ["+44 20 7946 0123"]
+        )
+        let domestic = makeCard(
+            id: "card-5", displayName: "Sam Domestic", givenName: "Sam", familyName: "Domestic",
+            phones: ["(415) 555-0142"]
+        )
+        let store = FixtureContactStore(status: .granted, cards: [overseas, domestic])
+        let matcher = ContactQueryMatcher(resolver: ContactResolver(store: store))
+
+        let foreign = try matcher.match("Robin Overseas", channel: .phone)
+        #expect(foreign.handleKeys == ["+442079460123"])
+        #expect(!foreign.handleKeys.contains("2079460123"))
+
+        let local = try matcher.match("Sam Domestic", channel: .phone)
+        #expect(Set(local.handleKeys) == ["+14155550142", "14155550142", "4155550142"])
+    }
 }

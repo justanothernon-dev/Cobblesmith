@@ -125,12 +125,22 @@ public final class SmithSQLiteWALStore: Sendable {
                 }
                 return try body(database)
             }
-        } catch SmithSQLiteError.permissionDenied {
-            throw errors.fullDiskAccessRequired(.denied)
-        } catch SmithSQLiteError.busy {
-            throw errors.busy()
-        } catch is SmithSQLiteError {
-            throw errors.notReady()
+        } catch let error as SmithSQLiteError {
+            switch error {
+            case .permissionDenied:
+                throw errors.fullDiskAccessRequired(.denied)
+            case .busy:
+                throw errors.busy()
+            case let .queryFailed(_, detail):
+                throw SmithError(
+                    code: "store_query_failed",
+                    message: "The local Apple store query failed: \(detail)",
+                    exitCode: .runtimeOrUncertainFailure,
+                    retrySafe: false
+                )
+            case .notFound, .unavailable, .notReadOnly, .readOnlyViolation:
+                throw errors.notReady()
+            }
         }
     }
 }
