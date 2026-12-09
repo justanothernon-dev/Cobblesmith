@@ -65,7 +65,7 @@ enum NotesSchemaFixtures {
             snippet: "Passive SQLite reads and WAL safety",
             createdAt: "2026-12-07T14:00:00Z",
             modifiedAt: "2026-12-07T15:00:00Z",
-            revision: "1:2:1:0x41c77d0a00000000"
+            revision: "1:2:2:0x41c77d0a00000000"
         )
         item.pinned = true
         item.hasChecklist = true
@@ -195,7 +195,7 @@ enum NotesSchemaFixtures {
         return try render(page)
     }
 
-    static func attachmentsExportJSON() throws -> String {
+    static func attachmentsExportJSON(preview: Bool? = nil) throws -> String {
         let page = SmithPage(results: [
             NotesAttachmentExportItem(
                 id: scanAttUUID,
@@ -203,7 +203,8 @@ enum NotesSchemaFixtures {
                 account: "work",
                 typeUti: "com.apple.notes.gallery",
                 path: "./receipt.png",
-                bytesWritten: 4_096
+                bytesWritten: 4_096,
+                preview: preview
             )
         ])
         return try render(page)
@@ -213,25 +214,24 @@ enum NotesSchemaFixtures {
         action: String,
         isFolder: Bool = false,
         trashed: Bool = false,
-        dryRun: Bool = false,
         engine: String = "scriptingBridge"
     ) throws -> String {
         let receipt = NotesWriteReceipt(
             id: isFolder ? folderUUID : noteUUID,
-            coreDataId: dryRun ? nil : "x-coredata://\(storeUUID)/\(isFolder ? "ICFolder" : "ICNote")/p101",
+            coreDataId: "x-coredata://\(storeUUID)/\(isFolder ? "ICFolder" : "ICNote")/p101",
             account: "work",
             folderId: isFolder ? nil : folderUUID,
             folderPath: "Sprint Notes",
             title: isFolder ? nil : "Architecture Plan",
             name: isFolder ? "Sprint Notes" : nil,
-            revision: isFolder || dryRun ? nil : "2:3:1:0x41c77d0a00000000",
+            revision: isFolder ? nil : "2:3:2:0x41c77d0a00000000",
             action: action,
-            engine: dryRun ? "dryRun" : engine,
-            elapsedMs: dryRun ? nil : 24,
-            readbackAttempts: dryRun ? nil : 1,
+            engine: engine,
+            elapsedMs: 24,
+            readbackAttempts: 1,
             trashed: trashed
         )
-        let page = SmithPage(outcome: SmithOutcome(dryRun: dryRun), results: [receipt])
+        let page = SmithPage(results: [receipt])
         return try render(page)
     }
 

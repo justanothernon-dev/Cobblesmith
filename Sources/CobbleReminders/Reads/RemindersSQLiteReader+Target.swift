@@ -32,7 +32,7 @@ extension RemindersSQLiteReader {
         var snapshot = RemindersReadSnapshot(lists: lightweight.lists(), groups: lightweight.groups())
         let visible = matches.filter { row in
             guard let visibleList else { return true }
-            return row.integer("ZLIST").flatMap { lightweight.listsByKey[$0] }.map(visibleList) ?? false
+            return row.int64("ZLIST").flatMap { lightweight.listsByKey[$0] }.map(visibleList) ?? false
         }
         guard !visible.isEmpty else { return snapshot }
         if visibleList != nil, visible.count > 1 {
@@ -44,7 +44,7 @@ extension RemindersSQLiteReader {
         let reminders = try hydrate(keys, database: database)
         // The target and its open Subtasks; parent rows only lend their title.
         let hydrated = reminders.filter { row in
-            [row.key, row.integer("ZPARENTREMINDER")].contains { $0.map(keys.contains) == true }
+            [row.key, row.int64("ZPARENTREMINDER")].contains { $0.map(keys.contains) == true }
         }
         let objects = try ownedObjects(of: hydrated.compactMap { $0.key }, database: database) + accounts
         let containers = RemindersSQLiteContainers(
@@ -62,19 +62,19 @@ extension RemindersSQLiteReader {
 
     /// Identifier-and-title records for an ambiguous target, enough to name the candidates.
     private static func candidates(
-        _ rows: [RemindersSQLiteRow], lists: [Int64: ReminderListRecord]
+        _ rows: [SmithSQLiteRow], lists: [Int64: ReminderListRecord]
     ) -> [ReminderRecord] {
         rows.compactMap { row in
-            guard let uuid = row.uuid, let list = row.integer("ZLIST").flatMap({ lists[$0] }) else { return nil }
-            return ReminderRecord(id: uuid, title: row.text("ZTITLE") ?? "", listId: list.id, listTitle: list.title)
+            guard let uuid = row.uuid, let list = row.int64("ZLIST").flatMap({ lists[$0] }) else { return nil }
+            return ReminderRecord(id: uuid, title: row.string("ZTITLE") ?? "", listId: list.id, listTitle: list.title)
         }
     }
 
     /// Full rows for `keys`, their open Subtasks, and their parents (for the parent title).
-    private func hydrate(_ keys: [Int64], database: RemindersSQLiteDatabase) throws -> [RemindersSQLiteRow] {
+    private func hydrate(_ keys: [Int64], database: RemindersSQLiteDatabase) throws -> [SmithSQLiteRow] {
         let fields = reminderFields(.reminders)
         let keyValues = keys.map(SmithSQLiteValue.integer)
-        var rows: [RemindersSQLiteRow] = []
+        var rows: [SmithSQLiteRow] = []
         for key in keyValues {
             rows += try database.rows("ZREMCDREMINDER", fields: fields, filter: "Z_PK = ?", bindings: [key])
         }
@@ -88,7 +88,7 @@ extension RemindersSQLiteReader {
                 )
             }
         }
-        let parents = Set(rows.compactMap { $0.integer("ZPARENTREMINDER") }).subtracting(rows.compactMap { $0.key })
+        let parents = Set(rows.compactMap { $0.int64("ZPARENTREMINDER") }).subtracting(rows.compactMap { $0.key })
         guard !parents.isEmpty else { return rows }
         return rows + (try database.rows(
             "ZREMCDREMINDER", fields: ["Z_PK", "ZCKIDENTIFIER", "ZTITLE"],
@@ -98,7 +98,7 @@ extension RemindersSQLiteReader {
     }
 
     /// `ZREMCDOBJECT` rows owned by `keys`, plus the triggers, assignees and originators they point at.
-    private func ownedObjects(of keys: [Int64], database: RemindersSQLiteDatabase) throws -> [RemindersSQLiteRow] {
+    private func ownedObjects(of keys: [Int64], database: RemindersSQLiteDatabase) throws -> [SmithSQLiteRow] {
         let schema = try database.columns("ZREMCDOBJECT")
         let relationships = Self.relationshipColumns.filter(schema.contains)
         guard !keys.isEmpty, !relationships.isEmpty else { return [] }
@@ -111,7 +111,7 @@ extension RemindersSQLiteReader {
             bindings: Array(repeating: keys.map(SmithSQLiteValue.integer), count: relationships.count).flatMap { $0 }
         )
         let referenced = Set(owned.flatMap { row in
-            ["ZTRIGGER", "ZASSIGNEE", "ZORIGINATOR"].compactMap { row.integer($0) }
+            ["ZTRIGGER", "ZASSIGNEE", "ZORIGINATOR"].compactMap { row.int64($0) }
         }).subtracting(owned.compactMap { $0.key })
         guard !referenced.isEmpty else { return owned }
         return owned + (try database.rows(

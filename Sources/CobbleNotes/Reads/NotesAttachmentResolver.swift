@@ -1,6 +1,6 @@
 // Local attachment path resolution adapted from sweetrb/apple-notes-mcp at
 // 9afde30ad9e656059732df0fb6c9adc1482e5ee6 (MIT License, Copyright (c) 2025 Rob Sweet).
-// Modified for Cobblesmith: O_NOFOLLOW containment inside the Notes Group Container and atomic export.
+// Modified for Cobblesmith: Group Container lookup and atomic, collision-free batch export.
 
 import Darwin
 import Foundation
@@ -8,24 +8,22 @@ import SmithCore
 import SmithSQLite
 import SmithVision
 
-/// A regular file inside the Notes Group Container, reached without following any symbolic link.
+/// A regular file inside the Notes Group Container.
 struct NotesLocalFile {
-    /// Path components below the store root.
-    let components: [String]
     let url: URL
     let byteSize: Int64
+    /// `true` for a rendering Notes made of the attachment rather than its original file.
+    var isPreview = false
 }
 
-/// Finds the local file behind a **Note Attachment** and opens it contained in the store root.
+/// Finds the local file behind a **Note Attachment** inside the store root.
 struct NotesAttachmentResolver {
     let storeRootURL: URL
 
     func localFile(
         for row: NotesAttachmentRow, accountIdentifier: String, cachedPreviews: [[String]: [String]]? = nil
     ) -> NotesLocalFile? {
-        if row.typeUTI == NotesAttachmentRow.tableUTI || row.typeUTI.hasPrefix("com.apple.notes.inlinetextattachment") {
-            return nil
-        }
+        guard row.canHaveFile else { return nil }
         let bases = [["Accounts", accountIdentifier], []]
         for base in bases {
             for candidate in mediaCandidates(row, base: base) {
@@ -34,33 +32,22 @@ struct NotesAttachmentResolver {
         }
         for base in bases {
             for folder in ["FallbackPDFs", "FallbackImages"] {
-                if let file = firstFile(in: base + [folder, row.identifier]) { return file }
+                if let file = firstFile(in: base + [folder, row.identifier]) { return preview(file) }
             }
             let previewDir = base + ["Previews"]
             let allPreviews = cachedPreviews?[previewDir] ?? names(in: previewDir)
             let previews = allPreviews.filter { $0.hasPrefix(row.identifier) }
             for name in previews {
-                if let file = regularFile(previewDir + [name]) { return file }
+                if let file = regularFile(previewDir + [name]) { return preview(file) }
             }
         }
         return nil
     }
 
-    /// Opens `components` below the store root read-only, refusing a symbolic link at every step.
-    func open(_ components: [String], asDirectory: Bool = false) -> Int32? {
-        guard let last = components.last, components.allSatisfy(Self.isSafeComponent) else { return nil }
-        var directory = Darwin.open(storeRootURL.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard directory >= 0 else { return nil }
-        defer { close(directory) }
-        let flags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC
-        for name in components.dropLast() {
-            let next = openat(directory, name, flags | O_DIRECTORY)
-            guard next >= 0 else { return nil }
-            close(directory)
-            directory = next
-        }
-        let descriptor = openat(directory, last, flags | (asDirectory ? O_DIRECTORY : O_NONBLOCK))
-        return descriptor >= 0 ? descriptor : nil
+    private func preview(_ file: NotesLocalFile) -> NotesLocalFile {
+        var file = file
+        file.isPreview = true
+        return file
     }
 
     private func mediaCandidates(_ row: NotesAttachmentRow, base: [String]) -> [[String]] {
@@ -74,12 +61,10 @@ struct NotesAttachmentResolver {
     }
 
     private func regularFile(_ components: [String]) -> NotesLocalFile? {
-        guard let descriptor = open(components) else { return nil }
-        defer { close(descriptor) }
+        guard let url = url(for: components) else { return nil }
         var info = stat()
-        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
-        let url = components.reduce(storeRootURL) { $0.appendingPathComponent($1) }
-        return NotesLocalFile(components: components, url: url, byteSize: Int64(info.st_size))
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return NotesLocalFile(url: url, byteSize: Int64(info.st_size))
     }
 
     /// The first file in a fallback folder: directly inside it, or one generation folder down.
@@ -96,20 +81,27 @@ struct NotesAttachmentResolver {
         return nil
     }
 
-    func previewNames(in components: [String]) -> [String] {
-        names(in: components)
-    }
-
-    private func names(in components: [String]) -> [String] {
-        guard let descriptor = open(components, asDirectory: true) else { return [] }
-        close(descriptor)
-        let path = components.reduce(storeRootURL) { $0.appendingPathComponent($1) }.path
-        let entries = (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
+    func names(in components: [String]) -> [String] {
+        guard let url = url(for: components) else { return [] }
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
         return entries.filter { !$0.hasPrefix(".") }.sorted()
     }
 
-    private static func isSafeComponent(_ name: String) -> Bool {
+    /// Identifiers and filenames come from the store, so none may step outside the store root.
+    private func url(for components: [String]) -> URL? {
+        guard !components.isEmpty, components.allSatisfy(Self.isSafeComponent) else { return nil }
+        return components.reduce(storeRootURL) { $0.appendingPathComponent($1) }
+    }
+
+    static func isSafeComponent(_ name: String) -> Bool {
         !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
+    }
+}
+
+extension NotesAttachmentRow {
+    /// Tables and inline tokens live in the database only, so they never have a file to download.
+    var canHaveFile: Bool {
+        !isTable && !typeUTI.hasPrefix("com.apple.notes.inlinetextattachment")
     }
 }
 
@@ -172,12 +164,10 @@ extension NotesSQLiteReader {
         let account = scope.account(primaryKey: note.accountKey)
         let resolver = NotesAttachmentResolver(storeRootURL: storeRootURL)
         var previewCache: [[String]: [String]] = [:]
-        if let account, rows.contains(where: {
-            $0.typeUTI != NotesAttachmentRow.tableUTI && !$0.typeUTI.hasPrefix("com.apple.notes.inlinetextattachment")
-        }) {
+        if let account, rows.contains(where: \.canHaveFile) {
             for base in [["Accounts", account.identifier], []] {
                 let dir = base + ["Previews"]
-                previewCache[dir] = resolver.previewNames(in: dir)
+                previewCache[dir] = resolver.names(in: dir)
             }
         }
         return rows.map { row in
@@ -211,31 +201,38 @@ enum NotesAttachmentExporter {
         let destination: URL
     }
 
-    /// Pairs each downloaded attachment with a validated destination under `--out` or `--out-dir`.
+    struct Batch {
+        let plans: [Plan]
+        /// One entry per attachment skipped because it is only in iCloud.
+        let warnings: [String]
+    }
+
+    /// Pairs each downloaded attachment with its own validated destination under `--out` or `--out-dir`.
     static func plans(
         for candidates: [NotesAttachmentCandidate], request: NotesAttachmentExportRequest,
         context: SmithPathValidationContext
-    ) throws -> [Plan] {
+    ) throws -> Batch {
         var local: [Plan] = []
-        var usedNames: Set<String> = []
+        var warnings: [String] = []
+        var reserved: Set<String> = []
         let directory = try request.outputDirectoryPath.map {
             try SmithPathSafety.validatedOutputDirectory($0, context: context)
         }
         for candidate in candidates {
-            guard let file = candidate.file else { continue }
-            var destination: URL
-            if let directory {
-                var name = candidate.filename ?? candidate.row.identifier
-                if !usedNames.insert(name.lowercased()).inserted { name = candidate.row.identifier + "-" + name }
-                let child = try SmithPathSafety.childURL(in: directory, filename: name, policy: context.policy)
-                destination = try SmithPathSafety.validatedOutputFile(
-                    child.path, requireAbsolute: true, context: context
-                )
-            } else {
-                destination = try SmithPathSafety.validatedOutputFile(
-                    request.outputFilePath ?? "", requireAbsolute: true, context: context
-                )
+            guard let file = candidate.file else {
+                // A link card is only its URL, so it has nothing to download either.
+                if candidate.row.canHaveFile, candidate.row.typeUTI != "public.url" {
+                    warnings.append("Skipped attachment \(candidate.row.identifier): it is not downloaded.")
+                }
+                continue
             }
+            let path: String
+            if let directory {
+                path = try reserveChild(for: candidate, in: directory, reserved: &reserved, context: context).path
+            } else {
+                path = request.outputFilePath ?? ""
+            }
+            let destination = try SmithPathSafety.validatedOutputFile(path, requireAbsolute: true, context: context)
             local.append(Plan(candidate: candidate, file: file, destination: destination))
         }
         guard !local.isEmpty else { throw NotesErrors.attachmentNotDownloaded }
@@ -244,20 +241,41 @@ enum NotesAttachmentExporter {
                 "attachment_required", "Pass --attachment to export one attachment to --out, or use --out-dir."
             )
         }
-        return local
+        return Batch(plans: local, warnings: warnings)
+    }
+
+    /// The attachment's filename, else `<id>-<name>`, else `<id>-<stem>-2.<ext>` and up: the first one no
+    /// earlier attachment of this batch holds.
+    private static func reserveChild(
+        for candidate: NotesAttachmentCandidate, in directory: URL, reserved: inout Set<String>,
+        context: SmithPathValidationContext
+    ) throws -> URL {
+        let name = candidate.filename ?? candidate.row.identifier
+        let prefixed = candidate.row.identifier + "-" + name
+        let stem = (prefixed as NSString).deletingPathExtension
+        let suffix = String(prefixed.dropFirst(stem.count))
+        var proposed = name
+        var number = 1
+        while true {
+            let child = try SmithPathSafety.childURL(in: directory, filename: proposed, policy: context.policy)
+            // The default macOS volume ignores case and Unicode normalization.
+            let key = child.lastPathComponent.precomposedStringWithCanonicalMapping.lowercased()
+            if reserved.insert(key).inserted { return child }
+            proposed = number == 1 ? prefixed : "\(stem)-\(number)\(suffix)"
+            number += 1
+        }
     }
 
     /// Stages every file beside its destination, then publishes the batch with rollback on failure.
     static func publish(
-        _ plans: [Plan], overwrite: Bool, storeRootURL: URL
+        _ batch: Batch, overwrite: Bool
     ) throws -> SmithPage<EmptyOutcomeExtras, NotesAttachmentExportItem> {
-        let resolver = NotesAttachmentResolver(storeRootURL: storeRootURL)
         var stages: [SmithPublishedFile.Stage] = []
         var items: [NotesAttachmentExportItem] = []
         defer {
             for stage in stages { try? FileManager.default.removeItem(at: stage.temp) }
         }
-        for plan in plans {
+        for plan in batch.plans {
             let directory = plan.destination.deletingLastPathComponent()
             close(try SmithPathSafety.openOutputDirectory(directory))
             let temp = try SmithPublishedFile.makeTemporaryFile(in: directory)
@@ -265,17 +283,16 @@ enum NotesAttachmentExporter {
             items.append(NotesAttachmentExportItem(
                 id: plan.candidate.row.identifier, noteId: plan.candidate.noteId, account: plan.candidate.account,
                 typeUti: plan.candidate.row.typeUTI, path: plan.destination.path,
-                bytesWritten: try copy(plan.file, to: temp, resolver: resolver)
+                bytesWritten: try copy(plan.file, to: temp), preview: plan.file.isPreview ? true : nil
             ))
         }
         let warnings = try SmithPublishedFile.commit(stages, overwrite: overwrite)
-        return SmithPage(outcome: SmithOutcome(warnings: warnings), results: items)
+        return SmithPage(outcome: SmithOutcome(warnings: batch.warnings + warnings), results: items)
     }
 
-    private static func copy(
-        _ file: NotesLocalFile, to temp: URL, resolver: NotesAttachmentResolver
-    ) throws -> Int64 {
-        guard let source = resolver.open(file.components) else { throw NotesErrors.attachmentNotDownloaded }
+    private static func copy(_ file: NotesLocalFile, to temp: URL) throws -> Int64 {
+        let source = Darwin.open(file.url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard source >= 0 else { throw NotesErrors.attachmentNotDownloaded }
         defer { close(source) }
         let target = Darwin.open(temp.path, O_WRONLY | O_NOFOLLOW | O_CLOEXEC)
         guard target >= 0 else { throw exportFailed() }

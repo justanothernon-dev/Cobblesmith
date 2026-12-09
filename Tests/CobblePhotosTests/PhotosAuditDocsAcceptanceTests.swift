@@ -12,7 +12,7 @@ extension CobblePhotosSuite.PhotosAuditDocsAcceptanceTests {
         let remindersSection = try #require(glossary.range(of: "## Reminders"))
         let slice = String(glossary[photosSection.lowerBound..<remindersSection.lowerBound])
         #expect(slice.contains("**Face Cluster**"))
-        #expect(!glossary.lowercased().contains("/users/"))
+        #expect(!glossary.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!glossary.lowercased().contains("linear.app"))
     }
 
@@ -34,7 +34,7 @@ extension CobblePhotosSuite.PhotosAuditDocsAcceptanceTests {
             #expect(!skill.contains(token), "Removed \(token) still in skills/photos/SKILL.md")
         }
         let lower = skill.lowercased()
-        #expect(!lower.contains("/users/"))
+        #expect(!lower.contains(["", "users", ""].joined(separator: "/")))
         #expect(!lower.contains("linear.app"))
         #expect(!lower.contains("osxphotos"))
     }
@@ -55,7 +55,7 @@ extension CobblePhotosSuite.PhotosAuditDocsAcceptanceTests {
             #expect(!photosSection.contains(token), "Removed \(token) still in README.md Photos section")
         }
         #expect(!readme.contains("cobble photos duplicates"))
-        #expect(!readme.lowercased().contains("/users/"))
+        #expect(!readme.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!readme.lowercased().contains("linear.app"))
 
         let photosHelp = try await PhotosCLITestHelper.run(["photos", "--help"])

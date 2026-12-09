@@ -60,6 +60,14 @@ struct OutputTokenBudgetTests {
                 "Expected Mail search <=55% of \(Baseline.mailSearchBytes) bytes, got \(bytes)")
     }
 
+    @Test("Notes attachment preview adds only one compact field to the export receipt")
+    func notesExportPreviewTokenBudget() throws {
+        let original = try NotesSchemaFixtures.attachmentsExportJSON()
+        let preview = try NotesSchemaFixtures.attachmentsExportJSON(preview: true)
+        #expect(!original.contains(#""preview""#))
+        #expect(preview.utf8.count - original.utf8.count == #","preview":true"#.utf8.count)
+    }
+
     @Test("Platform singletons meet post-cutover byte ceilings (doctor <=50%, authorize <=60%)")
     func platformSingletonsMeetPostCutoverCeilings() throws {
         let healthyHost = SystemSnapshot(
@@ -182,7 +190,10 @@ struct OutputTokenBudgetTests {
             extras: RemindersOutcomeExtras(window: fixture.meta.window),
             results: fixture.results.map(\.summaryRecord)
         )
-        let postBytes = try SmithRenderer.renderList(page).stdout.count
+        let rendered = try SmithRenderer.renderList(page).stdout
+        let response = try #require(try JSONSerialization.jsonObject(with: rendered) as? [String: Any])
+        #expect(response["fidelity"] == nil)
+        let postBytes = rendered.count
         #expect(
             postBytes * 100 <= Baseline.remindersTodayBytes * 50,
             "Expected reminders today <=50% of \(Baseline.remindersTodayBytes) bytes, got \(postBytes)"

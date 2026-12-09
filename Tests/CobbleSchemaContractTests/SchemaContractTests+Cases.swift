@@ -233,6 +233,7 @@ extension SchemaContractTests {
                         dueDate: "2026-12-05T15:00:00Z", urgent: true, notes: "Full note text.",
                         url: "https://example.com/spec", richLinks: ["https://example.com/spec"], tags: ["launch"],
                         subtasks: [ReminderSubtaskSummary(id: "S-2", title: "Subtask")], openSubtaskCount: 1,
+                        earlyReminders: [.init(unit: "hour", value: 1, label: "1 hour before")],
                         deepLink: "x-apple-reminderkit://REMCDReminder/AAAAAAAA-0000-4000-8000-000000000003"
                     )]
                 )

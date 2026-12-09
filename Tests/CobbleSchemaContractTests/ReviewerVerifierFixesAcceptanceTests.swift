@@ -59,10 +59,17 @@ struct ReviewerVerifierFixesAcceptanceTests {
         #expect((fullObj["orphanedMessagesPids"] as? [Int])?.isEmpty == true)
         let fullHealth = try #require(fullObj["remindersRuntimeHealth"] as? [String: Any])
         #expect((fullHealth["probes"] as? [[String: Any]])?.count == 40)
+        Self.expectNoRetiredRemindersHealth(summaryHealth, fullHealth)
         #expect(fullHealth["frameworkPath"] != nil && summaryData.count * 2 < fullData.count)
         #expect(try await JSONSchemaChecker.violations(
             response: String(bytes: fullData, encoding: .utf8) ?? "", command: ["doctor"], view: .full
         ).isEmpty)
+    }
+
+    private static func expectNoRetiredRemindersHealth(_ healthReports: [String: Any]...) {
+        for health in healthReports {
+            #expect(health["remStoreInstantiated"] == nil && health["saveCalled"] == nil)
+        }
     }
 
     @Test("Messages owe and who normalize empty Beeper chat titles ('') to nil on untitled chats")

@@ -184,7 +184,7 @@ struct MapsSlice1AcceptanceTests {
         #expect(timeoutSource.contains("onCancel"))
 
         let resolverURL = root.appendingPathComponent(
-            "Sources/CobbleReminders/Writes/Public/LocationTriggerResolver.swift"
+            "Sources/CobbleReminders/Writes/LocationTriggerResolver.swift"
         )
         let resolverSource = try String(contentsOf: resolverURL, encoding: .utf8)
         #expect(!resolverSource.contains("CLGeocoder"))

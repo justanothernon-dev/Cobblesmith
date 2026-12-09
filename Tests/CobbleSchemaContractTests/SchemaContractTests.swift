@@ -53,6 +53,16 @@ struct SchemaContractTests {
         #expect(violations.isEmpty, "\(violations.joined(separator: "\n"))")
     }
 
+    @Test("Notes write schema rejects the retired preview engine")
+    func notesWriteSchemaRejectsPreviewEngine() throws {
+        let schema = try JSONSchemaChecker.schemaObject(for: ["notes", "create"], view: nil)
+        let response = try NotesSchemaFixtures.writeReceiptJSON(action: "create", engine: "dryRun")
+        let document = try #require(JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any])
+        let violations = JSONSchemaChecker.violations(of: document, against: schema)
+        #expect(violations.count == 1)
+        #expect(violations.first?.contains("$.results[0].engine") == true)
+    }
+
     @Test("No singleton schema declares a top-level error property")
     func singletonSchemasProhibitTopLevelError() throws {
         let platformTargets: [([String], OutputView?)] = [
@@ -260,5 +270,71 @@ struct SchemaContractTests {
 
     static func rendered<Page: SmithRenderablePage>(_ page: Page) throws -> String {
         try #require(String(bytes: page.renderOutcomePage().stdout, encoding: .utf8))
+    }
+}
+
+extension SchemaContractTests {
+    @Test func retiredRemindersCommandsAndFlagsAreAbsentFromHelpAndCatalog() async throws {
+        let binary = try await TestCLI.buildIfMissing()
+        let help = try await TestProcess.run(
+            executable: binary, arguments: ["reminders", "--help"], standardInput: .nullDevice
+        )
+        #expect(help.exitCode == 0 && !help.stdout.contains("reap-smoke"))
+        #expect(SchemaCatalog.schema(for: "reminders.reap-smoke") == nil)
+        let target = try await TestProcess.run(
+            executable: binary, arguments: ["schema", "reminders", "reap-smoke"], standardInput: .nullDevice
+        )
+        #expect(target.exitCode == 3)
+        let writes = [
+            ["create"], ["update"], ["complete"], ["uncomplete"], ["delete"], ["move"], ["reorder"],
+            ["list-create"], ["list-update"], ["list-delete"], ["list-pin"], ["list-unpin"],
+            ["section-create"], ["section-rename"], ["section-delete"], ["section-reorder"],
+            ["group-create"], ["group-update"], ["group-reorder"], ["group-delete"], ["restore"],
+            ["smart-list", "create"], ["smart-list", "update"], ["smart-list", "delete"],
+            ["smart-list", "pin"], ["smart-list", "unpin"], ["template", "create"], ["template", "apply"],
+            ["template", "delete"]
+        ]
+        for path in writes {
+            let result = try await TestProcess.run(
+                executable: binary, arguments: ["reminders"] + path + ["--help"], standardInput: .nullDevice
+            )
+            #expect(result.exitCode == 0, "\(path)")
+            #expect(!result.stdout.contains("--dry-run") && !result.stdout.contains("--allow-copy"), "\(path)")
+            if path == ["list-delete"] || path == ["group-delete"] {
+                #expect(result.stdout.contains("--force"))
+            }
+        }
+    }
+
+    @Test func reminderSchemasRejectRetiredFieldsAndValidateEarlyRemindersStrictly() throws {
+        let readSchema = try JSONSchemaChecker.schemaObject(for: ["reminders", "get"], view: .full)
+        let read: [String: Any] = [
+            "results": [["id": "R", "title": "Task", "listId": "L", "listTitle": "List",
+                         "earlyReminders": [["unit": "hour", "value": "1", "unexpected": true]]]]
+        ]
+        let violations = JSONSchemaChecker.violations(of: read, against: readSchema)
+        #expect(violations.contains {
+            $0.contains("earlyReminders[0]") && $0.contains("missing") && $0.contains("label")
+        })
+        #expect(violations.contains { $0.contains("earlyReminders[0].value") && $0.contains("integer") })
+        #expect(violations.contains { $0.contains("earlyReminders[0]") && $0.contains("unexpected") })
+        let retiredFidelity = JSONSchemaChecker.violations(
+            of: ["results": [], "fidelity": "eventkit_limited"], against: readSchema
+        )
+        #expect(retiredFidelity.contains { $0.contains("fidelity") })
+
+        let writeSchema = try JSONSchemaChecker.schemaObject(for: ["reminders", "move"])
+        let dryRun = JSONSchemaChecker.violations(
+            of: ["results": [["action": "move", "status": "dry_run"]]], against: writeSchema
+        )
+        #expect(dryRun.contains { $0.contains("status") })
+        let old: [String: Any] = [
+            "results": [["action": "move", "status": "verified", "previousId": "old", "moveMethod": "clone_delete",
+                         "subtaskIdMap": ["old": "new"]]], "dryRun": true
+        ]
+        let retired = JSONSchemaChecker.violations(of: old, against: writeSchema)
+        for field in ["previousId", "moveMethod", "subtaskIdMap", "dryRun"] {
+            #expect(retired.contains { $0.contains("undeclared property \(field)") }, "\(field): \(retired)")
+        }
     }
 }

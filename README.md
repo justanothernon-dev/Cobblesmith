@@ -11,7 +11,7 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 - The opt-in `cobble-ml` runtime also serves `cobble search` (zero-plaintext meaning search across all seven Apple domains), `cobble speak` (text-to-speech, built only with the `MLAudioTTS` trait), `cobble photos score` (SigLIP 2 **Label Scores**), `cobble classify` (Decision 3.0 mini), and `cobble ml` (model warming, pruning, and the on-demand **Model Listener**). See the [search Shipped Skill](skills/search/SKILL.md) and [Speak, score, and classify with local models](#speak-score-and-classify-with-local-models).
 - `CobbleCalendar` provides Apple Calendar inventory, agenda and search reads, and previewable Event writes through `cobble calendar`. See the [calendar Shipped Skill](skills/calendar/SKILL.md).
 - `CobbleContacts` provides Apple Contacts search, duplicate detection, and previewable card writes through `cobble contacts`. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
-- `CobbleReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and previewable two-phase `EventKit` + `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
+- `CobbleReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and single-save `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
 - `CobbleNotes` (with `CNotesScriptingBridge`) provides passive Apple Notes reads, search, and attachment export, guarded writes owned by Notes.app, and opt-in Shortcuts rich operations through `cobble notes`. See the [notes Shipped Skill](skills/notes/SKILL.md) and [ADR 0014](docs/adr/0014-split-notes-between-sqlite-reads-and-public-notes-writes.md).
 - `CobblePhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, duplicate-checked imports, metadata edits, and user Album curation through `cobble photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - `CobbleMaps` provides Apple Maps place search, geocoding, walking, driving, and cycling directions, travel-time estimates, and headless map and street-level image export, plus keyless live NYC Subway, LIRR, and Metro-North arrivals and service alerts and opt-in Google Routes **Transit Itineraries**, through `cobble maps`. Every command runs in the caller's process with no macOS privacy grant and no Permission Host; `maps:r` covers the free commands and `maps:paid` gates `cobble maps transit`, which reads `GOOGLE_ROUTES_API_KEY` from the calling environment. See the [maps Shipped Skill](skills/maps/SKILL.md) and [ADR 0015](docs/adr/0015-outbound-network-and-env-keys-for-maps.md).
@@ -60,7 +60,7 @@ The installer signs `Cobblesmith.app` with a persistent local certificate named 
 
 Then run `cobble authorize` in an interactive terminal. It requests Contacts access, Calendars and Reminders Full Access, and Photos Read/Write access when macOS has yet to record a decision. It requests Accessibility access when needed and lists remaining System Settings steps.
 
-Run `cobble doctor` to check the install, privacy grants, Mail store readiness, and Reminders runtime selector health without prompting. Calendar commands and Reminders writes need Full Access. For a `write_only` or `denied` grant, follow the reported remediation. For an `add_only` or `denied` Photos grant, enable Full Access in System Settings > Privacy & Security > Photos. Mail, Notes, Photos, and Reminders SQLite reads use Full Disk Access, as do Messages and Voice Memos reads. Reminders falls back to EventKit when Full Disk Access is absent.
+Run `cobble doctor` to check the install, privacy grants, Mail store readiness, and Reminders runtime selector health without prompting. Calendar commands and Reminders writes need Full Access. For a `write_only` or `denied` grant, follow the reported remediation. For an `add_only` or `denied` Photos grant, enable Full Access in System Settings > Privacy & Security > Photos. Mail, Notes, Photos, and Reminders SQLite reads use Full Disk Access, as do Messages and Voice Memos reads. Reminders writes and `reminders deleted` need Reminders Full Access instead.
 
 Compare the reported `version` with the checkout and the reported `commit` with `git rev-parse --short=12 HEAD`.
 
@@ -114,11 +114,11 @@ cobble notes accounts
 cobble notes list --limit 10
 cobble notes search "venue" --has checklists
 cobble notes get <note-id> --wrap-untrusted
-cobble notes create --title "Load-in plan" --body "Doors at 7" --dry-run
+cobble notes create --title "Load-in plan" --body "Doors at 7"
 cobble notes shortcuts status
 ```
 
-Reads need Full Disk Access for `Cobblesmith.app`, never launch Notes.app, and refuse the body of a Locked Note. Basic writes also need Automation access to Notes. Markdown, pinning, attachments, checklists, tables, tags, Note Links, and PDF export need the helper Shortcut, which you install yourself with `cobble notes shortcuts install`. See the [notes Shipped Skill](skills/notes/SKILL.md).
+Reads need Full Disk Access for `Cobblesmith.app`, never launch Notes.app, and refuse the body of a Locked Note. Basic writes also need Automation access to Notes. Markdown, pinning, attachments, checklists, tables, tags, Note Links, and PDF export need the v2 helper Shortcut, which you install yourself with `cobble notes shortcuts install`. See the [notes Shipped Skill](skills/notes/SKILL.md).
 
 ## Read Call History
 
@@ -167,10 +167,10 @@ cobble search index rebuild
 cobble reminders today
 cobble reminders now
 cobble reminders lists
-cobble reminders create --title "Review stage plot" --list "Projects" --due tomorrow --tag ops --url "https://example.com/plot" --dry-run
+cobble reminders create --title "Review stage plot" --list "Projects" --due tomorrow --tag ops --url "https://example.com/plot"
 ```
 
-Reads return canonical 36-character uppercase UUIDs. Summary responses clip `notes` to 500 characters and report `openSubtaskCount` when available. Use `--view full` for full notes and inline `subtasks`. Pass `--dry-run` on `create`, `update`, `move`, or container commands to inspect resolved containers and `changes` before saving.
+Reads return canonical 36-character uppercase UUIDs. Summary responses clip `notes` to 500 characters and report `openSubtaskCount` when available. Use `--view full` for full notes and inline `subtasks`. Reminders writes apply immediately and return the verified record and its `changes`.
 
 ## Read Calendar and Contacts
 

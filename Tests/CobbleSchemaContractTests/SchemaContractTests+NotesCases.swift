@@ -21,7 +21,7 @@ extension NotesSchemaFixtures {
             installed: true,
             shortcutName: NotesShortcutsManifest.shortcutName,
             shortcutUUID: "928BFBAB-C9B0-4F94-A3F3-9D0FB8D0A7E5",
-            workflowVersion: 1,
+            workflowVersion: NotesShortcutsManifest.currentWorkflowVersion,
             installedAt: "2026-12-07T18:00:00Z",
             manifestValid: true,
             metadataPresent: true,
@@ -36,7 +36,7 @@ extension NotesSchemaFixtures {
             installed: true,
             shortcutName: NotesShortcutsManifest.shortcutName,
             shortcutUUID: "928BFBAB-C9B0-4F94-A3F3-9D0FB8D0A7E5",
-            workflowVersion: 1,
+            workflowVersion: NotesShortcutsManifest.currentWorkflowVersion,
             installedAt: "2026-12-07T18:00:00Z",
             manifestPath: "/tmp/notes-shortcuts.json"
         )
@@ -68,16 +68,16 @@ extension SchemaContractTests {
             Case(schema: ["notes", "search"], view: .full) { try NotesSchemaFixtures.searchJSON(view: .full) },
             Case(schema: ["notes", "tags"]) { try NotesSchemaFixtures.tagsJSON() },
             Case(schema: ["notes", "attachments", "inspect"]) { try NotesSchemaFixtures.attachmentsInspectJSON() },
-            Case(schema: ["notes", "attachments", "export"]) { try NotesSchemaFixtures.attachmentsExportJSON() }
+            Case(schema: ["notes", "attachments", "export"]) { try NotesSchemaFixtures.attachmentsExportJSON() },
+            Case(schema: ["notes", "attachments", "export"]) {
+                try NotesSchemaFixtures.attachmentsExportJSON(preview: true)
+            }
         ]
     }
 
     static var notesWriteCases: [Case] {
         [
             Case(schema: ["notes", "create"]) { try NotesSchemaFixtures.writeReceiptJSON(action: "create") },
-            Case(schema: ["notes", "create"]) {
-                try NotesSchemaFixtures.writeReceiptJSON(action: "create", dryRun: true)
-            },
             Case(schema: ["notes", "update"]) { try NotesSchemaFixtures.writeReceiptJSON(action: "update") },
             Case(schema: ["notes", "move"]) { try NotesSchemaFixtures.writeReceiptJSON(action: "move") },
             Case(schema: ["notes", "trash"]) {
@@ -102,9 +102,6 @@ extension SchemaContractTests {
             },
             Case(schema: ["notes", "append"]) {
                 try NotesSchemaFixtures.writeReceiptJSON(action: "append", engine: "shortcuts")
-            },
-            Case(schema: ["notes", "append"]) {
-                try NotesSchemaFixtures.writeReceiptJSON(action: "append", dryRun: true)
             },
             Case(schema: ["notes", "pin"]) {
                 try NotesSchemaFixtures.writeReceiptJSON(action: "pin", engine: "shortcuts")

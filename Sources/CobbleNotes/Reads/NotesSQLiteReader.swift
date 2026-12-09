@@ -11,23 +11,22 @@ struct NotesSQLiteReader {
     let folders: [Int64: NotesFolderRecord]
     let storeRootURL: URL
 
-    init(snapshot: NotesSQLSnapshot, configuration: NotesServiceConfiguration, storeRootURL: URL,
-         writeTargets: NotesWriteTargets? = nil) throws {
+    init(snapshot: NotesSQLSnapshot, configuration: NotesServiceConfiguration, storeRootURL: URL) throws {
         self.snapshot = snapshot
         self.storeRootURL = storeRootURL
         schema = try NotesSchemaResolver.resolve(snapshot)
         scope = try NotesAccountResolver(config: configuration.config, rule: configuration.scopeRule)
             .scope(in: snapshot, schema: schema)
-        folders = try Self.loadFolders(snapshot: snapshot, schema: schema, accountKeys: scope.primaryKeys,
-                                       subset: writeTargets?.folderFilter(schema: schema, accounts: scope.primaryKeys))
+        folders = try Self.loadFolders(snapshot: snapshot, schema: schema, accountKeys: scope.primaryKeys)
     }
 
     static func inList(_ keys: [Int64]) -> String {
         keys.isEmpty ? "(NULL)" : "(" + keys.map(String.init).joined(separator: ",") + ")"
     }
 
+    /// Folders that are trashed or deleted themselves, or sit under one that is.
     var trashFolderKeys: [Int64] {
-        folders.values.filter { $0.isTrash || $0.isDeleted }.map(\.primaryKey).sorted()
+        folders.values.filter(isInTrash).map(\.primaryKey).sorted()
     }
 
     // MARK: - Accounts and folders
@@ -104,19 +103,19 @@ struct NotesSQLiteReader {
     }
 
     private static func loadFolders(
-        snapshot: NotesSQLSnapshot, schema: NotesSchema, accountKeys: [Int64], subset: NotesSQLFragment?
+        snapshot: NotesSQLSnapshot, schema: NotesSchema, accountKeys: [Int64]
     ) throws -> [Int64: NotesFolderRecord] {
         let rows = try snapshot.query("""
             SELECT f.Z_PK AS pk, f.Z_OPT AS revision, f.ZIDENTIFIER AS identifier,
                    \(schema.sql(.folderTitle, "f")) AS name,
                    \(schema.sql(.folderAccount, "f")) AS account, \(schema.sql(.folderParent, "f")) AS parent,
                    \(schema.sql(.folderType, "f")) AS type, \(schema.sql(.markedForDeletion, "f")) AS deleted,
-                   \(schema.sql(.smartQuery, "f")) AS smartQuery
+                   \(schema.sql(.smartQuery, "f")) AS smartQuery,
+                   \(schema.sql(.shareData, "f")) IS NOT NULL AS shared
             FROM \(NotesSchema.objectTable) f
             WHERE f.Z_ENT = \(schema.entity("ICFolder"))
               AND \(schema.sql(.folderAccount, "f")) IN \(inList(accountKeys))
-              AND \(subset?.sql ?? "1")
-            """, subset?.bindings ?? [])
+            """)
         var records: [Int64: NotesFolderRecord] = [:]
         for row in rows {
             guard let key = row.int64("pk"), let identifier = row.string("identifier") else { continue }
@@ -124,7 +123,8 @@ struct NotesSQLiteReader {
                 primaryKey: key, identifier: identifier, name: row.string("name") ?? "",
                 accountKey: row.int64("account"), parentKey: row.int64("parent"), type: row.int64("type") ?? 0,
                 revision: String(row.int64("revision") ?? 0),
-                isDeleted: row.bool("deleted"), hasSmartQuery: !(row.string("smartQuery") ?? "").isEmpty
+                isDeleted: row.bool("deleted"), hasSmartQuery: !(row.string("smartQuery") ?? "").isEmpty,
+                isShared: row.bool("shared")
             )
         }
         for key in records.keys {
@@ -230,7 +230,7 @@ struct NotesSQLiteReader {
         let limit = min(max(query.limit, 1), NotesListQuery.maxLimit)
         var filter = NotesNoteFilter(accountKeys: accounts.map(\.primaryKey), limit: limit + 1)
         filter.folderKeys = try query.folder.map { try folderKeys(matching: $0, in: accounts) }
-        if !query.includeTrashed, filter.folderKeys == nil { filter.excludedFolderKeys = trashFolderKeys }
+        if !query.includeTrashed { filter.excludedFolderKeys = trashFolderKeys }
         filter.pinnedOnly = query.pinnedOnly
         filter.updatedAfter = query.updatedAfter
         filter.cursor = try NotesCursor.decode(query.cursor)
@@ -288,7 +288,7 @@ extension NotesSQLiteReader {
                    \(schema.sql(.hasChecklist, "n")) AS checklist,
                    \(match.sql) AS matchesText,
                    (SELECT d.Z_OPT FROM \(NotesSchema.noteDataTable) d WHERE d.ZNOTE = n.Z_PK LIMIT 1) AS dataOpt,
-                   (SELECT MAX(a.Z_OPT) \(attachments)) AS attachmentOpt,
+                   (SELECT SUM(a.Z_OPT) \(attachments)) AS attachmentOpt,
                    (SELECT COUNT(*) \(attachments)) AS attachmentCount,
                    (SELECT COUNT(*) \(attachments)
                       AND \(schema.sql(.typeUTI, "a")) = '\(NotesAttachmentRow.tableUTI)') AS tableCount

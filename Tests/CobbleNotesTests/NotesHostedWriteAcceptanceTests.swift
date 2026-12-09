@@ -6,30 +6,44 @@ import Testing
 
 @Suite("Hosted Apple Notes writes")
 struct NotesHostedWriteAcceptanceTests {
-    @Test("A disposable Note can be created, updated, moved and trashed through the Permission Host")
+    @Test(
+        "A disposable Note can be created, updated, moved and trashed through the Permission Host",
+        .enabled(if: ProcessInfo.processInfo.environment["COBBLE_RUN_LIVE_NOTES_SMOKE"] == "1")
+    )
     func hostedWriteRoundTrip() async throws {
-        guard ProcessInfo.processInfo.environment["COBBLE_RUN_LIVE_NOTES_SMOKE"] == "1" else { return }
         let cli = SmithPaths.homeDirectoryURL().appendingPathComponent(".local/bin/cobble")
         let accounts: [NotesAccountItem] = try await results(cli, ["accounts"])
         let account = try #require(accounts.first { $0.accountType == "local" || $0.accountName == "On My Mac" }
                                    ?? accounts.first)
-        let _: [String] = try await results(cli, ["reap-smoke"])
-        do {
-            try await exercise(cli, account: account.accountId)
-        } catch {
-            let _: [String] = try await results(cli, ["reap-smoke"])
-            throw error
-        }
-        let _: [String] = try await results(cli, ["reap-smoke"])
-        let remaining: [NotesFolderItem] = try await results(cli, ["folders", "--account", account.accountId])
-        #expect(!remaining.contains { $0.name.hasPrefix(SmithSmokePrefix.requiredPrefix) })
+        let cleanup = NotesSmokeCleanup(cli: cli)
+        try await cleanup.run { try await exercise(cli, account: account.accountId, cleanup: cleanup) }
     }
 
-    private func exercise(_ cli: URL, account: String) async throws {
+    @Test("Notes CLI rejects retired write syntax", arguments: [
+        ["create", "--title", "Unused", "--html-file=unused.html"],
+        ["update", "unused-id", "--title", "Unused", "--html-body=<p>unused</p>"],
+        ["create", "--title", "Unused", "--dry-run"],
+        ["checklist", "unused-id", "--add", "Unused", "--state=check"],
+        ["checklist", "unused-id", "--add", "Unused", "--item=Unused"],
+        ["reap-smoke"],
+        ["prepare-write"]
+    ])
+    func rejectsRetiredWriteSyntax(_ arguments: [String]) async throws {
+        let cli = try await TestCLI.buildIfMissing()
+        let reply = try await TestProcess.run(
+            executable: cli, arguments: ["notes"] + arguments, standardInput: .nullDevice
+        )
+        #expect(reply.exitCode == SmithExitCode.usageError.rawValue)
+        let retired = try #require(arguments.last?.split(separator: "=", maxSplits: 1).first)
+        #expect((reply.stdout + reply.stderr).contains(retired))
+    }
+
+    private func exercise(_ cli: URL, account: String, cleanup: NotesSmokeCleanup) async throws {
         let name = SmithSmokePrefix.requiredPrefix + UUID().uuidString
-        try NotesSmokeReaper.validateSmokeName(name)
-        let folder = try await write(cli, ["folder", "create", "--account", account, "--name", name])
-        let dest = try await write(cli, ["folder", "create", "--parent", folder.id, "--name", name + "-dest"])
+        let folder = cleanup.track(try await write(cli, ["folder", "create", "--account", account, "--name", name]))
+        let dest = cleanup.track(try await write(
+            cli, ["folder", "create", "--parent", folder.id, "--name", name + "-dest"]
+        ))
         let renamed = try await write(cli, ["folder", "rename", dest.id, "--name", name + "-renamed"])
         #expect(renamed.name == name + "-renamed")
         let created = try await write(cli, ["create", "--folder", folder.id, "--title", name, "--body", "First line"])
@@ -45,8 +59,6 @@ struct NotesHostedWriteAcceptanceTests {
         #expect(moved.folderId == dest.id)
         let trashed = try await write(cli, ["trash", created.id])
         #expect(trashed.id == created.id && trashed.trashed == true)
-        let deletedFolder = try await write(cli, ["folder", "trash", dest.id])
-        #expect(deletedFolder.trashed == true)
     }
 
     private func write(_ cli: URL, _ args: [String]) async throws -> NotesWriteReceipt {

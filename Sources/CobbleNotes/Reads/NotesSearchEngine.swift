@@ -137,7 +137,7 @@ struct NotesSearchEngine {
         let text = query.query?.trimmingCharacters(in: .whitespacesAndNewlines)
         var filter = NotesNoteFilter(accountKeys: accounts.map(\.primaryKey), limit: scanLimit + 1)
         filter.folderKeys = try query.folder.map { try reader.folderKeys(matching: $0, in: accounts) }
-        if filter.folderKeys == nil { filter.excludedFolderKeys = reader.trashFolderKeys }
+        filter.excludedFolderKeys = reader.trashFolderKeys
         filter.pinnedOnly = query.pinnedOnly
         filter.unlockedOnly = query.unlockedOnly
         filter.updatedAfter = query.updatedAfter
@@ -156,6 +156,9 @@ struct NotesSearchEngine {
             if matched { results.append(reader.item(for: row, view: query.view)) }
         }
         var warnings: [String] = []
+        if scan.unreadable > 0 {
+            warnings.append("Skipped \(scan.unreadable) Note(s) whose body could not be decoded.")
+        }
         let scanCapReached = scan.scanned == scanLimit && rows.count > scanLimit && results.count < limit
         if scanCapReached { warnings.append("Reached metadata scan limit (\(scanLimit)).") }
         if scan.decodeCapReached {
@@ -175,34 +178,45 @@ struct NotesSearchEngine {
 
     func tags(account: String?) throws -> SmithPage<EmptyOutcomeExtras, NotesTagItem> {
         let accounts = try reader.scope.selection(account)
-        let scanLimit = NotesSearchQuery.defaultContentDecodeLimit
-        var filter = NotesNoteFilter(accountKeys: accounts.map(\.primaryKey), limit: scanLimit + 1)
-        filter.excludedFolderKeys = reader.trashFolderKeys
-        filter.unlockedOnly = true
-        filter.conditions = [inlineCondition(uti: NotesSQLiteReader.hashtagUTI)]
-        let rows = try reader.noteRows(filter)
-
-        var noteCounts: [String: Int] = [:]
+        var taggedNotes: [String: Set<Int64>] = [:]
         var accountLabels: [String: Set<String>] = [:]
-        for row in rows.prefix(scanLimit) {
-            guard let data = try reader.noteData(for: row.primaryKey),
-                  let body = try reader.renderedBody(data, for: row.primaryKey) else { continue }
-            let label = reader.scope.account(primaryKey: row.accountKey)?.label ?? ""
-            for tag in Set(body.inlineHashtags) {
-                noteCounts[tag, default: 0] += 1
-                accountLabels[tag, default: []].insert(label)
-            }
+        let trash = Set(reader.trashFolderKeys)
+        for row in try tagRows(accountKeys: accounts.map(\.primaryKey)) {
+            guard let note = row.int64("pk"), row.int64("folder").map(trash.contains) != true else { continue }
+            let alt = row.string("alt") ?? ""
+            let spelled = alt.isEmpty ? "#" + (row.string("token") ?? "").lowercased() : alt
+            let tag = NotesMarkdownRenderer.normalizedTag(spelled).folding(options: .caseInsensitive, locale: nil)
+            guard !tag.isEmpty else { continue }
+            taggedNotes[tag, default: []].insert(note)
+            let label = reader.scope.account(primaryKey: row.int64("account"))?.label ?? ""
+            accountLabels[tag, default: []].insert(label)
         }
         var items: [NotesTagItem] = []
-        for (tag, count) in noteCounts {
+        for (tag, notes) in taggedNotes {
             let labels: [String] = (accountLabels[tag] ?? []).sorted()
-            items.append(NotesTagItem(tag: tag, noteCount: count, accounts: labels))
+            items.append(NotesTagItem(tag: tag, noteCount: notes.count, accounts: labels))
         }
         items.sort { first, second in
             first.noteCount == second.noteCount ? first.tag < second.tag : first.noteCount > second.noteCount
         }
-        let warnings = rows.count > scanLimit ? ["Reached content decode limit (\(scanLimit))."] : []
-        return SmithPage(outcome: SmithOutcome(warnings: warnings, total: items.count), results: items)
+        return SmithPage(outcome: SmithOutcome(total: items.count), results: items)
+    }
+
+    /// Every live hashtag row of the unlocked **Notes** in these accounts. No body is read.
+    private func tagRows(accountKeys: [Int64]) throws -> [NotesSQLRow] {
+        guard schema.has(.inlineNote), schema.has(.inlineTypeUTI) else { return [] }
+        return try reader.snapshot.query("""
+            SELECT DISTINCT n.Z_PK AS pk, \(schema.sql(.altText, "t")) AS alt,
+                   \(schema.sql(.tokenIdentifier, "t")) AS token,
+                   \(schema.sql(.noteAccount, "n")) AS account, \(schema.sql(.noteFolder, "n")) AS folder
+            FROM \(NotesSchema.objectTable) t
+            JOIN \(NotesSchema.objectTable) n ON n.Z_PK = \(schema.sql(.inlineNote, "t"))
+            WHERE \(schema.sql(.inlineTypeUTI, "t")) = '\(NotesSQLiteReader.hashtagUTI)'
+              AND t.Z_ENT = \(schema.entity("ICInlineAttachment")) AND n.Z_ENT = \(schema.entity("ICNote"))
+              AND \(schema.live("t")) AND \(schema.visibleNote("n"))
+              AND COALESCE(\(schema.sql(.locked, "n")), 0) = 0
+              AND \(schema.sql(.noteAccount, "n")) IN \(NotesSQLiteReader.inList(accountKeys))
+            """)
     }
 
     // MARK: - Body verification

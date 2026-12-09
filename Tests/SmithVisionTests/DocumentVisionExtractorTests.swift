@@ -11,7 +11,7 @@ import Vision
 
 @Suite("SmithVision Bounded Document Extraction Acceptance")
 struct DocumentVisionExtractorTests {
-    @Test("Extracts structured text, tables or paragraphs, and QR barcodes from a synthetic CoreGraphics fixture")
+    @Test("Extracts structured text and both QR and Code128 barcodes from one document scan")
     func extractsStructuredContentAndBarcodeFromSyntheticScan() async throws {
         let dir = try makeTempDir(prefix: "smith-vision-fixture")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -36,6 +36,9 @@ struct DocumentVisionExtractorTests {
             || document.paragraphs.contains { $0.localizedCaseInsensitiveContains("Apples") })
         #expect(!document.tables.isEmpty || !document.paragraphs.isEmpty || !document.lists.isEmpty)
         #expect(document.barcodes.contains { $0.payload == "https://example.test/receipt-42" })
+        #expect(document.barcodes.contains {
+            $0.payload == "RECEIPT-42" && $0.symbology.lowercased().contains("code128")
+        })
     }
 
     /// Check the underlying Vision error before accepting the exception on the affected runner image.
@@ -160,6 +163,13 @@ struct DocumentVisionExtractorTests {
             NSImage(cgImage: qrCG, size: NSSize(width: 240, height: 240))
                 .draw(in: NSRect(x: 860, y: 80, width: 240, height: 240))
         }
+        let code128 = try #require(CIFilter(name: "CICode128BarcodeGenerator"))
+        code128.setValue(Data("RECEIPT-42".utf8), forKey: "inputMessage")
+        let barcode = try #require(code128.outputImage)
+        let scaled = barcode.transformed(by: CGAffineTransform(scaleX: 3, y: 5))
+        let codeImage = try #require(CIContext().createCGImage(scaled, from: scaled.extent))
+        NSImage(cgImage: codeImage, size: scaled.extent.size)
+            .draw(in: NSRect(origin: NSPoint(x: 80, y: 80), size: scaled.extent.size))
         image.unlockFocus()
 
         var rect = NSRect(origin: .zero, size: size)

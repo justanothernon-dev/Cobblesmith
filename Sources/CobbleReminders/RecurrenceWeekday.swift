@@ -1,4 +1,4 @@
-import EventKit
+import Foundation
 
 /// A Gregorian weekday and optional ordinal, represented in JSON as an RFC 5545 BYDAY token.
 struct RecurrenceWeekday {
@@ -56,17 +56,6 @@ struct RecurrenceWeekday {
         case "monthly": (-5...5).contains(weekNumber)
         case "yearly": true
         default: false
-        }
-    }
-
-    func eventKitDay(in frequency: String) -> EKRecurrenceDayOfWeek? {
-        guard isValid(in: frequency), let weekday = EKWeekday(rawValue: day) else { return nil }
-        return EKRecurrenceDayOfWeek(dayOfTheWeek: weekday, weekNumber: weekNumber)
-    }
-
-    static func tokens(from rule: EKRecurrenceRule) -> [String] {
-        (rule.daysOfTheWeek ?? []).compactMap {
-            RecurrenceWeekday(day: $0.dayOfTheWeek.rawValue, weekNumber: $0.weekNumber)?.token
         }
     }
 

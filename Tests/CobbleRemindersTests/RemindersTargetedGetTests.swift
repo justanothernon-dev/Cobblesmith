@@ -119,7 +119,7 @@ struct RemindersTargetedGetTests {
         #expect(!hidden.statements.contains { $0.contains("ZNOTES") })
     }
 
-    @Test func getReturnsFullRecordsAndFallsBackToEventKitWithoutFullDiskAccess() throws {
+    @Test func getReturnsFullRecordsAndJoinsParentAndListTitles() throws {
         let fixture = try RemindersSQLiteFixtureBuilder.build()
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         let service = RemindersReadService(storesDirectory: fixture.storesDir, permissions: { (.granted, .denied) })
@@ -128,13 +128,8 @@ struct RemindersTargetedGetTests {
         let child = try #require(try service.get(id: "BBBBBBBB-0000-4000-8000-000000000001").results.first)
         #expect(child.parentTitle == "Review lighting plot")
 
-        let fallback = RemindersReadService(
-            storesDirectory: fixture.storesDir, permissions: { (.denied, .granted) },
-            fallbackReader: SingleReminderFallback()
-        )
-        let limited = try fallback.get(id: "AAAAAAAA-0000-4000-8000-000000000003")
-        #expect(limited.results.map(\.title) == ["Send draft before 3pm"])
-        #expect(limited.extras.fidelity == .eventKitLimited)
+        #expect(child.listTitle == "Studio Ops" && child.account == "iCloud")
+        #expect(child.parentTitle != child.listTitle)
     }
 }
 
@@ -143,13 +138,41 @@ private final class StatementLog: @unchecked Sendable {
     func append(_ statement: String) { statements.append(statement) }
 }
 
-private struct SingleReminderFallback: RemindersEventKitFallbackReading {
-    func fetchLists() throws -> [ReminderListRecord] {
-        [ReminderListRecord(id: "11111111-1111-4111-8111-111111111111", title: "Studio Ops")]
+extension RemindersTargetedGetTests {
+    @Test func readTargetsUseCaseInsensitiveAccountsAndSpecificNotFoundCodes() throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        let service = RemindersReadService(storesDirectory: fixture.storesDir, permissions: { (.granted, .denied) })
+        let list = try service.list(options: .init(list: "Studio Ops", account: "IcLoUD"))
+        #expect(list.results.isEmpty == false && list.results.allSatisfy { $0.account == "iCloud" })
+        let sections = try service.sections(list: "Studio Ops", account: "ICLOUD")
+        #expect(sections.results.contains { $0.title == "Morning" })
+        let calls: [(String, () throws -> Void)] = [
+            ("reminder_not_found", { _ = try service.get(id: FakeRemindersStore.missing) }),
+            ("list_not_found", { _ = try service.sections(list: "") }),
+            ("section_not_found", { _ = try service.list(options: .init(list: "Studio Ops", section: "Missing")) }),
+            ("account_not_found", { _ = try service.sections(list: "Studio Ops", account: "Missing") })
+        ]
+        for (code, call) in calls {
+            let error = #expect(throws: SmithError.self) { try call() }
+            #expect(error?.code == code && error?.exitCode.rawValue == 3)
+        }
     }
 
-    func fetchReminders(includeCompleted: Bool) throws -> [ReminderRecord] {
-        [ReminderRecord(id: "AAAAAAAA-0000-4000-8000-000000000003", title: "Send draft before 3pm",
-                        listId: "11111111-1111-4111-8111-111111111111", listTitle: "Studio Ops")]
+    @Test func writeTargetsUseSpecificNotFoundCodes() async {
+        let store = FakeRemindersStore()
+        let service = writeService(store)
+        await reminderError("reminder_not_found", .notFound) {
+            _ = try await service.delete(targets: [FakeRemindersStore.missing])
+        }
+        await reminderError("list_not_found", .notFound) { _ = try await service.deleteList(target: "") }
+        await reminderError("section_not_found", .notFound) {
+            _ = try await service.deleteSection(target: "Missing", list: "Studio Ops")
+        }
+        await reminderError("group_not_found", .notFound) { _ = try await service.deleteGroup(target: "Missing") }
+        await reminderError("account_not_found", .notFound) {
+            _ = try await service.create(.init(title: "Task", list: "Studio Ops", account: "Missing"))
+        }
+        #expect(store.mutations.isEmpty && !store.operations.contains { $0.hasPrefix("delete") })
     }
 }

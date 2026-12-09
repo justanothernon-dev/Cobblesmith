@@ -4,7 +4,6 @@ import SmithCore
 /// Read-path fidelity indicator reported in `RemindersOutcomeExtras` when non-default.
 public enum RemindersReadFidelity: String, Codable, Sendable, Equatable {
     case sqliteFull = "sqlite_full"
-    case eventKitLimited = "eventkit_limited"
     case reminderKitDeleted = "reminderkit_deleted"
 }
 

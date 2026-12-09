@@ -74,6 +74,7 @@ package enum SchemaBuilder {
         title: String,
         description: String,
         outcomeExtras: [String: JSONValue] = [:],
+        supportsDryRun: Bool = true,
         item: JSONValue
     ) -> JSONValue {
         var properties: [String: JSONValue] = [
@@ -84,9 +85,11 @@ package enum SchemaBuilder {
                 defaultEmpty: true
             ),
             "total": integer("Total matching items when known."),
-            "dryRun": boolean("Whether the command ran in preview mode.", defaultFalse: true),
             "results": .object(["type": .string("array"), "items": item])
         ]
+        if supportsDryRun {
+            properties["dryRun"] = boolean("Whether the command ran in preview mode.", defaultFalse: true)
+        }
         for (key, value) in outcomeExtras {
             properties[key] = value
         }

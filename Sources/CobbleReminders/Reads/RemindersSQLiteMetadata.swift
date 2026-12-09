@@ -10,19 +10,19 @@ struct RemindersSQLiteScope {
 
 // Interpret reminder-owned Core Data objects by their entity and discovered relationships.
 struct RemindersSQLiteMetadata {
-    private let objectsByKey: [Int64: RemindersSQLiteRow]
-    private let byReminder: [Int64: [String: [RemindersSQLiteRow]]]
-    private let labels: [Int64: RemindersSQLiteRow]
-    private let deltaAlerts: [String: [RemindersSQLiteRow]]
+    private let objectsByKey: [Int64: SmithSQLiteRow]
+    private let byReminder: [Int64: [String: [SmithSQLiteRow]]]
+    private let labels: [Int64: SmithSQLiteRow]
+    private let deltaAlerts: [String: [SmithSQLiteRow]]
 
     /// With a `scope`, reads only the hashtag labels, early alerts and saved attachments of those Reminders;
     /// `objects` must then already be limited to rows they own or reference.
     init(
-        database: RemindersSQLiteDatabase, objects: [RemindersSQLiteRow], entities: [Int64: String],
+        database: RemindersSQLiteDatabase, objects: [SmithSQLiteRow], entities: [Int64: String],
         scope: RemindersSQLiteScope? = nil
     ) throws {
         objectsByKey = objects.indexedByKey()
-        let labelKeys = objects.compactMap { $0.integer("ZHASHTAGLABEL") }.map(SmithSQLiteValue.integer)
+        let labelKeys = objects.compactMap { $0.int64("ZHASHTAGLABEL") }.map(SmithSQLiteValue.integer)
         labels = try Self.rows(database, "ZREMCDHASHTAGLABEL", fields: ["Z_PK", "ZNAME"],
                                matching: scope.map { _ in [("Z_PK", labelKeys)] }).indexedByKey()
         let alertIDs = scope.map { scope in
@@ -37,7 +37,7 @@ struct RemindersSQLiteMetadata {
         deltaAlerts = Dictionary(grouping: alerts) { row in
             row.uuid("ZREMINDERIDENTIFIER") ?? Self.binaryUUID(row.data("ZREMINDERIDENTIFIER")) ?? ""
         }
-        var related: [Int64: [String: [RemindersSQLiteRow]]] = [:]
+        var related: [Int64: [String: [SmithSQLiteRow]]] = [:]
         let owned = [
             "REMCDAlarm", "REMCDAssignment", "REMCDHashtag", "REMCDRecurrenceRule", "REMCDURLAttachment",
             "REMCDImageAttachment", "REMCDFileAttachment", "REMCDAudioAttachment"
@@ -46,7 +46,7 @@ struct RemindersSQLiteMetadata {
         let relationships = RemindersSQLiteReader.relationshipColumns.filter(schema.contains)
         for row in objects {
             guard let name = row.entityID.flatMap({ entities[$0] }), owned.contains(name),
-                  let owner = relationships.lazy.compactMap({ row.integer($0) }).first(where: { $0 > 0 })
+                  let owner = relationships.lazy.compactMap({ row.int64($0) }).first(where: { $0 > 0 })
             else { continue }
             related[owner, default: [:]][name, default: []].append(row)
         }
@@ -56,7 +56,7 @@ struct RemindersSQLiteMetadata {
             matching: scope.map { [("ZREMINDER", $0.keys.map(SmithSQLiteValue.integer))] }
         )
         for row in savedAttachments {
-            guard let owner = row.integer("ZREMINDER") else { continue }
+            guard let owner = row.int64("ZREMINDER") else { continue }
             related[owner, default: [:]]["savedAttachment", default: []].append(row)
         }
         byReminder = related
@@ -64,13 +64,13 @@ struct RemindersSQLiteMetadata {
 
     func tags(_ key: Int64) -> [String] {
         let names = rows(key, "REMCDHashtag").compactMap { row in
-            row.integer("ZHASHTAGLABEL").flatMap { labels[$0]?.text("ZNAME") } ?? row.text("ZNAME")
+            row.int64("ZHASHTAGLABEL").flatMap { labels[$0]?.string("ZNAME") } ?? row.string("ZNAME")
         }
         return Self.unique(names)
     }
 
     func links(_ key: Int64) -> [String] {
-        Self.unique(rows(key, "REMCDURLAttachment").compactMap { $0.text("ZURL") })
+        Self.unique(rows(key, "REMCDURLAttachment").compactMap { $0.string("ZURL") })
     }
 
     func attachments(_ key: Int64) -> [ReminderAttachmentRecord] {
@@ -78,16 +78,16 @@ struct RemindersSQLiteMetadata {
          ("savedAttachment", "file")]
             .flatMap { entity, kind in
                 rows(key, entity).map {
-                    .init(kind: $0.text("ZATTACHMENTTYPERAWVALUE") ?? kind,
-                          filename: $0.text("ZFILENAME"), uti: $0.text("ZUTI"),
-                          byteSize: $0.integer("ZFILESIZE"), width: $0.integer("ZWIDTH"),
-                          height: $0.integer("ZHEIGHT"), sha512: $0.text("ZSHA512SUM"))
+                    .init(kind: $0.string("ZATTACHMENTTYPERAWVALUE") ?? kind,
+                          filename: $0.string("ZFILENAME"), uti: $0.string("ZUTI"),
+                          byteSize: $0.int64("ZFILESIZE"), width: $0.int64("ZWIDTH"),
+                          height: $0.int64("ZHEIGHT"), sha512: $0.string("ZSHA512SUM"))
                 }
             }
     }
 
     func recurrence(_ key: Int64, dates: RemindersReadDates) -> ReminderRecurrenceRecord? {
-        guard let rule = rows(key, "REMCDRecurrenceRule").first, let frequency = rule.integer("ZFREQUENCY"),
+        guard let rule = rows(key, "REMCDRecurrenceRule").first, let frequency = rule.int64("ZFREQUENCY"),
               let name = [0: "daily", 1: "weekly", 2: "monthly", 3: "yearly"][frequency] else { return nil }
         let weekdays = rule.json("ZDAYSOFTHEWEEK", as: [[String: Int]].self) ?? []
         let days = weekdays.compactMap { item -> String? in
@@ -95,20 +95,20 @@ struct RemindersSQLiteMetadata {
             return RecurrenceWeekday(day: day, weekNumber: item["weekNumber"] ?? 0)?.token
         }
         return .init(
-            frequency: name, interval: max(1, Int(rule.integer("ZINTERVAL") ?? 1)), daysOfWeek: days,
+            frequency: name, interval: max(1, Int(rule.int64("ZINTERVAL") ?? 1)), daysOfWeek: days,
             daysOfMonth: rule.json("ZDAYSOFTHEMONTH", as: [Int].self) ?? [],
             monthsOfYear: rule.json("ZMONTHSOFTHEYEAR", as: [Int].self) ?? [],
             setPositions: rule.json("ZSETPOSITIONS", as: [Int].self) ?? [],
-            count: rule.integer("ZOCCURRENCECOUNT").flatMap { $0 > 0 ? Int($0) : nil },
-            endDate: dates.display(rule.number("ZENDDATE"))
+            count: rule.int64("ZOCCURRENCECOUNT").flatMap { $0 > 0 ? Int($0) : nil },
+            endDate: dates.display(rule.double("ZENDDATE"))
         )
     }
 
-    func earlyAlerts(_ row: RemindersSQLiteRow) -> [ReminderEarlyAlertRecord] {
+    func earlyAlerts(_ row: SmithSQLiteRow) -> [ReminderEarlyAlertRecord] {
         let stored = deltaAlerts[row.uuid ?? ""] ?? []
         if !stored.isEmpty {
             return stored.compactMap {
-                Self.earlyAlert($0.integer("ZDUEDATEDELTAUNIT"), $0.integer("ZDUEDATEDELTACOUNT"))
+                Self.earlyAlert($0.int64("ZDUEDATEDELTAUNIT"), $0.int64("ZDUEDATEDELTACOUNT"))
             }
         }
         let payload = row.json("ZDUEDATEDELTAALERTSDATA", as: EarlyAlerts.self)
@@ -127,25 +127,24 @@ struct RemindersSQLiteMetadata {
     }
 
     private static func earlyAlert(_ unit: Int64?, _ count: Int64?) -> ReminderEarlyAlertRecord? {
-        let units = [0: "minute", 1: "hour", 2: "day", 3: "week", 4: "month"] as [Int64: String]
-        guard let unit, let name = units[unit], let count, count != .min else { return nil }
-        let amount = abs(count)
-        let label = "\(amount) \(name)\(amount == 1 ? "" : "s") \(count < 0 ? "before" : "after")"
-        return .init(unit: name, value: Int(amount), label: label)
+        guard let unit = unit.flatMap(Int.init(exactly:)), let count = count.flatMap(Int.init(exactly:)) else {
+            return nil
+        }
+        return .fromDelta(unit: unit, count: count)
     }
 
     func alarms(_ key: Int64, dates: RemindersReadDates) -> [ReminderAlarmRecord] {
         rows(key, "REMCDAlarm").compactMap { alarm in
-            let trigger = alarm.integer("ZTRIGGER").flatMap { objectsByKey[$0] } ?? alarm
-            if let latitude = trigger.number("ZLATITUDE"), let longitude = trigger.number("ZLONGITUDE") {
-                return .init(kind: "location", locationTitle: trigger.text("ZTITLE"), latitude: latitude,
-                             longitude: longitude, radiusMeters: trigger.number("ZRADIUS"),
-                             proximity: trigger.integer("ZPROXIMITY") == 2 ? "leaving" : "arriving")
+            let trigger = alarm.int64("ZTRIGGER").flatMap { objectsByKey[$0] } ?? alarm
+            if let latitude = trigger.double("ZLATITUDE"), let longitude = trigger.double("ZLONGITUDE") {
+                return .init(kind: "location", locationTitle: trigger.string("ZTITLE"), latitude: latitude,
+                             longitude: longitude, radiusMeters: trigger.double("ZRADIUS"),
+                             proximity: trigger.int64("ZPROXIMITY") == 2 ? "leaving" : "arriving")
             }
             if let date = absoluteAlarmDate(trigger, dates: dates) {
                 return .init(kind: "absolute", absoluteDate: date)
             }
-            if let interval = trigger.number("ZTIMEINTERVAL"),
+            if let interval = trigger.double("ZTIMEINTERVAL"),
                let seconds = Int(exactly: interval.rounded(.towardZero)) {
                 return .init(kind: "relative", relativeOffsetSeconds: seconds)
             }
@@ -153,8 +152,8 @@ struct RemindersSQLiteMetadata {
         }
     }
 
-    private func absoluteAlarmDate(_ row: RemindersSQLiteRow, dates: RemindersReadDates) -> String? {
-        if let date = dates.display(row.number("ZABSOLUTEDATE")) { return date }
+    private func absoluteAlarmDate(_ row: SmithSQLiteRow, dates: RemindersReadDates) -> String? {
+        if let date = dates.display(row.double("ZABSOLUTEDATE")) { return date }
         guard let data = row.data("ZDATECOMPONENTSDATA"),
               let values = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let year = values["year"] as? Int, let month = values["month"] as? Int,
@@ -170,8 +169,8 @@ struct RemindersSQLiteMetadata {
 
     func assignment(_ key: Int64) -> ReminderAssignmentRecord? {
         guard let assignment = rows(key, "REMCDAssignment").first else { return nil }
-        let assignee = assignment.integer("ZASSIGNEE").flatMap { objectsByKey[$0] }
-        let originator = assignment.integer("ZORIGINATOR").flatMap { objectsByKey[$0] }
+        let assignee = assignment.int64("ZASSIGNEE").flatMap { objectsByKey[$0] }
+        let originator = assignment.int64("ZORIGINATOR").flatMap { objectsByKey[$0] }
         guard let uuid = assignee?.uuid ?? assignment.uuid("ZCKASSIGNEEIDENTIFIER") else { return nil }
         return .init(
             assigneeId: uuid, assigneeName: assignee.map(RemindersSQLiteContainers.shareeName) ?? "",
@@ -180,7 +179,7 @@ struct RemindersSQLiteMetadata {
         )
     }
 
-    func messagingHandles(_ row: RemindersSQLiteRow) -> [String] {
+    func messagingHandles(_ row: SmithSQLiteRow) -> [String] {
         guard let archive = RemindersPropertyArchive(data: row.data("ZCONTACTHANDLES")) else { return [] }
         return archive.strings(for: "phones") + archive.strings(for: "emails")
     }
@@ -191,7 +190,7 @@ struct RemindersSQLiteMetadata {
         _ database: RemindersSQLiteDatabase, _ table: String, fields: [String],
         matching: [(expression: String, values: [SmithSQLiteValue])]?, column: String? = nil,
         orderBy: [String] = ["Z_PK"]
-    ) throws -> [RemindersSQLiteRow] {
+    ) throws -> [SmithSQLiteRow] {
         guard let matching else { return try database.rows(table, fields: fields, orderBy: orderBy) }
         let terms = matching.filter { !$0.values.isEmpty }
         guard let first = terms.first,
@@ -206,7 +205,7 @@ struct RemindersSQLiteMetadata {
         UUID(uuidString: uuid).map { value in withUnsafeBytes(of: value.uuid) { Data($0) } }
     }
 
-    private func rows(_ key: Int64, _ entity: String) -> [RemindersSQLiteRow] {
+    private func rows(_ key: Int64, _ entity: String) -> [SmithSQLiteRow] {
         byReminder[key]?[entity] ?? []
     }
 
