@@ -143,10 +143,14 @@ public struct NotesService: Sendable {
     /// Whether a whole-note `--extract-document` should hand this attachment's local file to Vision.
     private static func isRecognizable(_ candidate: NotesAttachmentCandidate) -> Bool {
         guard let file = candidate.file else { return false }
-        if let type = UTType(candidate.row.typeUTI), type.conforms(to: .image) || type.conforms(to: .pdf) {
+        let uti = candidate.row.typeUTI
+        if let type = UTType(uti), type.conforms(to: .image) || type.conforms(to: .pdf) {
             return true
         }
-        guard file.isPreview, let type = UTType(filenameExtension: file.url.pathExtension) else { return false }
+        let previewBacked = uti.hasPrefix("com.apple.drawing")
+            || uti == "com.apple.paper" || uti == "com.apple.notes.gallery"
+        guard file.isPreview, previewBacked,
+              let type = UTType(filenameExtension: file.url.pathExtension) else { return false }
         return type.conforms(to: .image) || type.conforms(to: .pdf)
     }
 }
