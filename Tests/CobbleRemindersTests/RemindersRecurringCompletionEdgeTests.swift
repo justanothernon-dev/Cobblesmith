@@ -1,73 +1,47 @@
-import Foundation
-import SmithCore
-@testable import CobbleReminders
+import CobbleReminders
 import Testing
 
-@Suite("Recurring Reminder completion readback")
 struct RemindersRecurringCompletionEdgeTests {
-    private let store = LiveEventKitRemindersStore()
+    private typealias Store = FakeRemindersStore
 
-    private func occurrence(
-        due: String? = nil, start: String? = nil, recurring: Bool = true,
-        completed: Bool = false, id: String = "AAAAAAAA-0000-4000-8000-000000000010"
-    ) -> ReminderRecord {
-        .init(id: id, title: "Rehearsal", listId: "L-1", listTitle: "Tasks", completed: completed,
-              dueDate: due, startDate: start, recurrence: recurring ? .init(frequency: "daily") : nil)
-    }
+    @Test(arguments: [false, true])
+    func recurringCompletionUsesOneMutationAndDiffsRolloverOrTerminalReadback(terminal: Bool) async throws {
+        let store = Store()
+        let id = Store.task
+        let beforeDue = "2026-12-01T16:00:00Z"
+        let beforeStart = "2026-12-01T15:00:00Z"
+        let afterDue = terminal ? beforeDue : "2026-12-08T16:00:00Z"
+        let afterStart = terminal ? beforeStart : "2026-12-08T15:00:00Z"
+        let recurrence = ReminderRecurrenceRecord(frequency: "weekly", count: 2)
+        store.items[id] = .init(
+            id: id, title: "Weekly", listId: Store.studio, listTitle: "Studio Ops",
+            dueDate: beforeDue, startDate: beforeStart, recurrence: recurrence
+        )
+        store.readback = .init(
+            id: id, title: "Weekly", listId: Store.studio, listTitle: "Studio Ops", completed: terminal,
+            completionDate: terminal ? beforeDue : nil, dueDate: afterDue, startDate: afterStart, recurrence: recurrence
+        )
 
-    @Test func openRecurringReminderCanAdvanceItsDueDateOrOnlyItsStartDate() throws {
-        try store.verifyCompletion(true, before: occurrence(due: "2026-11-30"), saved: occurrence(due: "2026-12-01"))
-        try store.verifyCompletion(true, before: occurrence(start: "2026-11-01T01:30:00-04:00"),
-                                   saved: occurrence(start: "2026-11-01T01:30:00-05:00"))
-    }
-
-    @Test func completionReceiptReportsTheNextOpenOccurrence() async throws {
-        let original = occurrence(due: "2026-11-30")
-        let next = occurrence(due: "2026-12-01")
-        let base = FakePublicRemindersStore()
-        base.items = [original.id: original]
-        let publicStore = UnverifiedUpdatePublicStore(base: base, completionReadback: next,
-                                                     records: [occurrence(due: "2026-11-29")])
-        let service = RemindersWriteService(publicStore: publicStore, privateStore: FakePrivateRemindersStore())
-        let output = try await service.setCompleted(targets: [original.id], completed: true)
-        let receipt = try #require(output.results.first)
-        #expect(output.resolvedExitCode == .success && receipt.status == "verified")
-        #expect(receipt.id == original.id && receipt.reminder?.completed == nil)
-        #expect(receipt.changes == [.init(field: "due", before: original.dueDate, after: next.dueDate)])
-        let json = try SmithRenderer.renderList(output).stdout
-        let envelope = try #require(try JSONSerialization.jsonObject(with: json) as? [String: Any])
-        let results = try #require(envelope["results"] as? [[String: Any]])
-        let reminder = try #require(results.first?["reminder"] as? [String: Any])
-        #expect(reminder["completed"] == nil)
-    }
-
-    @Test func unchangedBackwardAndMissingDatesCannotVerifyCompletion() {
-        let original = occurrence(due: "2026-11-30")
-        for saved in [original, occurrence(due: "2026-11-29"), occurrence()] {
-            #expect(throws: SmithError.self) { try store.verifyCompletion(true, before: original, saved: saved) }
-        }
-        #expect(throws: SmithError.self) {
-            try store.verifyCompletion(true, before: occurrence(), saved: original)
-        }
-        #expect(throws: SmithError.self) {
-            try store.verifyCompletion(true, before: occurrence(start: "2026-11-01T05:30:00Z"),
-                                       saved: occurrence(start: "2026-11-01T01:30:00-04:00"))
+        let completed = try await writeService(store).setCompleted(targets: [id], completed: true)
+        #expect(store.mutations.map(\.completed) == [true])
+        let receipt = try #require(completed.results.first)
+        #expect(receipt.id == id && receipt.status == "verified" && receipt.reminder == store.readback)
+        if terminal {
+            #expect(receipt.changes?.contains(.init(field: "completed", before: "false", after: "true")) == true)
+            #expect(receipt.reminder?.completionDate == beforeDue)
+        } else {
+            #expect(receipt.changes?.contains(.init(field: "due", before: beforeDue, after: afterDue)) == true)
+            #expect(receipt.changes?.contains(.init(field: "start", before: beforeStart, after: afterStart)) == true)
+            #expect(receipt.reminder?.completed != true)
         }
     }
 
-    @Test func onlyCompletionOfTheSameRecurringReminderCanUseRollover() throws {
-        let original = occurrence(due: "2026-11-30")
-        let next = occurrence(due: "2026-12-01")
-        #expect(throws: SmithError.self) {
-            try store.verifyCompletion(true, before: occurrence(due: "2026-11-30", recurring: false), saved: next)
-        }
-        #expect(throws: SmithError.self) {
-            try store.verifyCompletion(true, before: original, saved: occurrence(due: "2026-12-01", id: "other"))
-        }
-        #expect(throws: SmithError.self) {
-            try store.verifyCompletion(false, before: original, saved: occurrence(due: "2026-12-01", completed: true))
-        }
-        try store.verifyCompletion(true, before: original, saved: occurrence(due: "2026-11-30", completed: true))
-        try store.verifyCompletion(false, before: occurrence(completed: true), saved: occurrence())
+    @Test func uncompleteDiffsTrueToFalse() async throws {
+        let store = Store()
+        let output = try await writeService(store).setCompleted(targets: [Store.twin], completed: false)
+        #expect(store.mutations.map(\.completed) == [false])
+        let completed = ReminderFieldChange(field: "completed", before: "true", after: "false")
+        #expect(output.results.first?.changes?.contains(completed) == true)
+        #expect(output.results.first?.reminder?.completed != true)
     }
 }

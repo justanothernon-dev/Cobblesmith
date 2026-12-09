@@ -49,7 +49,7 @@ extension RemindersCLI {
     struct Create: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Create a Reminder.")
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
+        var route: CommandRoute { .remindersWrite(self, execute) }
         @Option(help: "Reminder title.") var title: String
         @Option(help: "Destination Reminder List title or UUID.") var list: String?
         @Option(help: "Account name.") var account: String?
@@ -74,27 +74,27 @@ extension RemindersCLI {
         @Option(help: "Sharee or me.") var assign: String?
         @Option(help: "Contact Card or Handle for When Messaging.") var messagingContact: String?
         @OptionGroup var placement: PlacementFlags
-        @Flag(help: "Preview without saving.") var dryRun = false
 
         func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
-            let resolvedImages = images.map { WarmHostInvocation.resolvePath($0, host: host) }
-            let parsedSubtasks = try subtasks.map(ReminderSubtaskDraft.parse)
-            return try await service.create(ReminderCreateRequest(
-                title: title, list: list, account: account, section: section, parentId: parentId, notes: notes,
-                due: due, start: start, priority: priority, flagged: flagged, urgent: urgent,
-                earlyReminder: earlyReminder, alarms: alarms, recurrence: recurrence, recurrenceUntil: repeatUntil,
-                recurrenceCount: repeatCount, location: location.input, urls: urls, tags: tags,
-                subtasks: parsedSubtasks, imagePaths: resolvedImages,
-                assign: assign, messagingContact: messagingContact,
-                placement: placement.spec.isSpecified ? placement.spec : nil, dryRun: dryRun
-            ))
+            var request = ReminderCreateRequest(title: title)
+            (request.list, request.account, request.section, request.parentId) = (list, account, section, parentId)
+            (request.notes, request.due, request.start, request.priority) = (notes, due, start, priority)
+            (request.flagged, request.urgent, request.earlyReminder) = (flagged, urgent, earlyReminder)
+            (request.alarms, request.recurrence) = (alarms, recurrence)
+            (request.recurrenceUntil, request.recurrenceCount) = (repeatUntil, repeatCount)
+            (request.location, request.urls, request.tags) = (location.input, urls, tags)
+            request.subtasks = try subtasks.map(ReminderSubtaskDraft.parse)
+            request.imagePaths = images.map { WarmHostInvocation.resolvePath($0, host: host) }
+            (request.assign, request.messagingContact) = (assign, messagingContact)
+            request.placement = placement.spec.isSpecified ? placement.spec : nil
+            return try await service.create(request)
         }
     }
 
     struct Update: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Update an existing Reminder.")
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
+        var route: CommandRoute { .remindersWrite(self, execute) }
         @Argument(help: "Target Reminder UUID, URI, or hex prefix.") var id: String?
         @Option(help: "Exact open Reminder title when omitting ID.") var title: String?
         @Option(help: "New title.") var newTitle: String?
@@ -136,51 +136,62 @@ extension RemindersCLI {
         @Flag(help: "Clear shared-list assignment.") var unassign = false
         @Option(help: "Set When Messaging contact or Handle.") var messagingContact: String?
         @Flag(help: "Clear When Messaging trigger.") var clearMessagingContact = false
-        @Flag(help: "Preview without saving.") var dryRun = false
 
         func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
-            let resolvedImages = images.map { WarmHostInvocation.resolvePath($0, host: host) }
-            return try await service.update(ReminderUpdateRequest(
-                targetId: id, matchTitle: title, list: list, account: account, newTitle: newTitle, notes: notes,
-                clearNotes: clearNotes, due: due, clearDue: clearDue, start: start, clearStart: clearStart,
-                priority: priority, flagged: flagged, urgent: urgent, earlyReminder: earlyReminder, alarms: alarms,
-                clearAlarms: clearAlarms, recurrence: recurrence, recurrenceUntil: repeatUntil,
-                recurrenceCount: repeatCount, clearRecurrence: clearRepeat, location: location.input,
-                clearLocation: clearLocation, section: section, clearSection: noSection, parentId: parentId,
-                promoteToTopLevel: topLevel, addURLs: urls, replaceURLs: setURLs.isEmpty ? nil : setURLs,
-                clearURLs: clearUrls, addTags: tags, replaceTags: setTags.isEmpty ? nil : setTags,
-                removeTags: removeTags, clearTags: clearTags,
-                subtasks: try subtasks.map(ReminderSubtaskDraft.parse), imagePaths: resolvedImages,
-                assign: assign, unassign: unassign, messagingContact: messagingContact,
-                clearMessagingContact: clearMessagingContact, dryRun: dryRun
-            ))
+            var request = ReminderUpdateRequest()
+            (request.targetId, request.matchTitle, request.list, request.account) = (id, title, list, account)
+            (request.newTitle, request.notes, request.clearNotes) = (newTitle, notes, clearNotes)
+            (request.priority, request.flagged, request.urgent) = (priority, flagged, urgent)
+            (request.section, request.clearSection) = (section, noSection)
+            (request.parentId, request.promoteToTopLevel) = (parentId, topLevel)
+            (request.assign, request.unassign) = (assign, unassign)
+            (request.messagingContact, request.clearMessagingContact) = (messagingContact, clearMessagingContact)
+            applySchedule(to: &request)
+            applyLinksAndTags(to: &request)
+            request.subtasks = try subtasks.map(ReminderSubtaskDraft.parse)
+            request.imagePaths = images.map { WarmHostInvocation.resolvePath($0, host: host) }
+            return try await service.update(request)
+        }
+
+        private func applySchedule(to request: inout ReminderUpdateRequest) {
+            (request.due, request.clearDue) = (due, clearDue)
+            (request.start, request.clearStart) = (start, clearStart)
+            (request.earlyReminder, request.alarms, request.clearAlarms) = (earlyReminder, alarms, clearAlarms)
+            (request.recurrence, request.clearRecurrence) = (recurrence, clearRepeat)
+            (request.recurrenceUntil, request.recurrenceCount) = (repeatUntil, repeatCount)
+            (request.location, request.clearLocation) = (location.input, clearLocation)
+        }
+
+        private func applyLinksAndTags(to request: inout ReminderUpdateRequest) {
+            (request.addURLs, request.clearURLs) = (urls, clearUrls)
+            request.replaceURLs = setURLs.isEmpty ? nil : setURLs
+            (request.addTags, request.removeTags, request.clearTags) = (tags, removeTags, clearTags)
+            request.replaceTags = setTags.isEmpty ? nil : setTags
         }
     }
 
     struct Complete: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Mark one or more Reminders completed.")
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
+        var route: CommandRoute { .remindersWrite(self, execute) }
         @Argument(help: "Target Reminder IDs.") var ids: [String] = []
         @Option(help: "Exact open Reminder title when omitting IDs.") var title: String?
         @Option(help: "Scope --title lookup to this Reminder List.") var list: String?
-        @Flag(help: "Preview without saving.") var dryRun = false
         func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
-            try await service.setCompleted(targets: ids, matchTitle: title, list: list, completed: true, dryRun: dryRun)
+            try await service.setCompleted(targets: ids, matchTitle: title, list: list, completed: true)
         }
     }
 
     struct Uncomplete: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Reopen one or more completed Reminders.")
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
+        var route: CommandRoute { .remindersWrite(self, execute) }
         @Argument(help: "Target Reminder IDs.") var ids: [String] = []
         @Option(help: "Exact Reminder title when omitting IDs.") var title: String?
         @Option(help: "Scope --title lookup to this Reminder List.") var list: String?
-        @Flag(help: "Preview without saving.") var dryRun = false
         func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
             try await service.setCompleted(
-                targets: ids, matchTitle: title, list: list, completed: false, dryRun: dryRun
+                targets: ids, matchTitle: title, list: list, completed: false
             )
         }
     }
@@ -188,13 +199,12 @@ extension RemindersCLI {
     struct Delete: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Delete one or more Reminders.")
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .remindersWrite(self, dryRun: dryRun, execute) }
+        var route: CommandRoute { .remindersWrite(self, execute) }
         @Argument(help: "Target Reminder IDs.") var ids: [String] = []
         @Option(help: "Exact open Reminder title when omitting IDs.") var title: String?
         @Option(help: "Scope --title lookup to this Reminder List.") var list: String?
-        @Flag(help: "Preview without deleting.") var dryRun = false
         func execute(_ service: RemindersWriteService, host: WarmHostInvocation?) async throws -> RemindersWritePage {
-            try await service.delete(targets: ids, matchTitle: title, list: list, dryRun: dryRun)
+            try await service.delete(targets: ids, matchTitle: title, list: list)
         }
     }
 }

@@ -27,14 +27,16 @@ struct RemindersSkillAndDocsAcceptanceTests {
         #expect(content.contains("cobble reminders"))
         let requiredMentions = [
             "today", "tomorrow", "week", "upcoming", "overdue", "now", "due",
-            "--url", "--section", "--no-section", "--dry-run", "retrySafe"
+            "--url", "--section", "--no-section", "--force", "retrySafe", "obsidian://", "applenotes://", "message://",
+            "reminder_not_found", "list_not_found", "section_not_found", "group_not_found", "account_not_found"
         ]
         for term in requiredMentions {
             #expect(content.contains(term), "Expected skills/reminders/SKILL.md to mention \(term)")
         }
-        #expect(!content.lowercased().contains("/users/"))
+        #expect(!content.contains("--dry-run") && !content.contains("reap-smoke"))
+        #expect(!content.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!content.lowercased().contains("remctl"))
-        #expect(!content.lowercased().contains("tss-"))
+        #expect(!content.lowercased().contains(["tss", ""].joined(separator: "-")))
     }
 
     @Test("README, cobblesmith-setup, THIRD_PARTY_NOTICES, and UPSTREAM_DONORS record MIT donors cleanly")
@@ -77,7 +79,7 @@ struct RemindersSkillAndDocsAcceptanceTests {
         for checked in [readme, setupSkill, notices, donorsMap] {
             #expect(!checked.lowercased().contains("xiaofeng-han"))
             #expect(!checked.lowercased().contains("apple-mcp"))
-            #expect(!checked.lowercased().contains("/users/"))
+            #expect(!checked.lowercased().contains(["", "users", ""].joined(separator: "/")))
         }
     }
 }

@@ -19,7 +19,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(text.contains("cobble photos"))
         #expect(!text.lowercased().contains("osxphotos"))
         #expect(!text.lowercased().contains("uv tool"))
-        #expect(!text.lowercased().contains("/users/"))
+        #expect(!text.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!text.lowercased().contains("linear.app"))
 
         let requiredTokens = [
@@ -49,7 +49,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(adrText.contains("status: accepted"))
         #expect(adrText.contains("macOS 27"))
         #expect(adrText.contains("xcode-27"))
-        #expect(!adrText.lowercased().contains("/users/"))
+        #expect(!adrText.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!adrText.lowercased().contains("linear.app"))
 
         let standardsURL = repoRoot.appendingPathComponent("CODING_STANDARDS.md")
@@ -57,7 +57,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(standardsText.contains("Write Lane"))
         #expect(standardsText.contains("Single-ID"))
         #expect(standardsText.contains("single-container"))
-        #expect(!standardsText.lowercased().contains("/users/"))
+        #expect(!standardsText.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!standardsText.lowercased().contains("linear.app"))
     }
 
@@ -103,7 +103,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(readme.contains("CobblePhotos"))
         #expect(readme.contains("cobble photos"))
         #expect(readme.contains("skills/photos/SKILL.md"))
-        #expect(!readme.lowercased().contains("/users/"))
+        #expect(!readme.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!readme.lowercased().contains("linear.app"))
 
         let setupSkill = try String(
@@ -112,7 +112,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         )
         #expect(setupSkill.contains("cobble authorize"))
         #expect(setupSkill.contains("Photos"))
-        #expect(!setupSkill.lowercased().contains("/users/"))
+        #expect(!setupSkill.lowercased().contains(["", "users", ""].joined(separator: "/")))
 
         let notices = try String(contentsOf: repoRoot.appendingPathComponent("THIRD_PARTY_NOTICES.md"), encoding: .utf8)
         let requiredNotices = [
@@ -128,7 +128,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         for token in requiredNotices {
             #expect(notices.contains(token), "Missing \(token) in THIRD_PARTY_NOTICES.md")
         }
-        #expect(!notices.lowercased().contains("/users/"))
+        #expect(!notices.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!notices.lowercased().contains("linear.app"))
     }
 

@@ -31,21 +31,9 @@ final class RemindersSQLiteDatabase {
     }
 
     @discardableResult
-    func query(_ sql: String, bindings: [SmithSQLiteValue] = []) throws -> [RemindersSQLiteRow] {
+    func query(_ sql: String, bindings: [SmithSQLiteValue] = []) throws -> [SmithSQLiteRow] {
         trace?(sql)
-        return try connection.query(sql, bindings: bindings) { row in
-            var values: [String: RemindersSQLiteValue] = [:]
-            for (index, name) in row.columnNames.enumerated() {
-                switch row.value(at: index) {
-                case .null: values[name] = nil
-                case let .integer(number): values[name] = .integer(number)
-                case let .real(number): values[name] = .real(number)
-                case let .text(text): values[name] = .text(text)
-                case let .blob(bytes): values[name] = .blob(bytes)
-                }
-            }
-            return RemindersSQLiteRow(values: values)
-        }
+        return try connection.query(sql, bindings: bindings) { $0 }
     }
 
     func columns(_ table: String) throws -> Set<String> {
@@ -56,7 +44,7 @@ final class RemindersSQLiteDatabase {
     func rows(
         _ table: String, fields: [String], filter: String? = nil, bindings: [SmithSQLiteValue] = [],
         orderBy: [String] = ["Z_PK"], required: Bool = false
-    ) throws -> [RemindersSQLiteRow] {
+    ) throws -> [SmithSQLiteRow] {
         let available = try columns(table)
         guard !available.isEmpty else {
             if required { throw Self.failure(Self.schemaStatus) }
@@ -81,7 +69,7 @@ final class RemindersSQLiteDatabase {
     func entityIDs() throws -> [Int64: String] {
         var entities: [Int64: String] = [:]
         for row in try query("SELECT Z_ENT, Z_NAME FROM Z_PRIMARYKEY") {
-            if let identifier = row.integer("Z_ENT") { entities[identifier] = row.text("Z_NAME") }
+            if let identifier = row.int64("Z_ENT") { entities[identifier] = row.string("Z_NAME") }
         }
         return entities
     }
@@ -108,54 +96,22 @@ final class RemindersSQLiteDatabase {
     }
 }
 
-enum RemindersSQLiteValue {
-    case integer(Int64)
-    case real(Double)
-    case text(String)
-    case blob(Data)
-}
-
-struct RemindersSQLiteRow {
-    let values: [String: RemindersSQLiteValue]
-
-    var key: Int64? { integer("Z_PK") }
-    var entityID: Int64? { integer("Z_ENT") }
+/// Reminders-specific accessors over the typed `SmithSQLiteRow`.
+extension SmithSQLiteRow {
+    var key: Int64? { int64("Z_PK") }
+    var entityID: Int64? { int64("Z_ENT") }
     var uuid: String? { uuid("ZCKIDENTIFIER") }
 
     func uuid(_ column: String) -> String? {
-        text(column).flatMap(RemindersIdentifier.normalizeUUID)
+        string(column).flatMap(RemindersIdentifier.normalizeUUID)
     }
 
-    func text(_ column: String) -> String? {
-        guard case let .text(value) = values[column] else { return nil }
-        return value
-    }
-
-    func integer(_ column: String) -> Int64? {
-        guard case let .integer(value) = values[column] else { return nil }
-        return value
-    }
-
-    func number(_ column: String) -> Double? {
-        switch values[column] {
-        case let .integer(value): Double(value)
-        case let .real(value): value
-        default: nil
-        }
-    }
-
+    /// True only for a nonzero integer column.
     func flag(_ column: String) -> Bool {
-        (integer(column) ?? 0) != 0
+        (int64(column) ?? 0) != 0
     }
 
-    func data(_ column: String) -> Data? {
-        switch values[column] {
-        case let .blob(value): value
-        case let .text(value): Data(value.utf8)
-        default: nil
-        }
-    }
-
+    /// Decodes JSON stored as either a blob or text.
     func json<Value: Decodable>(_ column: String, as type: Value.Type) -> Value? {
         data(column).flatMap { try? JSONDecoder().decode(type, from: $0) }
     }

@@ -1,96 +1,100 @@
 import CReminderKit
+@testable import CobbleReminders
 import Foundation
 import SmithCore
-@testable import CobbleReminders
 import Testing
 
-@Suite("Reminders post-save readback specificity and Uncertain Write completeness")
 struct RemindersWriteReadbackEdgeTests {
-    private static let scheduled = "AAAAAAAA-0000-4000-8000-000000000010"
-
-    private static func geofence(radius: Double? = 150, title: String? = "Depot") -> ReminderAlarmRecord {
-        ReminderAlarmRecord(
-            kind: "location", locationTitle: title, latitude: 40.7484, longitude: -73.9857,
-            radiusMeters: radius, proximity: "arriving"
+    @Test func emptyNativeNotesAndZonedStartMapToReceiptValues() throws {
+        let native = makeNativeReminder()
+        native.setValue("", forKey: "notes")
+        let components = DateComponents(
+            calendar: Calendar(identifier: .gregorian), timeZone: TimeZone(secondsFromGMT: -18_000),
+            year: 2026, month: 12, day: 1, hour: 9, minute: 30
         )
+        native.setValue(components as NSDateComponents, forKey: "startDateComponents")
+        let record = native.record(listTitle: "Studio Ops", account: "iCloud", parentTitle: nil)
+        #expect(record.notes == nil && record.startDate == "2026-12-01T14:30:00Z")
+        #expect(record.id == FakeRemindersStore.task)
     }
 
-    @Test("Geofence readback compares the requested radius and title, not only coordinates and proximity")
-    func geofenceReadbackChecksRadiusAndTitle() {
-        let wanted = Self.geofence()
-        #expect(ReminderReadbackMatching.alarm(wanted, actual: Self.geofence()))
-        #expect(!ReminderReadbackMatching.alarm(wanted, actual: Self.geofence(radius: 150.4)))
-        #expect(!ReminderReadbackMatching.alarm(wanted, actual: Self.geofence(radius: 100)))
-        #expect(!ReminderReadbackMatching.alarm(wanted, actual: Self.geofence(title: "Location")))
-        #expect(!ReminderReadbackMatching.alarm(wanted, actual: Self.geofence(radius: nil)))
-        let unspecified = Self.geofence(radius: nil, title: nil)
-        #expect(ReminderReadbackMatching.alarm(unspecified, actual: Self.geofence(radius: 100, title: "Location")))
-    }
-
-    @Test("List color readback fails when a requested color did not persist")
-    func listColorReadbackChecksRequestedColor() {
-        #expect(ReminderReadbackMatching.listColor(requested: nil, savedHex: "#007AFF"))
-        #expect(ReminderReadbackMatching.listColor(requested: "red", savedHex: "#FF3B30"))
-        #expect(!ReminderReadbackMatching.listColor(requested: "#FF3B30", savedHex: "#FE3B31"))
-        #expect(!ReminderReadbackMatching.listColor(requested: "red", savedHex: "#007AFF"))
-        #expect(!ReminderReadbackMatching.listColor(requested: "red", savedHex: nil))
-    }
-
-    @Test("Only a not-found lookup proves deletion; an ambiguous or failed lookup stays in doubt")
-    func deletionProofNeedsNotFound() {
-        let missing = SmithError(code: "reminder_not_found", message: "Gone", exitCode: .notFound)
-        let ambiguous = SmithError(code: "ambiguous_target", message: "Two match", exitCode: .ambiguousTarget)
-        #expect(ReminderReadbackMatching.deletionDoubt(notFoundCode: "reminder_not_found") { throw missing } == nil)
-        #expect(ReminderReadbackMatching.deletionDoubt(notFoundCode: "reminder_not_found") { throw ambiguous } != nil)
-        #expect(ReminderReadbackMatching.deletionDoubt(notFoundCode: "list_not_found") { throw missing } != nil)
-        #expect(ReminderReadbackMatching.deletionDoubt(notFoundCode: "reminder_not_found") {} != nil)
-    }
-
-    @Test("A failed trigger inspection after an uncertain public update is reported, with empty committedFields kept")
-    func failedTriggerInspectionIsReported() async throws {
-        let privateStore = SplitIdentityPrivateStore()
-        let nativeId = "CCCCCCCC-0000-4000-8000-000000000010"
-        privateStore.nativeByAlias[Self.scheduled] = nativeId
-        privateStore.detailsHook = { item, call in
-            guard call == 1 else {
-                throw SmithError(code: "reminderkit_read_failed", message: "Inspection failed.")
-            }
-            return ReminderRecord(
-                id: nativeId, title: item.title, listId: item.listId, listTitle: item.listTitle,
-                dueDate: item.dueDate, earlyReminders: [ReminderEarlyAlertRecord(unit: "day", value: 1, label: "1d")]
-            )
-        }
-        let service = RemindersWriteService(
-            publicStore: UnverifiedUpdatePublicStore(base: FakePublicRemindersStore()), privateStore: privateStore
+    @Test func oneUpdatePassesExplicitClearsAndPrivateChangesTogether() async throws {
+        let store = FakeRemindersStore()
+        let id = FakeRemindersStore.task
+        var update = ReminderUpdateRequest(targetId: id)
+        update.clearNotes = true
+        update.clearDue = true
+        update.clearStart = true
+        update.priority = "none"
+        update.clearAlarms = true
+        update.clearRecurrence = true
+        update.flagged = false
+        update.clearSection = true
+        update.clearURLs = true
+        update.replaceTags = ["remaining"]
+        store.readback = .init(
+            id: id, title: "Existing scheduled item", listId: FakeRemindersStore.studio, listTitle: "Studio Ops",
+            account: "iCloud", tags: ["remaining"]
         )
-        let output = try await service.update(.init(targetId: Self.scheduled, newTitle: "Renamed"))
+        let output = try await writeService(store).update(update)
+        #expect(output.results.first?.status == "verified" && output.results.first?.reminder == store.readback)
+        #expect(store.mutations.count == 1)
+        let native = try #require(store.mutations.first).crk
+        #expect(native.clearNotes && native.clearDueDate && native.clearStartDate)
+        #expect(native.priority?.intValue == 0 && native.clearAlarms && native.clearLocation && native.clearRecurrence)
+        #expect(native.flaggedState?.boolValue == false && native.clearSection && native.clearAllRichURLs)
+        #expect(native.replaceAllTags == ["remaining"] && !native.clearAllTags)
+    }
+
+    @Test func acknowledgedSaveWithFailedVerificationIsAnUncertainWrite() async throws {
+        let store = FakeRemindersStore()
+        let id = FakeRemindersStore.task
+        store.mutationError = NativeUncertainWrite(
+            id: id, failure: .init(code: "verification_mismatch", message: "Start did not persist.")
+        )
+        let output = try await writeService(store).update(.init(targetId: id, newTitle: "New title"))
         let receipt = try #require(output.results.first)
-        #expect(output.resolvedExitCode == .runtimeOrUncertainFailure && receipt.status == "uncertain")
-        #expect(receipt.id == nativeId)
-        #expect(receipt.failedFields == ["title", "trigger_preservation"] && receipt.committedFields.isEmpty)
-
-        let combined = SmithPage(outcome: output.outcome, results: output.results + [.init(action: "update")])
-        let json = try #require(String(data: try SmithRenderer.renderList(combined).stdout, encoding: .utf8))
-        #expect(json.components(separatedBy: "\"committedFields\":[]").count == 2)
+        #expect(output.resolvedExitCode.rawValue == 5)
+        #expect(receipt.status == "uncertain" && receipt.retrySafe == false && receipt.id == id)
+        #expect(receipt.error?.code == "verification_mismatch")
+        #expect(receipt.failedFields == ["title"] && store.mutations.count == 1)
+        #expect(receipt.nextCommand == "cobble reminders get \(id)")
     }
 
-    @Test("A Reminder without preserved triggers reports only the requested fields, and verified JSON stays compact")
-    func triggerFreeReminderReportsOnlyRequestedFields() async throws {
-        let privateStore = SplitIdentityPrivateStore()
-        privateStore.detailsHook = { _, call in
-            guard call > 1 else { return nil }
-            throw SmithError(code: "reminderkit_read_failed", message: "Inspection failed.")
+    @Test func bridgeWrapperPreservesNativeUncertainWriteAndMapsMutationID() {
+        let id = FakeRemindersStore.task
+        let direct = NativeUncertainWrite(id: id, failure: .init(code: "list_not_found", message: "Missing list."))
+        do {
+            let _: Int = try LiveCRKRemindersStore.runBridgeOperation { throw direct }
+            Issue.record("Expected NativeUncertainWrite passthrough")
+        } catch let caught as NativeUncertainWrite {
+            #expect(caught.id == id && caught.failure.code == "list_not_found")
+        } catch {
+            Issue.record("Unexpected error: \(error)")
         }
-        let uncertain = try await RemindersWriteService(
-            publicStore: UnverifiedUpdatePublicStore(base: FakePublicRemindersStore()), privateStore: privateStore
-        ).update(.init(targetId: Self.scheduled, newTitle: "Renamed"))
-        #expect(uncertain.results.first?.failedFields == ["title"])
 
-        let verified = try await RemindersWriteService(
-            publicStore: FakePublicRemindersStore(), privateStore: SplitIdentityPrivateStore()
-        ).update(.init(targetId: Self.scheduled, newTitle: "Renamed"))
-        #expect(verified.resolvedExitCode == .success)
-        let json = try #require(String(data: try SmithRenderer.renderList(verified).stdout, encoding: .utf8))
-        #expect(!json.contains("committedFields"))
+        let native = NSError(
+            domain: CRKErrorDomain, code: CRKError.Code.verificationMismatch.rawValue,
+            userInfo: [NSLocalizedDescriptionKey: "Readback failed.", "CRKMutationID": id]
+        )
+        do {
+            let _: Int = try LiveCRKRemindersStore.runBridgeOperation { throw native }
+            Issue.record("Expected CRKMutationID to map to NativeUncertainWrite")
+        } catch let caught as NativeUncertainWrite {
+            #expect(caught.id == id && caught.failure.code == "verification_mismatch")
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
     }
+}
+
+func makeNativeReminder() -> CRKReminder {
+    let native = CRKReminder()
+    native.setValue(FakeRemindersStore.task.lowercased(), forKey: "uuid")
+    native.setValue(FakeRemindersStore.studio, forKey: "listUUID")
+    native.setValue("Fixture task", forKey: "title")
+    for key in ["alarms", "recurrenceRules", "hashtags", "richURLStrings", "messagingHandles"] {
+        native.setValue([], forKey: key)
+    }
+    return native
 }

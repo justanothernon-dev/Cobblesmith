@@ -1,7 +1,7 @@
 import CReminderKit
 import Foundation
 import SmithCore
-import CobbleReminders
+@testable import CobbleReminders
 import Testing
 
 struct RemindersRuntimeBridgeUnitTests {
@@ -29,6 +29,7 @@ struct RemindersRuntimeBridgeUnitTests {
         }
     }
 
+    #if DEBUG
     @Test func classMethodSignatureAndUnknownClass() throws {
         try RemindersRuntimeBridge.verifySelector(
             "stringWithString:", onClass: "NSString", isClassMethod: true,
@@ -41,6 +42,7 @@ struct RemindersRuntimeBridgeUnitTests {
             #expect(error.code == "capability_unavailable")
         }
     }
+    #endif
 
     @Test func errorsAreTranslatedOnlyWithinTheBridgeDomain() {
         let capabilityErrors: [CRKError.Code] = [
@@ -48,7 +50,8 @@ struct RemindersRuntimeBridgeUnitTests {
         ]
         for code in capabilityErrors {
             let error = NSError(domain: CRKErrorDomain, code: code.rawValue)
-            #expect(RemindersRuntimeBridge.translateError(error).code == "capability_unavailable")
+            let translated = RemindersRuntimeBridge.translateError(error)
+            #expect(translated.code == "capability_unavailable" && translated.exitCode.rawValue == 5)
         }
         let errors: [(CRKError.Code, SmithExitCode)] = [
             (.objectNotFound, .notFound), (.preconditionFailed, .usageError),
@@ -63,6 +66,7 @@ struct RemindersRuntimeBridgeUnitTests {
         #expect(RemindersRuntimeBridge.translateError(unrelated).exitCode == .runtimeOrUncertainFailure)
     }
 
+    #if DEBUG
     @Test func exceptionPreservesNameAndReason() {
         do {
             try RemindersRuntimeBridge.simulateException(name: "FixtureException", reason: "Fixture reason")
@@ -73,4 +77,60 @@ struct RemindersRuntimeBridgeUnitTests {
             Issue.record("Unexpected error type")
         }
     }
+    #endif
 }
+
+extension RemindersRuntimeBridgeUnitTests {
+    #if DEBUG
+    @Test func nativeAlarmMutationDispatchesDoubleArgumentsAndReturnsAndPreservesOtherAlarms() throws {
+        let absolute = ReminderAlarmRecord(kind: "absolute", absoluteDate: "2026-12-01T15:00:00Z")
+        let relative = ReminderAlarmRecord(kind: "relative", relativeOffsetSeconds: -900)
+        let place = ReminderAlarmRecord(
+            kind: "location", locationTitle: "Depot", latitude: 40.751, longitude: -73.982, radiusMeters: 125.5,
+            proximity: "leaving"
+        )
+        let input = [absolute, relative, place].compactMap(\.crk)
+        let target = FakeRemindersStore.studio
+        var clear = ReminderMutationSpec(listId: target)
+        clear.clearLocation = true
+        let remaining = try CRKReminderBridge.testMutatedAlarms(input, mutation: clear.crk)
+            .compactMap(CRKReminder.alarm)
+        #expect(remaining == [absolute, relative])
+
+        var edit = ReminderMutationSpec(listId: target)
+        let replacement = ReminderAlarmRecord(kind: "absolute", absoluteDate: "2026-12-02T15:00:00Z")
+        edit.replaceDateAlarms = [relative, replacement]
+        let updated = try CRKReminderBridge.testMutatedAlarms(input, mutation: edit.crk)
+            .compactMap(CRKReminder.alarm)
+        #expect(updated == [place, relative, replacement])
+    }
+
+    @Test func cleanNativeSaveRejectionPreservesCauseWithoutAnAcknowledgement() async throws {
+        let native = try #require(#expect(throws: (any Error).self) {
+            try CRKReminderBridge.testSaveRequest(RejectingReminderSave())
+        }) as NSError
+        let cause = try #require(native.userInfo[NSUnderlyingErrorKey] as? NSError)
+        #expect(cause.domain == "FixtureReminderKit" && cause.code == 42)
+        #expect(native.userInfo["CRKMutationID"] == nil && native.userInfo["CRKSaveAcknowledged"] == nil)
+        let store = FakeRemindersStore()
+        store.mutationError = RemindersRuntimeBridge.translateError(native)
+        let error = await #expect(throws: SmithError.self) {
+            _ = try await writeService(store).move(.init(targetId: FakeRemindersStore.task, toList: "Errands"))
+        }
+        #expect(error?.code == "save_failed" && error?.exitCode.rawValue == 5)
+        #expect(error?.message.contains("FixtureReminderKit (42)") == true)
+        #expect(store.mutations.count == 1)
+    }
+    #endif
+}
+
+#if DEBUG
+private final class RejectingReminderSave: NSObject {
+    @objc func saveSynchronouslyWithError(_ error: AutoreleasingUnsafeMutablePointer<NSError?>?) -> Bool {
+        error?.pointee = NSError(
+            domain: "FixtureReminderKit", code: 42, userInfo: [NSLocalizedDescriptionKey: "The move was rejected."]
+        )
+        return false
+    }
+}
+#endif
