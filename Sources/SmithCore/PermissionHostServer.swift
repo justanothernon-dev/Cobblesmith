@@ -270,7 +270,7 @@ private extension PermissionHostServer {
             dispose()
         } else if phase == .serving, idlePendingAfterHandshake {
             idlePendingAfterHandshake = false
-            armIdle()
+            if hasActiveBackgroundWork() { armIdle() } else { dispose() }
         }
     }
 

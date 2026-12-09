@@ -11,13 +11,13 @@ public struct CalendarService: Sendable {
     private let now: @Sendable () -> Date
 
     public init(
-        store: any CalendarStore = LiveEventKitCalendarStore(),
+        store: (any CalendarStore)? = nil,
         contactResolver: ContactResolver = ContactResolver(),
         config: CobbleCalendarConfig? = nil,
         timeZone: TimeZone = .current,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
-        self.store = store
+        self.store = store ?? LiveEventKitCalendarStore(timeZone: timeZone)
         self.contactResolver = contactResolver
         self.config = config
         self.timeZone = timeZone

@@ -233,7 +233,7 @@ extension SearchHostSources {
             let date = now.addingTimeInterval(Double(years * 365 * 86_400))
             return Self.isoString(epochSeconds: Int64(date.timeIntervalSince1970))
         }
-        var events: [JSONValue] = []
+        var documents: [SemanticSourceDocument] = []
         var seen = Set<String>()
         var incomplete = false
         for (from, end) in zip(bounds, bounds.dropFirst()) {
@@ -242,12 +242,14 @@ extension SearchHostSources {
             ])
             incomplete = incomplete || (page.calendarsSkipped?.isEmpty == false) || (page.warnings?.isEmpty == false)
             // An Event that spans the split is returned by both reads.
-            events += page.results.filter { event in event["id"]?.text.map { seen.insert($0).inserted } ?? false }
+            for event in page.results where event["id"]?.text.map({ seen.insert($0).inserted }) == true {
+                documents += Self.calendarDocuments(event)
+            }
         }
-        let documents = events.flatMap(Self.calendarDocuments)
+        let finalizedDocuments = documents
         let active = seen
         return SemanticSlicePlan(
-            streamPages: { consume in try await consume(documents) },
+            streamPages: { consume in try await consume(finalizedDocuments) },
             activeSourceIDs: incomplete ? nil : { @Sendable in active }
         )
     }

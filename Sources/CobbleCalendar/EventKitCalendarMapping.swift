@@ -23,7 +23,11 @@ func colorHex(_ color: CGColor?) -> String? {
     return String(format: "#%02X%02X%02X", rgb[0], rgb[1], rgb[2])
 }
 
-func eventRecord(_ event: EKEvent, includeDetails: Bool = true) throws -> CalendarEventRecord {
+func eventRecord(
+    _ event: EKEvent,
+    includeDetails: Bool = true,
+    calendar civilCalendar: Calendar = Calendar.autoupdatingCurrent
+) throws -> CalendarEventRecord {
     guard let id = event.eventIdentifier, let start = event.startDate, let end = event.endDate,
           let calendar = event.calendar, let source = calendar.source else {
         throw SmithError(
@@ -33,10 +37,8 @@ func eventRecord(_ event: EKEvent, includeDetails: Bool = true) throws -> Calend
         )
     }
     let recurring = event.hasRecurrenceRules || event.isDetached
-    var local = Calendar(identifier: .gregorian)
-    local.timeZone = .current
     let normalizedEnd = event.isAllDay
-        ? CalendarCivilDayCodec.exclusiveEnd(fromEventKitEnd: end, start: start, calendar: local) : end
+        ? CalendarCivilDayCodec.exclusiveEnd(fromEventKitEnd: end, start: start, calendar: civilCalendar) : end
     return CalendarEventRecord(
         eventIdentifier: id, externalIdentifier: event.calendarItemExternalIdentifier, title: event.title ?? "",
         startDate: start, endDate: normalizedEnd, occurrenceDate: recurring ? event.occurrenceDate : nil,

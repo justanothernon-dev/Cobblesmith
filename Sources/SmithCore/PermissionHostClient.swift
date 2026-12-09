@@ -192,6 +192,13 @@ public struct PermissionHostClient: Sendable {
             do {
                 try peer.send(request)
                 frame = try receive(peer)
+            } catch let error as POSIXError where error.code == .EMSGSIZE {
+                throw SmithError(
+                    code: "permission_host_frame_too_large",
+                    message: "Request exceeded the \(PermissionHostSocket.maxFrameBytes)-byte host frame limit.",
+                    exitCode: .usageError,
+                    retrySafe: false
+                )
             } catch where request.lane.isSerializedWrite {
                 throw SmithError(code: "uncertain_write", message: "Lost the Permission Host Write Receipt.",
                                   exitCode: .runtimeOrUncertainFailure, retrySafe: false)

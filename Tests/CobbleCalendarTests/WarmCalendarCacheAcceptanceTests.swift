@@ -21,8 +21,10 @@ struct WarmCalendarCacheAcceptanceTests {
 
         center.post(name: .EKEventStoreChanged, object: nil)
         #expect(eventStore.resetCount == 0)
+        eventStore.publishUpdatedTitle("Updated Standup")
         #expect(use() == first)
         #expect(eventStore.resetCount == 1)
+        #expect(store.withEventStore { ($0 as? CountingEventStore)?.visibleTitle } == "Updated Standup")
         _ = use()
         #expect(eventStore.resetCount == 1)
 
@@ -71,11 +73,20 @@ struct WarmCalendarCacheAcceptanceTests {
 
 private final class CountingEventStore: EKEventStore, @unchecked Sendable {
     private let resets = Mutex(0)
+    private let cachedTitle = Mutex("Initial Standup")
+    private let backingTitle = Mutex("Initial Standup")
 
     var resetCount: Int { resets.withLock { $0 } }
+    var visibleTitle: String { cachedTitle.withLock { $0 } }
+
+    func publishUpdatedTitle(_ title: String) {
+        backingTitle.withLock { $0 = title }
+    }
 
     override func reset() {
         resets.withLock { $0 += 1 }
+        let latest = backingTitle.withLock { $0 }
+        cachedTitle.withLock { $0 = latest }
         super.reset()
     }
 }

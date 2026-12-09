@@ -293,6 +293,9 @@ struct ForeignPhoneNumberIsolationUnitTests {
         let unparsedForeign = usNormalizer.phone("+44 415 555 0101")
         #expect(unparsedForeign.indexKeys == [.phone("+44 415 555 0101")])
         #expect(unparsedForeign.fallbackKey == nil)
+        let iddForeign = usNormalizer.phone("011 44 415 555 0101")
+        #expect(iddForeign.indexKeys == [.phone("011 44 415 555 0101")])
+        #expect(iddForeign.fallbackKey == nil)
 
         let domestic = usNormalizer.phone("+1 (415) 555-0142")
         #expect(domestic.normalized == "+14155550142")

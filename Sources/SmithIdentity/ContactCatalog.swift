@@ -172,11 +172,21 @@ final class ContactHandleNormalizer {
     /// A number whose country code differs from the default region's matches only on its exact E.164 key,
     /// so a foreign Handle and a domestic Contact Card sharing their trailing 10 digits never collide.
     private func isForeignNumber(parsed: PhoneNumber?, normalized: String, digits: String) -> Bool {
-        guard let homeCode = utility?.countryCode(for: defaultRegion) else { return false }
+        guard let utility, let homeCode = utility.countryCode(for: defaultRegion) else { return false }
         if let parsed {
             return parsed.countryCode != homeCode
         }
-        return normalized.hasPrefix("+") && !digits.hasPrefix(String(homeCode))
+        let homePrefix = String(homeCode)
+        if normalized.hasPrefix("+") {
+            return !digits.hasPrefix(homePrefix)
+        }
+        if let idd = utility.metadata(for: defaultRegion)?.internationalPrefix,
+           !idd.isEmpty,
+           let match = try? Regex("^(?:\(idd))").prefixMatch(in: digits) {
+            let afterIDD = digits[match.range.upperBound...]
+            return !afterIDD.isEmpty && !afterIDD.hasPrefix(homePrefix)
+        }
+        return false
     }
 }
 

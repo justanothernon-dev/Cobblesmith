@@ -160,7 +160,10 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         for root in roots.compactMap({ $0 }) {
             let resourceURL = root.appendingPathComponent(bundleName, isDirectory: true)
             guard let resourceBundle = Bundle(url: resourceURL),
-                  resourceBundle.url(forResource: "PhoneNumberMetadata", withExtension: "json") != nil else {
+                  let metadataURL = resourceBundle.url(forResource: "PhoneNumberMetadata", withExtension: "json"),
+                  let data = try? Data(contentsOf: metadataURL),
+                  !data.isEmpty,
+                  (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
                 continue
             }
             return resourceBundle
@@ -169,11 +172,7 @@ public struct LiveSystemEnvironment: SystemEnvironment {
     }
 
     package static func phoneNumberMetadataReady(in bundle: Bundle) -> Bool {
-        guard let resourceBundle = phoneNumberMetadataBundle(in: bundle),
-              let metadataURL = resourceBundle.url(forResource: "PhoneNumberMetadata", withExtension: "json"),
-              let data = try? Data(contentsOf: metadataURL),
-              !data.isEmpty,
-              (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
+        guard phoneNumberMetadataBundle(in: bundle) != nil else {
             return false
         }
         if let probe = PhoneNumberMetadataProbeRegistry.probe {

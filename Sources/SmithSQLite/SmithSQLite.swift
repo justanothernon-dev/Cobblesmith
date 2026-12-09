@@ -212,17 +212,11 @@ public enum SmithSQLiteDatabase {
 
         func run<T>(transactional: Bool, _ body: (SmithSQLiteConnection) throws -> T) throws -> T {
             defer { close() }
-            guard transactional else {
-                return try body(connection)
-            }
-            do {
-                let result = try body(connection)
+            let result = try body(connection)
+            if transactional {
                 try connection.commitIfActive()
-                return result
-            } catch {
-                connection.rollbackIfActive()
-                throw error
             }
+            return result
         }
 
         func close() {

@@ -11,14 +11,25 @@ public final class LiveEventKitCalendarStore: CalendarStore {
     private let needsReset = Mutex(false)
     private let notificationCenter: NotificationCenter
     private let makeEventStore: @Sendable () -> EKEventStore
+    let civilCalendar: Calendar
     nonisolated(unsafe) private var changeObserver: (any NSObjectProtocol)?
 
-    public convenience init(notificationCenter: NotificationCenter = .default) {
-        self.init(notificationCenter: notificationCenter, makeEventStore: { EKEventStore() })
+    public convenience init(
+        notificationCenter: NotificationCenter = .default,
+        timeZone: TimeZone = .current
+    ) {
+        self.init(notificationCenter: notificationCenter, timeZone: timeZone, makeEventStore: { EKEventStore() })
     }
 
-    init(notificationCenter: NotificationCenter, makeEventStore: @escaping @Sendable () -> EKEventStore) {
+    init(
+        notificationCenter: NotificationCenter,
+        timeZone: TimeZone = .current,
+        makeEventStore: @escaping @Sendable () -> EKEventStore
+    ) {
         self.notificationCenter = notificationCenter
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = timeZone
+        self.civilCalendar = gregorian
         self.makeEventStore = makeEventStore
         changeObserver = notificationCenter.addObserver(
             forName: .EKEventStoreChanged, object: nil, queue: nil
@@ -94,7 +105,7 @@ public final class LiveEventKitCalendarStore: CalendarStore {
                 return calendar
             }
             return try events(in: store, from: startDate, to: endDate, calendars: calendars).map {
-                try eventRecord($0, includeDetails: false)
+                try eventRecord($0, includeDetails: false, calendar: civilCalendar)
             }
         }
     }
@@ -102,7 +113,7 @@ public final class LiveEventKitCalendarStore: CalendarStore {
     public func fetchEventCandidates(eventIdentifier: String, occurrenceDate: Date?) throws -> [CalendarEventRecord] {
         try read { store in
             try eventCandidates(in: store, identifier: eventIdentifier, date: occurrenceDate).map {
-                try eventRecord($0, includeDetails: true)
+                try eventRecord($0, includeDetails: true, calendar: civilCalendar)
             }
         }
     }

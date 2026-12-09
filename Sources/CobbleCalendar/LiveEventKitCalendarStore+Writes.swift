@@ -76,7 +76,8 @@ extension LiveEventKitCalendarStore {
             candidates += eventCandidates(in: store, identifier: target.eventIdentifier, date: target.startDate)
         }
         // Revalidate the original snapshot before committing. A concurrently moved or changed Event needs review.
-        for candidate in candidates where try eventRecord(candidate).isSameSnapshot(as: target) {
+        for candidate in candidates {
+            guard try eventRecord(candidate, calendar: civilCalendar).isSameSnapshot(as: target) else { continue }
             _ = try writableCalendar(target.calendarId, in: store)
             return candidate
         }
@@ -99,7 +100,7 @@ extension LiveEventKitCalendarStore {
     ) throws -> CalendarEventRecord {
         try store.save(event, span: span, commit: true)
         do {
-            return try eventRecord(event)
+            return try eventRecord(event, calendar: civilCalendar)
         } catch {
             throw unverifiedCalendarWrite(action)
         }
