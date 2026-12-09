@@ -261,19 +261,14 @@ extension VoicemailService {
             query.add(clause, bindings)
         }
         if filter.unreadOnly { query.add("m.ZISREAD = 0") }
-        if let since = filter.since { query.add("m.ZDATECREATED >= ?", [.real(since.timeIntervalSinceReferenceDate)]) }
-        if let before = filter.before {
-            query.add("m.ZDATECREATED < ?", [.real(before.timeIntervalSinceReferenceDate)])
-        }
-        if let cursor = filter.cursor {
-            query.add("(COALESCE(m.ZDATECREATED, 0.0) < ? OR (COALESCE(m.ZDATECREATED, 0.0) = ? AND m.Z_PK < ?))",
-                      [.real(cursor.rawTimestamp), .real(cursor.rawTimestamp), .integer(cursor.rowPK)])
-        }
+        PhoneSQLHelpers.appendDateAndCursorClauses(
+            dateColumn: "m.ZDATECREATED", since: filter.since, before: filter.before, cursor: filter.cursor,
+            clauses: &query.clauses, bindings: &query.bindings
+        )
         if let sender {
             let (clause, bindings) = reader.senderClause(
                 keys: sender.handleKeys,
-                fallback: sender.fallbackNameOrHandleQuery,
-                includeAddressFallback: !sender.matchedContactCard
+                fallback: sender.matchedContactCard ? nil : sender.fallbackNameOrHandleQuery
             )
             query.add(clause, bindings)
         }
@@ -329,21 +324,18 @@ extension VoicemailService {
         )
     }
 
-    /// Line-1 `syncedAt` plus the `>24h ago` warning lead the warnings, matching `CallsService`.
+    /// Line-1 `storeModifiedAt` plus the `>24h ago` warning lead the warnings, matching `CallsService`.
     func page<Item>(
         _ items: [Item], nextCursor: String?, warnings: [String], stoppedEarly: Bool = false
     ) -> SmithPage<PhoneOutcomeExtras, Item> {
-        let freshness = SmithSQLiteWALStore.freshness(at: databaseURL)
-        let stale = freshness.isStale(threshold: VoicemailSchemaConstants.staleThresholdSeconds, now: now())
-        let syncedAt = stale ? freshness.latestModifiedAt : nil
-        let staleWarning = syncedAt.map {
-            ["Local voicemail store last modified at \($0.ISO8601Format()) (>24h ago); "
-                + "macOS updates this database asynchronously."]
+        let storeModifiedAt = PhoneStoreDiagnostics.staleModifiedAt(of: databaseURL, now: now())
+        let staleWarning = storeModifiedAt.map {
+            [PhoneStoreDiagnostics.staleWarning(store: "voicemail", modifiedAt: $0)]
         } ?? []
         let all = staleWarning + warnings
         return SmithPage(
             outcome: SmithOutcome(nextCursor: nextCursor, warnings: all.isEmpty ? nil : all),
-            extras: PhoneOutcomeExtras(syncedAt: syncedAt, stoppedEarly: stoppedEarly),
+            extras: PhoneOutcomeExtras(storeModifiedAt: storeModifiedAt, stoppedEarly: stoppedEarly),
             results: items
         )
     }

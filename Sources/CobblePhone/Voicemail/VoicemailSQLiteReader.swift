@@ -76,7 +76,7 @@ struct VoicemailSQLiteReader {
     }
 
     private func selectSQL(includeTranscript: Bool) -> String {
-        let fixed = "m.Z_PK, m.ZRECORDUUID, m.ZFROM, m.ZDATECREATED, m.ZDURATION, m.ZISREAD, m.ZFILETYPE"
+        let fixed = "m.Z_PK, m.ZRECORDUUID, m.ZFROM, m.ZDATECREATED, m.ZDURATION, m.ZFILETYPE"
         let optional = (VoicemailSchemaConstants.optionalColumns + ["ZPROVIDER", "ZMESSAGETYPE"]).map(column)
         let transcript = transcriptSQL
         let extras = [
@@ -129,9 +129,7 @@ struct VoicemailSQLiteReader {
     }
 
     /// Exact Handle-key match against `ZFROM`, plus an optional escaped LIKE when no Contacts entry matched.
-    func senderClause(
-        keys: [String], fallback: String?, includeAddressFallback: Bool = true
-    ) -> (String, [SmithSQLiteValue]) {
+    func senderClause(keys: [String], fallback: String?) -> (String, [SmithSQLiteValue]) {
         var parts: [String] = []
         var bindings: [SmithSQLiteValue] = []
         if !keys.isEmpty {
@@ -141,7 +139,7 @@ struct VoicemailSQLiteReader {
             parts.append("LOWER(TRIM(CAST(m.ZFROM AS TEXT))) IN (\(marks))")
             bindings += values + values
         }
-        if let fallback, includeAddressFallback {
+        if let fallback {
             parts.append("CAST(m.ZFROM AS TEXT) LIKE ? ESCAPE '\\'")
             bindings.append(.text("%" + CallsSQLiteReader.escapeLike(fallback) + "%"))
         }

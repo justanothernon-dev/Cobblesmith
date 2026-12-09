@@ -113,8 +113,9 @@ public struct CallsService: Sendable {
                 rows = try reader.rows(CallsQuery(clauses: ["\(trim) = ?"], bindings: [.text(trimmed)]), limit: 1)
             }
             if rows.isEmpty {
+                // `rows` orders newest first, so several case-folded matches resolve deterministically.
                 rows = try reader.rows(
-                    CallsQuery(clauses: ["UPPER(\(trim)) = ?"], bindings: [.text(trimmed.uppercased())]), limit: 1
+                    CallsQuery(clauses: ["UPPER(\(trim)) = UPPER(?)"], bindings: [.text(trimmed)]), limit: 1
                 )
             }
             return (rows, try reader.participants(for: rows.map(\.rowPK)))
@@ -147,17 +148,15 @@ extension CallsService {
             }
             query.add("c.ZREAD = 0")
         }
-        if let since = filter.since { query.add("c.ZDATE >= ?", [.real(since.timeIntervalSinceReferenceDate)]) }
-        if let before = filter.before { query.add("c.ZDATE < ?", [.real(before.timeIntervalSinceReferenceDate)]) }
-        if let cursor = filter.cursor {
-            query.add("(COALESCE(c.ZDATE, 0.0) < ? OR (COALESCE(c.ZDATE, 0.0) = ? AND c.Z_PK < ?))",
-                      [.real(cursor.rawTimestamp), .real(cursor.rawTimestamp), .integer(cursor.rowPK)])
-        }
+        PhoneSQLHelpers.appendDateAndCursorClauses(
+            dateColumn: "c.ZDATE", since: filter.since, before: filter.before, cursor: filter.cursor,
+            clauses: &query.clauses, bindings: &query.bindings
+        )
         if let contact {
             let (clause, bindings) = reader.contactClause(
                 keys: contact.handleKeys,
-                fallback: contact.fallbackNameOrHandleQuery,
-                includeAddressFallback: !contact.matchedContactCard
+                // A matched Contact Card filters by its Handles alone; caller-ID text is for unresolved queries.
+                fallback: contact.matchedContactCard ? nil : contact.fallbackNameOrHandleQuery
             )
             query.add(clause, bindings)
         }
@@ -228,16 +227,11 @@ extension CallsService {
             }
             return item(row, participants: participants, view: view)
         }
-        let freshness = SmithSQLiteWALStore.freshness(at: storeURL)
-        let stale = freshness.isStale(threshold: CallsSchemaConstants.staleThresholdSeconds, now: now())
-        let syncedAt = stale ? freshness.latestModifiedAt : nil
-        let warnings = syncedAt.map {
-            ["Local calls store last modified at \($0.ISO8601Format()) (>24h ago); "
-                + "macOS updates this database asynchronously."]
-        }
+        let storeModifiedAt = PhoneStoreDiagnostics.staleModifiedAt(of: storeURL, now: now())
+        let warnings = storeModifiedAt.map { [PhoneStoreDiagnostics.staleWarning(store: "calls", modifiedAt: $0)] }
         return SmithPage(
             outcome: SmithOutcome(nextCursor: nextCursor, warnings: warnings),
-            extras: PhoneOutcomeExtras(syncedAt: syncedAt),
+            extras: PhoneOutcomeExtras(storeModifiedAt: storeModifiedAt),
             results: items
         )
     }

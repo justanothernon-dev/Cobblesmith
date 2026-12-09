@@ -130,9 +130,7 @@ struct CallsSQLiteReader {
     }
 
     /// Exact Handle-key match against `ZADDRESS` and joined `ZHANDLE` values, plus an optional escaped LIKE.
-    func contactClause(
-        keys: [String], fallback: String?, includeAddressFallback: Bool = true
-    ) -> (String, [SmithSQLiteValue]) {
+    func contactClause(keys: [String], fallback: String?) -> (String, [SmithSQLiteValue]) {
         var parts: [String] = []
         var bindings: [SmithSQLiteValue] = []
         if !keys.isEmpty {
@@ -160,11 +158,8 @@ struct CallsSQLiteReader {
                 parts.append("c.ZNAME LIKE ? ESCAPE '\\'")
                 bindings.append(pattern)
             }
-            // Unique Contacts matches restrict Handle matching to that entry; raw address LIKE is fallback-only.
-            if includeAddressFallback {
-                parts.append("CAST(c.ZADDRESS AS TEXT) LIKE ? ESCAPE '\\'")
-                bindings.append(pattern)
-            }
+            parts.append("CAST(c.ZADDRESS AS TEXT) LIKE ? ESCAPE '\\'")
+            bindings.append(pattern)
         }
         return ("(" + (parts.isEmpty ? "0" : parts.joined(separator: " OR ")) + ")", bindings)
     }

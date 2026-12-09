@@ -5,9 +5,8 @@ import Foundation
 /// Observed `(ZCALLTYPE, ZSERVICE_PROVIDER, ZCALL_CATEGORY)` tuples on macOS 27:
 /// `(1, "com.apple.Telephony", 1)` telephony audio, `(16, "com.apple.FaceTime", 1)` FaceTime Audio, and
 /// `(8, "com.apple.FaceTime", 2)` FaceTime Video. `ZCALLDBPROPERTIES` holds only timer columns (no iCloud
-/// sync timestamp), so freshness uses `max(mtime(db), mtime(wal))` against `staleThresholdSeconds`.
+/// sync timestamp), so freshness uses `max(mtime(db), mtime(wal))`.
 public enum CallsSchemaConstants {
-    public static let staleThresholdSeconds: TimeInterval = 86_400
     public static let defaultLimit = 25
     public static let maxLimit = 200
 
@@ -20,13 +19,6 @@ public enum CallsSchemaConstants {
     /// Columns every supported `ZCALLRECORD` carries; a missing one is `calls_schema_unsupported`.
     public static let requiredColumns: [String] = [
         "Z_PK", "ZUNIQUE_ID", "ZDATE", "ZDURATION", "ZORIGINATED", "ZANSWERED", "ZADDRESS", "ZSERVICE_PROVIDER"
-    ]
-
-    /// Columns that degrade to `nil` when absent (or `unsupported_filter` when explicitly filtered).
-    public static let optionalColumns: [String] = [
-        "ZREAD", "ZHASMESSAGE", "ZCALLTYPE", "ZCALL_CATEGORY", "ZNAME", "ZISO_COUNTRY_CODE", "ZLOCATION",
-        "ZORIGINATINGDEVICENAME", "ZJUNKCONFIDENCE", "ZFILTERED_OUT_REASON", "ZBLOCKEDBYEXTENSIONNAME",
-        "ZBLOCKEDBYEXTENSION", "ZDISCONNECTED_CAUSE"
     ]
 
     public static let telephonyProvider = "com.apple.Telephony"

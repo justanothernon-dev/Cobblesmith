@@ -33,13 +33,13 @@ public extension CallsDoctorDiagnostic {
         probeStore: Bool = true,
         now: Date = Date()
     ) -> CallsDoctorDiagnostic {
-        let granted = probeStore && fullDiskAccess == .granted
-        let storePresent = granted && FileManager.default.fileExists(atPath: storeURL.path)
-        let shmPresent = storePresent && SmithSQLiteWALStore.shmPresent(at: storeURL)
-        let freshness = storePresent ? SmithSQLiteWALStore.freshness(at: storeURL) : nil
+        let store = PhoneStoreDiagnostics.inspectWALStore(
+            at: storeURL, fullDiskAccess: fullDiskAccess, probeStore: probeStore, now: now
+        )
+        let shmPresent = store.shmPresent ?? false
         var schemaSupported: Bool?
         var newestCallAt: Date?
-        if granted, shmPresent {
+        if shmPresent {
             do {
                 let newest = try SmithSQLiteWALStore.shared(for: storeURL).read(
                     at: storeURL, errors: PhoneErrors.callsWALStoreErrors
@@ -57,13 +57,13 @@ public extension CallsDoctorDiagnostic {
             }
         }
         return CallsDoctorDiagnostic(
-            fullDiskAccess: fullDiskAccess.rawValue,
-            storePresent: storePresent,
-            walMode: storePresent && SmithSQLiteWALStore.walHeaderIndicatesWALMode(at: storeURL),
+            fullDiskAccess: store.fullDiskAccess,
+            storePresent: store.storePresent,
+            walMode: store.walMode ?? false,
             shmPresent: shmPresent,
-            walBytes: storePresent ? SmithSQLiteWALStore.walByteCount(at: storeURL) : nil,
-            storeUpdatedAt: freshness?.latestModifiedAt,
-            stale: freshness?.isStale(threshold: CallsSchemaConstants.staleThresholdSeconds, now: now) ?? false,
+            walBytes: store.walBytes,
+            storeUpdatedAt: store.storeUpdatedAt,
+            stale: store.stale ?? false,
             schemaSupported: schemaSupported,
             newestCallAt: newestCallAt
         )

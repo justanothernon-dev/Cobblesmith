@@ -22,18 +22,17 @@ struct VoicemailCLI: ParsableCommand {
     }
 
     /// Filter flags shared by `list` and `search`.
-    struct FilterInput {
-        let from: String?
-        let since: String?
-        let before: String?
-        let kind: String?
-        let mailbox: String
-        let unread: Bool
-        let limit: Int
-        let cursor: String?
-        let view: OutputView
+    struct VoicemailFilterOptions: ParsableArguments {
+        @Option(help: "Sender Contact name or Handle.") var from: String?
+        @Option(help: "Lower time bound (20m, 12h, 3d, 2w, today, YYYY-MM-DD, ISO-8601).") var since: String?
+        @Option(help: "Upper time bound; a date-only value includes that day.") var before: String?
+        @Option(name: .customLong("type"), help: "carrier, facetime-audio, or facetime-video.") var kind: String?
+        @Option(help: "inbox, blocked, deleted, or all.") var mailbox: String = "inbox"
+        @Flag(help: "Only unread Voicemails.") var unread = false
+        @Option(help: "Page size (1-200).") var limit: Int = VoicemailSchemaConstants.defaultLimit
+        @Option(help: "nextCursor from the previous page.") var cursor: String?
 
-        func makeFilter(now: Date) throws -> VoicemailListFilter {
+        func makeFilter(view: OutputView, now: Date) throws -> VoicemailListFilter {
             let kinds: [String: VoicemailKind] = [
                 "carrier": .carrier, "facetime-audio": .facetimeAudio, "facetime-video": .facetimeVideo
             ]
@@ -71,23 +70,13 @@ struct VoicemailCLI: ParsableCommand {
         )
         static let defaultView: OutputView = .summary
 
-        @Option(help: "Sender Contact name or Handle.") var from: String?
-        @Option(help: "Lower time bound (20m, 12h, 3d, 2w, today, YYYY-MM-DD, ISO-8601).") var since: String?
-        @Option(help: "Upper time bound; a date-only value includes that day.") var before: String?
-        @Option(name: .customLong("type"), help: "carrier, facetime-audio, or facetime-video.") var kind: String?
-        @Option(help: "inbox, blocked, deleted, or all.") var mailbox: String = "inbox"
-        @Flag(help: "Only unread Voicemails.") var unread = false
-        @Option(help: "Page size (1-200).") var limit: Int = VoicemailSchemaConstants.defaultLimit
-        @Option(help: "nextCursor from the previous page.") var cursor: String?
+        @OptionGroup var filters: VoicemailFilterOptions
         @OptionGroup var viewOptions: CobbleViewOptions
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
             .host(domain: CobbleVoicemailDomain.descriptor) { mode, environment, host in
-                let filter = try FilterInput(
-                    from: from, since: since, before: before, kind: kind, mailbox: mailbox, unread: unread,
-                    limit: limit, cursor: cursor, view: viewOptions.view ?? Self.defaultView
-                ).makeFilter(now: Date())
+                let filter = try filters.makeFilter(view: viewOptions.view ?? Self.defaultView, now: Date())
                 let service = VoicemailCLI.service(mode: mode, environment: environment, host: host)
                 return try renderPage(service.list(filter))
             }
@@ -102,24 +91,14 @@ struct VoicemailCLI: ParsableCommand {
         static let defaultView: OutputView = .summary
 
         @Argument(help: "Text to find in sender names, Handles, and transcripts.") var query: String
-        @Option(help: "Sender Contact name or Handle.") var from: String?
-        @Option(help: "Lower time bound (20m, 12h, 3d, 2w, today, YYYY-MM-DD, ISO-8601).") var since: String?
-        @Option(help: "Upper time bound; a date-only value includes that day.") var before: String?
-        @Option(name: .customLong("type"), help: "carrier, facetime-audio, or facetime-video.") var kind: String?
-        @Option(help: "inbox, blocked, deleted, or all.") var mailbox: String = "inbox"
-        @Flag(help: "Only unread Voicemails.") var unread = false
+        @OptionGroup var filters: VoicemailFilterOptions
         @Flag(help: "Fence transcript text as untrusted content.") var wrapUntrusted = false
-        @Option(help: "Page size (1-200).") var limit: Int = VoicemailSchemaConstants.defaultLimit
-        @Option(help: "nextCursor from the previous page.") var cursor: String?
         @OptionGroup var viewOptions: CobbleViewOptions
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
             .host(domain: CobbleVoicemailDomain.descriptor) { mode, environment, host in
-                let filter = try FilterInput(
-                    from: from, since: since, before: before, kind: kind, mailbox: mailbox, unread: unread,
-                    limit: limit, cursor: cursor, view: viewOptions.view ?? Self.defaultView
-                ).makeFilter(now: Date())
+                let filter = try filters.makeFilter(view: viewOptions.view ?? Self.defaultView, now: Date())
                 let service = VoicemailCLI.service(mode: mode, environment: environment, host: host)
                 return try renderPage(service.search(query: query, filter: filter, wrapUntrusted: wrapUntrusted))
             }

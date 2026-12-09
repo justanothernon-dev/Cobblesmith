@@ -35,13 +35,14 @@ public extension VoicemailDoctorDiagnostic {
     ) -> VoicemailDoctorDiagnostic {
         let storeURL = VoicemailStorePaths.databaseURL(in: dataStoreURL)
         let assetsURL = VoicemailStorePaths.assetsDirectoryURL(in: dataStoreURL)
+        let store = PhoneStoreDiagnostics.inspectWALStore(
+            at: storeURL, fullDiskAccess: fullDiskAccess, probeStore: probeStore, now: now
+        )
         let granted = probeStore && fullDiskAccess == .granted
-        let storePresent = granted && FileManager.default.fileExists(atPath: storeURL.path)
-        let shmPresent = storePresent && SmithSQLiteWALStore.shmPresent(at: storeURL)
-        let freshness = storePresent ? SmithSQLiteWALStore.freshness(at: storeURL) : nil
+        let shmPresent = store.shmPresent ?? false
         var schemaSupported: Bool?
         var newestVoicemailAt: Date?
-        if granted, shmPresent {
+        if shmPresent {
             do {
                 let newest = try SmithSQLiteWALStore.shared(for: storeURL).read(
                     at: storeURL, errors: PhoneErrors.voicemailWALStoreErrors
@@ -61,14 +62,14 @@ public extension VoicemailDoctorDiagnostic {
             }
         }
         return VoicemailDoctorDiagnostic(
-            fullDiskAccess: fullDiskAccess.rawValue,
-            storePresent: storePresent,
+            fullDiskAccess: store.fullDiskAccess,
+            storePresent: store.storePresent,
             assetsPresent: granted && FileManager.default.fileExists(atPath: assetsURL.path),
-            walMode: storePresent && SmithSQLiteWALStore.walHeaderIndicatesWALMode(at: storeURL),
+            walMode: store.walMode ?? false,
             shmPresent: shmPresent,
-            walBytes: storePresent ? SmithSQLiteWALStore.walByteCount(at: storeURL) : nil,
-            storeUpdatedAt: freshness?.latestModifiedAt,
-            stale: freshness?.isStale(threshold: VoicemailSchemaConstants.staleThresholdSeconds, now: now) ?? false,
+            walBytes: store.walBytes,
+            storeUpdatedAt: store.storeUpdatedAt,
+            stale: store.stale ?? false,
             schemaSupported: schemaSupported,
             newestVoicemailAt: newestVoicemailAt
         )

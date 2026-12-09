@@ -261,7 +261,7 @@ private extension VoicemailSQLiteReadAcceptanceTests {
 
     func verifyMissingShmAndStaleStore(from fixture: VoicemailFixtureBuilder) throws {
         let stale = try makeService(for: fixture, now: { Date().addingTimeInterval(95_000) }).list()
-        #expect(stale.extras.syncedAt != nil && stale.outcome.warnings?.first?.contains(">24h ago") == true)
+        #expect(stale.extras.storeModifiedAt != nil && stale.outcome.warnings?.first?.contains(">24h ago") == true)
 
         let noShmDir = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cbl-vmnoshm-\(UUID().uuidString.prefix(6))", isDirectory: true)

@@ -44,7 +44,7 @@ Summary items carry `id` (an uppercase UUID), `date`, `modifiedAt`, `duration` (
 - `--direct` is always refused with `direct_not_allowed` (exit `4`), even when config sets `direct: true`.
 - Without Full Disk Access for `Cobblesmith.app`, reads exit `4` with `full_disk_access_required`; ask the user to enable it in System Settings (see `skills/cobblesmith-setup`).
 - `calls_store_not_ready` or `voicemail_store_not_ready` (exit `5`, `retrySafe: true`) means the store's `-shm` file is missing; ask the user to open Phone.app or FaceTime.app once, then retry. `calls_schema_unsupported` or `voicemail_schema_unsupported` means a macOS update changed the store; update `cobble`.
-- When the local store has not changed for more than 24 hours, reads still exit `0` and put `syncedAt` and a warning on line 1, because macOS syncs Call History and Voicemails asynchronously. `cobble doctor` shows the passive `calls` and `voicemail` diagnostics.
+- When the local store has not changed for more than 24 hours, reads still exit `0` and put `storeModifiedAt` and a warning on line 1, because macOS syncs Call History and Voicemails asynchronously. `cobble doctor` shows the passive `calls` and `voicemail` diagnostics.
 
 ## Contacts and untrusted metadata
 

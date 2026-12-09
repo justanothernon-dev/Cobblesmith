@@ -67,14 +67,14 @@ struct CallsSQLiteReadAcceptanceTests {
         #expect(freshPage.results.map(\.id) == [
             "22222222-2222-4222-8222-222222222222", "11111111-1111-4111-8111-111111111111"
         ])
-        #expect(freshPage.extras.syncedAt == nil && freshPage.outcome.warnings == nil)
+        #expect(freshPage.extras.storeModifiedAt == nil && freshPage.outcome.warnings == nil)
 
         let staleService = CallsService(
             storeURL: fixture.databaseURL, environment: makePhoneTestEnvironment(),
             contactResolver: resolver, now: { Date().addingTimeInterval(90_000) }
         )
         let stalePage = try staleService.list()
-        #expect(stalePage.extras.syncedAt != nil)
+        #expect(stalePage.extras.storeModifiedAt != nil)
         #expect(stalePage.outcome.warnings?.first?.contains(">24h ago") == true)
 
         try verifyMissingShmFailsClosed(from: fixture.databaseURL)

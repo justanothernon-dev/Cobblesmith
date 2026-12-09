@@ -3,11 +3,11 @@ import SmithCore
 
 /// Line-1 outcome extras for `cobble calls` and `cobble voicemail`.
 public struct PhoneOutcomeExtras: SmithDomainOutcomeExtras, Codable, Sendable, Equatable {
-    public let syncedAt: Date?
+    public let storeModifiedAt: Date?
     public let stoppedEarly: Bool?
 
-    public init(syncedAt: Date? = nil, stoppedEarly: Bool? = nil) {
-        self.syncedAt = syncedAt
+    public init(storeModifiedAt: Date? = nil, stoppedEarly: Bool? = nil) {
+        self.storeModifiedAt = storeModifiedAt
         self.stoppedEarly = stoppedEarly == true ? true : nil
     }
 }
@@ -40,10 +40,7 @@ public struct PhoneCursor: Sendable, Equatable {
     }
 
     private static func base64URL(_ data: Data) -> String {
-        data.base64EncodedString()
-            .replacingOccurrences(of: "=", with: "")
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
+        data.base64EncodedString(options: [.base64URLAlphabet, .omitPaddingCharacter])
     }
 }
 
