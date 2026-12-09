@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 @testable import CobbleSemanticIndex
 import Foundation
 import SmithCore
@@ -249,6 +250,40 @@ struct SemanticIndexReadbackAndSyncTests {
 }
 
 extension SemanticIndexReadbackAndSyncTests {
+    @Test("Calendar sync reads two spans of at most four years, deduplicates, and keeps slices on a partial read",
+          arguments: [nil, 0, 1] as [Int?])
+    func calendarSyncSplitsIntoTwoReads(warningRead: Int?) async throws {
+        try await Self.withIndex { url in
+            let probe = CalendarSource(warningRead: warningRead)
+            let now = Date(timeIntervalSince1970: Double(Self.stamp))
+            let plan = try await SearchHostSources(send: probe.send).planSlice(
+                in: .calendar, account: nil, indexURL: url, rebuildFirst: false, now: now
+            )
+            let streamed = CalendarStreamedIDs()
+            try await plan.streamPages { documents in await streamed.append(documents.map(\.sourceID)) }
+
+            #expect(await streamed.ids == ["spanning", "event-1", "event-2"])
+            #expect(plan.activeSourceIDs?() == (warningRead == nil ? ["spanning", "event-1", "event-2"] : nil))
+
+            let calls = await probe.calls
+            #expect(calls.count == 2)
+            let bounds = try calls.map { args in
+                try ["--from", "--to"].map { flag in
+                    let index = try #require(args.firstIndex(of: flag))
+                    return try #require(SearchHostSources.parseDate(args[index + 1]))
+                }
+            }
+            let calendar = Calendar(identifier: .gregorian)
+            for span in bounds {
+                let limit = try #require(calendar.date(byAdding: .year, value: 4, to: span[0]))
+                #expect(span[1] <= limit)
+            }
+            #expect(bounds.first?.last == bounds.last?.first)
+            #expect(bounds.first?.first == now.addingTimeInterval(-5 * 365 * 86_400))
+            #expect(bounds.last?.last == now.addingTimeInterval(2 * 365 * 86_400))
+        }
+    }
+
     @Test("A failed source read preserves indexed slices and a later successful retry replaces them",
           arguments: [SearchDomainKind.mail, .memos], [false, true])
     func failedRetryPreservesIndexedText(domain: SearchDomainKind, previouslyComplete: Bool) async throws {
@@ -392,4 +427,28 @@ private actor TextSource {
             "local": .bool(false), "hasEmbeddedTranscript": .bool(textAvailable)
         ])])
     }
+}
+
+private actor CalendarSource {
+    private let warningRead: Int?
+    private(set) var calls: [[String]] = []
+
+    init(warningRead: Int?) { self.warningRead = warningRead }
+
+    func send(_ args: [String]) async throws -> PermissionHostOneShotResult {
+        let read = calls.count
+        calls.append(args)
+        let results = ["spanning", "event-\(read + 1)"].map { id in
+            JSONValue.object(["id": .string(id), "title": .string("Planning \(id)")])
+        }
+        var page: [String: JSONValue] = ["results": .array(results)]
+        if read == warningRead { page["warnings"] = .array([.string("A Calendar could not be read.")]) }
+        return try PermissionHostOneShotResult(exitCode: 0, stdout: JSONEncoder().encode(page))
+    }
+}
+
+private actor CalendarStreamedIDs {
+    private(set) var ids: [String] = []
+
+    func append(_ more: [String]) { ids += more }
 }

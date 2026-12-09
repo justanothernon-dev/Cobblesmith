@@ -23,8 +23,8 @@ struct CalendarWritesAcceptanceTests {
         ]
     }
 
-    @Test("Create enforces calendar_required, ambiguous_target, and --dry-run weekday preview")
-    func createGuardsAndDryRunPreview() throws {
+    @Test("Create enforces calendar_required and ambiguous_target before saving")
+    func createGuards() throws {
         let store = FixtureCalendarStore(calendars: Self.sampleCalendars())
         let service = CalendarService(store: store, timeZone: Self.utc, now: { Self.fixedNow })
 
@@ -54,20 +54,6 @@ struct CalendarWritesAcceptanceTests {
             #expect(err.candidates?.compactMap(\.source).sorted() == ["Fastmail", "iCloud"])
         }
 
-        let dryRun = try service.create(CalendarCreateRequest(
-            title: "Architecture Review",
-            start: "2026-12-02T10:00:00Z",
-            end: "2026-12-02T11:00:00Z",
-            calendar: "Work",
-            source: "Fastmail",
-            alarms: ["15m"],
-            repeatFrequency: .weekly,
-            repeatCount: 4,
-            dryRun: true
-        ))
-        #expect(dryRun.outcome.dryRun == true)
-        #expect(dryRun.results.first?.startWeekday == "Wednesday")
-        #expect(dryRun.results.first?.source == "Fastmail")
         #expect(store.mutations.isEmpty)
     }
 
@@ -149,24 +135,10 @@ struct CalendarWritesAcceptanceTests {
         }
     }
 
-    @Test("Update previews attendees and diffs in --dry-run and moves in place within the same Calendar Source")
-    func updateDryRunAndSameSourceMove() throws {
+    @Test("Update moves in place within the same Calendar Source and reports attendees and diffs")
+    func updateSameSourceMove() throws {
         let store = Self.makeUpdateFixtureStore()
         let service = CalendarService(store: store, timeZone: Self.utc, now: { Self.fixedNow })
-
-        let preview = try service.update(CalendarUpdateRequest(
-            id: "evt-1",
-            title: "Client Sync Updated",
-            calendar: "Team",
-            source: "Fastmail",
-            clearAlarms: true,
-            dryRun: true
-        ))
-        #expect(preview.outcome.dryRun == true)
-        #expect(preview.results.first?.startWeekday == "Tuesday")
-        #expect(preview.results.first?.existingAttendees.count == 1)
-        #expect(preview.results.first?.changes.isEmpty == false)
-        #expect(store.mutations.isEmpty)
 
         let moved = try service.update(CalendarUpdateRequest(
             id: "evt-1",
@@ -177,6 +149,12 @@ struct CalendarWritesAcceptanceTests {
         ))
         #expect(moved.results.first?.event?.calendar == "Team")
         #expect(moved.results.first?.event?.alarms == nil)
+        #expect(moved.results.first?.id == "evt-1")
+        #expect(moved.results.first?.title == "Client Sync Updated")
+        #expect(moved.results.first?.occurrenceDate == nil)
+        #expect(moved.results.first?.startWeekday == "Tuesday")
+        #expect(moved.results.first?.existingAttendees.count == 1)
+        #expect(moved.results.first?.changes.isEmpty == false)
         #expect(store.mutations.count == 1)
     }
 
@@ -210,17 +188,18 @@ struct CalendarWritesAcceptanceTests {
             title: "Standup (Special)"
         ))
         #expect(singleUpdate.results.first?.span == "this")
+        #expect(singleUpdate.results.first?.title == "Standup (Special)")
+        #expect(singleUpdate.results.first?.id.hasPrefix("occurrence:") == true)
+        #expect(singleUpdate.results.first?.occurrenceDate == "2026-12-08T16:00:00Z")
         #expect(store.mutations.last?.span == .this)
         #expect(store.allEvents.filter { $0.title == "Standup (Special)" }.count == 1)
         #expect(store.allEvents.filter { $0.title == "Standup" }.count == 2)
 
-        let dryDelete = try service.delete(CalendarDeleteRequest(id: secondOccurrenceID, span: .future, dryRun: true))
-        #expect(dryDelete.outcome.dryRun == true)
-        #expect(dryDelete.results.first?.deleted == false)
-        #expect(store.allEvents.count == 3)
-
         let futureDelete = try service.delete(CalendarDeleteRequest(id: secondOccurrenceID, span: .future))
         #expect(futureDelete.results.first?.deleted == true)
+        #expect(futureDelete.results.first?.id.hasPrefix("occurrence:") == true)
+        #expect(futureDelete.results.first?.title == "Standup (Special)")
+        #expect(futureDelete.results.first?.occurrenceDate == "2026-12-08T16:00:00Z")
         #expect(store.mutations.last?.span == .future)
         #expect(store.allEvents.count == 1)
     }

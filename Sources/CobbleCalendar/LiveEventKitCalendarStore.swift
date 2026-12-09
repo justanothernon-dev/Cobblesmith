@@ -5,24 +5,21 @@ import Synchronization
 
 /// Live Apple EventKit store adapter.
 public final class LiveEventKitCalendarStore: CalendarStore {
-    // EventKit objects are only used while holding the operations lock.
-    private struct CachedStore: @unchecked Sendable {
-        let value: EKEventStore
-    }
-
-    private struct Cache {
-        var store: CachedStore?
-        var resetCount = 0
-    }
-
-    // EventKit can publish a change during an operation. The observer only needs the cache lock.
-    private let operations = Mutex(())
-    private let cache = Mutex(Cache())
+    // One EventKit store, used only while holding this lock.
+    private let operations = Mutex<EKEventStore?>(nil)
+    // EventKit can publish a change during an operation, so the observer only raises this flag.
+    private let needsReset = Mutex(false)
     private let notificationCenter: NotificationCenter
+    private let makeEventStore: @Sendable () -> EKEventStore
     nonisolated(unsafe) private var changeObserver: (any NSObjectProtocol)?
 
-    public init(notificationCenter: NotificationCenter = .default) {
+    public convenience init(notificationCenter: NotificationCenter = .default) {
+        self.init(notificationCenter: notificationCenter, makeEventStore: { EKEventStore() })
+    }
+
+    init(notificationCenter: NotificationCenter, makeEventStore: @escaping @Sendable () -> EKEventStore) {
         self.notificationCenter = notificationCenter
+        self.makeEventStore = makeEventStore
         changeObserver = notificationCenter.addObserver(
             forName: .EKEventStoreChanged, object: nil, queue: nil
         ) { [weak self] _ in
@@ -34,28 +31,23 @@ public final class LiveEventKitCalendarStore: CalendarStore {
         if let changeObserver { notificationCenter.removeObserver(changeObserver) }
     }
 
-    /// Count of cached EventKit store invalidations (external notifications, explicit resets, and writes).
-    public var storeResetCount: Int { cache.withLock { $0.resetCount } }
-
-    /// Clears the cached `EKEventStore` so the next read creates a fresh store.
+    /// Marks the cached EventKit objects stale, so the next read or write discards them first.
     public func invalidate() {
-        let previous = cache.withLock { cache in
-            let store = cache.store
-            cache.store = nil
-            cache.resetCount += 1
-            return store
-        }
-        withExtendedLifetime(previous) {}
+        needsReset.withLock { $0 = true }
     }
 
-    private func eventStoreForRead() -> EKEventStore {
-        let (existing, generation) = cache.withLock { ($0.store, $0.resetCount) }
-        if let existing { return existing.value }
-        let fresh = CachedStore(value: EKEventStore())
-        cache.withLock { cache in
-            if cache.resetCount == generation { cache.store = fresh }
+    /// Runs `operation` on the confined store, first discarding cached objects if EventKit reported a change.
+    func withEventStore<Value: Sendable>(_ operation: (EKEventStore) throws -> Value) rethrows -> Value {
+        try operations.withLock { slot in
+            let store = slot ?? makeEventStore()
+            slot = store
+            let stale = needsReset.withLock { flag in
+                defer { flag = false }
+                return flag
+            }
+            if stale { store.reset() }
+            return try operation(store)
         }
-        return fresh.value
     }
 
     public func authorizationStatus() -> CalendarsAccessStatus {
@@ -147,8 +139,7 @@ public final class LiveEventKitCalendarStore: CalendarStore {
 
     private func read<Value: Sendable>(_ operation: (EKEventStore) throws -> Value) throws -> Value {
         try authorizationStatus().requireFullAccess()
-        return try operations.withLock { _ in
-            let eventStore = eventStoreForRead()
+        return try withEventStore { eventStore in
             do {
                 let value = try operation(eventStore)
                 // EventKit's synchronous reads can return empty collections when access changes.
@@ -178,15 +169,13 @@ public final class LiveEventKitCalendarStore: CalendarStore {
         return events
     }
 
-    /// Discard the store after a write so read-back cannot see unsaved or cached EKObjects.
+    /// Resets the store after every write so read-back cannot see unsaved or cached EKObjects.
     func write<Value: Sendable>(_ operation: (EKEventStore) throws -> Value) throws -> Value {
         try authorizationStatus().requireFullAccess()
-        return try operations.withLock { _ in
-            defer { invalidate() }
-            let writer = EKEventStore()
-            writer.refreshSourcesIfNecessary()
+        return try withEventStore { store in
+            defer { store.reset() }
             do {
-                return try operation(writer)
+                return try operation(store)
             } catch let error as SmithError {
                 throw error
             } catch let error as NSError {

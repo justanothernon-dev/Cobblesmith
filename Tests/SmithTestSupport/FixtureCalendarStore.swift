@@ -36,7 +36,8 @@ package final class FixtureCalendarStore: CalendarStore, @unchecked Sendable {
     ) {
         self.statusValue = status
         self.calendarsValue = calendars
-        self.eventsValue = events
+        // Like EventKit, only a recurring or detached Event reports an Occurrence date.
+        self.eventsValue = events.map(Self.withoutOneOffOccurrenceDate)
         self.failedCalendarIDsValue = failedCalendarIDs
         self.failReadBackAfterCreateValue = failReadBackAfterCreate
     }
@@ -82,13 +83,25 @@ package final class FixtureCalendarStore: CalendarStore, @unchecked Sendable {
     package func fetchEventCandidates(eventIdentifier: String, occurrenceDate: Date?) throws -> [CalendarEventRecord] {
         lock.withLock {
             eventsValue.filter { event in
-                event.eventIdentifier == eventIdentifier
+                guard event.eventIdentifier == eventIdentifier
                     || (event.externalIdentifier != nil && event.externalIdentifier == eventIdentifier)
+                else { return false }
+                // EventKit looks within a day of the requested date, by scheduled or moved start.
+                guard let occurrenceDate else { return true }
+                return [event.occurrenceDate, event.startDate].compactMap { $0 }
+                    .contains { abs($0.timeIntervalSince(occurrenceDate)) <= 86_400 }
             }
         }
     }
 
-    package func createEvent(_ input: CalendarStoreCreateInput) throws -> CalendarEventRecord {
+    package func apply(_ plan: CalendarMutationPlan) throws -> CalendarEventRecord {
+        switch plan.operation {
+        case .create: try create(plan.draft)
+        case let .update(target, span): try update(target, to: plan.draft, span: span)
+        }
+    }
+
+    private func create(_ input: CalendarEventRecord) throws -> CalendarEventRecord {
         try lock.withLock {
             guard let calendar = calendarsValue.first(where: { $0.id == input.calendarId }) else {
                 throw SmithError(
@@ -131,40 +144,35 @@ package final class FixtureCalendarStore: CalendarStore, @unchecked Sendable {
         }
     }
 
-    package func updateEvent(_ input: CalendarStoreUpdateInput) throws -> CalendarEventRecord {
+    private func update(
+        _ target: CalendarEventRecord, to draft: CalendarEventRecord, span: CalendarSpan
+    ) throws -> CalendarEventRecord {
         try lock.withLock {
-            guard let calendar = calendarsValue.first(where: { $0.id == input.calendarId }) else {
+            guard let calendar = calendarsValue.first(where: { $0.id == draft.calendarId }) else {
                 throw SmithError(
                     code: "calendar_not_found",
-                    message: "Calendar \(input.calendarId) not found.",
+                    message: "Calendar \(draft.calendarId) not found.",
                     exitCode: .notFound
                 )
             }
-            let targetOccurrence = input.target.occurrenceDate ?? input.target.startDate
             let updated = Self.makeUpdatedRecord(
-                from: input.target,
-                input: input,
+                from: target,
+                draft: draft,
                 calendar: calendar,
-                range: DateInterval(start: input.startDate, end: input.endDate),
-                detached: input.target.isRecurring && input.span == .this ? true : input.target.isDetached
+                range: DateInterval(start: draft.startDate, end: draft.endDate),
+                detached: target.isRecurring && span == .this ? true : target.isDetached
             )
-            let matched = applyUpdate(
-                input: input,
-                calendar: calendar,
-                targetOccurrence: targetOccurrence,
-                singleReplacement: updated
-            )
-            guard matched else {
+            guard applyUpdate(target, to: draft, span: span, calendar: calendar, singleReplacement: updated) else {
                 throw SmithError(
                     code: "event_not_found",
-                    message: "Event \(input.target.eventIdentifier) not found.",
+                    message: "Event \(target.eventIdentifier) not found.",
                     exitCode: .notFound
                 )
             }
             mutationsValue.append(RecordedMutation(
                 kind: "update",
-                eventIdentifier: input.target.eventIdentifier,
-                span: input.span,
+                eventIdentifier: target.eventIdentifier,
+                span: span,
                 calendarId: calendar.id
             ))
             return updated
@@ -172,24 +180,26 @@ package final class FixtureCalendarStore: CalendarStore, @unchecked Sendable {
     }
 
     private func applyUpdate(
-        input: CalendarStoreUpdateInput,
+        _ target: CalendarEventRecord,
+        to draft: CalendarEventRecord,
+        span: CalendarSpan,
         calendar: CalendarInfo,
-        targetOccurrence: Date,
         singleReplacement: CalendarEventRecord
     ) -> Bool {
         var matched = false
-        let shift = input.startDate.timeIntervalSince(input.target.startDate)
-        let duration = input.endDate.timeIntervalSince(input.startDate)
+        let targetOccurrence = target.occurrenceDate ?? target.startDate
+        let shift = draft.startDate.timeIntervalSince(target.startDate)
+        let duration = draft.endDate.timeIntervalSince(draft.startDate)
         for idx in eventsValue.indices {
             let current = eventsValue[idx]
-            guard current.eventIdentifier == input.target.eventIdentifier else { continue }
+            guard current.eventIdentifier == target.eventIdentifier else { continue }
             let currentOcc = current.occurrenceDate ?? current.startDate
-            if input.span == .future && input.target.isRecurring {
+            if span == .future && target.isRecurring {
                 if currentOcc >= targetOccurrence {
                     let shiftedStart = current.startDate.addingTimeInterval(shift)
                     eventsValue[idx] = Self.makeUpdatedRecord(
                         from: current,
-                        input: input,
+                        draft: draft,
                         calendar: calendar,
                         range: DateInterval(start: shiftedStart, duration: max(0, duration)),
                         detached: current.isDetached
@@ -203,37 +213,6 @@ package final class FixtureCalendarStore: CalendarStore, @unchecked Sendable {
             }
         }
         return matched
-    }
-
-    private static func makeUpdatedRecord(
-        from base: CalendarEventRecord,
-        input: CalendarStoreUpdateInput,
-        calendar: CalendarInfo,
-        range: DateInterval,
-        detached: Bool
-    ) -> CalendarEventRecord {
-        CalendarEventRecord(
-            eventIdentifier: base.eventIdentifier,
-            externalIdentifier: base.externalIdentifier,
-            title: input.title,
-            startDate: range.start,
-            endDate: range.end,
-            occurrenceDate: detached ? (base.occurrenceDate ?? base.startDate) : (base.isRecurring ? range.start : nil),
-            isDetached: detached,
-            allDay: input.allDay,
-            calendarId: calendar.id,
-            calendarTitle: calendar.title,
-            source: calendar.source,
-            location: input.location,
-            notes: input.notes,
-            url: input.url,
-            availability: input.availability ?? base.availability,
-            isRecurring: base.isRecurring,
-            alarms: input.alarms,
-            recurrence: base.recurrence,
-            organizer: base.organizer,
-            attendees: base.attendees
-        )
     }
 
     package func deleteEvent(_ target: CalendarEventRecord, span: CalendarSpan) throws {
@@ -262,5 +241,49 @@ package final class FixtureCalendarStore: CalendarStore, @unchecked Sendable {
                 calendarId: target.calendarId
             ))
         }
+    }
+}
+
+private extension FixtureCalendarStore {
+    static func withoutOneOffOccurrenceDate(_ event: CalendarEventRecord) -> CalendarEventRecord {
+        guard !event.isRecurring, !event.isDetached, event.occurrenceDate != nil else { return event }
+        return CalendarEventRecord(
+            eventIdentifier: event.eventIdentifier, externalIdentifier: event.externalIdentifier, title: event.title,
+            startDate: event.startDate, endDate: event.endDate, allDay: event.allDay, calendarId: event.calendarId,
+            calendarTitle: event.calendarTitle, source: event.source, location: event.location, notes: event.notes,
+            url: event.url, availability: event.availability, alarms: event.alarms, recurrence: event.recurrence,
+            organizer: event.organizer, attendees: event.attendees
+        )
+    }
+
+    static func makeUpdatedRecord(
+        from base: CalendarEventRecord,
+        draft: CalendarEventRecord,
+        calendar: CalendarInfo,
+        range: DateInterval,
+        detached: Bool
+    ) -> CalendarEventRecord {
+        CalendarEventRecord(
+            eventIdentifier: base.eventIdentifier,
+            externalIdentifier: base.externalIdentifier,
+            title: draft.title,
+            startDate: range.start,
+            endDate: range.end,
+            occurrenceDate: detached ? (base.occurrenceDate ?? base.startDate) : (base.isRecurring ? range.start : nil),
+            isDetached: detached,
+            allDay: draft.allDay,
+            calendarId: calendar.id,
+            calendarTitle: calendar.title,
+            source: calendar.source,
+            location: draft.location,
+            notes: draft.notes,
+            url: draft.url,
+            availability: draft.availability ?? base.availability,
+            isRecurring: base.isRecurring,
+            alarms: draft.alarms,
+            recurrence: base.recurrence,
+            organizer: base.organizer,
+            attendees: base.attendees
+        )
     }
 }

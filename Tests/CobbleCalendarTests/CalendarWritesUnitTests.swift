@@ -28,10 +28,29 @@ struct CalendarWritesUnitTests {
         let saved = try #require(store.allEvents.first)
         #expect(saved.endDate.timeIntervalSince(saved.startDate) == 23 * 3600)
         #expect(receipt.startWeekday == "Sunday")
-        #expect(receipt.endWeekday == "Sunday")
-        let preview = try service.update(.init(id: saved.eventIdentifier, notes: "Revised", dryRun: true))
-        #expect(preview.results.first?.changes.map(\.field) == ["notes"])
-        #expect(store.mutations.count == 1)
+        #expect(receipt.endWeekday == "Monday")
+        #expect(receipt.end == "2027-03-15T00:00:00-04:00")
+        let revised = try service.update(.init(id: saved.eventIdentifier, notes: "Revised"))
+        #expect(revised.results.first?.changes.map(\.field) == ["notes"])
+        #expect(revised.results.first?.end == receipt.end)
+    }
+
+    @Test("A multi-day all-day end is the same exclusive midnight everywhere across both DST changes", arguments: [
+        ["2027-03-13", "2027-03-14", "2027-03-15T00:00:00-04:00", "Monday"],
+        ["2027-11-06", "2027-11-07", "2027-11-08T00:00:00-05:00", "Monday"]
+    ])
+    func exclusiveEndEverywhere(_ values: [String]) throws {
+        let service = try service(FixtureCalendarStore(calendars: [writable]))
+        let created = try #require(service.create(.init(
+            title: "Offsite", start: values[0], end: values[0], allDay: true
+        )).results.first)
+        let receipt = try #require(service.update(.init(id: created.id, end: values[1])).results.first)
+        #expect(receipt.end == values[2])
+        #expect(receipt.endWeekday == values[3])
+        #expect(receipt.event?.end == values[2])
+        #expect(receipt.changes.first { $0.field == "end" }?.after == values[2])
+        #expect(try service.get(id: receipt.id).results.first?.end == values[2])
+        #expect(try service.events(from: values[0], to: values[1]).results.map(\.end) == [values[2]])
     }
 
     @Test("Invalid or mismatched dates are rejected before mutation")
@@ -89,12 +108,12 @@ struct CalendarWritesUnitTests {
         #expect(output.results.first?.event?.recurrence?.endDate == "2027-03-16T03:59:59Z")
     }
 
-    @Test("Missing permission blocks every write including previews")
+    @Test("Missing permission blocks every write")
     func passivePermission() throws {
         let store = FixtureCalendarStore(status: .denied, calendars: [writable])
         let service = try service(store)
         let writes: [() throws -> CalendarWriteOutput] = [
-            { try service.create(.init(title: "Planning", start: start, end: end, dryRun: true)) },
+            { try service.create(.init(title: "Planning", start: start, end: end)) },
             { try service.update(.init(id: "missing", title: "Revision")) },
             { try service.delete(.init(id: "missing")) }
         ]
@@ -124,7 +143,7 @@ struct CalendarWritesUnitTests {
             ))
         }
         expectError("calendar_not_found") {
-            _ = try service.create(.init(title: "Planning", start: start, end: end, calendar: "Absent", dryRun: true))
+            _ = try service.create(.init(title: "Planning", start: start, end: end, calendar: "Absent"))
         }
         expectError("calendar_read_only") {
             _ = try service.create(.init(title: "Planning", start: start, end: end))

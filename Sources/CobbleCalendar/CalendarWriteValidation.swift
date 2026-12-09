@@ -21,20 +21,15 @@ extension CalendarService {
         if allDay {
             lower = calendar.startOfDay(for: lower)
             if end != nil {
-                upper = try nextLocalDay(after: upper)
+                upper = CalendarCivilDayCodec.exclusiveEnd(fromInclusiveLocalDate: upper, calendar: calendar)
             } else if existing?.allDay == false {
-                upper = try nextLocalDay(after: upper.addingTimeInterval(-0.001))
+                upper = CalendarCivilDayCodec.exclusiveEnd(
+                    fromInclusiveLocalDate: upper.addingTimeInterval(-0.001), calendar: calendar
+                )
             }
         }
         guard lower < upper else { throw usageError("The Event must end after it starts (inclusive all-day dates).") }
         return DateInterval(start: lower, end: upper)
-    }
-
-    private func nextLocalDay(after date: Date) throws -> Date {
-        guard let day = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date)) else {
-            throw usageError("The Event date is outside the supported range.")
-        }
-        return calendar.startOfDay(for: day)
     }
 
     func recurrence(for request: CalendarCreateRequest, start: Date) throws -> CalendarRecurrence? {
@@ -55,7 +50,8 @@ extension CalendarService {
             guard bound.isLocalDay, bound.date >= calendar.startOfDay(for: start) else {
                 throw usageError("--repeat-until must be a local date on or after the start date.")
             }
-            return CalendarReadWindow.timestamp(try nextLocalDay(after: bound.date).addingTimeInterval(-1))
+            let next = CalendarCivilDayCodec.exclusiveEnd(fromInclusiveLocalDate: bound.date, calendar: calendar)
+            return CalendarReadWindow.timestamp(next.addingTimeInterval(-1))
         }
         return CalendarRecurrence(frequency: frequency, endDate: until)
     }

@@ -1,24 +1,34 @@
 import SmithTestSupport
 import EventKit
 import Foundation
-import CobbleCalendar
+@testable import CobbleCalendar
 import SmithCore
 import SmithIdentity
+import Synchronization
 import Testing
 
 @Suite("Warm Calendar Cache Acceptance")
 struct WarmCalendarCacheAcceptanceTests {
-    @Test("LiveEventKitCalendarStore resets cached state on EKEventStoreChanged notifications and explicit invalidate")
-    func eventStoreChangedAndInvalidateResetStore() {
+    @Test("One EventKit store is reused and reset only on the next use after a change or invalidate")
+    func eventStoreChangedDefersResetToNextUse() {
         let center = NotificationCenter()
-        let store = LiveEventKitCalendarStore(notificationCenter: center)
-        #expect(store.storeResetCount == 0)
+        let eventStore = CountingEventStore()
+        let store = LiveEventKitCalendarStore(notificationCenter: center, makeEventStore: { eventStore })
+        func use() -> ObjectIdentifier { store.withEventStore { ObjectIdentifier($0) } }
+
+        let first = use()
+        #expect(eventStore.resetCount == 0)
 
         center.post(name: .EKEventStoreChanged, object: nil)
-        #expect(store.storeResetCount == 1)
+        #expect(eventStore.resetCount == 0)
+        #expect(use() == first)
+        #expect(eventStore.resetCount == 1)
+        _ = use()
+        #expect(eventStore.resetCount == 1)
 
         store.invalidate()
-        #expect(store.storeResetCount == 2)
+        _ = use()
+        #expect(eventStore.resetCount == 2)
     }
 
     @Test("CalendarService reuses an already-warm ContactResolver without extra Contacts enumerations")
@@ -56,5 +66,16 @@ struct WarmCalendarCacheAcceptanceTests {
         #expect(detail.attendees?.first?.contactId == "contact-a")
         #expect(contacts.enumerateCallCount == 1)
         #expect(contacts.targetedEmailLookups.isEmpty)
+    }
+}
+
+private final class CountingEventStore: EKEventStore, @unchecked Sendable {
+    private let resets = Mutex(0)
+
+    var resetCount: Int { resets.withLock { $0 } }
+
+    override func reset() {
+        resets.withLock { $0 += 1 }
+        super.reset()
     }
 }

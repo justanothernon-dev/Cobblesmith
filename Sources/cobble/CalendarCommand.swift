@@ -9,8 +9,7 @@ struct CalendarCLI: ParsableCommand {
         commandName: "calendar",
         abstract: "Read and manage Apple Calendar Events as JSON.",
         subcommands: [
-            Calendars.self, Events.self, Today.self, Tomorrow.self, Week.self,
-            Next.self, Past.self, Search.self, Get.self, Create.self, Update.self, Delete.self
+            Calendars.self, Events.self, Search.self, Get.self, Create.self, Update.self, Delete.self
         ]
     )
 
@@ -70,65 +69,6 @@ struct CalendarCLI: ParsableCommand {
         }
     }
 
-    struct Today: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "List today's Events.")
-        @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .calendar(self, execute) }
-        @OptionGroup var filters: Filters
-
-        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
-            try service.today(options: filters.readOptions)
-        }
-    }
-
-    struct Tomorrow: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "List tomorrow's Events.")
-        @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .calendar(self, execute) }
-        @OptionGroup var filters: Filters
-
-        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
-            try service.tomorrow(options: filters.readOptions)
-        }
-    }
-
-    struct Week: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "List Events for seven days starting today.")
-        @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .calendar(self, execute) }
-        @OptionGroup var filters: Filters
-
-        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
-            try service.week(options: filters.readOptions)
-        }
-    }
-
-    struct Next: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "List Events for a number of days starting today.")
-        @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .calendar(self, execute) }
-        @OptionGroup var filters: Filters
-        @Argument(help: "Number of days including today.")
-        var days: Int
-
-        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
-            try service.next(days: days, options: filters.readOptions)
-        }
-    }
-
-    struct Past: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "List Events for a number of days before today.")
-        @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .calendar(self, execute) }
-        @OptionGroup var filters: Filters
-        @Argument(help: "Number of days before today.")
-        var days: Int
-
-        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
-            try service.past(days: days, options: filters.readOptions)
-        }
-    }
-
     struct Search: CobbleCommand {
         static let configuration = CommandConfiguration(
             abstract: "Find Events by title, location, notes, or organizer and attendee names and emails."
@@ -164,17 +104,17 @@ struct CalendarCLI: ParsableCommand {
 }
 
 extension CommandRoute {
-    /// A Calendar command; passing `dryRun` makes it a write on Calendar's Write Lane.
+    /// A Calendar command; `writes` puts it on Calendar's Write Lane.
     static func calendar<Item: Encodable & Sendable>(
-        _ command: some CobbleCommand, dryRun: Bool? = nil,
+        _ command: some CobbleCommand, writes: Bool = false,
         _ execute: @escaping (CalendarService) throws -> CalendarPage<Item>
     ) -> CommandRoute {
         let body: Body = { _, _, host in
             let result = try execute(CalendarCLI.service(host))
             return try command.renderPage(result)
         }
-        guard let dryRun else { return .host(domain: CobbleCalendarDomain.descriptor, body) }
-        return .write(to: CobbleCalendarDomain.descriptor, dryRun: dryRun, body)
+        guard writes else { return .host(domain: CobbleCalendarDomain.descriptor, body) }
+        return .write(to: CobbleCalendarDomain.descriptor, dryRun: false, body)
     }
 }
 

@@ -3,53 +3,63 @@ import Foundation
 import SmithCore
 
 extension LiveEventKitCalendarStore {
-    public func createEvent(_ input: CalendarStoreCreateInput) throws -> CalendarEventRecord {
+    public func apply(_ plan: CalendarMutationPlan) throws -> CalendarEventRecord {
+        switch plan.operation {
+        case .create: try create(plan.draft)
+        case let .update(target, span): try update(target, to: plan.draft, span: span)
+        }
+    }
+
+    private func create(_ draft: CalendarEventRecord) throws -> CalendarEventRecord {
         try write { store in
             let event = EKEvent(eventStore: store)
-            event.calendar = try writableCalendar(input.calendarId, in: store)
-            event.title = input.title
-            event.isAllDay = input.allDay
-            event.startDate = input.startDate
-            // EventKit all-day endDate is inclusive (23:59:59 of the last local day).
-            event.endDate = input.allDay ? input.endDate.addingTimeInterval(-1) : input.endDate
-            event.location = input.location
-            event.notes = input.notes
-            event.url = input.url.flatMap(URL.init(string:))
-            if let availability = input.availability { event.availability = availability.native }
-            event.alarms = input.alarms.map { EKAlarm(relativeOffset: Double($0.relativeOffsetSeconds)) }
-            if let rule = input.recurrence { event.addRecurrenceRule(try rule.native()) }
+            event.calendar = try writableCalendar(draft.calendarId, in: store)
+            event.title = draft.title
+            setDates(of: draft, on: event)
+            event.location = draft.location
+            event.notes = draft.notes
+            event.url = draft.url.flatMap(URL.init(string:))
+            if let availability = draft.availability { event.availability = availability.native }
+            event.alarms = draft.alarms.map { EKAlarm(relativeOffset: Double($0.relativeOffsetSeconds)) }
+            if let rule = draft.recurrence { event.addRecurrenceRule(try rule.native()) }
             return try save(event, in: store, span: .thisEvent, action: "create")
         }
     }
 
-    public func updateEvent(_ input: CalendarStoreUpdateInput) throws -> CalendarEventRecord {
+    private func update(
+        _ target: CalendarEventRecord, to draft: CalendarEventRecord, span: CalendarSpan
+    ) throws -> CalendarEventRecord {
         try write { store in
-            let target = input.target
             let event = try writableEvent(target, in: store)
-            if input.calendarId != target.calendarId {
-                let calendar = try writableCalendar(input.calendarId, in: store)
+            if draft.calendarId != target.calendarId {
+                let calendar = try writableCalendar(draft.calendarId, in: store)
                 guard let source = calendar.source, source.sourceIdentifier == event.calendar.source?.sourceIdentifier
                 else { throw crossSourceMove() }
                 event.calendar = calendar
             }
             // Only touch edited properties. In particular, an unedited alarm can carry a location or absolute date.
-            if input.title != target.title { event.title = input.title }
-            if input.allDay != target.allDay || input.startDate != target.startDate || input.endDate != target.endDate {
-                event.isAllDay = input.allDay
-                event.startDate = input.startDate
-                event.endDate = input.allDay ? input.endDate.addingTimeInterval(-1) : input.endDate
+            if draft.title != target.title { event.title = draft.title }
+            if draft.allDay != target.allDay || draft.startDate != target.startDate || draft.endDate != target.endDate {
+                setDates(of: draft, on: event)
             }
-            if input.location != target.location { event.location = input.location }
-            if input.notes != target.notes { event.notes = input.notes }
-            if input.url != target.url { event.url = input.url.flatMap(URL.init(string:)) }
-            if let availability = input.availability, availability != target.availability {
+            if draft.location != target.location { event.location = draft.location }
+            if draft.notes != target.notes { event.notes = draft.notes }
+            if draft.url != target.url { event.url = draft.url.flatMap(URL.init(string:)) }
+            if let availability = draft.availability, availability != target.availability {
                 event.availability = availability.native
             }
-            if input.alarms != target.alarms {
-                event.alarms = input.alarms.map { EKAlarm(relativeOffset: Double($0.relativeOffsetSeconds)) }
+            if draft.alarms != target.alarms {
+                event.alarms = draft.alarms.map { EKAlarm(relativeOffset: Double($0.relativeOffsetSeconds)) }
             }
-            return try save(event, in: store, span: input.span.native, action: "update")
+            return try save(event, in: store, span: span.native, action: "update")
         }
+    }
+
+    private func setDates(of draft: CalendarEventRecord, on event: EKEvent) {
+        event.isAllDay = draft.allDay
+        event.startDate = draft.startDate
+        event.endDate = draft.allDay
+            ? CalendarCivilDayCodec.eventKitEnd(fromExclusiveEnd: draft.endDate) : draft.endDate
     }
 
     public func deleteEvent(_ target: CalendarEventRecord, span: CalendarSpan) throws {
@@ -66,7 +76,7 @@ extension LiveEventKitCalendarStore {
             candidates += eventCandidates(in: store, identifier: target.eventIdentifier, date: target.startDate)
         }
         // Revalidate the original snapshot before committing. A concurrently moved or changed Event needs review.
-        for candidate in candidates where try eventRecord(candidate) == target {
+        for candidate in candidates where try eventRecord(candidate).isSameSnapshot(as: target) {
             _ = try writableCalendar(target.calendarId, in: store)
             return candidate
         }
@@ -93,6 +103,19 @@ extension LiveEventKitCalendarStore {
         } catch {
             throw unverifiedCalendarWrite(action)
         }
+    }
+}
+
+extension CalendarEventRecord {
+    /// An invitee's RSVP changes only the participants, which a write never touches.
+    func isSameSnapshot(as other: CalendarEventRecord) -> Bool {
+        var lhs = self
+        var rhs = other
+        lhs.organizer = nil
+        rhs.organizer = nil
+        lhs.attendees = []
+        rhs.attendees = []
+        return lhs == rhs
     }
 }
 

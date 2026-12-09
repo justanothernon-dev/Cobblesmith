@@ -228,15 +228,26 @@ extension SearchHostSources {
     // MARK: - Calendar
 
     private func planCalendar(now: Date) async throws -> SemanticSlicePlan {
-        let from = Self.isoString(epochSeconds: Int64(now.addingTimeInterval(-5 * 365 * 86_400).timeIntervalSince1970))
-        let end = Self.isoString(epochSeconds: Int64(now.addingTimeInterval(2 * 365 * 86_400).timeIntervalSince1970))
-        let page = try await run([
-            "calendar", "events", "--all-calendars", "--all", "--view", "full", "--from", from, "--to", end
-        ])
-        let incomplete = (page.calendarsSkipped?.isEmpty == false) || (page.warnings?.isEmpty == false)
-        let active = Set(page.results.compactMap { $0["id"]?.text })
+        // Seven years in two reads, because one Calendar read covers at most four.
+        let bounds = [-5, -1, 2].map { years in
+            let date = now.addingTimeInterval(Double(years * 365 * 86_400))
+            return Self.isoString(epochSeconds: Int64(date.timeIntervalSince1970))
+        }
+        var events: [JSONValue] = []
+        var seen = Set<String>()
+        var incomplete = false
+        for (from, end) in zip(bounds, bounds.dropFirst()) {
+            let page = try await run([
+                "calendar", "events", "--all-calendars", "--all", "--view", "full", "--from", from, "--to", end
+            ])
+            incomplete = incomplete || (page.calendarsSkipped?.isEmpty == false) || (page.warnings?.isEmpty == false)
+            // An Event that spans the split is returned by both reads.
+            events += page.results.filter { event in event["id"]?.text.map { seen.insert($0).inserted } ?? false }
+        }
+        let documents = events.flatMap(Self.calendarDocuments)
+        let active = seen
         return SemanticSlicePlan(
-            streamPages: { consume in try await consume(page.results.flatMap(Self.calendarDocuments)) },
+            streamPages: { consume in try await consume(documents) },
             activeSourceIDs: incomplete ? nil : { @Sendable in active }
         )
     }

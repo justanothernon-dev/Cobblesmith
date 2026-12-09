@@ -9,7 +9,7 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 - `CobbleMessages` provides passive reads and watches and verified SIP-on writes through `cobble messages`. See the [texting Shipped Skill](skills/texting/SKILL.md).
 - `CobbleVoiceMemos` provides read-only Voice Memos browsing, embedded transcripts, and export through `cobble memos`, plus Apple Speech transcription. `cobble transcribe` runs its default engine (Parakeet Ultra, with optional diarization) in the separate `cobble-ml` executable, so `cobble` and the Permission Host link no ML code. See the [transcribe Shipped Skill](skills/transcribe/SKILL.md) and [ADR 0013](docs/adr/0013-opt-in-ml-runtime-outside-permission-host.md).
 - The opt-in `cobble-ml` runtime also serves `cobble search` (zero-plaintext meaning search across all seven Apple domains), `cobble speak` (text-to-speech, built only with the `MLAudioTTS` trait), `cobble photos score` (SigLIP 2 **Label Scores**), `cobble classify` (Decision 3.0 mini), and `cobble ml` (model warming, pruning, and the on-demand **Model Listener**). See the [search Shipped Skill](skills/search/SKILL.md) and [Speak, score, and classify with local models](#speak-score-and-classify-with-local-models).
-- `CobbleCalendar` provides Apple Calendar inventory, agenda and search reads, and previewable Event writes through `cobble calendar`. See the [calendar Shipped Skill](skills/calendar/SKILL.md).
+- `CobbleCalendar` provides Apple Calendar inventory, agenda and search reads, and Event writes through `cobble calendar`. See the [calendar Shipped Skill](skills/calendar/SKILL.md).
 - `CobbleContacts` provides Apple Contacts search, duplicate detection, and previewable card writes through `cobble contacts`. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
 - `CobbleReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and previewable two-phase `EventKit` + `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
 - `CobbleNotes` (with `CNotesScriptingBridge`) provides passive Apple Notes reads, search, and attachment export, guarded writes owned by Notes.app, and opt-in Shortcuts rich operations through `cobble notes`. See the [notes Shipped Skill](skills/notes/SKILL.md) and [ADR 0014](docs/adr/0014-split-notes-between-sqlite-reads-and-public-notes-writes.md).
@@ -162,13 +162,12 @@ Reads return canonical 36-character uppercase UUIDs. Summary responses clip `not
 
 ```bash
 cobble calendar calendars
-cobble calendar today
 cobble calendar events --from 2030-01-14 --to 2030-01-20 --all-calendars
 cobble contacts find "Example Organization" --limit 10
 cobble contacts duplicates
 ```
 
-Give `get` an ID copied from the corresponding results. For an Event in a recurring series, use the full Occurrence ID. Check Calendar coverage before relying on an agenda, and use `--dry-run` to review Calendar or Contacts changes before saving.
+Give `get` an ID copied from the corresponding results. For an Event in a recurring series, use the full Occurrence ID. Check Calendar coverage before relying on an agenda, and use `--dry-run` to review Contacts changes before saving. Calendar writes save immediately.
 
 ## Browse, export, and curate Photos
 

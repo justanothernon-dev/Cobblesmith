@@ -131,38 +131,49 @@ struct CalendarReadsAcceptanceTests {
         #expect(output.results.first(where: { $0.id == "cal-2" })?.writable == false)
     }
 
-    @Test("Window shortcuts, day-of-week rules, compact vs --view full, and pagination share one envelope contract")
-    func windowShortcutsDayRulesNotesAndPagination() throws {
+    @Test("Day-of-week rules, compact vs --view full, and pagination share one envelope contract")
+    func dayRulesNotesAndPagination() throws {
         let service = CalendarReadsFixtures.makeWindowService(now: Self.fixedNow, timeZone: Self.utc)
+        func today(_ options: CalendarReadOptions = .init()) throws -> CalendarPage<CalendarEventSummary> {
+            try service.events(from: "2026-12-01", to: "2026-12-01", options: options)
+        }
 
-        let todayOut = try service.today()
+        let todayOut = try today()
         #expect(todayOut.results.map(\.title) == ["Design Review", "Sprint Planning"])
         #expect(todayOut.results.first?.notes == nil)
         #expect(todayOut.extras.calendarsRead == nil)
         #expect(todayOut.extras.calendarsSkipped?.map(\.title) == ["Club"])
 
-        let withNotes = try service.today(options: CalendarReadOptions(view: .full))
+        let withNotes = try today(CalendarReadOptions(view: .full))
         #expect(withNotes.results.first?.notes == "Confidential conference dial-in link")
         #expect(withNotes.extras.calendarsRead?.map(\.title) == ["Work"])
 
-        let page1 = try service.today(options: CalendarReadOptions(limit: 1))
+        let page1 = try today(CalendarReadOptions(limit: 1))
         #expect(page1.results.count == 1)
         let cursor = try #require(page1.outcome.nextCursor)
-        let page2 = try service.today(options: CalendarReadOptions(limit: 1, cursor: cursor))
+        let page2 = try today(CalendarReadOptions(limit: 1, cursor: cursor))
         #expect(page2.results.map(\.title) == ["Sprint Planning"])
         #expect(page2.outcome.nextCursor == nil)
+    }
 
-        #expect(try service.tomorrow().results.map(\.title) == ["Release Check"])
-        #expect(try service.week().results.map(\.title).contains("Saturday Run"))
-        #expect(try service.next(days: 2).results.count == 3)
-        #expect(try service.past(days: 3).results.map(\.title) == ["Retro"])
+    @Test("events accepts exactly four calendar years and rejects one day more")
+    func eventsSpanCapBoundary() throws {
+        let service = CalendarService(store: FixtureCalendarStore(), timeZone: Self.utc, now: { Self.fixedNow })
+        _ = try service.events(from: "2026-01-01", to: "2029-12-31")
+        let error = #expect(throws: SmithError.self) {
+            _ = try service.events(from: "2026-01-01", to: "2030-01-01")
+        }
+        #expect(error?.code == "usage_error")
+        #expect(error?.exitCode == .usageError)
     }
 
     @Test("Coverage honesty reports partial failures and ambiguous Calendar Sources instead of a quiet empty day")
     func coverageHonestyAndSourceDisambiguation() throws {
         let service = CalendarReadsFixtures.makeCoverageService(now: Self.fixedNow, timeZone: Self.utc)
         do {
-            _ = try service.today(options: CalendarReadOptions(calendars: ["Work"]))
+            _ = try service.events(
+                from: "2026-12-01", to: "2026-12-01", options: CalendarReadOptions(calendars: ["Work"])
+            )
             Issue.record("Expected ambiguous_target when two Calendar Sources share Work")
         } catch let err as SmithError {
             #expect(err.code == "ambiguous_target")
@@ -170,7 +181,9 @@ struct CalendarReadsAcceptanceTests {
             #expect(err.candidates?.compactMap(\.source).sorted() == ["Fastmail", "iCloud"])
         }
 
-        let partial = try service.today(options: CalendarReadOptions(calendars: ["Personal", "MissingCal"]))
+        let partial = try service.events(
+            from: "2026-12-01", to: "2026-12-01", options: CalendarReadOptions(calendars: ["Personal", "MissingCal"])
+        )
         #expect(partial.resolvedExitCode == .success)
         #expect(partial.outcome.warnings?.isEmpty == false)
         #expect(partial.extras.calendarsRead?.map(\.title) == ["Personal"])
@@ -212,7 +225,7 @@ struct CalendarReadsAcceptanceTests {
         let binary = try TestCLI.executable()
         let help = try await TestCLI.run(binary, ["calendar", "--help"])
         #expect(help.exitCode == 0)
-        for sub in ["calendars", "events", "today", "tomorrow", "week", "next", "past", "search", "get"] {
+        for sub in ["calendars", "events", "search", "get", "create", "update", "delete"] {
             #expect(help.stdout.contains(sub), "Missing subcommand \(sub) in cobble calendar --help")
         }
         #expect(!help.stdout.contains("agenda"))

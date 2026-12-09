@@ -33,7 +33,10 @@ func eventRecord(_ event: EKEvent, includeDetails: Bool = true) throws -> Calend
         )
     }
     let recurring = event.hasRecurrenceRules || event.isDetached
-    let normalizedEnd = event.isAllDay ? normalizedAllDayEnd(end, start: start) : end
+    var local = Calendar(identifier: .gregorian)
+    local.timeZone = .current
+    let normalizedEnd = event.isAllDay
+        ? CalendarCivilDayCodec.exclusiveEnd(fromEventKitEnd: end, start: start, calendar: local) : end
     return CalendarEventRecord(
         eventIdentifier: id, externalIdentifier: event.calendarItemExternalIdentifier, title: event.title ?? "",
         startDate: start, endDate: normalizedEnd, occurrenceDate: recurring ? event.occurrenceDate : nil,
@@ -44,13 +47,6 @@ func eventRecord(_ event: EKEvent, includeDetails: Bool = true) throws -> Calend
         recurrence: includeDetails ? event.recurrenceRules?.first.flatMap(recurrence) : nil,
         organizer: event.organizer.map(participant), attendees: (event.attendees ?? []).map(participant)
     )
-}
-
-func normalizedAllDayEnd(_ end: Date, start: Date, calendar: Calendar = .current) -> Date {
-    if end > start, calendar.startOfDay(for: end) == end {
-        return end
-    }
-    return calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: end)) ?? end
 }
 
 private func alarm(_ alarm: EKAlarm, relativeTo start: Date) -> CalendarAlarm {
