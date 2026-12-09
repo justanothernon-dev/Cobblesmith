@@ -414,7 +414,8 @@ owns_skill_link() {
     local link=$1 target=$2 source=$3 canonical_target=$4 existing=${5:-} resolved parent
     [[ -L $link ]] || return 1
     if [[ -z $existing ]]; then
-        existing=$(readlink "$link") || return 1
+        existing=$(readlink -n "$link" && printf '.') || return 1
+        existing=${existing%.}
     fi
     resolved=$existing
     [[ $resolved == /* ]] || resolved="$(dirname "$link")/$resolved"
@@ -429,7 +430,8 @@ owns_skill_link() {
 link_skill() {
     local link=$1 target=$2 source=$3 canonical_target=$4 existing
     if [[ -L $link ]]; then
-        existing=$(readlink "$link")
+        existing=$(readlink -n "$link" && printf '.') || return 1
+        existing=${existing%.}
         [[ $existing == "$target" ]] && return 0
         if ! owns_skill_link "$link" "$target" "$source" "$canonical_target" "$existing"; then
             printf 'Skipped %s (points to %s).\n' "$link" "$existing"

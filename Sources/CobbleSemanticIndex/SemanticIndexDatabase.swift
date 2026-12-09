@@ -114,7 +114,8 @@ public final class SemanticIndexDatabase {
                 let threshold = TimeInterval(maxAgeMinutes * 60)
                 let formatter = ISO8601DateFormatter()
                 for domain in domains {
-                    let raw = meta["synced_at:\(domain.rawValue)"] ?? meta["synced_at"]
+                    let key = "synced_at:\(domain.rawValue)"
+                    let raw = meta[key] ?? meta["\(key):default"] ?? meta["synced_at"]
                     guard let raw, let stamp = formatter.date(from: raw) else { return true }
                     if now.timeIntervalSince(stamp) > threshold { return true }
                 }
@@ -360,9 +361,7 @@ extension SemanticIndexDatabase {
             if let accounts = accountFilter {
                 return parts.count == 3 && accounts.contains(parts[2].lowercased())
             }
-            if parts.count == 3, meta["synced_at:\(domain)"] != nil {
-                return false
-            }
+            if parts.count == 3, meta["synced_at:\(domain)"] != nil { return false }
             return true
         }
         let formatter = ISO8601DateFormatter()
