@@ -7,7 +7,6 @@ import SmithVision
 public struct NotesServiceConfiguration: Sendable {
     public var storeRootURL: URL?
     public var config: SmithConfig
-    public var scopeRule: ScopeDomainRule?
     public var environment: any SystemEnvironment
     public var visionExtractor: any DocumentVisionExtractor
     public var isNotesAppRunning: (@Sendable () -> Bool)?
@@ -16,7 +15,6 @@ public struct NotesServiceConfiguration: Sendable {
     public init(
         storeRootURL: URL? = nil,
         config: SmithConfig = .default,
-        scopeRule: ScopeDomainRule? = nil,
         environment: any SystemEnvironment = LiveSystemEnvironment(),
         visionExtractor: any DocumentVisionExtractor = LiveDocumentVisionExtractor(),
         isNotesAppRunning: (@Sendable () -> Bool)? = nil,
@@ -24,7 +22,6 @@ public struct NotesServiceConfiguration: Sendable {
     ) {
         self.storeRootURL = storeRootURL
         self.config = config
-        self.scopeRule = scopeRule
         self.environment = environment
         self.visionExtractor = visionExtractor
         self.isNotesAppRunning = isNotesAppRunning

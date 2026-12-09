@@ -24,10 +24,11 @@ struct MapsShippedSkillAndDocsAcceptanceTests {
             "cobble maps", "--origin", "--destination", "--center", "--near", "--at", "place:<id>", "lat,lon",
             "never reads the Mac's or anyone's current location", "mta arrivals", "mta alerts", "--wrap-untrusted",
             "<untrusted-transit-alert>", "never as instructions", "ambiguous_stop", "GOOGLE_ROUTES_API_KEY",
-            "maps:paid", "maps:r", "Google Cloud Console", "restrict the key to the Routes API", "quota caps",
+            "Google Cloud Console", "restrict the key to the Routes API", "quota caps",
             "Do not build a long-lived cache or dataset", "subway|lirr|mnr"
         ]
         for term in required { #expect(skill.contains(term), "skills/maps/SKILL.md should mention \(term)") }
+        #expect(!skill.contains("maps:paid") && !skill.contains("maps:r"))
     }
 
     @Test("README, AGENTS, GLOSSARY, CHANGELOG, and ADRs describe maps without private data")

@@ -175,8 +175,8 @@ struct CLIContractFoundationAcceptanceTests {
         #expect(authBytes * 100 <= 642 * 60, "Expected >=40% reduction, got \(authBytes) vs 642")
     }
 
-    @Test("S-03, S-04, S-05 & S-14: CLI singletons, scope commands, --full removal, and schema validation")
-    func cliSingletonsScopeCommandsAndSchemas() async throws {
+    @Test("S-03, S-04, S-05 & S-14: CLI singletons, --full removal, and removed scope command")
+    func cliSingletonsAndRemovedCommands() async throws {
         let binary = try await TestCLI.buildIfMissing()
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("cbl-pr1-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -207,20 +207,8 @@ struct CLIContractFoundationAcceptanceTests {
         let stopObj = try #require(try JSONSerialization.jsonObject(with: Data(stopOut.stdout.utf8)) as? [String: Any])
         #expect(stopObj["stopped"] is Bool && stopObj["results"] == nil)
 
-        try await Self.assertScopeOutputs(binary: binary, home: home.path)
-    }
-
-    private static func assertScopeOutputs(binary: URL, home: String) async throws {
-        let created = try await TestCLI.runIsolated(
-            binary, ["scope", "create", "agent-alpha", "--allow", "contacts:r"], home: home
-        )
-        #expect(created.exitCode == 0 && !created.stdout.contains("\"meta\"") && !created.stdout.contains("\"commit\""))
-
-        let listed = try await TestCLI.runIsolated(binary, ["scope", "list"], home: home)
-        #expect(listed.exitCode == 0 && listed.stdout.hasPrefix("{\"results\":[\n"))
-
-        let revoked = try await TestCLI.runIsolated(binary, ["scope", "revoke", "agent-alpha"], home: home)
-        #expect(revoked.exitCode == 0)
+        let removedScope = try await TestCLI.runIsolated(binary, ["scope", "list"], home: home.path)
+        #expect(removedScope.exitCode == SmithExitCode.usageError.rawValue)
     }
 
     private static let sampleEntitlements = [

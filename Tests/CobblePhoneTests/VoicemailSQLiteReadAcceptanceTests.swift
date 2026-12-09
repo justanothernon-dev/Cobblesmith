@@ -5,24 +5,18 @@ import SmithIdentity
 import SmithTestSupport
 import Testing
 
-@Suite("CobblePhone Voicemail SQLite Read, Search, Transcript, Scope, and Doctor Acceptance")
+@Suite("CobblePhone Voicemail SQLite Read, Search, Transcript, and Doctor Acceptance")
 struct VoicemailSQLiteReadAcceptanceTests {
-    private static let callsOnlyToken = "cbl_calls_only_scope_token_101"
-    private static let voicemailOnlyToken = "cbl_voicemail_only_scope_token_102"
     private static let baseDate = Date(timeIntervalSince1970: 1_796_572_800)
     private static let idOne = "11111111-2222-4333-8444-555555555555"
     private static let idTwo = "22222222-3333-4444-8555-666666666666"
     private static let idDeleted = "33333333-4444-4555-8666-777777777777"
     private static let idPurged = "44444444-5555-4666-8777-888888888888"
 
-    @Test("S-02: TestCLI enforces cross-domain calls:r vs voicemail:r isolation and refuses --direct")
-    func crossDomainScopeTokenIsolationAndDirectRefusal() async throws {
+    @Test("S-02: TestCLI refuses --direct on voicemail and serves fenced transcripts through Permission Host")
+    func directRefusalAndHostedFencedTranscript() async throws {
         let fixture = try VoicemailFixtureBuilder(prefix: "cbl-v2")
         defer { fixture.cleanup() }
-        try fixture.writeScopes([
-            "calls-only": (Self.callsOnlyToken, ["calls": ScopeDomainRule(level: "r")]),
-            "vm-only": (Self.voicemailOnlyToken, ["voicemail": ScopeDomainRule(level: "r")])
-        ])
         let transcript = try VoicemailArchiveFixtures.carrierArchive(text: "Hello & <welcome>")
         try fixture.insertVoicemail(SyntheticVoicemailSpec(
             uuidString: Self.idOne,
@@ -34,21 +28,12 @@ struct VoicemailSQLiteReadAcceptanceTests {
         let host = try await fixture.startHost()
         defer { host.stop() }
 
-        let directRun = try await host.run(["voicemail", "list", "--direct"], scopeToken: Self.voicemailOnlyToken)
+        let directRun = try await host.run(["voicemail", "list", "--direct"])
         #expect(directRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         #expect((try decodeErrorPayload(directRun.stdout))["code"] as? String == "direct_not_allowed")
 
-        let callsOnVM = try await host.run(["voicemail", "list"], scopeToken: Self.callsOnlyToken)
-        #expect(callsOnVM.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        #expect((try decodeErrorPayload(callsOnVM.stdout))["code"] as? String == "scope_denied")
-
-        let vmOnCalls = try await host.run(["calls", "list"], scopeToken: Self.voicemailOnlyToken)
-        #expect(vmOnCalls.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        #expect((try decodeErrorPayload(vmOnCalls.stdout))["code"] as? String == "scope_denied")
-
         let fencedRun = try await host.run(
-            ["voicemail", "transcript", Self.idOne.lowercased(), "--wrap-untrusted"],
-            scopeToken: Self.voicemailOnlyToken
+            ["voicemail", "transcript", Self.idOne.lowercased(), "--wrap-untrusted"]
         )
         #expect(fencedRun.exitCode == 0)
         let results = try #require((try decodePhoneJSON(fencedRun.stdout))["results"] as? [[String: Any]])

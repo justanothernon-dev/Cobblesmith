@@ -23,15 +23,12 @@ struct NotesAccountScope {
         accounts.first { $0.primaryKey == primaryKey }
     }
 
-    /// Every permitted account, or the one an explicit `--account` names.
+    /// Every available account, or the one an explicit `--account` names.
     func selection(_ requested: String?) throws -> [NotesAccountRecord] {
         guard let requested = requested?.trimmingCharacters(in: .whitespacesAndNewlines), !requested.isEmpty else {
             return accounts
         }
         let identifier = resolver.canonicalIdentifier(requested)
-        guard resolver.permits(identifier) else {
-            throw SmithError.scopeDenied("This Scope Token does not grant the requested Notes Account.")
-        }
         guard let account = accounts.first(where: { $0.identifier.uppercased() == identifier }) else {
             throw NotesErrors.notFound("Notes Account")
         }
@@ -39,15 +36,12 @@ struct NotesAccountScope {
     }
 }
 
-/// The single account-scope authority: aliases and raw account identifiers are interchangeable in
-/// `notes.accounts`, a Scope Token's account list, and `--account`.
+/// Maps configured `notes.accounts` aliases and raw account identifiers interchangeably for `--account`.
 struct NotesAccountResolver {
     private let identifierByAlias: [String: String]
     private let aliasByIdentifier: [String: String]
-    /// Uppercased account identifiers the Scope Token lists; `nil` permits every account.
-    private let permitted: Set<String>?
 
-    init(config: SmithConfig, rule: ScopeDomainRule?) {
+    init(config: SmithConfig) {
         let notes = config.domainConfig(NotesConfiguration.self, for: "notes") ?? NotesConfiguration()
         var identifierByAlias: [String: String] = [:]
         var aliasByIdentifier: [String: String] = [:]
@@ -59,20 +53,11 @@ struct NotesAccountResolver {
         }
         self.identifierByAlias = identifierByAlias
         self.aliasByIdentifier = aliasByIdentifier
-        if let listed = rule?.accounts, !listed.isEmpty {
-            permitted = Set(listed.map { Self.canonical($0, aliases: identifierByAlias) })
-        } else {
-            permitted = nil
-        }
     }
 
     /// The uppercased account identifier an alias or raw identifier names.
     func canonicalIdentifier(_ token: String) -> String {
         Self.canonical(token, aliases: identifierByAlias)
-    }
-
-    func permits(_ identifier: String) -> Bool {
-        permitted?.contains(identifier.uppercased()) ?? true
     }
 
     func label(for identifier: String) -> String {
@@ -88,7 +73,7 @@ struct NotesAccountResolver {
             ORDER BY a.Z_PK
             """)
         let accounts: [NotesAccountRecord] = rows.compactMap { row in
-            guard let key = row.int64("pk"), let identifier = row.string("identifier"), permits(identifier) else {
+            guard let key = row.int64("pk"), let identifier = row.string("identifier") else {
                 return nil
             }
             return NotesAccountRecord(

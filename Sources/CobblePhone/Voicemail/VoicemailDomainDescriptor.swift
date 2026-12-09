@@ -2,26 +2,26 @@ import Foundation
 import SmithCore
 import SmithSQLite
 
-/// Registers the read-only `voicemail` domain (`voicemail:r`, `allowDirect: false`) in `DomainRegistry`.
+/// Registers the read-only `voicemail` domain (`allowDirect: false`) in `DomainRegistry`.
 public enum CobbleVoicemailDomain {
+    public static let descriptor = DomainDescriptor(
+        id: "voicemail",
+        writeLane: nil,
+        allowDirect: false,
+        inspectDiagnostics: { mode, environment, _ in
+            let access = environment.fullDiskAccessState(executionMode: mode)
+            let diagnostic = VoicemailDoctorDiagnostic.inspect(
+                fullDiskAccess: access,
+                probeStore: environment.isLiveEnvironment
+            )
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            return [DomainDoctorDiagnostic(key: "voicemail", payload: try? encoder.encode(diagnostic))]
+        }
+    )
+
     public static func register(in registry: DomainRegistry = .shared) {
-        registry.register(DomainDescriptor(
-            id: "voicemail",
-            writeLane: nil,
-            capabilityLevels: ["r"],
-            allowDirect: false,
-            requiresScopedAccounts: false,
-            inspectDiagnostics: { mode, environment in
-                let access = environment.fullDiskAccessState(executionMode: mode)
-                let diagnostic = VoicemailDoctorDiagnostic.inspect(
-                    fullDiskAccess: access,
-                    probeStore: environment.isLiveEnvironment
-                )
-                let encoder = JSONEncoder()
-                encoder.dateEncodingStrategy = .iso8601
-                return [DomainDoctorDiagnostic(key: "voicemail", payload: try? encoder.encode(diagnostic))]
-            }
-        ))
+        registry.register(descriptor)
     }
 }
 

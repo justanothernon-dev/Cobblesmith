@@ -73,7 +73,6 @@ struct ClassifyContractTests {
             var environment = ProcessInfo.processInfo.environment
             environment["HOME"] = root.appendingPathComponent("home").path
             environment["PATH"] = "/usr/bin:/bin"
-            environment.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
             return try await TestProcess.run(
                 executable: cobble, arguments: arguments, environment: environment, workingDirectory: root,
                 standardInput: .nullDevice
@@ -115,7 +114,6 @@ struct ClassifyContractTests {
             var environment = ProcessInfo.processInfo.environment
             environment["HOME"] = root.appendingPathComponent("home").path
             environment["PATH"] = "/usr/bin:/bin"
-            environment.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
             return try await TestProcess.run(
                 executable: cobble, arguments: arguments, environment: environment, workingDirectory: root,
                 standardInput: .nullDevice

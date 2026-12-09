@@ -69,20 +69,18 @@ public struct PermissionHostWireRequest: Codable, Sendable {
     public let callerCwd: String
     public let callerInteractiveTTY: Bool
     public let arguments: [String]
-    public var scopeToken: String?
     public var drainMilliseconds: Int?
     // Only stop the instance that actually rejected the request during an upgrade race.
     var expectedInstance: UUID?
 
     public init(kind: Kind, lane: Lane, buildCommit: String, callerCwd: String,
-                callerInteractiveTTY: Bool, arguments: [String], scopeToken: String? = nil) {
+                callerInteractiveTTY: Bool, arguments: [String]) {
         self.kind = kind
         self.lane = lane
         self.buildCommit = buildCommit
         self.callerCwd = callerCwd
         self.callerInteractiveTTY = callerInteractiveTTY
         self.arguments = arguments
-        self.scopeToken = scopeToken
     }
 }
 
@@ -96,18 +94,12 @@ public extension PermissionHostWireRequest.Lane {
 public struct PermissionHostRequestContext: Sendable {
     public let callerCwd: String
     public let callerInteractiveTTY: Bool
-    public let scopeRule: ScopeDomainRule?
     public let config: SmithConfig
-    /// SHA-256 of the caller's Scope Token, so a warm service can bind background work to its starter.
-    public let scopeTokenDigest: String?
 
-    public init(callerCwd: String, callerInteractiveTTY: Bool, scopeRule: ScopeDomainRule?, config: SmithConfig,
-                scopeTokenDigest: String? = nil) {
+    public init(callerCwd: String, callerInteractiveTTY: Bool, config: SmithConfig) {
         self.callerCwd = callerCwd
         self.callerInteractiveTTY = callerInteractiveTTY
-        self.scopeRule = scopeRule
         self.config = config
-        self.scopeTokenDigest = scopeTokenDigest
     }
 }
 

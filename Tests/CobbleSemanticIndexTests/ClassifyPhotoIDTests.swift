@@ -10,19 +10,16 @@ import Testing
 struct ClassifyPhotoIDTests {
     let question = ["classify", "--schema", "noul", "--question", "Receipt?"]
 
-    @Test func photoScopeIsReadOnly() throws {
-        let registry = DomainRegistry()
-        CobblePhotosDomain.register(in: registry)
+    @Test func photoRouteAssignsPhotosDomainOnlyForPhotoID() throws {
         for flag in [["--photo-id", "ABC"], ["--photo-id=ABC", "--direct"]] {
-            let arguments = question + flag
-            #expect(CommandScope.descriptor(arguments, registry: registry)?.id == "photos")
-            let request = try #require(CommandScope.accessRequest(arguments, registry: registry))
-            #expect(request.domainId == "photos")
-            #expect(request.requiredLevel == "r")
+            let parsed = try Cobble.parseAsRoot(question + flag)
+            let routed = try #require(parsed as? any CobbleCommand)
+            #expect(routed.route.domain?.id == "photos")
+            #expect(routed.route.domain?.allowDirect == true)
         }
-        #expect(CommandScope.descriptor(["classify", "--text", "hi"], registry: registry) == nil)
-        #expect(CommandScope.descriptor(question + ["--", "--photo-id"], registry: registry) == nil)
-        #expect(CommandScope.accessRequest(question + ["--text", "--photo-id"], registry: registry) == nil)
+        let textOnly = try #require(try Cobble.parseAsRoot(["classify", "--schema", "noul", "--text", "hi"])
+            as? any CobbleCommand)
+        #expect(textOnly.route.domain == nil)
     }
 
     @Test func onlySuccessfulClassificationsBecomeAlbumIDs() throws {
@@ -36,28 +33,6 @@ struct ClassifyPhotoIDTests {
         {"id":"B","error":null}
         """
         #expect(try PhotosBatchIDParser.parse(Data(lines.utf8)).ids == ["B"])
-    }
-
-    @Test func tokenWithoutPhotosIsDeniedInBothModes() async throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: home) }
-        let token = ScopeToken.generate()
-        let url = ScopeStore.defaultURL(environment: ["HOME": home.path])
-        try ScopeStore(url: url).mutate { document in
-            document.scopes["contacts-only"] = ScopeEntry(
-                tokenSha256: ScopeToken.sha256Hex(token), createdAt: "2026-01-01T00:00:00Z",
-                domains: ["contacts": ScopeDomainRule(level: "r")]
-            )
-        }
-        let binary = try TestCLI.executable()
-        for mode in [[], ["--direct"]] {
-            let result = try await TestCLI.runIsolated(
-                binary, question + ["--photo-id", "A"] + mode, home: home.path,
-                environment: ["COBBLE_SCOPE_TOKEN": token]
-            )
-            #expect(result.exitCode == 4)
-            #expect(result.stdout.contains(#""code":"scope_denied""#))
-        }
     }
 
     @Test func parsesCanonicalIDsInFirstSeenOrder() throws {
@@ -148,7 +123,10 @@ struct ClassifyPhotoIDTests {
             _ = try await PhotoClassification.run(ids: ["A"]) { _, directory in
                 staging = directory
                 try Data([1]).write(to: directory.appendingPathComponent("preview.jpg"))
-                throw SmithError.scopeDenied("Photos access denied")
+                throw SmithError(
+                    code: "photos_permission_required", message: "Photos access denied",
+                    exitCode: .permissionOrGuardBlocked
+                )
             } classify: { _ in
                 Issue.record("A denied export must never reach the classifier")
                 return []

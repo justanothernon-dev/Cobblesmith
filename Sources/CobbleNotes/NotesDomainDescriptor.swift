@@ -54,9 +54,7 @@ public enum CobbleNotesDomain {
             writeLane: "notes",
             // A helper Shortcut run plus its readback outlasts the default queued-writer wait.
             writeLaneWaitMilliseconds: NotesShortcutsBridge.requiredWriteLaneWaitMilliseconds,
-            capabilityLevels: ["r", "rw"],
             allowDirect: false,
-            requiresScopedAccounts: false,
             inspectPermissions: { _, environment in [automationProbe(environment)] },
             authorizePermissions: { _, environment in
                 let status = environment.automationAccess(bundleIdentifier: bundleIdentifier)
@@ -69,7 +67,7 @@ public enum CobbleNotesDomain {
             },
             validateConfig: { try NotesConfiguration.validate($0, url: $1) },
             makeWarmService: { _ in NotesSerialExecutor() },
-            inspectDiagnosticsWithView: { mode, environment, _ in
+            inspectDiagnostics: { mode, environment, _ in
                 let access = environment.inspectSnapshot(executionMode: mode).permissions.fullDiskAccess
                 let diagnostic = diagnose(
                     storeRootURL: storeRootURL ?? NotesStoreLocator.defaultStoreRootURL(),

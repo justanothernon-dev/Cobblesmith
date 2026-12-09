@@ -10,7 +10,9 @@ extension PhotosCLI {
 
         @OptionGroup var options: CobbleOptions
         @OptionGroup var viewOptions: CobbleViewOptions
-        var route: CommandRoute { .host(rendered).runningLocally(when: requiresLocalValidation) }
+        var route: CommandRoute {
+            .host(domain: CobblePhotosDomain.descriptor, rendered).runningLocally(when: requiresLocalValidation)
+        }
         @OptionGroup var selection: LibraryOption
         @Option(help: "Asset scope (personal by default, shared_album, or syndicated).")
         var scope: PhotoAssetScope = .personal

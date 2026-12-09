@@ -8,7 +8,6 @@ import Testing
 @Suite("CLI Output Contract Mail Acceptance (S-03, S-08, S-09, S-14, S-15)")
 struct CLIContractMailAcceptanceTests {
     private static let workID = "22222222-2222-4222-8222-222222222222"
-    private static let workToken = "cbl_mail_contract_work_token_001"
     private static let testKeyHex = String(repeating: "ab", count: 32)
 
     @Test("S-03, S-09, S-14 & S-15: mail search summary/full, default limit 25, flat mail index, and >=45% budget")
@@ -19,14 +18,14 @@ struct CLIContractMailAcceptanceTests {
         defer { harness.stop() }
 
         for indexVerb in ["status", "sync", "rebuild"] {
-            let out = try await harness.run(["mail", "index", indexVerb], scopeToken: Self.workToken)
+            let out = try await harness.run(["mail", "index", indexVerb])
             #expect(out.exitCode == 0 && out.stderr.isEmpty)
             let obj = try #require(try JSONSerialization.jsonObject(with: Data(out.stdout.utf8)) as? [String: Any])
             #expect(obj["meta"] == nil && obj["results"] == nil && obj["present"] is Bool)
         }
 
         let searchOut = try await harness.run(
-            ["mail", "search", "--account", "work", "is:unread"], scopeToken: Self.workToken
+            ["mail", "search", "--account", "work", "is:unread"]
         )
         #expect(searchOut.exitCode == 0 && searchOut.stderr.isEmpty)
 
@@ -48,14 +47,13 @@ struct CLIContractMailAcceptanceTests {
         #expect(newest["summaryTruncated"] as? Bool == true)
 
         let singleLimit = try await harness.run(
-            ["mail", "search", "--account", "work", "--limit", "5", "is:unread"], scopeToken: Self.workToken
+            ["mail", "search", "--account", "work", "--limit", "5", "is:unread"]
         )
         // Pre-cutover 5-unread response measured on this fixture: 3,972 bytes.
         #expect(singleLimit.stdout.utf8.count * 100 <= 3_972 * 55)
 
         let fullOut = try await harness.run(
-            ["mail", "search", "--account", "work", "--limit", "1", "--view", "full", "is:unread"],
-            scopeToken: Self.workToken
+            ["mail", "search", "--account", "work", "--limit", "1", "--view", "full", "is:unread"]
         )
         let fullRoot = try #require(try JSONSerialization.jsonObject(with: Data(fullOut.stdout.utf8)) as? [String: Any])
         let fullFirst = try #require((fullRoot["results"] as? [[String: Any]])?.first)
@@ -71,7 +69,7 @@ struct CLIContractMailAcceptanceTests {
             as? Date) ?? Date()
 
         var freshReader = MailReader(
-            config: bundle.config, rule: nil,
+            config: bundle.config,
             resolver: ContactResolver(store: FixtureContactStore(cards: [])),
             now: { modDate.addingTimeInterval(1_800) }
         )
@@ -84,7 +82,7 @@ struct CLIContractMailAcceptanceTests {
         #expect(freshRoot["syncedAt"] == nil && freshRoot["warnings"] == nil)
 
         var staleReader = MailReader(
-            config: bundle.config, rule: nil,
+            config: bundle.config,
             resolver: ContactResolver(store: FixtureContactStore(cards: [])),
             now: { modDate.addingTimeInterval(7_200) }
         )
@@ -149,15 +147,6 @@ struct CLIContractMailAcceptanceTests {
         let configData = try JSONSerialization.data(withJSONObject: ["mail": accountsObj])
         try configData.write(to: fixture.homeURL.appendingPathComponent(".config/cobble/config.json"))
         let config = SmithConfig(domainConfigs: ["mail": try JSONSerialization.data(withJSONObject: accountsObj)])
-
-        let scopeStore = ScopeStore(url: fixture.homeURL.appendingPathComponent(".config/cobble/scopes.json"))
-        try scopeStore.mutate { doc in
-            doc.scopes["work-agent"] = ScopeEntry(
-                tokenSha256: ScopeToken.sha256Hex(workToken),
-                createdAt: "2026-12-01T00:00:00Z",
-                domains: ["mail": ScopeDomainRule(level: "rw", accounts: ["work"])]
-            )
-        }
         return MailBundle(fixture: fixture, config: config, index: MailIndex(version: "V10", url: fixture.indexURL))
     }
 }

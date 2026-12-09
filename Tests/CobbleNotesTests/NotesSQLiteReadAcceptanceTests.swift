@@ -23,8 +23,8 @@ struct NotesSQLiteReadAcceptanceTests {
     static let offloadedAttUUID = "C4000000-0000-4000-8000-000000000004"
     static let mediaScanUUID = "D1000000-0000-4000-8000-000000000001"
 
-    @Test("S-03: --direct fails direct_not_allowed (exit 4) and insufficient Scope Token fails scope_denied (exit 4)")
-    func directRefusalAndScopeCapabilityEnforcement() async throws {
+    @Test("S-03: --direct fails direct_not_allowed (exit 4)")
+    func directRefusalEnforcement() async throws {
         let home = try makeTempDir(prefix: "nh")
         defer { try? FileManager.default.removeItem(at: home) }
         let binary = try await TestCLI.buildIfMissing()
@@ -32,44 +32,23 @@ struct NotesSQLiteReadAcceptanceTests {
         let directOut = try await TestCLI.runIsolated(binary, ["notes", "list", "--direct"], home: home.path)
         #expect(directOut.exitCode == 4)
         #expect(directOut.stdout.contains(#""direct_not_allowed""#))
-
-        let rawToken = ScopeToken.generate()
-        let scopesURL = ScopeStore.defaultURL(environment: ["HOME": home.path])
-        try ScopeStore(url: scopesURL).mutate { document in
-            document.scopes["contacts-only"] = ScopeEntry(
-                tokenSha256: ScopeToken.sha256Hex(rawToken),
-                createdAt: "2026-12-07T00:00:00Z",
-                domains: ["contacts": ScopeDomainRule(level: "r")]
-            )
-        }
-
-        var hostEnv = ProcessInfo.processInfo.environment
-        hostEnv.removeValue(forKey: "COBBLE_IN_PERMISSION_HOST")
-        hostEnv.removeValue(forKey: "COBBLE_APP_BUNDLE")
-        hostEnv.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
-        let host = try await TestPermissionHost.start(executable: binary, home: home, environment: hostEnv)
-        defer { host.stop() }
-        let denied = try await host.run(["notes", "list"], scopeToken: rawToken)
-        #expect(denied.exitCode == 4)
-        #expect(denied.stdout.contains(#""scope_denied""#))
     }
 
-    @Test("S-04: Account-scoped token enforces alias/UUID equivalence and returns not_found for out-of-scope IDs")
-    func accountScopeIsolationAndOracleFreeNotFound() throws {
+    @Test("S-04: Account selection enforces alias/UUID equivalence and returns not_found for unknown IDs")
+    func accountSelectionEquivalenceAndNotFound() throws {
         let dir = try makeTempDir(prefix: "notes-acct-scope")
         defer { try? FileManager.default.removeItem(at: dir) }
         let fixture = try seedMultiAccountFixture(in: dir)
         _ = fixture // Keep WAL open during snapshot reads.
 
         let config = try loadNotesConfig(in: dir)
-        let scopedRule = ScopeDomainRule(level: "r", accounts: ["work"])
-        let service = makeService(storeRoot: dir, config: config, scopeRule: scopedRule)
+        let service = makeService(storeRoot: dir, config: config)
 
         let accts = try service.accounts().results
-        #expect(accts.map(\.account) == ["work"])
-        #expect(accts.first?.accountId == Self.workAcctUUID)
+        #expect(Set(accts.map(\.account)) == Set(["work", "personal"]))
+        #expect(accts.first { $0.account == "work" }?.accountId == Self.workAcctUUID)
 
-        let folders = try service.folders().results
+        let folders = try service.folders(account: "work").results
         #expect(folders.allSatisfy { $0.account == "work" })
         #expect(folders.contains { $0.id == Self.smartFolderUUID && $0.kind == "smart" })
 
@@ -78,11 +57,8 @@ struct NotesSQLiteReadAcceptanceTests {
         #expect(byAlias.map(\.id) == byUUID.map(\.id))
         #expect(!byAlias.map(\.id).contains(Self.personalNoteUUID))
 
-        assertSmithError("scope_denied", exit: .permissionOrGuardBlocked) {
-            _ = try service.list(NotesListQuery(account: "personal"))
-        }
         assertSmithError("not_found", exit: .notFound) {
-            _ = try service.get(id: Self.personalNoteUUID)
+            _ = try service.get(id: "B9999999-0000-4000-8000-000000000099")
         }
     }
 

@@ -74,7 +74,6 @@ struct DynamicDomainRegistryAcceptanceTests {
         DomainDescriptor(
             id: "mock_notes",
             writeLane: "mock_notes",
-            capabilityLevels: ["r", "rw"],
             allowDirect: false,
             inspectPermissions: { _, _ in
                 [

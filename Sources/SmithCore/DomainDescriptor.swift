@@ -105,8 +105,6 @@ public struct DomainDescriptor: Sendable {
     public let id: String
     public let writeLane: String?
     public let writeLaneWaitMilliseconds: Int?
-    public let capabilityLevels: [String]
-    public let requiresScopedAccounts: Bool
     public let allowDirect: Bool
     public let inspectPermissions: @Sendable (DoctorExecutionMode, any SystemEnvironment) -> [DomainPermissionProbe]
     public let authorizePermissions: (@Sendable (DoctorExecutionMode, any SystemEnvironment) throws
@@ -126,9 +124,7 @@ public struct DomainDescriptor: Sendable {
         id: String,
         writeLane: String? = nil,
         writeLaneWaitMilliseconds: Int? = nil,
-        capabilityLevels: [String] = ["r", "rw"],
-        allowDirect: Bool = true,
-        requiresScopedAccounts: Bool = false,
+        allowDirect: Bool = false,
         inspectPermissions: @escaping @Sendable (
             DoctorExecutionMode, any SystemEnvironment
         ) -> [DomainPermissionProbe] = { _, _ in [] },
@@ -139,66 +135,20 @@ public struct DomainDescriptor: Sendable {
         hostIdleTimeout: (@Sendable (Data) -> String?)? = nil,
         makeWarmService: (@Sendable (WarmHostServiceContext) -> any Sendable)? = nil,
         inspectDiagnostics: (@Sendable (
-            DoctorExecutionMode, any SystemEnvironment
+            DoctorExecutionMode, any SystemEnvironment, OutputView
         ) -> [DomainDoctorDiagnostic])? = nil,
         hostHooks: DomainHostHooks = DomainHostHooks()
     ) {
-        let wrappedDiagnostics: (
-            @Sendable (DoctorExecutionMode, any SystemEnvironment, OutputView) -> [DomainDoctorDiagnostic]
-        )?
-        if let inspectDiagnostics {
-            wrappedDiagnostics = { mode, env, _ in inspectDiagnostics(mode, env) }
-        } else {
-            wrappedDiagnostics = nil
-        }
         self.id = id
         self.writeLane = writeLane
         self.writeLaneWaitMilliseconds = writeLaneWaitMilliseconds
-        self.capabilityLevels = capabilityLevels
-        self.requiresScopedAccounts = requiresScopedAccounts
         self.allowDirect = allowDirect
         self.inspectPermissions = inspectPermissions
         self.authorizePermissions = authorizePermissions
         self.validateConfig = validateConfig
         self.hostIdleTimeout = hostIdleTimeout
         self.makeWarmService = makeWarmService
-        self.inspectDiagnostics = wrappedDiagnostics
-        self.hostHooks = hostHooks
-    }
-
-    public init(
-        id: String,
-        writeLane: String? = nil,
-        writeLaneWaitMilliseconds: Int? = nil,
-        capabilityLevels: [String] = ["r", "rw"],
-        allowDirect: Bool = true,
-        requiresScopedAccounts: Bool = false,
-        inspectPermissions: @escaping @Sendable (
-            DoctorExecutionMode, any SystemEnvironment
-        ) -> [DomainPermissionProbe] = { _, _ in [] },
-        authorizePermissions: (@Sendable (
-            DoctorExecutionMode, any SystemEnvironment
-        ) throws -> [DomainAuthorizeOutcome])? = nil,
-        validateConfig: (@Sendable (Data, URL) throws -> Void)? = nil,
-        hostIdleTimeout: (@Sendable (Data) -> String?)? = nil,
-        makeWarmService: (@Sendable (WarmHostServiceContext) -> any Sendable)? = nil,
-        inspectDiagnosticsWithView: (@Sendable (
-            DoctorExecutionMode, any SystemEnvironment, OutputView
-        ) -> [DomainDoctorDiagnostic])?,
-        hostHooks: DomainHostHooks = DomainHostHooks()
-    ) {
-        self.id = id
-        self.writeLane = writeLane
-        self.writeLaneWaitMilliseconds = writeLaneWaitMilliseconds
-        self.capabilityLevels = capabilityLevels
-        self.requiresScopedAccounts = requiresScopedAccounts
-        self.allowDirect = allowDirect
-        self.inspectPermissions = inspectPermissions
-        self.authorizePermissions = authorizePermissions
-        self.validateConfig = validateConfig
-        self.hostIdleTimeout = hostIdleTimeout
-        self.makeWarmService = makeWarmService
-        self.inspectDiagnostics = inspectDiagnosticsWithView
+        self.inspectDiagnostics = inspectDiagnostics
         self.hostHooks = hostHooks
     }
 }

@@ -41,7 +41,7 @@ struct CallsCLI: ParsableCommand {
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
-            .host { mode, environment, host in
+            .host(domain: CobbleCallsDomain.descriptor) { mode, environment, host in
                 let filter = try makeFilter(now: Date())
                 return try renderPage(CallsCLI.service(mode: mode, environment: environment, host: host).list(filter))
             }
@@ -86,7 +86,7 @@ struct CallsCLI: ParsableCommand {
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
-            .host { mode, environment, host in
+            .host(domain: CobbleCallsDomain.descriptor) { mode, environment, host in
                 let service = CallsCLI.service(mode: mode, environment: environment, host: host)
                 return try renderPage(service.get(id: id, view: viewOptions.view ?? Self.defaultView))
             }

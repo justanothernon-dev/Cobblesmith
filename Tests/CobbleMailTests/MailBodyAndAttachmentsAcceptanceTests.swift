@@ -7,8 +7,6 @@ import Testing
 struct MailBodyAndAttachmentsAcceptanceTests {
     private static let personalID = "11111111-1111-4111-8111-111111111111"
     private static let workID = "22222222-2222-4222-8222-222222222222"
-    private static let workToken = "cbl_mail_bodies_work_token_001"
-    private static let bothToken = "cbl_mail_bodies_both_token_002"
 
     @Test("Get and read decode complete reversed-bucket .emlx, HTML fallback, and --wrap-untrusted fencing")
     func getAndReadCompleteBucketedEmlxAndWrapUntrusted() async throws {
@@ -17,7 +15,7 @@ struct MailBodyAndAttachmentsAcceptanceTests {
         let harness = try await MailHostFixture.start(home: fixture.homeURL)
         defer { harness.stop() }
 
-        let byRowID = try await harness.run(["mail", "get", "V10:142529"], scopeToken: Self.workToken)
+        let byRowID = try await harness.run(["mail", "get", "--account", "work", "V10:142529"])
         #expect(byRowID.exitCode == 0)
         let first = try #require(try decodeResults(byRowID.stdout).first)
         #expect(first["emailId"] as? String == "V10:142529")
@@ -28,16 +26,14 @@ struct MailBodyAndAttachmentsAcceptanceTests {
         #expect(first["summary"] == nil)
         #expect((first["body"] as? String)?.contains("Quarterly numbers attached.") == true)
 
-        let summaryRun = try await harness.run(["mail", "get", "V10:142529", "--view", "summary"],
-                                               scopeToken: Self.workToken)
+        let summaryRun = try await harness.run(["mail", "get", "--account", "work", "V10:142529", "--view", "summary"])
         #expect(summaryRun.exitCode == 0 && summaryRun.stderr.isEmpty)
         let summary = try #require(try decodeResults(summaryRun.stdout).first)
         #expect(summary["summary"] as? String == "Quarterly numbers preview.")
         #expect(summary["internetMessageId"] == nil && summary["bodyDownloaded"] == nil && summary["body"] == nil)
 
         let byMessageID = try await harness.run(
-            ["mail", "get", "work-complete-142529@example.org", "--wrap-untrusted"],
-            scopeToken: Self.workToken
+            ["mail", "get", "--account", "work", "work-complete-142529@example.org", "--wrap-untrusted"]
         )
         #expect(byMessageID.exitCode == 0)
         let wrapped = try #require(try decodeResults(byMessageID.stdout).first)
@@ -46,8 +42,7 @@ struct MailBodyAndAttachmentsAcceptanceTests {
         #expect(wrappedBody != (first["body"] as? String))
 
         let htmlRead = try await harness.run(
-            ["mail", "read", "--account", "work", "--wrap-untrusted", "subject:HTML"],
-            scopeToken: Self.workToken
+            ["mail", "read", "--account", "work", "--wrap-untrusted", "subject:HTML"]
         )
         #expect(htmlRead.exitCode == 0)
         let htmlItem = try #require(try decodeResults(htmlRead.stdout).first)
@@ -63,21 +58,21 @@ struct MailBodyAndAttachmentsAcceptanceTests {
         let harness = try await MailHostFixture.start(home: fixture.homeURL)
         defer { harness.stop() }
 
-        let partialRun = try await harness.run(["mail", "get", "V10:502"], scopeToken: Self.workToken)
+        let partialRun = try await harness.run(["mail", "get", "--account", "work", "V10:502"])
         #expect(partialRun.exitCode == 0)
         let partialItem = try #require(try decodeResults(partialRun.stdout).first)
         #expect(partialItem["bodyDownloaded"] as? Bool == true)
         #expect(partialItem["bodyState"] as? String == "partialAttachments")
         #expect((partialItem["body"] as? String)?.contains("Partial body text is readable.") == true)
 
-        let missingRun = try await harness.run(["mail", "get", "V10:503"], scopeToken: Self.workToken)
+        let missingRun = try await harness.run(["mail", "get", "--account", "work", "V10:503"])
         #expect(missingRun.exitCode != 0)
         let missingErr = try decodeError(missingRun.stdout)
         #expect(missingErr["code"] as? String == "body_not_downloaded")
         let missingText = "\(missingErr["message"] as? String ?? "") \(missingErr["hint"] as? String ?? "")"
         #expect(missingText.contains("Mail.app") || missingText.lowercased().contains("provider-native mail connector"))
 
-        let threadRun = try await harness.run(["mail", "thread", "701", "--wrap-untrusted"], scopeToken: Self.workToken)
+        let threadRun = try await harness.run(["mail", "thread", "--account", "work", "701", "--wrap-untrusted"])
         #expect(threadRun.exitCode == 0)
         let threadItems = try decodeResults(threadRun.stdout)
         #expect(threadItems.count == 2)
@@ -86,15 +81,14 @@ struct MailBodyAndAttachmentsAcceptanceTests {
         #expect(missingInThread?["bodyState"] as? String == "bodyNotDownloaded")
 
         let draftRun = try await harness.run(
-            ["mail", "drafts", "get", "personal-draft-601@example.com", "--account", "personal", "--wrap-untrusted"],
-            scopeToken: Self.bothToken
+            ["mail", "drafts", "get", "personal-draft-601@example.com", "--account", "personal", "--wrap-untrusted"]
         )
         #expect(draftRun.exitCode == 0)
         let draftItem = try #require(try decodeResults(draftRun.stdout).first)
         #expect(draftItem["account"] as? String == "personal")
         #expect((draftItem["body"] as? String)?.contains("Draft body before sending.") == true)
 
-        let crossAccount = try await harness.run(["mail", "get", "V10:601"], scopeToken: Self.workToken)
+        let crossAccount = try await harness.run(["mail", "get", "V10:601", "--account", "work"])
         #expect(crossAccount.exitCode != 0)
     }
 
@@ -110,8 +104,7 @@ struct MailBodyAndAttachmentsAcceptanceTests {
 
         let inlineOut = exportDir.appendingPathComponent("inline.txt")
         let inlineSave = try await harness.run(
-            ["mail", "attachments", "save", "V10:142529", "--out", inlineOut.path],
-            scopeToken: Self.workToken
+            ["mail", "attachments", "save", "--account", "work", "V10:142529", "--out", inlineOut.path]
         )
         #expect(inlineSave.exitCode == 0)
         let receipt = try #require(try decodeResults(inlineSave.stdout).first)
@@ -120,16 +113,16 @@ struct MailBodyAndAttachmentsAcceptanceTests {
 
         let cachedOut = exportDir.appendingPathComponent("cached-report.txt")
         let cachedSave = try await harness.run(
-            ["mail", "attachments", "save", "V10:502", "--name", "report.txt", "--out", cachedOut.path],
-            scopeToken: Self.workToken
+            ["mail", "attachments", "save", "--account", "work", "V10:502", "--name", "report.txt",
+             "--out", cachedOut.path]
         )
         #expect(cachedSave.exitCode == 0)
         #expect(try String(contentsOf: cachedOut, encoding: .utf8) == "CACHED-PARTIAL-REPORT")
 
         let uncachedOut = exportDir.appendingPathComponent("missing.pdf")
         let uncachedSave = try await harness.run(
-            ["mail", "attachments", "save", "V10:502", "--name", "uncached.pdf", "--out", uncachedOut.path],
-            scopeToken: Self.workToken
+            ["mail", "attachments", "save", "--account", "work", "V10:502", "--name", "uncached.pdf",
+             "--out", uncachedOut.path]
         )
         #expect(uncachedSave.exitCode != 0)
         let err = try decodeError(uncachedSave.stdout)
@@ -139,8 +132,7 @@ struct MailBodyAndAttachmentsAcceptanceTests {
 
         let protectedOut = fixture.mailRootURL.appendingPathComponent("forbidden.txt")
         let protectedSave = try await harness.run(
-            ["mail", "attachments", "save", "V10:142529", "--out", protectedOut.path],
-            scopeToken: Self.workToken
+            ["mail", "attachments", "save", "--account", "work", "V10:142529", "--out", protectedOut.path]
         )
         #expect(protectedSave.exitCode != 0)
         #expect(!FileManager.default.fileExists(atPath: protectedOut.path))
@@ -149,8 +141,7 @@ struct MailBodyAndAttachmentsAcceptanceTests {
         let symlinkPath = exportDir.appendingPathComponent("link.txt")
         try FileManager.default.createSymbolicLink(at: symlinkPath, withDestinationURL: outsideTarget)
         let symlinkSave = try await harness.run(
-            ["mail", "attachments", "save", "V10:142529", "--out", symlinkPath.path],
-            scopeToken: Self.workToken
+            ["mail", "attachments", "save", "--account", "work", "V10:142529", "--out", symlinkPath.path]
         )
         #expect(symlinkSave.exitCode != 0)
         #expect(!FileManager.default.fileExists(atPath: outsideTarget.path))
@@ -175,10 +166,6 @@ private extension MailBodyAndAttachmentsAcceptanceTests {
                     "work": ["accountId": Self.workID, "addresses": ["alex.work@example.org"]]
                 ]
             ]
-        ])
-        try fixture.writeScopes([
-            "work-reader": (Self.workToken, ["mail": ScopeDomainRule(level: "r", accounts: ["work"])]),
-            "both-reader": (Self.bothToken, ["mail": ScopeDomainRule(level: "r", accounts: ["personal", "work"])])
         ])
         return fixture
     }

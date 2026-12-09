@@ -40,8 +40,7 @@ struct PhotosBatchInputHostTests {
         let smuggled = PermissionHostWireRequest(
             kind: .oneShot, lane: .concurrent, buildCommit: SmithCore.buildCommit, callerCwd: home.path,
             callerInteractiveTTY: false,
-            arguments: ["photos", "album", "add", "Review", "--ids-from", idsFile.path] + library,
-            scopeToken: nil
+            arguments: ["photos", "album", "add", "Review", "--ids-from", idsFile.path] + library
         )
         let refusal = await #expect(throws: SmithError.self) { try await client.sendOneShot(smuggled) }
         #expect(refusal?.code == "usage_error", "\(String(describing: refusal))")

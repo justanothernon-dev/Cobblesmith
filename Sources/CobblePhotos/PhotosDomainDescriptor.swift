@@ -27,7 +27,6 @@ public enum CobblePhotosDomain {
     public static let descriptor = DomainDescriptor(
         id: "photos",
         writeLane: "photos",
-        capabilityLevels: ["r", "rw"],
         allowDirect: true,
         inspectPermissions: { executionMode, environment in
             let rawStatus: String

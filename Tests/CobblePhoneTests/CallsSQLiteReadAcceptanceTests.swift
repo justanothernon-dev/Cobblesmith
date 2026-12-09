@@ -5,21 +5,15 @@ import SmithIdentity
 import SmithTestSupport
 import Testing
 
-@Suite("CobblePhone Call History SQLite Read, Scope, and Doctor Acceptance")
+@Suite("CobblePhone Call History SQLite Read and Doctor Acceptance")
 struct CallsSQLiteReadAcceptanceTests {
-    private static let callsToken = "cbl_calls_read_only_token_001"
-    private static let contactsOnlyToken = "cbl_contacts_only_token_002"
     private static let baseDate = Date(timeIntervalSince1970: 1_796_572_800) // 2026-12-06T16:00:00Z
 
-    @Test("S-02: TestCLI enforces calls:r Scope Tokens, ignores config direct true, and refuses --direct")
-    func cliScopeTokenAndDirectRefusal() async throws {
+    @Test("S-02: TestCLI ignores config direct true, refuses --direct, and serves calls through Permission Host")
+    func cliHostedExecutionAndDirectRefusal() async throws {
         let fixture = try CallsFixtureBuilder(prefix: "cbl-c2")
         defer { fixture.cleanup() }
         try fixture.writeConfig(["direct": true])
-        try fixture.writeScopes([
-            "calls-agent": (Self.callsToken, ["calls": ScopeDomainRule(level: "r")]),
-            "contacts-agent": (Self.contactsOnlyToken, ["contacts": ScopeDomainRule(level: "r")])
-        ])
         try fixture.insertCall(SyntheticCallSpec(
             uniqueID: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB",
             date: Self.baseDate,
@@ -31,17 +25,12 @@ struct CallsSQLiteReadAcceptanceTests {
         let host = try await fixture.startHost()
         defer { host.stop() }
 
-        let directRun = try await host.run(["calls", "list", "--direct"], scopeToken: Self.callsToken)
+        let directRun = try await host.run(["calls", "list", "--direct"])
         #expect(directRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         let directErr = try #require((try decodePhoneJSON(directRun.stdout))["error"] as? [String: Any])
         #expect(directErr["code"] as? String == "direct_not_allowed")
 
-        let deniedRun = try await host.run(["calls", "list"], scopeToken: Self.contactsOnlyToken)
-        #expect(deniedRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        let deniedErr = try #require((try decodePhoneJSON(deniedRun.stdout))["error"] as? [String: Any])
-        #expect(deniedErr["code"] as? String == "scope_denied")
-
-        let allowedRun = try await host.run(["calls", "list", "--before", "2026-12-06"], scopeToken: Self.callsToken)
+        let allowedRun = try await host.run(["calls", "list", "--before", "2026-12-06"])
         #expect(allowedRun.exitCode == 0)
         let items = try #require((try decodePhoneJSON(allowedRun.stdout))["results"] as? [[String: Any]])
         #expect(items.count == 1)

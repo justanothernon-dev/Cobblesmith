@@ -79,6 +79,23 @@ struct PermissionHostUnitTests {
         #expect(stopped.stopped && stopped.wasRunning)
         await box.clear()
     }
+
+    @Test("PermissionHostWireRequest.Lane encodes concurrent and domain serializedWrite lanes")
+    func laneWireCompatibility() throws {
+        let encodedConcurrent = try JSONEncoder().encode(PermissionHostWireRequest.Lane.concurrent)
+        #expect(String(data: encodedConcurrent, encoding: .utf8) == "\"concurrent\"")
+        let decodedV1Write = try JSONDecoder().decode(
+            PermissionHostWireRequest.Lane.self,
+            from: Data("\"serializedWrite\"".utf8)
+        )
+        #expect(decodedV1Write == .serializedWrite)
+        let domainLane = PermissionHostWireRequest.Lane.serializedWrite(domain: "calendar")
+        let roundTrip = try JSONDecoder().decode(
+            PermissionHostWireRequest.Lane.self,
+            from: JSONEncoder().encode(domainLane)
+        )
+        #expect(roundTrip == domainLane)
+    }
 }
 
 private final class ServerBox: @unchecked Sendable {

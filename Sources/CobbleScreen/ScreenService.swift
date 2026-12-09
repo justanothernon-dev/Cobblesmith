@@ -18,15 +18,14 @@ public struct ScreenService: Sendable {
         self.homeDirectoryURL = homeDirectoryURL
     }
 
-    // swiftlint:disable:next function_parameter_count
     public func listWindows(
         appFilter: String?, includeOffscreen: Bool, limit: Int, view: OutputView,
-        config: CobbleScreenConfig, scope: ScreenScopeContext
+        config: CobbleScreenConfig
     ) async throws -> SmithPage<EmptyOutcomeExtras, ScreenWindowInfo> {
         try ScreenOptionValidation.validateLimit(limit)
         guard backend.preflightAccess() else { throw ScreenErrorTranslator.consentRequired }
         let snapshot = try await backend.shareableContent(onScreenOnly: !includeOffscreen)
-        let windows = ScreenAccessPolicy.filterWindows(snapshot.windows, config: config, scope: scope)
+        let windows = ScreenAccessPolicy.filterWindows(snapshot.windows, config: config)
         let matches = windows.lazy.filter { window in
             guard includeOffscreen || window.onScreen else { return false }
             guard let appFilter else { return true }
@@ -40,14 +39,14 @@ public struct ScreenService: Sendable {
     public func captureWindow(
         windowId: UInt32, outPath: String, format: ScreenImageFormat, options: ScreenCaptureRenderOptions,
         extractDocument: Bool, wrapUntrusted: Bool, overwrite: Bool, view: OutputView,
-        config: CobbleScreenConfig, scope: ScreenScopeContext
+        config: CobbleScreenConfig
     ) async throws -> SmithPage<EmptyOutcomeExtras, ScreenCaptureReceipt> {
         try ScreenOptionValidation.validateCapture(windowId: windowId, out: outPath, format: format, options: options,
                                                    extract: extractDocument, wrap: wrapUntrusted)
         guard backend.preflightAccess() else { throw ScreenErrorTranslator.consentRequired }
         let target = try await backend.target(windowId)
         let window = target.info
-        guard ScreenAccessPolicy.isWindowPermitted(bundleId: window.bundleId, config: config, scope: scope) else {
+        guard ScreenAccessPolicy.isWindowPermitted(bundleId: window.bundleId, config: config) else {
             throw ScreenErrorTranslator.windowNotFound
         }
         if let crop = options.crop,

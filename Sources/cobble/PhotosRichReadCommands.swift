@@ -18,7 +18,9 @@ extension PhotosCLI {
             abstract: "List named Persons and optionally unnamed Face Clusters. Export face crops on request."
         )
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered).runningLocally(when: requiresLocalValidation) }
+        var route: CommandRoute {
+            .host(domain: CobblePhotosDomain.descriptor, rendered).runningLocally(when: requiresLocalValidation)
+        }
         @OptionGroup var selection: LibraryOption
         @Flag(help: "Count hidden assets.") var includeHidden = false
         @Flag(help: "Include unnamed Face Clusters and sort by asset count.") var includeUnnamed = false

@@ -34,7 +34,6 @@ public enum CobbleContactsDomain {
     public static let descriptor = DomainDescriptor(
         id: "contacts",
         writeLane: "contacts",
-        capabilityLevels: ["r", "rw"],
         allowDirect: true,
         inspectPermissions: { executionMode, environment in
             let rawStatus: String

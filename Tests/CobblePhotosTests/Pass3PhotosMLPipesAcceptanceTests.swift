@@ -143,31 +143,6 @@ struct Pass3PhotosMLPipesAcceptanceTests {
             standardInput: .nullDevice
         )
         #expect(overMaxSize.exitCode == SmithExitCode.usageError.rawValue)
-
-        let scopeHome = try PhotosCLITestHelper.makeTempDir(prefix: "pass3-scope-home")
-        defer { try? FileManager.default.removeItem(at: scopeHome) }
-        let token = ScopeToken.generate()
-        let scopesURL = ScopeStore.defaultURL(environment: ["HOME": scopeHome.path])
-        try ScopeStore(url: scopesURL).mutate { document in
-            document.scopes["contacts-only"] = ScopeEntry(
-                tokenSha256: ScopeToken.sha256Hex(token), createdAt: "2026-01-01T00:00:00Z",
-                domains: ["contacts": ScopeDomainRule(level: "r")]
-            )
-        }
-        var env = ProcessInfo.processInfo.environment
-        env["HOME"] = scopeHome.path
-        env["COBBLE_SCOPE_TOKEN"] = token
-        let scopeDenied = try await TestProcess.run(
-            executable: cobble,
-            arguments: [
-                "classify", "--schema", "noul", "--question", "Receipt?",
-                "--photo-id", "72000000-0000-0000-0000-000000000001", "--direct"
-            ],
-            environment: env,
-            standardInput: .nullDevice
-        )
-        #expect(scopeDenied.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        #expect(scopeDenied.stdout.contains("scope_denied"))
     }
 
     @Test("S-06: skills/photos/SKILL.md documents Pass 3 pipes")

@@ -43,7 +43,6 @@ public enum CobbleCalendarDomain {
     public static let descriptor = DomainDescriptor(
         id: "calendar",
         writeLane: "calendar",
-        capabilityLevels: ["r", "rw"],
         allowDirect: true,
         inspectPermissions: { executionMode, environment in
             let rawStatus: String

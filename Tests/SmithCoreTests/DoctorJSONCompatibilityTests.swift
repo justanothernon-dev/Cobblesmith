@@ -21,7 +21,7 @@ struct DoctorJSONCompatibilityTests {
 
     private static func registry(reporting pids: [Int32], remediations: [String] = []) -> DomainRegistry {
         DomainRegistry(descriptors: [
-            DomainDescriptor(id: "messages", inspectDiagnostics: { _, _ in
+            DomainDescriptor(id: "messages", inspectDiagnostics: { _, _, _ in
                 [DomainDoctorDiagnostic(key: "orphanedMessagesPids", payload: try? JSONEncoder().encode(pids),
                                         remediations: remediations)]
             })

@@ -150,7 +150,7 @@ private extension CommandRoute {
             let result = try execute(ContactsService(contactResolver: host?.contactResolver))
             return try SmithRenderer.renderList(result)
         }
-        guard let dryRun else { return .host(body) }
+        guard let dryRun else { return .host(domain: CobbleContactsDomain.descriptor, body) }
         return .write(to: CobbleContactsDomain.descriptor, dryRun: dryRun, body)
     }
 }

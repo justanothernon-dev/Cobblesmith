@@ -70,7 +70,7 @@ struct Memos: ParsableCommand {
 
         @OptionGroup var filters: Filters
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -90,7 +90,7 @@ struct Memos: ParsableCommand {
 
         @OptionGroup var filters: Filters
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -112,7 +112,7 @@ struct Memos: ParsableCommand {
 
         @OptionGroup var viewOptions: CobbleViewOptions
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -135,7 +135,7 @@ struct Memos: ParsableCommand {
         var out: String
 
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -160,7 +160,7 @@ struct Memos: ParsableCommand {
         var id: String
 
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,

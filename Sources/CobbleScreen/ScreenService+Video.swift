@@ -8,11 +8,11 @@ extension ScreenService {
     // swiftlint:disable:next function_parameter_count
     public func recordWindow(
         windowId: UInt32, outPath: String, options: ScreenRecordOptions, overwrite: Bool,
-        config: CobbleScreenConfig, scope: ScreenScopeContext, videoBackend: any ScreenVideoBackend
+        config: CobbleScreenConfig, videoBackend: any ScreenVideoBackend
     ) async throws -> ScreenRecordingReceipt {
         try options.validate(windowId: windowId, out: outPath)
-        try ScreenVideoGate.requireVideoOnly(audio: options.audio, scope: scope)
-        let target = try await ScreenVideoGate.permittedTarget(windowId, backend: backend, config: config, scope: scope)
+        try ScreenVideoGate.requireVideoOnly(audio: options.audio)
+        let target = try await ScreenVideoGate.permittedTarget(windowId, backend: backend, config: config)
         let published = try await ScreenVideoPublisher.publish(
             outPath: outPath, format: options.format, overwrite: overwrite, homeDirectoryURL: homeDirectoryURL
         ) { temp in
@@ -37,12 +37,8 @@ enum ScreenVideoGate {
     }
 
     /// A live check found that single-window capture also records other apps' audio, so both paths are video-only.
-    static func requireVideoOnly(audio: Bool, scope: ScreenScopeContext) throws {
+    static func requireVideoOnly(audio: Bool) throws {
         guard audio else { return }
-        guard scope.isOwner else {
-            throw SmithError(code: "scope_denied", message: "A Scope Token cannot request --audio.",
-                             exitCode: .permissionOrGuardBlocked)
-        }
         throw SmithError(
             code: "screen_capture_unsupported",
             message: "Audio capture is unavailable because macOS mixes other apps' audio into a window capture.",
@@ -51,7 +47,7 @@ enum ScreenVideoGate {
     }
 
     static func permittedTarget(
-        _ windowId: UInt32, backend: any ScreenCaptureBackend, config: CobbleScreenConfig, scope: ScreenScopeContext
+        _ windowId: UInt32, backend: any ScreenCaptureBackend, config: CobbleScreenConfig
     ) async throws -> AuthorizedTarget {
         guard backend.preflightAccess() else { throw ScreenErrorTranslator.consentRequired }
         let target: AuthorizedTarget
@@ -62,7 +58,7 @@ enum ScreenVideoGate {
             let info = try await backend.target(windowId).info
             target = AuthorizedTarget(info: info, nativeWindow: nil)
         }
-        guard ScreenAccessPolicy.isWindowPermitted(bundleId: target.info.bundleId, config: config, scope: scope) else {
+        guard ScreenAccessPolicy.isWindowPermitted(bundleId: target.info.bundleId, config: config) else {
             throw ScreenErrorTranslator.windowNotFound
         }
         return target

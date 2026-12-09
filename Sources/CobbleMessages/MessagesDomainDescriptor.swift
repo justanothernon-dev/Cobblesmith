@@ -10,7 +10,6 @@ public enum CobbleMessagesDomain {
     public static let descriptor = DomainDescriptor(
         id: "messages",
         writeLane: "messages",
-        capabilityLevels: ["r", "rw"],
         allowDirect: true,
         inspectPermissions: { _, _ in [] },
         validateConfig: CobbleMessagesConfig.validate,
@@ -18,7 +17,7 @@ public enum CobbleMessagesDomain {
         makeWarmService: { context in
             MessagesWarmService(contactResolver: context.shared(ContactResolver.self) ?? ContactResolver())
         },
-        inspectDiagnostics: { _, environment in
+        inspectDiagnostics: { _, environment, _ in
             let pids = environment.isLiveEnvironment ? LiveSecondaryMessagesRuntime().detectOrphanedSecondaryPIDs() : []
             return [orphanedInstancesDiagnostic(pids)]
         },

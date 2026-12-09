@@ -32,7 +32,9 @@ struct Transcribe: CobbleCommand {
     var route: CommandRoute {
         let local = (memo == nil && voicemail == nil)
             || (voicemail == nil && !engine.supports(diarize: contract.diarize))
-        var route = CommandRoute.host(rendered).runningLocally(when: local)
+        let domain = (voicemail != nil && memo == nil)
+            ? CobbleVoicemailDomain.descriptor : CobbleMemosDomain.descriptor
+        var route = CommandRoute.host(domain: domain, rendered).runningLocally(when: local)
         if let voicemail {
             route.callerHandoff = { call in try await transcribeVoicemail(id: voicemail, call: call) }
             return route

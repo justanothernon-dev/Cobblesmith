@@ -13,20 +13,15 @@ extension ScreenImageFormat: ExpressibleByArgument {}
 
 extension CommandRoute {
     static func screenRead(
-        _ body: @escaping (WarmHostInvocation, CobbleScreenConfig, ScreenScopeContext) async throws
+        _ body: @escaping (WarmHostInvocation, CobbleScreenConfig) async throws
             -> PermissionHostOneShotResult
     ) -> Self {
         let id = CobbleScreenDomain.descriptor.id
-        var route = CommandRoute.host { _, _, host in
+        return CommandRoute.host(domain: CobbleScreenDomain.descriptor) { _, _, host in
             guard let host else { throw SmithError.directNotAllowed(domainId: id) }
             let config = host.context.config.domainConfig(CobbleScreenConfig.self, for: id) ?? .default
-            let scope = ScreenScopeContext(scopeRule: host.context.scopeRule,
-                                           ownerTokenDigest: host.context.scopeTokenDigest)
-            return try await body(host, config, scope)
+            return try await body(host, config)
         }
-        route.allowsAccountScopedEnumeration = true
-        route.delegatesAccountScopeToDomain = true
-        return route
     }
 }
 
@@ -45,10 +40,10 @@ struct ScreenWindows: CobbleCommand {
     }
 
     var route: CommandRoute {
-        .screenRead { _, config, scope in
+        .screenRead { _, config in
             try await renderPage(ScreenService().listWindows(
                 appFilter: app, includeOffscreen: includeOffscreen, limit: limit,
-                view: viewOptions.view ?? .summary, config: config, scope: scope
+                view: viewOptions.view ?? .summary, config: config
             ))
         }
     }
@@ -87,11 +82,11 @@ struct ScreenCapture: CobbleCommand {
     }
 
     var route: CommandRoute {
-        .screenRead { host, config, scope in
+        .screenRead { host, config in
             try await renderPage(ScreenService().captureWindow(
                 windowId: windowId, outPath: WarmHostInvocation.resolvePath(out, host: host), format: format,
                 options: renderOptions(), extractDocument: extractDocument, wrapUntrusted: wrapUntrusted,
-                overwrite: overwrite, view: viewOptions.view ?? .summary, config: config, scope: scope
+                overwrite: overwrite, view: viewOptions.view ?? .summary, config: config
             ))
         }
     }

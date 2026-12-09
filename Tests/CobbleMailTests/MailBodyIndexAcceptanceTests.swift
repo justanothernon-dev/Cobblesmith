@@ -9,8 +9,6 @@ import Testing
 struct MailBodyIndexAcceptanceTests {
     private static let personalID = "11111111-1111-4111-8111-111111111111"
     private static let workID = "22222222-2222-4222-8222-222222222222"
-    private static let workToken = "cbl_mail_idx_work_token_001"
-    private static let bothToken = "cbl_mail_idx_both_token_002"
     private static let testKeyHex = "00112233445566778899aabbccddeeff"
 
     @Test("Index sync creates 0600 backup-excluded zero-plaintext FTS5 DB and doctor reports passively")
@@ -20,14 +18,14 @@ struct MailBodyIndexAcceptanceTests {
         let harness = try await MailHostFixture.start(home: fixture.homeURL, indexKey: Self.testKeyHex)
         defer { harness.stop() }
 
-        let directRefused = try await harness.run(["mail", "index", "status", "--direct"], scopeToken: Self.workToken)
+        let directRefused = try await harness.run(["mail", "index", "status", "--direct"])
         #expect(directRefused.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         #expect((try decodeError(directRefused.stdout))["code"] as? String == "direct_not_allowed")
 
-        let absent = try await harness.run(["mail", "index", "status"], scopeToken: Self.workToken)
+        let absent = try await harness.run(["mail", "index", "status"])
         #expect(absent.exitCode == 0 && absent.stdout == "{\"present\":false}\n" && absent.stderr.isEmpty)
 
-        let beforeDoctor = try await harness.run(["doctor"], scopeToken: nil)
+        let beforeDoctor = try await harness.run(["doctor"])
         #expect(beforeDoctor.exitCode == 0)
         let beforeDoctorObj = try #require(
             try JSONSerialization.jsonObject(with: Data(beforeDoctor.stdout.utf8)) as? [String: Any]
@@ -35,7 +33,7 @@ struct MailBodyIndexAcceptanceTests {
         let beforeBodyIdx = (beforeDoctorObj["mail"] as? [String: Any])?["bodyIndex"] as? [String: Any]
         #expect(beforeBodyIdx?["present"] as? Bool == false)
 
-        let syncRun = try await harness.run(["mail", "index", "sync"], scopeToken: Self.bothToken)
+        let syncRun = try await harness.run(["mail", "index", "sync"])
         #expect(syncRun.exitCode == 0)
         let statusItem = try decodeMailResponse(syncRun.stdout)
         #expect(statusItem["present"] as? Bool == true)
@@ -48,7 +46,7 @@ struct MailBodyIndexAcceptanceTests {
             "quantumledger", "orbital", "telemetry", "velvetlantern"
         ])
 
-        let afterDoctor = try await harness.run(["doctor"], scopeToken: nil)
+        let afterDoctor = try await harness.run(["doctor"])
         #expect(afterDoctor.exitCode == 0)
         let afterDoctorObj = try #require(
             try JSONSerialization.jsonObject(with: Data(afterDoctor.stdout.utf8)) as? [String: Any]
@@ -66,12 +64,11 @@ struct MailBodyIndexAcceptanceTests {
         let harness = try await MailHostFixture.start(home: fixture.homeURL, indexKey: Self.testKeyHex)
         defer { harness.stop() }
 
-        let syncRun = try await harness.run(["mail", "index", "sync"], scopeToken: Self.bothToken)
+        let syncRun = try await harness.run(["mail", "index", "sync"])
         #expect(syncRun.exitCode == 0)
 
         let keywordRun = try await harness.run(
-            ["mail", "search", "--account", "work", "is:unread", "quantumledger"],
-            scopeToken: Self.workToken
+            ["mail", "search", "--account", "work", "is:unread", "quantumledger"]
         )
         #expect(keywordRun.exitCode == 0)
         let keywordItems = try decodeResults(keywordRun.stdout)
@@ -80,22 +77,19 @@ struct MailBodyIndexAcceptanceTests {
         #expect(keywordItems.first?["account"] as? String == "work")
 
         let phraseRun = try await harness.run(
-            ["mail", "search", "--account", "work", "\"orbital telemetry\""],
-            scopeToken: Self.workToken
+            ["mail", "search", "--account", "work", "\"orbital telemetry\""]
         )
         #expect(phraseRun.exitCode == 0)
         #expect((try decodeResults(phraseRun.stdout)).map { $0["emailId"] as? String } == ["V10:901"])
 
         let crossAccountLeak = try await harness.run(
-            ["mail", "search", "--account", "work", "velvetlantern"],
-            scopeToken: Self.workToken
+            ["mail", "search", "--account", "work", "velvetlantern"]
         )
         #expect(crossAccountLeak.exitCode == 0)
         #expect((try decodeResults(crossAccountLeak.stdout)).isEmpty)
 
         let personalHit = try await harness.run(
-            ["mail", "search", "--account", "personal", "velvetlantern"],
-            scopeToken: Self.bothToken
+            ["mail", "search", "--account", "personal", "velvetlantern"]
         )
         #expect(personalHit.exitCode == 0)
         #expect((try decodeResults(personalHit.stdout)).map { $0["emailId"] as? String } == ["V10:902"])
@@ -108,22 +102,21 @@ struct MailBodyIndexAcceptanceTests {
         let harness = try await MailHostFixture.start(home: fixture.homeURL, indexKey: Self.testKeyHex)
         defer { harness.stop() }
 
-        #expect((try await harness.run(["mail", "index", "sync"], scopeToken: Self.bothToken)).exitCode == 0)
+        #expect((try await harness.run(["mail", "index", "sync"])).exitCode == 0)
         try writeLateEmlx(in: fixture, rowID: 903, body: "Late arrival solarbeacon payload.")
 
-        let secondSync = try await harness.run(["mail", "index", "sync"], scopeToken: Self.bothToken)
+        let secondSync = try await harness.run(["mail", "index", "sync"])
         #expect(secondSync.exitCode == 0)
         let secondStatus = try decodeMailResponse(secondSync.stdout)
         #expect((secondStatus["pendingCount"] as? Int ?? -1) == 0)
 
         let lateSearch = try await harness.run(
-            ["mail", "search", "--account", "work", "solarbeacon"],
-            scopeToken: Self.workToken
+            ["mail", "search", "--account", "work", "solarbeacon"]
         )
         #expect(lateSearch.exitCode == 0)
         #expect((try decodeResults(lateSearch.stdout)).map { $0["emailId"] as? String } == ["V10:903"])
 
-        let rebuildRun = try await harness.run(["mail", "index", "rebuild"], scopeToken: Self.bothToken)
+        let rebuildRun = try await harness.run(["mail", "index", "rebuild"])
         #expect(rebuildRun.exitCode == 0)
 
         let (v11, v11Handle) = try upgradeFixtureToV11(from: fixture)
@@ -131,14 +124,13 @@ struct MailBodyIndexAcceptanceTests {
             sqlite3_close(v11Handle)
             v11.cleanup()
         }
-        let v11Sync = try await harness.run(["mail", "index", "sync"], scopeToken: Self.bothToken)
+        let v11Sync = try await harness.run(["mail", "index", "sync"])
         #expect(v11Sync.exitCode == 0)
         let v11Status = try decodeMailResponse(v11Sync.stdout)
         #expect(v11Status["storeVersion"] as? String == "V11")
 
         let v11Search = try await harness.run(
-            ["mail", "search", "--account", "work", "auroraforge"],
-            scopeToken: Self.workToken
+            ["mail", "search", "--account", "work", "auroraforge"]
         )
         #expect(v11Search.exitCode == 0)
         #expect((try decodeResults(v11Search.stdout)).map { $0["emailId"] as? String } == ["V11:1001"])
@@ -181,10 +173,6 @@ private extension MailBodyIndexAcceptanceTests {
                     "work": ["accountId": Self.workID, "addresses": ["alex.work@example.org"]]
                 ]
             ]
-        ])
-        try fixture.writeScopes([
-            "work-reader": (Self.workToken, ["mail": ScopeDomainRule(level: "r", accounts: ["work"])]),
-            "both-reader": (Self.bothToken, ["mail": ScopeDomainRule(level: "r", accounts: ["personal", "work"])])
         ])
         return fixture
     }

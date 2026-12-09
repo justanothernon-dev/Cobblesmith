@@ -30,11 +30,9 @@ Other domains: actionable tasks and due dates belong to `cobble reminders`, a fr
 - Add `--extract-document` (with `--attachment <id>` for one file) for structured text, tables, lists, and barcodes from the local file through Apple Vision (`SmithVision`). Inputs over 32 MiB, 64 megapixels, or 16 PDF pages fail with `vision_input_too_large` (exit `2`).
 - `attachments export` takes exactly one of `--out` or `--out-dir`, and `--overwrite` to replace files. A file that is only in iCloud fails with `attachment_not_downloaded`: open the **Note** in Notes, then retry.
 
-## Accounts and Scope Tokens
+## Accounts
 
-- Reads need `notes:r` and writes `notes:rw`. Account limits are optional (`notes:r:work`).
-- `notes.accounts` in `~/.config/cobble/config.json` holds `{"alias": ..., "accountId": ...}` entries. An alias and its raw account identifier are interchangeable in `--account` and in a **Scope Token**.
-- Naming an ungranted `--account` fails with `scope_denied` (exit `4`). A **Note**, folder, or attachment ID outside the granted accounts returns `not_found` (exit `3`), the same as a missing one.
+- `notes.accounts` in `~/.config/cobble/config.json` holds `{"alias": ..., "accountId": ...}` entries. An alias and its raw account identifier are interchangeable in `--account`.
 - `create` and `folder create` without `--account` or a folder use `notes.defaultAccount`. With no default and several accounts they fail with `ambiguous_target` (exit `10`), as does a folder name or path that matches twice.
 
 ## Basic writes
@@ -68,7 +66,7 @@ Guards, all exit `4` before anything changes:
 These need an opt-in helper Shortcut: `create --markdown`, `append`, `pin`, `unpin`, `attach`, `checklist`, `table create`, `tag add|remove`, `link add`, and `export-pdf`.
 
 - **Check:** `cobble notes shortcuts status` reports installation and the Notes actions this Mac offers.
-- **Install:** the owner runs `cobble notes shortcuts install` in an interactive terminal with no **Scope Token**, and confirms the import in Shortcuts. Ask the user first; it is never installed for them.
+- **Install:** run `cobble notes shortcuts install` in an interactive terminal and confirm the import in Shortcuts. Ask the user first; it is never installed for them.
 - **First run:** Shortcuts may ask on screen to let the helper use Notes or a file. Someone has to allow it; an unanswered prompt ends as an **Uncertain Write**.
 - **Remove:** `shortcuts uninstall` forgets the helper; the user deletes it in Shortcuts.
 - Without it, commands fail with `notes_shortcut_not_installed` or `notes_shortcut_invalid` (exit `4`). A `--dry-run` checks the **Note** only, so it succeeds without the helper.
@@ -79,6 +77,6 @@ Per command:
 - `create --markdown` works only in an iCloud account (`markdown_account_unsupported`).
 - `checklist <id> --add <text>` (repeatable) adds **Checklist Items**. Changing an item with `--item ... --state` is unavailable on macOS 27, because Shortcuts does not offer that action publicly: it fails with `notes_intent_unavailable`. Ask the user to tick the item in Notes.
 - `table create <id>` takes `--csv` or `--csv-file`; `link add <id> --target <note-id>` appends a **Note Link**; `attach <id> --file <path>` takes a regular file.
-- `export-pdf <id> --out <path>` needs only `notes:r` and works on shared **Notes**, though it drives Notes and queues on the **Write Lane**.
+- `export-pdf <id> --out <path>` works on shared **Notes**, though it drives Notes and queues on the **Write Lane**.
 - `notes_shortcut_refused` (exit `4`) means the helper could not single out the **Note** by its title and text. Give it a unique title or line.
 - With several `--add` or `--tag` values, each runs separately. After any error, `get` the **Note** to see which landed.

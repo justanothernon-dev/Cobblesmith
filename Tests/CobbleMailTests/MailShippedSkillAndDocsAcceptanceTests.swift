@@ -27,7 +27,7 @@ struct MailShippedSkillAndDocsAcceptanceTests {
         let requiredMentions = [
             "cobble mail", "accounts", "mailboxes", "search", "threads", "drafts", "get", "read",
             "attachments save", "index sync", "--wrap-untrusted", "--account", "--all-accounts",
-            "mail:r", "--direct", "bodyDownloaded", "bodyState", "indexFreshness",
+            "--direct", "bodyDownloaded", "bodyState", "indexFreshness",
             "mail_index_not_ready", "skills/texting", "provider-native mail connector"
         ]
         for term in requiredMentions {

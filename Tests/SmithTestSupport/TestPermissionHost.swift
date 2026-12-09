@@ -38,11 +38,9 @@ package final class TestPermissionHost: Sendable {
         throw SmithError(code: "host_start_timeout", message: "Permission Host did not become ready.")
     }
 
-    package func run(_ arguments: [String], scopeToken: String? = nil) async throws -> TestProcessOutput {
-        var env = environment
-        env["COBBLE_SCOPE_TOKEN"] = scopeToken
-        return try await TestProcess.run(executable: executable, arguments: arguments, environment: env,
-                                         standardInput: .nullDevice)
+    package func run(_ arguments: [String]) async throws -> TestProcessOutput {
+        try await TestProcess.run(executable: executable, arguments: arguments, environment: environment,
+                                  standardInput: .nullDevice)
     }
 
     package func stop() { TestProcess.stop(process) }

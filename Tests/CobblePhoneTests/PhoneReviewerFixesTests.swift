@@ -226,7 +226,7 @@ struct PhoneReviewerFixesTests {
         let req = PermissionHostWireRequest(
             kind: .streaming, lane: .concurrent, buildCommit: "voicemail-acceptance-v1",
             callerCwd: store.homeURL.path, callerInteractiveTTY: false,
-            arguments: ["voicemail", "stage", "--", id], scopeToken: nil
+            arguments: ["voicemail", "stage", "--", id]
         )
         var capturedDir: String?
         do {

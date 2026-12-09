@@ -83,7 +83,7 @@ struct VoicemailCLI: ParsableCommand {
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
-            .host { mode, environment, host in
+            .host(domain: CobbleVoicemailDomain.descriptor) { mode, environment, host in
                 let filter = try FilterInput(
                     from: from, since: since, before: before, kind: kind, mailbox: mailbox, unread: unread,
                     limit: limit, cursor: cursor, view: viewOptions.view ?? Self.defaultView
@@ -115,7 +115,7 @@ struct VoicemailCLI: ParsableCommand {
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
-            .host { mode, environment, host in
+            .host(domain: CobbleVoicemailDomain.descriptor) { mode, environment, host in
                 let filter = try FilterInput(
                     from: from, since: since, before: before, kind: kind, mailbox: mailbox, unread: unread,
                     limit: limit, cursor: cursor, view: viewOptions.view ?? Self.defaultView
@@ -139,7 +139,7 @@ struct VoicemailCLI: ParsableCommand {
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
-            .host { mode, environment, host in
+            .host(domain: CobbleVoicemailDomain.descriptor) { mode, environment, host in
                 let service = VoicemailCLI.service(mode: mode, environment: environment, host: host)
                 let view = viewOptions.view ?? Self.defaultView
                 return try renderPage(service.get(id: id, view: view, wrapUntrusted: wrapUntrusted))
@@ -160,7 +160,7 @@ struct VoicemailCLI: ParsableCommand {
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
-            .host { mode, environment, host in
+            .host(domain: CobbleVoicemailDomain.descriptor) { mode, environment, host in
                 let service = VoicemailCLI.service(mode: mode, environment: environment, host: host)
                 let view = viewOptions.view ?? Self.defaultView
                 return try renderPage(service.transcript(id: id, view: view, wrapUntrusted: wrapUntrusted))
@@ -178,7 +178,7 @@ extension VoicemailCLI {
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
-            .host { mode, environment, host in
+            .host(domain: CobbleVoicemailDomain.descriptor) { mode, environment, host in
                 let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty, !out.contains("\0"), !out.split(separator: "/").contains("..") else {
                     throw PhoneErrors.usageError("Choose a direct local path for the Voicemail export.")
@@ -199,7 +199,7 @@ extension VoicemailCLI {
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
-            .host { mode, environment, _ in
+            .host(domain: CobbleVoicemailDomain.descriptor) { mode, environment, _ in
                 let service = VoicemailStagingService(environment: environment, executionMode: mode)
                 let staged = try service.stage(id: id)
                 var result = try renderPage(SmithPage(results: [staged]))

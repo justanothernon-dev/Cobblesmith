@@ -67,7 +67,11 @@ extension RemindersWriteService {
             try writes.policy.requireAllowedDeleted(trashed)
             if let account, let sourceAccount = trashed.account,
                sourceAccount.caseInsensitiveCompare(account) != .orderedSame {
-                throw SmithError.scopeDenied("Deleted Reminder belongs to a different account.")
+                throw SmithError(
+                    code: "cross_account_restore_unsupported",
+                    message: "Deleted Reminder belongs to a different account.",
+                    exitCode: .usageError
+                )
             }
             if dryRun {
                 return result.receipt(id: trashed.id, title: trashed.title)

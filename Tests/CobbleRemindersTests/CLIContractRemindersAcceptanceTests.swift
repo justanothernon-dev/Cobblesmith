@@ -102,7 +102,7 @@ struct CLIContractRemindersAcceptanceTests {
         )
         let messagesEmptyOrphans = DomainDescriptor(
             id: "messages",
-            inspectDiagnostics: { _, _ in
+            inspectDiagnostics: { _, _, _ in
                 [DomainDoctorDiagnostic(key: "orphanedMessagesPids", payload: Data("[]".utf8))]
             }
         )

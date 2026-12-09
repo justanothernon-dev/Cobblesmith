@@ -173,7 +173,7 @@ extension CommandRoute {
             let result = try execute(CalendarCLI.service(host))
             return try command.renderPage(result)
         }
-        guard let dryRun else { return .host(body) }
+        guard let dryRun else { return .host(domain: CobbleCalendarDomain.descriptor, body) }
         return .write(to: CobbleCalendarDomain.descriptor, dryRun: dryRun, body)
     }
 }

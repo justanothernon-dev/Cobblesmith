@@ -15,14 +15,14 @@ struct ScreenVideoHardeningTests {
         let service = ScreenWarmService(videoBackend: HardeningVideo(handle: handle),
                                         captureBackend: HardeningCapture())
         let options = makeOptions()
-        let started = try await service.start(windowId: 21, options: options, config: .default, scope: owner)
+        let started = try await service.start(windowId: 21, options: options, config: .default)
         let session = try #require(started.sessionId)
-        let stopTask = Task { try await service.stop(sessionId: session, scope: owner) }
+        let stopTask = Task { try await service.stop(sessionId: session) }
         for await _ in stopEntered.stream {}
 
         #expect(service.hasActiveBackgroundWork)
         let busyError = await #expect(throws: SmithError.self) {
-            _ = try await service.start(windowId: 21, options: options, config: .default, scope: owner)
+            _ = try await service.start(windowId: 21, options: options, config: .default)
         }
         #expect(busyError?.code == "buffer_already_active")
 
@@ -31,20 +31,18 @@ struct ScreenVideoHardeningTests {
         #expect(receipt.wasRunning)
         #expect(!service.hasActiveBackgroundWork)
 
-        let restarted = try await service.start(windowId: 21, options: options, config: .default, scope: owner)
+        let restarted = try await service.start(windowId: 21, options: options, config: .default)
         #expect(restarted.sessionId != nil)
         await service.dispose()
     }
 
-    @Test("S-08 unexpected stream stop records lastTerminationReason for the starting caller only")
-    func unexpectedTerminationVisibleOnlyToOwner() async throws {
+    @Test("S-08 unexpected stream stop records lastTerminationReason")
+    func unexpectedTerminationRecordsReason() async throws {
         let terminate = AsyncStream<ScreenReplayTermination>.makeStream()
         let handle = TerminatingReplayHandle(terminations: terminate.stream)
         let service = ScreenWarmService(videoBackend: HardeningVideo(handle: handle),
                                         captureBackend: HardeningCapture())
-        let first = ScreenScopeContext(scopeRule: ScopeDomainRule(level: "r"), ownerTokenDigest: "token-1")
-        let second = ScreenScopeContext(scopeRule: ScopeDomainRule(level: "r"), ownerTokenDigest: "token-2")
-        _ = try await service.start(windowId: 21, options: makeOptions(), config: .default, scope: first)
+        _ = try await service.start(windowId: 21, options: makeOptions(), config: .default)
 
         terminate.continuation.yield(.windowClosed)
         terminate.continuation.finish()
@@ -52,11 +50,9 @@ struct ScreenVideoHardeningTests {
             try await Task.sleep(for: .milliseconds(15))
         }
         #expect(!service.hasActiveBackgroundWork)
-        let firstStatus = await service.status(scope: first)
-        #expect(firstStatus?.sessionId == nil)
-        #expect(firstStatus?.lastTerminationReason == "window_closed")
-        #expect(await service.status(scope: second) == nil)
-        #expect(await service.status(scope: owner)?.lastTerminationReason == "window_closed")
+        let status = await service.status()
+        #expect(status?.sessionId == nil)
+        #expect(status?.lastTerminationReason == "window_closed")
     }
 
     @Test("S-08 stopIfMatching releases only the matching session ID")
@@ -64,7 +60,7 @@ struct ScreenVideoHardeningTests {
         let handle = TerminatingReplayHandle(terminations: AsyncStream { $0.finish() })
         let service = ScreenWarmService(videoBackend: HardeningVideo(handle: handle),
                                         captureBackend: HardeningCapture())
-        let started = try await service.start(windowId: 21, options: makeOptions(), config: .default, scope: owner)
+        let started = try await service.start(windowId: 21, options: makeOptions(), config: .default)
         let session = try #require(started.sessionId)
         await service.stopIfMatching("non-matching-session")
         #expect(await service.hasActiveSession())
@@ -72,8 +68,6 @@ struct ScreenVideoHardeningTests {
         #expect(!(await service.hasActiveSession()))
         #expect(!service.hasActiveBackgroundWork)
     }
-
-    private let owner = ScreenScopeContext(scopeRule: nil, ownerTokenDigest: nil)
 
     private func makeOptions() -> ScreenBufferStartOptions {
         ScreenBufferStartOptions(

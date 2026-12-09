@@ -42,7 +42,7 @@ struct Classify: CobbleCommand {
             return .local { _, _ in try await MLBridge.classify(contract) }
         }
         let maxSize = contract.input.maxSize
-        var route = CommandRoute.host { _, _, host in
+        var route = CommandRoute.host(domain: CobblePhotosDomain.descriptor) { _, _, host in
             guard host == nil else {
                 throw SmithError(code: "unsupported_command", message: "Photo classification runs in the caller.",
                                  exitCode: .usageError)

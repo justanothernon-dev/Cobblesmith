@@ -276,24 +276,10 @@ final class VoicemailFixtureBuilder: @unchecked Sendable {
         }
     }
 
-    func writeScopes(_ entries: [String: (token: String, domains: [String: ScopeDomainRule])]) throws {
-        var scopes: [String: ScopeEntry] = [:]
-        for (name, value) in entries {
-            scopes[name] = ScopeEntry(
-                tokenSha256: ScopeToken.sha256Hex(value.token),
-                createdAt: "2026-12-06T12:00:00Z",
-                domains: value.domains
-            )
-        }
-        try ScopeStore(url: homeURL.appendingPathComponent(".config/cobble/scopes.json"))
-            .save(ScopeFileDocument(scopes: scopes))
-    }
-
     func startHost() async throws -> TestPermissionHost {
         var env = ProcessInfo.processInfo.environment
         env.removeValue(forKey: "COBBLE_IN_PERMISSION_HOST")
         env.removeValue(forKey: "COBBLE_APP_BUNDLE")
-        env.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
         env["COBBLE_BUILD_COMMIT"] = "voicemail-acceptance-v1"
         return try await TestPermissionHost.start(executable: TestCLI.buildIfMissing(), home: homeURL, environment: env)
     }

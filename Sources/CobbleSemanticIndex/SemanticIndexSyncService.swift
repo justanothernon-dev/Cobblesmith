@@ -45,25 +45,21 @@ public struct SemanticIndexSyncService: Sendable {
     public func sync(
         requestedDomains: [SearchDomainKind]? = nil,
         requestedAccount: String? = nil,
-        scopeToken: String? = nil,
-        scopeDocument: ScopeFileDocument? = nil,
-        registry: DomainRegistry = .shared,
         rebuildFirst: Bool = false,
         allowPermissionSkip: Bool? = nil,
         now: Date = Date(),
         staleAfterHours: Int = SemanticIndexDatabase.defaultStaleAfterHours
     ) async throws -> SearchIndexStatus {
-        let slices = try SemanticIndexScope.resolve(
+        let slices = SemanticIndexScope.resolve(
             requestedDomains: requestedDomains,
             defaultDomains: SearchDomainKind.defaultSyncDomains,
-            requestedAccount: requestedAccount,
-            caller: SemanticIndexCaller(scopeToken: scopeToken, scopeDocument: scopeDocument, registry: registry)
+            requestedAccount: requestedAccount
         )
         let processLock = try await SyncProcessLock.acquire(for: databaseURL)
         defer { processLock.release() }
-        let writer = try IndexWriter(url: databaseURL, allowSchemaReset: scopeToken == nil)
+        let writer = try IndexWriter(url: databaseURL, allowSchemaReset: true)
         if rebuildFirst {
-            let fullReset = requestedDomains == nil && requestedAccount == nil && scopeToken == nil
+            let fullReset = requestedDomains == nil && requestedAccount == nil
             try await writer.resetSlices(slices, fullReset: fullReset)
         }
         let stamp = SemanticIndexDatabase.timestamp(now)
@@ -92,7 +88,7 @@ public struct SemanticIndexSyncService: Sendable {
         if completedSlices > 0 { try await writer.markSynced(stamp) }
         try await writer.checkpoint()
         let status = try SemanticIndexDatabase.inspectStatus(
-            at: databaseURL, now: now, staleAfterHours: staleAfterHours, scope: scopeToken == nil ? nil : slices
+            at: databaseURL, now: now, staleAfterHours: staleAfterHours, scope: nil
         )
         let combinedWarning = ([status.warning] + skippedWarnings).compactMap { $0 }.joined(separator: " ")
         return SearchIndexStatus(

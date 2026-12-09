@@ -226,7 +226,6 @@ enum MailHostFixture {
         var env = ProcessInfo.processInfo.environment
         env.removeValue(forKey: "COBBLE_IN_PERMISSION_HOST")
         env.removeValue(forKey: "COBBLE_APP_BUNDLE")
-        env.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
         env["COBBLE_BUILD_COMMIT"] = indexKey == nil ? "mail-acceptance-v2" : "mail-index-acceptance-v2"
         if let indexKey {
             // Fixtures can supply a 256-bit seed. SipHash uses its first 128 bits as the test key.

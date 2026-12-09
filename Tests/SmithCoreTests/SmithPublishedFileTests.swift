@@ -104,7 +104,7 @@ struct SmithPublishedFileTests {
         )
         assertSmithErrorCode("unsafe_attachment_destination") {
             _ = try SmithPathSafety.validatedOutputFile(
-                fakeHome.appendingPathComponent(".config/cobble/scopes.json").path,
+                fakeHome.appendingPathComponent(".config/cobble/config.json").path,
                 requireAbsolute: true,
                 context: mailCtx
             )

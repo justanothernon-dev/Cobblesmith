@@ -5,25 +5,13 @@ import Testing
 
 @Suite("CobbleMaps Slice 2 Acceptance (S-01 paid, S-06..S-09)")
 struct MapsSlice2AcceptanceTests {
-    @Test("S-01 (maps:paid): maps:r exits 4 scope_denied on transit before reading key; maps:paid passes scope")
-    func paidScopeTokenLadderOnTransit() async throws {
+    @Test("S-01: maps transit runs directly without Permission Host and fails missing_api_key without key")
+    func transitDirectAndMissingAPIKey() async throws {
         let binary = try await TestCLI.buildIfMissing()
         let tempRoot = Self.makeTempDirectory(prefix: "cbl-maps-s01-paid")
         defer { try? FileManager.default.removeItem(at: tempRoot) }
         let home = tempRoot.appendingPathComponent("home", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-
-        let badGrant = try await TestCLI.runIsolated(
-            binary, ["scope", "create", "maps-bad", "--allow", "maps:rw"], home: home.path
-        )
-        #expect(badGrant.exitCode == SmithExitCode.usageError.rawValue)
-
-        let readToken = try await Self.mintScopeToken(
-            binary: binary, home: home.path, name: "maps-reader", allow: "maps:r"
-        )
-        let paidToken = try await Self.mintScopeToken(
-            binary: binary, home: home.path, name: "maps-paid", allow: "maps:paid"
-        )
 
         let transitArgs = [
             "maps", "transit",
@@ -31,29 +19,14 @@ struct MapsSlice2AcceptanceTests {
             "--destination", "40.6782,-73.9442"
         ]
 
-        let denied = try await TestCLI.runIsolated(
+        let missingKey = try await TestCLI.runIsolated(
             binary, transitArgs,
             home: home.path,
-            environment: [
-                ScopeToken.environmentKey: readToken,
-                "GOOGLE_ROUTES_API_KEY": ""
-            ]
+            environment: ["GOOGLE_ROUTES_API_KEY": ""]
         )
-        #expect(denied.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        #expect(denied.stderr.isEmpty)
-        #expect(try Self.errorCode(from: denied.stdout) == "scope_denied")
-
-        let authorizedMissingKey = try await TestCLI.runIsolated(
-            binary, transitArgs,
-            home: home.path,
-            environment: [
-                ScopeToken.environmentKey: paidToken,
-                "GOOGLE_ROUTES_API_KEY": ""
-            ]
-        )
-        #expect(authorizedMissingKey.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        #expect(authorizedMissingKey.stderr.isEmpty)
-        #expect(try Self.errorCode(from: authorizedMissingKey.stdout) == "missing_api_key")
+        #expect(missingKey.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
+        #expect(missingKey.stderr.isEmpty)
+        #expect(try Self.errorCode(from: missingKey.stdout) == "missing_api_key")
 
         let hostSupportDir = home.appendingPathComponent("Library/Application Support/Cobblesmith", isDirectory: true)
         #expect(!FileManager.default.fileExists(atPath: hostSupportDir.path))
@@ -128,7 +101,7 @@ struct MapsSlice2AcceptanceTests {
         #expect(skill.contains("cobble maps"))
         #expect(skill.contains("--wrap-untrusted"))
         #expect(skill.contains("GOOGLE_ROUTES_API_KEY"))
-        #expect(skill.contains("maps:paid"))
+        #expect(!skill.contains("maps:paid"))
 
         let agents = try String(contentsOf: root.appendingPathComponent("AGENTS.md"), encoding: .utf8)
         #expect(agents.contains("skills/maps/"))
@@ -204,18 +177,6 @@ private extension MapsSlice2AcceptanceTests {
             .appendingPathComponent("\(prefix)-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
-    }
-
-    static func mintScopeToken(
-        binary: URL, home: String, name: String, allow: String
-    ) async throws -> String {
-        let run = try await TestCLI.runIsolated(
-            binary, ["scope", "create", name, "--allow", allow], home: home
-        )
-        #expect(run.exitCode == 0, "scope create \(allow) failed: \(run.stdout)")
-        let json = try #require(try JSONSerialization.jsonObject(with: Data(run.stdout.utf8)) as? [String: Any])
-        let results = try #require(json["results"] as? [[String: Any]])
-        return try #require(results.first?["token"] as? String)
     }
 
     static func errorCode(from stdout: String) throws -> String {

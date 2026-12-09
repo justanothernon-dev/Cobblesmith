@@ -6,25 +6,13 @@ import Testing
 
 @Suite("Screen Slice 2 replay and audio fallback")
 struct ScreenSlice2VideoTests {
-    @Test("S-07 owner audio request is unsupported after the live isolation failure")
+    @Test("S-07 audio request is unsupported after the live isolation failure")
     func ownerAudioIsUnsupported() async throws {
         let video = FixtureVideo()
         let service = makeService(video)
         let options = makeOptions(audio: true)
         await expectError("screen_capture_unsupported", exit: 5) {
-            _ = try await service.start(windowId: 17, options: options, config: .default, scope: owner)
-        }
-        #expect(await video.startCount == 0)
-    }
-
-    @Test("S-07 scoped audio request still fails the owner check")
-    func tokenAudioIsDenied() async throws {
-        let video = FixtureVideo()
-        let service = makeService(video)
-        let options = makeOptions(audio: true)
-        let token = scope(token: "token-a")
-        await expectError("scope_denied", exit: 4) {
-            _ = try await service.start(windowId: 17, options: options, config: .default, scope: token)
+            _ = try await service.start(windowId: 17, options: options, config: .default)
         }
         #expect(await video.startCount == 0)
     }
@@ -38,7 +26,7 @@ struct ScreenSlice2VideoTests {
         let screen = ScreenService(backend: FixtureCapture())
         let receipt = try await screen.recordWindow(
             windowId: 17, outPath: destination.path, options: recordOptions(),
-            overwrite: false, config: .default, scope: owner, videoBackend: video
+            overwrite: false, config: .default, videoBackend: video
         )
         let media = try Data(contentsOf: destination)
         #expect(receipt.windowId == 17)
@@ -59,19 +47,13 @@ struct ScreenSlice2VideoTests {
         await expectError("usage_error", exit: 2) {
             _ = try await screen.recordWindow(
                 windowId: 17, outPath: destination.path, options: recordOptions(duration: 31),
-                overwrite: false, config: .default, scope: owner, videoBackend: video
+                overwrite: false, config: .default, videoBackend: video
             )
         }
         await expectError("screen_capture_unsupported", exit: 5) {
             _ = try await screen.recordWindow(
                 windowId: 17, outPath: destination.path, options: recordOptions(audio: true),
-                overwrite: false, config: .default, scope: owner, videoBackend: video
-            )
-        }
-        await expectError("scope_denied", exit: 4) {
-            _ = try await screen.recordWindow(
-                windowId: 17, outPath: destination.path, options: recordOptions(audio: true),
-                overwrite: false, config: .default, scope: scope(token: "token-a"), videoBackend: video
+                overwrite: false, config: .default, videoBackend: video
             )
         }
         #expect(await video.recordDestination == nil)
@@ -86,11 +68,10 @@ struct ScreenSlice2VideoTests {
         let video = FixtureVideo(suspendRecording: true)
         let screen = ScreenService(backend: FixtureCapture())
         let actualOptions = recordOptions()
-        let scope = owner
         let task = Task {
             try await screen.recordWindow(
                 windowId: 17, outPath: destination.path, options: actualOptions,
-                overwrite: false, config: .default, scope: scope, videoBackend: video
+                overwrite: false, config: .default, videoBackend: video
             )
         }
         for _ in 0..<40 {
@@ -111,14 +92,13 @@ struct ScreenSlice2VideoTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let video = FixtureVideo()
         let service = makeService(video)
-        let token = scope(token: "token-a")
-        let started = try await service.start(windowId: 17, options: makeOptions(), config: .default, scope: token)
+        let started = try await service.start(windowId: 17, options: makeOptions(), config: .default)
         let session = try #require(started.sessionId)
         #expect(started.maxClipSeconds == 15)
         for index in 1...2 {
             let out = directory.appendingPathComponent("clip-\(index).mp4")
             let receipt = try await service.exportClip(
-                outPath: out.path, seconds: 3, sessionId: session, overwrite: false, config: .default, scope: token
+                outPath: out.path, seconds: 3, sessionId: session, overwrite: false, config: .default
             )
             #expect(receipt.durationSeconds == 1.25)
             #expect(receipt.sessionId == session)
@@ -131,48 +111,16 @@ struct ScreenSlice2VideoTests {
         #expect(await video.replay.stopCount == 1)
     }
 
-    @Test("S-08 a different token cannot see, export or stop the active session")
-    func replayBelongsToStartingToken() async throws {
-        let directory = try directory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let video = FixtureVideo()
-        let service = makeService(video)
-        let first = scope(token: "token-a")
-        let second = scope(token: "token-b")
-        let started = try await service.start(windowId: 17, options: makeOptions(), config: .default, scope: first)
-        let session = try #require(started.sessionId)
-        #expect(await service.status(scope: second) == nil)
-        let out = directory.appendingPathComponent("clip.mp4")
-        await expectError("buffer_not_active", exit: 3) {
-            _ = try await service.exportClip(
-                outPath: out.path, seconds: 3, sessionId: session, overwrite: false, config: .default, scope: second
-            )
-        }
-        do {
-            let result = try await service.stop(sessionId: session, scope: second)
-            #expect(!result.wasRunning)
-        } catch let error as SmithError {
-            #expect(error.code == "buffer_not_active")
-        }
-        #expect(await service.status(scope: first)?.sessionId == session)
-        #expect(await video.replay.requestedSeconds.isEmpty)
-        #expect(await video.replay.stopCount == 0)
-        #expect(!FileManager.default.fileExists(atPath: out.path))
-        let stopped = try await service.stop(sessionId: session, scope: owner)
-        #expect(stopped.wasRunning)
-        #expect(await video.replay.stopCount == 1)
-    }
-
     @Test("S-08 duplicate start keeps the original buffer and opens no second stream")
     func duplicateStartDoesNotReplaceBuffer() async throws {
         let video = FixtureVideo()
         let service = makeService(video)
-        let started = try await service.start(windowId: 17, options: makeOptions(), config: .default, scope: owner)
+        let started = try await service.start(windowId: 17, options: makeOptions(), config: .default)
         await expectError("buffer_already_active", exit: 5) {
-            _ = try await service.start(windowId: 17, options: makeOptions(), config: .default, scope: owner)
+            _ = try await service.start(windowId: 17, options: makeOptions(), config: .default)
         }
         #expect(await video.startCount == 1)
-        #expect(await service.status(scope: owner)?.sessionId == started.sessionId)
+        #expect(await service.status()?.sessionId == started.sessionId)
         await service.dispose()
     }
 
@@ -184,17 +132,11 @@ struct ScreenSlice2VideoTests {
         let hasActiveWork = try #require(hooks.hasActiveBackgroundWork)
         let dispose = try #require(hooks.onDispose)
         #expect(!hasActiveWork(service))
-        _ = try await service.start(windowId: 17, options: makeOptions(), config: .default, scope: owner)
+        _ = try await service.start(windowId: 17, options: makeOptions(), config: .default)
         #expect(hasActiveWork(service))
         try await dispose(service)
         #expect(!hasActiveWork(service))
         #expect(await video.replay.stopCount == 1)
-    }
-
-    private let owner = ScreenScopeContext(scopeRule: nil, ownerTokenDigest: nil)
-
-    private func scope(token: String) -> ScreenScopeContext {
-        ScreenScopeContext(scopeRule: ScopeDomainRule(level: "r"), ownerTokenDigest: token)
     }
 
     private func makeService(_ video: FixtureVideo) -> ScreenWarmService {

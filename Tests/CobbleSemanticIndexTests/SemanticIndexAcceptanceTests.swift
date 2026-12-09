@@ -33,22 +33,14 @@ struct SemanticIndexAcceptanceTests {
         }
     }
 
-    @Test("S-09: Mail-only Scope Token binds domain IN ('mail') in SQL and blocks ungranted domains")
-    func mailOnlyScopeTokenEnforcesSQLDomainFilter() async throws {
+    @Test("S-09: Requested domain and account filters bind SQL predicates and isolate results")
+    func domainAndAccountFiltersEnforceSQLPredicates() async throws {
         let fixture = try Self.makeFixtureDirectory()
         defer { try? FileManager.default.removeItem(at: fixture.dir) }
 
         let syncService = Self.makeCanarySyncService(indexURL: fixture.indexURL, syncedDomains: LockedBox([]))
         _ = try await syncService.sync(now: fixture.syncTime)
 
-        let rawToken = ScopeToken.generate()
-        let scopeDoc = ScopeFileDocument(scopes: [
-            "mail-only": ScopeEntry(
-                tokenSha256: ScopeToken.sha256Hex(rawToken),
-                createdAt: "2026-12-07T12:00:00Z",
-                domains: ["mail": ScopeDomainRule(level: "r", accounts: ["work"])]
-            )
-        ])
         let observedQueries = LockedBox<[(String, [SmithSQLiteValue])]>([])
         let queryService = Self.makeQueryService(
             indexURL: fixture.indexURL,
@@ -59,9 +51,8 @@ struct SemanticIndexAcceptanceTests {
 
         let page = try await queryService.search(
             query: "quarterly invoice",
-            scopeToken: rawToken,
-            scopeDocument: scopeDoc,
-            registry: Self.testRegistry,
+            requestedDomains: [.mail],
+            requestedAccount: "work",
             now: fixture.syncTime
         )
         #expect(page.results.map(\.domain) == ["mail"])
@@ -74,19 +65,9 @@ struct SemanticIndexAcceptanceTests {
             return nil
         }
         #expect(boundStrings.contains("mail"))
+        #expect(boundStrings.contains("work"))
         #expect(!boundStrings.contains("messages"))
         #expect(!boundStrings.contains("memos"))
-
-        await #expect(throws: SmithError.self) {
-            _ = try await queryService.search(
-                query: "dinner plan",
-                requestedDomains: [.messages],
-                scopeToken: rawToken,
-                scopeDocument: scopeDoc,
-                registry: Self.testRegistry,
-                now: fixture.syncTime
-            )
-        }
     }
 
     @Test("S-10: guards vector_space_id mismatch, tombstones deleted items on hydration, and flags 24h staleness")
@@ -101,7 +82,7 @@ struct SemanticIndexAcceptanceTests {
             observedQueries: LockedBox([])
         )
         let notReadyErr = await #expect(throws: SmithError.self) {
-            _ = try await emptyQuery.search(query: "invoice", registry: Self.testRegistry, now: fixture.syncTime)
+            _ = try await emptyQuery.search(query: "invoice", now: fixture.syncTime)
         }
         #expect(notReadyErr?.payload.code == "search_index_not_ready")
         #expect(notReadyErr?.payload.retrySafe == true)
@@ -116,7 +97,7 @@ struct SemanticIndexAcceptanceTests {
             observedQueries: LockedBox([])
         )
         let mismatchErr = await #expect(throws: SmithError.self) {
-            _ = try await mismatchedQuery.search(query: "invoice", registry: Self.testRegistry, now: fixture.syncTime)
+            _ = try await mismatchedQuery.search(query: "invoice", now: fixture.syncTime)
         }
         #expect(mismatchErr?.payload.code == "search_index_vector_space_mismatch")
 
@@ -130,7 +111,6 @@ struct SemanticIndexAcceptanceTests {
         let hydratedPage = try await deletingQuery.search(
             query: "invoice",
             requestedDomains: [.mail, .messages],
-            registry: Self.testRegistry,
             now: staleTime
         )
         #expect(!hydratedPage.results.map(\.id).contains("msg-101"))
@@ -188,18 +168,6 @@ extension SemanticIndexAcceptanceTests {
         "CANARY-REMINDER-FOXTROT-4510928-TASK-NOTES",
         "CANARY-CONTACT-GOLF-6728190-CARD-NOTES"
     ]
-
-    fileprivate static var testRegistry: DomainRegistry {
-        DomainRegistry(descriptors: [
-            DomainDescriptor(id: "mail", requiresScopedAccounts: true),
-            DomainDescriptor(id: "messages"),
-            DomainDescriptor(id: "memos"),
-            DomainDescriptor(id: "photos"),
-            DomainDescriptor(id: "calendar"),
-            DomainDescriptor(id: "reminders"),
-            DomainDescriptor(id: "contacts")
-        ])
-    }
 
     fileprivate struct FixturePaths {
         let dir: URL

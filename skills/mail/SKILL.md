@@ -17,12 +17,11 @@ When the Mail index is more than one hour out of date, reads still exit `0` and 
 - **Cached attachments:** `attachments save <email-id> --out <path> [--name <filename>] [--part <part-id>]` — extracts inline `.emlx` parts or cached local attachment files via atomic writes, refusing protected Apple containers and symlink escapes.
 - **Local full-body search index:** `index status`, `index sync`, `index rebuild` — maintains a Cobblesmith-owned, Keychain-keyed contentless SQLite FTS5 index (`0600`, excluded from backups, zero readable text on disk) over locally downloaded `.emlx` files.
 
-## Account isolation and Scope Tokens
+## Account selection and Permission Host routing
 
-- Mail requires the `mail:r` rung of the four-part scope ladder (`mail:r` -> `mail:draft` -> `mail:rw` -> `mail:send`). A Scope Token granting `mail:r` with zero Mail Accounts fails closed (`scope_denied`).
-- `--direct` is refused outright (`direct_not_allowed`) and `config.json` `direct: true` is ignored so Mail reads never bypass Permission Host v2 account isolation.
-- Configure Mail Account aliases under `mail.accounts` in `~/.config/cobble/config.json`. Every SQLite query filters by permitted Mail Account inside `Envelope Index` before rows leave SQLite, and every returned item carries its `account` alias.
-- When a caller can access more than one Mail Account, pass `--account <alias>` (or `account:<alias>` in a search query) or explicit `--all-accounts`; omitting both exits `2` with `account_required`.
+- `--direct` is refused outright (`direct_not_allowed`) and `config.json` `direct: true` is ignored so Mail reads always route through the signed `Cobblesmith.app` Permission Host.
+- Configure Mail Account aliases under `mail.accounts` in `~/.config/cobble/config.json`. Every SQLite query filters by the selected Mail Account inside `Envelope Index` before rows leave SQLite, and every returned item carries its `account` alias.
+- When more than one Mail Account is configured, pass `--account <alias>` (or `account:<alias>` in a search query) or explicit `--all-accounts`; omitting both exits `2` with `account_required`.
 
 ## Search query grammar
 

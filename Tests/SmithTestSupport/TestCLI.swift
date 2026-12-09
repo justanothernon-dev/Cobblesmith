@@ -27,7 +27,6 @@ package enum TestCLI {
     ) async throws -> TestProcessOutput {
         var env = ProcessInfo.processInfo.environment
         env["HOME"] = home
-        env.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
         env.merge(environment) { _, override in override }
         return try await TestProcess.run(executable: executable, arguments: arguments, environment: env,
                                          standardInput: .nullDevice)

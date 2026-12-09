@@ -49,7 +49,7 @@ struct NotesReviewHardeningTests {
         await expectNotesSmithError(
             "notes_shortcut_import_timeout", exit: .runtimeOrUncertainFailure, retrySafe: true
         ) {
-            _ = try await bridge.install(callerInteractiveTTY: true, scopeRule: nil, pollTimeoutMilliseconds: 100)
+            _ = try await bridge.install(callerInteractiveTTY: true, pollTimeoutMilliseconds: 100)
         }
         #expect(!FileManager.default.fileExists(atPath: harness.manifestURL.path))
     }

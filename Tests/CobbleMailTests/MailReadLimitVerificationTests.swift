@@ -33,12 +33,12 @@ struct MailReadLimitVerificationTests {
         let bodyIndex = MailBodyIndex(url: fixture.homeURL.appendingPathComponent("index/body-index.sqlite")) { _ in
             MailBodyIndexKey(hex: "00112233445566778899aabbccddeeff")
         }
-        var service = MailBodyIndexService(config: config, rule: nil)
+        var service = MailBodyIndexService(config: config)
         service.bodyIndex = bodyIndex
         service.locate = { index }
         _ = try service.run(.sync)
 
-        var reader = MailReader(config: config, rule: nil,
+        var reader = MailReader(config: config,
                                 resolver: ContactResolver(store: FixtureContactStore(cards: [])))
         reader.bodyIndex = bodyIndex
         reader.locate = { index }

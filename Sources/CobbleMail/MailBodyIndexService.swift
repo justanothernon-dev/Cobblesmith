@@ -12,41 +12,27 @@ public struct MailBodyIndexService {
     private static let batchSize = 200
 
     let config: SmithConfig
-    let rule: ScopeDomainRule?
     var bodyIndex = MailBodyIndex.live()
     var locate: () throws -> MailIndex = MailIndex.locate
 
-    public init(config: SmithConfig, rule: ScopeDomainRule?) {
+    public init(config: SmithConfig) {
         self.config = config
-        self.rule = rule
     }
 
     public func run(_ operation: MailBodyIndexOperation) throws -> MailBodyIndexStatus {
         if operation == .status {
-            let scopedIDs: [String]?
-            if let rule {
-                let accounts = try MailAccounts(config: config, rule: rule, requested: [], all: true, listing: true)
-                scopedIDs = Array(accounts.mapping.values)
-            } else {
-                scopedIDs = nil
-            }
-            return bodyIndex.status(accountIDs: scopedIDs)
+            return bodyIndex.status(accountIDs: nil)
         }
         let (accounts, index) = try MailAccounts.resolve(
-            config: config, rule: rule, selection: .init(requested: [], all: true, listing: true), locate: locate
+            config: config, selection: .init(requested: [], all: true, listing: true), locate: locate
         )
         let storeIdentity = try index.storeIdentity()
-        let ownerReset = operation == .rebuild && rule == nil
-        let scopedAccountIDs = rule == nil ? nil : Array(accounts.mapping.values)
         try bodyIndex.update(
-            storeVersion: index.version, storeIdentity: storeIdentity, resetAll: ownerReset
+            storeVersion: index.version, storeIdentity: storeIdentity, resetAll: operation == .rebuild
         ) { writer in
-            if operation == .rebuild, rule != nil {
-                try writer.clearAccounts(Array(accounts.mapping.values))
-            }
             try sync(accounts, from: index, into: writer)
         }
-        return bodyIndex.status(accountIDs: scopedAccountIDs)
+        return bodyIndex.status(accountIDs: nil)
     }
 
     private func sync(_ accounts: MailAccounts, from index: MailIndex, into writer: MailBodyIndexWriter) throws {

@@ -167,6 +167,28 @@ struct RemindersPrivateWritesAcceptanceTests {
         #expect(renamedSL.resolvedExitCode == .success && privateStore.lastUpdatedSmartListFilterData == nil)
     }
 
+    @Test("Restoring a deleted Reminder into a different account fails with cross_account_restore_unsupported")
+    func crossAccountDeletedReminderRestoreFails() async throws {
+        let publicStore = FakePublicRemindersStore()
+        let privateStore = SplitIdentityPrivateStore()
+        let deletedId = "99999999-9999-4999-8999-999999999999"
+        privateStore.trash = [
+            DeletedReminderRecord(id: deletedId, title: "Archived iCloud Task", listTitle: "Studio Ops",
+                                  account: "iCloud")
+        ]
+        let service = RemindersWriteService(
+            publicStore: publicStore, privateStore: privateStore, geocoder: FakeGeocoder(),
+            timeZone: Self.utc, now: { Self.fixedNow }
+        )
+        do {
+            _ = try await service.restore(id: deletedId, toList: "Local Scratch", account: "On My Mac")
+            Issue.record("Expected cross_account_restore_unsupported")
+        } catch let error as SmithError {
+            #expect(error.code == "cross_account_restore_unsupported")
+            #expect(error.exitCode == .usageError)
+        }
+    }
+
     private static func makeService(
         publicStore: FakePublicRemindersStore,
         privateStore: FakePrivateRemindersStore,

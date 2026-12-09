@@ -16,7 +16,7 @@ struct NotesSQLiteReader {
         self.snapshot = snapshot
         self.storeRootURL = storeRootURL
         schema = try NotesSchemaResolver.resolve(snapshot)
-        scope = try NotesAccountResolver(config: configuration.config, rule: configuration.scopeRule)
+        scope = try NotesAccountResolver(config: configuration.config)
             .scope(in: snapshot, schema: schema)
         folders = try Self.loadFolders(snapshot: snapshot, schema: schema, accountKeys: scope.primaryKeys,
                                        subset: writeTargets?.folderFilter(schema: schema, accounts: scope.primaryKeys))

@@ -107,26 +107,19 @@ struct NotesShortcutsBridgeTests {
         }
     }
 
-    @Test("S-16d: Owner-only shortcuts install and uninstall refuse Scope Tokens, non-TTY install, and sign failure")
-    func shortcutsInstallAndUninstallEnforceOwnerTTYAndSigning() async throws {
+    @Test("S-16d: shortcuts install and uninstall enforce interactive TTY and signing failure guards")
+    func shortcutsInstallAndUninstallEnforceTTYAndSigning() async throws {
         let harness = try ShortcutsTestHarness(installValidManifest: false)
         defer { harness.cleanup() }
         let bridge = harness.makeBridge()
-        let scopedRule = ScopeDomainRule(level: "rw", accounts: ["work"])
 
-        await expectNotesSmithError("scope_denied", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.install(callerInteractiveTTY: true, scopeRule: scopedRule)
-        }
-        await expectNotesSmithError("scope_denied", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.uninstall(scopeRule: scopedRule)
-        }
         await expectNotesSmithError("interactive_tty_required", exit: .usageError) {
-            _ = try await bridge.install(callerInteractiveTTY: false, scopeRule: nil)
+            _ = try await bridge.install(callerInteractiveTTY: false)
         }
 
         harness.controller.shouldFailSigning = true
         await expectNotesSmithError("notes_shortcut_sign_failed", exit: .runtimeOrUncertainFailure, retrySafe: true) {
-            _ = try await bridge.install(callerInteractiveTTY: true, scopeRule: nil, pollTimeoutMilliseconds: 200)
+            _ = try await bridge.install(callerInteractiveTTY: true, pollTimeoutMilliseconds: 200)
         }
 
         harness.controller.shouldFailSigning = false
@@ -137,7 +130,7 @@ struct NotesShortcutsBridgeTests {
             ]
         }
         let installed = try await bridge.install(
-            callerInteractiveTTY: true, scopeRule: nil, pollTimeoutMilliseconds: 500
+            callerInteractiveTTY: true, pollTimeoutMilliseconds: 500
         )
         #expect(installed.installed == true)
         #expect(installed.shortcutUUID == newUUID)
@@ -149,7 +142,7 @@ struct NotesShortcutsBridgeTests {
         #expect(status.installed == true && status.manifestValid == true)
         #expect(status.shortcutUUID == newUUID && !status.availableActions.isEmpty)
 
-        let uninstalled = try await bridge.uninstall(scopeRule: nil)
+        let uninstalled = try await bridge.uninstall()
         #expect(uninstalled.removedManifest == true && uninstalled.shortcutUUID == newUUID)
         #expect(!FileManager.default.fileExists(atPath: harness.manifestURL.path))
     }

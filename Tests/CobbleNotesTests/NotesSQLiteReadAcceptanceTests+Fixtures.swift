@@ -53,13 +53,11 @@ extension NotesSQLiteReadAcceptanceTests {
     func makeService(
         storeRoot: URL,
         config: SmithConfig = .default,
-        scopeRule: ScopeDomainRule? = nil,
         isNotesRunning: Bool = true
     ) -> NotesService {
         NotesService(NotesServiceConfiguration(
             storeRootURL: storeRoot,
             config: config,
-            scopeRule: scopeRule,
             environment: makeFixtureEnv(fda: .granted),
             isNotesAppRunning: { isNotesRunning }
         ))

@@ -47,7 +47,6 @@ public enum CobbleRemindersDomain {
         DomainDescriptor(
             id: "reminders",
             writeLane: "reminders",
-            capabilityLevels: ["r", "rw"],
             allowDirect: true,
             inspectPermissions: { executionMode, environment in
                 inspectPermissions(executionMode: executionMode, environment: environment)
@@ -59,7 +58,7 @@ public enum CobbleRemindersDomain {
                 try validateConfig(rawData: rawData, url: url)
             },
             makeWarmService: { _ in RemindersSerialActor() },
-            inspectDiagnosticsWithView: { _, environment, view in
+            inspectDiagnostics: { _, environment, view in
                 inspectDiagnostics(environment: environment, view: view, healthProvider: healthProvider)
             }
         )

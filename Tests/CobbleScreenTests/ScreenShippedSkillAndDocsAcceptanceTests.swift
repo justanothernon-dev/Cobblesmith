@@ -13,7 +13,7 @@ struct ScreenShippedSkillAndDocsAcceptanceTests {
         ] {
             #expect(skill.contains(required), "Missing Screen skill guidance: \(required)")
         }
-        #expect(skill.contains("screen:r"))
+        #expect(!skill.contains("screen:r"))
         #expect(skill.contains("screen_capture_unsupported"))
     }
 

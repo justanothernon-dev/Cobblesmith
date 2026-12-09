@@ -137,8 +137,8 @@ struct VoicemailExportTranscribeTests {
         }
     }
 
-    @Test("S-02 & S-12: cobble transcribe --voicemail runs on .amr and .m4a under voicemail:r and cleans staging")
-    func transcribeVoicemailScopeIsolationAMRAndM4AAndCleanup() async throws {
+    @Test("S-02 & S-12: cobble transcribe --voicemail runs on .amr and .m4a, refuses --direct, and cleans staging")
+    func transcribeVoicemailAMRAndM4AAndCleanup() async throws {
         let builder = try VoicemailFixtureBuilder(prefix: "cbl-vt")
         defer { builder.cleanup() }
         let baseDate = Date(timeIntervalSince1970: 1_796_572_800)
@@ -155,34 +155,15 @@ struct VoicemailExportTranscribeTests {
             provider: "com.apple.FaceTime", messageType: 1, fileType: "m4a", audioBytes: m4aPayload
         ))
 
-        let vmToken = "cbl_voicemail_only_slice4_token"
-        let memosToken = "cbl_memos_only_slice4_token"
-        try builder.writeScopes([
-            "vm-only": (token: vmToken, domains: ["voicemail": ScopeDomainRule(level: "r")]),
-            "memos-only": (token: memosToken, domains: ["memos": ScopeDomainRule(level: "r")])
-        ])
-
         let harness = try await makeIsolatedTranscribeHarness(homeURL: builder.homeURL)
         defer { harness.host.stop() }
 
         try await verifyTranscribeRunsAndCleansStaging(
-            harness: harness, vmToken: vmToken, amrPayload: amrPayload, m4aPayload: m4aPayload
+            harness: harness, amrPayload: amrPayload, m4aPayload: m4aPayload
         )
 
         Self.expectError(
-            try await harness.host.run(["memos", "list"], scopeToken: vmToken),
-            exitCode: 4, code: "scope_denied"
-        )
-        Self.expectError(
-            try await harness.host.run(["calls", "list"], scopeToken: vmToken),
-            exitCode: 4, code: "scope_denied"
-        )
-        Self.expectError(
-            try await harness.host.run(["transcribe", "--voicemail", Self.amrID], scopeToken: memosToken),
-            exitCode: 4, code: "scope_denied"
-        )
-        Self.expectError(
-            try await harness.host.run(["transcribe", "--voicemail", Self.amrID, "--direct"], scopeToken: vmToken),
+            try await harness.host.run(["transcribe", "--voicemail", Self.amrID, "--direct"]),
             exitCode: 4, code: "direct_not_allowed"
         )
         let conflict = try await harness.host.run(["transcribe", "--voicemail", Self.amrID, "--memo", "42"])
@@ -318,7 +299,6 @@ private extension VoicemailExportTranscribeTests {
         var env = ProcessInfo.processInfo.environment
         env.removeValue(forKey: "COBBLE_IN_PERMISSION_HOST")
         env.removeValue(forKey: "COBBLE_APP_BUNDLE")
-        env.removeValue(forKey: "COBBLE_SCOPE_TOKEN")
         env.removeValue(forKey: "COBBLE_ML_LISTENER_URL")
         env["COBBLE_BUILD_COMMIT"] = "voicemail-slice4-v1"
         env["TMPDIR"] = stageRoot.path
@@ -367,12 +347,11 @@ private extension VoicemailExportTranscribeTests {
 
     func verifyTranscribeRunsAndCleansStaging(
         harness: TranscribeHarness,
-        vmToken: String,
         amrPayload: Data,
         m4aPayload: Data
     ) async throws {
         for (vmID, expectedBytes) in [(Self.amrID.lowercased(), amrPayload.count), (Self.m4aID, m4aPayload.count)] {
-            let run = try await harness.host.run(["transcribe", "--voicemail", vmID], scopeToken: vmToken)
+            let run = try await harness.host.run(["transcribe", "--voicemail", vmID])
             #expect(run.exitCode == 0, Comment(rawValue: "transcribe failed: \(run.stdout) \(run.stderr)"))
             #expect(run.stdout.contains("\"voicemailId\":\"\(vmID.uppercased())\""))
             #expect(run.stdout.contains("\"text\":\"Bytes:\(expectedBytes)\""))
@@ -381,7 +360,7 @@ private extension VoicemailExportTranscribeTests {
 
         try Data("1".utf8).write(to: harness.failMarkerURL)
         defer { try? FileManager.default.removeItem(at: harness.failMarkerURL) }
-        let failedRun = try await harness.host.run(["transcribe", "--voicemail", Self.amrID], scopeToken: vmToken)
+        let failedRun = try await harness.host.run(["transcribe", "--voicemail", Self.amrID])
         #expect(failedRun.exitCode != 0)
         #expect(try stagedDirectories(in: harness.stageRoot).isEmpty)
     }

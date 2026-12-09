@@ -37,7 +37,7 @@ extension MapsCLI {
         @Option(help: "Maximum places to return (1...25).") var limit = 10
 
         var route: CommandRoute {
-            .local { _, _ in
+            .local(domain: CobbleMapsDomain.descriptor) { _, _ in
                 var search = MapsService.SearchOptions()
                 search.near = near
                 search.radius = radius
@@ -55,7 +55,7 @@ extension MapsCLI {
         @OptionGroup var detail: CobbleViewOptions
         @Argument(help: "Apple Maps Place ID, with an optional place: prefix.") var id: String
         var route: CommandRoute {
-            .local { _, _ in
+            .local(domain: CobbleMapsDomain.descriptor) { _, _ in
                 try await renderPage(SmithPage(results: [MapsService().place(id, view: detail.view ?? .full)]))
             }
         }
@@ -68,7 +68,7 @@ extension MapsCLI {
         @Argument var address: String
         @Option(help: "Maximum matches to return (1...10).") var limit = 5
         var route: CommandRoute {
-            .local { _, _ in
+            .local(domain: CobbleMapsDomain.descriptor) { _, _ in
                 let items = try await MapsService().geocode(address, limit: limit, view: detail.view ?? .summary)
                 return try renderPage(SmithPage(results: items))
             }
@@ -83,7 +83,7 @@ extension MapsCLI {
         @Argument(parsing: .allUnrecognized, help: ArgumentHelp(valueName: "lat,lon")) var coordinates: [String]
         @Option(help: "Maximum matches to return (1...10).") var limit = 5
         var route: CommandRoute {
-            .local { _, _ in
+            .local(domain: CobbleMapsDomain.descriptor) { _, _ in
                 guard coordinates.count == 1, let coordinate = coordinates.first,
                       !coordinate.hasPrefix("--"),
                       !coordinate.hasPrefix("-") || coordinate.contains(",") else {
@@ -121,7 +121,7 @@ extension MapsCLI {
         @OptionGroup var journey: Journey
         @Flag(help: "Include alternate routes when available.") var alternatives = false
         var route: CommandRoute {
-            .local { _, _ in
+            .local(domain: CobbleMapsDomain.descriptor) { _, _ in
                 let routes = try await MapsService().directions(
                     origin: journey.origin, destination: journey.destination,
                     options: journey.options(defaultMode: .walk),
@@ -137,7 +137,7 @@ extension MapsCLI {
         @OptionGroup var options: CobbleOptions
         @OptionGroup var journey: Journey
         var route: CommandRoute {
-            .local { _, _ in
+            .local(domain: CobbleMapsDomain.descriptor) { _, _ in
                 let eta = try await MapsService().eta(
                     origin: journey.origin, destination: journey.destination,
                     options: journey.options(defaultMode: .transit))
@@ -173,7 +173,7 @@ extension MapsCLI {
         @Option(help: "Output pixel scale (1 or 2).") var scale = 2
         @Option var style = MapSnapshotStyle.standard
         var route: CommandRoute {
-            .local { _, _ in
+            .local(domain: CobbleMapsDomain.descriptor) { _, _ in
                 let receipt = try await MapsService().snapshot(
                     center: center, options: image.settings,
                     spanMeters: spanMeters, scale: scale, style: style)
@@ -188,7 +188,7 @@ extension MapsCLI {
         @OptionGroup var image: ImageOptions
         @Option(name: .customLong("at"), parsing: .unconditional) var location: String
         var route: CommandRoute {
-            .local { _, _ in
+            .local(domain: CobbleMapsDomain.descriptor) { _, _ in
                 let receipt = try await MapsService().lookAround(at: location, options: image.settings)
                 return try renderPage(SmithPage(results: [receipt]))
             }

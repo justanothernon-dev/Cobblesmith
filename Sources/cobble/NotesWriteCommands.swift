@@ -8,8 +8,7 @@ private func coordinator(_ host: WarmHostInvocation?, _ environment: any SystemE
     let descriptor = CobbleNotesDomain.descriptor
     guard let host else { throw SmithError.directNotAllowed(domainId: descriptor.id) }
     return NotesWriteCoordinator(
-        serviceConfiguration: .init(config: host.context.config, scopeRule: host.context.scopeRule,
-                                    environment: environment),
+        serviceConfiguration: .init(config: host.context.config, environment: environment),
         bridge: LiveNotesBridgeController(), launcher: LiveNotesAppLauncher(launchIfNeeded: warmup),
         executor: host.service(NotesSerialExecutor.self, of: descriptor) ?? NotesSerialExecutor()
     )
@@ -21,14 +20,10 @@ struct NotesPrepareWrite: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "prepare-write", shouldDisplay: false)
     @OptionGroup var options: CobbleOptions
     var route: CommandRoute {
-        var route = CommandRoute.host { _, environment, host in
+        CommandRoute.host(domain: CobbleNotesDomain.descriptor) { _, environment, host in
             try await coordinator(host, environment, warmup: true).prepareForWrite()
             return PermissionHostOneShotResult(exitCode: 0)
         }
-        route.scopeLevel = "rw"
-        route.allowsAccountScopedEnumeration = true
-        route.delegatesAccountScopeToDomain = true
-        return route
     }
 }
 
@@ -67,14 +62,11 @@ extension CommandRoute {
     /// A command on the `notes` Write Lane. The caller validates and reads input files, warms Notes up on
     /// a concurrent request when `warmsUp`, and turns a lost receipt into an Uncertain Write.
     static func notesLaneWrite(
-        _ context: NotesWriteContext, dryRun: Bool, scopeLevel: String = "rw", warmsUp: Bool = true,
+        _ context: NotesWriteContext, dryRun: Bool, warmsUp: Bool = true,
         forwarded: @escaping (CallerHandoff) throws -> [String] = { $0.arguments }, body: @escaping Body
     ) -> CommandRoute {
         let descriptor = CobbleNotesDomain.descriptor
         var route = CommandRoute.write(to: descriptor, dryRun: dryRun, body)
-        route.scopeLevel = scopeLevel
-        route.allowsAccountScopedEnumeration = true
-        route.delegatesAccountScopeToDomain = true
         route.callerHandoff = { call in
             do {
                 let arguments = try forwarded(call)

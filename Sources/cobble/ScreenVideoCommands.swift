@@ -53,10 +53,10 @@ struct ScreenRecord: CobbleCommand {
     }
 
     var route: CommandRoute {
-        .screenRead { host, config, scope in
+        .screenRead { host, config in
             try await renderPage(SmithPage(extras: EmptyOutcomeExtras(), results: [ScreenService().recordWindow(
                 windowId: windowId, outPath: WarmHostInvocation.resolvePath(out, host: host),
-                options: recordOptions, overwrite: overwrite, config: config, scope: scope,
+                options: recordOptions, overwrite: overwrite, config: config,
                 videoBackend: LiveScreenVideoBackend()
             )]))
         }
@@ -93,10 +93,9 @@ struct ScreenBufferStart: CobbleCommand {
     }
 
     var route: CommandRoute {
-        .screenRead { host, config, scope in
+        .screenRead { host, config in
             let service = try host.replayBuffer()
-            let status = try await service.start(windowId: windowId, options: startOptions,
-                                                 config: config, scope: scope)
+            let status = try await service.start(windowId: windowId, options: startOptions, config: config)
             var result = try renderPage(SmithPage(extras: EmptyOutcomeExtras(), results: [status]))
             if let sessionId = status.sessionId {
                 result.onDeliveryFailure = { Task { await service.stopIfMatching(sessionId) } }
@@ -113,8 +112,8 @@ struct ScreenBufferStatusCommand: CobbleCommand {
     @OptionGroup var options: CobbleOptions
 
     var route: CommandRoute {
-        .screenRead { host, _, scope in
-            let status = try await host.replayBuffer().status(scope: scope)
+        .screenRead { host, _ in
+            let status = try await host.replayBuffer().status()
             return try renderPage(SmithPage(extras: EmptyOutcomeExtras(), results: status.map { [$0] } ?? []))
         }
     }
@@ -135,10 +134,10 @@ struct ScreenBufferExport: CobbleCommand {
     }
 
     var route: CommandRoute {
-        .screenRead { host, config, scope in
+        .screenRead { host, config in
             let receipt = try await host.replayBuffer().exportClip(
                 outPath: WarmHostInvocation.resolvePath(out, host: host), seconds: seconds, sessionId: session,
-                overwrite: overwrite, config: config, scope: scope
+                overwrite: overwrite, config: config
             )
             return try renderPage(SmithPage(extras: EmptyOutcomeExtras(), results: [receipt]))
         }
@@ -153,8 +152,8 @@ struct ScreenBufferStop: CobbleCommand {
     @Option(help: "Require this session ID from buffer start.") var session: String?
 
     var route: CommandRoute {
-        .screenRead { host, _, scope in
-            let receipt = try await host.replayBuffer().stop(sessionId: session, scope: scope)
+        .screenRead { host, _ in
+            let receipt = try await host.replayBuffer().stop(sessionId: session)
             return try renderPage(SmithPage(extras: EmptyOutcomeExtras(), results: [receipt]))
         }
     }
