@@ -22,6 +22,11 @@ struct NotesShortcutsBridgeTests {
             _ = try await bridge.setPinned(id: noteId, pinned: true, ifRevision: nil)
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
+            _ = try await bridge.attach(
+                id: noteId, fileData: Data("payload".utf8), filename: "note.txt", ifRevision: nil
+            )
+        }
+        await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
             _ = try await bridge.checklist(id: noteId, addItems: ["One"], ifRevision: nil)
         }
         await expectNotesSmithError("notes_shortcut_not_installed", exit: .permissionOrGuardBlocked) {
@@ -326,5 +331,24 @@ extension NotesShortcutsBridgeTests {
         cancellation.cancelOnDispatch(caller)
         #expect(try await caller.value)
         #expect(caller.isCancelled)
+    }
+
+    @Test("Same-title legacy-HTML Note fails closed in host-side Shortcut uniqueness check")
+    func legacyHTMLSameTitleFailsClosed() async throws {
+        let harness = try ShortcutsTestHarness()
+        defer { harness.cleanup() }
+        let store = try #require(harness.writeHarness.store)
+        try store.exec("""
+        INSERT INTO ZICCLOUDSYNCINGOBJECT
+        (Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZACCOUNT7, ZFOLDER, ZTITLE1, ZLEGACYNOTEHTMLSTRING)
+        VALUES (199, 12, 1, 'D9000000-0000-4000-8000-000000000099', 1, 10, 'Rich Title', '<div>legacy</div>');
+        """)
+        let bridge = harness.makeBridge()
+        await expectNotesSmithError("notes_shortcut_refused", exit: .permissionOrGuardBlocked) {
+            _ = try await bridge.setPinned(
+                id: NotesWriteCoordinatorUnitTests.richNoteUUID, pinned: true, ifRevision: nil
+            )
+        }
+        #expect(harness.controller.runCount == 0)
     }
 }

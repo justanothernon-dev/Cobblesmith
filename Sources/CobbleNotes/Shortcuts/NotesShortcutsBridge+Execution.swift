@@ -267,8 +267,11 @@ extension NotesSQLiteReader {
             }
             return false
         }
+        let legacy = schema.sql(.legacyHTML, "n")
         let noteRows = try snapshot.query("""
-            SELECT n.Z_PK AS pk, \(schema.sql(.noteFolder, "n")) AS folder, \(schema.sql(.locked, "n")) AS locked
+            SELECT n.Z_PK AS pk, \(schema.sql(.noteFolder, "n")) AS folder,
+                   \(schema.sql(.locked, "n")) AS locked,
+                   (\(legacy) IS NOT NULL AND length(\(legacy)) > 0) AS legacy
             FROM \(NotesSchema.objectTable) n
             WHERE n.Z_ENT = \(schema.entity("ICNote")) AND \(schema.live("n"))
               AND \(schema.sql(.noteTitle, "n")) = ?
@@ -276,7 +279,7 @@ extension NotesSQLiteReader {
         return noteRows.filter { row in
             guard let key = row.int64("pk") else { return false }
             if let folder = row.int64("folder"), inTrash(folder) { return false }
-            if row.bool("locked") { return true }
+            if row.bool("locked") || row.bool("legacy") { return true }
             let data: Data?
             do { data = try noteData(for: key) } catch { return true }
             guard let data else { return scopeText.isEmpty }

@@ -43,7 +43,7 @@ extension SchemaCatalog {
         [
             notesListTarget("accounts") { _ in notesAccountItem },
             notesListTarget("folders") { _ in notesFolderItem },
-            notesListTarget("list") { notesNoteItem(view: $0, readsBody: true) },
+            notesListTarget("list") { notesNoteItem(view: $0, readsBody: false) },
             notesListTarget("get", defaultView: .full) { notesNoteItem(view: $0, readsBody: true) },
             notesListTarget("search", outcomeExtras: [
                 "stoppedEarly": trueWhenPresent,

@@ -186,7 +186,6 @@ extension NotesSQLiteReadAcceptanceTests {
         inlineIDs: InlineSeedIDs
     ) throws {
         try seedInlineAttachmentRows(in: store, inlineIDs: inlineIDs)
-        try store.exec("UPDATE ZICCLOUDSYNCINGOBJECT SET ZMARKEDFORDELETION = 1 WHERE Z_PK = 302;")
 
         let mediaPath = "Accounts/\(Self.workAcctUUID)/Media/\(Self.mediaScanUUID)/1_GEN"
         let mediaDir = root.appendingPathComponent(mediaPath, isDirectory: true)
@@ -254,9 +253,10 @@ extension SyntheticNotesSQLiteStore {
         INSERT INTO ZICCLOUDSYNCINGOBJECT
         (Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZACCOUNT7, ZFOLDER, ZTITLE1, ZMARKEDFORDELETION)
         VALUES (712, 12, 1, 'deleted-note', 1, 10, 'Deleted', 1);
-        INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, Z_ENT, Z_OPT, ZNOTE1, ZTYPEUTI1, ZALTTEXT)
-        VALUES (713, 9, 1, 102, 'com.apple.notes.inlinetextattachment.hashtag', '#Hidden'),
-               (714, 9, 1, 712, 'com.apple.notes.inlinetextattachment.hashtag', '#Gone');
+        INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, Z_ENT, Z_OPT, ZNOTE1, ZTYPEUTI1, ZALTTEXT, ZMARKEDFORDELETION)
+        VALUES (713, 9, 1, 102, 'com.apple.notes.inlinetextattachment.hashtag', '#Hidden', 0),
+               (714, 9, 1, 712, 'com.apple.notes.inlinetextattachment.hashtag', '#Gone', 0),
+               (715, 9, 1, 101, 'com.apple.notes.inlinetextattachment.hashtag', '#Removed', 1);
         WITH RECURSIVE ids(n) AS (VALUES(1000) UNION ALL SELECT n + 1 FROM ids WHERE n < 1500)
         INSERT INTO ZICCLOUDSYNCINGOBJECT
         (Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZACCOUNT7, ZFOLDER, ZTITLE1)
@@ -267,5 +267,19 @@ extension SyntheticNotesSQLiteStore {
         INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, Z_ENT, Z_OPT, ZNOTE1, ZTYPEUTI1, ZTOKENCONTENTIDENTIFIER)
         VALUES (3001, 9, 1, 1000, 'com.apple.notes.inlinetextattachment.hashtag', 'work');
         """)
+    }
+
+    @discardableResult
+    func seedDrawingPreview(
+        in root: URL, accountUUID: String, drawingID: String = "C7000000-0000-4000-8000-000000000007"
+    ) throws -> String {
+        let fallbackDir = root.appendingPathComponent("Accounts/\(accountUUID)/FallbackImages/\(drawingID)")
+        try FileManager.default.createDirectory(at: fallbackDir, withIntermediateDirectories: true)
+        try Data(repeating: 0x89, count: 16).write(to: fallbackDir.appendingPathComponent("FallbackImage.png"))
+        try exec("""
+        INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZNOTE, ZTYPEUTI)
+        VALUES (507, 5, 1, '\(drawingID)', 101, 'com.apple.drawing.2');
+        """)
+        return drawingID
     }
 }

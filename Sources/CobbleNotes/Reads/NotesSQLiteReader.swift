@@ -237,19 +237,10 @@ struct NotesSQLiteReader {
         let rows = try noteRows(filter)
         let page = rows.prefix(limit)
         let nextCursor = rows.count > limit ? page.last?.cursor.encoded : nil
-        var warnings: [String] = []
-        let items = try page.map { row in
-            var item = item(for: row, view: query.view)
-            if query.view == .full, !row.isLocked {
-                do {
-                    warnings += try hydrate(&item, from: row, wrapUntrusted: false, failClosed: false)
-                } catch let error as SmithError where error.code == NotesErrors.noteUnreadable.code {
-                    warnings.append("Omitted the body of \(item.id): it could not be decoded.")
-                }
-            }
-            return item
-        }
-        return SmithPage(outcome: SmithOutcome(nextCursor: nextCursor, warnings: warnings), results: items)
+        return SmithPage(
+            outcome: SmithOutcome(nextCursor: nextCursor),
+            results: page.map { item(for: $0, view: query.view) }
+        )
     }
 
 }

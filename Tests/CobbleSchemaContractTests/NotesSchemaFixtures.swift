@@ -134,7 +134,7 @@ enum NotesSchemaFixtures {
     static func listJSON(view: OutputView) throws -> String {
         let page = SmithPage(
             outcome: SmithOutcome(nextCursor: "cursor-1"),
-            results: [noteItem(view: view, readsBody: true)]
+            results: [noteItem(view: view, readsBody: false)]
         )
         return try render(page)
     }

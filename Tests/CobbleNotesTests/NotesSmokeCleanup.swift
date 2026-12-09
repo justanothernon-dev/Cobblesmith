@@ -45,7 +45,14 @@ final class NotesSmokeCleanup {
                     executable: cli, arguments: ["notes", "folder", "trash", folder.id, "--account", folder.account],
                     standardInput: .nullDevice
                 )
-                if reply.exitCode != 0 { failures.append("\(folder.id): \(reply.stdout)\(reply.stderr)") }
+                if reply.exitCode != 0 {
+                    failures.append("\(folder.id): \(reply.stdout)\(reply.stderr)")
+                } else {
+                    let page = try JSONDecoder().decode(ReceiptPage.self, from: Data(reply.stdout.utf8))
+                    if page.results.first?.trashed != true {
+                        failures.append("\(folder.id): trash receipt did not report trashed=true")
+                    }
+                }
             } catch {
                 failures.append("\(folder.id): \(error)")
             }

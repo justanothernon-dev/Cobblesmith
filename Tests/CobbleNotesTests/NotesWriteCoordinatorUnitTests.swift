@@ -58,6 +58,11 @@ struct NotesWriteCoordinatorUnitTests {
                 id: Self.richNoteUUID, title: "Rename only", body: nil, ifRevision: nil
             )
         }
+        await assertAsyncSmithError("rich_content_protected", exit: .permissionOrGuardBlocked) {
+            _ = try await harness.coordinator.update(
+                id: Self.richNoteUUID, title: nil, body: "Overwrite rich body", ifRevision: nil
+            )
+        }
         await assertAsyncSmithError("note_shared", exit: .permissionOrGuardBlocked) {
             _ = try await harness.coordinator.update(
                 id: Self.sharedNoteUUID, title: nil, body: "Shared edit", ifRevision: nil

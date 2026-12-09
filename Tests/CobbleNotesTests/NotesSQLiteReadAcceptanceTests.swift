@@ -237,7 +237,7 @@ struct NotesSQLiteReadAcceptanceTests {
         }
 
         let tags = try service.tags(account: "work").results
-        #expect(tags.map(\.tag) == ["launch"])
+        #expect(tags.map(\.tag) == ["launch", "stale"])
 
         let cappedSearch = try service.search(NotesSearchQuery(account: "work", metadataScanLimit: 1))
         #expect(cappedSearch.extras.stoppedEarly == true)
@@ -272,7 +272,7 @@ extension NotesSQLiteReadAcceptanceTests {
         let tags = try service.tags(account: Self.workAcctUUID)
         #expect(tags.results.first { $0.tag == "work" }?.noteCount == 501)
         #expect(tags.outcome.warnings?.isEmpty ?? true)
-        #expect(!tags.results.contains { ["hidden", "gone"].contains($0.tag) })
+        #expect(!tags.results.contains { ["hidden", "gone", "removed"].contains($0.tag) })
         #expect(!(try service.list()).results.contains { $0.id == Self.targetNoteUUID })
         #expect(try service.list(.init(folder: "Child")).results.isEmpty)
         let includingTrash = try service.list(.init(folder: "Child", includeTrashed: true))
@@ -296,7 +296,6 @@ extension NotesSQLiteReadAcceptanceTests {
         #expect(page.outcome.warnings?.contains { $0.contains(Self.tableAttUUID) } == true)
         let list = try service.list(.init(view: .full))
         #expect(list.results.first { $0.id == Self.richNoteUUID }?.tables == nil)
-        #expect(list.outcome.warnings?.contains { $0.contains(Self.tableAttUUID) } == true)
         let bridge = NotesShortcutsBridge(serviceConfiguration: service.configuration)
         assertSmithError("rich_content_protected", exit: .permissionOrGuardBlocked) {
             _ = try bridge.readState(.init(id: Self.richNoteUUID, action: "append", ifRevision: nil))
@@ -393,5 +392,9 @@ extension NotesSQLiteReadAcceptanceTests {
         try fixture.exec("UPDATE ZICCLOUDSYNCINGOBJECT SET ZTYPEUTI = 'public.plain-text' WHERE Z_PK = 503;")
         let skipped = try await service.inspectAttachments(noteId: Self.richNoteUUID, extractDocument: true)
         #expect(skipped.results.allSatisfy { $0.extractedDocument == nil })
+        let drawingID = try fixture.seedDrawingPreview(in: dir, accountUUID: Self.workAcctUUID)
+        let withDrawing = try await service.inspectAttachments(noteId: Self.richNoteUUID, extractDocument: true)
+        let drawing = try #require(withDrawing.results.first { $0.id == drawingID })
+        #expect(drawing.extractedDocument?.text == "Extracted from FallbackImage.png")
     }
 }
