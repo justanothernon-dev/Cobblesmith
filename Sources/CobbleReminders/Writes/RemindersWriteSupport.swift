@@ -48,10 +48,8 @@ extension RemindersWriteService {
         let failure = (error as? NativeUncertainWrite)?.failure ?? RemindersRuntimeBridge.translateError(error)
         let nextCommand: String?
         switch action {
-        case "create", "update":
-            nextCommand = id.isEmpty ? "cobble reminders lists" : "cobble reminders update \(id) ..."
-        case "move":
-            nextCommand = id.isEmpty ? nil : "cobble reminders get \(id)"
+        case "create", "update", "move":
+            nextCommand = id.isEmpty ? "cobble reminders lists" : "cobble reminders get \(id)"
         default:
             nextCommand = failure.nextCommand
         }

@@ -28,11 +28,22 @@ public struct LiveCRKRemindersStore: RemindersStore {
     }
 
     /// Joins `listTitle`/`account` from the owning list and `parentTitle` from the owning parent, one targeted
-    /// fetch each.
-    private func enriched(_ dto: CRKReminder, bridge: CRKReminderBridge) -> ReminderRecord {
-        let list = try? bridge.fetchList(byUUID: dto.listUUID)
+    /// fetch each. Fails closed on list lookup errors so title-based exclusions are never bypassed.
+    private func enriched(
+        _ dto: CRKReminder, bridge: CRKReminderBridge, afterCommit: Bool = false
+    ) throws -> ReminderRecord {
+        let list: CRKList
+        do {
+            list = try bridge.fetchList(byUUID: dto.listUUID)
+        } catch {
+            let failure = RemindersRuntimeBridge.translateError(error)
+            if afterCommit {
+                throw NativeUncertainWrite(id: dto.uuid, failure: failure)
+            }
+            throw failure
+        }
         let parent = dto.parentReminderUUID.flatMap { try? bridge.fetchReminder(byUUID: $0, inListUUID: dto.listUUID) }
-        return dto.record(listTitle: list?.title ?? "", account: list?.accountName, parentTitle: parent?.title)
+        return dto.record(listTitle: list.title, account: list.accountName, parentTitle: parent?.title)
     }
 
     public func lists() throws -> [ReminderListRecord] {
@@ -52,7 +63,9 @@ public struct LiveCRKRemindersStore: RemindersStore {
     }
 
     public func reminder(id: String, listId: String?) throws -> ReminderRecord? {
-        try optional { bridge in enriched(try bridge.fetchReminder(byUUID: id, inListUUID: listId), bridge: bridge) }
+        try optional { bridge in
+            try enriched(try bridge.fetchReminder(byUUID: id, inListUUID: listId), bridge: bridge)
+        }
     }
 
     public func reminderCandidates(inListId: String, includeCompleted: Bool) throws -> [ReminderCandidate] {
@@ -71,7 +84,7 @@ public struct LiveCRKRemindersStore: RemindersStore {
             if let id = spec.reminderId, saved.uuid.caseInsensitiveCompare(id) != .orderedSame {
                 throw SmithError(code: "verification_mismatch", message: "Unexpected ReminderKit readback identity.")
             }
-            return enriched(saved, bridge: bridge)
+            return try enriched(saved, bridge: bridge, afterCommit: true)
         }
     }
 
@@ -233,7 +246,9 @@ public struct LiveCRKRemindersStore: RemindersStore {
 
     public func restoreDeletedReminder(id: String, toListId: String) throws -> ReminderRecord {
         try bridge { bridge in
-            enriched(try bridge.restoreDeletedReminderUUID(id, toListUUID: toListId), bridge: bridge)
+            try enriched(
+                try bridge.restoreDeletedReminderUUID(id, toListUUID: toListId), bridge: bridge, afterCommit: true
+            )
         }
     }
 }

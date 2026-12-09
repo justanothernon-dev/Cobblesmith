@@ -56,13 +56,15 @@ extension RemindersWriteService {
     ) async throws -> RemindersWritePage {
         try await container("list-delete") { store in
             let list = try scopedList(target, account: account, in: store)
-            let count = try store.reminderCount(inListId: list.id)
-            guard count == 0 || force else {
-                throw SmithError(
-                    code: "list_not_empty", message: "'\(list.title)' still has \(count) Reminders.",
-                    exitCode: .permissionOrGuardBlocked,
-                    hint: "Pass --force to delete the list together with its Reminders."
-                )
+            if !force {
+                let count = try store.reminderCount(inListId: list.id)
+                guard count == 0 else {
+                    throw SmithError(
+                        code: "list_not_empty", message: "'\(list.title)' still has \(count) Reminders.",
+                        exitCode: .permissionOrGuardBlocked,
+                        hint: "Pass --force to delete the list together with its Reminders."
+                    )
+                }
             }
             try store.deleteList(id: list.id)
             return ReminderChanges.listReceipt("list-delete", list, deleted: true, changes: [

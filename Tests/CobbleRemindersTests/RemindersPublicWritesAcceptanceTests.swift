@@ -173,7 +173,7 @@ struct RemindersPublicWritesAcceptanceTests {
         #expect(deleted.results.first?.deleted == true)
         #expect(store.operations.filter { !$0.hasPrefix("list:") && $0 != "lists" } == [
             "create-list", "update-list:\(id)", "update-list:\(id)", "pin-list:\(id):true", "pin-list:\(id):false",
-            "count:\(id)", "count:\(id)", "delete-list:\(id)"
+            "count:\(id)", "delete-list:\(id)"
         ])
     }
 

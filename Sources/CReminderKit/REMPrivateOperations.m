@@ -686,7 +686,7 @@ static NSArray *CRKEarlyReminderDeltas(id item, id store) {
         id delta = CRKGet(early, @"dueDateDelta");
         NSInteger unit = [CRKSend(delta, @"unit", "q", @[]) integerValue];
         NSInteger count = [CRKSend(delta, @"count", "q", @[]) integerValue];
-        if (unit >= 0 && unit <= 4 && count != 0) {
+        if (unit >= 0 && unit <= 4) {
             [deltas addObject:@{@"unit" : @(unit), @"count" : @(count)}];
         }
     }
@@ -2034,6 +2034,7 @@ static NSArray *CRKSmartLists(id store) {
         // This also loads the Recently Deleted invocation framework and checks its selectors.
         if (![self fetchDeletedRemindersWithError:&readError]) CRKThrow(readError);
         NSArray *rows = CRKDeletedRows(store, account, &readError);
+        if (!rows) CRKThrow(readError);
         NSDictionary *root = nil;
         for (NSDictionary *row in rows)
             if ([CRKDeletedUUID(row[@"objectID"]) isEqual:reminderUUID])

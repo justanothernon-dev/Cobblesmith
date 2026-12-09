@@ -764,6 +764,3 @@ public struct RemindersWriteService: Sendable {
 - **Signed Host Install:** `scripts/install-macos.sh --no-link-skills --with-tts` (using the installer's default signer or the operator's configured `--sign-identity`) and verify `cobble doctor` (`healthy: true`, no `remStoreInstantiated`/`saveCalled`, all new selector probes green).
 - **Live macOS Verification (disposable `[TEST - ...]` lists on real iCloud Reminders; clean up when ready via `cobble reminders list-delete <id> --force`):** Exercise single-save create/update/clear (including `http://localhost:3000`, `obsidian://` app link, PNG image, When Messaging, **Early Reminder**, mixed time+geofence alarms + selective `--clear-location`, recurrence with `setPositions` / end date, **Subtask**), `--remove-tag` and `--set-tags` diffing (preserving untouched tag `objectID`), recurring completion (both rollover and final bounded occurrence), single-save parent + **Subtasks** + `--to-section` move, standalone **Subtask** promote + move, `list-create`/`list-update`/`list-delete` (confirming `--force` guard + Recently Deleted recovery), `group-delete --delete-lists` (unconditional `--force`), `cobble reminders list`/`get` readback parity, and `cobble screen` visual check.
 
----
-
-*Drafted with EGM*
