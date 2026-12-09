@@ -6,8 +6,8 @@ import SmithSQLite
 
 /// Incremental and full-rebuild ingestion into `SemanticIndexDatabase`, calling an embedder only for vectors.
 public struct SemanticIndexSyncService: Sendable {
-    public typealias SourceFetcher = @Sendable (SearchDomainKind, String?) async throws -> [SemanticSourceDocument]
-    public typealias SlicePlanner = @Sendable (SearchDomainKind, String?) async throws -> SemanticSlicePlan
+    public typealias SourceFetcher = @Sendable (SearchDomainKind) async throws -> [SemanticSourceDocument]
+    public typealias SlicePlanner = @Sendable (SearchDomainKind) async throws -> SemanticSlicePlan
     public typealias BatchEmbedder = @Sendable ([String]) async throws -> EmbeddedTextBatch
 
     /// The most texts one embedder call carries, keeping all 8 concurrent Neural Engine slots and best-fit bins busy.
@@ -24,8 +24,8 @@ public struct SemanticIndexSyncService: Sendable {
     ) {
         self.databaseURL = databaseURL
         self.embedTexts = embedTexts
-        self.planSlice = { domain, account in
-            let fetched = try await fetchDocuments(domain, account)
+        self.planSlice = { domain in
+            let fetched = try await fetchDocuments(domain)
             let active: Set<String>? = domain == .messages ? nil : Set(fetched.map(\.sourceID))
             return SemanticSlicePlan(
                 streamPages: { consume in try await consume(fetched) },
@@ -44,7 +44,6 @@ public struct SemanticIndexSyncService: Sendable {
 
     public func sync(
         requestedDomains: [SearchDomainKind]? = nil,
-        requestedAccount: String? = nil,
         rebuildFirst: Bool = false,
         allowPermissionSkip: Bool? = nil,
         now: Date = Date(),
@@ -52,15 +51,14 @@ public struct SemanticIndexSyncService: Sendable {
     ) async throws -> SearchIndexStatus {
         let slices = SemanticIndexScope.resolve(
             requestedDomains: requestedDomains,
-            defaultDomains: SearchDomainKind.defaultSyncDomains,
-            requestedAccount: requestedAccount
+            defaultDomains: SearchDomainKind.defaultSyncDomains
         )
         let processLock = try await SyncProcessLock.acquire(for: databaseURL)
         defer { processLock.release() }
         let writer = try IndexWriter(url: databaseURL, allowSchemaReset: true)
+        try await writer.pruneRetiredDomains()
         if rebuildFirst {
-            let fullReset = requestedDomains == nil && requestedAccount == nil
-            try await writer.resetSlices(slices, fullReset: fullReset)
+            try await writer.resetSlices(slices, fullReset: requestedDomains == nil)
         }
         let stamp = SemanticIndexDatabase.timestamp(now)
         let canSkip = allowPermissionSkip ?? (requestedDomains == nil)
@@ -69,16 +67,12 @@ public struct SemanticIndexSyncService: Sendable {
         var completedSlices = 0
 
         for slice in slices {
-            for account in slice.accounts.map({ $0.map(Optional.some) }) ?? [nil] {
-                if slice.domain != .mail, let account,
-                   account.caseInsensitiveCompare("default") != .orderedSame { continue }
-                do {
-                    try await syncOneSlice(domain: slice.domain, account: account, stamp: stamp, writer: writer)
-                    completedSlices += 1
-                } catch let error as SmithError where canSkip && Self.isSkippableOnDefaultSync(error) {
-                    if firstSkippedError == nil { firstSkippedError = error }
-                    skippedWarnings.append("Skipped \(slice.domain.rawValue): \(error.message)")
-                }
+            do {
+                try await syncOneSlice(domain: slice.domain, stamp: stamp, writer: writer)
+                completedSlices += 1
+            } catch let error as SmithError where canSkip && Self.isSkippableOnDefaultSync(error) {
+                if firstSkippedError == nil { firstSkippedError = error }
+                skippedWarnings.append("Skipped \(slice.domain.rawValue): \(error.message)")
             }
         }
         if completedSlices == 0, let firstSkippedError {
@@ -98,16 +92,14 @@ public struct SemanticIndexSyncService: Sendable {
         )
     }
 
-    private func syncOneSlice(
-        domain: SearchDomainKind, account: String?, stamp: String, writer: IndexWriter
-    ) async throws {
-        let plan = try await planSlice(domain, account)
+    private func syncOneSlice(domain: SearchDomainKind, stamp: String, writer: IndexWriter) async throws {
+        let plan = try await planSlice(domain)
         try await streamPrefetched(plan: plan) { rawPage in
-            let page = SyncPage(domain: domain, account: account, documents: rawPage)
+            let page = SyncPage(domain: domain, account: nil, documents: rawPage)
             try await embedChanged(in: page, writer: writer)
             try await writer.finishPage(page, replaceWindowStart: plan.replaceWindowStart)
         }
-        try await writer.finishSlice(domain: domain, account: account, plan: plan, stamp: stamp)
+        try await writer.finishSlice(domain: domain, plan: plan, stamp: stamp)
     }
 
     /// Runs `plan.streamPages` one page ahead of `consume` so source reads overlap Neural Engine embedding.
@@ -163,7 +155,7 @@ public struct SemanticIndexSyncService: Sendable {
 
     private static func isSkippableOnDefaultSync(_ error: SmithError) -> Bool {
         if error.exitCode == .permissionOrGuardBlocked { return true }
-        return ["not_configured", "mail_store_not_found", "photos_library_not_found"].contains(error.code)
+        return ["not_configured", "photos_library_not_found"].contains(error.code)
     }
 }
 
@@ -174,6 +166,8 @@ private actor IndexWriter {
         database = try SemanticIndexDatabase(url: url, allowSchemaReset: allowSchemaReset)
         try database.ensureTextCompletenessColumn()
     }
+
+    func pruneRetiredDomains() throws { try database.pruneRetiredDomains() }
 
     func resetSlices(_ slices: [SemanticIndexScopeSlice], fullReset: Bool) throws {
         if fullReset {
@@ -195,23 +189,23 @@ private actor IndexWriter {
         try page.finishWrite(in: database, replaceWindowStart: replaceWindowStart)
     }
 
-    func finishSlice(domain: SearchDomainKind, account: String?, plan: SemanticSlicePlan, stamp: String) throws {
+    func finishSlice(domain: SearchDomainKind, plan: SemanticSlicePlan, stamp: String) throws {
+        let scope = SemanticMediaCandidate.defaultAccountScope
         if let activeIDs = plan.activeSourceIDs?() {
-            try SyncPage.removeDisappearedSources(domain: domain, account: account, activeIDs: activeIDs, in: database)
+            try SyncPage.removeDisappearedSources(domain: domain, account: nil, activeIDs: activeIDs, in: database)
         }
         for sourceID in plan.removeSourceIDs?() ?? [] {
-            try database.deleteSource(domain: domain, accountScope: account ?? "default", sourceID: sourceID)
+            try database.deleteSource(domain: domain, accountScope: scope, sourceID: sourceID)
         }
         for sourceID in plan.emptyWindowSourceIDs?() ?? [] {
             if let start = plan.replaceWindowStart?(sourceID), start > Int64.min {
                 try database.deleteSourceWindow(
-                    domain: domain, accountScope: account ?? "default", sourceID: sourceID, from: start
+                    domain: domain, accountScope: scope, sourceID: sourceID, from: start
                 )
             }
         }
         for (key, value) in plan.commitMetadata?() ?? [:] { try database.setMeta(key, value) }
-        let watermark = (["synced_at", domain.rawValue] + (account.map { [$0] } ?? [])).joined(separator: ":")
-        try database.setMeta(watermark, stamp)
+        try database.setMeta("synced_at:\(domain.rawValue)", stamp)
     }
 
     func markSynced(_ stamp: String) throws { try database.setMeta("synced_at", stamp) }

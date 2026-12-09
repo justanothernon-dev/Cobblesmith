@@ -4,7 +4,7 @@ import Testing
 
 @Suite("Built-In Domain AllowDirect and Parsed CommandRoute Assignment")
 struct CommandRouteDomainPinningTests {
-    @Test("All 12 built-in domains pin exact allowDirect values with fail-closed default")
+    @Test("All 11 built-in domains pin exact allowDirect values with fail-closed default")
     func builtInDomainsPinAllowDirectMatrix() throws {
         let registry = DomainRegistry()
         Cobble.registerBuiltInDomains(in: registry)
@@ -13,7 +13,7 @@ struct CommandRouteDomainPinningTests {
             "calendar", "contacts", "reminders", "photos", "maps", "messages", "memos"
         ]
         let hostOnly: Set<String> = [
-            "calls", "voicemail", "mail", "notes", "screen"
+            "calls", "voicemail", "notes", "screen"
         ]
 
         let registered = registry.allDescriptors()
@@ -43,7 +43,6 @@ struct CommandRouteDomainPinningTests {
             .init(args: ["transcribe", "--voicemail", "11111111-2222-4333-8444-555555555555"],
                   expectedDomain: "voicemail", allowDirect: false),
             .init(args: ["transcribe", "--memo", "42"], expectedDomain: "memos", allowDirect: true),
-            .init(args: ["mail", "accounts"], expectedDomain: "mail", allowDirect: false),
             .init(args: ["notes", "list"], expectedDomain: "notes", allowDirect: false),
             .init(args: ["calls", "list"], expectedDomain: "calls", allowDirect: false),
             .init(args: ["voicemail", "list"], expectedDomain: "voicemail", allowDirect: false),
@@ -71,7 +70,6 @@ struct CommandRouteDomainPinningTests {
     @Test("CommandRoutingPolicy refuses --direct on host-only parsed commands even when config.direct is true")
     func routingPolicyRefusesDirectOnHostOnlyParsedCommands() throws {
         let hostOnlyArgs: [[String]] = [
-            ["mail", "accounts", "--direct"],
             ["notes", "list", "--direct"],
             ["calls", "list", "--direct"],
             ["voicemail", "list", "--direct"],

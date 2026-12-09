@@ -30,7 +30,6 @@ package struct SemanticIndexQueryService: Sendable {
     package func search(
         query: String,
         requestedDomains: [SearchDomainKind]? = nil,
-        requestedAccount: String? = nil,
         since: Int64? = nil,
         before: Int64? = nil,
         limit: Int = 25,
@@ -48,8 +47,7 @@ package struct SemanticIndexQueryService: Sendable {
         }
         let slices = SemanticIndexScope.resolve(
             requestedDomains: requestedDomains,
-            defaultDomains: SearchDomainKind.allCases,
-            requestedAccount: requestedAccount
+            defaultDomains: SearchDomainKind.allCases
         )
         let filter = SemanticIndexScope.sqlFilter(slices)
         let spaces = try indexedVectorSpaces(filter)
@@ -90,7 +88,7 @@ package struct SemanticIndexQueryService: Sendable {
 
     private static let notReady = SmithError(
         code: "search_index_not_ready",
-        message: "The Semantic Index holds nothing for the domains and accounts this search may read.",
+        message: "The Semantic Index holds nothing for the domains this search may read.",
         exitCode: .runtimeOrUncertainFailure,
         remediation: "Run cobble search index sync.",
         retrySafe: true
@@ -208,7 +206,7 @@ package struct SemanticIndexQueryService: Sendable {
         return (item, blob)
     }
 
-    /// Multi-slice whole records (Emails, Voice Memos, etc.) appear once at their strongest slice score, while
+    /// Multi-slice whole records (Voice Memos, Media Assets, etc.) appear once at their strongest slice score, while
     /// distinct dated Conversation session slices remain individual candidates.
     private static func deduplicateAndSort(_ candidates: [SemanticHydrationCandidate]) -> [SemanticHydrationCandidate] {
         var bestByGroup: [String: SemanticHydrationCandidate] = [:]

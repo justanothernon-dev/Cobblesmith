@@ -4,7 +4,7 @@ description: >-
   Reads, searches, and exports Apple Notes (Notes Accounts, Notes Folders, Notes,
   Note Tags, Checklist Items, tables, Note Attachments, Embedded Transcripts), and
   creates, updates, appends to, moves, and trashes them with cobble notes.
-  Not for Apple Reminders tasks, fresh transcription of audio files, Email,
+  Not for Apple Reminders tasks, fresh transcription of audio files,
   Messages, or Calendar Events.
 ---
 
@@ -12,7 +12,7 @@ description: >-
 
 `cobble notes <verb> --help` lists every flag; this file holds what the help leaves out. Commands run through the signed `Cobblesmith.app` **Permission Host** (`--direct` is refused with `direct_not_allowed`). Output is one JSON document with a `results` array (`shortcuts status|install|uninstall` return one flat object), and fatal failures return `{"error": {...}}`. A missing boolean key means `false` and a missing array key means `[]`.
 
-Other domains: actionable tasks and due dates belong to `cobble reminders`, a fresh transcription of an audio file to `cobble transcribe` (export the attachment first), and Email to `cobble mail`.
+Other domains: actionable tasks and due dates belong to `cobble reminders`, and a fresh transcription of an audio file to `cobble transcribe` (export the attachment first).
 
 ## Reads
 

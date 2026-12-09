@@ -7,7 +7,6 @@ import SmithMLContract
 /// `PermissionHostClient` for the local caller. Plaintext read here is embedded and dropped.
 struct SearchHostSources: Sendable {
     static let conversationPageSize = 100
-    static let mailBodyBatchSize = 100
     static let previewMaxSize = 512
 
     let send: @Sendable ([String]) async throws -> PermissionHostOneShotResult
@@ -46,16 +45,12 @@ struct SearchHostSources: Sendable {
         }
         let arguments: [String]
         switch candidate.domain {
-        case .mail:
-            arguments = ["mail", "get", candidate.sourceID, "--view", "summary", "--account", candidate.accountScope]
         case .photos:
             arguments = ["photos", "get", candidate.sourceID, "--view", "summary"]
         case .calendar:
             arguments = ["calendar", "get", candidate.sourceID, "--view", "summary"]
         case .reminders:
             arguments = ["reminders", "get", candidate.sourceID, "--view", "summary"]
-        case .contacts:
-            arguments = ["contacts", "get", candidate.sourceID, "--view", "summary"]
         case .messages, .memos:
             arguments = []
         }
@@ -104,8 +99,7 @@ struct SearchHostSources: Sendable {
     private static func isNotFound(_ error: SmithError) -> Bool {
         if error.exitCode == .notFound { return true }
         return [
-            "not_found", "email_not_found", "conversation_not_found", "asset_not_found",
-            "event_not_found", "reminder_not_found", "contact_not_found"
+            "not_found", "conversation_not_found", "asset_not_found", "event_not_found", "reminder_not_found"
         ].contains(error.code)
     }
 
@@ -186,7 +180,7 @@ extension SearchHostSources {
                     fingerprint: "\(id):\(created):\(asset["isEdited"] == .bool(true) ? "edited" : "original")"
                 )
             }
-        case .mail, .messages, .calendar, .reminders, .contacts:
+        case .messages, .calendar, .reminders:
             return []
         }
     }

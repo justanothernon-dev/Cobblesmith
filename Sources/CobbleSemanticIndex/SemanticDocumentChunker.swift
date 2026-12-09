@@ -27,12 +27,12 @@ public struct SemanticTimedSegment: Sendable, Equatable {
     }
 }
 
-/// Splits long Conversations, Emails, and Voice Memos into topic-sized text slices (`<= 900` chars, fitting inside
+/// Splits long Conversations, Voice Memos, and other text records into topic-sized slices (`<= 900` chars, inside
 /// `EmbeddingGemma 2`'s 256-token `pack_256` lane without multi-topic vector dilution).
 public enum SemanticDocumentChunker {
     public static let defaultPauseSeconds: Int64 = 3 * 3_600
     public static let defaultMaxChunkChars = 900
-    public static let defaultMaxEmailChars = 3_600
+    public static let defaultMaxTextChars = 3_600
     public static let defaultMaxTranscriptChars = 32_000
 
     private struct TimedSlice {
@@ -102,7 +102,7 @@ public enum SemanticDocumentChunker {
         }
     }
 
-    /// Slices a whole-record text body (such as an Email or plain Voice Memo transcript) into `maxChunkChars` parts.
+    /// Slices a whole-record text body (such as a plain Voice Memo transcript) into `maxChunkChars` parts.
     /// Slice 0 uses `chunkID = ""` so single-slice records and media-paired items keep their canonical base `itemKey`.
     public static func chunkTextRecord(
         domain: SearchDomainKind,
@@ -113,7 +113,7 @@ public enum SemanticDocumentChunker {
         headerPrefix: String? = nil,
         body: String,
         maxChunkChars: Int = defaultMaxChunkChars,
-        maxTotalChars: Int = defaultMaxEmailChars,
+        maxTotalChars: Int = defaultMaxTextChars,
         textComplete: Bool = true
     ) -> [SemanticSourceDocument] {
         let cap = max(64, maxChunkChars)

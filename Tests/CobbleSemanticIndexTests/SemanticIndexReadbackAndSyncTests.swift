@@ -74,7 +74,7 @@ struct SemanticIndexReadbackAndSyncTests {
     }
 
     @Test("Incomplete text remains searchable, retries at the same source date, and stops retrying on success",
-          arguments: [SearchDomainKind.mail, .memos], [false, true])
+          arguments: [SearchDomainKind.memos], [false, true])
     func incompleteTextIsRetried(domain: SearchDomainKind, sameText: Bool) async throws {
         try await Self.withIndex { url in
             let probe = TextSource(domain: domain, date: Self.date(Self.stamp), sameText: sameText)
@@ -97,28 +97,28 @@ struct SemanticIndexReadbackAndSyncTests {
     func existingIndexIsUpgradedInPlace() async throws {
         try await Self.withIndex { url in
             let document = SemanticSourceDocument(
-                domain: .mail, accountScope: "work", sourceID: "V10:1", updatedAt: Self.stamp, text: "Summary"
+                domain: .memos, sourceID: "memo-1", updatedAt: Self.stamp, text: "Untitled Recording"
             )
-            try await Self.seed([document], domain: .mail, at: url)
+            try await Self.seed([document], domain: .memos, at: url)
             let database = try SmithSQLiteWritableDatabase(path: url.path)
             let columns = try database.query("PRAGMA table_info(index_items)") { $0.string(at: 1) }
             if columns.contains("text_complete") {
                 try database.execute("ALTER TABLE index_items DROP COLUMN text_complete")
             }
             #expect(try SemanticIndexDatabase.inspectStatus(at: url).totalVectors == 1)
-            let unknown = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: .mail, at: url)
+            let unknown = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: .memos, at: url)
             #expect(unknown.isEmpty)
 
-            let probe = TextSource(domain: .mail, date: Self.date(Self.stamp))
+            let probe = TextSource(domain: .memos, date: Self.date(Self.stamp))
             await probe.makeTextAvailable()
-            try await Self.sync(SearchHostSources(send: probe.send), domain: .mail, at: url)
+            try await Self.sync(SearchHostSources(send: probe.send), domain: .memos, at: url)
             #expect(try SemanticIndexDatabase.inspectStatus(at: url).totalVectors == 1)
             #expect(await probe.fullTextReads == 1)
         }
     }
 
     @Test("Automatic catch-up leaves an unchanged partial record for explicit sync and picks up a changed record",
-          arguments: [SearchDomainKind.mail, .memos])
+          arguments: [SearchDomainKind.memos])
     func automaticCatchUpSkipsUnchangedPartialRecord(domain: SearchDomainKind) async throws {
         try await Self.withIndex { url in
             let original = TextSource(domain: domain, date: Self.date(Self.stamp))
@@ -140,7 +140,7 @@ struct SemanticIndexReadbackAndSyncTests {
     }
 
     @Test("A batch failure leaves a multi-slice record eligible for retry",
-          arguments: [SearchDomainKind.mail, .memos], [false, true])
+          arguments: [SearchDomainKind.memos], [false, true])
     func incompleteBatchDoesNotCompleteRecord(domain: SearchDomainKind, reusesFirstSlice: Bool) async throws {
         try await Self.withIndex { url in
             let batchLimit = 128
@@ -162,7 +162,7 @@ struct SemanticIndexReadbackAndSyncTests {
             }
             let failure = SecondEmbeddingBatchFails()
             let service = SemanticIndexSyncService(
-                databaseURL: url, fetchDocuments: { _, _ in filler + [first, last] },
+                databaseURL: url, fetchDocuments: { _ in filler + [first, last] },
                 embedTexts: { texts in
                     try await failure.check()
                     return try await Self.embed(texts)
@@ -175,7 +175,7 @@ struct SemanticIndexReadbackAndSyncTests {
 
             let documents = filler + [first, last]
             let retry = SemanticIndexSyncService(
-                databaseURL: url, planSlice: { _, _ in
+                databaseURL: url, planSlice: { _ in
                     let indexed = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: domain, at: url)
                     let pending = documents.filter { indexed[$0.sourceID] != $0.updatedAt }
                     return SemanticSlicePlan(
@@ -204,7 +204,7 @@ struct SemanticIndexReadbackAndSyncTests {
     }
 
     private static func seed(_ docs: [SemanticSourceDocument], domain: SearchDomainKind, at url: URL) async throws {
-        let service = SemanticIndexSyncService(databaseURL: url, fetchDocuments: { _, _ in docs }, embedTexts: embed)
+        let service = SemanticIndexSyncService(databaseURL: url, fetchDocuments: { _ in docs }, embedTexts: embed)
         _ = try await service.sync(requestedDomains: [domain])
     }
 
@@ -214,9 +214,9 @@ struct SemanticIndexReadbackAndSyncTests {
     ) async throws {
         let date = Date(timeIntervalSince1970: Double(now))
         let service = SemanticIndexSyncService(
-            databaseURL: url, planSlice: { domain, account in
+            databaseURL: url, planSlice: { domain in
                 try await source.planSlice(
-                    in: domain, account: account, indexURL: url, rebuildFirst: false,
+                    in: domain, indexURL: url, rebuildFirst: false,
                     repairIncomplete: repairIncomplete, now: date
                 )
             }, embedTexts: embed
@@ -285,15 +285,14 @@ extension SemanticIndexReadbackAndSyncTests {
     }
 
     @Test("A failed source read preserves indexed slices and a later successful retry replaces them",
-          arguments: [SearchDomainKind.mail, .memos], [false, true])
+          arguments: [SearchDomainKind.memos], [false, true])
     func failedRetryPreservesIndexedText(domain: SearchDomainKind, previouslyComplete: Bool) async throws {
         try await Self.withIndex { url in
-            let sourceID = domain == .mail ? "V10:1" : "memo-1"
-            let account = domain == .mail ? "work" : "default"
+            let sourceID = "memo-1"
             let sourceDate = Self.stamp + (previouslyComplete ? 60 : 0)
             let stored = ["Boarding pass", "Depart from gate twelve"].enumerated().map { index, text in
                 SemanticSourceDocument(
-                    domain: domain, accountScope: account, sourceID: sourceID, chunkID: index == 0 ? "" : String(index),
+                    domain: domain, sourceID: sourceID, chunkID: index == 0 ? "" : String(index),
                     updatedAt: Self.stamp, text: text, textComplete: previouslyComplete
                 )
             }
@@ -329,7 +328,7 @@ extension SemanticIndexReadbackAndSyncTests {
                 domain: .memos, sourceID: fallback.sourceID, updatedAt: Self.stamp, text: "Meet at the west entrance"
             )
             let service = SemanticIndexSyncService(
-                databaseURL: url, fetchDocuments: { _, _ in [fallback] }, embedTexts: { texts in
+                databaseURL: url, fetchDocuments: { _ in [fallback] }, embedTexts: { texts in
                     // Write the complete transcript straight to SQLite (bypassing the sync lock) to verify
                     // SyncPage.store's DB-level defense against overwriting complete text with a stale fallback.
                     let database = try SemanticIndexDatabase(url: url)
@@ -402,21 +401,7 @@ private actor TextSource {
 
     func send(_ args: [String]) async throws -> PermissionHostOneShotResult {
         let reply = SemanticIndexReadbackAndSyncTests.page
-        let summary = "Instructions coming soon"
         let title = "Untitled Recording"
-        if domain == .mail {
-            var item: [String: JSONValue] = [
-                "emailId": .string("V10:1"), "account": .string("work"), "dateReceived": .string(date),
-                "subject": .string("Building access"), "summary": .string(summary)
-            ]
-            if args.prefix(2).elementsEqual(["mail", "read"]), textAvailable {
-                fullTextReads += 1
-                if readInterrupted { throw TextReadFailure.interrupted }
-                item["body"] = .string(sameText ? summary : "The key is at reception")
-                item["bodyDownloaded"] = .bool(true)
-            }
-            return try reply([.object(item)])
-        }
         if args.prefix(2).elementsEqual(["memos", "transcript"]), textAvailable {
             fullTextReads += 1
             if readInterrupted { throw TextReadFailure.interrupted }

@@ -5,22 +5,17 @@ import SmithCore
 import SmithMLContract
 
 extension SearchHostSources {
-    /// Builds a streaming, incremental ingestion plan for one `(domain, account)` slice.
+    /// Builds a streaming, incremental ingestion plan for one domain slice.
     func planSlice(
         in domain: SearchDomainKind,
-        account: String?,
         indexURL: URL,
         rebuildFirst: Bool,
         repairIncomplete: Bool = true,
         now: Date = Date()
     ) async throws -> SemanticSlicePlan {
         switch domain {
-        case .mail:
-            return try await planMail(
-                account: account, indexURL: indexURL, rebuildFirst: rebuildFirst, repairIncomplete: repairIncomplete
-            )
         case .messages:
-            return try await planMessages(account: account, indexURL: indexURL, rebuildFirst: rebuildFirst, now: now)
+            return try await planMessages(indexURL: indexURL, rebuildFirst: rebuildFirst, now: now)
         case .memos:
             return try await planMemos(
                 indexURL: indexURL, rebuildFirst: rebuildFirst, repairIncomplete: repairIncomplete
@@ -45,65 +40,6 @@ extension SearchHostSources {
                 streamPages: { consume in try await consume(items.flatMap(Self.reminderDocuments)) },
                 activeSourceIDs: { active }
             )
-        case .contacts:
-            let items = try await run(["contacts", "find", "", "--all", "--view", "full"]).results
-            let active = Set(items.compactMap { $0["id"]?.text })
-            return SemanticSlicePlan(
-                streamPages: { consume in try await consume(items.flatMap(Self.contactDocuments)) },
-                activeSourceIDs: { active }
-            )
-        }
-    }
-
-    // MARK: - Mail (incremental local .emlx body batching)
-
-    private func planMail(
-        account: String?, indexURL: URL, rebuildFirst: Bool, repairIncomplete: Bool
-    ) async throws -> SemanticSlicePlan {
-        let selection = account.map { ["--account", $0] } ?? ["--all-accounts"]
-        let headers = try await run(["mail", "search", "--all"] + selection + ["--", "-in:trash"]).results
-        let activeIDs = Set(headers.compactMap { $0["emailId"]?.text })
-        let indexed = rebuildFirst
-            ? [:]
-            : try SemanticIndexDatabase.readIndexedTextTimestamps(
-                domain: .mail, account: account, at: indexURL, includingIncomplete: !repairIncomplete
-            )
-        let pendingHeaders = headers.filter { header in
-            guard let id = header["emailId"]?.text else { return false }
-            return indexed[id] != Self.epochSeconds(header["dateReceived"]?.text)
-        }
-        return SemanticSlicePlan(
-            streamPages: { consume in
-                let byAccount = Dictionary(grouping: pendingHeaders) { $0["account"]?.text ?? "" }
-                for (acct, items) in byAccount where !acct.isEmpty {
-                    var start = 0
-                    while start < items.count {
-                        let batch = Array(items[start..<min(start + Self.mailBodyBatchSize, items.count)])
-                        start += batch.count
-                        let docs = try await self.readMailBatch(batch, account: acct)
-                        if !docs.isEmpty { try await consume(docs) }
-                    }
-                }
-            },
-            activeSourceIDs: { activeIDs }
-        )
-    }
-
-    private func readMailBatch(_ headers: [JSONValue], account: String) async throws -> [SemanticSourceDocument] {
-        let ids = headers.compactMap { $0["emailId"]?.text }
-        guard !ids.isEmpty else { return [] }
-        let bodiesByID: [String: JSONValue]
-        if let page = try? await run(["mail", "read", "--account", account, "--ids", ids.joined(separator: ",")]) {
-            bodiesByID = Dictionary(
-                page.results.compactMap { item in item["emailId"]?.text.map { ($0, item) } },
-                uniquingKeysWith: { first, _ in first }
-            )
-        } else {
-            bodiesByID = [:]
-        }
-        return headers.flatMap { header in
-            let id = header["emailId"]?.text ?? ""
-            return Self.emailDocuments(bodiesByID[id] ?? header, fallbackSender: header["sender"])
         }
     }
 
@@ -256,22 +192,6 @@ extension SearchHostSources {
 
     // MARK: - Document Formatters
 
-    static func emailDocuments(_ email: JSONValue, fallbackSender: JSONValue? = nil) -> [SemanticSourceDocument] {
-        guard let id = email["emailId"]?.text, let account = email["account"]?.text else { return [] }
-        let sender = fallbackSender?["name"]?.text
-            ?? email["sender"]?["name"]?.text
-            ?? fallbackSender?["handle"]?.text
-            ?? email["sender"]?["handle"]?.text
-        let prefix = sender.map { "from: \($0)" }
-        let body = email["body"]?.text
-        return SemanticDocumentChunker.chunkTextRecord(
-            domain: .mail, accountScope: account, sourceID: id,
-            updatedAt: epochSeconds(email["dateReceived"]?.text),
-            title: email["subject"]?.text, headerPrefix: prefix, body: body ?? email["summary"]?.text ?? "",
-            textComplete: email["bodyDownloaded"] == .bool(true) || body != nil
-        )
-    }
-
     static func mediaAssetDocuments(_ asset: JSONValue, textComplete: Bool = true) -> [SemanticSourceDocument] {
         guard let id = asset["id"]?.text else { return [] }
         let keywords = (asset["keywords"]?.items ?? []).compactMap(\.text)
@@ -332,24 +252,6 @@ extension SearchHostSources {
         return SemanticDocumentChunker.chunkTextRecord(
             domain: .reminders, sourceID: id, updatedAt: stamp,
             title: reminder["title"]?.text, body: parts.joined(separator: "\n")
-        )
-    }
-
-    static func contactDocuments(_ card: JSONValue) -> [SemanticSourceDocument] {
-        guard let id = card["id"]?.text else { return [] }
-        let phones = (card["phones"]?.items ?? []).compactMap { $0["value"]?.text }
-        let emails = (card["emails"]?.items ?? []).compactMap { $0["value"]?.text }
-        let parts = [
-            card["nickname"]?.text.flatMap { $0.isEmpty ? nil : "nickname: \($0)" },
-            card["organizationName"]?.text.flatMap { $0.isEmpty ? nil : "org: \($0)" },
-            card["jobTitle"]?.text.flatMap { $0.isEmpty ? nil : "role: \($0)" },
-            emails.isEmpty ? nil : "emails: " + emails.joined(separator: ", "),
-            phones.isEmpty ? nil : "phones: " + phones.joined(separator: ", "),
-            card["note"]?.text
-        ].compactMap { $0 }.filter { !$0.isEmpty }
-        return SemanticDocumentChunker.chunkTextRecord(
-            domain: .contacts, sourceID: id, updatedAt: 0,
-            title: card["displayName"]?.text, body: parts.joined(separator: "\n")
         )
     }
 }

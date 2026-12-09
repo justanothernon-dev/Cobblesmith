@@ -93,11 +93,10 @@ public final class SemanticIndexDatabase {
         }
     }
 
-    /// Returns `true` only when an initialized v3 index exists on disk and any slice in `domains`/`account` has not
+    /// Returns `true` only when an initialized v3 index exists on disk and any slice in `domains` has not
     /// been synced within `maxAgeMinutes`. Returns `false` when no index exists yet so `search_index_not_ready` fires.
     public static func needsAutoSync(
         domains: [SearchDomainKind],
-        account: String? = nil,
         at url: URL = defaultURL(),
         now: Date = Date(),
         maxAgeMinutes: Int = defaultAutoSyncAfterMinutes
@@ -115,8 +114,7 @@ public final class SemanticIndexDatabase {
                 let threshold = TimeInterval(maxAgeMinutes * 60)
                 let formatter = ISO8601DateFormatter()
                 for domain in domains {
-                    let specific = account.map { "synced_at:\(domain.rawValue):\($0)" }
-                    let raw = specific.flatMap { meta[$0] } ?? meta["synced_at:\(domain.rawValue)"] ?? meta["synced_at"]
+                    let raw = meta["synced_at:\(domain.rawValue)"] ?? meta["synced_at"]
                     guard let raw, let stamp = formatter.date(from: raw) else { return true }
                     if now.timeIntervalSince(stamp) > threshold { return true }
                 }
@@ -147,7 +145,9 @@ public final class SemanticIndexDatabase {
                 ) { row in
                     if let key = row.string(at: 0) { meta[key] = row.string(at: 1) }
                 }
-                let filter = scope.map(SemanticIndexScope.sqlFilter) ?? (sql: "(1)", bindings: [])
+                let filter = SemanticIndexScope.sqlFilter(
+                    scope ?? SearchDomainKind.allCases.map { SemanticIndexScopeSlice(domain: $0) }
+                )
                 var counts: [String: Int] = [:]
                 _ = try connection.query(
                     "SELECT i.domain, COUNT(DISTINCT i.account_scope || ':' || i.source_id) "
