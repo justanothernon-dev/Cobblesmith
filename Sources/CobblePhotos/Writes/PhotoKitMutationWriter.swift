@@ -15,7 +15,8 @@ extension LivePhotosLibraryEngine {
             throw PhotosErrorTranslator.lockedAsset(asset.localIdentifier)
         }
         try await changes {
-            for (asset, patch) in zip(assets, patches.map(\.patch)) {
+            for (asset, entry) in zip(assets, patches) {
+                let patch = entry.patch
                 let change = PHAssetChangeRequest(for: asset)
                 if let favorite = patch.favorite { change.isFavorite = favorite }
                 if let hidden = patch.hidden { change.isHidden = hidden }
@@ -34,6 +35,8 @@ extension LivePhotosLibraryEngine {
         return records
     }
 
+    private static let ratings: [PHAsset.Rating] = [.unset, .one, .two, .three, .four, .five]
+
     private static func applyExtended(
         _ patch: PhotoEditPatch, asset: PHAsset, change: PHAssetChangeRequest
     ) {
@@ -42,7 +45,6 @@ extension LivePhotosLibraryEngine {
         } else if let caption = patch.caption {
             change.caption = caption
         }
-        let ratings: [PHAsset.Rating] = [.unset, .one, .two, .three, .four, .five]
         if let rating = patch.rating { change.rating = ratings[rating] }
         // PhotoKit ignores redundant keyword operations. A keyword requested both ways ends up added.
         let additions = Set(patch.addKeywords)

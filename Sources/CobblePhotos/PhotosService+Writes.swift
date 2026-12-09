@@ -129,12 +129,18 @@ extension PhotosService {
                 throw PhotosErrorTranslator.missing(query)
             }
             let members = Set(current)
-            let present = wanted.filter { members.contains($0) }
-            let absent = wanted.filter { !members.contains($0) }
-            let changes = adding ? absent : present
-            if !changes.isEmpty {
-                let changedIDs = Set(changes)
-                let localIDs = assets.filter { changedIDs.contains($0.id) }.map(\.localIdentifier)
+            var presentAssets: [PhotoEngineAssetRecord] = []
+            var absentAssets: [PhotoEngineAssetRecord] = []
+            for asset in assets {
+                if members.contains(asset.id) {
+                    presentAssets.append(asset)
+                } else {
+                    absentAssets.append(asset)
+                }
+            }
+            let changedAssets = adding ? absentAssets : presentAssets
+            if !changedAssets.isEmpty {
+                let localIDs = changedAssets.map(\.localIdentifier)
                 if adding {
                     try await libraryEngine.addAssets(localIDs, toAlbumID: album.localIdentifier)
                 } else {
@@ -142,6 +148,8 @@ extension PhotosService {
                 }
                 try verifyMembership(wanted, album: album, adding: adding)
             }
+            let present = presentAssets.map(\.id)
+            let absent = absentAssets.map(\.id)
             return [PhotoAlbumWriteReceipt(action: action, id: album.id, title: album.title,
                                            addedIds: adding ? absent : [], alreadyPresentIds: adding ? present : [],
                                            removedIds: adding ? [] : present, notPresentIds: adding ? [] : absent)]

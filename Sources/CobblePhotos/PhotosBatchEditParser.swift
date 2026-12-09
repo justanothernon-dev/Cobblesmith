@@ -93,13 +93,14 @@ public enum PhotosBatchEditParser {
         }
     }
 
+    private static let allowedKeys = Set(PhotosBatchEditItem.CodingKeys.allCases.map(\.rawValue))
+
     private static func item(_ line: String, source: String) throws -> PhotosBatchEditItem {
         let data = Data(line.utf8)
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw usage("Input \(source) is not a JSON object.")
         }
-        let allowed = Set(PhotosBatchEditItem.CodingKeys.allCases.map(\.rawValue))
-        if let unknown = object.keys.filter({ !allowed.contains($0) }).min() {
+        if let unknown = object.keys.filter({ !allowedKeys.contains($0) }).min() {
             throw usage("Input \(source) has the unknown key \"\(unknown)\".")
         }
         // Decoding would read null as an omitted key, which hides what the caller meant.
