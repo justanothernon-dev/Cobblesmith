@@ -50,6 +50,7 @@ BOOL CRKVerifySignature(NSString *className, NSString *name, BOOL classMethod,
 - (void)setDueDateComponents:(nullable NSDateComponents *)date;
 - (void)setCompleted:(BOOL)completed;
 - (id)addAlarmWithTrigger:(id)trigger;
+- (void)removeAlarm:(id)alarm;
 - (void)removeAllAlarms;
 - (id)addRecurrenceRuleWithFrequency:(NSInteger)frequency interval:(NSInteger)interval
                        daysOfTheWeek:(nullable NSArray *)weekdays daysOfTheMonth:(nullable NSArray *)monthDays

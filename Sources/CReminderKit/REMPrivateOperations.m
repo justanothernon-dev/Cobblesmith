@@ -758,27 +758,30 @@ static NSArray *CRKMutateAlarms(id change, CRKReminderMutationSpec *spec) {
     BOOL dates = spec.replaceDateAlarms || spec.clearAlarms;
     BOOL location = spec.replaceLocationAlarm || spec.clearLocation;
     if (!dates && !location) return nil;
-    NSMutableArray *keep = [NSMutableArray array], *expected = [NSMutableArray array];
+    NSMutableArray *remove = [NSMutableArray array], *add = [NSMutableArray array], *expected = [NSMutableArray array];
     for (id alarm in CRKGet(CRKGet(change, @"storage"), @"alarms")) {
         id trigger = CRKGet(alarm, @"trigger");
         NSDictionary *record = CRKAlarmRecord(trigger);
-        if (record && ([record[@"kind"] isEqual:@"location"] ? location : dates)) continue;
-        [keep addObject:trigger];
-        if (record) [expected addObject:record];
+        if (record && ([record[@"kind"] isEqual:@"location"] ? location : dates)) {
+            [remove addObject:alarm];
+        } else if (record) {
+            [expected addObject:record];
+        }
     }
     for (NSDictionary *alarm in spec.replaceDateAlarms) {
         if ([alarm[@"kind"] isEqual:@"location"]) CRKAbort(CRKErrorPreconditionFailed, @"Expected a date alarm.");
-        [keep addObject:CRKAlarmTrigger(alarm)];
+        [add addObject:CRKAlarmTrigger(alarm)];
         [expected addObject:alarm];
     }
     if (spec.replaceLocationAlarm) {
         if (![spec.replaceLocationAlarm[@"kind"] isEqual:@"location"])
             CRKAbort(CRKErrorPreconditionFailed, @"Expected a location alarm.");
-        [keep addObject:CRKAlarmTrigger(spec.replaceLocationAlarm)];
+        [add addObject:CRKAlarmTrigger(spec.replaceLocationAlarm)];
         [expected addObject:spec.replaceLocationAlarm];
     }
-    CRKSend(change, @"removeAllAlarms", "v", @[]);
-    for (id trigger in keep)
+    for (id alarm in remove)
+        CRKSend(change, @"removeAlarm:", "v@", @[alarm]);
+    for (id trigger in add)
         CRKExpect(CRKSend(change, @"addAlarmWithTrigger:", "@@", @[trigger]) != nil, @"alarm addition");
     return expected;
 }
@@ -2088,6 +2091,7 @@ static NSArray *CRKSmartLists(id store) {
 
 @implementation CRKTestAlarmChange
 - (id)storage { return self; }
+- (void)removeAlarm:(id)alarm { [self.alarms removeObject:alarm]; }
 - (void)removeAllAlarms { [self.alarms removeAllObjects]; }
 - (id)addAlarmWithTrigger:(id)trigger {
     CRKTestAlarm *alarm = [CRKTestAlarm new];

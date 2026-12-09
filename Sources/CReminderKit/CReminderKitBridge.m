@@ -257,6 +257,7 @@ static const CRKProbeEntry probes[] = {
     {@"lists_and_groups", @"REMListChangeItem", @"storage", "@", "", NO},
     {@"lists_and_groups", @"REMListStorage", @"setName:", "v", "@", NO},
     {@"alarms", @"REMReminderChangeItem", @"addAlarmWithTrigger:", "@", "@", NO},
+    {@"alarms", @"REMReminderChangeItem", @"removeAlarm:", "v", "@", NO},
     {@"alarms", @"REMReminderChangeItem", @"removeAllAlarms", "v", "", NO},
     {@"alarms", @"REMAlarmDateTrigger", @"initWithDateComponents:", "@", "@", NO},
     {@"alarms", @"REMAlarmTimeIntervalTrigger", @"initWithTimeInterval:", "@", "d", NO},
