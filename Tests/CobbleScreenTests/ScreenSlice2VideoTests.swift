@@ -4,60 +4,144 @@ import Foundation
 import SmithCore
 import Testing
 
-@Suite("Screen Slice 2 replay and audio fallback")
+@Suite("Screen Slice 2 recording and replay")
 struct ScreenSlice2VideoTests {
-    @Test("S-07 audio request is unsupported after the live isolation failure")
-    func ownerAudioIsUnsupported() async throws {
-        let video = FixtureVideo()
-        let service = makeService(video)
-        let options = makeOptions(audio: true)
-        await expectError("screen_capture_unsupported", exit: 5) {
-            _ = try await service.start(windowId: 17, options: options, config: .default)
-        }
-        #expect(await video.startCount == 0)
-    }
-
     @Test("S-07 records into a temporary file and publishes the completed recording")
     func recordingPublishesCompleteVideo() async throws {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let destination = directory.appendingPathComponent("fixture.mp4")
         let video = FixtureVideo()
-        let screen = ScreenService(backend: FixtureCapture())
+        let screen = ScreenService(backend: FixtureBackend(video: video))
         let receipt = try await screen.recordWindow(
             windowId: 17, outPath: destination.path, options: recordOptions(),
-            overwrite: false, config: .default, videoBackend: video
+            overwrite: false, config: .default
         )
         let media = try Data(contentsOf: destination)
         #expect(receipt.windowId == 17)
         #expect(receipt.durationSeconds == 3)
         #expect(receipt.bytes == media.count)
-        #expect(receipt.audio != true)
         #expect(await video.recordDestination?.lastPathComponent != destination.lastPathComponent)
-        #expect(await video.recordedOptions?.audio == false)
+        #expect(await video.recordedOptions == recordOptions())
     }
 
-    @Test("S-07 record enforces duration and the video-only fallback before capture")
+    @Test("S-07 record enforces duration before capture")
     func recordRejectsUnsupportedOptions() async throws {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let destination = directory.appendingPathComponent("fixture.mp4")
         let video = FixtureVideo()
-        let screen = ScreenService(backend: FixtureCapture())
+        let screen = ScreenService(backend: FixtureBackend(video: video))
         await expectError("usage_error", exit: 2) {
             _ = try await screen.recordWindow(
                 windowId: 17, outPath: destination.path, options: recordOptions(duration: 31),
-                overwrite: false, config: .default, videoBackend: video
-            )
-        }
-        await expectError("screen_capture_unsupported", exit: 5) {
-            _ = try await screen.recordWindow(
-                windowId: 17, outPath: destination.path, options: recordOptions(audio: true),
-                overwrite: false, config: .default, videoBackend: video
+                overwrite: false, config: .default
             )
         }
         #expect(await video.recordDestination == nil)
         #expect(!FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    @Test("MCSM-16 an empty recording is never published")
+    func emptyRecordingIsRejected() async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let destination = directory.appendingPathComponent("fixture.mp4")
+        let screen = ScreenService(backend: FixtureBackend(video: FixtureVideo(media: Data())))
+        await expectError("capture_failed", exit: 5) {
+            _ = try await screen.recordWindow(
+                windowId: 17, outPath: destination.path, options: recordOptions(),
+                overwrite: false, config: .default
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    @Test("MCSM-14 record and buffer start refuse an excluded app before opening a stream")
+    func excludedAppOpensNoStream() async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let destination = directory.appendingPathComponent("fixture.mp4")
+        let video = FixtureVideo()
+        let config = CobbleScreenConfig(excludeApps: ["org.example.demo"])
+        await expectError("window_not_found", exit: 3) {
+            _ = try await ScreenService(backend: FixtureBackend(video: video)).recordWindow(
+                windowId: 17, outPath: destination.path, options: recordOptions(),
+                overwrite: false, config: config
+            )
+        }
+        await expectError("window_not_found", exit: 3) {
+            _ = try await makeService(video).start(windowId: 17, options: makeOptions(), config: config)
+        }
+        #expect(await video.recordDestination == nil)
+        #expect(await video.startCount == 0)
+    }
+
+    @Test("MCSM-14 record and buffer start accept an offscreen window")
+    func offscreenWindowRecordsAndBuffers() async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let video = FixtureVideo()
+        let backend = FixtureBackend(video: video, onScreen: false)
+        let receipt = try await ScreenService(backend: backend).recordWindow(
+            windowId: 17, outPath: directory.appendingPathComponent("fixture.mp4").path, options: recordOptions(),
+            overwrite: false, config: .default
+        )
+        #expect(receipt.windowId == 17)
+        let service = ScreenWarmService(backend: backend)
+        #expect(try await service.start(windowId: 17, options: makeOptions(), config: .default).windowId == 17)
+        await service.dispose()
+    }
+
+    @Test("MCSM-14 an exclusion added while buffering blocks export")
+    func exclusionBlocksExport() async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let video = FixtureVideo()
+        let service = makeService(video)
+        _ = try await service.start(windowId: 17, options: makeOptions(), config: .default)
+        await expectError("window_not_found", exit: 3) {
+            _ = try await service.exportClip(
+                outPath: directory.appendingPathComponent("clip.mp4").path, seconds: 3, sessionId: nil,
+                overwrite: false, config: CobbleScreenConfig(excludeApps: ["org.example.demo"])
+            )
+        }
+        #expect(await video.replay.requestedSeconds.isEmpty)
+        await service.dispose()
+    }
+
+    @Test("MCSM-17 a usable recorded duration skips the asset fallback")
+    func usableDurationSkipsFallback() async throws {
+        let seconds = try await ScreenVideoDuration.resolve(primarySeconds: 2.346) {
+            Issue.record("The fallback must not run")
+            return 9
+        }
+        #expect(seconds == 2.35)
+    }
+
+    @Test("MCSM-17 an unusable recorded duration is read from the file",
+          arguments: [0, -1, Double.nan, Double.infinity])
+    func unusableDurationUsesFallback(_ primary: Double) async throws {
+        let seconds = try await ScreenVideoDuration.resolve(primarySeconds: primary) { 1.234 }
+        #expect(seconds == 1.23)
+    }
+
+    @Test("MCSM-17 an unusable fallback duration fails the capture",
+          arguments: [0, -1, Double.nan, Double.infinity])
+    func unusableFallbackFails(_ fallback: Double) async {
+        await expectError("capture_failed", exit: 5) {
+            _ = try await ScreenVideoDuration.resolve(primarySeconds: 0) { fallback }
+        }
+    }
+
+    @Test("MCSM-17 a fallback that never answers times out as a capture failure")
+    func stalledFallbackTimesOut() async {
+        await expectError("capture_failed", exit: 5) {
+            _ = try await ScreenVideoDuration.resolve(primarySeconds: 0) {
+                try await Task.sleep(for: .seconds(60))
+                return 1
+            }
+        }
     }
 
     @Test("S-07 cancelling a recording after it writes leaves no temporary media")
@@ -66,12 +150,12 @@ struct ScreenSlice2VideoTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let destination = directory.appendingPathComponent("fixture.mp4")
         let video = FixtureVideo(suspendRecording: true)
-        let screen = ScreenService(backend: FixtureCapture())
+        let screen = ScreenService(backend: FixtureBackend(video: video))
         let actualOptions = recordOptions()
         let task = Task {
             try await screen.recordWindow(
                 windowId: 17, outPath: destination.path, options: actualOptions,
-                overwrite: false, config: .default, videoBackend: video
+                overwrite: false, config: .default
             )
         }
         for _ in 0..<40 {
@@ -103,7 +187,7 @@ struct ScreenSlice2VideoTests {
             #expect(receipt.durationSeconds == 1.25)
             #expect(receipt.sessionId == session)
             #expect(FileManager.default.fileExists(atPath: out.path))
-            #expect(await service.hasActiveSession())
+            #expect(service.hasActiveBackgroundWork)
         }
         #expect(await video.replay.requestedSeconds == [3, 3])
         #expect(await video.replay.stopCount == 0)
@@ -140,19 +224,19 @@ struct ScreenSlice2VideoTests {
     }
 
     private func makeService(_ video: FixtureVideo) -> ScreenWarmService {
-        ScreenWarmService(videoBackend: video, captureBackend: FixtureCapture())
+        ScreenWarmService(backend: FixtureBackend(video: video))
     }
 
-    private func makeOptions(audio: Bool = false) -> ScreenBufferStartOptions {
+    private func makeOptions() -> ScreenBufferStartOptions {
         ScreenBufferStartOptions(
-            fps: 30, maxDimension: 1920, audio: audio, lifetimeSeconds: 300,
+            fps: 30, maxDimension: 1920, lifetimeSeconds: 300,
             showCursor: false, includeShadows: false, includeChildWindows: false
         )
     }
 
-    private func recordOptions(duration: Double = 3, audio: Bool = false) -> ScreenRecordOptions {
+    private func recordOptions(duration: Double = 3) -> ScreenRecordOptions {
         ScreenRecordOptions(
-            durationSeconds: duration, format: .mp4, fps: 30, maxDimension: 1920, audio: audio,
+            durationSeconds: duration, format: .mp4, fps: 30, maxDimension: 1920,
             showCursor: false, includeShadows: false, includeChildWindows: false
         )
     }
@@ -176,50 +260,59 @@ struct ScreenSlice2VideoTests {
     }
 }
 
-private struct FixtureCapture: ScreenCaptureBackend {
+private struct FixtureBackend: ScreenBackend {
+    let video: FixtureVideo
+    var onScreen = true
+
     func preflightAccess() -> Bool { true }
 
-    func shareableContent(onScreenOnly: Bool) async throws -> ScreenShareableSnapshot {
-        ScreenShareableSnapshot(windows: [
-            ScreenWindowInfo(
-                windowId: 17, appName: "Demo", bundleId: "org.example.demo", pid: 900, title: "Example",
-                frame: ScreenRect(x: 0, y: 0, width: 640, height: 360), onScreen: true, displayId: 1,
-                windowLayer: 0, active: true
-            )
-        ], displays: [])
+    func listWindows(onScreenOnly: Bool) async throws -> [ScreenWindowInfo] {
+        onScreenOnly && !onScreen ? [] : [window]
     }
 
-    func captureWindow(windowId: UInt32, options: ScreenCaptureRenderOptions) async throws -> CGImage {
-        throw CocoaError(.featureUnsupported)
+    func target(windowId: UInt32) async throws -> ScreenTarget {
+        ScreenTarget(
+            info: window,
+            capture: { _ in throw CocoaError(.featureUnsupported) },
+            record: { try await video.recordWindow(options: $0, tempURL: $1) },
+            startReplay: { _ in await video.startReplaySession() }
+        )
+    }
+
+    private var window: ScreenWindowInfo {
+        ScreenWindowInfo(
+            windowId: 17, appName: "Demo", bundleId: "org.example.demo", pid: 900, title: "Example",
+            frame: ScreenRect(x: 0, y: 0, width: 640, height: 360), onScreen: onScreen,
+            windowLayer: 0, active: true
+        )
     }
 }
 
-private actor FixtureVideo: ScreenVideoBackend {
+private actor FixtureVideo {
     nonisolated let replay = FixtureReplay()
     private(set) var startCount = 0
     private(set) var recordDestination: URL?
     private(set) var recordedOptions: ScreenRecordOptions?
     private let suspendRecording: Bool
 
-    init(suspendRecording: Bool = false) {
+    private let media: Data
+
+    init(suspendRecording: Bool = false, media: Data = Data("synthetic recording bytes".utf8)) {
         self.suspendRecording = suspendRecording
+        self.media = media
     }
 
-    func recordWindow(windowId: UInt32, options: ScreenRecordOptions, tempURL: URL) async throws
-        -> ScreenRecordingMetrics {
-        let bytes = Data("synthetic recording bytes".utf8)
-        try bytes.write(to: tempURL)
+    func recordWindow(options: ScreenRecordOptions, tempURL: URL) async throws -> ScreenRecordingMetrics {
+        try media.write(to: tempURL)
         recordDestination = tempURL
         recordedOptions = options
         if suspendRecording {
             try await Task.sleep(for: .seconds(30))
         }
-        return ScreenRecordingMetrics(durationSeconds: 3, bytes: bytes.count)
+        return ScreenRecordingMetrics(durationSeconds: 3)
     }
 
-    func startReplaySession(
-        windowId: UInt32, options: ScreenBufferStartOptions
-    ) async throws -> any ScreenReplayHandle {
+    func startReplaySession() -> any ScreenReplayHandle {
         startCount += 1
         return replay
     }
@@ -233,7 +326,7 @@ private actor FixtureReplay: ScreenReplayHandle {
         requestedSeconds.append(durationSeconds)
         let bytes = Data("synthetic video fixture".utf8)
         try bytes.write(to: tempURL)
-        return ScreenRecordingMetrics(durationSeconds: 1.25, bytes: bytes.count)
+        return ScreenRecordingMetrics(durationSeconds: 1.25)
     }
 
     func stop() async { stopCount += 1 }

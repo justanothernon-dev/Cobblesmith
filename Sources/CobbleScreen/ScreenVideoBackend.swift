@@ -6,13 +6,6 @@ import Foundation
 import SmithCore
 import Synchronization
 
-public protocol ScreenVideoBackend: Sendable {
-    func recordWindow(windowId: UInt32, options: ScreenRecordOptions,
-                      tempURL: URL) async throws -> ScreenRecordingMetrics
-    func startReplaySession(windowId: UInt32,
-                            options: ScreenBufferStartOptions) async throws -> any ScreenReplayHandle
-}
-
 public protocol ScreenReplayHandle: Sendable {
     func exportClip(to tempURL: URL, durationSeconds: Double) async throws -> ScreenRecordingMetrics
     func stop() async
@@ -24,22 +17,29 @@ public extension ScreenReplayHandle {
     func unexpectedTermination() async -> ScreenReplayTermination? { nil }
 }
 
-/// Records one window with `SCRecordingOutput` and buffers one with `SCClipBufferingOutput`, both video-only.
-public struct LiveScreenVideoBackend: ScreenVideoBackend {
-    public init() {}
-
-    public func recordWindow(
-        windowId: UInt32, options: ScreenRecordOptions, tempURL: URL
-    ) async throws -> ScreenRecordingMetrics {
-        guard !options.audio else { throw LiveWindowStream.audioUnsupported }
-        let resolved = try await ScreenNativeWindowLookup.window(windowId)
-        return try await recordWindow(nativeWindow: resolved.window, options: options, tempURL: tempURL)
+/// A recording's length, read from the saved file when ScreenCaptureKit reports no usable duration.
+enum ScreenVideoDuration {
+    static func resolve(
+        primarySeconds: Double, loadAssetSeconds: @escaping @Sendable () async throws -> Double
+    ) async throws -> Double {
+        if isUsable(primarySeconds) { return rounded(primarySeconds) }
+        let seconds = try await ScreenNativeWindowLookup.bounded(
+            seconds: 15, timeout: ScreenErrorTranslator.captureFailed, loadAssetSeconds
+        )
+        guard isUsable(seconds) else { throw ScreenErrorTranslator.captureFailed }
+        return rounded(seconds)
     }
 
-    func recordWindow(
+    static func isUsable(_ seconds: Double) -> Bool { seconds.isFinite && seconds > 0 }
+
+    static func rounded(_ seconds: Double) -> Double { (seconds * 100).rounded() / 100 }
+}
+
+/// Records one window with `SCRecordingOutput` and buffers one with `SCClipBufferingOutput`, both video-only.
+enum LiveScreenVideoBackend {
+    static func recordWindow(
         nativeWindow: SCWindow, options: ScreenRecordOptions, tempURL: URL
     ) async throws -> ScreenRecordingMetrics {
-        guard !options.audio else { throw LiveWindowStream.audioUnsupported }
         let capture = LiveWindowStream(window: nativeWindow, shape: .init(
             fps: options.fps, maxDimension: options.maxDimension, showCursor: options.showCursor,
             includeShadows: options.includeShadows, includeChildWindows: options.includeChildWindows
@@ -67,25 +67,15 @@ public struct LiveScreenVideoBackend: ScreenVideoBackend {
             await capture.stop()
             throw LiveWindowStream.translated(error)
         }
-        let seconds = output.recordedDuration.seconds
-        return ScreenRecordingMetrics(
-            durationSeconds: LiveWindowStream.rounded(seconds.isFinite ? seconds : options.durationSeconds),
-            bytes: output.recordedFileSize
-        )
+        let seconds = try await ScreenVideoDuration.resolve(primarySeconds: output.recordedDuration.seconds) {
+            try await AVURLAsset(url: tempURL).load(.duration).seconds
+        }
+        return ScreenRecordingMetrics(durationSeconds: seconds)
     }
 
-    public func startReplaySession(
-        windowId: UInt32, options: ScreenBufferStartOptions
-    ) async throws -> any ScreenReplayHandle {
-        guard !options.audio else { throw LiveWindowStream.audioUnsupported }
-        let resolved = try await ScreenNativeWindowLookup.window(windowId)
-        return try await startReplaySession(nativeWindow: resolved.window, options: options)
-    }
-
-    func startReplaySession(
+    static func startReplaySession(
         nativeWindow: SCWindow, options: ScreenBufferStartOptions
     ) async throws -> any ScreenReplayHandle {
-        guard !options.audio else { throw LiveWindowStream.audioUnsupported }
         let capture = LiveWindowStream(window: nativeWindow, shape: .init(
             fps: options.fps, maxDimension: options.maxDimension, showCursor: options.showCursor,
             includeShadows: options.includeShadows, includeChildWindows: options.includeChildWindows
@@ -131,8 +121,8 @@ private final class LiveReplayHandle: ScreenReplayHandle, @unchecked Sendable {
             }
             return try await AVURLAsset(url: tempURL).load(.duration).seconds
         }
-        guard seconds.isFinite, seconds > 0 else { throw ScreenErrorTranslator.captureFailed }
-        return ScreenRecordingMetrics(durationSeconds: LiveWindowStream.rounded(seconds), bytes: 0)
+        guard ScreenVideoDuration.isUsable(seconds) else { throw ScreenErrorTranslator.captureFailed }
+        return ScreenRecordingMetrics(durationSeconds: ScreenVideoDuration.rounded(seconds))
     }
 
     func stop() async {
@@ -170,22 +160,18 @@ private final class LiveWindowStream: @unchecked Sendable {
         let includeChildWindows: Bool
     }
 
-    static let audioUnsupported = SmithError(
-        code: "screen_capture_unsupported", message: "Audio capture is unavailable for a single window.",
-        exitCode: .runtimeOrUncertainFailure
-    )
-
     let stream: SCStream
     let events = LiveStreamEvents()
 
     init(window: SCWindow, shape: Shape) {
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let configuration = SCStreamConfiguration()
-        let longest = max(window.frame.width, window.frame.height, 1)
-        let scale = min(max(Double(filter.pointPixelScale), 1), Double(shape.maxDimension) / longest)
-        // Video encoders require even pixel dimensions.
-        configuration.width = max(2, Int(window.frame.width * scale) & ~1)
-        configuration.height = max(2, Int(window.frame.height * scale) & ~1)
+        let size = ScreenCaptureGeometry.outputSize(
+            sourceSize: window.frame.size, pixelScale: Double(filter.pointPixelScale),
+            maxDimension: shape.maxDimension, evenAlign: true
+        )
+        configuration.width = size.width
+        configuration.height = size.height
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(shape.fps))
         configuration.showsCursor = shape.showCursor
         configuration.ignoreShadowsSingleWindow = !shape.includeShadows
@@ -198,7 +184,7 @@ private final class LiveWindowStream: @unchecked Sendable {
 
     func start() async throws {
         let stream = stream
-        try await ScreenNativeWindowLookup.bounded(seconds: 10, timeout: ScreenErrorTranslator.consentRequired) {
+        try await ScreenNativeWindowLookup.bounded(seconds: 10, timeout: ScreenErrorTranslator.captureTimedOut) {
             try await stream.startCapture()
             // A start that lands after its deadline must not leave a stream capturing unobserved.
             if Task.isCancelled {
@@ -222,8 +208,6 @@ private final class LiveWindowStream: @unchecked Sendable {
     static func translated(_ error: any Error) -> any Error {
         error is CancellationError ? error : ScreenErrorTranslator.translate(error)
     }
-
-    static func rounded(_ seconds: Double) -> Double { (seconds * 100).rounded() / 100 }
 }
 
 /// Collects delegate callbacks from ScreenCaptureKit's queue for the async code that waits on them.

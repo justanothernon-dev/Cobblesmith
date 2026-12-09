@@ -52,7 +52,6 @@ struct ScreenWindows: CobbleCommand {
 struct ScreenCapture: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "capture", abstract: "Save one window as an image.")
     @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
     @Argument(help: "Window ID from cobble screen windows.") var windowId: UInt32
     @Option(help: "Destination file, relative to the caller or absolute.") var out: String
     @Option(help: "Image format (jpeg or png).") var format = ScreenImageFormat.jpeg
@@ -86,7 +85,7 @@ struct ScreenCapture: CobbleCommand {
             try await renderPage(ScreenService().captureWindow(
                 windowId: windowId, outPath: WarmHostInvocation.resolvePath(out, host: host), format: format,
                 options: renderOptions(), extractDocument: extractDocument, wrapUntrusted: wrapUntrusted,
-                overwrite: overwrite, view: viewOptions.view ?? .summary, config: config
+                overwrite: overwrite, config: config
             ))
         }
     }

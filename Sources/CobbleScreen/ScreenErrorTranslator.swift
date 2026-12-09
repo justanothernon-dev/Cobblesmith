@@ -16,23 +16,33 @@ public enum ScreenErrorTranslator {
         retrySafe: true
     )
 
+    static let captureTimedOut = SmithError(
+        code: "capture_failed", message: "ScreenCaptureKit did not respond in time.",
+        exitCode: .runtimeOrUncertainFailure,
+        remediation: "Retry the command, or run cobble stop-host if ScreenCaptureKit remains unresponsive.",
+        retrySafe: true
+    )
+
     public static func translate(_ error: any Error) -> SmithError {
         if let error = error as? SmithError { return error }
         let native = error as NSError
-        guard native.domain == SCStreamErrorDomain else { return captureFailed }
-        switch native.code {
-        case -3801: return consentRequired
-        case -3803: return SmithError(code: "screen_signing_invalid", message: "Check the Permission Host signature.",
-                                      exitCode: .permissionOrGuardBlocked)
-        case -3815 ... -3813: return windowNotFound
-        case -3817, -3821: return SmithError(code: "capture_interrupted", message: "Window capture was interrupted.",
-                                             exitCode: .runtimeOrUncertainFailure, retrySafe: true)
-        case -3818: return SmithError(code: "audio_capture_failed", message: "Audio capture failed to start.",
-                                      exitCode: .runtimeOrUncertainFailure, retrySafe: true)
-        case -3822: return SmithError(code: "insufficient_storage", message: "Available storage is insufficient.",
-                                      exitCode: .runtimeOrUncertainFailure)
-        case -3823: return SmithError(code: "screen_capture_unsupported", message: "This capture is unsupported.",
-                                      exitCode: .runtimeOrUncertainFailure)
+        guard native.domain == SCStreamErrorDomain,
+              let code = SCStreamError.Code(rawValue: native.code) else { return captureFailed }
+        switch code {
+        case .userDeclined: return consentRequired
+        case .missingEntitlements:
+            return SmithError(code: "screen_signing_invalid", message: "Check the Permission Host signature.",
+                              exitCode: .permissionOrGuardBlocked)
+        case .noWindowList, .noDisplayList, .noCaptureSource: return windowNotFound
+        case .userStopped, .systemStoppedStream:
+            return SmithError(code: "capture_interrupted", message: "Window capture was interrupted.",
+                              exitCode: .runtimeOrUncertainFailure, retrySafe: true)
+        case .insufficientStorage:
+            return SmithError(code: "insufficient_storage", message: "Available storage is insufficient.",
+                              exitCode: .runtimeOrUncertainFailure)
+        case .notSupported:
+            return SmithError(code: "screen_capture_unsupported", message: "This capture is unsupported.",
+                              exitCode: .runtimeOrUncertainFailure)
         default: return captureFailed
         }
     }

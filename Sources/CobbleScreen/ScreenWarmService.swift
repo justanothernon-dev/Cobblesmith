@@ -20,8 +20,7 @@ public actor ScreenWarmService {
         case stopping(id: String)
     }
 
-    private let videoBackend: any ScreenVideoBackend
-    private let captureBackend: any ScreenCaptureBackend
+    private let backend: any ScreenBackend
     private let homeDirectoryURL: URL
     private let now: @Sendable () -> Date
     private let activeFlag = Atomic<Bool>(false)
@@ -29,13 +28,11 @@ public actor ScreenWarmService {
     private var lastTermination: ScreenReplayTermination?
 
     public init(
-        videoBackend: any ScreenVideoBackend = LiveScreenVideoBackend(),
-        captureBackend: any ScreenCaptureBackend = LiveScreenCaptureBackend(),
+        backend: any ScreenBackend = LiveScreenBackend(),
         homeDirectoryURL: URL = SmithPaths.homeDirectoryURL(),
         now: @escaping @Sendable () -> Date = Date.init
     ) {
-        self.videoBackend = videoBackend
-        self.captureBackend = captureBackend
+        self.backend = backend
         self.homeDirectoryURL = homeDirectoryURL
         self.now = now
     }
@@ -43,35 +40,17 @@ public actor ScreenWarmService {
     /// Readable without awaiting the actor, so the host's idle check never waits on capture work.
     public nonisolated var hasActiveBackgroundWork: Bool { activeFlag.load(ordering: .relaxed) }
 
-    public func hasActiveSession() -> Bool {
-        if case .active = slot { return true }
-        return false
-    }
-
     public func start(
         windowId: UInt32, options: ScreenBufferStartOptions, config: CobbleScreenConfig
     ) async throws -> ScreenBufferStatus {
         try options.validate(windowId: windowId)
-        try ScreenVideoGate.requireVideoOnly(audio: options.audio)
-        switch slot {
-        case .active:
-            throw Self.alreadyActive(ownedByCaller: true)
-        case .starting, .stopping:
-            throw Self.alreadyActive(ownedByCaller: false)
-        case .idle:
-            break
-        }
+        guard case .idle = slot else { throw Self.alreadyActive }
         // Hold the single slot across awaits so no second stream starts while this one opens.
         slot = .starting
         var installed = false
         defer { if !installed, case .starting = slot { slot = .idle } }
-        let target = try await ScreenVideoGate.permittedTarget(windowId, backend: captureBackend, config: config)
-        let handle: any ScreenReplayHandle
-        if let liveWindow = target.nativeWindow, let liveVideo = videoBackend as? LiveScreenVideoBackend {
-            handle = try await liveVideo.startReplaySession(nativeWindow: liveWindow, options: options)
-        } else {
-            handle = try await videoBackend.startReplaySession(windowId: windowId, options: options)
-        }
+        let target = try await ScreenAccessPolicy.permittedTarget(windowId: windowId, backend: backend, config: config)
+        let handle = try await target.startReplay(options)
         if Task.isCancelled {
             await handle.stop()
             throw CancellationError()
@@ -104,7 +83,7 @@ public actor ScreenWarmService {
         if case .active(let session) = slot { return Self.status(of: session) }
         guard let lastTermination else { return nil }
         return ScreenBufferStatus(
-            sessionId: nil, windowId: nil, appName: nil, bundleId: nil, audio: nil, maxClipSeconds: nil,
+            sessionId: nil, windowId: nil, appName: nil, bundleId: nil, maxClipSeconds: nil,
             startedAt: nil, expiresAt: nil, lastTerminationReason: lastTermination.rawValue
         )
     }
@@ -128,7 +107,7 @@ public actor ScreenWarmService {
         }
         return ScreenRecordingReceipt(
             path: published.url.path, format: .mp4, durationSeconds: published.durationSeconds,
-            bytes: published.bytes, audio: nil, windowId: window.windowId, appName: window.appName,
+            bytes: published.bytes, windowId: window.windowId, appName: window.appName,
             bundleId: window.bundleId, sessionId: session.id
         )
     }
@@ -179,18 +158,14 @@ public actor ScreenWarmService {
     private static func status(of session: Session) -> ScreenBufferStatus {
         ScreenBufferStatus(
             sessionId: session.id, windowId: session.window.windowId, appName: session.window.appName,
-            bundleId: session.window.bundleId, audio: nil, maxClipSeconds: ScreenVideoValidation.maxClipSeconds,
+            bundleId: session.window.bundleId, maxClipSeconds: ScreenVideoValidation.maxClipSeconds,
             startedAt: session.startedAt, expiresAt: session.expiresAt, lastTerminationReason: nil
         )
     }
 
-    private static func alreadyActive(ownedByCaller: Bool) -> SmithError {
-        // Another caller's buffer is reported without its target or session.
-        SmithError(
-            code: "buffer_already_active",
-            message: ownedByCaller ? "A Replay Buffer is already active." : "The Replay Buffer is busy.",
-            exitCode: .runtimeOrUncertainFailure,
-            remediation: ownedByCaller ? "Run cobble screen buffer stop before starting another." : nil
-        )
-    }
+    private static let alreadyActive = SmithError(
+        code: "buffer_already_active", message: "A Replay Buffer is already active.",
+        exitCode: .runtimeOrUncertainFailure,
+        remediation: "Run cobble screen buffer stop before starting another."
+    )
 }
