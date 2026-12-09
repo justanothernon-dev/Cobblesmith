@@ -41,7 +41,8 @@ extension LivePhotosLibraryEngine {
         _ patch: PhotoEditPatch, asset: PHAsset, change: PHAssetChangeRequest
     ) {
         if patch.clearCaption {
-            change.caption = nil
+            // Live macOS 27.2.1 leaves the caption unchanged on nil despite the SDK header comment.
+            change.caption = ""
         } else if let caption = patch.caption {
             change.caption = caption
         }
