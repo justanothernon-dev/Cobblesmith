@@ -3,6 +3,11 @@ import Foundation
 // Official list emblems collected by remctl (MIT License).
 // Copyright (c) 2026 RemCTL contributors.
 enum ReminderAppearanceCatalog {
+    /// Symbolic list colors `ReminderKit` accepts besides a `#RRGGBB` hex value.
+    static let colors: Set<String> = [
+        "red", "orange", "yellow", "green", "blue", "purple", "brown", "gray", "cyan", "teal"
+    ]
+
     static let emblems: Set<String> = [
         "default", "bookmarks1", "bookmarks2", "celebration1",
         "celebration2", "education1", "education2", "education3",

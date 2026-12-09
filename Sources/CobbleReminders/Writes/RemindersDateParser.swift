@@ -1,6 +1,23 @@
 import Foundation
 import SmithCore
 
+/// Parsed date/time value produced before any store call for `--due`, `--start`, and `--alarm`.
+public struct ParsedReminderDate: Sendable, Equatable {
+    public let date: Date
+    public let components: DateComponents
+    public let isAllDay: Bool
+    public let formatted: String
+    public let weekday: String
+
+    public init(date: Date, components: DateComponents, isAllDay: Bool, formatted: String, weekday: String) {
+        self.date = date
+        self.components = components
+        self.isAllDay = isAllDay
+        self.formatted = formatted
+        self.weekday = weekday
+    }
+}
+
 /// Deterministic date and time parser for Reminders write commands: exact dates, `today`/`tomorrow`, and `+N`
 /// offsets.
 public enum RemindersDateParser {
@@ -21,6 +38,23 @@ public enum RemindersDateParser {
             return parsed
         }
         throw invalidDate(raw)
+    }
+
+    /// Formats native date components the way reads do: `YYYY-MM-DD` when all-day or untimed, else a UTC `Z`
+    /// timestamp built in the components' own time zone (ReminderKit stores start dates normalized to UTC).
+    static func format(_ components: DateComponents?, allDay: Bool) -> String? {
+        guard let components, let year = components.year, let month = components.month,
+              let day = components.day else { return nil }
+        guard !allDay, components.hour != nil else { return String(format: "%04d-%02d-%02d", year, month, day) }
+        var calendar = gregorian
+        calendar.timeZone = components.timeZone ?? .current
+        return calendar.date(from: components).map(RemindersReadDates.timestamp)
+    }
+
+    /// Parses a formatted timed value (`Z` or explicit offset, optional fractional seconds) back to its instant.
+    static func instant(_ raw: String) -> Date? {
+        (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(raw))
+            ?? (try? Date.ISO8601FormatStyle().parse(raw))
     }
 
     static func invalidDate(_ raw: String) -> SmithError {
@@ -159,17 +193,14 @@ public enum RemindersDateParser {
         if components.second == 0 { components.second = nil }
         components.calendar = gregorian
         components.timeZone = calendar.timeZone
-        // EventKit rebuilds the instant from these components. Disambiguate the second occurrence only.
+        // ReminderKit rebuilds the instant from these components. Disambiguate the second occurrence only.
         let offset = calendar.timeZone.secondsFromGMT(for: date)
         if let rebuilt = components.date, calendar.timeZone.secondsFromGMT(for: rebuilt) != offset {
             components.timeZone = TimeZone(secondsFromGMT: offset)
         }
-        let formatter = ISO8601DateFormatter()
-        formatter.timeZone = calendar.timeZone
-        formatter.formatOptions = [.withInternetDateTime]
         return ParsedReminderDate(
             date: date, components: components, isAllDay: false,
-            formatted: formatter.string(from: date), weekday: weekdayName(date, calendar: calendar)
+            formatted: RemindersReadDates.timestamp(date), weekday: weekdayName(date, calendar: calendar)
         )
     }
 

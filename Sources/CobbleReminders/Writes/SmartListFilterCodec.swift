@@ -10,18 +10,11 @@ public enum SmartListFilterCodec {
     }
 
     static func validatePreAccess(_ spec: ReminderSmartListFilterInput) throws {
-        guard ["all", "any"].contains(spec.match), spec.includeLists.count <= 1, spec.excludeLists.isEmpty,
-            !spec.untagged, spec.relativeRange == nil, spec.flagged != false
-        else { throw invalid }
+        try checkSupported(spec)
         _ = try RemindersChecks.priority(spec.priority)
-        for tag in spec.tags {
-            _ = try RemindersChecks.title(tag.trimmingCharacters(in: .init(charactersIn: "#")))
-        }
+        _ = try tagNames(spec)
         _ = try dateFilter(spec)
-        if let time = spec.timeOfDay {
-            let key = time == "no-time" ? "noTime" : time
-            guard ["morning", "afternoon", "evening", "night", "noTime"].contains(key) else { throw invalid }
-        }
+        _ = try timeKey(spec)
         if let vehicle = spec.vehicle {
             guard spec.location == nil, ["connected", "disconnected"].contains(vehicle) else { throw invalid }
         } else if let location = spec.location {
@@ -34,17 +27,13 @@ public enum SmartListFilterCodec {
     }
 
     public static func encode(_ spec: ReminderSmartListFilterInput) throws -> Data {
-        guard ["all", "any"].contains(spec.match), spec.includeLists.count <= 1, spec.excludeLists.isEmpty,
-            !spec.untagged, spec.relativeRange == nil, spec.flagged != false
-        else { throw invalid }
+        try checkSupported(spec)
         var data: [String: Any] = [:]
         let operation = spec.match == "all" ? "and" : "or"
         data["flagged"] = spec.flagged
         if let priority = try RemindersChecks.priority(spec.priority) { data["priorities"] = [priority] }
         if !spec.tags.isEmpty {
-            let names = try spec.tags.map {
-                try RemindersChecks.title($0.trimmingCharacters(in: .init(charactersIn: "#")))
-            }
+            let names = try tagNames(spec)
             data["hashtags"] = ["hashtags": ["include": names, "exclude": [], "operation": operation]]
         }
         if let list = spec.includeLists.first {
@@ -52,15 +41,29 @@ public enum SmartListFilterCodec {
             data["lists"] = ["include": [uuid], "exclude": []]
         }
         data["date"] = try dateFilter(spec)
-        if let time = spec.timeOfDay {
-            let key = time == "no-time" ? "noTime" : time
-            guard ["morning", "afternoon", "evening", "night", "noTime"].contains(key) else { throw invalid }
-            data["time"] = [key: ""]
-        }
+        if let key = try timeKey(spec) { data["time"] = [key: ""] }
         data["location"] = try locationFilter(spec)
         guard !data.isEmpty else { throw invalid }
         if data.count > 1 || operation == "or" { data["operation"] = operation }
         return try JSONSerialization.data(withJSONObject: data, options: .sortedKeys)
+    }
+
+    /// Rejects filter shapes the native Smart List cannot store.
+    private static func checkSupported(_ spec: ReminderSmartListFilterInput) throws {
+        guard ["all", "any"].contains(spec.match), spec.includeLists.count <= 1, spec.excludeLists.isEmpty,
+              !spec.untagged, spec.relativeRange == nil, spec.flagged != false
+        else { throw invalid }
+    }
+
+    private static func tagNames(_ spec: ReminderSmartListFilterInput) throws -> [String] {
+        try spec.tags.map { try RemindersChecks.title($0.trimmingCharacters(in: .init(charactersIn: "#"))) }
+    }
+
+    private static func timeKey(_ spec: ReminderSmartListFilterInput) throws -> String? {
+        guard let time = spec.timeOfDay else { return nil }
+        let key = time == "no-time" ? "noTime" : time
+        guard ["morning", "afternoon", "evening", "night", "noTime"].contains(key) else { throw invalid }
+        return key
     }
 
     private static func dateFilter(_ spec: ReminderSmartListFilterInput) throws -> [String: Any]? {

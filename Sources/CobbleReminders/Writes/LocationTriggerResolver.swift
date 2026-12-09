@@ -8,7 +8,7 @@ import MapKit
 import Foundation
 import SmithCore
 
-/// Phase 0 checks every location trigger passes before any geocoder or store call.
+/// Checks every location trigger passes before any geocoder or store call.
 enum LocationInputGuard {
     static let personalLabels: Set<String> = ["home", "work", "office", "gym", "school"]
 

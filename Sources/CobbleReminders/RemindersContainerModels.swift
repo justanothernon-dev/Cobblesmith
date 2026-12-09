@@ -114,6 +114,13 @@ public struct ReminderListRecord: Codable, Sendable, Equatable {
     public let openCount: Int
     public let completedCount: Int
     public let sections: [ReminderSectionSummary]?
+    /// Whether the owning account lets Reminders move across shared lists; checked before a move, never encoded.
+    var supportsMoveAcrossSharedLists = true
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, account, accountId, groupId, groupTitle, color, emblem, pinned, shared, openCount
+        case completedCount, sections
+    }
 
     public init(
         id: String,
@@ -128,7 +135,8 @@ public struct ReminderListRecord: Codable, Sendable, Equatable {
         shared: Bool = false,
         openCount: Int = 0,
         completedCount: Int = 0,
-        sections: [ReminderSectionSummary] = []
+        sections: [ReminderSectionSummary] = [],
+        supportsMoveAcrossSharedLists: Bool = true
     ) {
         self.id = id
         self.title = title
@@ -143,6 +151,7 @@ public struct ReminderListRecord: Codable, Sendable, Equatable {
         self.openCount = openCount
         self.completedCount = completedCount
         self.sections = sections.isEmpty ? nil : sections
+        self.supportsMoveAcrossSharedLists = supportsMoveAcrossSharedLists
     }
 }
 

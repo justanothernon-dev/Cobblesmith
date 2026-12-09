@@ -3,7 +3,7 @@ import Dispatch
 import Foundation
 import SmithCore
 
-/// Dedicated serial-queue-backed actor confining non-Sendable `EKEventStore` and `CRKReminderBridge`.
+/// Dedicated serial-queue-backed actor confining the non-Sendable `CRKReminderBridge`.
 public actor RemindersSerialActor {
     private static let specificKey = DispatchSpecificKey<UUID>()
     private let queue: DispatchSerialQueue
@@ -19,18 +19,12 @@ public actor RemindersSerialActor {
         queue.asUnownedSerialExecutor()
     }
 
-    /// Synchronously confines non-Sendable `EKEventStore` / `CRKReminderBridge` read paths onto this serial queue.
+    /// Synchronously confines non-Sendable `CRKReminderBridge` read paths onto this serial queue.
     public nonisolated func performBlocking<T: Sendable>(_ body: @Sendable () throws -> T) rethrows -> T {
         if DispatchQueue.getSpecific(key: Self.specificKey) == queueToken {
             return try body()
         }
         return try queue.sync(execute: body)
-    }
-
-    /// Verifies that the caller is executing strictly on the dedicated `DispatchSerialQueue`.
-    public func checkQueueIsolation() -> Bool {
-        dispatchPrecondition(condition: .onQueue(queue))
-        return true
     }
 
     /// Runs one synchronous operation block on the serial actor with zero internal suspension points.
@@ -85,7 +79,7 @@ public enum RemindersIdentifier {
                         candidate: (T) -> SmithCandidate) throws -> T {
             let found = records.filter { matches($0[keyPath: id]) || matches(nativeId($0)) }
             guard let first = found.first else {
-                throw SmithError(code: "not_found", message: "No matching Reminders identifier.", exitCode: .notFound)
+                throw RemindersNotFound.reminder("No Reminder matches that identifier.")
             }
             guard found.count == 1 else {
                 throw SmithError(code: "ambiguous_target", message: "Multiple Reminders identifiers match.",
@@ -113,11 +107,11 @@ public enum RemindersRuntimeBridge {
             capabilities: Set(probes.map(\.capability)).subtracting(unavailable).sorted(),
             missingRequired: Set(missing.filter { !$0.optional }.map(\.capability)).sorted(),
             missingOptional: Set(missing.filter(\.optional).map(\.capability)).sorted(),
-            remStoreInstantiated: dto.remStoreInstantiated,
-            saveCalled: dto.saveCalled, probes: probes
+            probes: probes
         )
     }
 
+    #if DEBUG
     public static func verifySelector(
         _ selectorName: String,
         onClass className: String,
@@ -145,6 +139,7 @@ public enum RemindersRuntimeBridge {
             throw translateError(error)
         }
     }
+    #endif
 
     public static func translateError(_ error: any Error) -> SmithError {
         if let smithError = error as? SmithError {
@@ -172,7 +167,7 @@ public enum RemindersRuntimeBridge {
     }
 }
 
-/// Resolved street-confirmed geofence coordinate produced in Phase 0 before store writes.
+/// Resolved street-confirmed geofence coordinate produced before any store write.
 public struct ResolvedGeofence: Codable, Sendable, Equatable {
     public let title: String
     public let formattedAddress: String?
@@ -198,18 +193,42 @@ public struct ResolvedGeofence: Codable, Sendable, Equatable {
     }
 }
 
-/// Async Phase 0 geocoding seam (backed by 10s-bounded `MKGeocodingRequest` in production).
+/// Async pre-write geocoding seam (backed by 10s-bounded `MKGeocodingRequest` in production).
 public protocol RemindersGeocoder: Sendable {
     func resolveGeofence(_ input: ReminderLocationInput) async throws -> ResolvedGeofence
 }
 
-/// Degraded EventKit read seam used when Full Disk Access is unavailable.
-public protocol RemindersEventKitFallbackReading: Sendable {
-    func fetchLists() throws -> [ReminderListRecord]
-    func fetchReminders(includeCompleted: Bool) throws -> [ReminderRecord]
-}
+/// Exact not-found errors every Reminders lookup throws (exit 3), matching the Reminders Shipped Skill.
+enum RemindersNotFound {
+    static func reminder(_ message: String = "No matching Reminder.") -> SmithError {
+        SmithError(code: "reminder_not_found", message: message, exitCode: .notFound)
+    }
 
-/// Recently Deleted reader seam backed by `REMStore` under Reminders Full Access.
-public protocol RemindersDeletedReading: Sendable {
-    func fetchDeletedReminders() throws -> [DeletedReminderRecord]
+    static func list(_ message: String = "No matching Reminder List.") -> SmithError {
+        SmithError(
+            code: "list_not_found", message: message, exitCode: .notFound,
+            hint: "Run cobble reminders lists to see list names."
+        )
+    }
+
+    static func section(_ message: String = "No matching Section in this Reminder List.") -> SmithError {
+        SmithError(
+            code: "section_not_found", message: message, exitCode: .notFound,
+            hint: "Run cobble reminders sections --list <list> to see Section names."
+        )
+    }
+
+    static func group(_ message: String = "No matching List Group.") -> SmithError {
+        SmithError(
+            code: "group_not_found", message: message, exitCode: .notFound,
+            hint: "Run cobble reminders groups to see List Group names."
+        )
+    }
+
+    static func account(_ name: String) -> SmithError {
+        SmithError(
+            code: "account_not_found", message: "No Reminders account is named '\(name)'.", exitCode: .notFound,
+            hint: "Run cobble reminders lists to see account names."
+        )
+    }
 }
