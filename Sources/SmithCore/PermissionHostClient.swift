@@ -81,10 +81,11 @@ public struct PermissionHostClient: Sendable {
             }
         }
         if let peer = try connectIfRunning() { return peer }
+        var launchError: LivePermissionHostLauncher.LaunchErrorBox?
         if let spawner {
             try spawner(paths)
         } else {
-            try LivePermissionHostLauncher.spawnWarmHost(
+            launchError = try LivePermissionHostLauncher.beginWarmHostLaunch(
                 paths: paths,
                 deadline: deadline,
                 appLauncher: appLauncher,
@@ -93,6 +94,14 @@ public struct PermissionHostClient: Sendable {
         }
         repeat {
             if let peer = try connectIfRunning() { return peer }
+            if launchError?.error != nil {
+                throw SmithError(
+                    code: "permission_host_launch_failed",
+                    message: "Could not open Cobblesmith.app.",
+                    exitCode: .permissionOrGuardBlocked,
+                    retrySafe: true
+                )
+            }
             Thread.sleep(forTimeInterval: 0.025)
         } while ContinuousClock.now < deadline
         throw SmithError.permissionHostStartTimeout
@@ -235,8 +244,10 @@ public struct PermissionHostClient: Sendable {
                 : stopRunning(instance: nil, onForceCleanup: onForceCleanup)
         }
     }
+}
 
-    private func stopRunning(
+private extension PermissionHostClient {
+    func stopRunning(
         instance: UUID?,
         onForceCleanup: (@Sendable () throws -> Void)? = nil
     ) throws -> PermissionHostStopResult {
@@ -268,9 +279,7 @@ public struct PermissionHostClient: Sendable {
         }
         throw POSIXError(.EPROTO)
     }
-}
 
-private extension PermissionHostClient {
     /// Serializes cold Permission Host launches within the caller's bounded launch deadline.
     func acquireLaunchLock(deadline: ContinuousClock.Instant) throws -> Int32 {
         let dir = try paths.openOwnedDirectory(create: true)

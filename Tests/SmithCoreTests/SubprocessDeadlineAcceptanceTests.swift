@@ -93,6 +93,47 @@ struct SubprocessDeadlineAcceptanceTests {
         #expect(capturedEnv.withLock { $0 }["HOME"] == tempHome.path)
     }
 
+    @Test("Cold Permission Host connects as soon as the socket binds even when openApplication never calls back")
+    func coldPermissionHostConnectsWithoutWaitingForAppKitCheckIn() async throws {
+        let tempHome = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("cbl-chk-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        let fakeApp = tempHome.appendingPathComponent("Applications/Cobblesmith.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeApp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempHome) }
+
+        let paths = PermissionHostPaths.default(environment: ["HOME": tempHome.path])
+        let startedServer = Mutex<PermissionHostServer?>(nil)
+        let client = PermissionHostClient(
+            paths: paths,
+            buildCommit: "checkin-test",
+            launchTimeout: .seconds(5),
+            appLauncher: { _, _, _, _ in
+                // Headless serve-host binds the socket immediately while LaunchServices waits for AppKit check-in.
+                let server = PermissionHostServer(paths: paths, buildCommit: "checkin-test") { _, _ in
+                    PermissionHostOneShotResult(exitCode: 0, stdout: Data("{\"ok\":true}\n".utf8))
+                }
+                try? server.start()
+                startedServer.withLock { $0 = server }
+            },
+            appBundleURLOverride: fakeApp
+        )
+        let request = PermissionHostWireRequest(
+            kind: .oneShot,
+            lane: .concurrent,
+            buildCommit: "checkin-test",
+            callerCwd: tempHome.path,
+            callerInteractiveTTY: false,
+            arguments: ["doctor"]
+        )
+
+        let started = ContinuousClock.now
+        let response = try await client.sendOneShot(request)
+        #expect(response.exitCode == 0)
+        #expect(started.duration(to: ContinuousClock.now) < .seconds(2))
+        let running = startedServer.withLock { $0 }
+        await running?.stop()
+    }
+
     @Test("Production Sources replace all raw Process() call sites and attribute swift-subprocess")
     func productionSourcesContainZeroRawProcessSitesAndAttributeDependency() throws {
         let sourcesURL = repoRoot.appendingPathComponent("Sources", isDirectory: true)
