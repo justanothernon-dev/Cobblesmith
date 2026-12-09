@@ -34,12 +34,9 @@ public typealias PhotosResult<Item: Encodable & Sendable> = SmithPage<PhotosOutc
 public struct PhotosOutcomeExtras: SmithDomainOutcomeExtras, Codable {
     /// Set only when a read targets an explicit non-system `--library`; `nil` for the System Photo Library.
     public let libraryPath: String?
-    /// Set on `photos duplicates`.
-    public let totalReclaimableBytes: Int64?
 
-    public init(libraryPath: String? = nil, totalReclaimableBytes: Int64? = nil) {
+    public init(libraryPath: String? = nil) {
         self.libraryPath = libraryPath
-        self.totalReclaimableBytes = totalReclaimableBytes
     }
 }
 

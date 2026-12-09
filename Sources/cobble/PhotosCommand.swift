@@ -12,7 +12,7 @@ struct PhotosCLI: ParsableCommand {
         commandName: "photos",
         abstract: "Read and manage Apple Photos Libraries, Media Assets, Persons, and Albums as JSON.",
         subcommands: [
-            Libraries.self, Query.self, Get.self, Albums.self, People.self, Duplicates.self,
+            Libraries.self, Query.self, Get.self, Albums.self, People.self,
             Export.self, PhotosScore.self, Import.self, Edit.self, Album.self
         ]
     )
@@ -30,15 +30,13 @@ struct PhotosCLI: ParsableCommand {
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .host(rendered) }
         @OptionGroup var selection: LibraryOption
-        @Option(help: "Additional directory to search. Repeat for multiple roots.") var searchRoot: [String] = []
 
         func rendered(
             executionMode: DoctorExecutionMode,
             environment: any SystemEnvironment,
             host: WarmHostInvocation?
         ) throws -> PermissionHostOneShotResult {
-            let roots = searchRoot.map { WarmHostInvocation.resolvePath($0, host: host) }
-            return try photosResponse(PhotosService().libraries(searchRoots: roots, libraryPath: selection.path(host)))
+            try photosResponse(PhotosService().libraries(libraryPath: selection.path(host)))
         }
     }
 

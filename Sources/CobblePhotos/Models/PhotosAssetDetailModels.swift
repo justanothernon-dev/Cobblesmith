@@ -42,35 +42,6 @@ public enum PhotoPersonDetectionKind: String, Codable, Sendable, Equatable, Case
     case unknown
 }
 
-/// Exported padded face crop written by `cobble photos people --export-crops`.
-public struct PhotoExportedFaceCrop: Codable, Sendable, Equatable {
-    public let assetId: String
-    public let cropPath: String
-    public let contextPath: String?
-    public let faceBox: PhotoBoundingBox?
-    public let captureDate: Date?
-    public let degraded: Bool
-    public let downloadedFromCloud: Bool
-
-    public init(
-        assetId: String,
-        cropPath: String,
-        contextPath: String? = nil,
-        faceBox: PhotoBoundingBox? = nil,
-        captureDate: Date? = nil,
-        degraded: Bool = false,
-        downloadedFromCloud: Bool = false
-    ) {
-        self.assetId = assetId
-        self.cropPath = cropPath
-        self.contextPath = contextPath
-        self.faceBox = faceBox
-        self.captureDate = captureDate
-        self.degraded = degraded
-        self.downloadedFromCloud = downloadedFromCloud
-    }
-}
-
 /// Named Person or unnamed Face Cluster returned by `cobble photos people`.
 public struct PhotoPersonInfo: Sendable, Equatable, Identifiable {
     public let id: String
@@ -83,8 +54,6 @@ public struct PhotoPersonInfo: Sendable, Equatable, Identifiable {
     public let isNamed: Bool
     public let verifiedType: String?
     public let sampleAssetIds: [String]?
-    public let exportedCrops: [PhotoExportedFaceCrop]?
-    public let skippedDuplicates: Int?
 
     public init(
         id: String,
@@ -96,9 +65,7 @@ public struct PhotoPersonInfo: Sendable, Equatable, Identifiable {
         assetCount: Int,
         isNamed: Bool = true,
         verifiedType: String? = nil,
-        sampleAssetIds: [String]? = nil,
-        exportedCrops: [PhotoExportedFaceCrop]? = nil,
-        skippedDuplicates: Int? = nil
+        sampleAssetIds: [String]? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -110,17 +77,6 @@ public struct PhotoPersonInfo: Sendable, Equatable, Identifiable {
         self.isNamed = isNamed
         self.verifiedType = verifiedType
         self.sampleAssetIds = sampleAssetIds
-        self.exportedCrops = exportedCrops
-        self.skippedDuplicates = skippedDuplicates
-    }
-
-    func withCrops(_ crops: [PhotoExportedFaceCrop], skippedDuplicates: Int) -> Self {
-        Self(
-            id: id, displayName: displayName, fullName: fullName, detectionKind: detectionKind,
-            isFavorite: isFavorite, favoriteOrder: favoriteOrder, assetCount: assetCount, isNamed: isNamed,
-            verifiedType: verifiedType, sampleAssetIds: crops.map(\.assetId),
-            exportedCrops: crops, skippedDuplicates: skippedDuplicates
-        )
     }
 }
 

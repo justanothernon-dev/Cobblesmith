@@ -1,20 +1,18 @@
 import Foundation
 import SmithCore
 
-/// Injectable filesystem and Spotlight inputs for Photo Library discovery.
+/// Injectable filesystem inputs for Photo Library discovery.
 public struct PhotosDiscoveryConfig: Sendable, Equatable {
     public let homeDirectory: URL
     public let photolibrarydGroupPlistURL: URL
     public let photolibrarydContainerPlistURL: URL
     public let photosAppPlistURL: URL
-    public let spotlightLibraryPaths: [String]?
 
     public init(
         homeDirectory: URL,
         photolibrarydGroupPlistURL: URL? = nil,
         photolibrarydContainerPlistURL: URL? = nil,
-        photosAppPlistURL: URL? = nil,
-        spotlightLibraryPaths: [String]? = nil
+        photosAppPlistURL: URL? = nil
     ) {
         self.homeDirectory = homeDirectory
         self.photolibrarydGroupPlistURL = photolibrarydGroupPlistURL ?? homeDirectory.appendingPathComponent(
@@ -27,7 +25,6 @@ public struct PhotosDiscoveryConfig: Sendable, Equatable {
         self.photosAppPlistURL = photosAppPlistURL ?? homeDirectory.appendingPathComponent(
             "Library/Containers/com.apple.Photos/Data/Library/Preferences/com.apple.Photos.plist"
         )
-        self.spotlightLibraryPaths = spotlightLibraryPaths
     }
 
     public static func liveDefault() -> Self {
@@ -137,16 +134,14 @@ public struct PhotosService: Sendable {
         self.libraryEngine = libraryEngine
     }
 
-    public func libraries(
-        searchRoots: [String] = [], libraryPath: String? = nil
-    ) throws -> PhotosResult<PhotoLibraryInfo> {
+    public func libraries(libraryPath: String? = nil) throws -> PhotosResult<PhotoLibraryInfo> {
         let library = libraryPath.map { PhotosLibraryIdentityBridge.canonical(URL(fileURLWithPath: $0)) }
         if let library, library.pathExtension.lowercased() != "photoslibrary" {
             throw SmithError(code: "invalid_library_path", message: "Specify a .photoslibrary bundle.",
                               exitCode: .usageError)
         }
         let discovery = PhotosLibraryDiscovery(config: discoveryConfig)
-        let found = try discovery.discover(searchRoots: searchRoots, library: library)
+        let found = discovery.discover(library: library)
         let selected = found.first { $0.path == library?.path }
         let explicit = selected.flatMap { $0.isSystemLibrary ? nil : $0.path }
         return SmithPage(
@@ -233,7 +228,7 @@ public struct PhotosService: Sendable {
         let explicit = libraryPath != nil && library.path != system?.path ? library.path : nil
         return SmithPage(
             outcome: SmithOutcome(nextCursor: page.nextCursor, warnings: page.warnings, total: page.total),
-            extras: PhotosOutcomeExtras(libraryPath: explicit, totalReclaimableBytes: page.totalReclaimableBytes),
+            extras: PhotosOutcomeExtras(libraryPath: explicit),
             results: page.items
         )
     }
@@ -244,16 +239,11 @@ struct PhotoPage<Item> {
     let total: Int
     var nextCursor: String?
     var warnings: [String] = []
-    let totalReclaimableBytes: Int64?
 
-    init(
-        items: [Item], total: Int, nextCursor: String? = nil, warnings: [String] = [],
-        totalReclaimableBytes: Int64? = nil
-    ) {
+    init(items: [Item], total: Int, nextCursor: String? = nil, warnings: [String] = []) {
         self.items = items
         self.total = total
         self.nextCursor = nextCursor
         self.warnings = warnings
-        self.totalReclaimableBytes = totalReclaimableBytes
     }
 }

@@ -9,7 +9,7 @@ func nonEmpty(_ value: String?) -> String? {
 extension PhotoPersonInfo: Codable {
     private enum CodingKeys: String, CodingKey {
         case id, displayName, fullName, detectionKind, isFavorite, favoriteOrder
-        case assetCount, isNamed, verifiedType, sampleAssetIds, exportedCrops, skippedDuplicates
+        case assetCount, isNamed, verifiedType, sampleAssetIds
     }
 
     public init(from decoder: Decoder) throws {
@@ -24,9 +24,7 @@ extension PhotoPersonInfo: Codable {
             assetCount: try box.decode(Int.self, forKey: .assetCount),
             isNamed: try box.decode(Bool.self, forKey: .isNamed),
             verifiedType: try box.decodeIfPresent(String.self, forKey: .verifiedType),
-            sampleAssetIds: try box.decodeIfPresent([String].self, forKey: .sampleAssetIds),
-            exportedCrops: try box.decodeIfPresent([PhotoExportedFaceCrop].self, forKey: .exportedCrops),
-            skippedDuplicates: try box.decodeIfPresent(Int.self, forKey: .skippedDuplicates)
+            sampleAssetIds: try box.decodeIfPresent([String].self, forKey: .sampleAssetIds)
         )
     }
 
@@ -42,8 +40,6 @@ extension PhotoPersonInfo: Codable {
         try box.encode(isNamed, forKey: .isNamed)
         try box.encodeIfPresent(nonEmpty(verifiedType), forKey: .verifiedType)
         if let sampleAssetIds, !sampleAssetIds.isEmpty { try box.encode(sampleAssetIds, forKey: .sampleAssetIds) }
-        if let exportedCrops, !exportedCrops.isEmpty { try box.encode(exportedCrops, forKey: .exportedCrops) }
-        try box.encodeIfPresent(skippedDuplicates, forKey: .skippedDuplicates)
     }
 }
 

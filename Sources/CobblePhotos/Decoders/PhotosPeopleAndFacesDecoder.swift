@@ -110,48 +110,6 @@ struct PhotosPeopleAndFacesDecoder {
             """
     }
 
-    func cropClusters(_ request: PhotosPeopleCropExportRequest) throws -> [PhotosFaceCropExporter.Cluster] {
-        let people = try people(
-            includeHidden: request.includeHidden, includeUnnamed: request.includeUnnamed,
-            unnamedOnly: request.unnamedOnly, minFaces: request.minFaces,
-            detectionKinds: request.detectionKinds, limit: request.limit
-        )
-        guard !people.isEmpty else { return [] }
-        let sql = try cropCandidateQuery(visible: Self.visibleAssets(includeHidden: request.includeHidden))
-        return try people.map { person in
-            let candidates = try store.rows(sql, [person.id]) { row in
-                let geometry = PhotoDetectionGeometry(
-                    width: row.integer("assetWidth") ?? 0, height: row.integer("assetHeight") ?? 0
-                )
-                return PhotosFaceCropCandidate(
-                    assetID: row.string("assetUUID")?.uppercased() ?? "",
-                    faceBox: geometry.face(row), bodyBox: geometry.body(row),
-                    captureDate: row.date("captureDate"), duplicateGroup: row.integer64("duplicateGroup")
-                )
-            }
-            return PhotosFaceCropExporter.Cluster(person: person, candidates: candidates)
-        }
-    }
-
-    private func cropCandidateQuery(visible: String) throws -> String {
-        let ranking = try SampleRanking(store)
-        // Take the best face from each asset. Keep all members of a perceptual group so a local
-        // member can fill in for a higher-ranked iCloud-only member.
-        return """
-            WITH candidates AS (
-                SELECT \(ranking.geometry), \(ranking.projection), a.ZWIDTH AS assetWidth, a.ZHEIGHT AS assetHeight,
-                       a.ZDATECREATED AS captureDate
-                \(Self.membershipJoin) JOIN ZASSET a ON a.Z_PK = f.ZASSETFORFACE
-                WHERE p.ZPERSONUUID = ? COLLATE NOCASE AND \(Self.visibleFace) AND \(visible)
-                  AND length(trim(a.ZUUID)) > 0
-            ), ranked AS (
-                SELECT *, row_number() OVER (PARTITION BY assetKey ORDER BY \(SampleRanking.order)) AS sampleRank
-                FROM candidates
-            )
-            SELECT * FROM ranked WHERE sampleRank = 1 ORDER BY \(SampleRanking.order)
-            """
-    }
-
     private struct SampleRanking {
         static let order = """
             hidden ASC, personal DESC, hasLocalImage DESC, isScreenshot ASC, usableFace DESC, \
@@ -161,8 +119,6 @@ struct PhotosPeopleAndFacesDecoder {
             "ZASSET", "ZLOCALAVAILABILITY", "ZRESOURCETYPE", "ZUNORIENTEDWIDTH", "ZUNORIENTEDHEIGHT"
         ]
         let projection: String
-        /// Face and optional body columns read by `PhotoDetectionGeometry`.
-        let geometry: String
 
         init(_ store: PhotosSQLiteStore) throws {
             let assets = try store.columns(in: "ZASSET")
@@ -186,9 +142,6 @@ struct PhotosPeopleAndFacesDecoder {
             let usableFace = """
                 CASE WHEN \(longEdge) > 0 THEN f.ZSIZE * \(longEdge) >= 160 ELSE f.ZSIZE >= 0.08 END
                 """
-            let body = ["ZBODYCENTERX", "ZBODYCENTERY", "ZBODYWIDTH", "ZBODYHEIGHT"]
-                .map { faces.contains($0) ? "f.\($0)" : "NULL AS \($0)" }
-            geometry = (["f.ZSIZE", "f.ZCENTERX", "f.ZCENTERY"] + body).joined(separator: ", ")
             projection = """
                 a.ZUUID AS assetUUID, coalesce(a.ZHIDDEN, 0) AS hidden,
                 (\(scope) = '\(PhotoAssetScope.personal.rawValue)') AS personal,
