@@ -332,7 +332,6 @@ private extension PermissionHostServer {
         idlePendingAfterHandshake = false
         idleTimer?.cancel()
         idleTimer = nil
-        for peer in handshakes.values { peer.disconnect() }
         // Queued writers in every lane are refused; active writers hold `active` until they finish.
         for domain in writeLanes.keys {
             for work in writeLanes[domain]?.waiting ?? [] {

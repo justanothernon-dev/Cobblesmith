@@ -117,7 +117,7 @@ public struct SemanticHydrationCandidate: Sendable, Equatable {
     }
 }
 
-/// Outcome of hydrating one candidate record live through the Permission Host under the caller's Scope Token.
+/// Outcome of hydrating one candidate record live through the Permission Host.
 package enum SemanticHydrationOutcome: Sendable, Equatable {
     case found(JSONValue)
     /// The entire source record was deleted from its Apple store (tombstone every slice of `sourceID`).

@@ -64,9 +64,9 @@
 <text x="365" y="237" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600" fill="#B4637A">Signed-peer check</text>
 <text x="365" y="256" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="10.5" fill="#5E5870">Verifies caller code signature</text>
 <rect x="530" y="196" width="164" height="76" rx="10" fill="#FFFFFF" stroke="#DDD5C9" stroke-width="1.1" />
-<text x="541" y="218" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="12.5" font-weight="700" fill="#2A2538">Scope Tokens</text>
-<text x="541" y="237" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600" fill="#B4637A">~/.config/cobble/</text>
-<text x="541" y="256" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="10.5" fill="#5E5870">Per-agent rungs &amp; --direct</text>
+<text x="541" y="218" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="12.5" font-weight="700" fill="#2A2538">Fail-Closed Direct</text>
+<text x="541" y="237" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600" fill="#B4637A">allowDirect: false</text>
+<text x="541" y="256" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="10.5" fill="#5E5870">Host-only domains locked</text>
 <rect x="706" y="196" width="164" height="76" rx="10" fill="#FFFFFF" stroke="#DDD5C9" stroke-width="1.1" />
 <text x="717" y="218" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="12.5" font-weight="700" fill="#2A2538">Write Lanes</text>
 <text x="717" y="237" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600" fill="#B4637A">Isolated per domain</text>
@@ -114,10 +114,10 @@
 <rect x="932" y="128" width="312" height="154" rx="14" fill="#FFFFFF" stroke="#DDD5C9" stroke-width="1.3" filter="url(#cardShadow)" />
 <rect x="948" y="142" width="70" height="21" rx="10.5" fill="#E7F1F5" /><text x="983.0" y="156.1" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, monospace" font-size="10.5" font-weight="600" fill="#286983">FAST CLI</text>
 <g transform="translate(1025.0,143.5) scale(0.7083)" fill="none" stroke="#286983" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 17l6-5-6-5"/><path d="M12.5 17h7"/></g>
-<text x="1047" y="157" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">cobble CLI &amp; Schemas</text>
+<text x="1047" y="157" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">cobble CLI &amp; JSON</text>
 <text x="948" y="186" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.8" fill="#5E5870">• 6-letter verb: cobble mail, messages, doctor</text>
 <text x="948" y="207" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.8" fill="#5E5870">• Compact {meta, results} JSON by default</text>
-<text x="948" y="228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.8" fill="#5E5870">• Draft 2020-12 cobble schema + --full flag</text>
+<text x="948" y="228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.8" fill="#5E5870">• --view summary | full output budgets</text>
 <text x="948" y="249" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.8" fill="#5E5870">• Never spawns OS popups on passive reads</text>
 <rect x="932" y="298" width="312" height="152" rx="14" fill="#F1F8F4" stroke="#B6DBC5" stroke-width="1.3" filter="url(#cardShadow)" />
 <rect x="948" y="312" width="70" height="21" rx="10.5" fill="#E4F4EB" /><text x="983.0" y="326.1" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, monospace" font-size="10.5" font-weight="600" fill="#2E7D5B">VERIFIED</text>

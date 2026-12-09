@@ -4,7 +4,7 @@ import SmithCore
 import SmithMLContract
 
 /// Reads the Semantic Index's source records, and single items or time slices for live results, through one
-/// `PermissionHostClient` under the caller's Scope Token. Plaintext read here is embedded and dropped.
+/// `PermissionHostClient` for the local caller. Plaintext read here is embedded and dropped.
 struct SearchHostSources: Sendable {
     static let conversationPageSize = 100
     static let mailBodyBatchSize = 100
@@ -35,7 +35,7 @@ struct SearchHostSources: Sendable {
         let calendarsSkipped: [JSONValue]?
     }
 
-    /// Reads one ranked candidate live under the caller's Scope Token, returning only matching Turns for a
+    /// Reads one ranked candidate live through the Permission Host, returning only matching Turns for a
     /// dated Conversation slice.
     func hydrate(_ candidate: SemanticHydrationCandidate) async throws -> SemanticHydrationOutcome {
         if candidate.domain == .messages {

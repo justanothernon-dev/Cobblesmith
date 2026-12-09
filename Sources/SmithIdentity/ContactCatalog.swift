@@ -121,11 +121,16 @@ struct IndexedContactHandle {
 
 final class ContactHandleNormalizer {
     /// One cached PhoneNumberKit utility per normalizer; its metadata loads on first phone lookup.
-    private lazy var utility: PhoneNumberUtility? = PhoneNumberMetadataLoader.makeUtility()
+    private let loadUtility: () -> PhoneNumberUtility?
+    private lazy var utility: PhoneNumberUtility? = loadUtility()
     private let defaultRegion: String
 
-    init(defaultRegion: String) {
+    init(
+        defaultRegion: String,
+        loadUtility: @escaping () -> PhoneNumberUtility? = { PhoneNumberMetadataLoader.makeUtility() }
+    ) {
         self.defaultRegion = defaultRegion
+        self.loadUtility = loadUtility
     }
 
     func handle(_ value: String) -> IndexedContactHandle {
@@ -172,7 +177,10 @@ final class ContactHandleNormalizer {
     /// A number whose country code differs from the default region's matches only on its exact E.164 key,
     /// so a foreign Handle and a domestic Contact Card sharing their trailing 10 digits never collide.
     private func isForeignNumber(parsed: PhoneNumber?, normalized: String, digits: String) -> Bool {
-        guard let utility, let homeCode = utility.countryCode(for: defaultRegion) else { return false }
+        guard let utility else {
+            return normalized.hasPrefix("+")
+        }
+        guard let homeCode = utility.countryCode(for: defaultRegion) else { return false }
         if let parsed {
             return parsed.countryCode != homeCode
         }

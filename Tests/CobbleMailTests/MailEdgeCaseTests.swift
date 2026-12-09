@@ -7,11 +7,10 @@ import Testing
 
 @Suite("Mail edge cases")
 struct MailEdgeCaseTests {
-    @Test("Attachment export refuses Cobblesmith config, scopes, and Containers destinations")
+    @Test("Attachment export refuses Cobblesmith config, state, and Containers destinations")
     func attachmentExportBlocksHostPolicyAndAppleContainers() {
         let home = SmithPaths.homeDirectoryURL()
         let blocked = [
-            home.appendingPathComponent(".config/cobble/scopes.json").path,
             home.appendingPathComponent(".config/cobble/config.json").path,
             home.appendingPathComponent(".local/state/cobble/permission-host.json").path,
             home.appendingPathComponent("Library/Containers/com.apple.Safari/Data/file.txt").path,

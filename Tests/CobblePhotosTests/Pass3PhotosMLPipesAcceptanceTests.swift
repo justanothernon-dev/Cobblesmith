@@ -114,7 +114,7 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         #expect(dupesRun.exitCode == SmithExitCode.usageError.rawValue)
     }
 
-    @Test("S-05: cobble classify --photo-id enforces max-size cap, mutual exclusion, and photos:r Scope Token")
+    @Test("S-05: cobble classify --photo-id enforces max-size cap, mutual exclusion, and photos host routing")
     func classifyPhotoIDFlagsAndScopeGate() async throws {
         let cobble = try await TestCLI.buildIfMissing()
         let help = try await TestProcess.run(

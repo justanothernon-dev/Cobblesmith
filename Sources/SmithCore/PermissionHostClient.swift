@@ -191,7 +191,6 @@ public struct PermissionHostClient: Sendable {
             let frame: PermissionHostFrame
             do {
                 try peer.send(request)
-                frame = try receive(peer)
             } catch let error as POSIXError where error.code == .EMSGSIZE {
                 throw SmithError(
                     code: "permission_host_frame_too_large",
@@ -199,6 +198,12 @@ public struct PermissionHostClient: Sendable {
                     exitCode: .usageError,
                     retrySafe: false
                 )
+            } catch where request.lane.isSerializedWrite {
+                throw SmithError(code: "uncertain_write", message: "Lost the Permission Host Write Receipt.",
+                                  exitCode: .runtimeOrUncertainFailure, retrySafe: false)
+            }
+            do {
+                frame = try receive(peer)
             } catch where request.lane.isSerializedWrite {
                 throw SmithError(code: "uncertain_write", message: "Lost the Permission Host Write Receipt.",
                                   exitCode: .runtimeOrUncertainFailure, retrySafe: false)

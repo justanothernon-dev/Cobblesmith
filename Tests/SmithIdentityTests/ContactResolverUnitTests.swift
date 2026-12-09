@@ -329,4 +329,12 @@ struct ForeignPhoneNumberIsolationUnitTests {
         #expect(try both.resolveHandle("+44 7700 900123").contact?.id == "card-foreign")
         #expect(try both.resolveHandle("770-090-0123").contact?.id == "card-domestic")
     }
+
+    @Test("S-13: Explicit + phone Handles still never index or fall back to suffixes when metadata is absent")
+    func foreignNumbersFailClosedWithoutMetadata() {
+        let normalizer = ContactHandleNormalizer(defaultRegion: "US", loadUtility: { nil })
+        let foreign = normalizer.phone("+44 415 555 0101")
+        #expect(foreign.indexKeys == [.phone("+44 415 555 0101")])
+        #expect(foreign.fallbackKey == nil)
+    }
 }

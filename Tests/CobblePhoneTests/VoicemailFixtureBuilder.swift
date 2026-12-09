@@ -145,7 +145,7 @@ final class VoicemailFixtureBuilder: @unchecked Sendable {
             try FileManager.default.createDirectory(at: messagesDir, withIntermediateDirectories: true)
             try Data().write(to: messagesDir.appendingPathComponent("chat.db"))
         }
-        // Also initialize an empty CallHistory.storedata when testing cross-domain CLI Scope Tokens.
+        // Also initialize an empty CallHistory.storedata when testing cross-domain Phone CLI commands.
         try createCompanionCallsDatabase()
 
         var handle: OpaquePointer?

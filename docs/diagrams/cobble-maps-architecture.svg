@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 360" width="880" height="360" role="img" aria-labelledby="maps-title maps-desc">
   <title id="maps-title">CobbleMaps architecture: three outbound lanes from the caller's process</title>
-  <desc id="maps-desc">cobble maps runs every command inside the caller's process with no Permission Host and no macOS privacy prompt. Scope Tokens gate the free maps:r rung, which reaches Apple MapKit and the keyless NYC MTA feeds through an owner-only cache, and the maps:paid rung, which sends GOOGLE_ROUTES_API_KEY from the caller's environment to Google Routes. Every HTTPS request passes a compiled allowlist with zero redirects.</desc>
+  <desc id="maps-desc">cobble maps runs every command inside the caller's process with no Permission Host and no macOS privacy prompt. Free reads reach Apple MapKit and the keyless NYC MTA feeds through an owner-only cache, and opt-in transit routes send GOOGLE_ROUTES_API_KEY from the caller's environment to Google Routes. Every HTTPS request passes a compiled allowlist with zero redirects.</desc>
   <style>
     :root {
       --bg: #f8fafc;
@@ -106,11 +106,11 @@
 
   <rect x="38" y="166" width="196" height="44" class="pill" />
   <text x="48" y="184" class="mono">mta arrivals · alerts</text>
-  <text x="48" y="201" class="sub">Scope Token maps:r</text>
+  <text x="48" y="201" class="sub">Keyless Apple &amp; MTA feeds</text>
 
   <rect x="38" y="218" width="196" height="62" class="pill" />
   <text x="48" y="237" class="mono">transit</text>
-  <text x="48" y="254" class="sub">Scope Token maps:paid</text>
+  <text x="48" y="254" class="sub">Opt-in Google Routes</text>
   <text x="48" y="270" class="sub">Key from caller env only</text>
 
   <text x="38" y="304" class="sub">Depends on SmithCore only</text>
