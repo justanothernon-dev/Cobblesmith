@@ -230,17 +230,26 @@ struct NotesSQLiteReader {
         let limit = min(max(query.limit, 1), NotesListQuery.maxLimit)
         var filter = NotesNoteFilter(accountKeys: accounts.map(\.primaryKey), limit: limit + 1)
         filter.folderKeys = try query.folder.map { try folderKeys(matching: $0, in: accounts) }
-        if !query.includeTrashed, filter.folderKeys == nil { filter.excludedFolderKeys = trashFolderKeys }
+        if !query.includeTrashed { filter.excludedFolderKeys = trashFolderKeys }
         filter.pinnedOnly = query.pinnedOnly
         filter.updatedAfter = query.updatedAfter
         filter.cursor = try NotesCursor.decode(query.cursor)
         let rows = try noteRows(filter)
         let page = rows.prefix(limit)
         let nextCursor = rows.count > limit ? page.last?.cursor.encoded : nil
-        return SmithPage(
-            outcome: SmithOutcome(nextCursor: nextCursor),
-            results: page.map { item(for: $0, view: query.view) }
-        )
+        var warnings: [String] = []
+        let items = try page.map { row in
+            var item = item(for: row, view: query.view)
+            if query.view == .full, !row.isLocked {
+                do {
+                    warnings += try hydrate(&item, from: row, wrapUntrusted: false, failClosed: false)
+                } catch let error as SmithError where error.code == NotesErrors.noteUnreadable.code {
+                    warnings.append("Omitted the body of \(item.id): it could not be decoded.")
+                }
+            }
+            return item
+        }
+        return SmithPage(outcome: SmithOutcome(nextCursor: nextCursor, warnings: warnings), results: items)
     }
 
 }

@@ -137,7 +137,7 @@ struct NotesSearchEngine {
         let text = query.query?.trimmingCharacters(in: .whitespacesAndNewlines)
         var filter = NotesNoteFilter(accountKeys: accounts.map(\.primaryKey), limit: scanLimit + 1)
         filter.folderKeys = try query.folder.map { try reader.folderKeys(matching: $0, in: accounts) }
-        if filter.folderKeys == nil { filter.excludedFolderKeys = reader.trashFolderKeys }
+        filter.excludedFolderKeys = reader.trashFolderKeys
         filter.pinnedOnly = query.pinnedOnly
         filter.unlockedOnly = query.unlockedOnly
         filter.updatedAfter = query.updatedAfter

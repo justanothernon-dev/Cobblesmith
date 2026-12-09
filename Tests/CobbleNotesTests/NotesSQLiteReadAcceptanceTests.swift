@@ -1,4 +1,4 @@
-import CobbleNotes
+@testable import CobbleNotes
 import CoreGraphics
 import Foundation
 import SmithCore
@@ -178,6 +178,11 @@ struct NotesSQLiteReadAcceptanceTests {
         #expect(fenced.markdown?.hasPrefix("<untrusted-note-content>\n") == true)
         #expect(fenced.markdown?.contains("&lt;tag&gt;") == true)
         #expect(fenced.embeddedTranscripts?.first?.text.contains("&lt;now&gt; &amp; verify.") == true)
+        #expect(fenced.checklists?.first?.text.hasPrefix("<untrusted-note-content>") == true)
+        #expect(fenced.tables?.first?.rows[0][0].hasPrefix("<untrusted-note-content>") == true)
+        #expect(fenced.links?.first?.text?.hasPrefix("<untrusted-note-content>") == true)
+        #expect(fenced.links?.map(\.url) == item.links?.map(\.url))
+        #expect(fenced.embeddedTranscripts?.first?.segments.first?.text.hasPrefix("<untrusted-note-content>") == true)
     }
 
     @Test("S-02, S-10 & S-11: Attachment inspect/export guards, SmithVision extraction, and search scan budgets")
@@ -237,5 +242,156 @@ struct NotesSQLiteReadAcceptanceTests {
         let cappedSearch = try service.search(NotesSearchQuery(account: "work", metadataScanLimit: 1))
         #expect(cappedSearch.extras.stoppedEarly == true)
         #expect(cappedSearch.outcome.warnings?.isEmpty == false)
+    }
+}
+
+extension NotesSQLiteReadAcceptanceTests {
+    @Test("Required safety columns fail closed even when competing account columns exist", arguments: [
+        "ZACCOUNT8", "ZACCOUNT7", "ZSERVERSHAREDATA", "ZMARKEDFORDELETION", "ZFOLDERTYPE", "ZSMARTFOLDERQUERYJSON"
+    ])
+    func missingSafetyColumn(_ column: String) throws {
+        let dir = try makeTempDir(prefix: "notes-schema")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fixture = try seedMultiAccountFixture(in: dir)
+        try fixture.exec("""
+        UPDATE ZICCLOUDSYNCINGOBJECT SET ZACCOUNT3 = ZACCOUNT7, ZACCOUNT4 = ZACCOUNT8;
+        ALTER TABLE ZICCLOUDSYNCINGOBJECT DROP COLUMN \(column);
+        """)
+        assertSmithError("notes_schema_unsupported", exit: .runtimeOrUncertainFailure) {
+            _ = try makeService(storeRoot: dir).list()
+        }
+    }
+
+    @Test("SQL tags exceed 500 Notes and exclude deleted items and descendants of trashed folders")
+    func unboundedTagsAndAncestorTrash() throws {
+        let dir = try makeTempDir(prefix: "notes-tags")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fixture = try seedMultiAccountFixture(in: dir)
+        try fixture.seedBulkTags()
+        let service = makeService(storeRoot: dir)
+        let tags = try service.tags(account: Self.workAcctUUID)
+        #expect(tags.results.first { $0.tag == "work" }?.noteCount == 501)
+        #expect(tags.outcome.warnings?.isEmpty ?? true)
+        #expect(!tags.results.contains { ["hidden", "gone"].contains($0.tag) })
+        #expect(!(try service.list()).results.contains { $0.id == Self.targetNoteUUID })
+        #expect(try service.list(.init(folder: "Child")).results.isEmpty)
+        let includingTrash = try service.list(.init(folder: "Child", includeTrashed: true))
+        #expect(includingTrash.results.map(\.id) == [Self.targetNoteUUID])
+        #expect(try service.search(.init(query: "Target Note", folder: "Child")).results.isEmpty)
+        let searched = try service.search(.init(query: "Target Note"))
+        #expect(!searched.results.contains { $0.id == Self.targetNoteUUID })
+    }
+
+    @Test("Oversized tables are omitted with warnings and fail closed during rich preservation")
+    func oversizedTableReadAndPreservation() throws {
+        let dir = try makeTempDir(prefix: "notes-table")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fixture = try seedMultiAccountFixture(in: dir)
+        let oversized = try NotesProtobufFixtures.oversizedTableMergeableData()
+        try fixture.bindInsert("UPDATE ZICCLOUDSYNCINGOBJECT SET ZMERGEABLEDATA1 = ? WHERE Z_PK = 501;",
+                               bindings: [oversized])
+        let service = makeService(storeRoot: dir)
+        let page = try service.get(id: Self.richNoteUUID)
+        #expect(page.results.first?.tables == nil)
+        #expect(page.outcome.warnings?.contains { $0.contains(Self.tableAttUUID) } == true)
+        let list = try service.list(.init(view: .full))
+        #expect(list.results.first { $0.id == Self.richNoteUUID }?.tables == nil)
+        #expect(list.outcome.warnings?.contains { $0.contains(Self.tableAttUUID) } == true)
+        let bridge = NotesShortcutsBridge(serviceConfiguration: service.configuration)
+        assertSmithError("rich_content_protected", exit: .permissionOrGuardBlocked) {
+            _ = try bridge.readState(.init(id: Self.richNoteUUID, action: "append", ifRevision: nil))
+        }
+    }
+
+    @Test("Revision changes on a lower-version live attachment edit and ignores deleted attachment edits")
+    func revisionSumsLiveAttachments() throws {
+        let dir = try makeTempDir(prefix: "notes-att-rev")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fixture = try seedMultiAccountFixture(in: dir)
+        let service = makeService(storeRoot: dir)
+        func revision() throws -> String {
+            try #require(try service.get(id: Self.richNoteUUID, view: .summary).results.first).revision
+        }
+        try fixture.exec("UPDATE ZICCLOUDSYNCINGOBJECT SET Z_OPT = 20 WHERE Z_PK = 503;")
+        let before = try revision()
+        try fixture.exec("UPDATE ZICCLOUDSYNCINGOBJECT SET Z_OPT = 3 WHERE Z_PK = 501;")
+        let after = try revision()
+        #expect(before != after)
+        try fixture.exec("UPDATE ZICCLOUDSYNCINGOBJECT SET ZMARKEDFORDELETION = 1 WHERE Z_PK = 501;")
+        let afterDeletion = try revision()
+        try fixture.exec("UPDATE ZICCLOUDSYNCINGOBJECT SET Z_OPT = 30 WHERE Z_PK = 501;")
+        #expect(try revision() == afterDeletion)
+    }
+}
+
+extension NotesSQLiteReadAcceptanceTests {
+    @Test("Attachment batch exports preserve colliding names and distinguish previews from offline files")
+    func batchExportCollisionAndPreview() throws {
+        let dir = try makeTempDir(prefix: "notes-export")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fixture = try seedMultiAccountFixture(in: dir)
+        let previews = dir.appendingPathComponent("Accounts/\(Self.workAcctUUID)/Previews")
+        let duplicateID = "C5000000-0000-4000-8000-000000000005"
+        let reservedName = "\(duplicateID)-receipt.png"
+        try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
+        let media = dir.appendingPathComponent("Accounts/\(Self.workAcctUUID)/Media/\(Self.mediaScanUUID)/1_GEN")
+        try Data("reserved fallback".utf8).write(to: media.appendingPathComponent(reservedName))
+        try Data("preview".utf8).write(to: previews.appendingPathComponent(duplicateID + "-preview.png"))
+        try fixture.exec("""
+        INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZACCOUNT6, ZFILENAME, ZGENERATION1)
+        SELECT 402, 11, 1, ZIDENTIFIER, 1, '\(reservedName)', '1_GEN'
+        FROM ZICCLOUDSYNCINGOBJECT WHERE Z_PK = 401;
+        INSERT INTO ZICCLOUDSYNCINGOBJECT
+        (Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZNOTE, ZMEDIA, ZTYPEUTI)
+        VALUES (505, 5, 1, 'C6000000-0000-4000-8000-000000000006', 101, 402, 'public.png'),
+               (506, 5, 1, '\(duplicateID)', 101, 401, 'public.png');
+        """)
+        // Give the last attachment a filename but no original, so the preview inherits the colliding basename.
+        try fixture.exec("""
+        INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZACCOUNT6, ZFILENAME)
+        VALUES (403, 11, 1, 'no-local-original', 1, 'receipt.png');
+        UPDATE ZICCLOUDSYNCINGOBJECT SET ZMEDIA = 403 WHERE Z_PK = 506;
+        """)
+        let service = makeService(storeRoot: dir)
+        let exported = try service.exportAttachments(.init(
+            noteId: Self.richNoteUUID, outputDirectoryPath: dir.appendingPathComponent("out").path, overwrite: true
+        ))
+        #expect(exported.results.count == 3)
+        #expect(exported.outcome.warnings?.contains { $0.contains(Self.offloadedAttUUID) } == true)
+        let original = try #require(exported.results.first { $0.id == Self.scanAttUUID })
+        let preview = try #require(exported.results.first { $0.id == duplicateID })
+        #expect(original.preview == nil && preview.preview == true)
+        #expect(URL(fileURLWithPath: preview.path).lastPathComponent == "\(duplicateID)-receipt-2.png")
+        #expect(try Data(contentsOf: URL(fileURLWithPath: original.path)) == Data(repeating: 0x89, count: 16))
+        #expect(try String(contentsOfFile: preview.path, encoding: .utf8) == "preview")
+        let reserved = try #require(exported.results.first { $0.path.hasSuffix(reservedName) })
+        #expect(try String(contentsOfFile: reserved.path, encoding: .utf8) == "reserved fallback")
+
+        try FileManager.default.removeItem(at: media)
+        try FileManager.default.removeItem(at: previews)
+        assertSmithError("attachment_not_downloaded", exit: .permissionOrGuardBlocked) {
+            _ = try service.exportAttachments(.init(
+                noteId: Self.richNoteUUID, outputDirectoryPath: dir.appendingPathComponent("out").path, overwrite: true
+            ))
+        }
+    }
+
+    @Test("Whole-note extraction uses the stored UTType and invokes the URL extractor")
+    func inspectRecognizableAttachmentByUTType() async throws {
+        let dir = try makeTempDir(prefix: "notes-uti")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fixture = try seedMultiAccountFixture(in: dir)
+        let media = dir.appendingPathComponent("Accounts/\(Self.workAcctUUID)/Media/\(Self.mediaScanUUID)/1_GEN")
+        try FileManager.default.moveItem(at: media.appendingPathComponent("receipt.png"),
+                                         to: media.appendingPathComponent("receipt.data"))
+        try fixture.exec("UPDATE ZICCLOUDSYNCINGOBJECT SET ZFILENAME = 'receipt.data' WHERE Z_PK = 401;")
+        let service = NotesService(.init(storeRootURL: dir, environment: makeFixtureEnv(fda: .granted),
+                                         visionExtractor: StubVisionExtractor(), isNotesAppRunning: { true }))
+        let inspected = try await service.inspectAttachments(noteId: Self.richNoteUUID, extractDocument: true)
+        let scan = try #require(inspected.results.first { $0.id == Self.scanAttUUID })
+        #expect(scan.extractedDocument?.text == "Extracted from receipt.data")
+        try fixture.exec("UPDATE ZICCLOUDSYNCINGOBJECT SET ZTYPEUTI = 'public.plain-text' WHERE Z_PK = 503;")
+        let skipped = try await service.inspectAttachments(noteId: Self.richNoteUUID, extractDocument: true)
+        #expect(skipped.results.allSatisfy { $0.extractedDocument == nil })
     }
 }

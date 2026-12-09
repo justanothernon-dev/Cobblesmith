@@ -332,3 +332,9 @@ private struct CRDTTableBuilder {
         return root.bytes
     }
 }
+
+extension NotesProtobufFixtures {
+    static func oversizedTableMergeableData() throws -> Data {
+        try encodeTableMergeableData(cells: Array(repeating: Array(repeating: "", count: 100), count: 101))
+    }
+}

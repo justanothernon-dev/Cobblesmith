@@ -53,6 +53,16 @@ struct SchemaContractTests {
         #expect(violations.isEmpty, "\(violations.joined(separator: "\n"))")
     }
 
+    @Test("Notes write schema rejects the retired preview engine")
+    func notesWriteSchemaRejectsPreviewEngine() throws {
+        let schema = try JSONSchemaChecker.schemaObject(for: ["notes", "create"], view: nil)
+        let response = try NotesSchemaFixtures.writeReceiptJSON(action: "create", engine: "dryRun")
+        let document = try #require(JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any])
+        let violations = JSONSchemaChecker.violations(of: document, against: schema)
+        #expect(violations.count == 1)
+        #expect(violations.first?.contains("$.results[0].engine") == true)
+    }
+
     @Test("No singleton schema declares a top-level error property")
     func singletonSchemasProhibitTopLevelError() throws {
         let platformTargets: [([String], OutputView?)] = [

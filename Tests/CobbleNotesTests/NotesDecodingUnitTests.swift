@@ -113,3 +113,11 @@ struct NotesDecodingUnitTests {
         #expect(capped.truncated == true)
     }
 }
+
+extension NotesDecodingUnitTests {
+    @Test("Decoding rejects a table with more than ten thousand logical cells")
+    func oversizedTableIsRejected() throws {
+        let data = try NotesProtobufFixtures.oversizedTableMergeableData()
+        #expect(throws: (any Error).self) { try NotesTableDecoder.decode(gzippedData: data) }
+    }
+}

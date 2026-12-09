@@ -43,7 +43,7 @@ extension SchemaCatalog {
         [
             notesListTarget("accounts") { _ in notesAccountItem },
             notesListTarget("folders") { _ in notesFolderItem },
-            notesListTarget("list") { notesNoteItem(view: $0, readsBody: false) },
+            notesListTarget("list") { notesNoteItem(view: $0, readsBody: true) },
             notesListTarget("get", defaultView: .full) { notesNoteItem(view: $0, readsBody: true) },
             notesListTarget("search", outcomeExtras: [
                 "stoppedEarly": trueWhenPresent,
@@ -110,7 +110,7 @@ extension SchemaCatalog {
             "id": Field.string(), "coreDataId": Field.string(), "account": Field.string(),
             "folderId": Field.string(), "folderPath": Field.string(), "revision": Field.string(),
             "title": Field.string(), "name": Field.string(), "action": Field.string(enumValues: [action]),
-            "engine": Field.string(enumValues: ["scriptingBridge", "shortcuts", "dryRun"]),
+            "engine": Field.string(enumValues: ["scriptingBridge", "shortcuts"]),
             "elapsedMs": Field.integer(),
             "readbackAttempts": Field.integer(), "trashed": trueWhenPresent
         ], required: ["id", "account", "action", "engine"], additionalProperties: .bool(false))
@@ -235,7 +235,8 @@ extension SchemaCatalog {
     private static var notesAttachmentExportItem: JSONValue {
         Field.object(properties: [
             "id": Field.string(), "noteId": Field.string(), "account": Field.string(), "typeUti": Field.string(),
-            "path": Field.string(), "bytesWritten": Field.integer()
+            "path": Field.string(), "bytesWritten": Field.integer(),
+            "preview": Field.boolean("Whether Notes exported a preview derivative.")
         ], required: ["id", "noteId", "account", "typeUti", "path", "bytesWritten"],
                      additionalProperties: .bool(false))
     }

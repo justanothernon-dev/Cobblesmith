@@ -93,7 +93,7 @@ struct NotesDomainRegistrationTests {
         assertInvalidConfig { try NotesConfiguration.validate(blankAccountId, url: configURL) }
     }
 
-    @Test("Slice 1 lands GLOSSARY Notes terms, ADR 0014, and RemindersSmokeReaper shared prefix reuse")
+    @Test("Notes domain docs are present and Reminders retains its shared smoke prefix")
     func glossaryAdr0014AndSmokePrefixReuseExist() throws {
         let glossary = try String(contentsOf: repoRoot.appendingPathComponent("GLOSSARY.md"), encoding: .utf8)
         let requiredTerms = [
