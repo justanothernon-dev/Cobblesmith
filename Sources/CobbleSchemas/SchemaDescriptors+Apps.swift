@@ -50,20 +50,27 @@ extension SchemaCatalog {
 
     // MARK: - Reminders, Photos, Memos, and Transcribe Targets
 
+    /// Reads that return Reminder records.
+    private static let reminderRecordVerbs = [
+        "today", "tomorrow", "week", "upcoming", "overdue", "now", "due", "list", "get", "search", "export"
+    ]
+
+    private static let reminderReadVerbs = reminderRecordVerbs + [
+        "lists", "groups", "sections", "tags", "smart-lists", "templates", "deleted", "sharees"
+    ]
+
+    private static let reminderWriteVerbs = [
+        "create", "update", "complete", "uncomplete", "delete", "move", "reorder",
+        "list-create", "list-update", "list-delete", "list-pin", "list-unpin",
+        "section-create", "section-rename", "section-delete", "section-reorder",
+        "group-create", "group-update", "group-reorder", "group-delete",
+        "smart-list.create", "smart-list.update", "smart-list.delete", "smart-list.pin", "smart-list.unpin",
+        "template.create", "template.apply", "template.delete",
+        "restore"
+    ]
+
     static var remindersTargets: [SchemaTargetDescriptor] {
-        let verbs = [
-            "today", "tomorrow", "week", "upcoming", "overdue", "now", "due",
-            "list", "get", "search", "lists", "groups", "sections", "tags",
-            "smart-lists", "templates", "deleted", "sharees", "export",
-            "create", "update", "complete", "uncomplete", "delete", "move", "reorder",
-            "list-create", "list-update", "list-delete", "list-pin", "list-unpin",
-            "section-create", "section-rename", "section-delete", "section-reorder",
-            "group-create", "group-update", "group-reorder", "group-delete",
-            "smart-list.create", "smart-list.update", "smart-list.delete", "smart-list.pin", "smart-list.unpin",
-            "template.create", "template.apply", "template.delete",
-            "restore", "reap-smoke"
-        ]
-        return verbs.map { verb in
+        (reminderReadVerbs + reminderWriteVerbs).map { verb in
             let defaultView: OutputView = (verb == "get" || verb == "export") ? .full : .summary
             return SchemaTargetDescriptor(
                 id: "reminders.\(verb)",
@@ -76,12 +83,7 @@ extension SchemaCatalog {
     }
 
     private static func remindersSchema(verb: String, view: OutputView) -> JSONValue {
-        let readVerbs: Set<String> = [
-            "today", "tomorrow", "week", "upcoming", "overdue", "now", "due",
-            "list", "get", "search", "lists", "groups", "sections", "tags",
-            "smart-lists", "templates", "deleted", "sharees", "export"
-        ]
-        let extras: [String: JSONValue] = readVerbs.contains(verb) ? remindersOutcomeExtras() : [:]
+        let extras: [String: JSONValue] = reminderReadVerbs.contains(verb) ? remindersOutcomeExtras() : [:]
         return SchemaBuilder.listResponse(
             id: "reminders.\(verb)",
             title: "cobble reminders \(verb) Output",
@@ -94,7 +96,7 @@ extension SchemaCatalog {
     private static func remindersOutcomeExtras() -> [String: JSONValue] {
         [
             "fidelity": SchemaBuilder.string(
-                "Non-default read fidelity.", enumValues: ["eventkit_limited", "reminderkit_deleted"]
+                "Non-default read fidelity.", enumValues: ["reminderkit_deleted"]
             ),
             "storesSkipped": SchemaBuilder.array(
                 items: SchemaBuilder.string(), description: "Unreadable SQLite store filenames.", defaultEmpty: true
@@ -109,16 +111,12 @@ extension SchemaCatalog {
     }
 
     private static func remindersItemSchema(verb: String, view: OutputView) -> JSONValue {
-        let recordVerbs: Set<String> = [
-            "today", "tomorrow", "week", "upcoming", "overdue", "now", "due", "list", "get", "search", "export"
-        ]
-        if recordVerbs.contains(verb) { return reminderRecordSchema(view: view) }
+        if reminderRecordVerbs.contains(verb) { return reminderRecordSchema(view: view) }
         if verb == "smart-lists" { return reminderSmartListSchema(view: view) }
         if verb == "templates" { return reminderTemplateSchema(view: view) }
         let staticSchemas: [String: () -> JSONValue] = [
             "lists": reminderListSchema, "groups": reminderGroupSchema, "sections": reminderSectionSchema,
-            "tags": reminderTagSchema, "deleted": reminderDeletedSchema, "sharees": reminderShareeSchema,
-            "reap-smoke": reminderReapSmokeSchema
+            "tags": reminderTagSchema, "deleted": reminderDeletedSchema, "sharees": reminderShareeSchema
         ]
         return staticSchemas[verb]?() ?? reminderWriteReceiptSchema()
     }
@@ -195,17 +193,6 @@ extension SchemaCatalog {
         ], required: ["id", "name"], additionalProperties: .bool(false))
     }
 
-    private static func reminderReapSmokeSchema() -> JSONValue {
-        SchemaBuilder.object(properties: [
-            "prefix": SchemaBuilder.string(),
-            "templatesRemoved": SchemaBuilder.array(items: SchemaBuilder.string()),
-            "smartListsRemoved": SchemaBuilder.array(items: SchemaBuilder.string()),
-            "listsRemoved": SchemaBuilder.array(items: SchemaBuilder.string()),
-            "groupsRemoved": SchemaBuilder.array(items: SchemaBuilder.string())
-        ], required: ["prefix", "templatesRemoved", "smartListsRemoved", "listsRemoved", "groupsRemoved"],
-           additionalProperties: .bool(false))
-    }
-
     private static func reminderSectionSchema() -> JSONValue {
         SchemaBuilder.object(
             properties: [
@@ -245,7 +232,7 @@ extension SchemaCatalog {
             "url": SchemaBuilder.string(),
             "richLinks": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
             "subtasks": SchemaBuilder.array(items: SchemaBuilder.anyObject(), defaultEmpty: true),
-            "earlyReminders": SchemaBuilder.array(items: SchemaBuilder.anyObject(), defaultEmpty: true),
+            "earlyReminders": SchemaBuilder.array(items: reminderEarlyAlertSchema(), defaultEmpty: true),
             "alarms": SchemaBuilder.array(items: SchemaBuilder.anyObject(), defaultEmpty: true),
             "recurrence": SchemaBuilder.anyObject(),
             "messagingHandles": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
@@ -255,18 +242,27 @@ extension SchemaCatalog {
         ]
     }
 
+    /// The signed Early Reminder shape shared by reads and Write Receipts.
+    private static func reminderEarlyAlertSchema() -> JSONValue {
+        SchemaBuilder.object(
+            properties: [
+                "unit": SchemaBuilder.string(enumValues: ["minute", "hour", "day", "week", "month"]),
+                "value": SchemaBuilder.integer(),
+                "label": SchemaBuilder.string("Offset with its direction: before, after, or at due time.")
+            ],
+            required: ["unit", "value", "label"], additionalProperties: .bool(false)
+        )
+    }
+
     private static func reminderWriteReceiptSchema() -> JSONValue {
         SchemaBuilder.object(
             properties: [
                 "action": SchemaBuilder.string(), "status": SchemaBuilder.string(),
-                "id": SchemaBuilder.string(), "previousId": SchemaBuilder.string(),
+                "id": SchemaBuilder.string(),
                 "title": SchemaBuilder.string(), "listId": SchemaBuilder.string(),
                 "listTitle": SchemaBuilder.string(), "account": SchemaBuilder.string(),
-                "dryRun": SchemaBuilder.boolean(defaultFalse: true),
                 "deleted": SchemaBuilder.boolean(), "retrySafe": SchemaBuilder.boolean(),
-                "moveMethod": SchemaBuilder.string(),
                 "orderedIds": SchemaBuilder.array(items: SchemaBuilder.string()),
-                "subtaskIdMap": SchemaBuilder.anyObject(),
                 "due": SchemaBuilder.string(), "dueWeekday": SchemaBuilder.string(),
                 "start": SchemaBuilder.string(), "startWeekday": SchemaBuilder.string(),
                 "committedFields": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
@@ -289,9 +285,7 @@ extension SchemaCatalog {
             "frameworkLoaded": SchemaBuilder.boolean(),
             "capabilities": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
             "missingRequired": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
-            "missingOptional": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
-            "remStoreInstantiated": SchemaBuilder.boolean(),
-            "saveCalled": SchemaBuilder.boolean()
+            "missingOptional": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true)
         ]
         if view == .full {
             props["frameworkPath"] = SchemaBuilder.string()
@@ -299,7 +293,7 @@ extension SchemaCatalog {
         }
         return SchemaBuilder.object(
             properties: props,
-            required: ["frameworkLoaded", "remStoreInstantiated", "saveCalled"],
+            required: ["frameworkLoaded"],
             additionalProperties: .bool(false)
         )
     }

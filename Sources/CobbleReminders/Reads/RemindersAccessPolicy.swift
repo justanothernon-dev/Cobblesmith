@@ -46,13 +46,10 @@ public struct RemindersAccessPolicy: Sendable {
     public func resolve(
         _ target: String, account: String?, in lists: [ReminderListRecord]
     ) throws -> ReminderListRecord {
-        let matches = lists.filter {
-            Self.matches(target, title: $0.title, id: $0.id)
-                && Self.matchesAccount(account, name: $0.account)
-        }
-        guard let list = matches.first else {
-            throw SmithError(code: "not_found", message: "No matching Reminder List.", exitCode: .notFound)
-        }
+        let inAccount = lists.filter { Self.matchesAccount(account, name: $0.account) }
+        if let account, inAccount.isEmpty { throw RemindersNotFound.account(account) }
+        let matches = inAccount.filter { Self.matches(target, title: $0.title, id: $0.id) }
+        guard let list = matches.first else { throw RemindersNotFound.list() }
         guard matches.count == 1 else {
             throw SmithError(
                 code: "ambiguous_target",
@@ -62,6 +59,14 @@ public struct RemindersAccessPolicy: Sendable {
         }
         try requireAllowed(list)
         return list
+    }
+
+    /// A Section filter must name a Section in at least one of the Reminder Lists being read.
+    func requireSection(_ target: String, in lists: [ReminderListRecord]) throws {
+        let sections = lists.flatMap { $0.sections ?? [] }
+        guard sections.contains(where: { Self.matches(target, title: $0.title, id: $0.id) }) else {
+            throw RemindersNotFound.section("No matching Section.")
+        }
     }
 
     static func matches(_ target: String, title: String, id identifier: String) -> Bool {
