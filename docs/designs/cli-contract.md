@@ -160,9 +160,9 @@ Instead of a custom `Encoder` or global `JSONSerialization` key-name tree walk (
 - The global `--full` flag is deleted (native `Bool?` omission plus declared `cobble schema` defaults make explicit-false output redundant). Per-domain detail flags (`calendar --notes`, `reminders --full-notes`, `messages thread --participants`) are folded into `--view full`. `transcribe --words` remains separate because word-level alignment changes audio processing cost.
 - **`Sources/SmithCore/SmithTextTruncation.swift`** provides one shared grapheme-safe truncator (`truncate(_ text: String, maxCharacters: Int) -> (text: String, truncated: Bool)`): operates on Swift `Character` (extended grapheme clusters, never splitting emoji), trims leading/trailing whitespace, returns unchanged if `count <= maxCharacters`, otherwise prefers the last whitespace boundary at `>= maxCharacters * 3 / 4` (hard-cutting at `maxCharacters` if no space exists in that range), trims trailing whitespace, and appends `"…"`. Used at `160` characters for Mail `summary` and `500` characters for Reminders `notes`.
 
-### 3. Command-Kind Classification (All 127 Leaf Commands)
+### 3. Command-Kind Classification (All 126 Leaf Commands)
 
-Auditing `Sources/cobble/` accounts for all 127 leaf subcommands (124 visible, 3 hidden: `serve-host`, `messages rename-group`, `reminders reap-smoke`). Shape follows command kind, never item count:
+Auditing `Sources/cobble/` accounts for all 126 leaf subcommands (123 visible, 3 hidden: `serve-host`, `messages rename-group`, `reminders reap-smoke`). Shape follows command kind, never item count:
 
 | Command Kind | Count | Wire Shape | Default View | Commands |
 | :--- | :---: | :--- | :---: | :--- |
