@@ -300,7 +300,10 @@ static id CRKOptionalFetch(id receiver, NSString *method, id objectID) {
     } @catch (CRKOperationFailure *exception) {
         NSError *wrapper = exception.userInfo[NSUnderlyingErrorKey];
         NSError *native = wrapper.userInfo[NSUnderlyingErrorKey];
-        if ([native.domain isEqual:@"com.apple.reminderkit"] && native.code == -3009) return nil;
+        // ReminderKit signals missing objects with -3000 (REMErrorObjectNotFound) and missing section with -3009.
+        if ([native.domain isEqual:@"com.apple.reminderkit"] && (native.code == -3000 || native.code == -3009)) {
+            return nil;
+        }
         @throw;
     }
 }
