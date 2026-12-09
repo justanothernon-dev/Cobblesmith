@@ -20,7 +20,7 @@ struct PhotosBatchInputHostTests {
         defer { host.stop() }
 
         // A library that is not the System Photo Library stops every run before PhotoKit changes anything.
-        let library = ["--library", home.appendingPathComponent("Other.photoslibrary").path, "--dry-run"]
+        let library = ["--library", home.appendingPathComponent("Other.photoslibrary").path]
         let shapes = [
             ["photos", "album", "add", "Review", "--ids-from", idsFile.path],
             ["photos", "album", "remove", "--ids-from=\(idsFile.path)", "Review"],
@@ -38,7 +38,8 @@ struct PhotosBatchInputHostTests {
 
         let client = PermissionHostClient(paths: .default(environment: ["HOME": home.path]))
         let smuggled = PermissionHostWireRequest(
-            kind: .oneShot, lane: .concurrent, buildCommit: SmithCore.buildCommit, callerCwd: home.path,
+            kind: .oneShot, lane: .serializedWrite(domain: "photos"), buildCommit: SmithCore.buildCommit,
+            callerCwd: home.path,
             callerInteractiveTTY: false,
             arguments: ["photos", "album", "add", "Review", "--ids-from", idsFile.path] + library,
             scopeToken: nil

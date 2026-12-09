@@ -15,7 +15,7 @@ extension CobblePhotosSuite.PhotosSchemaResolverTests {
         let database = try PhotosSQLiteTestBuilder.openReadWrite(path: path)
         defer { sqlite3_close(database) }
         try body(bundle, database, PhotosService(
-            discoveryConfig: .init(homeDirectory: root, spotlightLibraryPaths: [])
+            discoveryConfig: .init(homeDirectory: root)
         ))
     }
 
@@ -30,7 +30,7 @@ extension CobblePhotosSuite.PhotosSchemaResolverTests {
         let database = try PhotosSQLiteTestBuilder.openReadWrite(path: path)
         defer { sqlite3_close(database) }
         try await body(bundle, database, PhotosService(
-            discoveryConfig: .init(homeDirectory: root, spotlightLibraryPaths: [])
+            discoveryConfig: .init(homeDirectory: root)
         ))
     }
 

@@ -72,14 +72,35 @@ extension CobblePhotosSuite.PhotosUnnamedClustersAcceptanceTests {
             #expect(try ClusterFixture.results(from: run.stdout).compactMap { $0["id"] as? String } == expected)
         }
 
+        let conflict = try await PhotosCLITestHelper.run(base + ["--include-unnamed"])
+        #expect(conflict.exitCode == 2)
+        let error = try PhotosCLITestHelper.parseJSON(conflict.stdout)["error"] as? [String: Any]
+        #expect(error?["code"] as? String == "usage_error")
+
         let cropDir = root.appendingPathComponent("crops").path
-        for extra in [[], ["--export-crops", cropDir]] {
-            let conflict = try await PhotosCLITestHelper.run(base + ["--include-unnamed"] + extra)
-            #expect(conflict.exitCode == 2)
-            let error = try PhotosCLITestHelper.parseJSON(conflict.stdout)["error"] as? [String: Any]
-            #expect(error?["code"] as? String == "usage_error")
-        }
+        let removedCrops = try await PhotosCLITestHelper.run(base + ["--export-crops", cropDir])
+        #expect(removedCrops.exitCode == 2)
         #expect(!FileManager.default.fileExists(atPath: cropDir))
+    }
+
+    @Test("Passive people reads honor --include-hidden and omit crop and duplicate keys")
+    func passivePeopleOmitsCropKeys() async throws {
+        let root = try PhotosCLITestHelper.makeTempDir(prefix: "cobble-people-passive")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try ClusterFixture.makeClusterBundle(in: root)
+        let run = try await PhotosCLITestHelper.run([
+            "photos", "people", "--library", bundle.path, "--include-unnamed", "--include-hidden",
+            "--min-faces", "1", "--detection-kind", "human", "--limit", "5", "--samples", "3", "--direct"
+        ])
+        #expect(run.exitCode == 0, "\(run.stdout) \(run.stderr)")
+        let json = try PhotosCLITestHelper.parseJSON(run.stdout)
+        #expect(json["exportedCrops"] == nil && json["skippedDuplicates"] == nil)
+        let items = try ClusterFixture.results(from: run.stdout)
+        #expect(!items.isEmpty)
+        #expect(items.allSatisfy { $0["exportedCrops"] == nil && $0["skippedDuplicates"] == nil })
+        #expect(!run.stdout.contains("exportedCrops") && !run.stdout.contains("skippedDuplicates"))
+        let unnamed = try #require(items.first { $0["id"] as? String == ClusterFixture.unnamedHumanID })
+        #expect((unnamed["sampleAssetIds"] as? [String])?.isEmpty == false)
     }
 
     @Test("Query --person matches unnamed Face Cluster UUIDs and get exposes clusterId while keeping personId named")

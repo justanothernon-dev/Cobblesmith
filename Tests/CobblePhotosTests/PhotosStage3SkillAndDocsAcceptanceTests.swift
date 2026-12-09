@@ -25,18 +25,19 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         let requiredTokens = [
             "libraries", "query", "get", "albums", "people", "export", "import", "edit", "album",
             "preview", "current", "original", "--download",
-            "--no-pair", "sha256", "metadata", "--allow-duplicate", "--dry-run",
-            "--caption", "--rating", "--add-keyword", "unsupported_field", "--title",
-            "album create", "album add", "album remove",
-            "duplicates", "--verify-hash", "--include-perceptual", "--min-bytes", "--max-bytes",
+            "--no-pair", "sha256", "metadata", "--allow-duplicate",
+            "--caption", "--rating", "--add-keyword",
+            "album create", "album add", "album remove", "--min-bytes", "--max-bytes",
             "--include-hidden", "--limit", "--all", "--scope", "shared_album", "syndicated",
             "--shared", "--no-shared", "--sort size", "--person", "clusterId", "personId",
             "Face Cluster", "--include-unnamed", "--min-faces", "--detection-kind", "--samples",
-            "--export-crops", "--crop-size", "--include-context", "--timeout", "--overwrite",
-            "0600", "perceptual hash", "Duplicate Review", "extras", "People to Name", "contact sheet"
+            "--timeout", "--overwrite"
         ]
         for token in requiredTokens {
             #expect(text.contains(token), "Missing \(token) in skills/photos/SKILL.md")
+        }
+        for token in PhotosRemovedTokens.all + ["--title"] {
+            #expect(!text.contains(token), "Removed \(token) still in skills/photos/SKILL.md")
         }
         #expect(text.contains("Not for deleting Media Assets headlessly"))
         #expect(!text.contains("macos_27_required"))
@@ -73,19 +74,15 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(definition.contains("_Avoid_:"))
     }
 
-    @Test("CLI help lists duplicates, query scope and size flags, and people cluster and crop flags")
-    func cliHelpCoversDuplicatesQueryScopeAndPeopleCropFlags() async throws {
+    @Test("CLI help lists query scope and size flags and passive people cluster flags")
+    func cliHelpCoversQueryScopeAndPeopleClusterFlags() async throws {
         let expectations: [[String]: [String]] = [
-            ["photos", "duplicates", "--help"]: [
-                "--verify-hash", "--include-perceptual", "--min-bytes", "--scope",
-                "--include-hidden", "--limit", "--all", "--library"
-            ],
             ["photos", "query", "--help"]: [
                 "--scope", "--shared", "--no-shared", "--min-bytes", "--max-bytes", "--sort", "Face Cluster UUID"
             ],
             ["photos", "people", "--help"]: [
-                "--include-unnamed", "--min-faces", "--detection-kind", "--limit", "--samples", "--export-crops",
-                "--crop-size", "--include-context", "--download", "--timeout", "--overwrite", "--library"
+                "--include-unnamed", "--unnamed-only", "--include-hidden", "--min-faces", "--detection-kind",
+                "--limit", "--samples", "--library"
             ]
         ]
         for (arguments, flags) in expectations {

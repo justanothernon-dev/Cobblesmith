@@ -9,8 +9,8 @@ import Testing
 
 @Suite("Photos Preview Max Size Seam")
 struct PhotosPreviewMaxSizeTests {
-    @Test("S-12: --max-size 512 caps preview JPEG longest edge at 512 px while preserving PhotosFaceCropImage")
-    func previewMaxSizeCapsLongestEdgeWithoutChangingFaceCrop() async throws {
+    @Test("S-12: --max-size 512 caps preview JPEG longest edge at 512 px")
+    func previewMaxSizeCapsLongestEdge() async throws {
         let largeImage = try Self.makeSolidImage(width: 2_400, height: 1_800)
 
         let cappedData = try #require(PhotoKitPreviewExporter.jpegData(largeImage, maxDimension: 512))
@@ -23,9 +23,6 @@ struct PhotosPreviewMaxSizeTests {
         let defaultSource = try #require(CGImageSourceCreateWithData(defaultData as CFData, nil))
         let defaultCG = try #require(CGImageSourceCreateImageAtIndex(defaultSource, 0, nil))
         #expect(max(defaultCG.width, defaultCG.height) == 2_048)
-
-        let cropRect = PhotosFaceCropImage.cropRect(width: 400, height: 300, around: nil)
-        #expect(cropRect == CGRect(x: 50, y: 0, width: 300, height: 300))
 
         let cobbleBinary = try await TestCLI.buildIfMissing()
         let exportHelp = try await TestProcess.run(

@@ -1,7 +1,7 @@
 import CobbleCalendar
 @testable import CobbleMail
 @testable import CobbleMessages
-import CobblePhotos
+@testable import CobblePhotos
 import CobbleReminders
 import Foundation
 import SmithCore
@@ -88,8 +88,8 @@ struct ReviewerVerifierFixesAcceptanceTests {
 
     @Test("Photos detail, people, and Photos/Calendar write receipts omit false flags and empty arrays")
     func photosAndCalendarModelsOmitFalseAndEmptyArrays() async throws {
-        let detailSummary = PhotoAssetDetail(
-            id: "ASSET-1", filename: "IMG_0001.JPG", mediaKind: "image", uti: "public.jpeg",
+        let detailSummary = PhotosSchemaFixtures.detail(
+            id: "ASSET-1", filename: "IMG_0001.JPG", uti: "public.jpeg",
             keywords: ["beach"], rating: 4, location: PhotoCoordinate(latitude: 37.7, longitude: -122.4),
             view: .summary
         )
@@ -102,13 +102,16 @@ struct ReviewerVerifierFixesAcceptanceTests {
             response: detailSummaryJSON, command: ["photos", "get"], view: .summary
         ).isEmpty)
 
-        let person = PhotoPersonInfo(id: "P-1", displayName: "Unknown", assetCount: 3, isNamed: false)
+        let person = PhotosSchemaFixtures.person(id: "P-1", displayName: "Unknown", assetCount: 3, isNamed: false)
         let personJSON = try Self.renderPhotos([person])
         let personObj = try Self.firstResult(of: personJSON)
         #expect(personObj["isFavorite"] == nil && personObj["isNamed"] as? Bool == false)
         #expect(try await JSONSchemaChecker.violations(response: personJSON, command: ["photos", "people"]).isEmpty)
 
-        let albumJSON = try Self.renderPhotos([PhotoAlbumWriteReceipt(action: "create", id: "ALB-1", title: "Summer")])
+        let albumJSON = try Self.renderPhotos([PhotoAlbumWriteReceipt(
+            action: "create", id: "ALB-1", title: "Summer", addedIds: [], alreadyPresentIds: [], removedIds: [],
+            notPresentIds: []
+        )])
         let albumObj = try Self.firstResult(of: albumJSON)
         #expect(albumObj["dryRun"] == nil && albumObj["addedIds"] == nil && albumObj["removedIds"] == nil)
         #expect(try await JSONSchemaChecker.violations(
@@ -127,8 +130,8 @@ struct ReviewerVerifierFixesAcceptanceTests {
 
     @Test("Photos lookup/write schemas, Calendar get summary schema, and Mail attachment save schema validate")
     func photosLookupWriteCalendarSummaryAndMailSaveSchemasValidate() async throws {
-        let fullDetail = PhotoAssetDetail(
-            id: "ASSET-2", filename: "IMG_0002.HEIC", mediaKind: "image", uti: "public.heic",
+        let fullDetail = PhotosSchemaFixtures.detail(
+            id: "ASSET-2", filename: "IMG_0002.HEIC", uti: "public.heic",
             keywords: ["coast"], rating: 5, isFavorite: true,
             location: PhotoCoordinate(latitude: 37.8, longitude: -122.5), view: .full
         )
@@ -141,19 +144,24 @@ struct ReviewerVerifierFixesAcceptanceTests {
         )).isEmpty)
 
         let exportJSON = try Self.renderPhotos([PhotoExportReceipt(
-            id: "ASSET-2", variant: .current, downloadedFromCloud: false,
+            id: "ASSET-2", variant: .current,
             files: [PhotoExportedFile(role: "primary", path: "/tmp/out.jpg", byteCount: 128, sha256: "deadbeef")]
         )])
+        #expect(try Set(Self.firstResult(of: exportJSON).keys) == ["id", "variant", "files"])
         #expect(try await JSONSchemaChecker.violations(response: exportJSON, command: ["photos", "export"]).isEmpty)
 
         let importJSON = try Self.renderPhotos([PhotoImportReceipt(
-            status: .imported, unitKind: "single", sourcePaths: ["/tmp/in.jpg"], id: "ASSET-3"
+            status: .imported, unitKind: "single", sourcePaths: ["/tmp/in.jpg"], id: "ASSET-3", albumId: nil,
+            duplicateOf: nil, matchKind: nil
         )])
+        #expect(try Self.firstResult(of: importJSON)["dryRun"] == nil)
+        #expect(!importJSON.contains("previewed"))
         #expect(try await JSONSchemaChecker.violations(response: importJSON, command: ["photos", "import"]).isEmpty)
 
         let editJSON = try Self.renderPhotos([PhotoEditReceipt(
             id: "ASSET-2", changedFields: ["isFavorite"],
-            before: PhotoEditableSnapshot(isFavorite: false), after: PhotoEditableSnapshot(isFavorite: true)
+            before: PhotosSchemaFixtures.snapshot(isFavorite: false),
+            after: PhotosSchemaFixtures.snapshot(isFavorite: true)
         )])
         #expect(try await JSONSchemaChecker.violations(response: editJSON, command: ["photos", "edit"]).isEmpty)
 
@@ -171,9 +179,11 @@ struct ReviewerVerifierFixesAcceptanceTests {
     func roundTwoSchemaEnumAndEmptyStringSentinelOmission() async throws {
         // 1. Photos people schema accepts dog/cat/unknown detectionKind & omits empty fullName
         let peopleJSON = try Self.renderPhotos([
-            PhotoPersonInfo(id: "P-DOG", displayName: "Biscuit", fullName: "", detectionKind: .dog, assetCount: 9),
-            PhotoPersonInfo(id: "P-CAT", displayName: "Mochi", detectionKind: .cat, assetCount: 4),
-            PhotoPersonInfo(
+            PhotosSchemaFixtures.person(
+                id: "P-DOG", displayName: "Biscuit", fullName: "", detectionKind: .dog, assetCount: 9
+            ),
+            PhotosSchemaFixtures.person(id: "P-CAT", displayName: "Mochi", detectionKind: .cat, assetCount: 4),
+            PhotosSchemaFixtures.person(
                 id: "P-UNK", displayName: "Cluster 3", detectionKind: .unknown, assetCount: 2, isNamed: false
             )
         ])
@@ -217,9 +227,9 @@ struct ReviewerVerifierFixesAcceptanceTests {
         }
 
         // 5. Photos get omits empty originalFilename, title, caption, and timezoneName
-        let detailJSON = try Self.renderPhotos([PhotoAssetDetail(
+        let detailJSON = try Self.renderPhotos([PhotosSchemaFixtures.detail(
             id: "ASSET-EMPTY", filename: "IMG_0099.HEIC", originalFilename: "",
-            mediaKind: "image", timezoneName: "", title: "", caption: "", view: .summary
+            timezoneName: "", title: "", caption: "", view: .summary
         )])
         let detailObj = try Self.firstResult(of: detailJSON)
         #expect(detailObj["originalFilename"] == nil && detailObj["title"] == nil)

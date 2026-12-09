@@ -6,7 +6,7 @@ import Testing
 import UniformTypeIdentifiers
 
 extension CobblePhotosSuite.PhotosStage2WritesAcceptanceTests {
-    @Test("Import automatically pairs Live and RAW+JPEG inputs, skips SHA-256 and iCloud duplicates, and honors flags")
+    @Test("Committed import pairs Live and RAW+JPEG inputs, skips SHA-256 and iCloud duplicates, and honors flags")
     func importAutoPairingTwoTierDedupeAndAlbumPlacement() async throws {
         let root = try Stage2WritesSupport.makeTempDir(prefix: "cobble-s2-import")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -18,22 +18,25 @@ extension CobblePhotosSuite.PhotosStage2WritesAcceptanceTests {
         ])
         let service = Stage2WritesSupport.makeService(config: config, engine: engine)
 
-        let dryRun = try await service.importAssets(PhotosImportRequest(
-            paths: incoming.passedPaths, album: "Summer Review", dryRun: true
-        ))
-        #expect(dryRun.outcome.dryRun == true)
-        #expect(engine.createdUnitsLog.isEmpty)
-        #expect(dryRun.results.filter { $0.status == .skipped && $0.matchKind == .sha256 }.count == 1)
-        #expect(dryRun.results.filter { $0.status == .skipped && $0.matchKind == .metadata }.count == 1)
-        #expect(dryRun.results.contains { $0.unitKind == "live_pair" && $0.status == .previewed })
-        #expect(dryRun.results.contains { $0.unitKind == "raw_pair" && $0.status == .previewed })
-
         let imported = try await service.importAssets(PhotosImportRequest(
             paths: incoming.passedPaths, album: "Summer Review"
         ))
+        #expect(imported.results.filter { $0.status == .skipped && $0.matchKind == .sha256 }.count == 1)
+        #expect(imported.results.filter { $0.status == .skipped && $0.matchKind == .metadata }.count == 1)
+        let live = try #require(imported.results.first { $0.unitKind == "live_pair" })
+        let raw = try #require(imported.results.first { $0.unitKind == "raw_pair" })
+        #expect(live.status == .imported && live.sourcePaths.count == 2 && live.albumId == "ALB-TRIPS")
+        #expect(raw.status == .imported && raw.sourcePaths.count == 2 && raw.albumId == "ALB-TRIPS")
         #expect(imported.results.filter { $0.status == .imported }.count == 2)
         #expect(imported.results.filter { $0.status == .skipped }.count == 2)
+        #expect(engine.createdUnitsLog.count == 1)
         #expect(engine.createdUnitsLog.first?.albumID == "ALB-TRIPS")
+        #expect(engine.createdUnitsLog.first?.units.map(\.unitKind).sorted() == ["live_pair", "raw_pair"])
+        let createdIDs = imported.results.compactMap(\.id)
+        #expect(createdIDs.count == 2)
+        #expect(try engine.fetchAlbumMembers(albumID: "ALB-TRIPS").map(Set.init) == Set(createdIDs))
+        let encoded = String(bytes: try JSONEncoder().encode(imported.results), encoding: .utf8) ?? ""
+        #expect(!encoded.contains("previewed") && !encoded.contains("dryRun"))
         #expect(!imported.results.flatMap(\.sourcePaths).contains { $0.hasSuffix("UnpassedSibling.mov") })
 
         let unparied = try await service.importAssets(PhotosImportRequest(
@@ -42,11 +45,13 @@ extension CobblePhotosSuite.PhotosStage2WritesAcceptanceTests {
         #expect(unparied.results.filter { $0.status == .imported }.count == 2)
     }
 
-    @Test("Edit rejects --title in 0 ms and applies standard and extended macOS 27 mutations unconditionally")
-    func editTitleRejectionExtendedMutationsAndUncertainWrite() async throws {
+    @Test("Edit checks permission, rejects locked targets before committing, and returns before and after receipts")
+    func editPermissionLockedTargetExtendedMutationsAndUncertainWrite() async throws {
         let root = try Stage2WritesSupport.makeTempDir(prefix: "cobble-s2-edit")
         defer { try? FileManager.default.removeItem(at: root) }
-        let (_, config) = try Stage2WritesSupport.makeSystemLibrary(in: root)
+        let (sysLib, config) = try Stage2WritesSupport.makeSystemLibrary(in: root)
+        // PhotoKit writes never sample Photos.sqlite: an unreadable database must not block them.
+        try Data("not a database".utf8).write(to: sysLib.appendingPathComponent("database/Photos.sqlite"))
         let assetID = "81000000-0000-0000-0000-000000000001"
         let lockedID = "81000000-0000-0000-0000-000000000002"
         let engine = FixturePhotosLibraryEngine(
@@ -59,19 +64,20 @@ extension CobblePhotosSuite.PhotosStage2WritesAcceptanceTests {
         let service = Stage2WritesSupport.makeService(config: config, engine: engine)
 
         do {
-            _ = try await service.editAssets(PhotosEditRequest(ids: [assetID], title: "Legacy Title"))
-            Issue.record("Expected unsupported_field on --title before checking Photos permission")
+            _ = try await service.editAssets(ids: [assetID], patch: PhotoEditPatch(favorite: true))
+            Issue.record("Expected photos_permission_required while Photos access is denied")
         } catch let error as SmithError {
-            #expect(error.code == "unsupported_field")
-            #expect(error.exitCode == .usageError)
-            let guidance = (error.message + " " + (error.remediation ?? "") + " " + (error.hint ?? ""))
-            #expect(guidance.contains("--caption"))
+            #expect(error.code == "photos_permission_required")
+            #expect(error.missingPermission == "photos")
         }
+        #expect(engine.availabilityChecks == 0)
 
         engine.authStatus = .granted
         await #expect(throws: SmithError.self) {
-            _ = try await service.editAssets(PhotosEditRequest(ids: [lockedID], favorite: true))
+            _ = try await service.editAssets(ids: [assetID, lockedID], patch: PhotoEditPatch(favorite: true))
         }
+        #expect(engine.appliedPatchesLog.isEmpty)
+        #expect(engine.availabilityChecks == 1)
 
         try await Stage2WritesSupport.assertExtendedEditAndUncertainReadback(
             service: service, engine: engine, assetID: assetID
@@ -122,7 +128,7 @@ extension CobblePhotosSuite.PhotosStage2WritesAcceptanceTests {
 
         engine.simulatedErrorByAssetID[assetOne] = NSError(domain: "PHPhotosErrorDomain", code: 3311, userInfo: nil)
         do {
-            _ = try await service.editAssets(PhotosEditRequest(ids: [assetOne], favorite: true))
+            _ = try await service.editAssets(ids: [assetOne], patch: PhotoEditPatch(favorite: true))
             Issue.record("Expected PHPhotosErrorDomain 3311 to translate to permission error")
         } catch let error as SmithError {
             #expect(error.exitCode == .permissionOrGuardBlocked)

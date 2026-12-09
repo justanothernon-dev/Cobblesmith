@@ -3,7 +3,7 @@ import CobbleContacts
 @testable import CobbleMail
 @testable import CobbleMaps
 import CobbleMessages
-import CobblePhotos
+@testable import CobblePhotos
 import CobbleReminders
 import Foundation
 import SmithCore
@@ -172,18 +172,9 @@ extension SchemaContractTests {
         },
         Case(schema: ["photos", "libraries"]) {
             try PhotosSchemaFixtures.render([PhotoLibraryInfo(
-                path: "/Volumes/Sample/Archive.photoslibrary", name: "Archive", isSystemLibrary: false
+                path: "/Volumes/Sample/Archive.photoslibrary", name: "Archive", isSystemLibrary: false,
+                exists: true, modelVersion: nil, sources: ["explicit"]
             )], libraryPath: "/Volumes/Sample/Archive.photoslibrary")
-        },
-        Case(schema: ["photos", "duplicates"], view: .summary) {
-            let assets = PhotosSchemaFixtures.assets(view: .summary)
-            return try PhotosSchemaFixtures.render(
-                [PhotosSchemaFixtures.group(assets, view: .summary)], reclaimable: 42
-            )
-        },
-        Case(schema: ["photos", "duplicates"], view: .full) {
-            let assets = PhotosSchemaFixtures.assets(view: .full)
-            return try PhotosSchemaFixtures.render([PhotosSchemaFixtures.group(assets, view: .full)], reclaimable: 42)
         },
         Case(schema: ["scope", "revoke"]) {
             let page = SmithPage(results: [["name": JSONValue.string("agent-alpha"), "revoked": .bool(true)]])

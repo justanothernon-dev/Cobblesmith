@@ -49,12 +49,6 @@ enum CobblePhotosSuite {
     @Suite("Photos unnamed Face Clusters in people, query, and get acceptance")
     struct PhotosUnnamedClustersAcceptanceTests {}
 
-    @Suite("Photos duplicates audit, hash verification, and perceptual groups acceptance")
-    struct PhotosDuplicatesAcceptanceTests {}
-
-    @Suite("Photos deduplicated face crop export acceptance")
-    struct PhotosFaceCropExportAcceptanceTests {}
-
     @Suite("Photos audit, Face Cluster skill, glossary, and CLI help acceptance")
     struct PhotosAuditDocsAcceptanceTests {}
 }

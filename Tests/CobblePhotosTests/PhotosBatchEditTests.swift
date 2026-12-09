@@ -1,4 +1,4 @@
-import CobblePhotos
+@testable import CobblePhotos
 import Foundation
 import SmithCore
 import SmithTestSupport
@@ -113,7 +113,8 @@ extension PhotosBatchEditTests {
         [
             PhotoEngineAssetRecord(id: firstID),
             PhotoEngineAssetRecord(id: secondID, snapshot: PhotoEditableSnapshot(
-                caption: "Harbor", keywords: ["boats"]
+                isFavorite: false, isHidden: false, creationDate: nil, location: nil,
+                caption: "Harbor", rating: nil, keywords: ["boats"]
             ))
         ]
     }
@@ -125,11 +126,16 @@ extension PhotosBatchEditTests {
         """
     }
 
-    @Test("a dry run previews each asset's own change, keeps omitted fields, and writes nothing")
-    func dryRunPreservesOmittedFields() async throws {
+    @Test("a batch commits each asset's own patch together and keeps omitted fields")
+    func batchCommitsPerAssetPatchesOnce() async throws {
         try await withLibrary(assets: twoAssets) { service, engine in
-            let page = try await service.editAssetsBatch(try parse(twoLines), dryRun: true, libraryPath: nil)
-            #expect(page.outcome.dryRun == true)
+            let page = try await service.editAssetsBatch(try parse(twoLines), libraryPath: nil)
+            #expect(engine.applyEditCommits == 1)
+            #expect(engine.appliedPatchesLog.map(\.localIdentifier) == [firstID, secondID])
+            #expect(engine.appliedPatchesLog.map(\.patch) == [
+                try PhotoEditPatch(caption: "Train ticket", addKeywords: ["receipt"]),
+                try PhotoEditPatch(favorite: true)
+            ])
             #expect(page.results.map(\.id) == [firstID, secondID])
             #expect(page.results.map(\.changedFields) == [["caption", "keywords"], ["favorite"]])
             #expect(page.results[0].before.caption == nil)
@@ -139,22 +145,6 @@ extension PhotosBatchEditTests {
             #expect(page.results[1].after.isFavorite)
             #expect(page.results[1].after.caption == "Harbor")
             #expect(page.results[1].after.keywords == ["boats"])
-            #expect(engine.appliedMutationsLog.isEmpty)
-        }
-    }
-
-    @Test("a live batch commits the distinct changes together")
-    func liveBatchCommitsOnce() async throws {
-        try await withLibrary(assets: twoAssets) { service, engine in
-            let page = try await service.editAssetsBatch(try parse(twoLines), dryRun: false, libraryPath: nil)
-            #expect(engine.appliedMutationsLog.count == 1)
-            let mutations = engine.appliedMutationsLog.first ?? []
-            #expect(mutations.map(\.id) == [firstID, secondID])
-            #expect(mutations.map(\.caption) == ["Train ticket", nil])
-            #expect(mutations.map(\.favorite) == [nil, true])
-            #expect(page.results[0].after.caption == "Train ticket")
-            #expect(page.results[1].after.isFavorite)
-            #expect(page.results[1].after.caption == "Harbor")
         }
     }
 
@@ -167,11 +157,11 @@ extension PhotosBatchEditTests {
                 PhotosBatchEditItem(id: firstID, favorite: true), PhotosBatchEditItem(id: absentID, favorite: true)
             ]
             let error = await #expect(throws: SmithError.self) {
-                try await service.editAssetsBatch(items, dryRun: false, libraryPath: nil)
+                try await service.editAssetsBatch(items, libraryPath: nil)
             }
             #expect(error?.code == (locked ? "asset_not_editable" : "not_found"))
             #expect(error?.message.contains(absentID) == true)
-            #expect(engine.appliedMutationsLog.isEmpty)
+            #expect(engine.appliedPatchesLog.isEmpty)
             let sibling = try engine.fetchAssets(ids: [firstID]).first
             #expect(sibling?.snapshot.isFavorite == false)
         }
@@ -187,11 +177,11 @@ extension PhotosBatchEditTests {
         ]
         for batch in batches {
             let error = await #expect(throws: SmithError.self) {
-                try await service.editAssetsBatch(batch, dryRun: false, libraryPath: nil)
+                try await service.editAssetsBatch(batch, libraryPath: nil)
             }
             #expect(error?.code == "usage_error")
         }
-        #expect(engine.appliedMutationsLog.isEmpty)
+        #expect(engine.appliedPatchesLog.isEmpty)
     }
 }
 
@@ -209,7 +199,7 @@ extension PhotosBatchEditTests {
         defer { host.stop() }
 
         // A library that is not the System Photo Library stops every run before PhotoKit changes anything.
-        let library = ["--library", home.appendingPathComponent("Other.photoslibrary").path, "--dry-run"]
+        let library = ["--library", home.appendingPathComponent("Other.photoslibrary").path]
         for shape in [["--jsonl", file.path], ["--jsonl=\(file.path)"]] {
             let run = try await host.run(["photos", "edit"] + shape + library)
             // Reaching the library guard proves the forwarded operations parsed and decoded.
@@ -222,7 +212,8 @@ extension PhotosBatchEditTests {
 
         let client = PermissionHostClient(paths: .default(environment: ["HOME": home.path]))
         let smuggled = PermissionHostWireRequest(
-            kind: .oneShot, lane: .concurrent, buildCommit: SmithCore.buildCommit, callerCwd: home.path,
+            kind: .oneShot, lane: .serializedWrite(domain: "photos"), buildCommit: SmithCore.buildCommit,
+            callerCwd: home.path,
             callerInteractiveTTY: false, arguments: ["photos", "edit", "--jsonl", file.path] + library,
             scopeToken: nil
         )
@@ -231,7 +222,7 @@ extension PhotosBatchEditTests {
     }
 
     @Test("--jsonl cannot be combined with another ID source or a shared edit flag", arguments: [
-        [firstID], ["--stdin"], ["--ids-from", "ids.txt"], ["--title", "t"], ["--favorite"], ["--no-hidden"],
+        [firstID], ["--stdin"], ["--ids-from", "ids.txt"], ["--favorite"], ["--no-hidden"],
         ["--date", "2026-05-01T08:00:00Z"], ["--location", "0,0"], ["--clear-location"], ["--caption", "c"],
         ["--clear-caption"], ["--rating", "1"], ["--add-keyword", "a"], ["--remove-keyword", "a"],
         ["--clear-keywords"]
@@ -239,10 +230,22 @@ extension PhotosBatchEditTests {
     func jsonlExcludesOtherInput(extra: [String]) async throws {
         let cobble = try await TestCLI.buildIfMissing()
         let run = try await TestProcess.run(
-            executable: cobble, arguments: ["photos", "edit", "--jsonl", "-", "--dry-run"] + extra,
+            executable: cobble, arguments: ["photos", "edit", "--jsonl", "-"] + extra,
             standardInput: .nullDevice
         )
         #expect(run.exitCode == SmithExitCode.usageError.rawValue)
         #expect(run.stdout.contains("--jsonl") || run.stderr.contains("--jsonl"), "\(run.stdout)\(run.stderr)")
+    }
+
+    @Test("--dry-run is an unknown option on photos edit", arguments: [
+        ["--jsonl", "-"], [firstID, "--favorite"]
+    ])
+    func dryRunIsRejected(shape: [String]) async throws {
+        let cobble = try await TestCLI.buildIfMissing()
+        let run = try await TestProcess.run(
+            executable: cobble, arguments: ["photos", "edit"] + shape + ["--dry-run"], standardInput: .nullDevice
+        )
+        #expect(run.exitCode == SmithExitCode.usageError.rawValue)
+        #expect(run.stdout.contains("--dry-run") || run.stderr.contains("--dry-run"), "\(run.stdout)\(run.stderr)")
     }
 }

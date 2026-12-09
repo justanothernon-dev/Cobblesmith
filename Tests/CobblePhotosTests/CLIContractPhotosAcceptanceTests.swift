@@ -74,6 +74,27 @@ extension CobblePhotosSuite {
             #expect(nonSysRoot["libraryPath"] is String && nonSysRoot["isSystemLibrary"] == nil)
         }
 
+        @Test("S-05: removed Photos subcommands and flags are rejected as usage errors", arguments: [
+            ["photos", "duplicates"],
+            ["photos", "people", "--export-crops", "/tmp/crops"],
+            ["photos", "libraries", "--search-root", "/tmp"],
+            ["photos", "import", "frame.jpg", "--dry-run"],
+            ["photos", "edit", "72000000-0000-0000-0000-000000000001", "--favorite", "--dry-run"],
+            ["photos", "edit", "72000000-0000-0000-0000-000000000001", "--title", "Legacy"],
+            ["photos", "album", "create", "Review", "--dry-run"],
+            ["photos", "album", "add", "Review", "72000000-0000-0000-0000-000000000001", "--dry-run"],
+            ["photos", "album", "remove", "Review", "72000000-0000-0000-0000-000000000001", "--dry-run"]
+        ])
+        func removedSubcommandsAndFlagsAreUsageErrors(arguments: [String]) async throws {
+            let cobble = try await TestCLI.buildIfMissing()
+            let run = try await TestProcess.run(executable: cobble, arguments: arguments, standardInput: .nullDevice)
+            #expect(run.exitCode == SmithExitCode.usageError.rawValue, "\(run.stdout)\(run.stderr)")
+            let removed = try #require(arguments.first {
+                ["duplicates", "--export-crops", "--search-root", "--dry-run", "--title"].contains($0)
+            })
+            #expect(run.stdout.contains(removed) || run.stderr.contains(removed), "\(run.stdout)\(run.stderr)")
+        }
+
         private static func seedAssets(in bundle: URL) throws {
             let dbPath = bundle.appendingPathComponent("database/Photos.sqlite").path
             let handle = try PhotosSQLiteTestBuilder.openReadWrite(path: dbPath)

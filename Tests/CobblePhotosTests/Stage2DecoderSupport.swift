@@ -142,7 +142,7 @@ enum Stage2DecoderSupport {
 
     static func makeService(home: URL) -> PhotosService {
         PhotosService(
-            discoveryConfig: PhotosDiscoveryConfig(homeDirectory: home, spotlightLibraryPaths: [])
+            discoveryConfig: PhotosDiscoveryConfig(homeDirectory: home)
         )
     }
 

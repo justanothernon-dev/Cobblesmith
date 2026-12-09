@@ -48,22 +48,64 @@ extension CobblePhotosSuite.PhotosWritesUnitTests {
         #expect(throws: SmithError.self) { try PhotosImportDeduplicator.matches(units, library: library) }
     }
 
-    @Test("Invalid edit requests are rejected before Photos permission is checked")
+    @Test("Invalid edit patches are rejected before Photos permission is checked")
     func invalidEdits() async throws {
-        let denied = FixturePhotosLibraryEngine(authStatus: .denied)
-        let service = PhotosService(libraryEngine: denied)
-        let requests = [PhotosEditRequest(ids: ["A"]), PhotosEditRequest(ids: ["A"], rating: 6),
-                        PhotosEditRequest(ids: ["A"], location: "0,0", clearLocation: true),
-                        PhotosEditRequest(ids: ["A"], caption: "value", clearCaption: true)]
-        for request in requests {
+        let builders: [() throws -> PhotoEditPatch] = [
+            { try PhotoEditPatch() }, { try PhotoEditPatch(rating: 6) },
+            { try PhotoEditPatch(location: "0,0", clearLocation: true) },
+            { try PhotoEditPatch(caption: "value", clearCaption: true) },
+            { try PhotoEditPatch(location: "north") }
+        ]
+        for build in builders {
             do {
-                _ = try await service.editAssets(request)
-                Issue.record("Invalid request was accepted")
+                _ = try build()
+                Issue.record("Invalid patch was accepted")
             } catch let error as SmithError {
                 #expect(error.code == "usage_error")
+                #expect(error.exitCode == .usageError)
             }
         }
-        #expect(denied.appliedMutationsLog.isEmpty)
+    }
+
+    @Test("Readback ignores a concurrent change to an untouched field")
+    func narrowReadbackIgnoresUntouchedFields() async throws {
+        let root = try Stage2WritesSupport.makeTempDir(prefix: "cobble-narrow-readback")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, config) = try Stage2WritesSupport.makeSystemLibrary(in: root)
+        let engine = FixturePhotosLibraryEngine(assets: [PhotoEngineAssetRecord(id: "ASSET")])
+        engine.concurrentChange = { snapshot in
+            PhotoEditableSnapshot(isFavorite: snapshot.isFavorite, isHidden: true, creationDate: snapshot.creationDate,
+                                  location: snapshot.location, caption: snapshot.caption, rating: snapshot.rating,
+                                  keywords: snapshot.keywords)
+        }
+        let service = Stage2WritesSupport.makeService(config: config, engine: engine)
+        let receipt = try await service.editAssets(ids: ["ASSET"], patch: PhotoEditPatch(caption: "Harbor"))
+        #expect(receipt.results.first?.changedFields == ["caption"])
+        #expect(receipt.results.first?.after.caption == "Harbor")
+        #expect(receipt.results.first?.after.isHidden == true)
+        #expect(engine.appliedPatchesLog.count == 1)
+    }
+
+    @Test("Readback throws uncertain_write when a requested field does not match")
+    func narrowReadbackRejectsRequestedFieldMismatch() async throws {
+        let root = try Stage2WritesSupport.makeTempDir(prefix: "cobble-narrow-mismatch")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, config) = try Stage2WritesSupport.makeSystemLibrary(in: root)
+        let engine = FixturePhotosLibraryEngine(assets: [PhotoEngineAssetRecord(id: "ASSET")])
+        engine.concurrentChange = { snapshot in
+            PhotoEditableSnapshot(isFavorite: snapshot.isFavorite, isHidden: snapshot.isHidden,
+                                  creationDate: snapshot.creationDate, location: snapshot.location,
+                                  caption: "Overwritten", rating: snapshot.rating, keywords: snapshot.keywords)
+        }
+        let service = Stage2WritesSupport.makeService(config: config, engine: engine)
+        do {
+            _ = try await service.editAssets(ids: ["ASSET"], patch: PhotoEditPatch(caption: "Harbor"))
+            Issue.record("Expected uncertain_write when the requested caption reads back differently")
+        } catch let error as SmithError {
+            #expect(error.code == "uncertain_write")
+            #expect(error.exitCode == .runtimeOrUncertainFailure)
+            #expect(error.retrySafe == false)
+        }
     }
 
     @Test("A missing asset rejects the whole edit or membership change")
@@ -76,15 +118,12 @@ extension CobblePhotosSuite.PhotosWritesUnitTests {
         ])
         let service = Stage2WritesSupport.makeService(config: config, engine: engine)
         await #expect(throws: SmithError.self) {
-            try await service.editAssets(PhotosEditRequest(ids: ["ASSET", "ABSENT"], favorite: true))
+            try await service.editAssets(ids: ["ASSET", "ABSENT"], patch: PhotoEditPatch(favorite: true))
         }
         await #expect(throws: SmithError.self) {
             try await service.addAlbumMembers(album: "review/batch", assetIDs: ["ASSET", "ABSENT"])
         }
-        #expect(engine.appliedMutationsLog.isEmpty)
-        #expect(try engine.fetchAlbumMembers(albumID: "ALBUM") == [])
-        let receipt = try await service.addAlbumMembers(album: "review/batch", assetIDs: ["ASSET"], dryRun: true)
-        #expect(receipt.results.first?.addedIds == ["ASSET"])
+        #expect(engine.appliedPatchesLog.isEmpty)
         #expect(try engine.fetchAlbumMembers(albumID: "ALBUM") == [])
     }
 
@@ -96,9 +135,10 @@ extension CobblePhotosSuite.PhotosWritesUnitTests {
         let engine = FixturePhotosLibraryEngine(
             assets: [PhotoEngineAssetRecord(id: "ASSET-1"), PhotoEngineAssetRecord(id: "ASSET-2")],
             albums: [
-                PhotoEngineAlbumRecord(id: "TARGET", title: "Trip", memberAssetIds: ["ASSET-2"]),
-                PhotoEngineAlbumRecord(id: "OTHER", title: "Other", memberAssetIds: ["ASSET-1"])
-            ]
+                PhotoEngineAlbumRecord(id: "TARGET", title: "Trip"),
+                PhotoEngineAlbumRecord(id: "OTHER", title: "Other")
+            ],
+            albumMembers: ["TARGET": ["ASSET-2"], "OTHER": ["ASSET-1"]]
         )
         let service = Stage2WritesSupport.makeService(config: config, engine: engine)
         let receipt = try await service.addAlbumMembers(album: "Trip", assetIDs: ["ASSET-1", "ASSET-2"])
