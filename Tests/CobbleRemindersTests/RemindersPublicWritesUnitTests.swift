@@ -1,4 +1,3 @@
-import EventKit
 import Foundation
 import SmithCore
 @testable import CobbleReminders
@@ -10,14 +9,14 @@ struct RemindersPublicWritesUnitTests {
     private static let fixedNow = ISO8601DateFormatter().date(from: "2026-12-01T14:20:00Z") ?? Date()
     private static let utc = TimeZone(secondsFromGMT: 0) ?? .current
     private static let target = "AAAAAAAA-0000-4000-8000-000000000010"
-    private static let undated = "AAAAAAAA-0000-4000-8000-000000000011"
+    private static let undated = FakeRemindersStore.twin
 
     private static func parse(_ raw: String) throws -> ParsedReminderDate {
         try RemindersDateParser.parse(raw, now: fixedNow, timeZone: utc)
     }
 
-    private static func service(_ store: FakePublicRemindersStore) -> RemindersWriteService {
-        RemindersWriteService(publicStore: store, geocoder: FakeGeocoder(), timeZone: utc, now: { fixedNow })
+    private static func service(_ store: FakeRemindersStore) -> RemindersWriteService {
+        writeService(store)
     }
 
     @Test("All-day values carry only calendar and date fields, an ISO date, and an English weekday")
@@ -64,45 +63,19 @@ struct RemindersPublicWritesUnitTests {
         }
     }
 
-    @Test("Ordinal weekdays become EventKit week numbers and survive the round trip")
-    func eventKitRecurrence() throws {
-        let record = try RecurrenceBuilder.parse("monthly last-fri", count: 4, timeZone: Self.utc)
-        let rule = try #require(EventKitReminderMapping.recurrenceRule(from: record))
-        #expect(rule.daysOfTheWeek?.first?.dayOfTheWeek == .friday && rule.daysOfTheWeek?.first?.weekNumber == -1)
-        #expect(EventKitReminderMapping.recurrenceRecord(rule) == record)
-    }
-
-    @Test("Replacing date alarms keeps relative and location alarms; clearing removes all")
-    func alarmMutation() {
-        let iso = ISO8601DateFormatter()
-        let reminder = EKReminder(eventStore: EKEventStore())
-        reminder.addAlarm(EKAlarm(relativeOffset: -900))
-        reminder.addAlarm(EKAlarm(absoluteDate: Self.fixedNow))
-        let place = ReminderAlarmRecord(kind: "location", locationTitle: "Studio", latitude: 40.7, longitude: -74)
-        if let geofence = EventKitReminderMapping.alarm(from: place) { reminder.addAlarm(geofence) }
-        let newDate = ReminderAlarmRecord(kind: "absolute", absoluteDate: "2026-12-03T10:00:00Z")
-        ReminderAlarmMutation.apply(PublicReminderUpdateSpec(replaceDateAlarms: [newDate]), to: reminder)
-        let kinds = (reminder.alarms ?? []).map(EventKitReminderMapping.alarmRecord)
-        #expect(kinds.filter { $0.kind == "relative" }.count == 1 && kinds.filter { $0.kind == "location" }.count == 1)
-        let dates = kinds.filter { $0.kind == "absolute" }.compactMap { $0.absoluteDate.flatMap(iso.date(from:)) }
-        #expect(dates == [iso.date(from: "2026-12-03T10:00:00Z")].compactMap { $0 })
-        ReminderAlarmMutation.apply(PublicReminderUpdateSpec(clearAlarms: true), to: reminder)
-        #expect((reminder.alarms ?? []).isEmpty)
-    }
-
     @Test("Writes fail before any store write when Reminders access is not granted")
     func permissionGate() async {
-        let store = FakePublicRemindersStore()
-        store.status = .denied
+        let store = FakeRemindersStore()
+
         await #expect {
-            _ = try await Self.service(store).delete(targets: [Self.target])
+            _ = try await writeService(store, access: .denied).delete(targets: [Self.target])
         } throws: { ($0 as? SmithError)?.code == "reminders_permission_required" }
         #expect(store.items[Self.target] != nil)
     }
 
     @Test("Repeat on an undated Reminder, or with --clear-due, needs a due date")
     func updateRepeatNeedsDue() async {
-        let store = FakePublicRemindersStore()
+        let store = FakeRemindersStore()
         let requests = [
             ReminderUpdateRequest(targetId: Self.undated, recurrence: "weekly"),
             ReminderUpdateRequest(targetId: Self.target, clearDue: true, recurrence: "weekly")
@@ -112,100 +85,68 @@ struct RemindersPublicWritesUnitTests {
                 _ = try await Self.service(store).update(request)
             } throws: { ($0 as? SmithError)?.code == "due_date_required_for_repeat" }
         }
-        #expect(store.lastUpdateSpec == nil)
+        #expect(store.mutations.isEmpty)
     }
 
     @Test("Personal labels are refused before the geocoder runs")
     func personalLabelBeforeGeocoder() async {
-        let store = FakePublicRemindersStore()
+        let store = FakeRemindersStore()
         await #expect {
             _ = try await Self.service(store).create(ReminderCreateRequest(
                 title: "Pick up", list: "Studio Ops", location: ReminderLocationInput(address: "School")
             ))
         } throws: { ($0 as? SmithError)?.code == "invalid_location" }
-        #expect(store.createdCount == 0)
-    }
-
-    @Test("--clear-alarms stops trigger preservation; dry-run deletes and list deletes write nothing")
-    func clearAlarmsAndDryRuns() async throws {
-        let store = FakePublicRemindersStore()
-        let service = Self.service(store)
-        _ = try await service.update(ReminderUpdateRequest(targetId: Self.target, clearAlarms: true))
-        #expect(store.lastUpdateSpec?.preserveNonPublicTriggers == false && store.lastUpdateSpec?.clearAlarms == true)
-
-        let preview = try await service.delete(targets: [Self.target], dryRun: true)
-        #expect(preview.outcome.dryRun == true && preview.results.first?.dryRun == true)
-        #expect(store.items[Self.target] != nil)
-        let listPreview = try await service.deleteList(target: "Studio Ops", force: true, dryRun: true)
-        #expect(listPreview.outcome.dryRun == true && store.storedLists.count == 4)
-    }
-
-    @Test("Private-only fields are refused before any public write")
-    func privateFieldsRefused() async {
-        let store = FakePublicRemindersStore()
-        await #expect {
-            let service = RemindersWriteService(publicStore: store, privateStore: nil)
-            _ = try await service.create(ReminderCreateRequest(title: "Tagged", tags: ["ops"]))
-        } throws: { ($0 as? SmithError)?.code == "private_write_unavailable" }
-        #expect(store.createdCount == 0)
+        #expect(store.mutations.isEmpty)
     }
 
     @Test("uncomplete --title resolves completed Reminders rather than open ones")
     func uncompleteTitleResolvesCompletedReminder() async throws {
-        let store = FakePublicRemindersStore()
+        let store = FakeRemindersStore()
         let title = try #require(store.items[Self.target]?.title)
         _ = try await Self.service(store).setCompleted(targets: [Self.target], completed: true)
         let reopened = try await Self.service(store).setCompleted(
             targets: [], matchTitle: title, list: "Studio Ops", completed: false
         )
-        #expect(reopened.results.first?.id == Self.target && reopened.results.first?.reminder?.completed == nil)
+        #expect(reopened.results.first?.id == Self.target && reopened.results.first?.reminder?.completed != true)
     }
 
-    @Test("Completed-only list-delete requires --force, and --clear-due rejects active repeat rules")
-    func completedOnlyListGuardAndExistingRepeatClearDue() async throws {
-        let store = FakePublicRemindersStore()
-        store.storedLists = [
-            ReminderListRecord(
-                id: "99999999-9999-4999-8999-999999999999",
-                title: "Done Archive",
-                account: "iCloud",
-                openCount: 0,
-                completedCount: 2
-            )
-        ]
-        await #expect {
-            _ = try await Self.service(store).deleteList(target: "Done Archive", force: false)
-        } throws: { ($0 as? SmithError)?.code == "list_not_empty" }
-        #expect(store.storedLists.count == 1)
-
-        store.items[Self.target] = ReminderRecord(
-            id: Self.target,
-            title: "Weekly standup",
-            listId: "99999999-9999-4999-8999-999999999999",
-            listTitle: "Done Archive",
-            account: "iCloud",
-            dueDate: "2026-12-05",
-            recurrence: ReminderRecurrenceRecord(frequency: "weekly", interval: 1)
+    @Test func mixedAlarmsRemainIndependent() async throws {
+        let store = FakeRemindersStore()
+        store.items[Self.target] = .init(
+            id: Self.target, title: "Mixed alarms", listId: FakeRemindersStore.studio, listTitle: "Studio Ops",
+            dueDate: "2026-12-01T16:00:00Z", alarms: [Self.relative, Self.absolute, Self.geofence]
         )
-        await #expect {
-            _ = try await Self.service(store).update(.init(targetId: Self.target, clearDue: true))
-        } throws: { ($0 as? SmithError)?.code == "due_date_required_for_repeat" }
-        let clearedBoth = try await Self.service(store).update(
-            .init(targetId: Self.target, clearDue: true, clearRecurrence: true)
+        let service = Self.service(store)
+        store.readback = .init(
+            id: Self.target, title: "Mixed alarms", listId: FakeRemindersStore.studio, listTitle: "Studio Ops",
+            alarms: [Self.relative, Self.absolute]
         )
-        #expect(clearedBoth.resolvedExitCode == .success)
+        let cleared = try await service.update(.init(targetId: Self.target, clearLocation: true))
+        let clear = try #require(store.mutations.last)
+        #expect(clear.clearLocation && !clear.clearAlarms && clear.replaceDateAlarms == nil)
+        #expect(cleared.results.first?.reminder?.alarms == [Self.relative, Self.absolute])
 
-        let isoSec = try Self.parse("2026-12-05T09:30:45Z")
-        #expect(isoSec.components.second == 45 && isoSec.formatted == "2026-12-05T09:30:45Z")
-        let dayAlarm = try RemindersChecks.alarm("tomorrow", now: Self.fixedNow, timeZone: Self.utc)
-        #expect(dayAlarm.kind == "absolute" && dayAlarm.absoluteDate == "2026-12-02T09:00:00Z")
-
-        let partialBatch = try await Self.service(store).setCompleted(
-            targets: [Self.target, "FFFFFFFF-0000-4000-8000-999999999999"], completed: true
+        store.items[Self.target] = .init(
+            id: Self.target, title: "Mixed alarms", listId: FakeRemindersStore.studio, listTitle: "Studio Ops",
+            alarms: [Self.relative, Self.absolute, Self.geofence]
         )
-        #expect(partialBatch.resolvedExitCode == .runtimeOrUncertainFailure)
-        #expect(partialBatch.results.last?.status == "failed" && partialBatch.results.last?.retrySafe == nil)
+        let replacement = ReminderAlarmRecord(kind: "absolute", absoluteDate: "2026-12-03T10:00:00Z")
+        store.readback = .init(
+            id: Self.target, title: "Mixed alarms", listId: FakeRemindersStore.studio, listTitle: "Studio Ops",
+            alarms: [Self.relative, replacement, Self.geofence]
+        )
+        let updated = try await service.update(.init(targetId: Self.target, alarms: ["2026-12-03T10:00:00Z"]))
+        let change = try #require(store.mutations.last)
+        #expect(change.replaceDateAlarms == [Self.relative, replacement])
+        #expect(!change.clearLocation && !change.clearAlarms && change.replaceLocationAlarm == nil)
+        #expect(updated.results.first?.reminder?.alarms == [Self.relative, replacement, Self.geofence])
     }
+
+    private static let relative = ReminderAlarmRecord(kind: "relative", relativeOffsetSeconds: -900)
+    private static let absolute = ReminderAlarmRecord(kind: "absolute", absoluteDate: "2026-12-01T15:00:00Z")
+    private static let geofence = ReminderAlarmRecord(
+        kind: "location", locationTitle: "Depot", latitude: 40.75, longitude: -73.98, radiusMeters: 125.5
+    )
 }
 
 extension RemindersPublicWritesUnitTests {

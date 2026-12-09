@@ -1,10 +1,9 @@
-import CReminderKit
 import Foundation
 import SmithCore
 import CobbleReminders
 import Testing
 
-@Suite("Reminders list exclusions fail closed for the smoke reaper and Recently Deleted")
+@Suite("Reminders list exclusions fail closed for targeted writes and Recently Deleted")
 struct RemindersListExclusionEdgeTests {
     private static let unknownOrigin = "77777777-7777-4777-8777-777777777777"
     private static let trash = [
@@ -15,59 +14,27 @@ struct RemindersListExclusionEdgeTests {
         )
     ]
 
-    @Test("The smoke reaper leaves prefix-matching containers that the configured list scope excludes")
-    func reaperHonorsExcludedLists() async throws {
-        let publicStore = FakePublicRemindersStore()
-        let kept = try publicStore.createList(title: "cobble-ci-smoke-keep", account: "iCloud", color: nil)
-        _ = try publicStore.createList(title: "cobble-ci-smoke-old-run", account: "iCloud", color: nil)
-        let privateStore = SplitIdentityPrivateStore()
-        privateStore.extraGroups = [
-            ReminderGroupRecord(id: "GRP-KEEP", title: "cobble-ci-smoke-keep", account: "iCloud"),
-            .init(id: "GRP-PARENT", title: "cobble-ci-smoke-parent", childListIds: [kept.id]),
-            ReminderGroupRecord(id: "GRP-OLD", title: "cobble-ci-smoke-grp", account: "iCloud")
-        ]
-        let service = RemindersWriteService(
-            publicStore: publicStore, privateStore: privateStore,
-            config: .init(excludeLists: ["cobble-ci-smoke-keep"])
-        )
-        let report = try await service.reapSmokeOrphans()
-        #expect(report.listsRemoved == ["cobble-ci-smoke-old-run"])
-        #expect(report.groupsRemoved == ["cobble-ci-smoke-grp"])
-        #expect(publicStore.storedLists.map(\.title).contains("cobble-ci-smoke-keep"))
-        #expect(privateStore.deletedGroupIds == ["GRP-OLD"])
-    }
-
-    @Test("The smoke reaper deletes no Reminder List outside a configured allowlist")
-    func reaperHonorsAllowlist() async throws {
-        let publicStore = FakePublicRemindersStore()
-        _ = try publicStore.createList(title: "cobble-ci-smoke-old-run", account: "iCloud", color: nil)
-        _ = try publicStore.createList(title: "cobble-ci-smoke-scoped", account: "iCloud", color: nil)
-        let privateStore = SplitIdentityPrivateStore()
-        privateStore.extraGroups = [.init(id: "G-2", title: "cobble-ci-smoke-other")]
-        let service = RemindersWriteService(
-            publicStore: publicStore, privateStore: privateStore,
-            config: .init(lists: ["Studio Ops", "cobble-ci-smoke-scoped"])
-        )
-        let report = try await service.reapSmokeOrphans()
-        #expect(report.listsRemoved == ["cobble-ci-smoke-scoped"])
-        #expect(report.groupsRemoved.isEmpty && privateStore.deletedGroupIds.isEmpty)
-        #expect(publicStore.storedLists.map(\.title).contains("cobble-ci-smoke-old-run"))
+    @Test func targetedWriteChecksTheJoinedListTitle() async {
+        let store = FakeRemindersStore()
+        let service = writeService(store, config: .init(excludeLists: ["Studio Ops"]))
+        await reminderError("reminders_list_blocked", .permissionOrGuardBlocked) {
+            _ = try await service.delete(targets: [FakeRemindersStore.child])
+        }
+        #expect(store.operations == ["reminder:\(FakeRemindersStore.child):-"])
     }
 
     @Test("Recently Deleted hides and refuses to restore items whose source list cannot be named under exclusions")
     func deletedItemsWithUnknownSourceListFailClosed() async throws {
         let config = CobbleRemindersConfig(excludeLists: ["Hidden Vault"])
         let reads = RemindersReadService(
-            config: config, permissions: { (.granted, .granted) },
-            deletedReader: StubDeletedRemindersReader(records: Self.trash)
+            config: config, permissions: { (.denied, .granted) },
+            deleted: { Self.trash }
         )
         #expect(try reads.deleted().results.map(\.title) == ["Visible"])
 
-        let privateStore = SplitIdentityPrivateStore()
-        privateStore.trash = Self.trash
-        let writes = RemindersWriteService(
-            publicStore: FakePublicRemindersStore(), privateStore: privateStore, config: config
-        )
+        let store = FakeRemindersStore()
+        store.trash = Self.trash
+        let writes = writeService(store, config: config)
         await #expect {
             _ = try await writes.restore(id: Self.unknownOrigin, toList: "Studio Ops")
         } throws: { ($0 as? SmithError)?.exitCode == .permissionOrGuardBlocked }
@@ -75,8 +42,19 @@ struct RemindersListExclusionEdgeTests {
         #expect(restored.resolvedExitCode == .success)
 
         let unscoped = RemindersReadService(
-            permissions: { (.granted, .granted) }, deletedReader: StubDeletedRemindersReader(records: Self.trash)
+            permissions: { (.denied, .granted) }, deleted: { Self.trash }
         )
         #expect(try unscoped.deleted().results.count == 3)
+    }
+}
+
+extension RemindersListExclusionEdgeTests {
+    @Test func recentlyDeletedCanReadReentrantlyOnTheRemindersActorWithoutFullDiskAccess() async throws {
+        let actor = RemindersSerialActor()
+        let service = RemindersReadService(
+            actor: actor, permissions: { (.denied, .granted) }, deleted: { Self.trash }
+        )
+        let page = try await actor.runSynchronously { try service.deleted() }
+        #expect(page.results == Self.trash && page.extras.fidelity == .reminderKitDeleted)
     }
 }

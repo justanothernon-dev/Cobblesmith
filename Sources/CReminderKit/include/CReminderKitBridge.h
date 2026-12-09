@@ -348,6 +348,9 @@ NS_SWIFT_NAME(CRKReminderBridge)
 @end
 
 @interface CRKReminderBridge (CRKTestHooks)
+#if DEBUG
++ (BOOL)testMutationReadbackWithMissingCapability:(NSString *)capability error:(NSError * _Nullable * _Nullable)error;
+#endif
 + (BOOL)verifySelectorNamed:(NSString *)selectorName
                onClassNamed:(NSString *)className
               isClassMethod:(BOOL)isClassMethod
@@ -358,5 +361,14 @@ NS_SWIFT_NAME(CRKReminderBridge)
                         reason:(NSString *)reason
                          error:(NSError * _Nullable * _Nullable)error;
 @end
+
+#if DEBUG
+@interface CRKReminderBridge (CRKMutationTestHooks)
++ (nullable NSArray<NSDictionary<NSString *, id> *> *)testMutatedAlarms:(NSArray<NSDictionary<NSString *, id> *> *)alarms
+                                                               mutation:(CRKReminderMutationSpec *)mutation
+                                                                  error:(NSError * _Nullable * _Nullable)error;
++ (BOOL)testSaveRequest:(id)save error:(NSError * _Nullable * _Nullable)error;
+@end
+#endif
 
 NS_ASSUME_NONNULL_END

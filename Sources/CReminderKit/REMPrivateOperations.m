@@ -341,12 +341,16 @@ static id CRKSaveRequest(id store) {
         CRKAbort(CRKErrorSaveFailed, @"Could not initialize the save request.");
     return save;
 }
+static void CRKSaveSynchronously(id save) {
+    if (![CRKSend(save, @"saveSynchronouslyWithError:", "B^", @[]) boolValue])
+        CRKAbort(CRKErrorSaveFailed, @"ReminderKit rejected the save.");
+}
+
 static id CRKCommitVerified(CRKReminderBridge *bridge, id save, NSString *uuid, id (^readback)(id store)) {
     CRKExpect(uuid.length > 0, @"pending object identifier");
     NSError *probeError = nil;
     if (![bridge verifyMutationReadback:&probeError]) CRKThrow(probeError);
-    if (![CRKSend(save, @"saveSynchronouslyWithError:", "B^", @[]) boolValue])
-        CRKAbort(CRKErrorSaveFailed, @"ReminderKit rejected the save.");
+    CRKSaveSynchronously(save);
     @try {
         id fresh = CRKOpenStore();
         CRKExpect(fresh != nil, @"fresh ReminderKit store");
@@ -2060,3 +2064,53 @@ static NSArray *CRKSmartLists(id store) {
 }
 
 @end
+
+
+#if DEBUG
+@interface CRKTestAlarm : NSObject
+@property (nonatomic, strong) id trigger;
+@end
+
+@implementation CRKTestAlarm
+@end
+
+@interface CRKTestAlarmChange : NSObject
+@property (nonatomic, strong) NSMutableArray<CRKTestAlarm *> *alarms;
+@end
+
+@implementation CRKTestAlarmChange
+- (id)storage { return self; }
+- (void)removeAllAlarms { [self.alarms removeAllObjects]; }
+- (id)addAlarmWithTrigger:(id)trigger {
+    CRKTestAlarm *alarm = [CRKTestAlarm new];
+    alarm.trigger = trigger;
+    [self.alarms addObject:alarm];
+    return alarm;
+}
+@end
+
+@implementation CRKReminderBridge (CRKMutationTestHooks)
++ (NSArray *)testMutatedAlarms:(NSArray *)alarms mutation:(CRKReminderMutationSpec *)mutation error:(NSError **)error {
+    return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
+        if (![self probeRuntimeHealth].frameworkLoaded)
+            return CRKFail(inner, CRKErrorFrameworkLoadFailed, @"Could not load ReminderKit.framework.");
+        CRKTestAlarmChange *change = [CRKTestAlarmChange new];
+        change.alarms = [NSMutableArray array];
+        for (NSDictionary *alarm in alarms)
+            [change addAlarmWithTrigger:CRKAlarmTrigger(alarm)];
+        CRKMutateAlarms(change, mutation);
+        NSMutableArray *records = [NSMutableArray array];
+        for (CRKTestAlarm *alarm in change.alarms)
+            [records addObject:CRKAlarmRecord(alarm.trigger)];
+        return records;
+    });
+}
+
++ (BOOL)testSaveRequest:(id)save error:(NSError **)error {
+    return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
+        CRKSaveSynchronously(save);
+        return @YES;
+    }) != nil;
+}
+@end
+#endif

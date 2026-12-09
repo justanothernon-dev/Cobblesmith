@@ -93,7 +93,7 @@ struct NotesDomainRegistrationTests {
         assertInvalidConfig { try NotesConfiguration.validate(blankAccountId, url: configURL) }
     }
 
-    @Test("Slice 1 lands GLOSSARY Notes terms, ADR 0014, and RemindersSmokeReaper shared prefix reuse")
+    @Test("Slice 1 lands GLOSSARY Notes terms, ADR 0014")
     func glossaryAdr0014AndSmokePrefixReuseExist() throws {
         let glossary = try String(contentsOf: repoRoot.appendingPathComponent("GLOSSARY.md"), encoding: .utf8)
         let requiredTerms = [
@@ -110,11 +110,6 @@ struct NotesDomainRegistrationTests {
         )
         #expect(FileManager.default.fileExists(atPath: adr0014.path))
 
-        let reaperSource = try String(
-            contentsOf: repoRoot.appendingPathComponent("Sources/CobbleReminders/Writes/RemindersSmokeReaper.swift"),
-            encoding: .utf8
-        )
-        #expect(reaperSource.contains("SmithSmokePrefix.requiredPrefix"))
     }
 
     private func assertInvalidConfig(_ block: () throws -> Void) {

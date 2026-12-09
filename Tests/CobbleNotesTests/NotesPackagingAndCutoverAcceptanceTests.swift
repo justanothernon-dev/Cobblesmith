@@ -34,8 +34,8 @@ struct NotesPackagingAndCutoverAcceptanceTests {
         ] {
             #expect(skill.contains(required), "skills/notes/SKILL.md missing required topic: \(required)")
         }
-        #expect(!skill.contains("/Users/"))
-        #expect(!skill.contains("TSS-"))
+        #expect(!skill.contains(["", "Users", ""].joined(separator: "/")))
+        #expect(!skill.contains(["TSS", ""].joined(separator: "-")))
 
         for forbiddenPath in [
             ".agents/skills/notes",

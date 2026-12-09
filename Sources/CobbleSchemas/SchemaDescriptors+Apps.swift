@@ -89,6 +89,7 @@ extension SchemaCatalog {
             title: "cobble reminders \(verb) Output",
             description: "Reminders response for cobble reminders \(verb).",
             outcomeExtras: extras,
+            supportsDryRun: false,
             item: remindersItemSchema(verb: verb, view: view)
         )
     }
@@ -257,7 +258,8 @@ extension SchemaCatalog {
     private static func reminderWriteReceiptSchema() -> JSONValue {
         SchemaBuilder.object(
             properties: [
-                "action": SchemaBuilder.string(), "status": SchemaBuilder.string(),
+                "action": SchemaBuilder.string(),
+                "status": SchemaBuilder.string(enumValues: ["verified", "failed", "uncertain"]),
                 "id": SchemaBuilder.string(),
                 "title": SchemaBuilder.string(), "listId": SchemaBuilder.string(),
                 "listTitle": SchemaBuilder.string(), "account": SchemaBuilder.string(),

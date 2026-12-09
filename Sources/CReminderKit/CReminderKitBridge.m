@@ -361,6 +361,15 @@ static CRKRuntimeHealthDTO *CRKHealth(BOOL loaded) {
 @implementation CRKReminderMutationSpec
 @end
 
+static NSError *CRKMutationReadbackFailure(NSError *(^check)(CRKProbeEntry)) {
+    for (size_t i = 0; i < sizeof(probes) / sizeof(*probes); i++) {
+        if (!probes[i].usedByReadbackHelper && ![probes[i].capability isEqual:@"mutation_readback"]) continue;
+        NSError *failure = check(probes[i]);
+        if (failure) return failure;
+    }
+    return nil;
+}
+
 @implementation CRKReminderBridge
 
 + (CRKRuntimeHealthDTO *)probeRuntimeHealth {
@@ -401,13 +410,12 @@ static CRKRuntimeHealthDTO *CRKHealth(BOOL loaded) {
 
 - (BOOL)verifyMutationReadback:(NSError **)error {
     if (_verifiedMutationReadback) return YES;
-    for (size_t i = 0; i < sizeof(probes) / sizeof(*probes); i++) {
-        if (!probes[i].usedByReadbackHelper && ![probes[i].capability isEqual:@"mutation_readback"]) continue;
-        NSError *failure = CRKProbeFailure(probes[i]);
-        if (failure) {
-            if (error) *error = failure;
-            return NO;
-        }
+    NSError *failure = CRKMutationReadbackFailure(^NSError *(CRKProbeEntry entry) {
+        return CRKProbeFailure(entry);
+    });
+    if (failure) {
+        if (error) *error = failure;
+        return NO;
     }
     _verifiedMutationReadback = YES;
     return YES;
@@ -415,6 +423,17 @@ static CRKRuntimeHealthDTO *CRKHealth(BOOL loaded) {
 @end
 
 @implementation CRKReminderBridge (CRKTestHooks)
+#if DEBUG
++ (BOOL)testMutationReadbackWithMissingCapability:(NSString *)capability error:(NSError **)error {
+    NSError *failure = CRKMutationReadbackFailure(^NSError *(CRKProbeEntry entry) {
+        return [entry.capability isEqual:capability] ? CRKMakeError(CRKErrorSelectorUnavailable, entry.selector) : nil;
+    });
+    if (error) *error = failure;
+    return failure == nil;
+}
+#endif
+
+
 + (BOOL)verifySelectorNamed:(NSString *)selectorName
                onClassNamed:(NSString *)className
               isClassMethod:(BOOL)isClassMethod

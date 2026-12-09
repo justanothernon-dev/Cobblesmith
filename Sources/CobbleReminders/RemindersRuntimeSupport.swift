@@ -163,7 +163,13 @@ public enum RemindersRuntimeBridge {
         default:
             classification = ("reminders_runtime_error", .runtimeOrUncertainFailure)
         }
-        return SmithError(code: classification.0, message: error.localizedDescription, exitCode: classification.1)
+        let message: String
+        if classification.0 == "save_failed", let native = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+            message = "\(native.localizedDescription) [\(native.domain) (\(native.code))]"
+        } else {
+            message = error.localizedDescription
+        }
+        return SmithError(code: classification.0, message: message, exitCode: classification.1)
     }
 }
 

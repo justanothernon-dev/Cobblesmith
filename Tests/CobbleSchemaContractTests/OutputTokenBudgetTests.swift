@@ -182,7 +182,10 @@ struct OutputTokenBudgetTests {
             extras: RemindersOutcomeExtras(window: fixture.meta.window),
             results: fixture.results.map(\.summaryRecord)
         )
-        let postBytes = try SmithRenderer.renderList(page).stdout.count
+        let rendered = try SmithRenderer.renderList(page).stdout
+        let response = try #require(try JSONSerialization.jsonObject(with: rendered) as? [String: Any])
+        #expect(response["fidelity"] == nil)
+        let postBytes = rendered.count
         #expect(
             postBytes * 100 <= Baseline.remindersTodayBytes * 50,
             "Expected reminders today <=50% of \(Baseline.remindersTodayBytes) bytes, got \(postBytes)"
