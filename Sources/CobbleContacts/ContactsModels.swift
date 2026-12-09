@@ -3,7 +3,7 @@ import SmithCore
 import SmithIdentity
 
 /// Labeled scalar entry (email, URL, or relation) on a Contact Card.
-public struct ContactsLabeledValue: Codable, Sendable, Hashable {
+public struct ContactsLabeledValue: Encodable, Sendable, Hashable {
     public let label: String?
     public let value: String
 
@@ -14,7 +14,7 @@ public struct ContactsLabeledValue: Codable, Sendable, Hashable {
 }
 
 /// Labeled phone entry carrying both raw display text and normalized E.164 value.
-public struct ContactsLabeledPhone: Codable, Sendable, Equatable {
+public struct ContactsLabeledPhone: Encodable, Sendable, Equatable {
     public let label: String?
     public let value: String
     public let normalized: String
@@ -27,7 +27,7 @@ public struct ContactsLabeledPhone: Codable, Sendable, Equatable {
 }
 
 /// Labeled postal address on a Contact Card.
-public struct ContactsPostalAddress: Codable, Sendable, Equatable {
+public struct ContactsPostalAddress: Encodable, Sendable, Equatable {
     public let label: String?
     public let street: String
     public let city: String
@@ -62,7 +62,7 @@ public struct ContactsPostalAddress: Codable, Sendable, Equatable {
 }
 
 /// Labeled social profile on a Contact Card.
-public struct ContactsSocialProfile: Codable, Sendable, Equatable {
+public struct ContactsSocialProfile: Encodable, Sendable, Equatable {
     public let label: String?
     public let service: String
     public let username: String
@@ -77,7 +77,7 @@ public struct ContactsSocialProfile: Codable, Sendable, Equatable {
 }
 
 /// Compact Contact Card returned by `cobble contacts find`.
-public struct ContactsCompactCard: Codable, Sendable, Equatable, Identifiable {
+public struct ContactsCompactCard: Encodable, Sendable, Equatable, Identifiable {
     public let id: String
     public let displayName: String
     public let givenName: String
@@ -109,7 +109,7 @@ public struct ContactsCompactCard: Codable, Sendable, Equatable, Identifiable {
 }
 
 /// Full Contact Card returned by `cobble contacts get <id>` and verified writes.
-public struct ContactsFullCard: Codable, Sendable, Equatable, Identifiable {
+public struct ContactsFullCard: Encodable, Sendable, Equatable, Identifiable {
     public internal(set) var id: String
     public internal(set) var displayName: String
     public internal(set) var givenName: String
@@ -227,8 +227,8 @@ public struct ContactsFindOptions: Sendable, Equatable {
     }
 }
 
-/// Structured result emitted by `cobble contacts update` (before/after diff on dry-run; verified card on commit).
-public struct ContactsUpdateReceipt: Codable, Sendable, Equatable {
+/// Structured result emitted by `cobble contacts update`: the card before the change and its post-save readback.
+public struct ContactsUpdateReceipt: Encodable, Sendable, Equatable {
     public let id: String
     public let changedFields: [String]
     public let before: ContactsFullCard
@@ -247,16 +247,18 @@ public struct ContactsUpdateReceipt: Codable, Sendable, Equatable {
     }
 }
 
-/// Structured result emitted by `cobble contacts delete`.
-public struct ContactsDeleteReceipt: Codable, Sendable, Equatable {
+/// Structured result emitted by `cobble contacts delete`, carrying the readable card as it was before deletion.
+public struct ContactsDeleteReceipt: Encodable, Sendable, Equatable {
     public let id: String
     public let displayName: String
     public let deleted: Bool
+    public let card: ContactsFullCard
 
-    public init(id: String, displayName: String, deleted: Bool) {
+    public init(id: String, displayName: String, deleted: Bool, card: ContactsFullCard) {
         self.id = id
         self.displayName = displayName
         self.deleted = deleted
+        self.card = card
     }
 }
 

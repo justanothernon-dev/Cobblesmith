@@ -43,15 +43,18 @@ struct CLIContractContactsAcceptanceTests {
         let dupRoot = try #require(try JSONSerialization.jsonObject(with: dupRendered.stdout) as? [String: Any])
         #expect(dupRoot["cardsScanned"] as? Int == 2)
 
-        let noChange = try (service.update(ContactsUpdateRequest(id: "card-equal", dryRun: true))).renderOutcomePage()
+        let noChange = try (service.update(ContactsUpdateRequest(id: "card-equal", nickname: "Lex")))
+            .renderOutcomePage()
         let updateRoot = try #require(try JSONSerialization.jsonObject(with: noChange.stdout) as? [String: Any])
         let updateItem = try #require((updateRoot["results"] as? [[String: Any]])?.first)
         #expect((updateItem["changedFields"] as? [String])?.isEmpty == true)
 
-        let deletePreview = try (service.delete(id: "card-dup", dryRun: true)).renderOutcomePage()
-        let deleteRoot = try #require(try JSONSerialization.jsonObject(with: deletePreview.stdout) as? [String: Any])
+        let deleted = try (service.delete(id: "card-dup")).renderOutcomePage()
+        let deleteRoot = try #require(try JSONSerialization.jsonObject(with: deleted.stdout) as? [String: Any])
+        #expect(deleteRoot["dryRun"] == nil)
         let deleteItem = try #require((deleteRoot["results"] as? [[String: Any]])?.first)
-        #expect(deleteItem["deleted"] as? Bool == false)
+        #expect(deleteItem["deleted"] as? Bool == true)
+        #expect((deleteItem["card"] as? [String: Any])?["familyName"] as? String == "Duplicate")
     }
 
     private static func makeService() -> ContactsService {

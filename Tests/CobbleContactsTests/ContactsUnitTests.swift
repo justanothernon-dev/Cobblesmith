@@ -33,7 +33,7 @@ struct ContactsUnitTests {
         #expect(try service.duplicates().results.isEmpty)
         let request = ContactsCreateRequest(organizationName: "Sample Org", emails: [
             ContactsLabeledValue(value: " Team@Fixture.Example ")
-        ], dryRun: true)
+        ])
         let error = #expect(throws: SmithError.self) { try service.create(request) }
         #expect(error?.code == "duplicate_contact")
         #expect(error?.exitCode == .permissionOrGuardBlocked)
@@ -61,13 +61,66 @@ struct ContactsUnitTests {
     @Test func invalidBirthdayAndEmptyUpdateNeverMutate() throws {
         let repository = FixtureContactsRepository(cards: [ContactsFullCard(id: "card-1", displayName: "Fixture")])
         let service = ContactsService(repository: repository)
-        #expect(throws: SmithError.self) { try service.update(ContactsUpdateRequest(id: "card-1")) }
+        let empty = #expect(throws: SmithError.self) { try service.update(ContactsUpdateRequest(id: "card-1")) }
+        #expect(empty?.code == "usage_error" && empty?.exitCode == .usageError)
         #expect(throws: SmithError.self) {
-            try service.update(ContactsUpdateRequest(id: "card-1", birthday: "2025-02-29", dryRun: true))
+            try service.update(ContactsUpdateRequest(id: "card-1", birthday: "2025-02-29"))
         }
-        let preview = try service.update(ContactsUpdateRequest(id: "card-1", birthday: "--02-29", dryRun: true))
-        #expect(preview.results.first?.after.birthday == "--02-29")
         #expect(repository.mutationCount == 0)
+        let saved = try service.update(ContactsUpdateRequest(id: "card-1", birthday: "--02-29"))
+        #expect(saved.results.first?.after.birthday == "--02-29")
+        #expect(repository.mutationCount == 1)
+    }
+
+    @Test("MCSM-11: whitespace-only create names fail with usage_error before any save")
+    func whitespaceOnlyCreateIsUsageError() throws {
+        let repository = FixtureContactsRepository()
+        let service = ContactsService(repository: repository)
+        let error = #expect(throws: SmithError.self) {
+            try service.create(ContactsCreateRequest(
+                givenName: "  ", familyName: "\n", nickname: "", organizationName: " "
+            ))
+        }
+        #expect(error?.code == "usage_error" && error?.exitCode == .usageError)
+        #expect(repository.mutationCount == 0)
+    }
+
+    @Test("MCSM-12: supplied values matching the card exit 0 with no save, readback, or cache invalidation")
+    func identicalUpdateIsANoOp() throws {
+        let store = FixtureContactStore(status: .granted, cards: [])
+        let resolver = ContactResolver(store: store)
+        let before = ContactsFullCard(id: "card-1", displayName: "Fixture Person", givenName: "Fixture",
+                                      familyName: "Person", organizationName: "Sample Org")
+        let repository = FixtureContactsRepository(cards: [before])
+        let service = ContactsService(repository: repository, contactResolver: resolver)
+        _ = try resolver.allCards()
+
+        let page = try service.update(ContactsUpdateRequest(id: "card-1", organizationName: "Sample Org"))
+        let receipt = try #require(page.results.first)
+        #expect(page.resolvedExitCode == .success)
+        #expect(receipt.changedFields.isEmpty && receipt.after == receipt.before)
+        #expect(repository.mutationCount == 0)
+        #expect(repository.extendedReads == [true])
+        _ = try resolver.allCards()
+        #expect(store.enumerateCallCount == 1)
+    }
+
+    @Test("MCSM-11: get --view summary reads compact fields only and projects the summary once")
+    func summaryGetReadsCompactCardAndProjects() throws {
+        let repository = FixtureContactsRepository(hasNotesEntitlement: true, cards: [
+            ContactsFullCard(
+                id: "card-1", displayName: "Fixture Person", givenName: "Fixture", familyName: "Person",
+                phones: [ContactsLabeledPhone(label: "mobile", value: "+14155550123", normalized: "+14155550123")],
+                note: "Fixture note"
+            )
+        ])
+        let page = try ContactsService(repository: repository).get(id: "card-1", view: .summary)
+        #expect(repository.extendedReads == [false])
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(try #require(page.results.first)))
+        let card = try #require(json as? [String: Any])
+        #expect(card["givenName"] == nil && card["familyName"] == nil && card["note"] == nil)
+        let phones = try #require(card["phones"] as? [[String: Any]])
+        #expect(phones.first?["value"] == nil && phones.first?["normalized"] as? String == "+14155550123")
     }
 
     @Test func labeledURLsAndPostalAddressesRoundTripThroughAdditiveEdits() throws {
@@ -111,44 +164,69 @@ struct ContactsUnitTests {
 
         let card = try service.get(id: "card-1")
         let item = try #require(card.results.first)
-        let cardJSON = try JSONEncoder().encode(item)
-        let decoded = try JSONDecoder().decode(ContactsFullCard.self, from: cardJSON)
-        #expect(decoded == item)
-        #expect(decoded.note == nil && decoded.addresses.isEmpty)
+        let cardJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(item)) as? [String: Any]
+        #expect(cardJSON?["id"] as? String == "card-1" && cardJSON?["displayName"] as? String == "Fixture")
+        #expect(cardJSON?["note"] == nil && cardJSON?["addresses"] == nil)
         _ = try service.update(ContactsUpdateRequest(id: "card-1", jobTitle: "Sample role"))
         #expect(repository.allCards.first?.note == "Restricted fixture note")
 
-        let preview = try SmithRenderer.renderList(service.delete(id: "card-1", dryRun: true))
-        #expect(String(data: preview.stdout, encoding: .utf8) == """
-        {"dryRun":true,"results":[
-        {"deleted":false,"displayName":"Fixture","id":"card-1"}
+        let deleted = try SmithRenderer.renderList(service.delete(id: "card-1"))
+        #expect(String(data: deleted.stdout, encoding: .utf8) == """
+        {"results":[
+        {"card":{"displayName":"Fixture","id":"card-1","jobTitle":"Sample role"},"deleted":true,\
+        "displayName":"Fixture","id":"card-1"}
         ]}
 
         """)
+        #expect(repository.allCards.isEmpty)
     }
 
-    @Test func acceptedWritesWithFailedReadbackAreUncertain() throws {
+    @Test("MCSM-12: only a failed post-save readback makes a create or update an Uncertain Write")
+    func acceptedWritesWithFailedReadbackAreUncertain() throws {
         let service = ContactsService(repository: MissingWriteReadbackRepository())
         let create = #expect(throws: SmithError.self) {
             try service.create(ContactsCreateRequest(organizationName: "Sample Org"))
         }
-        let delete = #expect(throws: SmithError.self) { try service.delete(id: "card-1") }
-        for error in [create, delete] {
+        let update = #expect(throws: SmithError.self) {
+            try service.update(ContactsUpdateRequest(id: "card-1", jobTitle: "Sample role"))
+        }
+        for error in [create, update] {
             #expect(error?.code == "contact_write_unverified")
             #expect(error?.exitCode == .runtimeOrUncertainFailure)
             #expect(error?.retrySafe == false)
         }
+        let missing = #expect(throws: SmithError.self) {
+            try service.update(ContactsUpdateRequest(id: "card-absent", jobTitle: "Sample role"))
+        }
+        #expect(missing?.code == "contact_not_found")
+    }
+
+    @Test("MCSM-12: delete needs no confirmation flag and returns the readable pre-delete card")
+    func deleteReturnsPreDeleteSnapshot() throws {
+        let card = ContactsFullCard(
+            id: "card-1", displayName: "Fixture Person", givenName: "Fixture", familyName: "Person",
+            emails: [ContactsLabeledValue(label: "work", value: "fixture@example.invalid")]
+        )
+        let repository = FixtureContactsRepository(cards: [card])
+        let receipt = try #require(try ContactsService(repository: repository).delete(id: "card-1").results.first)
+        #expect(receipt.deleted && receipt.id == "card-1" && receipt.displayName == "Fixture Person")
+        #expect(receipt.card == card)
+        #expect(repository.allCards.isEmpty && repository.mutationCount == 1)
     }
 }
 
-private struct MissingWriteReadbackRepository: ContactsRepository {
+/// Accepts every write but reads back nothing for created or updated cards.
+private final class MissingWriteReadbackRepository: ContactsRepository, @unchecked Sendable {
     private let card = ContactsFullCard(id: "card-1", displayName: "Fixture")
+    private var updated = false
 
     func authorizationStatus() -> ContactsAccessStatus { .granted }
     func hasNotesEntitlement() -> Bool { false }
-    func fetchAllContacts(includeNotes: Bool) throws -> [ContactsFullCard] { [card] }
-    func fetchContact(id: String, includeNotes: Bool) throws -> ContactsFullCard? { id == card.id ? card : nil }
+    func fetchHandleCards() throws -> [ContactsCompactCard] { [] }
+    func fetchContact(id: String, includeExtended: Bool, includeNotes: Bool) throws -> ContactsFullCard? {
+        id == card.id && !updated ? card : nil
+    }
     func createContact(_ card: ContactsFullCard) throws -> String { "card-2" }
-    func updateContact(_ card: ContactsFullCard) throws {}
+    func updateContact(_ card: ContactsFullCard, replacing previous: ContactsFullCard) throws { updated = true }
     func deleteContact(id: String) throws {}
 }

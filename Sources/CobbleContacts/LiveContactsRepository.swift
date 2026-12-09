@@ -7,11 +7,7 @@ import SmithIdentity
 public struct LiveContactsRepository: ContactsRepository {
     let contactResolver: ContactResolver
 
-    public init(defaultRegion: String = "US") {
-        self.init(contactResolver: ContactResolver(defaultRegion: defaultRegion))
-    }
-
-    public init(contactResolver: ContactResolver) {
+    public init(contactResolver: ContactResolver = ContactResolver()) {
         self.contactResolver = contactResolver
     }
 
@@ -29,21 +25,13 @@ public struct LiveContactsRepository: ContactsRepository {
         }
     }
 
-    public func fetchAllContacts(includeNotes: Bool) throws -> [ContactsFullCard] {
-        let notes = includeNotes && hasNotesEntitlement()
-        return try withStore { store in
-            let memberships = try groupMemberships(in: store)
-            let request = CNContactFetchRequest(keysToFetch: Self.fullKeys(includeNotes: notes))
-            var cards: [ContactsFullCard] = []
-            try store.enumerateContacts(with: request) { contact, _ in
-                let groups = memberships[contact.identifier, default: []].sorted()
-                cards.append(fullCard(contact, groups: groups, includeNotes: notes))
+    public func fetchContact(id: String, includeExtended: Bool, includeNotes: Bool) throws -> ContactsFullCard? {
+        guard includeExtended else {
+            // Summary reads fetch only the compact keys and skip the group scan.
+            return try withStore(id: id) { store in
+                try nativeContact(id: id, keys: LiveContactStore.compactKeys, in: store).map(summaryCard)
             }
-            return cards
         }
-    }
-
-    public func fetchContact(id: String, includeNotes: Bool) throws -> ContactsFullCard? {
         let notes = includeNotes && hasNotesEntitlement()
         return try withStore(id: id) { store in
             let keys = Self.fullKeys(includeNotes: notes)
@@ -51,12 +39,6 @@ public struct LiveContactsRepository: ContactsRepository {
             let memberships = try groupMemberships(in: store)
             let groups = memberships[contact.identifier, default: []].sorted()
             return fullCard(contact, groups: groups, includeNotes: notes)
-        }
-    }
-
-    public func contactExists(id: String) throws -> Bool {
-        try withStore(id: id) { store in
-            try nativeContact(id: id, keys: [CNContactIdentifierKey as NSString], in: store) != nil
         }
     }
 
@@ -80,17 +62,41 @@ public struct LiveContactsRepository: ContactsRepository {
             let request = CNSaveRequest()
             request.add(contact, toContainerWithIdentifier: nil)
             try store.execute(request)
-            contactResolver.invalidate()
             return contact.identifier
         }
     }
 
-    public func updateContact(_ card: ContactsFullCard) throws {
-        try saveUpdate(card, replacing: nil)
-    }
-
     public func updateContact(_ card: ContactsFullCard, replacing previous: ContactsFullCard) throws {
-        try saveUpdate(card, replacing: previous)
+        let notes = card.note != previous.note
+        if notes && !hasNotesEntitlement() {
+            throw ContactsErrors.notesEntitlementRequired
+        }
+
+        try withStore(id: card.id) { store in
+            let keys = Self.fullKeys(includeNotes: notes)
+            guard let native = try nativeContact(id: card.id, keys: keys, in: store) else {
+                throw ContactsErrors.notFound(card.id)
+            }
+            let current = fullCard(native, groups: [], includeNotes: notes)
+            let changed = Set(card.changedFields(from: previous))
+            guard changed.isDisjoint(with: current.changedFields(from: previous)) else {
+                throw SmithError(
+                    code: "contact_changed",
+                    message: "A field being updated has changed since the Contact Card was read.",
+                    exitCode: .permissionOrGuardBlocked,
+                    remediation: "Read the Contact Card again before retrying."
+                )
+            }
+            guard !changed.isEmpty else { return }
+            let mutable = try mutableCopy(native)
+            try apply(card, to: mutable, changedFields: changed)
+            if notes {
+                mutable.note = card.note ?? ""
+            }
+            let request = CNSaveRequest()
+            request.update(mutable)
+            try store.execute(request)
+        }
     }
 
     public func deleteContact(id: String) throws {
@@ -101,7 +107,6 @@ public struct LiveContactsRepository: ContactsRepository {
             let request = CNSaveRequest()
             request.delete(try mutableCopy(contact))
             try store.execute(request)
-            contactResolver.invalidate()
         }
     }
 
@@ -128,42 +133,6 @@ public struct LiveContactsRepository: ContactsRepository {
         }
     }
 
-    private func saveUpdate(_ card: ContactsFullCard, replacing previous: ContactsFullCard?) throws {
-        let changesNote = card.note != previous?.note
-        let notes = changesNote && (card.note != nil || previous?.note != nil)
-        if notes && !hasNotesEntitlement() {
-            throw ContactsErrors.notesEntitlementRequired
-        }
-
-        try withStore(id: card.id) { store in
-            let keys = Self.fullKeys(includeNotes: notes)
-            guard let native = try nativeContact(id: card.id, keys: keys, in: store) else {
-                throw ContactsErrors.notFound(card.id)
-            }
-            let current = fullCard(native, groups: [], includeNotes: notes)
-            let baseline = previous ?? current
-            let changed = Set(card.changedFields(from: baseline))
-            guard changed.isDisjoint(with: current.changedFields(from: baseline)) else {
-                throw SmithError(
-                    code: "contact_changed",
-                    message: "A field being updated has changed since the Contact Card was read.",
-                    exitCode: .permissionOrGuardBlocked,
-                    remediation: "Read the Contact Card again before retrying."
-                )
-            }
-            guard !changed.isEmpty else { return }
-            let mutable = try mutableCopy(native)
-            try apply(card, to: mutable, changedFields: changed)
-            if notes {
-                mutable.note = card.note ?? ""
-            }
-            let request = CNSaveRequest()
-            request.update(mutable)
-            try store.execute(request)
-            contactResolver.invalidate()
-        }
-    }
-
     private func writableNotes(_ note: String?) throws -> Bool {
         guard note != nil else { return false }
         guard hasNotesEntitlement() else { throw ContactsErrors.notesEntitlementRequired }
@@ -177,10 +146,9 @@ public struct LiveContactsRepository: ContactsRepository {
         return mutable
     }
 
+    // `ContactsService` gates every call on permission; a denial raised mid-call is translated below.
     private func withStore<Value>(id: String? = nil, _ operation: (CNContactStore) throws -> Value) throws -> Value {
-        let status = authorizationStatus()
-        guard status == .granted else { throw ContactsErrors.permissionRequired(status) }
-        return try translatingStoreErrors(id: id) { try operation(CNContactStore()) }
+        try translatingStoreErrors(id: id) { try operation(CNContactStore()) }
     }
 
     private func translatingStoreErrors<Value>(id: String? = nil, _ operation: () throws -> Value) throws -> Value {
@@ -202,7 +170,7 @@ public struct LiveContactsRepository: ContactsRepository {
                     exitCode: .permissionOrGuardBlocked
                 )
             case .validationMultipleErrors, .validationTypeMismatch, .validationConfigurationError:
-                throw ContactsErrors.usage("Apple Contacts rejected one or more Contact Card values.")
+                throw Self.validationFailure(error)
             default:
                 throw Self.storeError
             }
@@ -211,6 +179,24 @@ public struct LiveContactsRepository: ContactsRepository {
         } catch {
             throw Self.storeError
         }
+    }
+
+    /// Contact Card fields a validation error may name; any other key path is left out of the message.
+    private static let reportableKeyPaths: Set<String> = [
+        CNContactGivenNameKey, CNContactFamilyNameKey, CNContactMiddleNameKey, CNContactNicknameKey,
+        CNContactOrganizationNameKey, CNContactDepartmentNameKey, CNContactJobTitleKey, CNContactBirthdayKey,
+        CNContactPhoneNumbersKey, CNContactEmailAddressesKey, CNContactUrlAddressesKey,
+        CNContactPostalAddressesKey, CNContactNoteKey
+    ]
+
+    /// Names the failing fields from the top-level and nested validation errors, never their values.
+    static func validationFailure(_ error: CNError) -> SmithError {
+        let children = error.userInfo[CNErrorUserInfoValidationErrorsKey] as? [NSError] ?? []
+        let keyPaths = (error.userInfo[CNErrorUserInfoKeyPathsKey] as? [String] ?? [])
+            + children.flatMap { $0.userInfo[CNErrorUserInfoKeyPathsKey] as? [String] ?? [] }
+        let fields = Set(keyPaths).intersection(reportableKeyPaths).sorted()
+        let message = "Apple Contacts rejected one or more Contact Card values"
+        return ContactsErrors.usage(fields.isEmpty ? "\(message)." : "\(message): \(fields.joined(separator: ", ")).")
     }
 
     private static func isMissing(_ code: CNError.Code) -> Bool {

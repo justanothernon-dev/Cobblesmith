@@ -7,13 +7,8 @@ public struct ContactsService: Sendable {
     let repository: any ContactsRepository
     private let contactResolver: ContactResolver
 
-    public init(
-        repository: (any ContactsRepository)? = nil,
-        contactResolver: ContactResolver? = nil,
-        defaultRegion: String = "US"
-    ) {
-        let resolver = contactResolver ?? (repository as? LiveContactsRepository)?.contactResolver
-            ?? ContactResolver(defaultRegion: defaultRegion)
+    public init(repository: (any ContactsRepository)? = nil, contactResolver: ContactResolver? = nil) {
+        let resolver = contactResolver ?? ContactResolver()
         self.repository = repository ?? LiveContactsRepository(contactResolver: resolver)
         self.contactResolver = resolver
     }
@@ -51,8 +46,9 @@ public struct ContactsService: Sendable {
 
     public func get(id: String, view: OutputView = .full) throws -> SmithPage<ContactsOutcomeExtras, ContactsFullCard> {
         try requirePermission()
-        let card = try existingCard(id: id, includeNotes: view == .full)
-        return output(view == .full ? card : card.summary)
+        let full = view == .full
+        let card = try existingCard(id: id, includeExtended: full, includeNotes: full)
+        return output(full ? card : card.summary)
     }
 
     public func duplicates() throws -> SmithPage<ContactsOutcomeExtras, ContactsDuplicateGroup> {
@@ -81,9 +77,11 @@ public struct ContactsService: Sendable {
         guard status == .granted else { throw ContactsErrors.permissionRequired(status) }
     }
 
-    func existingCard(id: String, includeNotes: Bool = true) throws -> ContactsFullCard {
+    func existingCard(id: String, includeExtended: Bool = true, includeNotes: Bool = true) throws -> ContactsFullCard {
         let includeNotes = includeNotes && repository.hasNotesEntitlement()
-        guard var card = try repository.fetchContact(id: id, includeNotes: includeNotes) else {
+        guard var card = try repository.fetchContact(
+            id: id, includeExtended: includeExtended, includeNotes: includeNotes
+        ) else {
             throw ContactsErrors.notFound(id)
         }
         card.phones = normalizedPhones(card.phones)
@@ -93,15 +91,13 @@ public struct ContactsService: Sendable {
         return card
     }
 
-    func output<Item>(_ result: Item, dryRun: Bool = false) -> SmithPage<ContactsOutcomeExtras, Item> {
-        SmithPage(outcome: SmithOutcome(dryRun: dryRun), extras: ContactsOutcomeExtras(), results: [result])
+    func output<Item>(_ result: Item) -> SmithPage<ContactsOutcomeExtras, Item> {
+        SmithPage(extras: ContactsOutcomeExtras(), results: [result])
     }
 
+    /// The single owner of warm-cache invalidation, called once after every saved create, update, or delete.
     func invalidateAfterWrite() {
-        // The live repository invalidates its own resolver immediately after saving.
-        if (repository as? LiveContactsRepository)?.contactResolver !== contactResolver {
-            contactResolver.invalidate()
-        }
+        contactResolver.invalidate()
     }
 
     func normalize(_ handle: String) -> String {
