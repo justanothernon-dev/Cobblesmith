@@ -1,5 +1,5 @@
+import CNotesScriptingBridge
 import Foundation
-import SmithCore
 
 /// Structured error raised by `CNotesScriptingBridge` or test-double bridge implementations.
 public struct NotesBridgeError: Error, Sendable, Equatable {
@@ -18,44 +18,45 @@ public struct NotesBridgeError: Error, Sendable, Equatable {
     }
 }
 
-/// Objective-C `ScriptingBridge` seam targeting exact `x-coredata://` object identifiers in `Notes.app`.
-public protocol NotesBridgeControlling: Sendable {
-    func createNote(containerCoreDataID: String, isFolder: Bool, htmlBody: String) throws -> String
-    func updateNote(noteCoreDataID: String, newTitle: String?, htmlBody: String?) throws
-    func moveNote(noteCoreDataID: String, destinationFolderCoreDataID: String) throws
-    func trashNote(noteCoreDataID: String) throws
-    func createFolder(parentCoreDataID: String, parentIsFolder: Bool, name: String) throws -> String
-    func renameFolder(folderCoreDataID: String, newName: String) throws
-    func trashFolder(folderCoreDataID: String) throws
+/// Apple Event seam targeting exact `x-coredata://` object identifiers in `Notes.app`.
+protocol NotesBridgeSending: Sendable {
+    /// Executes one Apple Event mutation and returns the created or mutated object's Core Data ID.
+    func send(_ mutation: NotesPreparedWrite.Mutation) throws -> String
 }
 
-/// Pre-lane background launcher ensuring `Notes.app` is running (`activates = false`), Automation is permitted,
-/// and `NoteStore.sqlite-shm` is open before a write enters the `notes` **Write Lane**.
-public protocol NotesAppLaunching: Sendable {
-    func ensureReadyForWrite(storeRootURL: URL, environment: any SystemEnvironment) async throws
-    func launchHiddenForAuthorization() throws
-}
-
-/// Deterministic clock and sleep seam for bounded WAL readback polling tests.
-public protocol NotesClock: Sendable {
-    func nowMilliseconds() -> Int
-    func sleep(milliseconds: Int) async throws
-}
-
-/// Default production clock backed by `ContinuousClock` and `Task.sleep`.
-public struct LiveNotesClock: NotesClock {
-    private let epoch = ContinuousClock.now
-
-    public init() {}
-
-    public func nowMilliseconds() -> Int {
-        let elapsed = epoch.duration(to: ContinuousClock.now)
-        let components = elapsed.components
-        return Int(components.seconds * 1_000 + components.attoseconds / 1_000_000_000_000_000)
+/// Production sender calling the `CNSB*` Objective-C bridge functions directly.
+struct LiveNotesBridgeSender: NotesBridgeSending {
+    func send(_ mutation: NotesPreparedWrite.Mutation) throws -> String {
+        switch mutation {
+        case let .create(parent, html):
+            return try call { CNSBCreateNote(parent.coreID, parent.folder != nil, html, &$0, &$1) }
+        case let .update(key, title, html):
+            return try confirm(key) { CNSBUpdateNote(key, title, html, &$0, &$1) }
+        case let .move(key, destination):
+            return try confirm(key) { CNSBMoveNote(key, destination, &$0, &$1) }
+        case let .trash(key):
+            return try confirm(key) { CNSBTrashNote(key, &$0, &$1) }
+        case let .createFolder(parent, name):
+            return try call { CNSBCreateFolder(parent.coreID, parent.folder != nil, name, &$0, &$1) }
+        case let .renameFolder(key, name):
+            return try confirm(key) { CNSBRenameFolder(key, name, &$0, &$1) }
+        case let .trashFolder(key):
+            return try confirm(key) { CNSBTrashFolder(key, &$0, &$1) }
+        }
     }
 
-    public func sleep(milliseconds: Int) async throws {
-        guard milliseconds > 0 else { return }
-        try await Task.sleep(for: .milliseconds(milliseconds))
+    private func confirm(_ key: String, _ body: (inout Int, inout NSError?) -> Bool) throws -> String {
+        try call { body(&$0, &$1) ? key : nil }
+    }
+
+    private func call(_ body: (inout Int, inout NSError?) -> String?) throws -> String {
+        var status = 0
+        var error: NSError?
+        guard let result = body(&status, &error), error == nil else {
+            throw NotesBridgeError(appleEventStatus: status == 0 ? nil : status,
+                                   message: error?.localizedDescription ?? "Notes did not confirm the Apple Event.",
+                                   mutationAcknowledged: error?.domain == "CNotesScriptingBridge.inserted")
+        }
+        return result
     }
 }
