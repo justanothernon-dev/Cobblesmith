@@ -25,6 +25,8 @@ id CRKExecuteWithExceptionFirewall(NSError **outError, id (^body)(CRKErrorOut)) 
     @autoreleasepool {
         @try {
             result = body(&error);
+        } @catch (CRKOperationFailure *failure) {
+            error = failure.userInfo[NSUnderlyingErrorKey];
         } @catch (NSException *exception) {
             error = CRKMakeError(CRKErrorObjCException, [NSString stringWithFormat:@"%@: %@",
                                  exception.name, exception.reason ?: @"Unknown reason"]);
@@ -78,187 +80,230 @@ BOOL CRKVerifySignature(NSString *className, NSString *name, BOOL classMethod,
     return valid;
 }
 
-BOOL CRKVerifyForwardedSetter(id receiver, SEL selector, CRKErrorOut error) {
-    NSMethodSignature *signature = [receiver methodSignatureForSelector:selector];
-    if (!signature) {
-        CRKFail(error, CRKErrorSelectorUnavailable, NSStringFromSelector(selector));
-        return NO;
-    }
-    if (signature.numberOfArguments != 3 || signature.methodReturnType[0] != 'v'
-        || [signature getArgumentTypeAtIndex:2][0] != '@') {
-        CRKFail(error, CRKErrorSignatureMismatch, NSStringFromSelector(selector));
-        return NO;
-    }
-    return YES;
-}
-
-// The table describes metadata only. Each capability requires every listed signature.
+// Doctor inspects class metadata without opening a store.
 typedef struct {
-    CRKCapabilityMask mask;
     NSString * __unsafe_unretained capability;
     NSString * __unsafe_unretained className;
     NSString * __unsafe_unretained selector;
     const char *result;
     const char *arguments;
     BOOL classMethod;
+    // Nested value readers keep their doctor feature name and share the pre-save check.
+    BOOL usedByReadbackHelper;
 } CRKProbeEntry;
 
 static const CRKProbeEntry probes[] = {
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMStore", @"init", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMStore", @"fetchAccountsWithError:", "@", "^", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMStore", @"fetchListWithObjectID:error:", "@", "@^", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMStore", @"fetchReminderWithObjectID:error:", "@", "@^", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAccount", @"fetchListsAndSublistsWithError:", "@", "^", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAccount", @"remObjectID", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAccount", @"capabilities", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAccountCapabilities", @"supportsMoveAcrossSharedLists", @encode(BOOL), "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAccount", @"storage", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAccountStorage", @"name", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMObjectID", @"objectIDWithURL:", "@", "@", YES},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMObjectID", @"uuid", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMList", @"storage", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMList", @"remObjectID", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMList", @"isShared", @encode(BOOL), "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMList", @"isSharedToMe", @encode(BOOL), "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMList", @"isPinned", @encode(BOOL), "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListStorage", @"isGroup", @encode(BOOL), "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListStorage", @"name", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListStorage", @"externalIdentifier", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListStorage", @"parentListID", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListStorage", @"badgeEmblem", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListStorage", @"color", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMColor", @"ckSymbolicColorName", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMSaveRequest", @"initWithStore:", "@", "@", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMSaveRequest", @"saveSynchronouslyWithError:", @encode(BOOL), "^", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMStore", @"fetchListSectionsWithListObjectID:error:", "@", "@^", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListSection", @"remObjectID", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListSection", @"storage", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListSectionStorage", @"displayName", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListSectionStorage", @"creationDate", "@", "", NO},
-    {CRKCapabilitySections, @"sections", @"REMListSectionStorage", @"setDisplayName:", "v", "@", NO},
-    {CRKCapabilitySections, @"sections", @"REMListSectionChangeItem", @"storage", "@", "", NO},
-    {CRKCapabilitySections, @"sections", @"REMListSectionStorage", @"remObjectID", "@", "", NO},
-    {CRKCapabilitySections, @"sections", @"REMListSectionChangeItem", @"removeFromList", "v", "", NO},
-    {CRKCapabilitySections, @"sections", @"REMSaveRequest", @"updateList:", "@", "@", NO},
-    {CRKCapabilitySections, @"sections", @"REMListChangeItem", @"sectionsContextChangeItem", "@", "", NO},
-    {CRKCapabilitySections, @"sections", @"REMSaveRequest", @"addListSectionWithDisplayName:toListSectionContextChangeItem:", "@", "@@", NO},
-    {CRKCapabilitySections, @"sections", @"REMSaveRequest", @"updateListSection:", "@", "@", NO},
-    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMAccountChangeItem", @"groupContext", "@", "", NO},
-    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMAccountGroupContextChangeItem", @"accountChangeItem", "@", "", NO},
-    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMSaveRequest", @"addGroupWithName:toAccountGroupContextChangeItem:", "@", "@@", NO},
-    {CRKCapabilitySectionMembership, @"section_membership", @"REMListSectionContextChangeItem", @"setUnsavedMembershipsOfRemindersInSections:", "v", "@", NO},
-    {CRKCapabilitySubtasks, @"subtasks", @"REMReminderChangeItem", @"subtaskContext", "@", "", NO},
-    {CRKCapabilitySubtasks, @"subtasks", @"REMReminderSubtaskContextChangeItem", @"addReminderChangeItem:", "v", "@", NO},
-    {CRKCapabilitySubtasks, @"subtasks", @"REMSaveRequest", @"addReminderWithTitle:toReminderSubtaskContextChangeItem:", "@", "@@", NO},
-    {CRKCapabilityHashtags, @"hashtags", @"REMReminderChangeItem", @"hashtagContext", "@", "", NO},
-    {CRKCapabilityHashtags, @"hashtags", @"REMReminderHashtagContextChangeItem", @"addHashtagWithType:name:", "@", "q@", NO},
-    {CRKCapabilityHashtags, @"hashtags", @"REMReminderHashtagContextChangeItem", @"removeHashtag:", "v", "@", NO},
-    {CRKCapabilityFlagged, @"flagged", @"REMReminderChangeItem", @"flaggedContext", "@", "", NO},
-    {CRKCapabilityFlagged, @"flagged", @"REMReminderFlaggedContextChangeItem", @"setFlagged:", "v", "q", NO},
-    {CRKCapabilityRichURLs, @"rich_urls", @"REMReminderChangeItem", @"attachmentContext", "@", "", NO},
-    {CRKCapabilityRichURLs, @"rich_urls", @"REMReminderAttachmentContextChangeItem", @"addURLAttachmentWithURL:", "@", "@", NO},
-    {CRKCapabilityListReparent, @"list_reparent", @"REMListChangeItem", @"addReminderChangeItem:", "v", "@", NO},
-    {CRKCapabilityEarlyReminders, @"early_reminders", @"REMReminderChangeItem", @"dueDateDeltaAlertContext", "@", "", NO},
-    {CRKCapabilityAssignments, @"assignments", @"REMReminderChangeItem", @"assignmentContext", "@", "", NO},
-    {CRKCapabilityAssignments, @"assignments", @"REMReminderAssignmentContextChangeItem", @"addAssignmentWithAssigneeID:originatorID:status:", "@", "@@q", NO},
-    {CRKCapabilityUrgentAlarms, @"urgent_alarms", @"REMReminderChangeItem", @"urgentAlarmContext", "@", "", NO},
-    {CRKCapabilityUrgentAlarms, @"urgent_alarms", @"REMReminderUrgentAlarmContextChangeItem", @"setIsUrgentStateEnabledForCurrentUser:", "v", @encode(BOOL), NO},
-    {CRKCapabilitySmartLists, @"smart_lists", @"REMStore", @"fetchCustomSmartListWithObjectID:error:", "@", "@^", NO},
-    {CRKCapabilitySmartLists, @"smart_lists", @"REMSmartListChangeItem", @"updateManualOrdering:", "v", "@", NO},
-    {CRKCapabilityTemplates, @"templates", @"REMStore", @"fetchTemplateWithObjectID:error:", "@", "@^", NO},
-    {CRKCapabilityTemplates, @"templates", @"REMTemplate", @"remObjectID", "@", "", NO},
-    {CRKCapabilityTemplates, @"templates", @"REMSaveRequest", @"updateTemplate:", "@", "@", NO},
-    {CRKCapabilityRecentlyDeleted, @"recently_deleted", @"REMStore", @"resultFromPerformingSwiftInvocation:parametersData:storages:error:", "@", "@@@^", NO},
-    {CRKCapabilityRecentlyDeleted, @"recently_deleted", @"REMStore", @"fetchReminderIncludingMarkedForDeleteWithObjectID:error:", "@", "@^", NO},
-    {CRKCapabilityRecentlyDeleted, @"recently_deleted", @"REMStore", @"fetchListIncludingMarkedForDeleteWithObjectID:error:", "@", "@^", NO},
-    {CRKCapabilityRecentlyDeleted, @"recently_deleted", @"REMAccountCapabilities", @"supportsRecentlyDeletedList", @encode(BOOL), "", NO},
-    {CRKCapabilityRecentlyDeleted, @"recently_deleted", @"REMListChangeItem", @"undeleteRemindersWithoutUndoWithIDs:", "v", "@", NO},
-    {CRKCapabilityRecentlyDeleted, @"recently_deleted", @"REMReminderStorage", @"setListID:", "v", "@", NO},
-    {CRKCapabilityMessagingTriggers, @"messaging_triggers", @"REMReminderStorage", @"setContactHandles:", "v", "@", NO},
-    {CRKCapabilityMessagingTriggers, @"messaging_triggers", @"REMContactRepresentation", @"initWithPhones:emails:", "@", "@@", NO},
-    {CRKCapabilityImageAttachments, @"image_attachments", @"REMReminderAttachmentContextChangeItem", @"addImageAttachmentWithData:uti:width:height:", "@", "@@QQ", NO},
-    {CRKCapabilityManualOrdering, @"manual_ordering", @"REMList", @"reminderIDsOrdering", "@", "", NO},
-    {CRKCapabilityManualOrdering, @"manual_ordering", @"REMList", @"fetchRemindersWithError:", "@", "^", NO},
-    {CRKCapabilityManualOrdering, @"manual_ordering", @"REMListChangeItem", @"insertReminderChangeItem:beforeReminderChangeItem:", "v", "@@", NO},
-    {CRKCapabilityManualOrdering, @"manual_ordering", @"REMListChangeItem", @"insertReminderChangeItem:afterReminderChangeItem:", "v", "@@", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListSectionsDataView", @"initWithStore:", "@", "@", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMListSectionsDataView", @"fetchListSectionWithReminderID:error:", "@", "@^", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMSaveRequest", @"updateReminder:", "@", "@", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMStore", @"fetchReminderWithDACalendarItemUniqueIdentifier:inList:error:", "@", "@@^", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"titleAsString", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"storage", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"remObjectID", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"store", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"attachmentContext", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"hashtagContext", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"dueDateDeltaAlertContext", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminder", @"subtaskContext", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"notesAsString", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"dueDateComponents", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"completionDate", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"isCompleted", @encode(BOOL), "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"priority", "Q", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"flagged", "q", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"daCalendarItemUniqueIdentifier", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"listID", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"parentReminderID", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"contactHandles", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMContactRepresentation", @"phones", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMContactRepresentation", @"emails", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"currentAssignment", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMAssignment", @"assigneeID", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderAttachmentContext", @"imageAttachments", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderAttachmentContext", @"fileAttachments", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderAttachmentContext", @"urlAttachments", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMURLAttachment", @"url", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderSubtaskContext", @"fetchRemindersForMovingWithError:", "@", "^", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderSubtaskContext", @"fetchObjectIDsOfCompletedSubtasksWithError:", "@", "^", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderDueDateDeltaAlertContext", @"fetchedCurrentDueDateDeltaAlert", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderDueDateDeltaAlertContext", @"dueDateDeltaAlerts", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderStorage", @"fetchedDueDateDeltaAlerts", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMDueDateDeltaAlert", @"dueDateDelta", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMDueDateDeltaInterval", @"unit", "q", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMDueDateDeltaInterval", @"count", "q", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMReminderHashtagContext", @"hashtags", "@", "", NO},
-    {CRKCapabilityCoreStoreReads, @"core_reads", @"REMHashtag", @"name", "@", "", NO},
-    {CRKCapabilitySections, @"sections", @"REMListSectionContextChangeItem", @"setShouldUpdateSectionsOrdering:", "v", @encode(BOOL), NO},
-    {CRKCapabilitySections, @"sections", @"REMListSectionContextChangeItem", @"setUnsavedSectionIDsOrdering:", "v", "@", NO},
-    {CRKCapabilitySectionMembership, @"section_membership", @"REMMembership", @"initWithMemberIdentifier:groupIdentifier:isObsolete:modifiedOn:", "@", "@@B@", NO},
-    {CRKCapabilitySectionMembership, @"section_membership", @"REMMemberships", @"initWithMemberships:", "@", "@", NO},
-    {CRKCapabilitySubtasks, @"subtasks", @"REMReminderSubtaskContextChangeItem", @"insertReminderChangeItem:afterReminderChangeItem:", "v", "@@", NO},
-    {CRKCapabilitySubtasks, @"subtasks", @"REMReminderChangeItem", @"removeFromParentReminder", "v", "", NO},
-    {CRKCapabilitySubtasks, @"subtasks", @"REMReminderChangeItem", @"setNotesAsString:", "v", "@", NO},
-    {CRKCapabilitySubtasks, @"subtasks", @"REMReminderChangeItem", @"setDueDateComponents:", "v", "@", NO},
-    {CRKCapabilitySubtasks, @"subtasks", @"REMReminderStorage", @"setPriority:", "v", "Q", NO},
-    {CRKCapabilityHashtags, @"hashtags", @"REMReminderHashtagContextChangeItem", @"removeAllHashtags", "v", "", NO},
-    {CRKCapabilityRichURLs, @"rich_urls", @"REMReminderAttachmentContextChangeItem", @"removeURLAttachments", "v", "", NO},
-    {CRKCapabilityEarlyReminders, @"early_reminders", @"REMDueDateDeltaInterval", @"initWithUnit:count:", "@", "qq", NO},
-    {CRKCapabilityEarlyReminders, @"early_reminders", @"REMReminderDueDateDeltaAlertContextChangeItem", @"addDueDateDeltaAlertWithDueDateDelta:", "@", "@", NO},
-    {CRKCapabilityEarlyReminders, @"early_reminders", @"REMReminderDueDateDeltaAlertContextChangeItem", @"removeAllFetchedDueDateDeltaAlerts", "v", "", NO},
-    {CRKCapabilityAssignments, @"assignments", @"REMReminderAssignmentContextChangeItem", @"removeAllAssignments", "v", "", NO},
-    {CRKCapabilityAssignments, @"assignments", @"REMListShareeContext", @"sharees", "@", "", NO},
-    {CRKCapabilityListReparent, @"list_reparent", @"REMSaveRequest", @"_copyReminder:toListChangeItem:", "@", "@@", NO},
-    {CRKCapabilityListReparent, @"list_reparent", @"REMSaveRequest", @"_copyReminder:toReminderSubtaskContextChangeItem:", "@", "@@", NO},
-    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMListAppearanceContextChangeItem", @"setBadge:", "v", "@", NO},
-    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMListBadge", @"initWithEmoji:", "@", "@", NO},
-    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMListBadge", @"initWithEmblem:", "@", "@", NO},
-    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMColor", @"initWithDASymbolicColorName:daHexString:ckSymbolicColorName:", "@", "@@@", NO},
-    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMListChangeItem", @"setIsPinned:", "v", @encode(BOOL), NO},
-    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMListChangeItem", @"sublistContext", "@", "", NO},
-    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMListChangeItem", @"setParentSubContainerID:", "v", "@", NO},
-    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMListSublistContext", @"fetchListsWithError:", "@", "^", NO},
-    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMStore", @"fetchDefaultAccountWithError:", "@", "^", NO},
-    {CRKCapabilityListsAndGroups, @"lists_and_groups", @"REMAccountGroupContext", @"fetchGroupsWithError:", "@", "^", NO},
-    {CRKCapabilitySmartLists, @"smart_lists", @"REMStore", @"fetchCustomSmartListsWithError:", "@", "^", NO},
-    {CRKCapabilitySmartLists, @"smart_lists", @"REMSaveRequest", @"addCustomSmartListWithName:toAccountChangeItem:smartListObjectID:", "@", "@@@", NO},
-    {CRKCapabilitySmartLists, @"smart_lists", @"REMSaveRequest", @"updateSmartList:", "@", "@", NO},
-    {CRKCapabilitySmartLists, @"smart_lists", @"REMSmartListStorage", @"setFilterData:", "v", "@", NO},
-    {CRKCapabilitySmartLists, @"smart_lists", @"REMSmartListChangeItem", @"setIsPinned:", "v", @encode(BOOL), NO},
-    {CRKCapabilityTemplates, @"templates", @"REMAccountTemplatesContext", @"fetchTemplatesWithError:", "@", "^", NO},
-    {CRKCapabilityTemplates, @"templates", @"REMTemplateConfiguration", @"initWithSourceListID:shouldSaveCompleted:", "@", "@B", NO},
-    {CRKCapabilityTemplates, @"templates", @"REMSaveRequest", @"addTemplateWithName:configuration:toAccountChangeItem:", "@", "@@@", NO},
-    {CRKCapabilityTemplates, @"templates", @"REMSaveRequest", @"addListUsingTemplate:toAccountChangeItem:", "@", "@@", NO},
-    {CRKCapabilityTemplates, @"templates", @"REMTemplateChangeItem", @"removeFromParentAccount", "v", "", NO},
+    {@"core_reads", @"REMStore", @"init", "@", "", NO},
+    {@"core_reads", @"REMStore", @"fetchAccountsWithError:", "@", "^", NO},
+    {@"core_reads", @"REMStore", @"fetchListWithObjectID:error:", "@", "@^", NO},
+    {@"core_reads", @"REMStore", @"fetchReminderWithObjectID:error:", "@", "@^", NO, YES},
+    {@"core_reads", @"REMAccount", @"fetchListsAndSublistsWithError:", "@", "^", NO},
+    {@"core_reads", @"REMAccount", @"remObjectID", "@", "", NO},
+    {@"core_reads", @"REMAccount", @"capabilities", "@", "", NO},
+    {@"core_reads", @"REMAccountCapabilities", @"supportsMoveAcrossSharedLists", @encode(BOOL), "", NO},
+    {@"core_reads", @"REMAccount", @"storage", "@", "", NO},
+    {@"core_reads", @"REMAccountStorage", @"name", "@", "", NO},
+    {@"core_reads", @"REMObjectID", @"objectIDWithURL:", "@", "@", YES, YES},
+    {@"core_reads", @"REMObjectID", @"uuid", "@", "", NO, YES},
+    {@"core_reads", @"REMList", @"storage", "@", "", NO},
+    {@"core_reads", @"REMList", @"remObjectID", "@", "", NO},
+    {@"core_reads", @"REMList", @"isShared", @encode(BOOL), "", NO},
+    {@"core_reads", @"REMList", @"isSharedToMe", @encode(BOOL), "", NO},
+    {@"core_reads", @"REMList", @"isPinned", @encode(BOOL), "", NO},
+    {@"core_reads", @"REMListStorage", @"isGroup", @encode(BOOL), "", NO},
+    {@"core_reads", @"REMListStorage", @"name", "@", "", NO},
+    {@"core_reads", @"REMListStorage", @"parentListID", "@", "", NO},
+    {@"core_reads", @"REMListStorage", @"badgeEmblem", "@", "", NO},
+    {@"core_reads", @"REMListStorage", @"color", "@", "", NO},
+    {@"core_reads", @"REMColor", @"ckSymbolicColorName", "@", "", NO},
+    {@"core_reads", @"REMSaveRequest", @"initWithStore:", "@", "@", NO},
+    {@"core_reads", @"REMSaveRequest", @"saveSynchronouslyWithError:", @encode(BOOL), "^", NO},
+    {@"core_reads", @"REMStore", @"fetchListSectionsWithListObjectID:error:", "@", "@^", NO},
+    {@"sections", @"REMListSection", @"remObjectID", "@", "", NO, YES},
+    {@"sections", @"REMListSection", @"storage", "@", "", NO, YES},
+    {@"sections", @"REMListSectionStorage", @"displayName", "@", "", NO, YES},
+    {@"sections", @"REMListSectionStorage", @"setDisplayName:", "v", "@", NO},
+    {@"sections", @"REMListSectionChangeItem", @"storage", "@", "", NO},
+    {@"sections", @"REMListSectionStorage", @"remObjectID", "@", "", NO},
+    {@"sections", @"REMListSectionChangeItem", @"removeFromList", "v", "", NO},
+    {@"sections", @"REMSaveRequest", @"updateList:", "@", "@", NO},
+    {@"sections", @"REMListChangeItem", @"sectionsContextChangeItem", "@", "", NO},
+    {@"sections", @"REMSaveRequest", @"addListSectionWithDisplayName:toListSectionContextChangeItem:", "@", "@@", NO},
+    {@"sections", @"REMSaveRequest", @"updateListSection:", "@", "@", NO},
+    {@"lists_and_groups", @"REMAccountChangeItem", @"groupContext", "@", "", NO},
+    {@"lists_and_groups", @"REMAccountGroupContextChangeItem", @"accountChangeItem", "@", "", NO},
+    {@"lists_and_groups", @"REMSaveRequest", @"addGroupWithName:toAccountGroupContextChangeItem:", "@", "@@", NO},
+    {@"section_membership", @"REMListSectionContextChangeItem", @"setUnsavedMembershipsOfRemindersInSections:", "v", "@", NO},
+    {@"subtasks", @"REMReminderChangeItem", @"subtaskContext", "@", "", NO},
+    {@"subtasks", @"REMReminderSubtaskContextChangeItem", @"addReminderChangeItem:", "v", "@", NO},
+    {@"subtasks", @"REMSaveRequest", @"addReminderWithTitle:toReminderSubtaskContextChangeItem:", "@", "@@", NO},
+    {@"hashtags", @"REMReminderChangeItem", @"hashtagContext", "@", "", NO},
+    {@"hashtags", @"REMReminderHashtagContextChangeItem", @"addHashtagWithType:name:", "@", "q@", NO},
+    {@"hashtags", @"REMReminderHashtagContextChangeItem", @"removeHashtag:", "v", "@", NO},
+    {@"flagged", @"REMReminderChangeItem", @"flaggedContext", "@", "", NO},
+    {@"flagged", @"REMReminderFlaggedContextChangeItem", @"setFlagged:", "v", "q", NO},
+    {@"rich_urls", @"REMReminderChangeItem", @"attachmentContext", "@", "", NO},
+    {@"rich_urls", @"REMReminderAttachmentContextChangeItem", @"addURLAttachmentWithURL:", "@", "@", NO},
+    {@"list_reparent", @"REMListChangeItem", @"addReminderChangeItem:", "v", "@", NO},
+    {@"early_reminders", @"REMReminderChangeItem", @"dueDateDeltaAlertContext", "@", "", NO},
+    {@"assignments", @"REMReminderChangeItem", @"assignmentContext", "@", "", NO},
+    {@"assignments", @"REMReminderAssignmentContextChangeItem", @"addAssignmentWithAssigneeID:originatorID:status:", "@", "@@q", NO},
+    {@"urgent_alarms", @"REMReminderChangeItem", @"urgentAlarmContext", "@", "", NO},
+    {@"urgent_alarms", @"REMReminderUrgentAlarmContextChangeItem", @"setIsUrgentStateEnabledForCurrentUser:", "v", @encode(BOOL), NO},
+    {@"smart_lists", @"REMStore", @"fetchCustomSmartListWithObjectID:error:", "@", "@^", NO},
+    {@"smart_lists", @"REMSmartListChangeItem", @"updateManualOrdering:", "v", "@", NO},
+    {@"templates", @"REMStore", @"fetchTemplateWithObjectID:error:", "@", "@^", NO},
+    {@"templates", @"REMTemplate", @"remObjectID", "@", "", NO},
+    {@"templates", @"REMSaveRequest", @"updateTemplate:", "@", "@", NO},
+    {@"recently_deleted", @"REMStore", @"resultFromPerformingSwiftInvocation:parametersData:storages:error:", "@", "@@@^", NO},
+    {@"recently_deleted", @"REMStore", @"fetchReminderIncludingMarkedForDeleteWithObjectID:error:", "@", "@^", NO},
+    {@"recently_deleted", @"REMStore", @"fetchListIncludingMarkedForDeleteWithObjectID:error:", "@", "@^", NO},
+    {@"recently_deleted", @"REMAccountCapabilities", @"supportsRecentlyDeletedList", @encode(BOOL), "", NO},
+    {@"recently_deleted", @"REMListChangeItem", @"undeleteRemindersWithoutUndoWithIDs:", "v", "@", NO},
+    {@"recently_deleted", @"REMReminderStorage", @"setListID:", "v", "@", NO},
+    {@"messaging_triggers", @"REMReminderStorage", @"setContactHandles:", "v", "@", NO},
+    {@"messaging_triggers", @"REMContactRepresentation", @"initWithPhones:emails:", "@", "@@", NO},
+    {@"image_attachments", @"REMReminderAttachmentContextChangeItem", @"addImageAttachmentWithData:uti:width:height:", "@", "@@QQ", NO},
+    {@"manual_ordering", @"REMList", @"reminderIDsOrdering", "@", "", NO},
+    {@"manual_ordering", @"REMList", @"fetchRemindersWithError:", "@", "^", NO},
+    {@"manual_ordering", @"REMListChangeItem", @"insertReminderChangeItem:beforeReminderChangeItem:", "v", "@@", NO},
+    {@"manual_ordering", @"REMListChangeItem", @"insertReminderChangeItem:afterReminderChangeItem:", "v", "@@", NO},
+    {@"mutation_readback", @"REMListSectionsDataView", @"initWithStore:", "@", "@", NO},
+    {@"mutation_readback", @"REMListSectionsDataView", @"fetchListSectionWithReminderID:error:", "@", "@^", NO},
+    {@"core_reads", @"REMSaveRequest", @"updateReminder:", "@", "@", NO},
+    {@"mutation_readback", @"REMReminder", @"titleAsString", "@", "", NO},
+    {@"mutation_readback", @"REMReminder", @"storage", "@", "", NO},
+    {@"mutation_readback", @"REMReminder", @"remObjectID", "@", "", NO},
+    {@"core_reads", @"REMReminder", @"store", "@", "", NO, YES},
+    {@"mutation_readback", @"REMReminder", @"attachmentContext", "@", "", NO},
+    {@"mutation_readback", @"REMReminder", @"hashtagContext", "@", "", NO},
+    {@"mutation_readback", @"REMReminder", @"dueDateDeltaAlertContext", "@", "", NO},
+    {@"mutation_readback", @"REMReminder", @"subtaskContext", "@", "", NO},
+    {@"mutation_readback", @"REMReminderStorage", @"notesAsString", "@", "", NO},
+    {@"mutation_readback", @"REMReminderStorage", @"dueDateComponents", "@", "", NO},
+    {@"mutation_readback", @"REMReminderStorage", @"completionDate", "@", "", NO},
+    {@"mutation_readback", @"REMReminderStorage", @"isCompleted", @encode(BOOL), "", NO},
+    {@"mutation_readback", @"REMReminderStorage", @"priority", "Q", "", NO},
+    {@"mutation_readback", @"REMReminderStorage", @"flagged", "q", "", NO},
+    {@"mutation_readback", @"REMReminderStorage", @"listID", "@", "", NO},
+    {@"mutation_readback", @"REMReminderStorage", @"parentReminderID", "@", "", NO},
+    {@"mutation_readback", @"REMReminderStorage", @"contactHandles", "@", "", NO},
+    {@"messaging_triggers", @"REMContactRepresentation", @"phones", "@", "", NO, YES},
+    {@"messaging_triggers", @"REMContactRepresentation", @"emails", "@", "", NO, YES},
+    {@"mutation_readback", @"REMReminderStorage", @"currentAssignment", "@", "", NO},
+    {@"assignments", @"REMAssignment", @"assigneeID", "@", "", NO, YES},
+    {@"mutation_readback", @"REMReminderAttachmentContext", @"imageAttachments", "@", "", NO},
+    {@"mutation_readback", @"REMReminderAttachmentContext", @"fileAttachments", "@", "", NO},
+    {@"mutation_readback", @"REMReminderAttachmentContext", @"urlAttachments", "@", "", NO},
+    {@"rich_urls", @"REMURLAttachment", @"url", "@", "", NO, YES},
+    {@"mutation_readback", @"REMReminderSubtaskContext", @"fetchRemindersForMovingWithError:", "@", "^", NO},
+    {@"mutation_readback", @"REMReminderSubtaskContext", @"fetchObjectIDsOfCompletedSubtasksWithError:", "@", "^", NO},
+    {@"early_reminders", @"REMReminderDueDateDeltaAlertContext", @"fetchedCurrentDueDateDeltaAlert", "@", "", NO, YES},
+    {@"early_reminders", @"REMReminderDueDateDeltaAlertContext", @"dueDateDeltaAlerts", "@", "", NO, YES},
+    {@"early_reminders", @"REMReminderStorage", @"fetchedDueDateDeltaAlerts", "@", "", NO, YES},
+    {@"early_reminders", @"REMDueDateDeltaAlert", @"dueDateDelta", "@", "", NO, YES},
+    {@"early_reminders", @"REMDueDateDeltaInterval", @"unit", "q", "", NO, YES},
+    {@"early_reminders", @"REMDueDateDeltaInterval", @"count", "q", "", NO, YES},
+    {@"mutation_readback", @"REMReminderHashtagContext", @"hashtags", "@", "", NO},
+    {@"hashtags", @"REMHashtag", @"name", "@", "", NO, YES},
+    {@"sections", @"REMListSectionContextChangeItem", @"setShouldUpdateSectionsOrdering:", "v", @encode(BOOL), NO},
+    {@"sections", @"REMListSectionContextChangeItem", @"setUnsavedSectionIDsOrdering:", "v", "@", NO},
+    {@"section_membership", @"REMMembership", @"initWithMemberIdentifier:groupIdentifier:isObsolete:modifiedOn:", "@", "@@B@", NO},
+    {@"section_membership", @"REMMemberships", @"initWithMemberships:", "@", "@", NO},
+    {@"subtasks", @"REMReminderSubtaskContextChangeItem", @"insertReminderChangeItem:afterReminderChangeItem:", "v", "@@", NO},
+    {@"subtasks", @"REMReminderChangeItem", @"removeFromParentReminder", "v", "", NO},
+    {@"subtasks", @"REMReminderChangeItem", @"setNotesAsString:", "v", "@", NO},
+    {@"subtasks", @"REMReminderChangeItem", @"setDueDateComponents:", "v", "@", NO},
+    {@"subtasks", @"REMReminderStorage", @"setPriority:", "v", "Q", NO},
+    {@"hashtags", @"REMReminderHashtagContextChangeItem", @"removeAllHashtags", "v", "", NO},
+    {@"rich_urls", @"REMReminderAttachmentContextChangeItem", @"removeURLAttachments", "v", "", NO},
+    {@"early_reminders", @"REMDueDateDeltaInterval", @"initWithUnit:count:", "@", "qq", NO},
+    {@"early_reminders", @"REMReminderDueDateDeltaAlertContextChangeItem", @"addDueDateDeltaAlertWithDueDateDelta:", "@", "@", NO},
+    {@"early_reminders", @"REMReminderDueDateDeltaAlertContextChangeItem", @"removeAllFetchedDueDateDeltaAlerts", "v", "", NO},
+    {@"assignments", @"REMReminderAssignmentContextChangeItem", @"removeAllAssignments", "v", "", NO},
+    {@"assignments", @"REMListShareeContext", @"sharees", "@", "", NO},
+    {@"lists_and_groups", @"REMListAppearanceContextChangeItem", @"setBadge:", "v", "@", NO},
+    {@"lists_and_groups", @"REMListBadge", @"initWithEmoji:", "@", "@", NO},
+    {@"lists_and_groups", @"REMListBadge", @"initWithEmblem:", "@", "@", NO},
+    {@"lists_and_groups", @"REMColor", @"initWithDASymbolicColorName:daHexString:ckSymbolicColorName:", "@", "@@@", NO},
+    {@"lists_and_groups", @"REMListChangeItem", @"setIsPinned:", "v", @encode(BOOL), NO},
+    {@"lists_and_groups", @"REMListChangeItem", @"sublistContext", "@", "", NO},
+    {@"lists_and_groups", @"REMListChangeItem", @"setParentSubContainerID:", "v", "@", NO},
+    {@"lists_and_groups", @"REMListSublistContext", @"fetchListsWithError:", "@", "^", NO},
+    {@"lists_and_groups", @"REMStore", @"fetchDefaultAccountWithError:", "@", "^", NO},
+    {@"lists_and_groups", @"REMAccountGroupContext", @"fetchGroupsWithError:", "@", "^", NO},
+    {@"smart_lists", @"REMStore", @"fetchCustomSmartListsWithError:", "@", "^", NO},
+    {@"smart_lists", @"REMSaveRequest", @"addCustomSmartListWithName:toAccountChangeItem:smartListObjectID:", "@", "@@@", NO},
+    {@"smart_lists", @"REMSaveRequest", @"updateSmartList:", "@", "@", NO},
+    {@"smart_lists", @"REMSmartListStorage", @"setFilterData:", "v", "@", NO},
+    {@"smart_lists", @"REMSmartListChangeItem", @"setIsPinned:", "v", @encode(BOOL), NO},
+    {@"templates", @"REMAccountTemplatesContext", @"fetchTemplatesWithError:", "@", "^", NO},
+    {@"templates", @"REMTemplateConfiguration", @"initWithSourceListID:shouldSaveCompleted:", "@", "@B", NO},
+    {@"templates", @"REMSaveRequest", @"addTemplateWithName:configuration:toAccountChangeItem:", "@", "@@@", NO},
+    {@"templates", @"REMSaveRequest", @"addListUsingTemplate:toAccountChangeItem:", "@", "@@", NO},
+    {@"templates", @"REMTemplateChangeItem", @"removeFromParentAccount", "v", "", NO},
+    {@"core_reads", @"REMStore", @"fetchDefaultListWithError:", "@", "^", NO},
+    {@"core_reads", @"REMList", @"fetchRemindersAndSubtasksWithError:", "@", "^", NO},
+    {@"core_reads", @"REMList", @"fetchRemindersCountWithError:", "@", "^", NO},
+    {@"reminder_writes", @"REMSaveRequest", @"addReminderWithTitle:toListChangeItem:", "@", "@@", NO},
+    {@"reminder_writes", @"REMSaveRequest", @"setCloneCompletedRecurrentRemindersAtSave:", "v", "B", NO},
+    {@"reminder_writes", @"REMReminderChangeItem", @"setTitleAsString:", "v", "@", NO},
+    {@"reminder_writes", @"REMReminderStorage", @"setStartDateComponents:", "v", "@", NO},
+    {@"reminder_writes", @"REMReminderChangeItem", @"setCompleted:", "v", "B", NO},
+    {@"reminder_writes", @"REMReminderChangeItem", @"removeFromList", "v", "", NO},
+    {@"reminder_writes", @"REMReminderChangeItem", @"storage", "@", "", NO},
+    {@"hashtags", @"REMReminderHashtagContextChangeItem", @"hashtags", "@", "", NO},
+    {@"lists_and_groups", @"REMListChangeItem", @"removeFromParent", "v", "", NO},
+    {@"lists_and_groups", @"REMListChangeItem", @"storage", "@", "", NO},
+    {@"lists_and_groups", @"REMListStorage", @"setName:", "v", "@", NO},
+    {@"alarms", @"REMReminderChangeItem", @"addAlarmWithTrigger:", "@", "@", NO},
+    {@"alarms", @"REMReminderChangeItem", @"removeAllAlarms", "v", "", NO},
+    {@"alarms", @"REMAlarmDateTrigger", @"initWithDateComponents:", "@", "@", NO},
+    {@"alarms", @"REMAlarmTimeIntervalTrigger", @"initWithTimeInterval:", "@", "d", NO},
+    {@"alarms", @"REMAlarmLocationTrigger", @"initWithStructuredLocation:proximity:", "@", "@q", NO},
+    {@"alarms", @"REMStructuredLocation", @"initWithTitle:", "@", "@", NO},
+    {@"alarms", @"REMStructuredLocation", @"setLatitude:", "v", "d", NO},
+    {@"alarms", @"REMStructuredLocation", @"setLongitude:", "v", "d", NO},
+    {@"alarms", @"REMStructuredLocation", @"setRadius:", "v", "d", NO},
+    {@"recurrence", @"REMReminderChangeItem", @"removeAllRecurrenceRules", "v", "", NO},
+    {@"recurrence", @"REMReminderChangeItem", @"addRecurrenceRuleWithFrequency:interval:daysOfTheWeek:daysOfTheMonth:monthsOfTheYear:weeksOfTheYear:daysOfTheYear:setPositions:end:", "@", "qq@@@@@@@", NO},
+    {@"recurrence", @"REMRecurrenceDayOfWeek", @"dayOfWeek:weekNumber:", "@", "qq", YES},
+    {@"recurrence", @"REMRecurrenceEnd", @"recurrenceEndWithEndDate:", "@", "@", YES},
+    {@"recurrence", @"REMRecurrenceEnd", @"recurrenceEndWithOccurrenceCount:", "@", "Q", YES},
+    {@"mutation_readback", @"REMReminderStorage", @"startDateComponents", "@", "", NO},
+    {@"mutation_readback", @"REMReminderStorage", @"allDay", "B", "", NO},
+    {@"mutation_readback", @"REMReminderStorage", @"alarms", "@", "", NO},
+    {@"mutation_readback", @"REMReminderStorage", @"recurrenceRules", "@", "", NO},
+    {@"mutation_readback", @"REMAlarm", @"trigger", "@", "", NO},
+    {@"alarms", @"REMAlarmDateTrigger", @"dateComponents", "@", "", NO, YES},
+    {@"alarms", @"REMAlarmTimeIntervalTrigger", @"timeInterval", "d", "", NO, YES},
+    {@"alarms", @"REMAlarmLocationTrigger", @"structuredLocation", "@", "", NO, YES},
+    {@"alarms", @"REMAlarmLocationTrigger", @"proximity", "q", "", NO, YES},
+    {@"alarms", @"REMStructuredLocation", @"title", "@", "", NO, YES},
+    {@"alarms", @"REMStructuredLocation", @"latitude", "d", "", NO, YES},
+    {@"alarms", @"REMStructuredLocation", @"longitude", "d", "", NO, YES},
+    {@"alarms", @"REMStructuredLocation", @"radius", "d", "", NO, YES},
+    {@"recurrence", @"REMRecurrenceRule", @"frequency", "q", "", NO, YES},
+    {@"recurrence", @"REMRecurrenceRule", @"interval", "q", "", NO, YES},
+    {@"recurrence", @"REMRecurrenceRule", @"daysOfTheWeek", "@", "", NO, YES},
+    {@"recurrence", @"REMRecurrenceRule", @"daysOfTheMonth", "@", "", NO, YES},
+    {@"recurrence", @"REMRecurrenceRule", @"monthsOfTheYear", "@", "", NO, YES},
+    {@"recurrence", @"REMRecurrenceRule", @"setPositions", "@", "", NO, YES},
+    {@"recurrence", @"REMRecurrenceRule", @"recurrenceEnd", "@", "", NO, YES},
+    {@"recurrence", @"REMRecurrenceEnd", @"endDate", "@", "", NO, YES},
+    {@"recurrence", @"REMRecurrenceEnd", @"occurrenceCount", "Q", "", NO, YES},
+    {@"recurrence", @"REMRecurrenceDayOfWeek", @"dayOfTheWeek", "q", "", NO, YES},
+    {@"recurrence", @"REMRecurrenceDayOfWeek", @"weekNumber", "q", "", NO, YES},
+    {@"core_reads", @"REMStore", @"fetchReminderWithObjectID:fetchOptions:error:", "@", "@@^", NO, YES},
+    {@"early_reminders", @"REMReminderFetchOptions", @"fetchOptionsIncludingDueDateDeltaAlerts", "@", "", YES, YES},
+    {@"image_attachments", @"REMFileAttachment", @"fileURL", "@", "", NO, YES},
+    {@"early_reminders", @"REMReminderStorage", @"hasUnfetchedDueDateDeltaAlerts", "B", "", NO},
+    {@"urgent_alarms", @"REMReminderStorage", @"isUrgentStateEnabledForCurrentUser", "B", "", NO},
+    {@"image_attachments", @"REMFileAttachment", @"uti", "@", "", NO},
+    {@"image_attachments", @"REMFileAttachment", @"fileSize", "Q", "", NO},
+    {@"image_attachments", @"REMImageAttachment", @"width", "Q", "", NO},
+    {@"image_attachments", @"REMImageAttachment", @"height", "Q", "", NO},
+    {@"recently_deleted", @"REMObjectID", @"entityName", "@", "", NO},
 };
 
 static NSError *CRKProbeFailure(CRKProbeEntry entry) {
@@ -268,251 +313,47 @@ static NSError *CRKProbeFailure(CRKProbeEntry entry) {
     return failure;
 }
 
+NS_ASSUME_NONNULL_BEGIN
+
+@interface CRKSelectorProbeDTO ()
+@property (nonatomic, copy) NSString *capabilityName;
+@property (nonatomic, copy) NSString *className;
+@property (nonatomic, copy) NSString *selectorName;
+@property (nonatomic, assign) BOOL isClassMethod;
+@property (nonatomic, assign) BOOL available;
+@property (nonatomic, assign) BOOL optionalProbe;
+@end
+@implementation CRKSelectorProbeDTO
+@end
+@interface CRKRuntimeHealthDTO ()
+@property (nonatomic, assign) BOOL frameworkLoaded;
+@property (nonatomic, copy, nullable) NSString *frameworkPath;
+@property (nonatomic, copy) NSArray<CRKSelectorProbeDTO *> *probes;
+@end
+@implementation CRKRuntimeHealthDTO
+@end
+
+NS_ASSUME_NONNULL_END
+
 static CRKRuntimeHealthDTO *CRKHealth(BOOL loaded) {
     NSMutableArray *results = [NSMutableArray array];
-    CRKCapabilityMask supported = CRKCapabilityNone, failed = CRKCapabilityNone;
     for (size_t i = 0; i < sizeof(probes) / sizeof(*probes); i++) {
         CRKProbeEntry entry = probes[i];
-        BOOL available = loaded && !CRKProbeFailure(entry);
-        supported |= entry.mask;
-        if (!available) { failed |= entry.mask; }
-        [results addObject:[[CRKSelectorProbeDTO alloc] initWithCapabilityName:entry.capability
-                            className:entry.className selectorName:entry.selector isClassMethod:entry.classMethod
-                            available:available optionalProbe:entry.mask == CRKCapabilityUrgentAlarms]];
+        CRKSelectorProbeDTO *probe = [CRKSelectorProbeDTO new];
+        probe.capabilityName = entry.capability;
+        probe.className = entry.className;
+        probe.selectorName = entry.selector;
+        probe.isClassMethod = entry.classMethod;
+        probe.available = loaded && !CRKProbeFailure(entry);
+        probe.optionalProbe = [entry.capability isEqual:@"urgent_alarms"];
+        [results addObject:probe];
     }
-    return [[CRKRuntimeHealthDTO alloc] initWithFrameworkLoaded:loaded frameworkPath:loaded ? frameworkPath : nil
-                          supportedCapabilities:supported & ~failed remStoreInstantiated:NO saveCalled:NO probes:results];
+    CRKRuntimeHealthDTO *health = [CRKRuntimeHealthDTO new];
+    health.frameworkLoaded = loaded;
+    health.frameworkPath = loaded ? frameworkPath : nil;
+    health.probes = results;
+    return health;
 }
-
-@implementation CRKSelectorProbeDTO
-- (instancetype)initWithCapabilityName:(NSString *)capabilityName
-                             className:(NSString *)className
-                          selectorName:(NSString *)selectorName
-                         isClassMethod:(BOOL)isClassMethod
-                             available:(BOOL)available
-                         optionalProbe:(BOOL)optionalProbe {
-    self = [super init];
-    if (self) {
-        _capabilityName = [capabilityName copy];
-        _className = [className copy];
-        _selectorName = [selectorName copy];
-        _isClassMethod = isClassMethod;
-        _available = available;
-        _optionalProbe = optionalProbe;
-    }
-    return self;
-}
-@end
-
-@implementation CRKRuntimeHealthDTO
-- (instancetype)initWithFrameworkLoaded:(BOOL)frameworkLoaded
-                          frameworkPath:(nullable NSString *)frameworkPath
-                  supportedCapabilities:(CRKCapabilityMask)supportedCapabilities
-                   remStoreInstantiated:(BOOL)remStoreInstantiated
-                             saveCalled:(BOOL)saveCalled
-                                 probes:(NSArray<CRKSelectorProbeDTO *> *)probes {
-    self = [super init];
-    if (self) {
-        _frameworkLoaded = frameworkLoaded;
-        _frameworkPath = [frameworkPath copy];
-        _supportedCapabilities = supportedCapabilities;
-        _remStoreInstantiated = remStoreInstantiated;
-        _saveCalled = saveCalled;
-        _probes = [probes copy];
-    }
-    return self;
-}
-@end
-
-@implementation CRKSectionDTO
-- (instancetype)initWithUUID:(NSString *)uuid
-                 displayName:(NSString *)displayName
-                    listUUID:(NSString *)listUUID
-                creationDate:(nullable NSDate *)creationDate {
-    self = [super init];
-    if (self) {
-        _uuid = [uuid copy];
-        _displayName = [displayName copy];
-        _listUUID = [listUUID copy];
-        _creationDate = [creationDate copy];
-    }
-    return self;
-}
-@end
-
-@implementation CRKGroupDTO
-- (instancetype)initWithUUID:(NSString *)uuid
-                       title:(NSString *)title
-                 accountUUID:(NSString *)accountUUID
-                 accountName:(NSString *)accountName
-              childListUUIDs:(NSArray<NSString *> *)childListUUIDs {
-    self = [super init];
-    if (self) {
-        _uuid = [uuid copy];
-        _title = [title copy];
-        _accountUUID = [accountUUID copy];
-        _accountName = [accountName copy];
-        _childListUUIDs = [childListUUIDs copy];
-    }
-    return self;
-}
-@end
-
-@implementation CRKListDTO
-- (instancetype)initWithUUID:(NSString *)uuid
-          externalIdentifier:(nullable NSString *)externalIdentifier
-                       title:(NSString *)title
-                 accountUUID:(NSString *)accountUUID
-                 accountName:(NSString *)accountName
-             parentGroupUUID:(nullable NSString *)parentGroupUUID
-           colorSymbolicName:(nullable NSString *)colorSymbolicName
-                 badgeEmblem:(nullable NSString *)badgeEmblem
-                    isPinned:(BOOL)isPinned
-                    isShared:(BOOL)isShared
-                isSharedToMe:(BOOL)isSharedToMe
-supportsMoveAcrossSharedLists:(BOOL)supportsMoveAcrossSharedLists
-                    sections:(NSArray<CRKSectionDTO *> *)sections {
-    self = [super init];
-    if (self) {
-        _uuid = [uuid copy];
-        _externalIdentifier = [externalIdentifier copy];
-        _title = [title copy];
-        _accountUUID = [accountUUID copy];
-        _accountName = [accountName copy];
-        _parentGroupUUID = [parentGroupUUID copy];
-        _colorSymbolicName = [colorSymbolicName copy];
-        _badgeEmblem = [badgeEmblem copy];
-        _isPinned = isPinned;
-        _isShared = isShared;
-        _isSharedToMe = isSharedToMe;
-        _supportsMoveAcrossSharedLists = supportsMoveAcrossSharedLists;
-        _sections = [sections copy];
-    }
-    return self;
-}
-@end
-
-@implementation CRKDeletedReminderDTO
-- (instancetype)initWithUUID:(NSString *)uuid
-                       title:(NSString *)title
-                    listUUID:(nullable NSString *)listUUID
-                   listTitle:(nullable NSString *)listTitle
-                 accountUUID:(nullable NSString *)accountUUID
-                 accountName:(nullable NSString *)accountName
-          parentReminderUUID:(nullable NSString *)parentReminderUUID
-                subtaskCount:(NSInteger)subtaskCount
-                deletionDate:(nullable NSDate *)deletionDate {
-    self = [super init];
-    if (self) {
-        _uuid = [uuid copy];
-        _title = [title copy];
-        _listUUID = [listUUID copy];
-        _listTitle = [listTitle copy];
-        _accountUUID = [accountUUID copy];
-        _accountName = [accountName copy];
-        _parentReminderUUID = [parentReminderUUID copy];
-        _subtaskCount = subtaskCount;
-        _deletionDate = [deletionDate copy];
-    }
-    return self;
-}
-@end
-
-@implementation CRKReminderDTO
-- (instancetype)initWithUUID:(NSString *)uuid
-daCalendarItemUniqueIdentifier:(nullable NSString *)daCalendarItemUniqueIdentifier
-                    listUUID:(NSString *)listUUID
-                       title:(NSString *)title
-                       notes:(nullable NSString *)notes
-                 isCompleted:(BOOL)isCompleted
-              completionDate:(nullable NSDate *)completionDate
-                    priority:(NSInteger)priority
-                   isFlagged:(BOOL)isFlagged
-                    isUrgent:(BOOL)isUrgent
-        earlyReminderSummary:(nullable NSString *)earlyReminderSummary
-          parentReminderUUID:(nullable NSString *)parentReminderUUID
-                subtaskUUIDs:(NSArray<NSString *> *)subtaskUUIDs
-                 sectionUUID:(nullable NSString *)sectionUUID
-                    hashtags:(NSArray<NSString *> *)hashtags
-              richURLStrings:(NSArray<NSString *> *)richURLStrings
-            messagingHandles:(NSArray<NSString *> *)messagingHandles
-          assigneeShareeUUID:(nullable NSString *)assigneeShareeUUID
-             attachmentCount:(NSInteger)attachmentCount {
-    self = [super init];
-    if (self) {
-        _uuid = [uuid copy];
-        _daCalendarItemUniqueIdentifier = [daCalendarItemUniqueIdentifier copy];
-        _listUUID = [listUUID copy];
-        _title = [title copy];
-        _notes = [notes copy];
-        _isCompleted = isCompleted;
-        _completionDate = [completionDate copy];
-        _priority = priority;
-        _isFlagged = isFlagged;
-        _isUrgent = isUrgent;
-        _earlyReminderSummary = [earlyReminderSummary copy];
-        _parentReminderUUID = [parentReminderUUID copy];
-        _subtaskUUIDs = [subtaskUUIDs copy];
-        _sectionUUID = [sectionUUID copy];
-        _hashtags = [hashtags copy];
-        _richURLStrings = [richURLStrings copy];
-        _messagingHandles = [messagingHandles copy];
-        _assigneeShareeUUID = [assigneeShareeUUID copy];
-        _attachmentCount = attachmentCount;
-    }
-    return self;
-}
-@end
-
-@implementation CRKCloneResultDTO
-- (instancetype)initWithSourceUUID:(NSString *)sourceUUID
-                   destinationUUID:(NSString *)destinationUUID
-                      subtaskIDMap:(NSDictionary<NSString *, NSString *> *)subtaskIDMap {
-    self = [super init];
-    if (self) {
-        _sourceUUID = [sourceUUID copy];
-        _destinationUUID = [destinationUUID copy];
-        _subtaskIDMap = [subtaskIDMap copy];
-    }
-    return self;
-}
-@end
-
-@implementation CRKSmartListDTO
-- (instancetype)initWithUUID:(NSString *)uuid
-                       title:(NSString *)title
-                 accountUUID:(NSString *)accountUUID
-                  filterData:(nullable NSData *)filterData
-                    isPinned:(BOOL)isPinned {
-    self = [super init];
-    if (self) {
-        _uuid = [uuid copy];
-        _title = [title copy];
-        _accountUUID = [accountUUID copy];
-        _filterData = [filterData copy];
-        _isPinned = isPinned;
-    }
-    return self;
-}
-@end
-
-@implementation CRKTemplateDTO
-- (instancetype)initWithUUID:(NSString *)uuid
-                       title:(NSString *)title
-                 accountUUID:(NSString *)accountUUID
-                sectionCount:(NSInteger)sectionCount
-                   itemCount:(NSInteger)itemCount {
-    self = [super init];
-    if (self) {
-        _uuid = [uuid copy];
-        _title = [title copy];
-        _accountUUID = [accountUUID copy];
-        _sectionCount = sectionCount;
-        _itemCount = itemCount;
-    }
-    return self;
-}
-@end
 
 @implementation CRKListAppearanceSpec
 @end
@@ -544,24 +385,6 @@ daCalendarItemUniqueIdentifier:(nullable NSString *)daCalendarItemUniqueIdentifi
     });
 }
 
-+ (BOOL)verifySelectorNamed:(NSString *)selectorName
-               onClassNamed:(NSString *)className
-              isClassMethod:(BOOL)isClassMethod
-       expectedReturnPrefix:(nullable NSString *)expectedReturnPrefix
-      expectedArgumentCount:(NSInteger)expectedArgumentCount
-                      error:(NSError **)error {
-    return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
-        return CRKVerifySignature(className, selectorName, isClassMethod, expectedReturnPrefix,
-                                  expectedArgumentCount, NULL, inner) ? @YES : nil;
-    }) != nil;
-}
-
-+ (BOOL)simulateExceptionNamed:(NSString *)exceptionName reason:(NSString *)reason error:(NSError **)error {
-    return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
-        @throw [NSException exceptionWithName:exceptionName reason:reason userInfo:nil];
-    }) != nil;
-}
-
 - (nullable instancetype)initAndReturnError:(NSError **)error {
     self = [super init];
     if (self) {
@@ -569,27 +392,54 @@ daCalendarItemUniqueIdentifier:(nullable NSString *)daCalendarItemUniqueIdentifi
             if (!CRKLoadFramework()) {
                 return CRKFail(inner, CRKErrorFrameworkLoadFailed, @"Could not load ReminderKit.framework.");
             }
-            if (!CRKVerifySignature(@"REMStore", @"init", NO, @"@", 2, "", inner)) { return nil; }
-            return [[NSClassFromString(@"REMStore") alloc] init];
+            return CRKOpenStore();
         });
         if (!_remStore) { return nil; }
     }
     return self;
 }
 
-- (BOOL)preflightCapabilities:(CRKCapabilityMask)requiredMask error:(NSError **)error {
-    return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
-        CRKCapabilityMask checked = CRKCapabilityNone;
-        for (size_t i = 0; i < sizeof(probes) / sizeof(*probes); i++) {
-            CRKProbeEntry entry = probes[i];
-            if (entry.mask & requiredMask) {
-                NSError *failure = CRKProbeFailure(entry);
-                if (failure) { *inner = failure; return nil; }
-                checked |= entry.mask;
-            }
+- (BOOL)verifyMutationReadback:(NSError **)error {
+    if (_verifiedMutationReadback) return YES;
+    for (size_t i = 0; i < sizeof(probes) / sizeof(*probes); i++) {
+        if (!probes[i].usedByReadbackHelper && ![probes[i].capability isEqual:@"mutation_readback"]) continue;
+        NSError *failure = CRKProbeFailure(probes[i]);
+        if (failure) {
+            if (error) *error = failure;
+            return NO;
         }
-        return checked == requiredMask ? @YES
-            : CRKFail(inner, CRKErrorSelectorUnavailable, @"Unknown ReminderKit capability.");
+    }
+    _verifiedMutationReadback = YES;
+    return YES;
+}
+@end
+
+@implementation CRKReminderBridge (CRKTestHooks)
++ (BOOL)verifySelectorNamed:(NSString *)selectorName
+               onClassNamed:(NSString *)className
+              isClassMethod:(BOOL)isClassMethod
+       expectedReturnPrefix:(nullable NSString *)expectedReturnPrefix
+      expectedArgumentCount:(NSInteger)expectedArgumentCount
+                      error:(NSError **)error {
+#if DEBUG
+    return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
+        return CRKVerifySignature(className, selectorName, isClassMethod, expectedReturnPrefix,
+                                  expectedArgumentCount, NULL, inner) ? @YES : nil;
     }) != nil;
+#else
+    if (error) *error = CRKMakeError(CRKErrorPreconditionFailed, @"Test hooks require a debug build.");
+    return NO;
+#endif
+}
+
++ (BOOL)simulateExceptionNamed:(NSString *)exceptionName reason:(NSString *)reason error:(NSError **)error {
+#if DEBUG
+    return CRKExecuteWithExceptionFirewall(error, ^id(CRKErrorOut inner) {
+        @throw [NSException exceptionWithName:exceptionName reason:reason userInfo:nil];
+    }) != nil;
+#else
+    if (error) *error = CRKMakeError(CRKErrorPreconditionFailed, @"Test hooks require a debug build.");
+    return NO;
+#endif
 }
 @end
