@@ -34,8 +34,7 @@ cobble search "dentist receipt" --since 1y --limit 10
 cobble search "airport pickup" --domain messages,calendar --since 2026-01-01 --before 2026-04-01
 ```
 
-Preview adding Photos hits to an existing user Album with
-`cobble search "train receipt" --domain photos | cobble photos album add "Receipts Review" --stdin --dry-run`.
+Inspect hits from `cobble search "train receipt" --domain photos` before selecting Media Asset IDs. When asked to add the reviewed set to the existing Album, run `cobble photos album add "Receipts Review" --ids-from receipt-ids.txt` with the selected IDs saved in that file.
 See the [photos skill](../photos/SKILL.md) for Album review and batch edits.
 
 ## Writing high-signal queries

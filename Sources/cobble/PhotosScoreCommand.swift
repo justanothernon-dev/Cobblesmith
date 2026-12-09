@@ -13,8 +13,8 @@ struct PhotosScore: CobbleCommand {
         commandName: "score",
         abstract: "Score Media Assets against custom labels with SigLIP 2, read-only.",
         discussion: """
-        Prints one Label Score per Media Asset and label. Pipe the IDs you want into \
-        cobble photos album add "<Album>" --dry-run to review them in a user Album.
+        Prints one Label Score per Media Asset and label. Inspect the scores and select Media Asset IDs. \
+        To add the reviewed IDs to a user Album, run cobble photos album add "<Album>" --ids-from <path>.
         """
     )
     @OptionGroup var options: CobbleOptions
@@ -112,7 +112,8 @@ struct PhotosScore: CobbleCommand {
         if let album { arguments += ["--album", album] }
         arguments += limit.map { ["--limit", String($0)] } ?? ["--all"]
         let reply = try Self.succeeded(await send(arguments))
-        return try Self.decode(PhotosScoreQueryReply.self, from: reply.stdout, what: "Media Assets").results.map(\.id)
+        let page = try Self.decode(PhotosScorePage<PhotosScoreAsset>.self, from: reply.stdout, what: "Media Assets")
+        return page.results.map(\.id)
     }
 
     /// Trimmed, non-empty IDs in the caller's order, each once.
@@ -146,7 +147,8 @@ struct PhotosScore: CobbleCommand {
     }
 
     private static func previewInputs(fromExportReply stdout: Data) throws -> [PhotoPreviewScoreInput] {
-        try decode(PhotosScoreExportReply.self, from: stdout, what: "preview exports").results.compactMap { receipt in
+        let page = try decode(PhotosScorePage<PhotoExportReceipt>.self, from: stdout, what: "preview exports")
+        return page.results.compactMap { receipt in
             guard let preview = receipt.files.first(where: { $0.role == "preview" }) else { return nil }
             return PhotoPreviewScoreInput(
                 mediaAssetId: receipt.id, previewPath: preview.path, degraded: receipt.degraded == true
@@ -187,22 +189,10 @@ struct PhotosScore: CobbleCommand {
     }
 }
 
-private struct PhotosScoreQueryReply: Decodable {
-    struct Asset: Decodable { let id: String }
-    let results: [Asset]
-}
-
-private struct PhotosScoreExportedFile: Decodable {
-    let role: String
-    let path: String
-}
-
-private struct PhotosScoreExportReceipt: Decodable {
+private struct PhotosScoreAsset: Decodable {
     let id: String
-    let degraded: Bool?
-    let files: [PhotosScoreExportedFile]
 }
 
-private struct PhotosScoreExportReply: Decodable {
-    let results: [PhotosScoreExportReceipt]
+private struct PhotosScorePage<Item: Decodable>: Decodable {
+    let results: [Item]
 }
