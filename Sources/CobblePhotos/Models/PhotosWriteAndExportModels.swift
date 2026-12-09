@@ -1,5 +1,4 @@
 import Foundation
-import SmithCore
 
 /// Export rendition variant for `cobble photos export --variant`.
 public enum PhotoExportVariant: String, Codable, Sendable, Equatable, CaseIterable {
@@ -61,20 +60,17 @@ public struct PhotoExportReceipt: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let variant: PhotoExportVariant
     public let degraded: Bool?
-    public let downloadedFromCloud: Bool
     public let files: [PhotoExportedFile]
 
     public init(
         id: String,
         variant: PhotoExportVariant,
         degraded: Bool? = nil,
-        downloadedFromCloud: Bool = false,
         files: [PhotoExportedFile]
     ) {
         self.id = id
         self.variant = variant
         self.degraded = degraded
-        self.downloadedFromCloud = downloadedFromCloud
         self.files = files
     }
 }
@@ -89,7 +85,6 @@ public enum PhotoDuplicateMatchKind: String, Codable, Sendable, Equatable {
 public enum PhotoImportStatus: String, Codable, Sendable, Equatable {
     case imported
     case skipped
-    case previewed
 }
 
 /// Request options for `cobble photos import`.
@@ -98,7 +93,6 @@ public struct PhotosImportRequest: Sendable, Equatable {
     public let album: String?
     public let noPair: Bool
     public let allowDuplicate: Bool
-    public let dryRun: Bool
     public let libraryPath: String?
 
     public init(
@@ -106,20 +100,18 @@ public struct PhotosImportRequest: Sendable, Equatable {
         album: String? = nil,
         noPair: Bool = false,
         allowDuplicate: Bool = false,
-        dryRun: Bool = false,
         libraryPath: String? = nil
     ) {
         self.paths = paths
         self.album = album
         self.noPair = noPair
         self.allowDuplicate = allowDuplicate
-        self.dryRun = dryRun
         self.libraryPath = libraryPath
     }
 }
 
 /// Write Receipt for one logical capture unit in `cobble photos import`.
-public struct PhotoImportReceipt: Codable, Sendable, Equatable {
+public struct PhotoImportReceipt: Encodable, Sendable, Equatable {
     public let status: PhotoImportStatus
     public let unitKind: String
     public let sourcePaths: [String]
@@ -127,44 +119,9 @@ public struct PhotoImportReceipt: Codable, Sendable, Equatable {
     public let albumId: String?
     public let duplicateOf: String?
     public let matchKind: PhotoDuplicateMatchKind?
-    public let dryRun: Bool
-
-    public init(
-        status: PhotoImportStatus,
-        unitKind: String,
-        sourcePaths: [String],
-        id: String? = nil,
-        albumId: String? = nil,
-        duplicateOf: String? = nil,
-        matchKind: PhotoDuplicateMatchKind? = nil,
-        dryRun: Bool = false
-    ) {
-        self.status = status
-        self.unitKind = unitKind
-        self.sourcePaths = sourcePaths
-        self.id = id
-        self.albumId = albumId
-        self.duplicateOf = duplicateOf
-        self.matchKind = matchKind
-        self.dryRun = dryRun
-    }
 
     private enum CodingKeys: String, CodingKey {
-        case status, unitKind, sourcePaths, id, albumId, duplicateOf, matchKind, dryRun
-    }
-
-    public init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            status: try box.decode(PhotoImportStatus.self, forKey: .status),
-            unitKind: try box.decode(String.self, forKey: .unitKind),
-            sourcePaths: try box.decodeIfPresent([String].self, forKey: .sourcePaths) ?? [],
-            id: try box.decodeIfPresent(String.self, forKey: .id),
-            albumId: try box.decodeIfPresent(String.self, forKey: .albumId),
-            duplicateOf: try box.decodeIfPresent(String.self, forKey: .duplicateOf),
-            matchKind: try box.decodeIfPresent(PhotoDuplicateMatchKind.self, forKey: .matchKind),
-            dryRun: try box.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false
-        )
+        case status, unitKind, sourcePaths, id, albumId, duplicateOf, matchKind
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -176,12 +133,14 @@ public struct PhotoImportReceipt: Codable, Sendable, Equatable {
         try box.encodeIfPresent(albumId, forKey: .albumId)
         try box.encodeIfPresent(duplicateOf, forKey: .duplicateOf)
         try box.encodeIfPresent(matchKind, forKey: .matchKind)
-        if dryRun { try box.encode(true, forKey: .dryRun) }
     }
 }
 
 /// Snapshot of mutable Media Asset fields before and after `cobble photos edit`.
-public struct PhotoEditableSnapshot: Codable, Sendable, Equatable {
+public struct PhotoEditableSnapshot: Encodable, Sendable, Equatable {
+    public static let empty = Self(isFavorite: false, isHidden: false, creationDate: nil, location: nil,
+                                   caption: nil, rating: nil, keywords: [])
+
     public let isFavorite: Bool
     public let isHidden: Bool
     public let creationDate: Date?
@@ -190,39 +149,8 @@ public struct PhotoEditableSnapshot: Codable, Sendable, Equatable {
     public let rating: Int?
     public let keywords: [String]
 
-    public init(
-        isFavorite: Bool = false,
-        isHidden: Bool = false,
-        creationDate: Date? = nil,
-        location: PhotoCoordinate? = nil,
-        caption: String? = nil,
-        rating: Int? = nil,
-        keywords: [String] = []
-    ) {
-        self.isFavorite = isFavorite
-        self.isHidden = isHidden
-        self.creationDate = creationDate
-        self.location = location
-        self.caption = caption
-        self.rating = rating
-        self.keywords = keywords
-    }
-
     private enum CodingKeys: String, CodingKey {
         case isFavorite, isHidden, creationDate, location, caption, rating, keywords
-    }
-
-    public init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            isFavorite: try box.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false,
-            isHidden: try box.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false,
-            creationDate: try box.decodeIfPresent(Date.self, forKey: .creationDate),
-            location: try box.decodeIfPresent(PhotoCoordinate.self, forKey: .location),
-            caption: try box.decodeIfPresent(String.self, forKey: .caption),
-            rating: try box.decodeIfPresent(Int.self, forKey: .rating),
-            keywords: try box.decodeIfPresent([String].self, forKey: .keywords) ?? []
-        )
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -237,14 +165,12 @@ public struct PhotoEditableSnapshot: Codable, Sendable, Equatable {
     }
 }
 
-/// Request options for `cobble photos edit`.
-public struct PhotosEditRequest: Sendable, Equatable {
-    public let ids: [String]
-    public let title: String?
+/// Validated changes to the editable metadata of one Media Asset.
+public struct PhotoEditPatch: Sendable, Equatable {
     public let favorite: Bool?
     public let hidden: Bool?
-    public let creationDate: String?
-    public let location: String?
+    public let creationDate: Date?
+    public let location: PhotoCoordinate?
     public let clearLocation: Bool
     public let caption: String?
     public let clearCaption: Bool
@@ -252,32 +178,31 @@ public struct PhotosEditRequest: Sendable, Equatable {
     public let addKeywords: [String]
     public let removeKeywords: [String]
     public let clearKeywords: Bool
-    public let dryRun: Bool
-    public let libraryPath: String?
 
     public init(
-        ids: [String],
-        title: String? = nil,
-        favorite: Bool? = nil,
-        hidden: Bool? = nil,
-        creationDate: String? = nil,
-        location: String? = nil,
-        clearLocation: Bool = false,
-        caption: String? = nil,
-        clearCaption: Bool = false,
-        rating: Int? = nil,
-        addKeywords: [String] = [],
-        removeKeywords: [String] = [],
-        clearKeywords: Bool = false,
-        dryRun: Bool = false,
-        libraryPath: String? = nil
-    ) {
-        self.ids = ids
-        self.title = title
+        favorite: Bool? = nil, hidden: Bool? = nil, creationDate: String? = nil,
+        location: String? = nil, clearLocation: Bool = false,
+        caption: String? = nil, clearCaption: Bool = false, rating: Int? = nil,
+        addKeywords: [String] = [], removeKeywords: [String] = [], clearKeywords: Bool = false
+    ) throws {
+        guard caption == nil || !clearCaption else {
+            throw PhotosErrorTranslator.usage("Use only one of --caption and --clear-caption.")
+        }
+        guard location == nil || !clearLocation else {
+            throw PhotosErrorTranslator.usage("Use only one of --location and --clear-location.")
+        }
+        if let rating, !(0...5).contains(rating) {
+            throw PhotosErrorTranslator.usage("Supply a --rating from 0 through 5.")
+        }
         self.favorite = favorite
         self.hidden = hidden
-        self.creationDate = creationDate
-        self.location = location
+        self.creationDate = try creationDate.map(Self.parseDate)
+        self.location = try location.map { value in
+            guard let coordinate = PhotoCoordinate.parse(value) else {
+                throw PhotosErrorTranslator.usage("Supply --location as latitude,longitude in degrees.")
+            }
+            return coordinate
+        }
         self.clearLocation = clearLocation
         self.caption = caption
         self.clearCaption = clearCaption
@@ -285,50 +210,87 @@ public struct PhotosEditRequest: Sendable, Equatable {
         self.addKeywords = addKeywords
         self.removeKeywords = removeKeywords
         self.clearKeywords = clearKeywords
-        self.dryRun = dryRun
-        self.libraryPath = libraryPath
+        guard favorite != nil || hidden != nil || creationDate != nil || location != nil || clearLocation
+                || caption != nil || clearCaption || rating != nil || editsKeywords else {
+            throw PhotosErrorTranslator.usage("Specify at least one field to edit.")
+        }
+    }
+
+    public init(item: PhotosBatchEditItem) throws {
+        guard item.caption != "" else {
+            throw PhotosErrorTranslator.usage("Use \"clearCaption\": true to clear an empty caption.")
+        }
+        let add = item.addKeywords ?? []
+        let remove = item.removeKeywords ?? []
+        guard item.clearKeywords != true || (add.isEmpty && remove.isEmpty) else {
+            throw PhotosErrorTranslator.usage("Cannot combine \"clearKeywords\" with keywords to add or remove.")
+        }
+        try self.init(favorite: item.favorite, hidden: item.hidden, creationDate: item.creationDate,
+                      location: item.location, clearLocation: item.clearLocation == true, caption: item.caption,
+                      clearCaption: item.clearCaption == true, rating: item.rating, addKeywords: add,
+                      removeKeywords: remove, clearKeywords: item.clearKeywords == true)
+    }
+
+    private static func parseDate(_ value: String) throws -> Date {
+        let parser = ISO8601DateFormatter()
+        if let date = parser.date(from: value) { return date }
+        parser.formatOptions.insert(.withFractionalSeconds)
+        guard let date = parser.date(from: value) else {
+            throw PhotosErrorTranslator.usage("Supply --date as an ISO 8601 timestamp.")
+        }
+        return date
+    }
+
+    private var editsKeywords: Bool { clearKeywords || !addKeywords.isEmpty || !removeKeywords.isEmpty }
+}
+
+extension PhotoEditPatch {
+    func receipt(for asset: PhotoEngineAssetRecord) -> PhotoEditReceipt {
+        let before = asset.snapshot
+        var keywords = clearKeywords ? [] : before.keywords
+        keywords.removeAll { removeKeywords.contains($0) }
+        for keyword in addKeywords where !keywords.contains(keyword) { keywords.append(keyword) }
+        let after = PhotoEditableSnapshot(
+            isFavorite: favorite ?? before.isFavorite, isHidden: hidden ?? before.isHidden,
+            creationDate: creationDate ?? before.creationDate,
+            location: clearLocation ? nil : location ?? before.location,
+            caption: clearCaption || caption == "" ? nil : caption ?? before.caption,
+            rating: rating == 0 ? nil : rating ?? before.rating, keywords: keywords
+        )
+        return PhotoEditReceipt(id: asset.id, changedFields: differences(before, after),
+                                before: before, after: after)
+    }
+
+    /// A concurrent edit to a field outside this patch does not invalidate the write.
+    func verified(actual: PhotoEditableSnapshot, against expected: PhotoEditableSnapshot) -> Bool {
+        differences(actual, expected).isEmpty
+    }
+
+    private func differences(_ lhs: PhotoEditableSnapshot, _ rhs: PhotoEditableSnapshot) -> [String] {
+        var fields: [String] = []
+        if favorite != nil, lhs.isFavorite != rhs.isFavorite { fields.append("favorite") }
+        if hidden != nil, lhs.isHidden != rhs.isHidden { fields.append("hidden") }
+        if creationDate != nil, lhs.creationDate != rhs.creationDate { fields.append("creationDate") }
+        if clearLocation || location != nil, lhs.location != rhs.location { fields.append("location") }
+        if clearCaption || caption != nil, lhs.caption != rhs.caption { fields.append("caption") }
+        if rating != nil, lhs.rating != rhs.rating { fields.append("rating") }
+        if editsKeywords, Set(lhs.keywords) != Set(rhs.keywords) { fields.append("keywords") }
+        return fields
     }
 }
 
 /// Write Receipt for `cobble photos edit`.
-public struct PhotoEditReceipt: Codable, Sendable, Equatable, Identifiable {
+public struct PhotoEditReceipt: Encodable, Sendable, Equatable, Identifiable {
     public let id: String
-    public let dryRun: Bool
     public let changedFields: [String]
     public let before: PhotoEditableSnapshot
     public let after: PhotoEditableSnapshot
 
-    public init(
-        id: String,
-        dryRun: Bool = false,
-        changedFields: [String],
-        before: PhotoEditableSnapshot,
-        after: PhotoEditableSnapshot
-    ) {
-        self.id = id
-        self.dryRun = dryRun
-        self.changedFields = changedFields
-        self.before = before
-        self.after = after
-    }
-
-    private enum CodingKeys: String, CodingKey { case id, dryRun, changedFields, before, after }
-
-    public init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            id: try box.decode(String.self, forKey: .id),
-            dryRun: try box.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false,
-            changedFields: try box.decodeIfPresent([String].self, forKey: .changedFields) ?? [],
-            before: try box.decode(PhotoEditableSnapshot.self, forKey: .before),
-            after: try box.decode(PhotoEditableSnapshot.self, forKey: .after)
-        )
-    }
+    private enum CodingKeys: String, CodingKey { case id, changedFields, before, after }
 
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(id, forKey: .id)
-        if dryRun { try box.encode(true, forKey: .dryRun) }
         if !changedFields.isEmpty { try box.encode(changedFields, forKey: .changedFields) }
         try box.encode(before, forKey: .before)
         try box.encode(after, forKey: .after)
@@ -336,7 +298,7 @@ public struct PhotoEditReceipt: Codable, Sendable, Equatable, Identifiable {
 }
 
 /// Write Receipt for `cobble photos album <create|add|remove>`.
-public struct PhotoAlbumWriteReceipt: Codable, Sendable, Equatable, Identifiable {
+public struct PhotoAlbumWriteReceipt: Encodable, Sendable, Equatable, Identifiable {
     public let action: String
     public let id: String
     public let title: String
@@ -344,44 +306,9 @@ public struct PhotoAlbumWriteReceipt: Codable, Sendable, Equatable, Identifiable
     public let alreadyPresentIds: [String]
     public let removedIds: [String]
     public let notPresentIds: [String]
-    public let dryRun: Bool
-
-    public init(
-        action: String,
-        id: String,
-        title: String,
-        addedIds: [String] = [],
-        alreadyPresentIds: [String] = [],
-        removedIds: [String] = [],
-        notPresentIds: [String] = [],
-        dryRun: Bool = false
-    ) {
-        self.action = action
-        self.id = id
-        self.title = title
-        self.addedIds = addedIds
-        self.alreadyPresentIds = alreadyPresentIds
-        self.removedIds = removedIds
-        self.notPresentIds = notPresentIds
-        self.dryRun = dryRun
-    }
 
     private enum CodingKeys: String, CodingKey {
-        case action, id, title, addedIds, alreadyPresentIds, removedIds, notPresentIds, dryRun
-    }
-
-    public init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            action: try box.decode(String.self, forKey: .action),
-            id: try box.decode(String.self, forKey: .id),
-            title: try box.decode(String.self, forKey: .title),
-            addedIds: try box.decodeIfPresent([String].self, forKey: .addedIds) ?? [],
-            alreadyPresentIds: try box.decodeIfPresent([String].self, forKey: .alreadyPresentIds) ?? [],
-            removedIds: try box.decodeIfPresent([String].self, forKey: .removedIds) ?? [],
-            notPresentIds: try box.decodeIfPresent([String].self, forKey: .notPresentIds) ?? [],
-            dryRun: try box.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false
-        )
+        case action, id, title, addedIds, alreadyPresentIds, removedIds, notPresentIds
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -393,6 +320,5 @@ public struct PhotoAlbumWriteReceipt: Codable, Sendable, Equatable, Identifiable
         if !alreadyPresentIds.isEmpty { try box.encode(alreadyPresentIds, forKey: .alreadyPresentIds) }
         if !removedIds.isEmpty { try box.encode(removedIds, forKey: .removedIds) }
         if !notPresentIds.isEmpty { try box.encode(notPresentIds, forKey: .notPresentIds) }
-        if dryRun { try box.encode(true, forKey: .dryRun) }
     }
 }

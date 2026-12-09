@@ -48,15 +48,6 @@ public struct PhotosBatchEditItem: Codable, Sendable, Equatable {
         case id, caption, clearCaption, rating, favorite, hidden, creationDate, location, clearLocation
         case addKeywords, removeKeywords, clearKeywords
     }
-
-    func request(dryRun: Bool, libraryPath: String?) -> PhotosEditRequest {
-        PhotosEditRequest(
-            ids: [id], favorite: favorite, hidden: hidden, creationDate: creationDate, location: location,
-            clearLocation: clearLocation == true, caption: caption, clearCaption: clearCaption == true,
-            rating: rating, addKeywords: addKeywords ?? [], removeKeywords: removeKeywords ?? [],
-            clearKeywords: clearKeywords == true, dryRun: dryRun, libraryPath: libraryPath
-        )
-    }
 }
 
 /// Reads and validates per-asset JSONL edits. Every refusal names its 1-based line.
@@ -76,21 +67,17 @@ public enum PhotosBatchEditParser {
             .filter { !$0.text.isEmpty }
         try checkCount(lines.count)
         let items = try lines.map { (source: $0.source, item: try item($0.text, source: $0.source)) }
-        _ = try validated(items, dryRun: true, libraryPath: nil)
+        _ = try validated(items)
         return items.map(\.item)
     }
 
-    /// The edit plan for each operation. The Permission Host receives operations rather than lines, so the
-    /// service validates through here again.
-    static func plans(
-        _ items: [PhotosBatchEditItem], dryRun: Bool, libraryPath: String?
-    ) throws -> [PhotoEditPlan] {
+    /// Revalidate the decoded wire items at the Permission Host boundary.
+    static func patches(_ items: [PhotosBatchEditItem]) throws -> [PhotoEditPatch] {
         try checkCount(items.count)
-        return try validated(items.enumerated().map { (source: "item \($0.offset + 1)", item: $0.element) },
-                             dryRun: dryRun, libraryPath: libraryPath)
+        return try validated(items.enumerated().map { (source: "item \($0.offset + 1)", item: $0.element) })
     }
 
-    private static func validated(_ lines: [Line], dryRun: Bool, libraryPath: String?) throws -> [PhotoEditPlan] {
+    private static func validated(_ lines: [Line]) throws -> [PhotoEditPatch] {
         var seen: [String: String] = [:]
         return try lines.map { source, item in
             let uuid = PhotosLibraryIdentityBridge.assetUUID(item.id.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -98,16 +85,8 @@ public enum PhotosBatchEditParser {
             if let first = seen.updateValue(source, forKey: uuid) {
                 throw usage("Input \(source) repeats the Media Asset on \(first). Merge them into one.")
             }
-            // PhotoKit clears a caption set to "", and only an explicit clear flag may clear a field.
-            guard item.caption != "" else {
-                throw usage("Input \(source) has an empty \"caption\". Use \"clearCaption\": true to clear it.")
-            }
-            let request = item.request(dryRun: dryRun, libraryPath: libraryPath)
-            guard !request.clearKeywords || (request.addKeywords.isEmpty && request.removeKeywords.isEmpty) else {
-                throw usage("Input \(source) combines \"clearKeywords\" with keywords to add or remove.")
-            }
             do {
-                return try PhotoEditPlan(request)
+                return try PhotoEditPatch(item: item)
             } catch let error as SmithError {
                 throw usage("Input \(source): \(error.message)")
             }

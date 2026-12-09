@@ -40,8 +40,7 @@ enum PhotoKitPreviewExporter {
             return try await request(.highQualityFormat)
         } catch let error as SmithError where !allowNetwork && error.code == "icloud_download_required" {
             let thumbnail = try await request(.fastFormat)
-            return PhotoPreviewRenderResult(jpegData: thumbnail.jpegData, degraded: true,
-                                            downloadedFromCloud: thumbnail.downloadedFromCloud)
+            return PhotoPreviewRenderResult(jpegData: thumbnail.jpegData, degraded: true)
         }
     }
 
@@ -53,13 +52,11 @@ enum PhotoKitPreviewExporter {
         guard ContinuousClock.now < deadline else { throw PhotoKitExportDriver.timedOut() }
         let id = PhotosLibraryIdentityBridge.assetUUID(asset.localIdentifier)
         let coverage = "Resource preview for Media Asset \(id)"
-        let downloading = PhotoKitFlag()
         let options = PHImageRequestOptions()
         options.deliveryMode = mode
         options.resizeMode = .fast
         options.isSynchronous = false
         options.isNetworkAccessAllowed = allowNetwork
-        options.progressHandler = { _, _, _, _ in downloading.raise() }
         let gate = PhotoKitRequestGate<PhotoPreviewRenderResult>()
         let requestID = PHImageManager.default().requestImage(
             for: asset,
@@ -70,7 +67,7 @@ enum PhotoKitPreviewExporter {
             if allowNetwork, image != nil, info?[PHImageResultIsDegradedKey] as? Bool == true,
                info?[PHImageErrorKey] == nil { return }
             gate.finish(result(image: image, info: info, resource: coverage, allowNetwork: allowNetwork,
-                               downloaded: downloading.value, maxDimension: maxDimension))
+                               maxDimension: maxDimension))
         }
         return try await gate.value(deadline: deadline) {
             PHImageManager.default().cancelImageRequest(requestID)
@@ -82,7 +79,6 @@ enum PhotoKitPreviewExporter {
         info: [AnyHashable: Any]?,
         resource: String,
         allowNetwork: Bool,
-        downloaded: Bool,
         maxDimension: CGFloat = Self.maxDimension
     ) -> Result<PhotoPreviewRenderResult, Error> {
         if let error = info?[PHImageErrorKey] as? Error {
@@ -109,7 +105,7 @@ enum PhotoKitPreviewExporter {
             ))
         }
         let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-        return .success(PhotoPreviewRenderResult(jpegData: jpeg, degraded: degraded, downloadedFromCloud: downloaded))
+        return .success(PhotoPreviewRenderResult(jpegData: jpeg, degraded: degraded))
     }
 
     static func jpegData(_ image: NSImage, maxDimension: CGFloat = Self.maxDimension) -> Data? {

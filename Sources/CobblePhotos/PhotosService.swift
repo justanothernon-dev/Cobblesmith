@@ -195,10 +195,7 @@ public struct PhotosService: Sendable {
                 )
             }
         }
-        try libraryEngine.verifySystemLibraryBridge(
-            systemLibraryURL: canonicalSystem,
-            sampledSQLiteAssetIDs: try PhotosLibraryIdentityBridge.sampledAssetIDs(in: canonicalSystem)
-        )
+        try libraryEngine.verifySystemLibraryAvailable()
         return canonicalSystem
     }
 
