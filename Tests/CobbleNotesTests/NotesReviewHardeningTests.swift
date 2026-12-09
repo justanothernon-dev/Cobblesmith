@@ -1,4 +1,4 @@
-import CobbleNotes
+@testable import CobbleNotes
 import Foundation
 import SmithCore
 import SmithTestSupport
@@ -24,14 +24,13 @@ struct NotesReviewHardeningTests {
                 """,
                 bindings: []
             )
-            try Data("COBBLE_NOTES_BRIDGE_V1_OK".utf8).write(to: outURL)
+            try Data("COBBLE_NOTES_BRIDGE_V2_OK".utf8).write(to: outURL)
         }
 
         await expectNotesSmithError("uncertain_write", exit: .runtimeOrUncertainFailure, retrySafe: false) {
-            _ = try await bridge.createMarkdown(NotesCreateRequest(
-                title: "Intended Title", body: "## Plan\nExpected body", markdown: true, account: "work",
-                folder: "Engineering"
-            ))
+            _ = try await bridge.createMarkdown(
+                title: "Intended Title", body: "## Plan\nExpected body", folder: "Engineering", account: "work"
+            )
         }
         #expect(harness.writeHarness.bridge.callCount == 0)
     }
@@ -63,8 +62,9 @@ struct NotesReviewHardeningTests {
         let noteId = NotesWriteCoordinatorUnitTests.richNoteUUID
         var observedInputPath: String?
 
-        harness.controller.onRun = { _, inputFiles, outURL, _ in
-            #expect(inputFiles.count == 2)
+        harness.controller.onRun = { request, inputFiles, outURL, _ in
+            #expect(request["action"] == "add-file")
+            try #require(inputFiles.count == 2)
             observedInputPath = inputFiles[1].path
             #expect(inputFiles[1].lastPathComponent == "report.txt")
             #expect((try? Data(contentsOf: inputFiles[1])) == Data("caller-owned".utf8))
@@ -75,20 +75,26 @@ struct NotesReviewHardeningTests {
                 """,
                 bindings: []
             )
-            try Data("COBBLE_NOTES_BRIDGE_V1_OK".utf8).write(to: outURL)
+            try Data("COBBLE_NOTES_BRIDGE_V2_OK".utf8).write(to: outURL)
         }
 
-        let page = try await bridge.attach(NotesAttachRequest(
-            id: noteId, fileName: "report.txt", fileData: Data("caller-owned".utf8)
-        ))
+        let page = try await bridge.attach(
+            id: noteId, fileData: Data("caller-owned".utf8), filename: "report.txt", ifRevision: nil
+        )
         #expect(page.results.first?.action == "attach")
         let staged = try #require(observedInputPath)
         #expect(!FileManager.default.fileExists(atPath: staged))
+        #expect(NotesShortcutsBridge.maxInlineAttachmentBytes == 25 * 1_024 * 1_024)
+        await expectNotesSmithError("attachment_too_large", exit: .usageError) {
+            let oversized = Data(count: NotesShortcutsBridge.maxInlineAttachmentBytes + 1)
+            _ = try await bridge.attach(id: noteId, fileData: oversized, filename: "report.txt", ifRevision: nil)
+        }
+        #expect(harness.controller.runCount == 1)
 
         await expectNotesSmithError("invalid_attachment_file", exit: .usageError) {
-            _ = try await bridge.attach(NotesAttachRequest(
-                id: noteId, fileName: "../escape.txt", fileData: Data("nope".utf8)
-            ))
+            _ = try await bridge.attach(
+                id: noteId, fileData: Data("nope".utf8), filename: "../escape.txt", ifRevision: nil
+            )
         }
     }
 
@@ -127,7 +133,7 @@ struct NotesReviewHardeningTests {
         let coordinator = harness.coordinator
 
         await expectNotesSmithError("note_locked", exit: .permissionOrGuardBlocked) {
-            _ = try await coordinator.trashFolder(NotesFolderTrashRequest(folder: "Engineering", account: "work"))
+            _ = try await coordinator.trashFolder(target: "Engineering", account: "work")
         }
     }
 
@@ -148,22 +154,6 @@ struct NotesReviewHardeningTests {
         #expect((page2.extras.scannedCount ?? 0) >= 1)
     }
 
-    @Test("checklist --item --state --dry-run fails closed with notes_intent_unavailable")
-    func checklistStateDryRunFailsClosed() async throws {
-        let harness = try ShortcutsTestHarness(installValidManifest: true)
-        defer { harness.cleanup() }
-        let bridge = harness.makeBridge(checklistStateSupported: true)
-
-        await expectNotesSmithError("notes_intent_unavailable", exit: .permissionOrGuardBlocked) {
-            _ = try await bridge.checklist(NotesChecklistRequest(
-                id: NotesWriteCoordinatorUnitTests.richNoteUUID,
-                itemTarget: "Existing checklist",
-                state: .check,
-                dryRun: true
-            ))
-        }
-    }
-
     @Test("create --markdown without --title matches a Note whose rendered title strips Markdown syntax")
     func createMarkdownMatchesFormattedBodyWithoutExplicitTitle() async throws {
         let harness = try ShortcutsTestHarness(installValidManifest: true)
@@ -182,13 +172,133 @@ struct NotesReviewHardeningTests {
                 """,
                 bindings: []
             )
-            try Data("COBBLE_NOTES_BRIDGE_V1_OK".utf8).write(to: outURL)
+            try Data("COBBLE_NOTES_BRIDGE_V2_OK".utf8).write(to: outURL)
         }
 
-        let created = try await bridge.createMarkdown(NotesCreateRequest(
-            title: nil, body: "**Weekly** plan\n- Ship native notes", markdown: true, account: "work"
-        ))
+        let created = try await bridge.createMarkdown(
+            title: nil, body: "**Weekly** plan\n- Ship native notes", folder: nil, account: "work"
+        )
         let receipt = try #require(created.results.first)
         #expect(receipt.id == "90300000-0000-4000-8000-000000000903" && receipt.engine == "shortcuts")
+    }
+}
+
+extension NotesReviewHardeningTests {
+    @Test("Immutable snapshots reject file changes and WAL stat failures")
+    func immutableFingerprintAndSidecarFailures() throws {
+        let harness = try WriteTestHarness(cleanQuitBeforeStart: true)
+        defer { harness.cleanup() }
+        let locator = NotesStoreLocator(harness.serviceConfig)
+        let database = harness.rootURL.appendingPathComponent("NoteStore.sqlite")
+        let walPath = database.path + "-wal"
+        if FileManager.default.fileExists(atPath: walPath) {
+            let attrs = try FileManager.default.attributesOfItem(atPath: walPath)
+            try #require((attrs[.size] as? NSNumber)?.intValue == 0)
+            try FileManager.default.removeItem(atPath: walPath)
+        }
+        #expect(try locator.withSnapshot { _ in true })
+        #expect(!FileManager.default.fileExists(atPath: walPath))
+
+        let changed = #expect(throws: SmithError.self) {
+            try locator.withSnapshot { _ in
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)],
+                                                      ofItemAtPath: database.path)
+            }
+        }
+        #expect(changed?.code == "notes_store_not_ready")
+        try FileManager.default.createSymbolicLink(atPath: walPath, withDestinationPath: walPath)
+        let unreadable = #expect(throws: SmithError.self) { try locator.withSnapshot { _ in true } }
+        #expect(unreadable?.code == "notes_store_not_ready")
+        #expect(unreadable?.message.contains("could not be inspected") == true)
+    }
+
+    @Test("The retired store environment override cannot redirect Notes")
+    func ignoresRetiredStoreOverride() {
+        let key = "COBBLE_NOTES_" + "TEST_STORE_ROOT"
+        let previous = ProcessInfo.processInfo.environment[key]
+        setenv(key, "/tmp/unused-notes-store", 1)
+        defer {
+            if let previous { setenv(key, previous, 1) } else { unsetenv(key) }
+        }
+        let locator = NotesStoreLocator(.init())
+        #expect(locator.storeRootURL == NotesStoreLocator.defaultStoreRootURL())
+        #expect(locator.storeRootURL.path != "/tmp/unused-notes-store")
+    }
+}
+
+extension NotesReviewHardeningTests {
+    @Test("Shortcut uniqueness excludes trashed matches and counts locked or undecodable cross-account duplicates",
+          arguments: [false, true])
+    func shortcutUniquenessAcrossAccounts(locked: Bool) async throws {
+        let harness = try ShortcutsTestHarness()
+        defer { harness.cleanup() }
+        let store = try #require(harness.writeHarness.store)
+        let id = NotesWriteCoordinatorUnitTests.richNoteUUID
+        let bridge = harness.makeBridge(scopeRule: .init(level: "rw", accounts: ["work"]))
+        let output = harness.writeHarness.rootURL.appendingPathComponent("unique.pdf")
+        try store.exec("""
+        INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZACCOUNT8, ZFOLDERTYPE, ZPARENT)
+        VALUES (801, 15, 1, 'trash', 2, 1, NULL), (802, 15, 1, 'child', 2, 0, 801);
+        UPDATE ZICCLOUDSYNCINGOBJECT SET ZTITLE1 = 'Rich Title', ZFOLDER = 802 WHERE Z_PK = 122;
+        UPDATE ZICNOTEDATA SET ZDATA = (SELECT ZDATA FROM ZICNOTEDATA WHERE ZNOTE = 111) WHERE ZNOTE = 122;
+        UPDATE ZICCLOUDSYNCINGOBJECT SET ZTITLE1 = 'Rich Title', ZMARKEDFORDELETION = 1 WHERE Z_PK = 113;
+        """)
+        harness.controller.onRun = { request, _, out, _ in
+            if request["action"] == "export-pdf" {
+                try Data("%PDF-1.7".utf8).write(to: out)
+            } else {
+                try store.exec("UPDATE ZICCLOUDSYNCINGOBJECT SET ZISPINNED = 1 WHERE Z_PK = 111;")
+                try Data("COBBLE_NOTES_BRIDGE_V2_OK".utf8).write(to: out)
+            }
+        }
+        #expect(try await bridge.setPinned(id: id, pinned: true, ifRevision: nil).results.first?.action == "pin")
+        #expect(try await bridge.exportPDF(id: id, outputPath: output.path, overwrite: true).results.count == 1)
+        try store.exec("""
+        UPDATE ZICCLOUDSYNCINGOBJECT SET ZFOLDER = 13, ZISPASSWORDPROTECTED = \(locked ? 1 : 0) WHERE Z_PK = 122;
+        UPDATE ZICNOTEDATA SET ZDATA = X'DEAD' WHERE ZNOTE = 122;
+        """)
+        let pinError = await #expect(throws: SmithError.self) {
+            try await bridge.setPinned(id: id, pinned: false, ifRevision: nil)
+        }
+        let pdfError = await #expect(throws: SmithError.self) {
+            try await bridge.exportPDF(id: id, outputPath: output.path, overwrite: true)
+        }
+        for error in [pinError, pdfError] {
+            #expect(error?.code == "notes_shortcut_refused")
+            #expect(error?.message.contains("personal") == false)
+            #expect(error?.message.contains(ShortcutsTestHarness.personalNoteUUID) == false)
+        }
+        #expect(harness.controller.runCount == 2)
+    }
+
+    @Test("Locked Note readback is returned immediately")
+    func lockedReadbackStopsPolling() async throws {
+        let harness = try ShortcutsTestHarness()
+        defer { harness.cleanup() }
+        let bridge = harness.makeBridge()
+        var attempts = 0
+        let failure = await #expect(throws: SmithError.self) {
+            let _: (value: Int, attempts: Int) = try await bridge.pollReadback("pin") {
+                attempts += 1
+                throw NotesErrors.noteLocked
+            }
+        }
+        #expect(failure?.code == "note_locked")
+        #expect(attempts == 1)
+    }
+
+    @Test("Deleted attachments do not block title-only updates")
+    func deletedAttachmentDoesNotBlockUpdate() async throws {
+        let harness = try WriteTestHarness()
+        defer { harness.cleanup() }
+        let store = try #require(harness.store)
+        try store.exec("""
+        INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, Z_ENT, Z_OPT, ZNOTE, ZTYPEUTI, ZMARKEDFORDELETION)
+        VALUES (700, 5, 1, 110, 'public.png', 1);
+        """)
+        let page = try await harness.coordinator.update(
+            id: NotesWriteCoordinatorUnitTests.plainNoteUUID, title: "New title", body: nil, ifRevision: nil
+        )
+        #expect(page.results.first?.title == "New title")
     }
 }

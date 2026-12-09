@@ -7,30 +7,25 @@ public struct NotesAppIntentsProbe: Sendable {
         fileURLWithPath: "/System/Applications/Notes.app/Contents/Resources/Metadata.appintents/extract.actionsdata"
     )
 
-    /// The Notes App Intents the helper Shortcut can call, plus the Checklist Item state intent it reports on.
+    /// The Notes App Intents the helper Shortcut can call.
     static let knownActions = [
         "AddFileAttachmentLinkAction", "AddTagsToNotesLinkAction", "AppendToNoteLinkAction",
         "CreateChecklistItemLinkAction", "CreateNoteLinkAction", "CreateTagLinkAction", "PinNotesLinkAction",
-        "RemoveTagsFromNotesLinkAction", "SetChecklistItemCheckedLinkActionv2"
+        "RemoveTagsFromNotesLinkAction"
     ]
 
     public let metadataURL: URL
-    public let checklistStateSupportedInBridge: Bool
 
-    public init(
-        metadataURL: URL = Self.defaultMetadataURL,
-        checklistStateSupportedInBridge: Bool = false
-    ) {
+    /// Parses the metadata on every call: about a millisecond against writes that take seconds.
+    public init(metadataURL: URL = Self.defaultMetadataURL) {
         self.metadataURL = metadataURL
-        self.checklistStateSupportedInBridge = checklistStateSupportedInBridge
     }
 
     public func inspect() -> NotesAppIntentsProbeResult {
         guard let actions = loadActions() else {
             return NotesAppIntentsProbeResult(metadataPresent: false, missingRequirements: ["extract.actionsdata"])
         }
-        let operations = NotesRichOperation.allCases.filter { $0 != .checklistState || checklistStateSupportedInBridge }
-        let missing = Set(operations.flatMap { Self.missing(for: $0, in: actions) })
+        let missing = Set(NotesRichOperation.allCases.flatMap { Self.missing(for: $0, in: actions) })
         return NotesAppIntentsProbeResult(
             metadataPresent: true,
             availableActions: Self.knownActions.filter { actions[$0] != nil }.sorted(),
@@ -41,11 +36,6 @@ public struct NotesAppIntentsProbe: Sendable {
     public func requireSupport(for operation: NotesRichOperation) throws {
         guard let actions = loadActions() else {
             throw NotesErrors.intentUnavailable("Notes App Intents metadata could not be read on this Mac.")
-        }
-        if operation == .checklistState, !checklistStateSupportedInBridge {
-            throw NotesErrors.intentUnavailable(
-                "The helper Shortcut cannot change Checklist Item state on this macOS version."
-            )
         }
         let missing = Self.missing(for: operation, in: actions)
         guard missing.isEmpty else {
@@ -75,9 +65,8 @@ public struct NotesAppIntentsProbe: Sendable {
         .pin: ["PinNotesLinkAction": ["operation", "entities"]],
         .attach: ["AddFileAttachmentLinkAction": ["file", "note"]],
         .checklistAdd: ["CreateChecklistItemLinkAction": ["name", "noteEntity"]],
-        .checklistState: ["SetChecklistItemCheckedLinkActionv2": ["changeOperation", "entities", "note"]],
-        .tableCreate: ["AppendToNoteLinkAction": ["entity", "text"]],
-        .linkAdd: ["AppendToNoteLinkAction": ["entity", "text"]],
+        .tableCreate: ["AppendToNoteLinkAction": ["entity", "text", "interpretAsMarkdown"]],
+        .linkAdd: ["AppendToNoteLinkAction": ["entity", "text", "interpretAsMarkdown"]],
         .tagAdd: ["CreateTagLinkAction": ["name"], "AddTagsToNotesLinkAction": ["notes", "tags"]],
         .tagRemove: ["CreateTagLinkAction": ["name"], "RemoveTagsFromNotesLinkAction": ["notes", "tags"]]
     ]

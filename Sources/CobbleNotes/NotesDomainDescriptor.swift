@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import SmithCore
+import Synchronization
 
 /// Passive `notes` diagnostic payload emitted in `cobble doctor`.
 public struct NotesDoctorDiagnostic: Codable, Sendable, Equatable {
@@ -40,7 +42,7 @@ public enum CobbleNotesDomain {
 
     public static func makeDescriptor(
         storeRootURL: URL? = nil,
-        launcher: (any NotesAppLaunching)? = nil,
+        launchHiddenForAuthorization: (@Sendable () throws -> Void)? = nil,
         shortcutsManifestStore: NotesShortcutsManifestStore? = nil,
         intentsProbe: NotesAppIntentsProbe? = nil
     ) -> DomainDescriptor {
@@ -62,13 +64,12 @@ public enum CobbleNotesDomain {
                 let status = environment.automationAccess(bundleIdentifier: bundleIdentifier)
                 let prompt = environment.isInteractiveTTY && (status == .notDetermined || status == .onDemand)
                 if prompt {
-                    try (launcher ?? LiveNotesAppLauncher()).launchHiddenForAuthorization()
+                    try (launchHiddenForAuthorization ?? launchNotesHidden)()
                     _ = environment.requestAutomationAccess(bundleIdentifier: bundleIdentifier)
                 }
                 return [DomainAuthorizeOutcome(promptedKey: "notesAutomation", wasPrompted: prompt)]
             },
             validateConfig: { try NotesConfiguration.validate($0, url: $1) },
-            makeWarmService: { _ in NotesSerialExecutor() },
             inspectDiagnosticsWithView: { mode, environment, _ in
                 let access = environment.inspectSnapshot(executionMode: mode).permissions.fullDiskAccess
                 let diagnostic = diagnose(
@@ -85,6 +86,24 @@ public enum CobbleNotesDomain {
 
     public static func register(in registry: DomainRegistry = .shared) {
         registry.register(descriptor)
+    }
+
+    /// Opens `Notes.app` in the background so interactive `cobble authorize` can raise its Automation prompt.
+    @Sendable private static func launchNotesHidden() throws {
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).isEmpty else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.addsToRecentItems = false
+        let opened = Mutex(false)
+        let signal = DispatchSemaphore(value: 0)
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/System/Applications/Notes.app"),
+                                           configuration: configuration) { app, _ in
+            opened.withLock { $0 = app != nil }
+            signal.signal()
+        }
+        guard signal.wait(timeout: .now() + 5) == .success, opened.withLock({ $0 }) else {
+            throw NotesErrors.storeNotReady("Notes could not be launched in the background.")
+        }
     }
 
     private static func automationProbe(_ environment: any SystemEnvironment) -> DomainPermissionProbe {

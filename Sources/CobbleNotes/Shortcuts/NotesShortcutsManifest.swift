@@ -4,7 +4,7 @@ import SmithCore
 
 /// Pinned helper Shortcut manifest stored at `$HOME/.local/state/cobble/notes-shortcuts.json` (mode `0600`).
 public struct NotesShortcutsManifest: Codable, Sendable, Equatable {
-    public static let currentWorkflowVersion = 1
+    public static let currentWorkflowVersion = 2
     public static let shortcutName = "Cobblesmith Notes Bridge"
 
     public var shortcutUUID: String
@@ -54,7 +54,7 @@ public struct NotesShortcutsManifestStore: Sendable {
             throw NotesErrors.shortcutInvalid("The helper Shortcut manifest is not valid JSON.")
         }
         guard manifest.workflowVersion == NotesShortcutsManifest.currentWorkflowVersion else {
-            throw NotesErrors.shortcutInvalid("The helper Shortcut manifest records another workflow version.")
+            throw NotesErrors.shortcutInvalid("The helper Shortcut manifest records an older workflow version.")
         }
         return manifest
     }

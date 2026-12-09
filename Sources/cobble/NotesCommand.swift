@@ -11,7 +11,7 @@ struct NotesCLI: ParsableCommand {
                       NotesAttachmentsCommand.self, NotesCreate.self, NotesUpdate.self, NotesMove.self,
                       NotesTrash.self, NotesFolder.self, NotesAppend.self, NotesPin.self, NotesUnpin.self,
                       NotesAttach.self, NotesChecklist.self, NotesTable.self, NotesTag.self, NotesLink.self,
-                      NotesExportPDF.self, NotesShortcuts.self, NotesPrepareWrite.self, NotesReapSmoke.self])
+                      NotesExportPDF.self, NotesShortcuts.self])
 }
 
 extension NotesContentFeature: ExpressibleByArgument {}
@@ -116,7 +116,8 @@ struct NotesGetCommand: CobbleCommand {
     @OptionGroup var options: CobbleOptions
     @OptionGroup var viewOptions: CobbleViewOptions
     @Argument(help: "Note identifier or x-coredata:// ID.") var id: String
-    @Flag(help: "Fence the untrusted Note body and Embedded Transcript text.") var wrapUntrusted = false
+    @Flag(help: "Fence the Note body, Checklist Item text, table cells, Note Link labels, and transcript segments.")
+    var wrapUntrusted = false
     var route: CommandRoute {
         let (id, wrapUntrusted, view) = (id, wrapUntrusted, viewOptions.view ?? Self.defaultView)
         return .notesRead { service, _ in

@@ -245,14 +245,20 @@ public struct NotesAttachmentExportItem: Codable, Sendable, Equatable {
     public let typeUti: String
     public let path: String
     public let bytesWritten: Int64
+    /// `true` when the file is a preview Notes rendered rather than the original; absent otherwise.
+    public var preview: Bool?
 
-    public init(id: String, noteId: String, account: String, typeUti: String, path: String, bytesWritten: Int64) {
+    public init(
+        id: String, noteId: String, account: String, typeUti: String, path: String, bytesWritten: Int64,
+        preview: Bool? = nil
+    ) {
         self.id = id
         self.noteId = noteId
         self.account = account
         self.typeUti = typeUti
         self.path = path
         self.bytesWritten = bytesWritten
+        self.preview = preview
     }
 }
 
@@ -343,6 +349,7 @@ struct NotesFolderRecord {
     let revision: String
     let isDeleted: Bool
     let hasSmartQuery: Bool
+    let isShared: Bool
     var path = ""
 
     var isTrash: Bool { type == 1 }

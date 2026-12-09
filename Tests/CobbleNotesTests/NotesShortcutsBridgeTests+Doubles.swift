@@ -1,4 +1,4 @@
-import CobbleNotes
+@testable import CobbleNotes
 import Foundation
 import SmithCore
 import SmithTestSupport
@@ -66,7 +66,7 @@ final class MockShortcutsController: NotesShortcutsControlling, @unchecked Senda
         if let handler {
             try handler(parsed, inputFiles, outputURL, outputTypeUTI)
         } else {
-            try Data("COBBLE_NOTES_BRIDGE_V1_OK".utf8).write(to: outputURL)
+            try Data("COBBLE_NOTES_BRIDGE_V2_OK".utf8).write(to: outputURL)
         }
     }
 }
@@ -77,7 +77,6 @@ final class ShortcutsTestHarness {
     static let existingChecklistUUID = "D9000000-0000-4000-8000-000000000001"
     static let peerWorkNoteUUID = "B1000000-0000-4000-8000-000000000021"
     static let personalNoteUUID = "B2000000-0000-4000-8000-000000000099"
-    static let dupChecklistNoteUUID = "B1000000-0000-4000-8000-000000000022"
 
     let writeHarness: WriteTestHarness
     let controller = MockShortcutsController()
@@ -85,7 +84,7 @@ final class ShortcutsTestHarness {
     let metadataURL: URL
     let tempDirURL: URL
 
-    init(installValidManifest: Bool = true, checklistStateSupported: Bool = false) throws {
+    init(installValidManifest: Bool = true) throws {
         writeHarness = try WriteTestHarness()
         let root = writeHarness.rootURL
         manifestURL = root.appendingPathComponent("state/notes-shortcuts.json")
@@ -105,34 +104,32 @@ final class ShortcutsTestHarness {
             ]
             try Self.writeRawManifest(to: manifestURL, mode: 0o600, uuid: Self.shortcutUUID)
         }
-        _ = checklistStateSupported
     }
 
     func makeBridge(
         scopeRule: ScopeDomainRule? = nil,
-        checklistStateSupported: Bool = false,
-        customMetadataURL: URL? = nil
+        customMetadataURL: URL? = nil,
+        moveRetryTimeoutMilliseconds: Int = 400
     ) -> NotesShortcutsBridge {
         let cfg = NotesServiceConfiguration(
             storeRootURL: writeHarness.rootURL,
             config: writeHarness.serviceConfig.config,
             scopeRule: scopeRule,
             environment: writeHarness.serviceConfig.environment,
-            isNotesAppRunning: { true }
+            isNotesAppRunning: writeHarness.serviceConfig.isNotesAppRunning
         )
         return NotesShortcutsBridge(
             serviceConfiguration: cfg,
             scriptingBridge: writeHarness.bridge,
-            launcher: writeHarness.launcher,
             controller: controller,
             manifestStore: NotesShortcutsManifestStore(manifestURL: manifestURL),
             probe: NotesAppIntentsProbe(
-                metadataURL: customMetadataURL ?? metadataURL,
-                checklistStateSupportedInBridge: checklistStateSupported
+                metadataURL: customMetadataURL ?? metadataURL
             ),
             temporaryDirectoryURL: tempDirURL,
             shortcutDeadlineMilliseconds: 500,
-            readbackTimeoutMilliseconds: 120
+            readbackTimeoutMilliseconds: 120,
+            moveRetryTimeoutMilliseconds: moveRetryTimeoutMilliseconds
         )
     }
 
@@ -140,9 +137,19 @@ final class ShortcutsTestHarness {
         writeHarness.cleanup()
     }
 
-    static func writeRawManifest(to url: URL, mode: Int, uuid: String) throws {
+    func publishMarkdownNote(in folder: Int = 10) throws {
+        let store = try #require(writeHarness.store)
+        try store.bindInsert("""
+        INSERT INTO ZICCLOUDSYNCINGOBJECT
+        (Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZTITLE1, ZSNIPPET, ZACCOUNT7, ZFOLDER,
+         ZCREATIONDATE3, ZMODIFICATIONDATE1, ZISPASSWORDPROTECTED)
+        VALUES (900, 12, 1, ?, 'New plan', 'Body', 1, ?, 780000000, 780000000, 0);
+        """, bindings: [NotesWriteCoordinatorUnitTests.createdNoteUUID, folder])
+    }
+
+    static func writeRawManifest(to url: URL, mode: Int, uuid: String, version: Int = 2) throws {
         let json = """
-        {"shortcutUUID":"\(uuid)","workflowVersion":1,"installedAt":"2026-12-07T18:00:00Z"}
+        {"shortcutUUID":"\(uuid)","workflowVersion":\(version),"installedAt":"2026-12-07T18:00:00Z"}
         """
         try Data(json.utf8).write(to: url)
         try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
@@ -163,9 +170,6 @@ final class ShortcutsTestHarness {
             "UpdateNoteIntent": ["isDiscoverable": true, "parameters": params(["isPinned", "folder", "target"])],
             "AddFileAttachmentLinkAction": ["isDiscoverable": true, "parameters": params(["name", "file", "note"])],
             "CreateChecklistItemLinkAction": ["isDiscoverable": true, "parameters": params(["name", "noteEntity"])],
-            "SetChecklistItemCheckedLinkActionv2": ["isDiscoverable": true, "parameters": params([
-                "changeOperation", "entities", "note"
-            ])],
             "CreateTableLinkAction": ["isDiscoverable": true, "parameters": params(["name", "csvString", "note"])],
             "CreateTagLinkAction": ["isDiscoverable": true, "parameters": params(["name"])],
             "AddTagsToNotesLinkAction": ["isDiscoverable": true, "parameters": params(["notes", "tags"])],
@@ -205,19 +209,13 @@ final class ShortcutsTestHarness {
             bindings: [existingAttUUID]
         )
 
-        // Peer work note (pk 121) + personal note (pk 122) + duplicate checklist note (pk 123).
+        // Peer work note (pk 121) + personal note (pk 122).
         let peerData = try NotesProtobufFixtures.encodeNoteZData([
             SyntheticNoteRun(text: "Peer Spec\nPeer target scope words")
-        ])
-        let dupChkData = try NotesProtobufFixtures.encodeNoteZData([
-            SyntheticNoteRun(text: "Dup List\nDup checklist scope\n"),
-            SyntheticNoteRun(text: "Repeat item\n", styleType: 103, checked: false),
-            SyntheticNoteRun(text: "Repeat item\n", styleType: 103, checked: false)
         ])
         let insertData = "INSERT INTO ZICNOTEDATA (Z_PK, Z_ENT, Z_OPT, ZNOTE, ZDATA) VALUES (?, 19, 1, ?, ?);"
         try store.bindInsert(insertData, bindings: [221, 121, peerData])
         try store.bindInsert(insertData, bindings: [222, 122, peerData])
-        try store.bindInsert(insertData, bindings: [223, 123, dupChkData])
 
         let insertNote = """
         INSERT INTO ZICCLOUDSYNCINGOBJECT
@@ -227,6 +225,5 @@ final class ShortcutsTestHarness {
         """
         try store.bindInsert(insertNote, bindings: [121, peerWorkNoteUUID, 1, 10, 221, "Peer Spec"])
         try store.bindInsert(insertNote, bindings: [122, personalNoteUUID, 2, 13, 222, "Personal Secret"])
-        try store.bindInsert(insertNote, bindings: [123, dupChecklistNoteUUID, 1, 10, 223, "Dup List"])
     }
 }

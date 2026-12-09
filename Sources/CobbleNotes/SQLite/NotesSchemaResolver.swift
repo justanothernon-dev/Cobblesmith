@@ -1,5 +1,5 @@
 // Dynamic Core Data schema checks adapted from mattt/TopoText 0.4.1 (MIT License, Copyright 2025 Mattt).
-// Modified for Cobblesmith: version-suffixed column fallbacks resolved once per snapshot.
+// Modified for Cobblesmith: version-suffixed column names resolved once per snapshot.
 
 import Foundation
 import SmithCore
@@ -75,17 +75,18 @@ enum NotesColumn: Hashable, CaseIterable {
     case inlineNote, inlineTypeUTI, altText, tokenIdentifier
     case mediaFilename, mediaGeneration
 
-    /// Stored names in preference order; the first is the macOS 27 name.
+    /// Stored names in preference order; the first is the macOS 27 name. Safety columns have exactly one,
+    /// because a store holds several `ZACCOUNT*` columns with different meanings.
     static let candidates: [NotesColumn: [String]] = [
         .markedForDeletion: ["ZMARKEDFORDELETION"],
         .accountName: ["ZNAME"],
         .accountType: ["ZACCOUNTTYPE"],
         .folderTitle: ["ZTITLE2", "ZTITLE"],
-        .folderAccount: ["ZACCOUNT8", "ZACCOUNT4", "ZACCOUNT"],
+        .folderAccount: ["ZACCOUNT8"],
         .folderParent: ["ZPARENT"],
         .folderType: ["ZFOLDERTYPE"],
         .smartQuery: ["ZSMARTFOLDERQUERYJSON"],
-        .noteAccount: ["ZACCOUNT7", "ZACCOUNT3", "ZACCOUNT"],
+        .noteAccount: ["ZACCOUNT7"],
         .noteFolder: ["ZFOLDER"],
         .noteTitle: ["ZTITLE1"],
         .snippet: ["ZSNIPPET"],
@@ -114,7 +115,10 @@ enum NotesColumn: Hashable, CaseIterable {
     ]
 
     /// Columns the account, folder, lock and ordering rules cannot work without.
-    static let required: [NotesColumn] = [.noteAccount, .noteFolder, .folderAccount, .modified, .locked]
+    static let required: [NotesColumn] = [
+        .noteAccount, .noteFolder, .folderAccount, .modified, .locked,
+        .shareData, .markedForDeletion, .folderType, .smartQuery
+    ]
 }
 
 /// The store's identity, entity numbers, and resolved column names, read once per snapshot.
