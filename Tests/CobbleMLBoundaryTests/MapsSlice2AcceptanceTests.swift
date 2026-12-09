@@ -91,11 +91,6 @@ struct MapsSlice2AcceptanceTests {
             encoding: .utf8
         )
         #expect(wire.contains("public struct SmithProtobufWireReader"))
-        let mailFiles = try String(
-            contentsOf: root.appendingPathComponent("Sources/CobbleMail/MailLocalFiles.swift"),
-            encoding: .utf8
-        )
-        #expect(mailFiles.contains("SmithContentFence.wrap"))
 
         let skill = try String(contentsOf: root.appendingPathComponent("skills/maps/SKILL.md"), encoding: .utf8)
         #expect(skill.contains("cobble maps"))

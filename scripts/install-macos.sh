@@ -410,17 +410,26 @@ if [[ ${COBBLE_SKIP_LAUNCHSERVICES_SMOKE:-} != 1 ]]; then
 fi
 refresh_model_listener
 
-link_skill() {
+owns_skill_link() {
     local link=$1 target=$2 source=$3 canonical_target=$4 existing resolved parent
+    [[ -L $link ]] || return 1
+    existing=$(readlink "$link") || return 1
+    resolved=$existing
+    [[ $resolved == /* ]] || resolved="$(dirname "$link")/$resolved"
+    if parent=$(cd "$(dirname "$resolved")" 2>/dev/null && pwd -P); then
+        resolved="$parent/$(basename "$resolved")"
+    fi
+    [[ $existing == "$target" || $resolved == "$target" ||
+       $existing == "$source" || $resolved == "$source" ||
+       $existing == "$canonical_target" || $resolved == "$canonical_target" ]]
+}
+
+link_skill() {
+    local link=$1 target=$2 source=$3 canonical_target=$4 existing
     if [[ -L $link ]]; then
         existing=$(readlink "$link")
         [[ $existing == "$target" ]] && return 0
-        resolved=$existing
-        [[ $resolved == /* ]] || resolved="$(dirname "$link")/$resolved"
-        if parent=$(cd "$(dirname "$resolved")" 2>/dev/null && pwd -P); then
-            resolved="$parent/$(basename "$resolved")"
-        fi
-        if [[ $existing != "$source" && $resolved != "$source" && $resolved != "$canonical_target" ]]; then
+        if ! owns_skill_link "$link" "$target" "$source" "$canonical_target"; then
             printf 'Skipped %s (points to %s).\n' "$link" "$existing"
             return 0
         fi
@@ -437,6 +446,12 @@ if [[ $link_skills == 1 ]]; then
     canonical_skill_root=$(cd "$skill_root" && pwd -P)
     for agent_skills in "$HOME/.agents/skills" "$HOME/.claude/skills"; do
         mkdir -p "$agent_skills"
+        for retired in mail; do
+            link="$agent_skills/$retired"
+            if owns_skill_link "$link" "$skill_root/$retired" "$source_root/skills/$retired" "$canonical_skill_root/$retired"; then
+                rm -f "$link"
+            fi
+        done
         for skill in "$skill_root"/*; do
             [[ -d $skill ]] || continue
             name=${skill##*/}

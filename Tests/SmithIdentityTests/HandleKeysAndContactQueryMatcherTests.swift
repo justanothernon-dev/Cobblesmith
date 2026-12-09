@@ -117,12 +117,7 @@ struct HandleKeysAndContactQueryMatcherTests {
             contentsOf: repoRoot.appendingPathComponent("Sources/CobbleMessages/MessagesHandle.swift"),
             encoding: .utf8
         )
-        let mailContacts = try String(
-            contentsOf: repoRoot.appendingPathComponent("Sources/CobbleMail/MailContacts.swift"),
-            encoding: .utf8
-        )
         #expect(messagesHandle.contains("HandleKeys"))
-        #expect(mailContacts.contains("ContactQueryMatcher"))
     }
 
     @Test("S-13: A foreign Contact Card expands only to its exact E.164 key, never a 10-digit suffix")

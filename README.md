@@ -15,11 +15,10 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 - `CobbleNotes` (with `CNotesScriptingBridge`) provides passive Apple Notes reads, search, and attachment export, guarded writes owned by Notes.app, and opt-in Shortcuts rich operations through `cobble notes`. See the [notes Shipped Skill](skills/notes/SKILL.md) and [ADR 0014](docs/adr/0014-split-notes-between-sqlite-reads-and-public-notes-writes.md).
 - `CobblePhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, duplicate-checked imports, metadata edits, and user Album curation through `cobble photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - `CobbleMaps` provides Apple Maps place search, geocoding, walking, driving, and cycling directions, travel-time estimates, and headless map and street-level image export, plus keyless live NYC Subway, LIRR, and Metro-North arrivals and service alerts and opt-in Google Routes **Transit Itineraries**, through `cobble maps`. Every command runs in the caller's process with no macOS privacy grant and no Permission Host; `cobble maps transit` reads `GOOGLE_ROUTES_API_KEY` from the calling environment. See the [maps Shipped Skill](skills/maps/SKILL.md) and [ADR 0015](docs/adr/0015-outbound-network-and-env-keys-for-maps.md).
-- `CobbleMail` provides strictly passive read-only Apple Mail Account, Mailbox, Email, Email Thread, Draft, and cached attachment reads over WAL-aware `SmithSQLite`, `.emlx`/`.partial.emlx` MIME decoding with `--wrap-untrusted`, a Keychain-keyed contentless FTS5 local full-body search index, and mandatory Permission Host routing (`--direct` refused) through `cobble mail`. See the [mail Shipped Skill](skills/mail/SKILL.md) and [ADR 0011](docs/adr/0011-split-mail-between-sqlite-reads-and-mail-app-writes.md).
 - `CobblePhone` provides strictly passive read-only macOS Call History reads (cellular, FaceTime Audio, and FaceTime Video) over WAL-aware `SmithSQLite`, with passive Contact Resolution and mandatory Permission Host routing (`--direct` refused), through `cobble calls`, plus read-only Voicemail reads, bounded resumable search, Apple Embedded Transcripts, byte-copy audio export, and `cobble transcribe --voicemail` through `cobble voicemail`. See the [phone Shipped Skill](skills/phone/SKILL.md).
 - `CobbleScreen` provides window discovery, single-window **Screen Snapshots** with optional `SmithVision` text, table, list, and barcode extraction, video-only **Window Recordings** of up to 30 seconds, and a **Replay Buffer** that exports a window's last 15 seconds on demand, through `cobble screen`. Every command runs in the Permission Host (`--direct` refused), any window is capturable by default, and `screen.excludeApps` hides configured bundle IDs. `--audio` is refused because macOS mixes other apps' audio into a single-window capture, and the microphone is never recorded. See the [screen Shipped Skill](skills/screen/SKILL.md).
 
-Both install routes deliver the Shipped Skills `calendar`, `contacts`, `mail`, `maps`, `photos`, `phone`, `notes`, `reminders`, `screen`, `search`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
+Both install routes deliver the Shipped Skills `calendar`, `contacts`, `maps`, `photos`, `phone`, `notes`, `reminders`, `screen`, `search`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
 
 `cobble messages unread` and `owe` hide automated senders by default and keep manually marked-unread Conversations. Pass `--include-automated` to include all senders. `recent` includes them by default and accepts `--no-automated`. The response includes a top-level `automatedHidden` count when at least one Conversation was hidden.
 
@@ -60,7 +59,7 @@ The installer signs `Cobblesmith.app` with a persistent local certificate named 
 
 Then run `cobble authorize` in an interactive terminal. It requests Contacts access, Calendars and Reminders Full Access, and Photos Read/Write access when macOS has yet to record a decision. It requests Accessibility access when needed and lists remaining System Settings steps.
 
-Run `cobble doctor` to check the install, privacy grants, Mail store readiness, and Reminders runtime selector health without prompting. Calendar commands and Reminders writes need Full Access. For a `write_only` or `denied` grant, follow the reported remediation. For an `add_only` or `denied` Photos grant, enable Full Access in System Settings > Privacy & Security > Photos. Mail, Notes, Photos, and Reminders SQLite reads use Full Disk Access, as do Messages and Voice Memos reads. Reminders writes and `reminders deleted` need Reminders Full Access instead.
+Run `cobble doctor` to check the install, privacy grants, and Reminders runtime selector health without prompting. Calendar commands and Reminders writes need Full Access. For a `write_only` or `denied` grant, follow the reported remediation. For an `add_only` or `denied` Photos grant, enable Full Access in System Settings > Privacy & Security > Photos. Notes, Photos, and Reminders SQLite reads use Full Disk Access, as do Messages and Voice Memos reads. Reminders writes and `reminders deleted` need Reminders Full Access instead.
 
 Compare the reported `version` with the checkout and the reported `commit` with `git rev-parse --short=12 HEAD`.
 
@@ -68,7 +67,7 @@ Compare the reported `version` with the checkout and the reported `commit` with 
 
 Every local caller runs as the Mac owner over the verified same-user Unix domain socket (`LOCAL_PEERTOKEN` + `Security.framework`).
 
-Lists, lookups, and writes emit one JSON document with top-level `results` and one item per line. Fields such as `warnings` and `nextCursor` appear at the top level when present. Commands such as `doctor`, `mail index status`, and `search index status` emit a single flat JSON object. `messages watch` emits one JSON object per frame.
+Lists, lookups, and writes emit one JSON document with top-level `results` and one item per line. Fields such as `warnings` and `nextCursor` appear at the top level when present. Commands such as `doctor` and `search index status` emit a single flat JSON object. `messages watch` emits one JSON object per frame.
 
 Use `--view summary` or `--view full` on commands with detail views. Missing booleans mean `false`, missing arrays mean `[]`, and missing optional keys mean absent (`nil`). Explicit `false` and empty strings carry information, such as unavailable local audio and a silent recording.
 
@@ -77,22 +76,6 @@ A batch that has failed items exits `5` with per-item results. A fatal error ret
 ```bash
 cobble doctor --view full
 ```
-
-## Read Mail
-
-```bash
-cobble mail accounts
-cobble mail mailboxes --all-accounts
-cobble mail search --account work "is:unread has:attachment"
-cobble mail get V10:42 --account work --wrap-untrusted
-cobble mail thread 701 --account work --wrap-untrusted
-cobble mail drafts list --account personal
-cobble mail attachments save V10:42 --account work --out ./attachments/report.pdf
-cobble mail index status
-cobble mail index sync
-```
-
-Mail reads require Full Disk Access for `Cobblesmith.app`, always route through Permission Host v2 (`--direct` is refused outright), and never launch Mail.app. Configure account aliases under `mail.accounts` in `~/.config/cobble/config.json`, and pass `--account <alias>` or `--all-accounts` whenever more than one Mail Account is configured. Server-only operations (body search over un-downloaded server history, server-side label administration/filters, provider-only settings/reactions, and uncached attachments) stay on Mail.app or a provider-native mail connector.
 
 ## Read and write Notes
 
@@ -132,20 +115,20 @@ cobble transcribe --voicemail A1B2C3D4-E5F6-4789-ABCD-0123456789AB
 ```bash
 cobble search index sync
 cobble search "dentist receipt" --since 90d --limit 10
-cobble search "sprint recap" --account work --no-sync
+cobble search "sprint recap" --domain messages --no-sync
 cobble search "did the landlord confirm the repair date" --since 30d --rerank
 cobble search index status
 cobble search index sync --domain memos,photos --include-media
 cobble search index rebuild
 ```
 
-`cobble search` ranks items across all seven Apple domains (`mail`, `messages`, `memos`, `photos`, `calendar`, `reminders`, and `contacts`) against a plain-words query using the **Semantic Index** at `~/.local/state/cobble/semantic-index.sqlite` (owner-only `0600`, excluded from backups). The index holds vectors, slice IDs, timestamps, and content hashes only: no Email, Message, transcript, or caption text is ever written to it. Vectors come from the opt-in `cobble-ml` runtime, and every result is read live through the Permission Host, so an item deleted since the last sync is dropped instead of shown. See the [search Shipped Skill](skills/search/SKILL.md).
+`cobble search` ranks items across Apple domains (`messages`, `memos`, `photos`, `calendar`, `reminders`, and `contacts`) against a plain-words query using the **Semantic Index** at `~/.local/state/cobble/semantic-index.sqlite` (owner-only `0600`, excluded from backups). The index holds vectors, slice IDs, timestamps, and content hashes only: no Message, transcript, or caption text is ever written to it. Vectors come from the opt-in `cobble-ml` runtime, and every result is read live through the Permission Host, so an item deleted since the last sync is dropped instead of shown. See the [search Shipped Skill](skills/search/SKILL.md).
 
-- **Sync once, then search directly.** `cobble search index sync` indexes all seven permitted domains by default (skipping any domain without macOS permission during a default sync with a warning, and failing closed when explicitly requested via `--domain`): full **Conversation** history (leaving out self-chats and any Conversation listed in `ml.searchExcludeConversations`) sliced on 3-hour pauses / ~900 characters (hydrating the matching **Turns** within `[spanStart, spanEnd]` and tracking `cursor:messages` for incremental updates), downloaded local `.emlx` **Email** bodies (retrying incomplete **Emails** during explicit sync), Voice Memo embedded transcripts with automatic in-memory Parakeet Ultra transcription for untitled/untranscribed local recordings, enriched **Media Asset** metadata (captions, keywords, named **Persons**, **Albums**, places, scene/document labels, and Apple Photos Live Text OCR), **Events**, **Reminders**, and **Contact Cards**. Once initialized, `cobble search` automatically runs an incremental catch-up sync across already-synced domains whenever a searched domain is older than `ml.searchAutoSyncAfterMinutes` (default `15`; pass `--no-sync` to skip), filters timestamps in SQLite with `--since` and `--before`, returns `search_index_not_ready` if no index exists yet, and warns when older than `ml.searchStaleAfterHours` (default `24`). Run `cobble search index sync --domain mail,memos` to retry incomplete bodies or transcripts for unchanged records.
+- **Sync once, then search directly.** `cobble search index sync` indexes permitted domains (skipping any domain without macOS permission during a default sync with a warning, and failing closed when explicitly requested via `--domain`): full **Conversation** history (leaving out self-chats and any Conversation listed in `ml.searchExcludeConversations`) sliced on 3-hour pauses / ~900 characters (hydrating the matching **Turns** within `[spanStart, spanEnd]` and tracking `cursor:messages` for incremental updates), Voice Memo embedded transcripts with automatic in-memory Parakeet Ultra transcription for untitled/untranscribed local recordings, enriched **Media Asset** metadata (captions, keywords, named **Persons**, **Albums**, places, scene/document labels, and Apple Photos Live Text OCR), **Events**, **Reminders**, and **Contact Cards**. Once initialized, `cobble search` automatically runs an incremental catch-up sync across already-synced domains whenever a searched domain is older than `ml.searchAutoSyncAfterMinutes` (default `15`; pass `--no-sync` to skip), filters timestamps in SQLite with `--since` and `--before`, returns `search_index_not_ready` if no index exists yet, and warns when older than `ml.searchStaleAfterHours` (default `24`). Run `cobble search index sync --domain memos` to retry incomplete transcripts for unchanged records.
 - **Reranking is opt-in.** `--rerank` hydrates the top `3 × --limit` hits (at least 20, at most 50), asks Decision 3.0 mini whether each answers the query, adds `rerankScore`, and orders by it while `score` stays the vector similarity. It never downloads the model; if the classifier is uncached, fails, or passes `ml.searchRerankTimeoutSeconds` (default `30`), the command exits `0` with vector-ordered results and a `warnings` entry.
 - **Media is opt-in.** `--include-media` on `cobble search index sync` or `rebuild` also embeds Voice Memos audio and `512 px` Media Asset previews with the EmbeddingGemma 2 Audio and Vision encoders (on the GPU, in the same vector space as text), so a recording with no transcript or a photo with no caption is found by a plain-words query. Media is staged into owner-only temporary directories that are removed after each batch; only the vector and a SHA-256 digest reach the index. An item with both text and media is ranked by the normalized mean of its two vectors. `cobble ml warm --models embeddings-media` downloads these models ahead of time; a default `warm` leaves them out.
 - **After a model update,** `search_index_vector_space_mismatch` means the stored vectors came from a different model revision: run `cobble search index rebuild`.
-- The domain commands `cobble mail search`, `cobble messages search`, and `cobble photos query` stay exact and live; they take no semantic flags.
+- The domain commands `cobble messages search` and `cobble photos query` stay exact and live; they take no semantic flags.
 
 ## Read and manage Reminders
 
