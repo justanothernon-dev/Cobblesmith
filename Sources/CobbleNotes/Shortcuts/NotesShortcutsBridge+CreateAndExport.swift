@@ -4,7 +4,6 @@ import SmithCore
 
 /// What a Markdown create resolved before dispatch, independent of the closed pre-write snapshot.
 private struct NotesMarkdownCreatePlan: Sendable {
-    var preview: NotesWriteReceipt
     var explicitTitle: String?
     var expectedFragments: [String]
     var accountKey: Int64
@@ -26,48 +25,63 @@ extension NotesShortcutsBridge {
     }
 
     /// Notes creates the Markdown Note in the default iCloud folder; a requested folder is reached by a
-    /// verified move inside the same serialized block.
-    public func createMarkdown(_ request: NotesCreateRequest) async throws -> WritePage {
-        let markdown = NotesRichContent.markdownDocument(title: request.title, body: request.body)
-        guard request.htmlBody == nil, !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw NotesErrors.usage("invalid_markdown_body", "Supply a title or a Markdown body, without HTML.")
-        }
-        let targets = NotesWriteTargets(folder: request.folder)
-        let account = defaultAccount
-        let plan: @Sendable (Bool) throws -> NotesMarkdownCreatePlan = { requireWAL in
-            try serviceConfiguration.withWriteReader(targets, requireWAL: requireWAL) {
-                try $0.markdownCreatePlan(request, defaultAccount: account)
-            }
-        }
-        if request.dryRun {
-            return WritePage(outcome: SmithOutcome(dryRun: true), results: [try plan(false).preview])
+    /// verified move inside the same unstructured task, so a disconnecting caller cannot cut it short.
+    public func createMarkdown(
+        title: String?, body: String?, folder: String?, account: String?
+    ) async throws -> WritePage {
+        let markdown = NotesRichContent.markdownDocument(title: title, body: body)
+        guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw NotesErrors.usage("invalid_markdown_body", "Supply a title or a Markdown body.")
         }
         let shortcutUUID = try await requireBridge([.createMarkdown])
-        try await ensureNotesReady()
-        return try await executor.runUncancelled {
-            let start = clock.nowMilliseconds()
-            let prepared = try plan(true)
-            try await runCreateShortcut(shortcutUUID, markdown: markdown)
-            var created = try await pollReadback("create") { try createdNote(prepared, in: nil) }
-            var attempts = created.attempts
-            if let folderKey = prepared.folderKey, let folderCoreID = prepared.folderCoreID,
-               created.value.folderKey != folderKey {
-                do {
-                    try scriptingBridge.moveNote(
-                        noteCoreDataID: created.value.coreDataID, destinationFolderCoreDataID: folderCoreID
-                    )
-                } catch {
-                    throw NotesErrors.uncertain("create, \(created.value.receipt.id): the Note was not moved")
-                }
-                created = try await pollReadback("create, \(created.value.receipt.id)") {
-                    try createdNote(prepared, in: folderKey)
-                }
-                attempts += created.attempts
+        return try await Task {
+            try await runCreateMarkdown(shortcutUUID, title: title, body: body, folder: folder, account: account)
+        }.value
+    }
+
+    private func runCreateMarkdown(
+        _ shortcutUUID: String, title: String?, body: String?, folder: String?, account: String?
+    ) async throws -> WritePage {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let defaultAccount = defaultAccount
+        let prepared = try serviceConfiguration.withWriteReader(requireWAL: false) {
+            try $0.markdownCreatePlan(
+                title: title, body: body, folder: folder, account: account, defaultAccount: defaultAccount
+            )
+        }
+        try await runCreateShortcut(shortcutUUID, markdown: NotesRichContent.markdownDocument(title: title, body: body))
+        var created = try await pollReadback("create") { try createdNote(prepared, in: nil) }
+        var attempts = created.attempts
+        if let folderKey = prepared.folderKey, let folderCoreID = prepared.folderCoreID,
+           created.value.folderKey != folderKey {
+            try await moveCreatedNote(created.value, to: folderCoreID)
+            created = try await pollReadback("create, \(created.value.receipt.id)") {
+                try createdNote(prepared, in: folderKey)
             }
-            var receipt = created.value.receipt
-            receipt.elapsedMs = clock.nowMilliseconds() - start
-            receipt.readbackAttempts = attempts
-            return WritePage(outcome: SmithOutcome(), results: [receipt])
+            attempts += created.attempts
+        }
+        var receipt = created.value.receipt
+        receipt.elapsedMs = Self.milliseconds(from: start, to: clock.now)
+        receipt.readbackAttempts = attempts
+        return WritePage(outcome: SmithOutcome(), results: [receipt])
+    }
+
+    /// The Shortcut writes the Note from another process, so Notes' scripting view can briefly not know it yet
+    /// (`-1728`); that unacknowledged miss is retried every 250 ms until the retry window closes.
+    private func moveCreatedNote(_ created: NotesCreatedNote, to folderCoreID: String) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .milliseconds(moveRetryTimeoutMilliseconds))
+        while true {
+            do {
+                _ = try scriptingBridge.send(.move(created.coreDataID, destination: folderCoreID))
+                return
+            } catch let error as NotesBridgeError
+                        where error.appleEventStatus == -1728 && !error.mutationAcknowledged && clock.now < deadline {
+                try? await Task.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(250))), clock: clock)
+            } catch {
+                throw NotesErrors.uncertain("create, \(created.receipt.id): the Note was not moved")
+            }
         }
     }
 
@@ -88,84 +102,87 @@ extension NotesShortcutsBridge {
             let detail = (error as? SmithError)?.message ?? String(describing: error)
             throw NotesErrors.uncertain("create: \(detail)")
         }
+        do {
+            try requireOKStatus(files.output, context: "create")
+        } catch let error as SmithError where error.code == NotesErrors.shortcutRefused.code {
+            // Creating selects no existing Note, so a refusal here is unexpected output, not a clean refusal.
+            throw NotesErrors.uncertain("create: the helper Shortcut did not report success")
+        }
     }
 
     private func createdNote(_ plan: NotesMarkdownCreatePlan, in folderKey: Int64?) throws -> NotesCreatedNote? {
-        try serviceConfiguration.withWriteReader(NotesWriteTargets(), requireWAL: true, checkPermissions: false) {
+        try serviceConfiguration.withWriteReader(requireWAL: true, checkPermissions: false) {
             try $0.createdNote(after: plan, in: folderKey)
         }
     }
 
     /// Read-only on the Note, so a shared Note exports; only a Locked Note is refused. The destination is
     /// checked before the Shortcut runs, and the PDF is published atomically.
-    public func exportPDF(_ request: NotesExportPDFRequest) async throws -> PDFPage {
+    public func exportPDF(id: String, outputPath: String, overwrite: Bool) async throws -> PDFPage {
         let context = serviceConfiguration.exportValidationContext ?? SmithPathValidationContext()
-        let destination = try SmithPathSafety.validatedOutputFile(
-            request.outputPath, requireAbsolute: true, context: context
-        )
+        let destination = try SmithPathSafety.validatedOutputFile(outputPath, requireAbsolute: true, context: context)
         close(try SmithPathSafety.openOutputDirectory(destination.deletingLastPathComponent()))
-        if !request.overwrite, FileManager.default.fileExists(atPath: destination.path) {
+        if !overwrite, FileManager.default.fileExists(atPath: destination.path) {
             throw SmithPublishErrorPolicy.standard.destinationExists(destination)
         }
-        let target = NotesRichTarget(id: request.id, action: "export-pdf", ifRevision: nil, dryRun: false)
-        try serviceConfiguration.withWriteReader(NotesWriteTargets(note: target.id), requireWAL: false) { reader in
-            let row = try reader.note(matching: target.id)
+        try serviceConfiguration.withWriteReader(requireWAL: false) { reader in
+            let row = try reader.note(matching: id)
             guard !row.isLocked else { throw NotesErrors.noteLocked }
         }
         let shortcutUUID = try await requireBridge([.exportPDF])
-        try await ensureNotesReady()
-        return try await executor.runUncancelled {
-            let state = try serviceConfiguration.withWriteReader(
-                NotesWriteTargets(note: target.id), requireWAL: true, checkPermissions: false
-            ) {
-                try $0.richState(target.id, action: target.action, guarding: .export)
-            }
-            let step = NotesRichStep(action: "export-pdf") { _, _ in true }
-            let files = try NotesBridgeTemporaryFiles(
-                directory: temporaryDirectoryURL, request: step.requestJSON(for: state), outputExtension: "pdf"
-            )
-            defer { files.remove() }
-            try await controller.runShortcut(
-                uuid: shortcutUUID, inputFiles: [files.request], outputURL: files.output,
-                outputTypeUTI: "com.adobe.pdf", timeoutMilliseconds: shortcutDeadlineMilliseconds
-            )
-            let pdf = (try? Data(contentsOf: files.output)) ?? Data()
-            guard pdf.starts(with: Data("%PDF".utf8)) else {
-                let text = String(bytes: pdf.prefix(256), encoding: .utf8) ?? ""
-                if text.contains(NotesShortcutsWorkflowGenerator.refusedMarker) { throw NotesErrors.shortcutRefused }
-                throw SmithError(
-                    code: "notes_pdf_export_failed", message: "The helper Shortcut returned no PDF.",
-                    exitCode: .runtimeOrUncertainFailure, retrySafe: true
-                )
-            }
-            try SmithPublishedFile.writeData(pdf, to: destination, overwrite: request.overwrite)
-            return PDFPage(results: [NotesPDFExportReceipt(
-                id: state.item.id, account: state.item.account, title: state.item.title,
-                path: destination.path, bytesWritten: pdf.count
-            )])
+        return try await Task {
+            try await runExportPDF(id: id, destination: destination, overwrite: overwrite, shortcutUUID: shortcutUUID)
+        }.value
+    }
+
+    private func runExportPDF(
+        id: String, destination: URL, overwrite: Bool, shortcutUUID: String
+    ) async throws -> PDFPage {
+        let state = try serviceConfiguration.withWriteReader(requireWAL: false, checkPermissions: false) {
+            try $0.richState(id, action: "export-pdf", guarding: .export)
         }
+        try requireUniqueShortcutTarget(state)
+        let step = NotesRichStep(action: "export-pdf") { _, _ in true }
+        let files = try NotesBridgeTemporaryFiles(
+            directory: temporaryDirectoryURL, request: step.requestJSON(for: state), outputExtension: "pdf"
+        )
+        defer { files.remove() }
+        try await controller.runShortcut(
+            uuid: shortcutUUID, inputFiles: [files.request], outputURL: files.output,
+            outputTypeUTI: "com.adobe.pdf", timeoutMilliseconds: shortcutDeadlineMilliseconds
+        )
+        let pdf = (try? Data(contentsOf: files.output)) ?? Data()
+        guard pdf.starts(with: Data("%PDF".utf8)) else {
+            let text = String(bytes: pdf.prefix(256), encoding: .utf8) ?? ""
+            if text.contains(NotesShortcutsWorkflowGenerator.refusedStatus) { throw NotesErrors.shortcutRefused }
+            throw SmithError(
+                code: "notes_pdf_export_failed", message: "The helper Shortcut returned no PDF.",
+                exitCode: .runtimeOrUncertainFailure, retrySafe: true
+            )
+        }
+        try SmithPublishedFile.writeData(pdf, to: destination, overwrite: overwrite)
+        return PDFPage(results: [NotesPDFExportReceipt(
+            id: state.item.id, account: state.item.account, title: state.item.title,
+            path: destination.path, bytesWritten: pdf.count
+        )])
     }
 }
 
 private extension NotesSQLiteReader {
-    func markdownCreatePlan(_ request: NotesCreateRequest, defaultAccount: String?) throws -> NotesMarkdownCreatePlan {
-        let container = try container(account: request.account, folder: request.folder, defaultAccount: defaultAccount)
+    func markdownCreatePlan(
+        title: String?, body: String?, folder: String?, account: String?, defaultAccount: String?
+    ) throws -> NotesMarkdownCreatePlan {
+        let container = try container(account: account, folder: folder, defaultAccount: defaultAccount)
         guard container.owner.type == "icloud" else {
             throw NotesErrors.blocked(
                 "markdown_account_unsupported", "Markdown Notes can be created only in an iCloud Notes Account."
             )
         }
         let highest = try snapshot.query("SELECT MAX(Z_PK) AS pk FROM \(NotesSchema.objectTable)").first?.int64("pk")
-        let lines = (request.body ?? "").components(separatedBy: .newlines)
+        let lines = (body ?? "").components(separatedBy: .newlines)
             .map(Self.plainMarkdownLine).filter { !$0.isEmpty }
-        let title = request.title ?? lines.first
-        let expectedFragments = Array(lines.prefix(2))
-        let preview = NotesWriteReceipt(
-            id: "", account: container.owner.label, folderId: container.folder?.identifier,
-            folderPath: container.folder?.path, title: title, action: "create", engine: "dryRun"
-        )
         return NotesMarkdownCreatePlan(
-            preview: preview, explicitTitle: request.title, expectedFragments: expectedFragments,
+            explicitTitle: title, expectedFragments: Array(lines.prefix(2)),
             accountKey: container.owner.primaryKey, highestKey: highest ?? 0,
             folderKey: container.folder?.primaryKey, folderCoreID: container.folder.map(coreID)
         )

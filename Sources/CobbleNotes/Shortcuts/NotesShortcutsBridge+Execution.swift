@@ -6,7 +6,6 @@ struct NotesRichTarget: Sendable {
     var id: String
     var action: String
     var ifRevision: String?
-    var dryRun: Bool
 }
 
 /// One helper Shortcut run and the proof its change must leave in the store.
@@ -17,7 +16,6 @@ struct NotesRichStep: Sendable {
     var prepend = false
     var change = ""
     var tag = ""
-    var attachmentURL: URL?
     var attachmentData: (name: String, data: Data)?
     var verify: @Sendable (_ before: NotesRichState, _ after: NotesRichState) -> Bool
 
@@ -27,6 +25,9 @@ struct NotesRichStep: Sendable {
             "section": section, "prepend": prepend ? "true" : "", "change": change, "tag": tag
         ])
     }
+
+    /// The item this step adds or removes, as named in a partial-failure message.
+    var item: String { tag.isEmpty ? text : "#" + tag }
 }
 
 /// The `0600` request and output files of one helper Shortcut run, removed on return and on a signal.
@@ -96,14 +97,6 @@ struct NotesBridgeTemporaryFiles {
 }
 
 extension NotesShortcutsBridge {
-    /// Notes must be running with its store open before the serialized block starts.
-    func ensureNotesReady() async throws {
-        try await launcher.ensureReadyForWrite(
-            storeRootURL: NotesStoreLocator(serviceConfiguration).storeRootURL,
-            environment: serviceConfiguration.environment
-        )
-    }
-
     /// The pinned Shortcut UUID, once the manifest, the installed Shortcut, and the Notes intents all check out.
     func requireBridge(_ operations: [NotesRichOperation]) async throws -> String {
         // Without a manifest there is nothing to verify, so Shortcuts is not asked for its list.
@@ -114,33 +107,36 @@ extension NotesShortcutsBridge {
         return manifest.shortcutUUID
     }
 
-    /// A dry run checks the Note and previews; a real run dispatches each step and proves it by readback.
+    /// Dispatches each step and proves it by readback. Runs in an unstructured task so a caller that
+    /// disconnects mid-write still lets the Shortcut and its readback finish before the Write Lane is released.
     func performRich(
         _ target: NotesRichTarget,
         requiring operations: [NotesRichOperation],
         prepare: @escaping @Sendable (NotesSQLiteReader, NotesRichState) throws -> [NotesRichStep]
     ) async throws -> WritePage {
-        let targets = NotesWriteTargets(note: target.id)
-        let plan: @Sendable (Bool) throws -> (state: NotesRichState, steps: [NotesRichStep]) = { requireWAL in
-            try serviceConfiguration.withWriteReader(targets, requireWAL: requireWAL) { reader in
-                let state = try reader.richState(
-                    target.id, action: target.action, guarding: .write(revision: target.ifRevision)
-                )
-                return (state, try prepare(reader, state))
-            }
-        }
-        if target.dryRun {
-            var receipt = try plan(false).state.receipt
-            receipt.engine = "dryRun"
-            return WritePage(outcome: SmithOutcome(dryRun: true), results: [receipt])
-        }
         let shortcutUUID = try await requireBridge(operations)
-        try await ensureNotesReady()
-        return try await executor.runUncancelled {
-            let start = clock.nowMilliseconds()
-            var (state, steps) = try plan(true)
-            var attempts = 0
-            for step in steps {
+        return try await Task { try await runRich(target, shortcutUUID: shortcutUUID, prepare: prepare) }.value
+    }
+
+    private func runRich(
+        _ target: NotesRichTarget, shortcutUUID: String,
+        prepare: @Sendable (NotesSQLiteReader, NotesRichState) throws -> [NotesRichStep]
+    ) async throws -> WritePage {
+        let clock = ContinuousClock()
+        let start = clock.now
+        // Guards read the live WAL when Notes is open and a guarded immutable snapshot when it is quit.
+        let planned = try serviceConfiguration.withWriteReader(requireWAL: false) { reader in
+            let state = try reader.richState(
+                target.id, action: target.action, guarding: .write(revision: target.ifRevision)
+            )
+            return (state: state, steps: try prepare(reader, state))
+        }
+        var state = planned.state
+        var attempts = 0
+        var confirmedItems: [String] = []
+        for step in planned.steps {
+            do {
+                try requireUniqueShortcutTarget(state)
                 try await dispatch(step, state: state, shortcutUUID: shortcutUUID, context: target.action)
                 let confirmed = try await pollReadback(target.action) {
                     let after = try readState(target)
@@ -151,20 +147,36 @@ extension NotesShortcutsBridge {
                 }
                 state = confirmed.value
                 attempts += confirmed.attempts
+            } catch {
+                // Earlier steps already changed the Note, so no failure after them can mean nothing changed.
+                guard !confirmedItems.isEmpty else { throw error }
+                let detail = (error as? SmithError)?.message ?? String(describing: error)
+                throw NotesErrors.uncertain(
+                    "\(target.action), \(target.id): already confirmed \(confirmedItems.joined(separator: ", ")); "
+                        + "then \(step.item) failed: \(detail)"
+                )
             }
-            var receipt = state.receipt
-            receipt.elapsedMs = clock.nowMilliseconds() - start
-            receipt.readbackAttempts = attempts
-            return WritePage(outcome: SmithOutcome(), results: [receipt])
+            confirmedItems.append(step.item)
         }
+        var receipt = state.receipt
+        receipt.elapsedMs = Self.milliseconds(from: start, to: clock.now)
+        receipt.readbackAttempts = attempts
+        return WritePage(outcome: SmithOutcome(), results: [receipt])
     }
 
     func readState(_ target: NotesRichTarget) throws -> NotesRichState {
-        try serviceConfiguration.withWriteReader(
-            NotesWriteTargets(note: target.id), requireWAL: true, checkPermissions: false
-        ) {
+        try serviceConfiguration.withWriteReader(requireWAL: true, checkPermissions: false) {
             try $0.richState(target.id, action: target.action, guarding: .readback)
         }
+    }
+
+    /// Refuses before dispatch unless exactly one live Note in any Notes Account carries the title and body
+    /// line the helper Shortcut filters on, so the Shortcut cannot act on another Note.
+    func requireUniqueShortcutTarget(_ state: NotesRichState) throws {
+        let matches = try serviceConfiguration.withWriteReader(requireWAL: false, checkPermissions: false) {
+            try $0.shortcutTargetMatchCount(title: state.item.title, scopeText: state.scopeText)
+        }
+        guard matches == 1 else { throw NotesErrors.shortcutRefused }
     }
 
     /// Runs one step. Once the Shortcut has been started, a failure leaves the Note's state unknown.
@@ -176,10 +188,9 @@ extension NotesShortcutsBridge {
             attachmentData: step.attachmentData
         )
         defer { files.remove() }
-        let attachmentFile = files.attachment ?? step.attachmentURL
         do {
             try await controller.runShortcut(
-                uuid: shortcutUUID, inputFiles: [files.request] + (attachmentFile.map { [$0] } ?? []),
+                uuid: shortcutUUID, inputFiles: [files.request] + (files.attachment.map { [$0] } ?? []),
                 outputURL: files.output, outputTypeUTI: "public.plain-text",
                 timeoutMilliseconds: shortcutDeadlineMilliseconds
             )
@@ -187,23 +198,85 @@ extension NotesShortcutsBridge {
             let detail = (error as? SmithError)?.message ?? String(describing: error)
             throw NotesErrors.uncertain("\(context), \(state.item.id): \(detail)")
         }
-        let status = (try? String(contentsOf: files.output, encoding: .utf8)) ?? ""
-        if status.contains(NotesShortcutsWorkflowGenerator.refusedMarker) { throw NotesErrors.shortcutRefused }
+        try requireOKStatus(files.output, context: "\(context), \(state.item.id)")
+    }
+
+    /// A non-PDF action succeeded only when the Shortcut reported the v2 success marker.
+    func requireOKStatus(_ output: URL, context: String) throws {
+        let status = ((try? String(contentsOf: output, encoding: .utf8)) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if status == NotesShortcutsWorkflowGenerator.refusedStatus { throw NotesErrors.shortcutRefused }
+        guard status == NotesShortcutsWorkflowGenerator.okStatus else {
+            throw NotesErrors.uncertain("\(context): the helper Shortcut did not report success")
+        }
     }
 
     /// Polls the store until `read` returns a value, or reports an Uncertain Write when the budget runs out.
+    /// A Note that became a Locked Note fails at once, as no later read can confirm it.
     func pollReadback<T>(_ context: String, _ read: () throws -> T?) async throws -> (value: T, attempts: Int) {
-        let deadline = clock.nowMilliseconds() + readbackTimeoutMilliseconds
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .milliseconds(readbackTimeoutMilliseconds))
         var attempts = 0
         repeat {
             attempts += 1
-            if let value = try? read() { return (value, attempts) }
-            let remaining = deadline - clock.nowMilliseconds()
-            if remaining <= 0 { break }
             do {
-                try await clock.sleep(milliseconds: min(10, remaining))
-            } catch { break }
-        } while clock.nowMilliseconds() <= deadline
+                if let value = try read() { return (value, attempts) }
+            } catch let error as SmithError where error.code == NotesErrors.noteLocked.code {
+                throw error
+            } catch {}
+            try? await Task.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(10))), clock: clock)
+        } while clock.now < deadline
         throw NotesErrors.uncertain(context)
+    }
+
+    static func milliseconds(from start: ContinuousClock.Instant, to end: ContinuousClock.Instant) -> Int {
+        let elapsed = start.duration(to: end).components
+        return Int(elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000)
+    }
+}
+
+extension NotesSQLiteReader {
+    /// Live Notes in every Notes Account, outside Recently Deleted and any trashed ancestor folder, whose title
+    /// is `title` and whose body holds `scopeText`. A same-title Locked Note or undecodable body counts as a
+    /// match, because the helper Shortcut might still select it.
+    func shortcutTargetMatchCount(title: String, scopeText: String) throws -> Int {
+        let folderRows = try snapshot.query("""
+            SELECT f.Z_PK AS pk, \(schema.sql(.folderParent, "f")) AS parent,
+                   (\(schema.sql(.folderType, "f")) = 1 OR NOT \(schema.live("f"))) AS trashed
+            FROM \(NotesSchema.objectTable) f
+            WHERE f.Z_ENT = \(schema.entity("ICFolder"))
+            """)
+        var parents: [Int64: Int64] = [:]
+        var trashed: Set<Int64> = []
+        for row in folderRows {
+            guard let key = row.int64("pk") else { continue }
+            parents[key] = row.int64("parent")
+            if row.bool("trashed") { trashed.insert(key) }
+        }
+        func inTrash(_ folder: Int64) -> Bool {
+            var current: Int64? = folder
+            var visited: Set<Int64> = []
+            while let key = current, visited.insert(key).inserted {
+                if trashed.contains(key) { return true }
+                current = parents[key]
+            }
+            return false
+        }
+        let noteRows = try snapshot.query("""
+            SELECT n.Z_PK AS pk, \(schema.sql(.noteFolder, "n")) AS folder, \(schema.sql(.locked, "n")) AS locked
+            FROM \(NotesSchema.objectTable) n
+            WHERE n.Z_ENT = \(schema.entity("ICNote")) AND \(schema.live("n"))
+              AND \(schema.sql(.noteTitle, "n")) = ?
+            """, [.text(title)])
+        return noteRows.filter { row in
+            guard let key = row.int64("pk") else { return false }
+            if let folder = row.int64("folder"), inTrash(folder) { return false }
+            if row.bool("locked") { return true }
+            let data: Data?
+            do { data = try noteData(for: key) } catch { return true }
+            guard let data else { return scopeText.isEmpty }
+            guard let body = try? renderedBody(data, for: key) else { return true }
+            return body.plainText.contains(scopeText)
+        }.count
     }
 }
