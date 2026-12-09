@@ -322,8 +322,9 @@ static id CRKAccount(id store, NSString *target) {
     } else {
         id found = nil;
         for (id account in CRKQuery(store, @"fetchAccountsWithError:")) {
+            NSString *name = CRKGet(CRKGet(account, @"storage"), @"name");
             if ([CRKUUID(account) isEqual:target] ||
-                [CRKGet(CRKGet(account, @"storage"), @"name") caseInsensitiveCompare:target] == NSOrderedSame) {
+                (name.length > 0 && [name caseInsensitiveCompare:target] == NSOrderedSame)) {
                 if (found)
                     CRKAbort(CRKErrorPreconditionFailed, @"Ambiguous Reminders account.");
                 found = account;
@@ -1095,19 +1096,25 @@ static void CRKAlerts(id change, CRKReminderMutationSpec *spec) {
     }
 }
 static NSArray *CRKAttach(id change, CRKReminderMutationSpec *spec, CRKReminderDTO *old) {
-    NSMutableOrderedSet *urls = [NSMutableOrderedSet orderedSetWithArray:old.richURLStrings ?: @[]];
+    NSMutableOrderedSet *urls = [NSMutableOrderedSet orderedSet];
+    for (NSString *existing in old.richURLStrings ?: @[]) {
+        NSURL *parsed = [NSURL URLWithString:existing];
+        [urls addObject:parsed.absoluteString ?: existing];
+    }
     if (spec.clearAllRichURLs || spec.richURLsToReplaceAll) {
         CRKSend(CRKGet(change, @"attachmentContext"), @"removeURLAttachments", "v", @[]);
         [urls removeAllObjects];
     }
     for (NSString *url in
          [(spec.richURLsToReplaceAll ?: @[]) arrayByAddingObjectsFromArray:spec.richURLsToAdd ?: @[]]) {
-        if ([urls containsObject:url])
+        NSURL *parsed = [NSURL URLWithString:url];
+        NSString *canonical = parsed.absoluteString ?: url;
+        if ([urls containsObject:canonical])
             continue;
-        CRKExpect(CRKSend(CRKGet(change, @"attachmentContext"), @"addURLAttachmentWithURL:", "@@",
-                          @[ [NSURL URLWithString:url] ]) != nil,
+        CRKExpect(parsed != nil && CRKSend(CRKGet(change, @"attachmentContext"), @"addURLAttachmentWithURL:", "@@",
+                          @[ parsed ]) != nil,
                   @"link card");
-        [urls addObject:url];
+        [urls addObject:canonical];
     }
     for (NSDictionary *image in spec.images) {
         CRKExpect(CRKSend(CRKGet(change, @"attachmentContext"), @"addImageAttachmentWithData:uti:width:height:",

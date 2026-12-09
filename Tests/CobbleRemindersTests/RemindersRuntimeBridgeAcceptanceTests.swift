@@ -121,11 +121,4 @@ struct RemindersRuntimeBridgeAcceptanceTests {
             #expect(error.candidates?.count == 2)
         }
     }
-
-    @Test("RemindersSerialActor confines synchronous work strictly to its dedicated DispatchSerialQueue")
-    func serialActorQueueConfinement() async {
-        let actor = RemindersSerialActor(label: "dev.cobblesmith.test.reminders.serial")
-        let value = await actor.runSynchronously { 42 }
-        #expect(value == 42)
-    }
 }

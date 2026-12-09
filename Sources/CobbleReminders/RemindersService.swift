@@ -219,7 +219,15 @@ extension RemindersReadService {
         _ content: RemindersSQLiteReader.Content, window: RemindersWindowEvaluator? = nil,
         target: RemindersIdentifier.Query? = nil, visibleList: ((ReminderListRecord) -> Bool)? = nil
     ) throws -> RemindersReadSource {
-        guard (permissions?().fullDiskAccess ?? .granted) == .granted else { throw Self.fullDiskAccessRequired() }
+        let access: TCCGrantState
+        if let permissions {
+            access = permissions().fullDiskAccess
+        } else if storesDirectory == nil {
+            access = LiveSystemEnvironment().fullDiskAccessState(executionMode: .permissionHost)
+        } else {
+            access = .granted
+        }
+        guard access == .granted else { throw Self.fullDiskAccessRequired() }
         var source = RemindersReadSource()
         guard let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
             throw Self.fullDiskAccessRequired()

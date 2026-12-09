@@ -39,7 +39,7 @@ Use `cobble reminders <verb> --help` for flags; this file holds what the help le
 | --- | --- | --- |
 | `invalid_date`, `invalid_url`, `invalid_location`, `invalid_config` | `2` | Fix the date/URL/street-address syntax or `~/.config/cobble/config.json`. |
 | `cross_account_move_unsupported`, `shared_list_move_unsupported` | `2` | Choose a destination **Reminder List** in the same account that accepts the move. |
-| `reminder_not_found`, `list_not_found`, `section_not_found`, `group_not_found`, `account_not_found` | `3` | Refresh names and UUIDs from `list`, `lists`, `sections`, or `groups`. |
+| `reminder_not_found`, `list_not_found`, `section_not_found`, `group_not_found`, `account_not_found`, `not_found` | `3` | Refresh names and UUIDs from `list`, `lists`, `sections`, `groups`, `smart-lists`, or `templates`. |
 | `reminders_permission_required`, `full_disk_access_required` | `4` | Run `cobble authorize` in an interactive terminal (writes, `deleted`) or grant Full Disk Access to `Cobblesmith.app` (other reads). |
 | `list_not_empty`, `force_required` | `4` | Confirm the deletion is intended, then pass `--force`. |
 | `capability_unavailable` | `5` | Check `cobble doctor` runtime probes; omit unsupported OS-specific flags such as `--urgent` on older macOS builds. |

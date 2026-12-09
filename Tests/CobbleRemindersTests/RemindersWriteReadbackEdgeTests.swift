@@ -58,6 +58,33 @@ struct RemindersWriteReadbackEdgeTests {
         #expect(receipt.status == "uncertain" && receipt.retrySafe == false && receipt.id == id)
         #expect(receipt.error?.code == "verification_mismatch")
         #expect(receipt.failedFields == ["title"] && store.mutations.count == 1)
+        #expect(receipt.nextCommand == "cobble reminders get \(id)")
+    }
+
+    @Test func bridgeWrapperPreservesNativeUncertainWriteAndMapsMutationID() {
+        let id = FakeRemindersStore.task
+        let direct = NativeUncertainWrite(id: id, failure: .init(code: "list_not_found", message: "Missing list."))
+        do {
+            let _: Int = try LiveCRKRemindersStore.runBridgeOperation { throw direct }
+            Issue.record("Expected NativeUncertainWrite passthrough")
+        } catch let caught as NativeUncertainWrite {
+            #expect(caught.id == id && caught.failure.code == "list_not_found")
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+
+        let native = NSError(
+            domain: CRKErrorDomain, code: CRKError.Code.verificationMismatch.rawValue,
+            userInfo: [NSLocalizedDescriptionKey: "Readback failed.", "CRKMutationID": id]
+        )
+        do {
+            let _: Int = try LiveCRKRemindersStore.runBridgeOperation { throw native }
+            Issue.record("Expected CRKMutationID to map to NativeUncertainWrite")
+        } catch let caught as NativeUncertainWrite {
+            #expect(caught.id == id && caught.failure.code == "verification_mismatch")
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
     }
 }
 

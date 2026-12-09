@@ -7,7 +7,15 @@ public struct LiveCRKRemindersStore: RemindersStore {
     public init() {}
 
     private func bridge<T>(_ operation: (CRKReminderBridge) throws -> T) throws -> T {
-        do { return try operation(CRKReminderBridge()) } catch {
+        try Self.runBridgeOperation { try operation(CRKReminderBridge()) }
+    }
+
+    static func runBridgeOperation<T>(_ operation: () throws -> T) throws -> T {
+        do {
+            return try operation()
+        } catch let uncertain as NativeUncertainWrite {
+            throw uncertain
+        } catch {
             let classified = RemindersRuntimeBridge.translateError(error)
             if let id = (error as NSError).userInfo["CRKMutationID"] as? String {
                 throw NativeUncertainWrite(id: id, failure: classified)
@@ -82,7 +90,14 @@ public struct LiveCRKRemindersStore: RemindersStore {
         try bridge { bridge in
             let saved = try bridge.applyReminderMutation(spec.crk)
             if let id = spec.reminderId, saved.uuid.caseInsensitiveCompare(id) != .orderedSame {
-                throw SmithError(code: "verification_mismatch", message: "Unexpected ReminderKit readback identity.")
+                throw NativeUncertainWrite(
+                    id: saved.uuid,
+                    failure: SmithError(
+                        code: "verification_mismatch",
+                        message: "Unexpected ReminderKit readback identity.",
+                        exitCode: .runtimeOrUncertainFailure
+                    )
+                )
             }
             return try enriched(saved, bridge: bridge, afterCommit: true)
         }

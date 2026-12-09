@@ -52,8 +52,11 @@ extension RemindersWriteService {
             let matches = pool.filter { $0.candidate.title == title && $0.candidate.completed == state }
             record = try hydrate(matches, label: "\(state ? "completed" : "open") title '\(title)'", in: store)
         }
-        guard Self.matchesAccount(query.account, name: record.account) else {
-            throw RemindersNotFound.reminder("The Reminder is not in account '\(query.account ?? "")'.")
+        if let account = query.account, scope == nil {
+            let owningList = try store.list(id: record.listId)
+            guard Self.matchesAccount(account, name: record.account, id: owningList?.accountId) else {
+                throw RemindersNotFound.reminder("The Reminder is not in account '\(account)'.")
+            }
         }
         try policy.requireAllowed(.init(id: record.listId, title: record.listTitle, account: record.account))
         return record
