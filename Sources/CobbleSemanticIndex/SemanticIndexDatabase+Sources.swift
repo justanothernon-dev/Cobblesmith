@@ -11,7 +11,7 @@ extension SemanticIndexDatabase {
             try run("DELETE FROM index_items WHERE domain IN ('mail', 'contacts')")
             try run(
                 "DELETE FROM index_meta WHERE key IN ('synced_at:mail', 'synced_at:contacts') "
-                    + "OR key LIKE 'synced_at:mail:%' OR key LIKE 'synced_at:contacts:%'"
+                    + "OR key GLOB 'synced_at:mail:*' OR key GLOB 'synced_at:contacts:*'"
             )
         }
     }

@@ -123,7 +123,7 @@ public final class SemanticIndexDatabase {
         }
     }
 
-    /// As `inspectStatus`, optionally restricting distinct source counts to `scope` when supplied.
+    /// As `inspectStatus`, counting distinct source records inside the requested domains when `scope` is non-nil.
     package static func inspectStatus(
         at url: URL,
         now: Date,
@@ -359,6 +359,9 @@ extension SemanticIndexDatabase {
             guard let accountFilter = allowedByDomain[domain], (counts[domain] ?? 0) > 0 else { return false }
             if let accounts = accountFilter {
                 return parts.count == 3 && accounts.contains(parts[2].lowercased())
+            }
+            if parts.count == 3, meta["synced_at:\(domain)"] != nil {
+                return false
             }
             return true
         }

@@ -157,6 +157,21 @@ extension SemanticIndexFiveDomainSyncTests {
         )
     }
 
+    @Test("Fresh domain watermark supersedes stale legacy account watermark in inspectStatus")
+    func freshDomainWatermarkSupersedesLegacyAccountWatermark() async throws {
+        try await Self.withIndex { url in
+            _ = try await Self.calendarSync(at: url).sync(requestedDomains: [.memos])
+            let raw = try SmithSQLiteWritableDatabase(path: url.path)
+            try raw.run(
+                "INSERT OR REPLACE INTO index_meta (key, value) VALUES ('synced_at:memos:default', ?)",
+                [.text("2020-01-01T00:00:00Z")]
+            )
+            let status = try SemanticIndexDatabase.inspectStatus(at: url, now: Date(), staleAfterHours: 24)
+            #expect(!status.stale)
+            #expect(status.warning == nil)
+        }
+    }
+
     private static func syncPhotos(_ source: PhotosSource, at url: URL) async throws {
         let sources = SearchHostSources { try await source.send($0) }
         let service = SemanticIndexSyncService(

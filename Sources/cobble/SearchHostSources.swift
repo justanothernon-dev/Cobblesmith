@@ -4,7 +4,7 @@ import SmithCore
 import SmithMLContract
 
 /// Reads the Semantic Index's source records, and single items or time slices for live results, through one
-/// `PermissionHostClient` for the local caller. Plaintext read here is embedded and dropped.
+/// `PermissionHostClient`. Plaintext read here is embedded and dropped.
 struct SearchHostSources: Sendable {
     static let conversationPageSize = 100
     static let previewMaxSize = 512
@@ -37,23 +37,20 @@ struct SearchHostSources: Sendable {
     /// Reads one ranked candidate live through the Permission Host, returning only matching Turns for a
     /// dated Conversation slice.
     func hydrate(_ candidate: SemanticHydrationCandidate) async throws -> SemanticHydrationOutcome {
-        if candidate.domain == .messages {
-            return try await hydrateConversation(candidate)
-        }
-        if candidate.domain == .memos {
-            return try await hydrateMemo(candidate)
-        }
-        let arguments: [String]
+        let command: String
         switch candidate.domain {
+        case .messages:
+            return try await hydrateConversation(candidate)
+        case .memos:
+            return try await hydrateMemo(candidate)
         case .photos:
-            arguments = ["photos", "get", candidate.sourceID, "--view", "summary"]
+            command = "photos"
         case .calendar:
-            arguments = ["calendar", "get", candidate.sourceID, "--view", "summary"]
+            command = "calendar"
         case .reminders:
-            arguments = ["reminders", "get", candidate.sourceID, "--view", "summary"]
-        case .messages, .memos:
-            arguments = []
+            command = "reminders"
         }
+        let arguments = [command, "get", candidate.sourceID, "--view", "summary"]
         do {
             return try await run(arguments).results.first.map(SemanticHydrationOutcome.found) ?? .notFound
         } catch let error as SmithError where Self.isNotFound(error) {
