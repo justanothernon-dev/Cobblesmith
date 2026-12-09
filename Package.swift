@@ -101,8 +101,14 @@ let targets: [Target] = [
         linkerSettings: [.linkedFramework("Foundation")]
     ),
     .target(
+        name: "CGeoServices",
+        publicHeadersPath: "include",
+        cSettings: [.headerSearchPath("Internal"), .unsafeFlags(["-fobjc-arc-exceptions"])],
+        linkerSettings: [.linkedFramework("Foundation"), .linkedFramework("MapKit"), .linkedFramework("CoreLocation")]
+    ),
+    .target(
         name: "CobbleMaps",
-        dependencies: ["SmithCore"],
+        dependencies: ["SmithCore", "CGeoServices"],
         linkerSettings: [
             .linkedFramework("MapKit"), .linkedFramework("CoreLocation"),
             .linkedFramework("AppKit"), .linkedFramework("ImageIO")
@@ -264,7 +270,7 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleMapsTests",
-        dependencies: ["CobbleMaps", "SmithCore", "SmithTestSupport"]
+        dependencies: ["CobbleMaps", "SmithCore", "CGeoServices", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleScreenTests", dependencies: ["CobbleScreen", "SmithCore", "SmithVision", "SmithTestSupport"]

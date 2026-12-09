@@ -1,46 +1,39 @@
 import AppKit
+import CGeoServices
 import MapKit
+import os
 import SmithCore
 
 public protocol MapKitBackend: Sendable {
     func search(
         query: String, near: MapCoordinate?, radiusMeters: Double,
         category: String?, limit: Int
-    ) async throws -> [ResolvedMapItem]
-    func place(identifier: String) async throws -> ResolvedMapItem
-    func geocode(address: String, limit: Int) async throws -> [ResolvedMapItem]
-    func reverseGeocode(coordinate: MapCoordinate, limit: Int) async throws -> [ResolvedMapItem]
+    ) async throws -> [MapResolvedTarget]
+    func place(identifier: String) async throws -> MapResolvedTarget
+    func geocode(address: String, limit: Int) async throws -> [MapResolvedTarget]
+    func reverseGeocode(coordinate: MapCoordinate, limit: Int) async throws -> [MapResolvedTarget]
     // swiftlint:disable:next function_parameter_count
     func directions(
-        origin: ResolvedMapItem, destination: ResolvedMapItem,
+        origin: MapResolvedTarget, destination: MapResolvedTarget,
         mode: MapTransportMode, alternatives: Bool,
         departureDate: Date?, arrivalDate: Date?
     ) async throws -> [MapDirectionsResult]
     func eta(
-        origin: ResolvedMapItem, destination: ResolvedMapItem,
+        origin: MapResolvedTarget, destination: MapResolvedTarget,
         mode: MapTransportMode, departureDate: Date?, arrivalDate: Date?
     ) async throws -> MapETA
+    func stationBoard(target: MapResolvedTarget) async throws -> StationBoardSnapshot
+    // swiftlint:disable:next function_parameter_count
+    func transit(
+        origin: MapResolvedTarget, destination: MapResolvedTarget, departureDate: Date?, arrivalDate: Date?,
+        avoidedModes: [TransitAllowedMode], preference: TransitRoutingPreference?, alternatives: Bool
+    ) async throws -> [TransitItinerary]
     // swiftlint:disable:next function_parameter_count
     func renderSnapshot(
         center: MapCoordinate, spanMeters: Double, width: Int, height: Int,
         scale: Int, style: MapSnapshotStyle
     ) async throws -> RenderedMapImage
     func renderLookAround(coordinate: MapCoordinate, width: Int, height: Int) async throws -> RenderedMapImage
-}
-
-extension MapCoordinate {
-    var location: CLLocation { CLLocation(latitude: lat, longitude: lon) }
-}
-
-extension MapTransportMode {
-    var transport: MKDirectionsTransportType {
-        switch self {
-        case .walk: .walking
-        case .drive: .automobile
-        case .cycle: .cycling
-        case .transit: .transit
-        }
-    }
 }
 
 @MainActor
@@ -72,7 +65,7 @@ public struct LiveMapKitBackend: MapKitBackend {
     public func search(
         query: String, near: MapCoordinate?, radiusMeters: Double,
         category: String?, limit: Int
-    ) async throws -> [ResolvedMapItem] {
+    ) async throws -> [MapResolvedTarget] {
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = query
         if let near {
@@ -98,7 +91,7 @@ public struct LiveMapKitBackend: MapKitBackend {
             })
     }
 
-    public func place(identifier: String) async throws -> ResolvedMapItem {
+    public func place(identifier: String) async throws -> MapResolvedTarget {
         guard let identifier = MKMapItem.Identifier(rawValue: identifier) else {
             throw MapKitErrorTranslator.placeMissing
         }
@@ -110,7 +103,7 @@ public struct LiveMapKitBackend: MapKitBackend {
             })
     }
 
-    public func geocode(address: String, limit: Int) async throws -> [ResolvedMapItem] {
+    public func geocode(address: String, limit: Int) async throws -> [MapResolvedTarget] {
         guard let request = MKGeocodingRequest(addressString: address) else {
             throw MapKitErrorTranslator.placeMissing
         }
@@ -121,7 +114,7 @@ public struct LiveMapKitBackend: MapKitBackend {
             })
     }
 
-    public func reverseGeocode(coordinate: MapCoordinate, limit: Int) async throws -> [ResolvedMapItem] {
+    public func reverseGeocode(coordinate: MapCoordinate, limit: Int) async throws -> [MapResolvedTarget] {
         guard let request = MKReverseGeocodingRequest(location: coordinate.location) else {
             throw MapLocationSpec.invalid("coordinate")
         }
@@ -132,7 +125,7 @@ public struct LiveMapKitBackend: MapKitBackend {
             })
     }
 
-    private static func item(_ item: MKMapItem) -> ResolvedMapItem {
+    private static func item(_ item: MKMapItem) -> MapResolvedTarget {
         func text(_ raw: String?) -> String? {
             let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
             return value == "" ? nil : value
@@ -141,27 +134,29 @@ public struct LiveMapKitBackend: MapKitBackend {
         let coordinate = item.location.coordinate
         let alternates = item.alternateIdentifiers.map(\.rawValue).sorted()
         let category = categories.first { $0.value == item.pointOfInterestCategory }?.key
-        return ResolvedMapItem(
+        let place = MapPlace(
             id: item.identifier?.rawValue, name: text(item.name),
             coordinate: .init(lat: coordinate.latitude, lon: coordinate.longitude),
-            shortAddress: text(item.address?.shortAddress), fullAddress: text(item.address?.fullAddress),
-            cityName: text(address?.cityName), cityWithContext: text(address?.cityWithContext),
+            shortAddress: text(item.address?.shortAddress), cityWithContext: text(address?.cityWithContext),
+            category: category ?? item.pointOfInterestCategory?.rawValue, distanceMeters: nil,
+            fullAddress: text(item.address?.fullAddress), cityName: text(address?.cityName),
             regionName: text(address?.regionName), regionCode: address?.region?.identifier,
-            category: category ?? item.pointOfInterestCategory?.rawValue, phone: text(item.phoneNumber),
-            url: item.url?.absoluteString, timeZone: item.timeZone?.identifier,
+            phone: text(item.phoneNumber), url: item.url?.absoluteString, timeZone: item.timeZone?.identifier,
             alternateIds: alternates.isEmpty ? nil : alternates
         )
+        return MapResolvedTarget(place: place, nativeBox: NativeMapItemBox(item))
     }
 }
 
 extension LiveMapKitBackend {
-    private func routeRequest(
-        _ origin: ResolvedMapItem, _ destination: ResolvedMapItem, _ mode: MapTransportMode,
+    func routeRequest(
+        _ origin: MapResolvedTarget, _ destination: MapResolvedTarget, _ mode: MapTransportMode,
         _ departure: Date?, _ arrival: Date?
     ) -> MKDirections.Request {
         let request = MKDirections.Request()
-        request.source = MKMapItem(location: origin.coordinate.location, address: nil)
-        request.destination = MKMapItem(location: destination.coordinate.location, address: nil)
+        request.source = origin.nativeBox?.item ?? MKMapItem(location: origin.place.coordinate.location, address: nil)
+        request.destination =
+            destination.nativeBox?.item ?? MKMapItem(location: destination.place.coordinate.location, address: nil)
         request.transportType = mode.transport
         request.departureDate = departure
         request.arrivalDate = arrival
@@ -170,7 +165,7 @@ extension LiveMapKitBackend {
 
     // swiftlint:disable:next function_parameter_count
     public func directions(
-        origin: ResolvedMapItem, destination: ResolvedMapItem, mode: MapTransportMode,
+        origin: MapResolvedTarget, destination: MapResolvedTarget, mode: MapTransportMode,
         alternatives: Bool, departureDate: Date?, arrivalDate: Date?
     ) async throws -> [MapDirectionsResult] {
         let request = routeRequest(origin, destination, mode, departureDate, arrivalDate)
@@ -181,7 +176,8 @@ extension LiveMapKitBackend {
             operation: {
                 try await directions.calculate().routes.map { route in
                     MapDirectionsResult(
-                        mode: mode, origin: origin.endpoint, destination: destination.endpoint, name: route.name,
+                        mode: mode, origin: origin.place.endpoint, destination: destination.place.endpoint,
+                        name: route.name,
                         distanceMeters: Int(route.distance.rounded()),
                         expectedTravelSeconds: Int(route.expectedTravelTime.rounded()),
                         advisoryNotices: route.advisoryNotices.isEmpty ? nil : route.advisoryNotices,
@@ -199,7 +195,7 @@ extension LiveMapKitBackend {
     }
 
     public func eta(
-        origin: ResolvedMapItem, destination: ResolvedMapItem, mode: MapTransportMode,
+        origin: MapResolvedTarget, destination: MapResolvedTarget, mode: MapTransportMode,
         departureDate: Date?, arrivalDate: Date?
     ) async throws -> MapETA {
         let directions = MKDirections(request: routeRequest(origin, destination, mode, departureDate, arrivalDate))
@@ -208,11 +204,126 @@ extension LiveMapKitBackend {
             operation: {
                 let eta = try await directions.calculateETA()
                 return MapETA(
-                    mode: mode, origin: origin.endpoint, destination: destination.endpoint,
+                    mode: mode, origin: origin.place.endpoint, destination: destination.place.endpoint,
                     distanceMeters: Int(eta.distance.rounded()),
                     expectedTravelSeconds: Int(eta.expectedTravelTime.rounded()),
                     expectedDepartureDate: eta.expectedDepartureDate, expectedArrivalDate: eta.expectedArrivalDate)
             })
+    }
+}
+
+extension LiveMapKitBackend {
+    public func stationBoard(target: MapResolvedTarget) async throws -> StationBoardSnapshot {
+        try Task.checkCancellation()
+        guard let item = target.nativeBox?.item else {
+            return .init(hasTransitInfo: false, lines: [], systems: [], departures: [], incidents: [])
+        }
+        do {
+            return try StationBoardSnapshot(dto: CGSBridge.stationBoard(from: item))
+        } catch {
+            throw MapKitErrorTranslator.translateBridge(error)
+        }
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    public func transit(
+        origin: MapResolvedTarget, destination: MapResolvedTarget, departureDate: Date?, arrivalDate: Date?,
+        avoidedModes: [TransitAllowedMode], preference: TransitRoutingPreference?, alternatives: Bool
+    ) async throws -> [TransitItinerary] {
+        let timepointKind: CGSTimepointKind = switch (departureDate, arrivalDate) {
+        case (.some, _): .departAt
+        case (_, .some): .arriveBy
+        default: .none
+        }
+        let prioritization: CGSTransitPrioritization = switch preference {
+        case .fewerTransfers: .fewerTransfers
+        case .lessWalking: .lessWalking
+        case nil: .default
+        }
+        let routes: [CGSTransitRouteDTO] = try await CGeoServicesTransitAdapter.run { complete in
+            let originItem = origin.nativeBox?.item
+            let destinationItem = destination.nativeBox?.item
+            return CGSBridge.requestTransit(
+                from: originItem, originLocation: originItem == nil ? origin.place.coordinate.location : nil,
+                to: destinationItem,
+                destinationLocation: destinationItem == nil ? destination.place.coordinate.location : nil,
+                timepointKind: timepointKind, timepointDate: departureDate ?? arrivalDate,
+                prioritization: prioritization, avoidedModes: avoidedModes.map(\.avoidedCode),
+                maxRouteCount: alternatives ? 3 : 1
+            ) { routes, error in
+                if let error {
+                    complete(.failure(MapKitErrorTranslator.translateBridge(error)))
+                } else if let routes, !routes.isEmpty {
+                    complete(.success(routes))
+                } else {
+                    complete(.failure(MapKitErrorTranslator.routeMissing))
+                }
+            }
+        }
+        return routes.map {
+            TransitItinerary(dto: $0, origin: origin.place.endpoint, destination: destination.place.endpoint)
+        }
+    }
+}
+
+private extension TransitAllowedMode {
+    var avoidedCode: NSNumber {
+        let code: Int = switch self {
+        case .subway: 1
+        case .rail: 2
+        case .lightRail: 3
+        case .bus: 4
+        case .ferry: 5
+        }
+        return NSNumber(value: code)
+    }
+}
+
+enum CGeoServicesTransitAdapter {
+    static func run<Value: Sendable>(
+        timeout: Duration = .seconds(15),
+        timeoutError: SmithError = MapKitErrorTranslator.timeout,
+        submit: @escaping @MainActor @Sendable (
+            @escaping @Sendable (Result<Value, any Error>) -> Void
+        ) -> CGSCancelToken
+    ) async throws -> Value {
+        let cancelBox = LockedCancelBox()
+        return try await AsyncTimeout.withTimeout(after: timeout, timeoutError: timeoutError) { completion in
+            let task = Task { @MainActor in
+                guard !Task.isCancelled else { return }
+                cancelBox.install(submit { completion.resume(with: $0) })
+            }
+            return { cancelBox.cancel(task: task) }
+        }
+    }
+}
+
+private struct LockedCancelBox: Sendable {
+    private struct State: Sendable {
+        var token: CGSCancelToken?
+        var cancelled = false
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func install(_ token: CGSCancelToken) {
+        let shouldCancel = state.withLock { state in
+            guard !state.cancelled else { return true }
+            state.token = token
+            return false
+        }
+        if shouldCancel { token.cancel() }
+    }
+
+    func cancel(task: Task<Void, Never>) {
+        task.cancel()
+        let token = state.withLock { state in
+            state.cancelled = true
+            let token = state.token
+            state.token = nil
+            return token
+        }
+        token?.cancel()
     }
 }
 

@@ -1,3 +1,4 @@
+import CGeoServices
 import MapKit
 import SmithCore
 
@@ -11,6 +12,12 @@ enum MapKitErrorTranslator {
         code: "place_not_found", message: "No matching place.", exitCode: .notFound)
     static let routeMissing = SmithError(
         code: "route_not_found", message: "No feasible route.", exitCode: .notFound)
+    static let stationMissing = SmithError(
+        code: "stop_not_found", message: "Place is not a transit station with departure data.", exitCode: .notFound)
+    static let transitStepsUnavailable = SmithError(
+        code: "transit_steps_unavailable",
+        message: "Use cobble maps transit for directions or cobble maps eta --mode transit for travel time.",
+        exitCode: .usageError)
     static let sceneMissing = SmithError(
         code: "look_around_unavailable", message: "No Look Around scene here.",
         exitCode: .notFound)
@@ -20,19 +27,31 @@ enum MapKitErrorTranslator {
     static let unavailable = SmithError(
         code: "maps_unavailable", message: "Apple Maps could not complete the request.",
         exitCode: .runtimeOrUncertainFailure, retrySafe: true)
+    private static let throttled = SmithError(
+        code: "maps_throttled", message: "Apple Maps is throttling requests.",
+        exitCode: .runtimeOrUncertainFailure, retrySafe: true)
+    private static let bridgeUnavailable = SmithError(
+        code: "capability_unavailable", message: "Apple Maps transit is unavailable.",
+        exitCode: .runtimeOrUncertainFailure)
 
     static func translate(_ error: any Error, context: Context) -> SmithError {
         if let smith = error as? SmithError { return smith }
         if let network = error as? URLError { return network.code == .timedOut ? timeout : unavailable }
         switch (error as? MKError)?.code {
-        case .loadingThrottled:
-            return SmithError(
-                code: "maps_throttled", message: "Apple Maps is throttling requests.",
-                exitCode: .runtimeOrUncertainFailure, retrySafe: true)
+        case .loadingThrottled: return throttled
         case .serverFailure: return unavailable
         case .placemarkNotFound: return placeMissing
         case .directionsNotFound: return routeMissing
         default: return context == .render ? renderFailed : unavailable
+        }
+    }
+
+    static func translateBridge(_ error: any Error) -> SmithError {
+        switch (error as? CGSError)?.code {
+        case .selectorUnavailable, .signatureMismatch, .exceptionCaught: return bridgeUnavailable
+        case .throttled: return throttled
+        case .routeNotFound: return routeMissing
+        default: return unavailable
         }
     }
 }

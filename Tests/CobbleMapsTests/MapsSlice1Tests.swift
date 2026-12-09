@@ -28,7 +28,7 @@ struct MapsSlice1Tests {
         let service = MapsService(backend: backend)
         let route = try #require(try await service.directions(origin: "Sample Cafe", destination: "1,2").first)
         #expect(await backend.calls == ["geocode Sample Cafe", "search Sample Cafe"])
-        #expect(route.origin == backend.item.endpoint)
+        #expect(route.origin == backend.item.place.endpoint)
         #expect(route.destination.coordinate == .init(lat: 1, lon: 2))
         #expect(route.mode == .walk)
         #expect(route.steps.first?.transportType == nil)
@@ -37,13 +37,27 @@ struct MapsSlice1Tests {
         #expect(eta.origin == route.origin && eta.destination == route.destination)
     }
 
+    @Test("Directions and ETA requests keep the resolved native place and use coordinates for a bare endpoint")
+    @MainActor func preservesNativeMapItem() throws {
+        let place = FakeMapKitBackend.target(id: "station", name: "Station").place
+        let native = MKMapItem(location: CLLocation(latitude: 12, longitude: 34), address: nil)
+        let source = MapResolvedTarget(place: place, nativeBox: NativeMapItemBox(native))
+        let destination = MapResolvedTarget(place: place)
+        for mode in [MapTransportMode.walk, .transit] {
+            let request = LiveMapKitBackend().routeRequest(source, destination, mode, nil, nil)
+            #expect(request.source === native)
+            let coordinate = try #require(request.destination?.location.coordinate)
+            #expect(coordinate.latitude == place.coordinate.lat && coordinate.longitude == place.coordinate.lon)
+        }
+    }
+
     @Test("Both forms of Place ID reload full detail by default")
     func reloadPlace() async throws {
         let backend = FakeMapKitBackend()
         let service = MapsService(backend: backend)
         let bare = try await service.place("sample-id")
         #expect(try await service.place("place:sample-id") == bare)
-        #expect(bare.fullAddress == backend.item.fullAddress)
+        #expect(bare.fullAddress == backend.item.place.fullAddress)
         #expect(try await service.place("sample-id", view: .summary).fullAddress == nil)
         #expect(await backend.calls == Array(repeating: "place sample-id", count: 3))
     }
@@ -105,7 +119,7 @@ struct MapsSlice1Tests {
         let service = MapsService(backend: backend, homeDirectoryURL: root)
         let link = root.appendingPathComponent("link")
         try files.createSymbolicLink(at: link, withDestinationURL: root)
-        for path in ["Library/Mail/photo", "link/photo", "link"] {
+        for path in ["Library/Messages/photo", "Library/Mail/photo", "link/photo", "link"] {
             let options = MapImageOptions(out: root.appendingPathComponent(path).path)
             await #expect {
                 try await service.snapshot(center: "a place", options: options)
