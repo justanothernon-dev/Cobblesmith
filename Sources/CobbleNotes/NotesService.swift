@@ -154,7 +154,7 @@ extension NotesSQLiteReader {
     /// `failClosed`, as preservation checks need. Otherwise it is left out and named in the returned warnings.
     @discardableResult
     func hydrate(
-        _ item: inout NoteReadItem, from row: NotesNoteRow, wrapUntrusted: Bool, failClosed: Bool = true
+        _ item: inout NoteReadItem, from row: NotesNoteRow, wrapUntrusted: Bool, failClosed: Bool
     ) throws -> [String] {
         var warnings: [String] = []
         let attachments = try attachmentRows(for: row.primaryKey, includeMergeable: true)

@@ -33,7 +33,7 @@ extension NotesShortcutsBridge {
             throw NotesErrors.usage("attachment_too_large", "Attachment exceeds the 25 MiB limit.")
         }
         let name = filename.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
+        guard NotesAttachmentResolver.isSafeComponent(name) else {
             throw NotesErrors.usage("invalid_attachment_file", "Supply a valid attachment filename.")
         }
         let target = NotesRichTarget(id: id, action: "attach", ifRevision: ifRevision)

@@ -138,10 +138,11 @@ extension NotesShortcutsBridge {
     private func runExportPDF(
         id: String, destination: URL, overwrite: Bool, shortcutUUID: String
     ) async throws -> PDFPage {
-        let state = try serviceConfiguration.withWriteReader(requireWAL: false, checkPermissions: false) {
-            try $0.richState(id, action: "export-pdf", guarding: .export)
+        let state = try serviceConfiguration.withWriteReader(requireWAL: false, checkPermissions: false) { reader in
+            let state = try reader.richState(id, action: "export-pdf", guarding: .export)
+            try reader.requireUniqueShortcutTarget(state)
+            return state
         }
-        try requireUniqueShortcutTarget(state)
         let step = NotesRichStep(action: "export-pdf") { _, _ in true }
         let files = try NotesBridgeTemporaryFiles(
             directory: temporaryDirectoryURL, request: step.requestJSON(for: state), outputExtension: "pdf"

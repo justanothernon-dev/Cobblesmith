@@ -93,7 +93,7 @@ struct NotesAttachmentResolver {
         return components.reduce(storeRootURL) { $0.appendingPathComponent($1) }
     }
 
-    private static func isSafeComponent(_ name: String) -> Bool {
+    static func isSafeComponent(_ name: String) -> Bool {
         !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
     }
 }

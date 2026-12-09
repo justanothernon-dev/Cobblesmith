@@ -129,14 +129,16 @@ extension NotesShortcutsBridge {
             let state = try reader.richState(
                 target.id, action: target.action, guarding: .write(revision: target.ifRevision)
             )
-            return (state: state, steps: try prepare(reader, state))
+            let steps = try prepare(reader, state)
+            if !steps.isEmpty { try reader.requireUniqueShortcutTarget(state) }
+            return (state: state, steps: steps)
         }
         var state = planned.state
         var attempts = 0
         var confirmedItems: [String] = []
-        for step in planned.steps {
+        for (index, step) in planned.steps.enumerated() {
             do {
-                try requireUniqueShortcutTarget(state)
+                if index > 0 { try requireUniqueShortcutTarget(state) }
                 try await dispatch(step, state: state, shortcutUUID: shortcutUUID, context: target.action)
                 let confirmed = try await pollReadback(target.action) {
                     let after = try readState(target)
@@ -173,10 +175,9 @@ extension NotesShortcutsBridge {
     /// Refuses before dispatch unless exactly one live Note in any Notes Account carries the title and body
     /// line the helper Shortcut filters on, so the Shortcut cannot act on another Note.
     func requireUniqueShortcutTarget(_ state: NotesRichState) throws {
-        let matches = try serviceConfiguration.withWriteReader(requireWAL: false, checkPermissions: false) {
-            try $0.shortcutTargetMatchCount(title: state.item.title, scopeText: state.scopeText)
+        try serviceConfiguration.withWriteReader(requireWAL: false, checkPermissions: false) {
+            try $0.requireUniqueShortcutTarget(state)
         }
-        guard matches == 1 else { throw NotesErrors.shortcutRefused }
     }
 
     /// Runs one step. Once the Shortcut has been started, a failure leaves the Note's state unknown.
@@ -230,12 +231,16 @@ extension NotesShortcutsBridge {
     }
 
     static func milliseconds(from start: ContinuousClock.Instant, to end: ContinuousClock.Instant) -> Int {
-        let elapsed = start.duration(to: end).components
-        return Int(elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000)
+        Int(start.duration(to: end) / .milliseconds(1))
     }
 }
 
 extension NotesSQLiteReader {
+    func requireUniqueShortcutTarget(_ state: NotesRichState) throws {
+        guard try shortcutTargetMatchCount(title: state.item.title, scopeText: state.scopeText) == 1 else {
+            throw NotesErrors.shortcutRefused
+        }
+    }
     /// Live Notes in every Notes Account, outside Recently Deleted and any trashed ancestor folder, whose title
     /// is `title` and whose body holds `scopeText`. A same-title Locked Note or undecodable body counts as a
     /// match, because the helper Shortcut might still select it.

@@ -65,8 +65,13 @@ extension NotesSQLiteReader {
             guard !row.isLocked else { throw NotesErrors.noteLocked }
         }
         var item = item(for: row, view: .full)
-        // Native content that cannot be decoded cannot be proven preserved, so it refuses the write.
-        try hydrate(&item, from: row, wrapUntrusted: false, failClosed: true)
+        let failClosed: Bool
+        switch guardrail {
+        case .export: failClosed = false
+        case .write, .readback: failClosed = true
+        }
+        // Native content that cannot be decoded cannot be proven preserved, so writes refuse it.
+        try hydrate(&item, from: row, wrapUntrusted: false, failClosed: failClosed)
         var receipt = noteReceipt(row, action: action)
         receipt.engine = "shortcuts"
         return NotesRichState(item: item, receipt: receipt, bodyVersion: row.dataOpt, pinned: row.isPinned)
@@ -75,8 +80,6 @@ extension NotesSQLiteReader {
 
 /// Request text the bridge builds for the helper Shortcut.
 enum NotesRichContent {
-    static let maxTableCells = 10_000
-
     /// Text Notes' Markdown import shows literally: no emphasis, link, table, heading, or autolink, on one line.
     static func escapeMarkdownLiteral(_ text: String) -> String {
         var escaped = text.replacingOccurrences(of: "&", with: "&amp;")
@@ -117,14 +120,14 @@ enum NotesRichContent {
     }
 
     /// Rows of a comma-separated table with quoted fields; every row must have the same number of cells, and
-    /// the table may hold at most `maxTableCells` cells.
+    /// the table may hold at most `NotesTableDecoder.maxCells` cells.
     static func parseCSV(_ csv: String) throws -> [[String]] {
         let invalid = NotesErrors.usage("invalid_csv", "Supply CSV rows that all have the same number of cells.")
         guard var rows = splitCSV(csv) else { throw invalid }
         rows.removeAll { $0 == [""] }
         guard let width = rows.first?.count, rows.allSatisfy({ $0.count == width }) else { throw invalid }
-        guard rows.count * width <= maxTableCells else {
-            throw NotesErrors.usage("invalid_csv", "Supply a table of at most \(maxTableCells) cells.")
+        guard rows.count * width <= NotesTableDecoder.maxCells else {
+            throw NotesErrors.usage("invalid_csv", "Supply a table of at most \(NotesTableDecoder.maxCells) cells.")
         }
         return rows
     }

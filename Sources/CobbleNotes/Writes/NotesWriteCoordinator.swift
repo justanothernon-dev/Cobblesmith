@@ -57,9 +57,8 @@ public struct NotesWriteCoordinator: Sendable {
             if var receipt = try? serviceConfiguration.withWriteReader(
                 requireWAL: true, checkPermissions: false, { try plan.confirmed(in: $0, key: key) }
             ) {
-                let elapsed = start.duration(to: clock.now).components
                 receipt.readbackAttempts = attempts
-                receipt.elapsedMs = Int(elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000)
+                receipt.elapsedMs = Int(start.duration(to: clock.now) / .milliseconds(1))
                 return Page(outcome: SmithOutcome(), results: [receipt])
             }
             try? await Task.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(10))), clock: clock)
