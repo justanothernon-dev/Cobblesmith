@@ -11,8 +11,6 @@ import SQLite3
 /// it is read with `immutable=1` only while Notes is not running, `-wal` is absent or empty, and the store
 /// file's identity, size and modification time are the same before and after the read.
 struct NotesStoreLocator {
-    static let testStoreRootKey = "COBBLE_NOTES_TEST_STORE_ROOT"
-
     let storeRootURL: URL
     private let environment: any SystemEnvironment
     private let isNotesAppRunning: @Sendable () -> Bool
@@ -25,13 +23,8 @@ struct NotesStoreLocator {
         }
     }
 
-    static func defaultStoreRootURL(
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> URL {
-        if let override = environment[testStoreRootKey], !override.isEmpty {
-            return URL(fileURLWithPath: override, isDirectory: true)
-        }
-        return SmithPaths.homeDirectoryURL()
+    static func defaultStoreRootURL() -> URL {
+        SmithPaths.homeDirectoryURL()
             .appendingPathComponent("Library/Group Containers/group.com.apple.notes", isDirectory: true)
     }
 
@@ -52,14 +45,14 @@ struct NotesStoreLocator {
         let outcome = Result { try immutableSnapshot(at: path, body) }
         // Notes launched during the read: its WAL now holds the truth, so read once more in WAL mode.
         if Self.exists(path + "-shm") { return try walSnapshot(at: path, body) }
-        guard StoreFingerprint(path: path) == before, Self.byteSize(path + "-wal") == 0 else {
+        guard StoreFingerprint(path: path) == before, try Self.sidecarSize(path + "-wal") == 0 else {
             throw NotesErrors.storeNotReady("The Notes store changed while it was being read.")
         }
         return try outcome.get()
     }
 
     private func cleanShutdownFingerprint(at path: String) throws -> StoreFingerprint {
-        guard Self.byteSize(path + "-wal") == 0 else {
+        guard try Self.sidecarSize(path + "-wal") == 0 else {
             throw NotesErrors.storeNotReady("The Notes store has changes that Notes has not finished saving.")
         }
         guard !isNotesAppRunning() else {
@@ -110,9 +103,14 @@ struct NotesStoreLocator {
         access(path, F_OK) == 0
     }
 
-    private static func byteSize(_ path: String) -> Int64 {
+    /// An absent sidecar is empty. One that cannot be inspected may hold unsaved changes, so it is refused.
+    private static func sidecarSize(_ path: String) throws -> Int64 {
         var info = stat()
-        return stat(path, &info) == 0 ? Int64(info.st_size) : 0
+        if stat(path, &info) == 0 { return Int64(info.st_size) }
+        guard errno == ENOENT else {
+            throw NotesErrors.storeNotReady("The Notes write-ahead log could not be inspected.")
+        }
+        return 0
     }
 }
 

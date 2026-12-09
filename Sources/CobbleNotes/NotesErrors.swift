@@ -80,6 +80,14 @@ extension NotesErrors {
         SmithError(code: code, message: message, exitCode: .permissionOrGuardBlocked)
     }
 
+    static var folderShared: SmithError {
+        blocked("folder_shared", "This Notes Folder is shared.")
+    }
+
+    static var richContentUndecodable: SmithError {
+        blocked("rich_content_protected", "Native Note content could not be decoded, so it cannot be preserved.")
+    }
+
     static var automationDenied: SmithError {
         blocked("notes_automation_denied", "Allow Cobblesmith to control Notes in Automation settings.")
     }

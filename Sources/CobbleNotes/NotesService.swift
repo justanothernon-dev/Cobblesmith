@@ -1,7 +1,7 @@
-import Darwin
 import Foundation
 import SmithCore
 import SmithVision
+import UniformTypeIdentifiers
 
 /// Configuration dependencies injected into `NotesService`.
 public struct NotesServiceConfiguration: Sendable {
@@ -73,10 +73,11 @@ public struct NotesService: Sendable {
             // Refused on metadata alone, before the body or any attachment blob is read.
             guard !row.isLocked else { throw NotesErrors.noteLocked }
             var item = reader.item(for: row, view: view)
+            var warnings: [String] = []
             if view == .full {
-                try reader.hydrate(&item, from: row, wrapUntrusted: wrapUntrusted)
+                warnings = try reader.hydrate(&item, from: row, wrapUntrusted: wrapUntrusted, failClosed: false)
             }
-            return SmithPage(results: [item])
+            return SmithPage(outcome: SmithOutcome(warnings: warnings), results: [item])
         }
     }
 
@@ -95,41 +96,17 @@ public struct NotesService: Sendable {
         attachmentId: String? = nil,
         extractDocument: Bool = false
     ) async throws -> SmithPage<EmptyOutcomeExtras, NotesAttachmentInspectItem> {
-        let locator = NotesStoreLocator(configuration)
         let candidates = try read { try $0.attachmentCandidates(noteId: noteId, attachmentId: attachmentId) }
-        let resolver = NotesAttachmentResolver(storeRootURL: locator.storeRootURL)
         var items: [NotesAttachmentInspectItem] = []
         for candidate in candidates {
             var document: SmithRecognizedDocument?
             if extractDocument, attachmentId != nil || Self.isRecognizable(candidate) {
                 guard let file = candidate.file else { throw NotesErrors.attachmentNotDownloaded }
-                if let live = configuration.visionExtractor as? LiveDocumentVisionExtractor {
-                    let data = try Self.readContainedAttachment(file, resolver: resolver)
-                    document = try await live.extractDocument(from: data)
-                } else {
-                    document = try await configuration.visionExtractor.extractDocument(from: file.url)
-                }
+                document = try await configuration.visionExtractor.extractDocument(from: file.url)
             }
             items.append(candidate.inspectItem(extractedDocument: document))
         }
         return SmithPage(results: items)
-    }
-
-    private static func readContainedAttachment(
-        _ file: NotesLocalFile, resolver: NotesAttachmentResolver
-    ) throws -> Data {
-        guard let descriptor = resolver.open(file.components) else { throw NotesErrors.attachmentNotDownloaded }
-        defer { close(descriptor) }
-        do {
-            return try SmithPathSafety.readRegularFile(
-                descriptor: descriptor, maxBytes: LiveDocumentVisionExtractor.maxFileBytes
-            )
-        } catch .tooLarge {
-            throw SmithError(code: "vision_input_too_large", message: "The file exceeds the 32 MiB limit.",
-                             exitCode: .usageError)
-        } catch {
-            throw NotesErrors.attachmentNotDownloaded
-        }
     }
 
     public func exportAttachments(
@@ -144,16 +121,13 @@ public struct NotesService: Sendable {
         } else {
             throw NotesErrors.usage("invalid_export_destination", "Pass exactly one of --out or --out-dir.")
         }
-        let locator = NotesStoreLocator(configuration)
-        let plans = try read { reader in
+        let batch = try read { reader in
             try NotesAttachmentExporter.plans(
                 for: reader.attachmentCandidates(noteId: request.noteId, attachmentId: request.attachmentId),
                 request: request, context: context
             )
         }
-        return try NotesAttachmentExporter.publish(
-            plans, overwrite: request.overwrite, storeRootURL: locator.storeRootURL
-        )
+        return try NotesAttachmentExporter.publish(batch, overwrite: request.overwrite)
     }
 
     /// Runs `body` against one passive snapshot of the Notes store.
@@ -168,70 +142,124 @@ public struct NotesService: Sendable {
 
     /// Whether a whole-note `--extract-document` should hand this attachment's local file to Vision.
     private static func isRecognizable(_ candidate: NotesAttachmentCandidate) -> Bool {
-        guard let file = candidate.file else { return false }
-        let recognizable: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "gif", "bmp", "pdf"]
-        return recognizable.contains(file.url.pathExtension.lowercased())
+        guard candidate.file != nil, let type = UTType(candidate.row.typeUTI) else { return false }
+        return type.conforms(to: .image) || type.conforms(to: .pdf)
     }
 }
 
 extension NotesSQLiteReader {
     /// Adds the decoded body of an unlocked **Note** to its metadata item for `--view full`.
-    func hydrate(_ item: inout NoteReadItem, from row: NotesNoteRow, wrapUntrusted: Bool) throws {
+    ///
+    /// A table or **Embedded Transcript** that cannot be decoded throws `rich_content_protected` when
+    /// `failClosed`, as preservation checks need. Otherwise it is left out and named in the returned warnings.
+    @discardableResult
+    func hydrate(
+        _ item: inout NoteReadItem, from row: NotesNoteRow, wrapUntrusted: Bool, failClosed: Bool = true
+    ) throws -> [String] {
+        var warnings: [String] = []
         let attachments = try attachmentRows(for: row.primaryKey, includeMergeable: true)
         let summaries = attachmentCandidates(attachments, of: row).map(\.summary)
         item.attachments = summaries.isEmpty ? nil : summaries
-        let transcripts = attachments.filter(\.isAudio).compactMap { attachment in
-            attachment.mergeableData.flatMap {
-                try? NotesAudioTranscriptDecoder.decode(mergeableData: $0, attachmentId: attachment.identifier)
-            }
-        }
+        let transcripts = try Self.transcripts(in: attachments, failClosed: failClosed, warnings: &warnings)
         item.embeddedTranscripts = transcripts.isEmpty ? nil : transcripts.map { Self.fenced($0, wrapUntrusted) }
-
-        var tableData: [String: Data] = [:]
-        for attachment in attachments where attachment.isTable {
-            tableData[attachment.identifier.uppercased()] = attachment.mergeableData
-        }
-        var tables: [String: [[String]]] = [:]
-        for (identifier, data) in tableData {
-            tables[identifier] = try? NotesTableDecoder.decode(
-                gzippedData: data, nestedTablesByAttachmentId: tableData
-            ).rows
-        }
+        let tables = try Self.tables(in: attachments, failClosed: failClosed, warnings: &warnings)
         guard let data = try noteData(for: row.primaryKey) else {
             // A legacy HTML-only Note has no protobuf body; any other Note without one is simply empty.
             if !row.hasLegacyHTML {
                 item.markdown = Self.fenced("", wrapUntrusted)
                 item.plainText = Self.fenced("", wrapUntrusted)
             }
-            return
+            return warnings
         }
         let rendered = try renderedBody(data, for: row.primaryKey, tables: tables, attachments: attachments)
         guard let body = rendered else { throw NotesErrors.noteUnreadable }
         item.markdown = Self.fenced(body.markdown, wrapUntrusted)
         item.plainText = Self.fenced(body.plainText, wrapUntrusted)
-        item.checklists = body.checklists.isEmpty ? nil : body.checklists
-        item.hasChecklist = body.checklists.isEmpty ? nil : true
+        let checklists = body.checklists.map { Self.fenced($0, wrapUntrusted) }
+        item.checklists = checklists.isEmpty ? nil : checklists
+        item.hasChecklist = checklists.isEmpty ? nil : true
         let bodyTables = body.attachmentIdsInBody.compactMap { identifier in
-            tables[identifier].map { NotesTableItem(attachmentId: identifier, rows: $0) }
+            tables[identifier].map { rows in
+                NotesTableItem(attachmentId: identifier, rows: rows.map { $0.map { Self.fenced($0, wrapUntrusted) } })
+            }
         }
         item.tables = bodyTables.isEmpty ? nil : bodyTables
         item.tags = body.inlineHashtags.isEmpty ? nil : body.inlineHashtags
-        let links = try linkItems(body.inlineLinks)
+        let links = try linkItems(body.inlineLinks).map { Self.fenced($0, wrapUntrusted) }
         item.links = links.isEmpty ? nil : links
+        return warnings
+    }
+
+    private static func transcripts(
+        in attachments: [NotesAttachmentRow], failClosed: Bool, warnings: inout [String]
+    ) throws -> [NotesEmbeddedTranscript] {
+        var transcripts: [NotesEmbeddedTranscript] = []
+        for attachment in attachments where attachment.isAudio {
+            guard let data = attachment.mergeableData else { continue }
+            do {
+                transcripts.append(try NotesAudioTranscriptDecoder.decode(
+                    mergeableData: data, attachmentId: attachment.identifier
+                ))
+            } catch {
+                if failClosed { throw NotesErrors.richContentUndecodable }
+                warnings.append("Omitted the Embedded Transcript of \(attachment.identifier): it could not be decoded.")
+            }
+        }
+        return transcripts
+    }
+
+    /// Table grids keyed by uppercased attachment identifier.
+    private static func tables(
+        in attachments: [NotesAttachmentRow], failClosed: Bool, warnings: inout [String]
+    ) throws -> [String: [[String]]] {
+        var tableData: [String: Data] = [:]
+        for attachment in attachments where attachment.isTable {
+            tableData[attachment.identifier.uppercased()] = attachment.mergeableData
+        }
+        var tables: [String: [[String]]] = [:]
+        for (identifier, data) in tableData.sorted(by: { $0.key < $1.key }) {
+            do {
+                tables[identifier] = try NotesTableDecoder.decode(
+                    gzippedData: data, nestedTablesByAttachmentId: tableData
+                ).rows
+            } catch {
+                if failClosed { throw NotesErrors.richContentUndecodable }
+                warnings.append("Omitted table \(identifier): it could not be decoded.")
+            }
+        }
+        return tables
     }
 
     private static func fenced(_ text: String, _ wrapUntrusted: Bool) -> String {
         wrapUntrusted ? SmithContentFence.wrap(text, tag: "untrusted-note-content") : text
     }
 
+    private static func fenced(_ item: NotesChecklistItem, _ wrapUntrusted: Bool) -> NotesChecklistItem {
+        NotesChecklistItem(
+            id: item.id, text: fenced(item.text, wrapUntrusted), checked: item.checked, indent: item.indent ?? 0
+        )
+    }
+
+    private static func fenced(_ link: NotesLinkItem, _ wrapUntrusted: Bool) -> NotesLinkItem {
+        NotesLinkItem(
+            kind: link.kind, url: link.url, text: link.text.map { fenced($0, wrapUntrusted) },
+            targetNoteId: link.targetNoteId, status: link.status
+        )
+    }
+
     private static func fenced(
         _ transcript: NotesEmbeddedTranscript, _ wrapUntrusted: Bool
     ) -> NotesEmbeddedTranscript {
         guard wrapUntrusted else { return transcript }
+        let segments = transcript.segments.map {
+            NotesEmbeddedTranscriptSegment(
+                text: fenced($0.text, true), start: $0.start, duration: $0.duration, speaker: $0.speaker
+            )
+        }
         return NotesEmbeddedTranscript(
             attachmentId: transcript.attachmentId, source: transcript.source,
             text: fenced(transcript.text, true), summary: transcript.summary,
-            truncated: transcript.truncated == true, segments: transcript.segments
+            truncated: transcript.truncated == true, segments: segments
         )
     }
 }
