@@ -10,14 +10,14 @@ struct MessageHistoryPage {
 }
 
 extension LiveBeeperMessagesEngine {
-    public func listMessages(
+    func listMessages(
         conversationId: String,
         request: MessageHistoryRequest
     ) async throws -> [EngineMessageSnapshot] {
         try await fetchBoundedMessages(conversationId: conversationId, request: request)
     }
 
-    public func historyChanges(since: Date, before: Date? = nil) async throws -> [String: [String: Date]] {
+    func historyChanges(since: Date, before: Date? = nil) async throws -> [String: [String: Date]] {
         try chatStore.historyChanges(since: since, before: before)
     }
 
@@ -26,33 +26,49 @@ extension LiveBeeperMessagesEngine {
         request: MessageHistoryRequest
     ) async throws -> [EngineMessageSnapshot] {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
+        let cursorEnd = request.cursor.map { Date(timeIntervalSince1970: (Double($0.timestampMs) + 1) / 1000) }
+        let upper = [cursorEnd, request.maxTimestamp].compactMap { $0 }.min()
+        let initialBoundary = upper.map {
+            let raw = MessagesFormatting.cocoaNanoseconds($0, rounding: .up)
+            return raw == Int64.max ? raw : raw + 1
+        }
         return try await fetchBoundedMessages(
             conversationId: conversationId,
             request: request,
-            loadPage: { cursor in
-                let page = try await api.getMessages(
-                    threadID: conversationId,
-                    pagination: cursor.map { .init(cursor: String($0), direction: .before) }
-                )
-                var batch = page.items
-                let boundary = batch.compactMap { $0.cursor.flatMap(Int64.init) }.min()
-                if page.hasMore, let boundary, cursor.map({ boundary < $0 }) ?? true {
-                    batch += try await recoverBoundary(api, page: page.items, rawDate: boundary,
-                                                       conversationID: conversationId)
+            initialBoundary: initialBoundary,
+            loadPage: { cursor, hasLookahead in
+                let page: PlatformSDK.Paginated<PlatformSDK.Message>
+                do {
+                    page = try await api.getMessages(
+                        threadID: conversationId,
+                        pagination: cursor.map { .init(cursor: String($0), direction: .before) }
+                    )
+                } catch {
+                    throw chatStore.mapDatabaseError(error)
                 }
-                let messages = try enrichMessages(batch.map {
-                    Self.snapshot(message: $0, threadId: conversationId, useRawDate: true)
-                })
+                var boundary = page.items.compactMap { $0.cursor.flatMap(Int64.init) }.min()
+                if page.hasMore && boundary == nil {
+                    // The pinned Beeper SDK reads 20 raw rows per backward page before mapping.
+                    boundary = try chatStore.oldestJoinDateBefore(
+                        conversationID: conversationId, beforeRawDate: cursor, limit: 20
+                    )
+                }
+                var messages = try snapshots(page.items, conversationID: conversationId)
+                if page.hasMore, let boundary, cursor.map({ boundary < $0 }) ?? true {
+                    messages += try await recoverBoundary(
+                        api, page: messages, rawDate: boundary, conversationID: conversationId,
+                        hasLookahead: hasLookahead
+                    )
+                }
                 return MessageHistoryPage(messages: messages, boundary: boundary, hasMore: page.hasMore)
             },
+            changedDates: { guids in try chatStore.messageDates(guids: guids, conversationID: conversationId) },
             loadMessages: { guids in
                 var rawParts: [PlatformSDK.Message] = []
                 for guid in guids {
                     rawParts += try await Self.hydrateAllParts(api, threadID: conversationId, messageGuid: guid)
                 }
-                return try enrichMessages(rawParts.map {
-                    Self.snapshot(message: $0, threadId: conversationId, useRawDate: true)
-                })
+                return try snapshots(rawParts, conversationID: conversationId)
             }
         )
     }
@@ -60,47 +76,46 @@ extension LiveBeeperMessagesEngine {
     func fetchBoundedMessages(
         conversationId: String,
         request: MessageHistoryRequest,
-        loadPage: (Int64?) async throws -> MessageHistoryPage,
+        initialBoundary: Int64? = nil,
+        loadPage: (Int64?, ([EngineMessageSnapshot]) -> Bool) async throws -> MessageHistoryPage,
+        changedDates: (([String]) throws -> [String: Date])? = nil,
         loadMessages: ([String]) async throws -> [EngineMessageSnapshot]
     ) async throws -> [EngineMessageSnapshot] {
         let changes = try resolveHistoryChanges(for: request, conversationId: conversationId)
         var accumulated: [EngineMessageSnapshot] = []
         var seenIds = Set<String>()
-        var eligibleCount = 0
-        var turnTracker = IncrementalTurnTracker()
-        var previousDate: Int64?
+        var previousDate = initialBoundary
         while true {
-            let page = try await loadPage(previousDate)
-            if page.hasMore, let boundary = page.boundary, let previousDate, boundary >= previousDate {
+            try Task.checkCancellation()
+            let page = try await loadPage(previousDate, { candidates in
+                hasHistoryLookahead(accumulated + candidates.map { withChange($0, changes: changes) }, request: request)
+            })
+            let advances = page.boundary.map { boundary in previousDate.map { boundary < $0 } ?? true } ?? false
+            if page.hasMore && !advances {
                 throw SmithError(
                     code: "messages_history_incomplete",
                     message: "Could not continue reading Conversation history.",
                     exitCode: .runtimeOrUncertainFailure
                 )
             }
-            var pageEligible: [EngineMessageSnapshot] = []
-            for var msg in page.messages where seenIds.insert(msg.id).inserted {
-                msg.historyChangeTimestamp = changes[messageGUID(fromID: msg.id)]
-                accumulated.append(msg)
-                if isEligible(msg, request: request) {
-                    eligibleCount += 1
-                    pageEligible.append(msg)
-                }
+            accumulated += page.messages.compactMap { message in
+                seenIds.insert(message.id).inserted ? withChange(message, changes: changes) : nil
             }
-            turnTracker.prependOlderPage(pageEligible)
-            if hasEnoughMessages(eligibleCount: eligibleCount, turnCount: turnTracker.turnCount, request: request) {
-                break
-            }
+            if hasHistoryLookahead(accumulated, request: request) { break }
             guard page.hasMore, let rawDate = page.boundary else { break }
-            let hasOrdinary = accumulated.contains(where: \.isDisplayable)
-            if let minTimestamp = request.minTimestamp, MessagesFormatting.cocoaDate(rawDate) < minTimestamp,
-               hasOrdinary || request.minLineCount != nil || request.historyChanges.isEnabled {
+            if let minTimestamp = request.minTimestamp, MessagesFormatting.cocoaDate(rawDate) < minTimestamp {
                 break
             }
             previousDate = rawDate
         }
-        return accumulated + (try await recoverHistoryChanges(changes, seenIds: seenIds,
-                                                              request: request, loadMessages: loadMessages))
+        let seenGuids = Set(seenIds.map { messageGUID(fromID: $0) })
+        let missing = changes.filter { !seenGuids.contains($0.key) }
+        guard !missing.isEmpty else { return accumulated }
+        let recovered = try await recoverHistoryChanges(
+            missing, accumulated: accumulated, request: request,
+            changedDates: changedDates, loadMessages: loadMessages
+        )
+        return accumulated + recovered
     }
 
     private func resolveHistoryChanges(
@@ -120,81 +135,91 @@ extension LiveBeeperMessagesEngine {
 
     private func recoverHistoryChanges(
         _ changes: [String: Date],
-        seenIds: Set<String>,
+        accumulated: [EngineMessageSnapshot],
         request: MessageHistoryRequest,
+        changedDates: (([String]) throws -> [String: Date])?,
         loadMessages: ([String]) async throws -> [EngineMessageSnapshot]
     ) async throws -> [EngineMessageSnapshot] {
-        guard !changes.isEmpty else { return [] }
-        let seenGuids = Set(seenIds.map { messageGUID(fromID: $0) })
-        let missing = changes.keys.filter { !seenGuids.contains($0) }.sorted()
-        guard !missing.isEmpty else { return [] }
+        let missing = changes.keys.sorted()
+        guard let changedDates, request.minLineCount != nil || request.maxTurnMessages != nil else {
+            return try await loadMessages(missing).compactMap { markChange($0, changes: changes, request: request) }
+        }
+        let dates = try changedDates(missing)
         var recovered: [EngineMessageSnapshot] = []
-        for var msg in try await loadMessages(missing) {
-            msg.historyChangeTimestamp = changes[messageGUID(fromID: msg.id)]
-            if isEligible(msg, request: request) { recovered.append(msg) }
+        var cutoff = previewCutoff(accumulated, request: request)
+        let ordered = dates.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+        for (guid, date) in ordered {
+            try Task.checkCancellation()
+            if let cutoff, date < cutoff { break }
+            let parts = try await loadMessages([guid]).compactMap { markChange($0, changes: changes, request: request) }
+            recovered += parts
+            if !parts.isEmpty { cutoff = previewCutoff(accumulated + recovered, request: request) }
         }
         return recovered
     }
 
-    private struct IncrementalTurnTracker {
-        var turnCount = 0
-        private var oldestSender: String?
-
-        /// Each backward page is strictly older than prior pages; count transitions in O(page) time.
-        mutating func prependOlderPage(_ page: [EngineMessageSnapshot]) {
-            guard !page.isEmpty else { return }
-            let newestFirst = page.sorted {
-                MessagesFormatting.MessageSortKey($0) > MessagesFormatting.MessageSortKey($1)
-            }
-            for msg in newestFirst where oldestSender != msg.senderHandle {
-                turnCount += 1
-                oldestSender = msg.senderHandle
-            }
-        }
+    private func withChange(_ message: EngineMessageSnapshot, changes: [String: Date]) -> EngineMessageSnapshot {
+        var message = message
+        message.historyChangeTimestamp = changes[messageGUID(fromID: message.id)]
+        return message
     }
 
-    private func isEligible(_ msg: EngineMessageSnapshot, request: MessageHistoryRequest) -> Bool {
+    private func markChange(
+        _ message: EngineMessageSnapshot, changes: [String: Date], request: MessageHistoryRequest
+    ) -> EngineMessageSnapshot? {
+        let changed = withChange(message, changes: changes)
+        return isInWindow(changed, request: request) ? changed : nil
+    }
+
+    private func previewCutoff(_ messages: [EngineMessageSnapshot], request: MessageHistoryRequest) -> Date? {
+        let inWindow = messages.filter { isInWindow($0, request: request) }
+        let preview = MessagesReadService.preview(
+            inWindow, sender: request.senderFilter ?? .init(),
+            lines: request.minLineCount ?? request.maxTurnMessages, turns: request.minTurnCount
+        )
+        return preview.olderCursor == nil ? nil : preview.groups.first?.first?.timestamp
+    }
+
+    private func isInWindow(_ msg: EngineMessageSnapshot, request: MessageHistoryRequest) -> Bool {
         guard msg.isDisplayable else { return false }
         guard msg.isActive(
             from: request.minTimestamp, to: request.maxTimestamp, includeChanges: request.historyChanges.isEnabled
         ) else { return false }
-        if let cursor = request.cursor, !cursor.precedes(MessagesCursor(message: msg)) { return false }
-        return request.senderFilter?.includes(msg) ?? true
+        return request.cursor?.precedes(MessagesCursor(message: msg)) ?? true
     }
 
-    private func hasEnoughMessages(eligibleCount: Int, turnCount: Int, request: MessageHistoryRequest) -> Bool {
-        if let minLines = request.minLineCount {
-            let needed = minLines == Int.max ? Int.max : minLines + 1
-            if eligibleCount >= needed { return true }
-        }
-        if let minTurns = request.minTurnCount {
-            let neededTurns = minTurns == Int.max ? Int.max : minTurns + 1
-            if turnCount >= neededTurns { return true }
-        }
-        return false
+    private func snapshots(_ messages: [PlatformSDK.Message], conversationID: String) throws
+        -> [EngineMessageSnapshot] {
+        try enrichMessages(messages.map { Self.snapshot(message: $0, threadId: conversationID, useRawDate: true) })
     }
 
     private func recoverBoundary(
-        _ api: PlatformAPI,
-        page: [PlatformSDK.Message],
-        rawDate: Int64,
-        conversationID: String
-    ) async throws -> [PlatformSDK.Message] {
+        _ api: PlatformAPI, page: [EngineMessageSnapshot], rawDate: Int64,
+        conversationID: String, hasLookahead: ([EngineMessageSnapshot]) -> Bool
+    ) async throws -> [EngineMessageSnapshot] {
+        guard !hasLookahead(page) else { return [] }
         let seen = Set(page.map { messageGUID(fromID: $0.id) })
         let missing = try chatStore.messageGuids(conversationID: conversationID, rawDate: rawDate)
             .filter { !seen.contains($0) }
-        guard !missing.isEmpty else { return [] }
-        let reverse = try await api.getMessages(
-            threadID: conversationID,
-            pagination: PlatformSDK.PaginationArg(cursor: String(rawDate - 1), direction: .after)
-        )
-        let missingSet = Set(missing)
-        var recovered = reverse.items.filter { missingSet.contains(messageGUID(fromID: $0.id)) }
-        let recoveredGuids = Set(recovered.map { messageGUID(fromID: $0.id) })
-        for guid in missing where !recoveredGuids.contains(guid) {
-            recovered += try await Self.hydrateAllParts(api, threadID: conversationID, messageGuid: guid)
+        var recovered: [EngineMessageSnapshot] = []
+        // Backward SDK pages and this query use descending ROWID for a date tie. Read only
+        // enough remaining siblings to prove the visible preview and its continuation.
+        for guid in missing {
+            try Task.checkCancellation()
+            let parts = try await Self.hydrateAllParts(api, threadID: conversationID, messageGuid: guid)
+            guard !parts.isEmpty else { continue }
+            recovered += try snapshots(parts, conversationID: conversationID)
+            if hasLookahead(page + recovered) { break }
         }
         return recovered
+    }
+
+    private func hasHistoryLookahead(_ messages: [EngineMessageSnapshot], request: MessageHistoryRequest) -> Bool {
+        guard request.minLineCount != nil || request.minTurnCount != nil else { return false }
+        if request.requiresLastSpeaker && !messages.contains(where: {
+            isInWindow($0, request: request) && !$0.isAction && !$0.isRetracted
+        }) { return false }
+        return previewCutoff(messages, request: request) != nil
     }
 
     /// Hydrates subject (`_-1`), primary (bare), and indexed (`_1`, `_2`, ...) parts for a SQLite row.
@@ -220,158 +245,103 @@ extension LiveBeeperMessagesEngine {
     }
 }
 
-// MARK: - Fast search via Beeper searchMessages + bounded indexed SQLite pre-filtering
+// MARK: - Native search
 
 extension LiveBeeperMessagesEngine {
-    public func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult? {
+    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
-        if request.filter.hasMetadata {
-            // Probe at most 151 raw joined rows in SQL; only hydrate directly if SQL did NOT hit the limit.
-            let sample = try chatStore.indexedSearchRows(matching: request.filter, limit: 151)
-            if sample.rows.isEmpty { return FastSearchResult(hits: [], warnings: []) }
-            if !sample.hitLimit {
-                return try await hydrateCandidates(api, candidates: sample.rows, request: request)
-            }
-        }
-        return try await streamBeeperSearch(api, request: request)
-    }
-
-    private func hydrateCandidates(
-        _ api: PlatformAPI,
-        candidates: [IndexedSearchRow],
-        request: FastSearchRequest
-    ) async throws -> FastSearchResult {
-        var matches: [EngineMessageSnapshot] = []
-        var warnings: [String] = []
-        let needed = request.limit == Int.max ? Int.max : request.limit + 1
-        for row in candidates {
-            if matches.count >= needed { break }
-            do {
-                let parts = try await Self.hydrateAllParts(
-                    api, threadID: row.conversationGuid, messageGuid: row.messageGuid
-                )
-                for raw in parts {
-                    let chatId = request.target?.id ?? row.conversationGuid
-                    let snap = Self.snapshot(message: raw, threadId: chatId, useRawDate: true)
-                    let withRow = withRealRowId(snap, rowId: row.rowId, threadId: chatId)
-                    guard request.selection.includes(withRow),
-                          withRow.text?.range(of: request.selection.query, options: .caseInsensitive) != nil
-                    else { continue }
-                    matches.append(withRow)
-                }
-            } catch {
-                warnings.append("Message \(row.messageGuid) could not be read: \(error.localizedDescription)")
-            }
-        }
-        return try await attachConversations(api, messages: matches, target: request.target, warnings: warnings)
-    }
-
-    private func streamBeeperSearch(
-        _ api: PlatformAPI,
-        request: FastSearchRequest
-    ) async throws -> FastSearchResult {
-        let beeperSender: String? = switch (request.selection.sender.fromMe, request.selection.sender.handles) {
-        case (true, _): "me"
-        case (false, nil): "others"
-        default: nil
-        }
+        let sender = request.selection.sender.fromMe.map { $0 ? "me" : "others" }
         let batchSize = max(min(request.limit, 500) * 2, 25)
+        return try await collectSearchHits(
+            request,
+            loadPage: { cursor in
+                let page: PlatformSDK.PaginatedWithCursors<PlatformSDK.Message>
+                do {
+                    page = try await api.searchMessages(
+                        typed: request.selection.query, threadID: request.target?.id,
+                        mediaOnly: request.selection.mediaOnly, sender: sender,
+                        pagination: cursor.map { .init(cursor: $0, direction: .before) }, limit: batchSize
+                    )
+                } catch {
+                    throw chatStore.mapDatabaseError(error)
+                }
+                let messages = try enrichMessages(page.items.map {
+                    let snap = Self.snapshot(message: $0, threadId: $0.threadID ?? "", useRawDate: true)
+                    return request.target.map { withRealRowId(snap, rowId: snap.rowId, threadId: $0.id) } ?? snap
+                })
+                return (messages, page.hasMore ? page.oldestCursor : nil)
+            },
+            loadConversation: { id in try await api.getThread(threadID: id).map(Self.snapshot(thread:)) }
+        )
+    }
+
+    func collectSearchHits(
+        _ request: FastSearchRequest,
+        loadPage: (String?) async throws -> (messages: [EngineMessageSnapshot], nextCursor: String?),
+        loadConversation: (String) async throws -> EngineConversationSnapshot?
+    ) async throws -> FastSearchResult {
         let needed = request.limit == Int.max ? Int.max : request.limit + 1
         var pagination = initialSearchPagination(window: request.selection.window)
-        var collected: [EngineMessageSnapshot] = []
+        var hits: [FastSearchHit] = []
+        var warnings: [String] = []
+        var chats: [String: EngineConversationSnapshot] = [:]
+        var missingChats = Set<String>()
+        if let target = request.target { chats[target.id] = target }
         var seenIds = Set<String>()
-        while collected.count < needed {
-            let page = try await api.searchMessages(
-                typed: request.selection.query,
-                threadID: request.target?.id,
-                mediaOnly: request.selection.mediaOnly,
-                sender: beeperSender,
-                pagination: pagination,
-                limit: batchSize
+        while true {
+            try Task.checkCancellation()
+            let page = try await loadPage(pagination)
+            let eligible = page.messages.filter { request.selection.includes($0) && !seenIds.contains($0.id) }
+            let attached = await attachConversations(
+                eligible, chats: &chats, missing: &missingChats, warnings: &warnings, load: loadConversation
             )
-            let enriched = try enrichMessages(page.items.map {
-                let snap = Self.snapshot(message: $0, threadId: request.target?.id ?? $0.threadID ?? "",
-                                         useRawDate: true)
-                return request.target.map { withRealRowId(snap, rowId: snap.rowId, threadId: $0.id) } ?? snap
-            })
-            for message in enriched where seenIds.insert(message.id).inserted {
-                guard request.selection.includes(message),
-                      message.text?.range(of: request.selection.query, options: .caseInsensitive) != nil
-                else { continue }
-                collected.append(message)
-            }
-            guard page.hasMore, let nextCursor = page.oldestCursor, !nextCursor.isEmpty else { break }
+            hits += attached.filter { seenIds.insert($0.message.id).inserted }
+            guard let nextCursor = page.nextCursor, Self.searchCursorAdvances(nextCursor, from: pagination)
+            else { break }
             if let since = request.selection.window.since,
-               let cursorDate = Self.dateFromSearchCursor(nextCursor), cursorDate < since {
-                break
-            }
-            if pagination?.cursor == nextCursor { break }
-            pagination = PlatformSDK.PaginationArg(cursor: nextCursor, direction: .before)
+               let cursorDate = Self.dateFromSearchCursor(nextCursor), cursorDate < since { break }
+            if hits.count >= needed { break }
+            pagination = nextCursor
         }
-        let finalMessages = request.target == nil ? await hydrateMissingReactions(api, messages: collected) : collected
-        return try await attachConversations(api, messages: finalMessages, target: request.target, warnings: [])
-    }
-
-    /// Beeper's unscoped `searchMessages` omits reactions when `threadID` is nil; hydrate them for the matched page.
-    private func hydrateMissingReactions(
-        _ api: PlatformAPI, messages: [EngineMessageSnapshot]
-    ) async -> [EngineMessageSnapshot] {
-        var result: [EngineMessageSnapshot] = []
-        result.reserveCapacity(messages.count)
-        for msg in messages {
-            guard msg.reactions.isEmpty, !msg.threadId.isEmpty,
-                  let full = try? await api.getMessage(threadID: msg.threadId, messageID: msg.id),
-                  let rawReactions = full.reactions, !rawReactions.isEmpty else {
-                result.append(msg)
-                continue
-            }
-            let mapped = Self.snapshot(message: full, threadId: msg.threadId, useRawDate: true)
-            result.append(EngineMessageSnapshot(
-                id: msg.id, rowId: msg.rowId, threadId: msg.threadId, timestamp: msg.timestamp,
-                editedTimestamp: msg.editedTimestamp, senderHandle: msg.senderHandle, isFromMe: msg.isFromMe,
-                text: msg.text, attachments: msg.attachments, reactions: mapped.reactions,
-                linkedMessageId: msg.linkedMessageId, isDeleted: msg.isDeleted, isAction: msg.isAction,
-                decodeError: msg.decodeError
-            ))
-        }
-        return result
+        hits.sort { MessagesCursor(message: $0.message).precedes(MessagesCursor(message: $1.message)) }
+        return FastSearchResult(hits: hits, warnings: warnings)
     }
 
     private func attachConversations(
-        _ api: PlatformAPI,
-        messages: [EngineMessageSnapshot],
-        target: EngineConversationSnapshot?,
-        warnings initialWarnings: [String]
-    ) async throws -> FastSearchResult {
-        var warnings = initialWarnings
-        var chatMap: [String: EngineConversationSnapshot] = [:]
-        if let target { chatMap[target.id] = target }
-        let missingIds = Set(messages.map(\.threadId)).filter { !$0.isEmpty && chatMap[$0] == nil }
-        for chatId in missingIds.sorted() {
+        _ messages: [EngineMessageSnapshot], chats: inout [String: EngineConversationSnapshot],
+        missing: inout Set<String>, warnings: inout [String],
+        load: (String) async throws -> EngineConversationSnapshot?
+    ) async -> [FastSearchHit] {
+        for id in Set(messages.map(\.threadId)).sorted() where chats[id] == nil && !missing.contains(id) {
             do {
-                if let thread = try await api.getThread(threadID: chatId) {
-                    chatMap[chatId] = Self.snapshot(thread: thread)
-                } else {
-                    warnings.append("Conversation \(chatId) could not be loaded.")
+                if let chat = try await load(id), chat.loadError == nil {
+                    chats[id] = chat
+                    continue
                 }
+                warnings.append("Conversation \(id) could not be loaded.")
             } catch {
-                warnings.append("Conversation \(chatId) could not be read: \(error.localizedDescription)")
+                warnings.append("Conversation \(id) could not be read: \(error.localizedDescription)")
             }
+            missing.insert(id)
         }
-        var hits = messages.compactMap { msg -> FastSearchHit? in
-            guard let chat = chatMap[msg.threadId] else { return nil }
-            return FastSearchHit(conversation: chat, message: msg)
+        return messages.compactMap { message in
+            chats[message.threadId].map { FastSearchHit(conversation: $0, message: message) }
         }
-        hits.sort { MessagesCursor(message: $0.message).precedes(MessagesCursor(message: $1.message)) }
-        var seen = Set<String>()
-        return FastSearchResult(hits: hits.filter { seen.insert($0.message.id).inserted }, warnings: warnings)
     }
 
-    private func initialSearchPagination(window: MessageReadWindow) -> PlatformSDK.PaginationArg? {
+    private static func searchCursorAdvances(_ next: String, from previous: String?) -> Bool {
+        let nextKey = next.split(separator: ",", omittingEmptySubsequences: false).compactMap { Int64($0) }
+        guard nextKey.count == 2 else { return false }
+        guard let previous else { return true }
+        let previousKey = previous.split(separator: ",").compactMap { Int64($0) }
+        return nextKey.lexicographicallyPrecedes(previousKey)
+    }
+
+    private func initialSearchPagination(window: MessageReadWindow) -> String? {
         guard let upperDate = window.effectiveUpperBound else { return nil }
         let baseNano = MessagesFormatting.cocoaNanoseconds(upperDate, rounding: .up)
         let cushion = baseNano <= Int64.max - 1_000_000 ? baseNano + 1_000_000 : Int64.max
-        return PlatformSDK.PaginationArg(cursor: "\(cushion),\(Int.max)", direction: .before)
+        return "\(cushion),\(Int.max)"
     }
 
     private static func dateFromSearchCursor(_ cursor: String) -> Date? {
@@ -381,15 +351,18 @@ extension LiveBeeperMessagesEngine {
         return MessagesFormatting.cocoaDate(rawDate)
     }
 
-    private func withRealRowId(
-        _ msg: EngineMessageSnapshot, rowId: Int64, threadId: String? = nil
-    ) -> EngineMessageSnapshot {
-        EngineMessageSnapshot(
-            id: msg.id, rowId: rowId, threadId: threadId ?? msg.threadId, timestamp: msg.timestamp,
-            editedTimestamp: msg.editedTimestamp, senderHandle: msg.senderHandle, isFromMe: msg.isFromMe,
-            text: msg.text, attachments: msg.attachments, reactions: msg.reactions,
-            linkedMessageId: msg.linkedMessageId, isDeleted: msg.isDeleted, isAction: msg.isAction,
-            decodeError: msg.decodeError
-        )
+    func fetchThreads(api: PlatformAPI, matchingIDs ids: Set<String>) async -> [EngineConversationSnapshot] {
+        var snapshots: [EngineConversationSnapshot] = []
+        for id in ids.sorted() {
+            do {
+                if let thread = try await api.getThread(threadID: id) {
+                    snapshots.append(Self.snapshot(thread: thread))
+                }
+            } catch {
+                let inline = ConversationInlineError(code: "messages_load_failed", message: error.localizedDescription)
+                snapshots.append(EngineConversationSnapshot(id: id, loadError: inline))
+            }
+        }
+        return snapshots
     }
 }

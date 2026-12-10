@@ -7,11 +7,14 @@ import Testing
 /// Words people reach for are accepted instead of failing with a usage error.
 @Suite("Messages and Contacts input aliases")
 struct MessagesInputAliasTests {
-    @Test("love and haha map to the heart and laugh tapbacks", arguments: [
-        ("love", "heart"), ("Love", "heart"), ("haha", "laugh"), ("HAHA", "laugh"), ("heart", "heart")
+    @Test("Only the six canonical tapback keys are accepted; love and haha are not aliases", arguments: [
+        ("heart", "heart"), ("HEART", "heart"), ("laugh", "laugh"), ("Question", "question")
     ])
-    func tapbackAliases(input: String, expected: String) throws {
-        #expect(try MessagesAdvancedWriteService.reactionKey(input) == expected)
+    func canonicalTapbackKeys(input: String, expected: String) throws {
+        #expect(try MessagesWriteService.reactionKey(input) == expected)
+        for alias in ["love", "Love", "haha", "HAHA"] {
+            #expect(throws: SmithError.self) { try MessagesWriteService.reactionKey(alias) }
+        }
     }
 
     @Test("contacts search is an alias of contacts find")

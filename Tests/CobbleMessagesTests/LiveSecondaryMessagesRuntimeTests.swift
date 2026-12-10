@@ -6,386 +6,285 @@ import SmithIdentity
 @testable import CobbleMessages
 import Testing
 
-private final class SimulatedProcessEnvironment: @unchecked Sendable {
+/// An in-memory process table behind `MessagesSecondaryProbe`. Lock files and `flock` leases are real files
+/// in a temporary directory; `holders` reports which simulated PID has each lock path open.
+final class SimulatedMessagesProcesses: @unchecked Sendable {
+    let root: URL
+    let hostPID: Int32 = 42_000
+    let now = Date()
     private let lock = NSLock()
-    private var apps: [Int32: RunningMessagesApplication]
-    private var startTimes: [Int32: Double]
-    private var heldPaths: [Int32: Set<String>]
-    private var recordedSignals: [(pid: Int32, signal: Int32)] = []
-    private let exitOnSignal: Set<Int32>
-    private let deregisterOnSIGTERM: Set<Int32>
-    let hostPID: Int32
-    let uid: uid_t
-    let nowDate: Date
-    let lockDirectoryURL: URL
+    private var processes: [Int32: MessagesProcessFacts] = [:]
+    private var openPaths: [String: Set<Int32>] = [:]
+    private var leaseDescriptors: [Int32: Int32] = [:]
+    private var recorded: [(pid: Int32, signal: Int32)] = []
+    private var ignored: Set<Int32> = []
+    private var signalHook: (@Sendable (Int32, Int32) -> Void)?
 
-    init(
-        apps: [RunningMessagesApplication],
-        extraStartTimes: [Int32: Double] = [:],
-        heldPaths: [Int32: Set<String>] = [:],
-        exitOnSignal: Set<Int32> = [SIGTERM, SIGKILL],
-        deregisterOnSIGTERM: Set<Int32> = [],
-        hostPID: Int32 = 42_000,
-        uid: uid_t = getuid(),
-        now: Date = Date(),
-        lockDirectoryURL: URL
-    ) {
-        self.apps = Dictionary(uniqueKeysWithValues: apps.map { ($0.pid, $0) })
-        var starts = Dictionary(uniqueKeysWithValues: apps.map { ($0.pid, $0.startTimeEpochSeconds) })
-        for (pid, start) in extraStartTimes { starts[pid] = start }
-        starts[hostPID] = now.timeIntervalSince1970 - 300
-        self.startTimes = starts
-        self.heldPaths = heldPaths
-        self.exitOnSignal = exitOnSignal
-        self.deregisterOnSIGTERM = deregisterOnSIGTERM
-        self.hostPID = hostPID
-        self.uid = uid
-        self.nowDate = now
-        self.lockDirectoryURL = lockDirectoryURL
+    init() throws {
+        root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-secondary-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
     }
 
-    var signals: [(pid: Int32, signal: Int32)] { lock.withLock { recordedSignals } }
+    deinit {
+        leaseDescriptors.values.forEach { close($0) }
+        try? FileManager.default.removeItem(at: root)
+    }
 
-    func addApp(_ app: RunningMessagesApplication, heldBy pid: Int32? = nil, lockPath: String? = nil) {
+    var stateDirectory: URL { root.appendingPathComponent("state", isDirectory: true) }
+    var signals: [(pid: Int32, signal: Int32)] { lock.withLock { recorded } }
+    var journalURL: URL { stateDirectory.appendingPathComponent("secondary-messages-pid.json") }
+
+    var journal: SecondaryMessagesIdentity? {
+        guard let data = try? Data(contentsOf: journalURL) else { return nil }
+        return try? JSONDecoder().decode(SecondaryMessagesIdentity.self, from: data)
+    }
+
+    func lockPath(_ pid: Int32) -> String {
+        root.appendingPathComponent("beeper-imessage-messages-\(pid)-\(getuid()).lock").path
+    }
+
+    @discardableResult
+    func add(
+        _ pid: Int32, age: TimeInterval = 60, regular: Bool = false, lockFile: Bool = true
+    ) -> SecondaryMessagesIdentity {
+        let identity = SecondaryMessagesIdentity(pid: pid, startTime: now.timeIntervalSince1970 - age)
         lock.withLock {
-            apps[app.pid] = app
-            startTimes[app.pid] = app.startTimeEpochSeconds
-            if let pid, let lockPath { heldPaths[pid, default: []].insert(lockPath) }
+            processes[pid] = MessagesProcessFacts(
+                pid: pid, startTime: identity.startTime,
+                bundleIdentifier: MessagesSecondaryProbe.bundleIdentifier, isRegular: regular
+            )
+        }
+        if lockFile { FileManager.default.createFile(atPath: lockPath(pid), contents: Data()) }
+        return identity
+    }
+
+    /// Opens the lock file as `owner` and takes Beeper's exclusive `flock` on it.
+    func lease(_ pid: Int32, by owner: Int32) {
+        let descriptor = open(lockPath(pid), O_RDWR | O_CLOEXEC)
+        precondition(descriptor >= 0 && flock(descriptor, LOCK_EX | LOCK_NB) == 0)
+        lock.withLock {
+            leaseDescriptors[pid] = descriptor
+            openPaths[lockPath(pid)] = [owner]
         }
     }
 
-    func makeProbe() -> MessagesProcessProbe {
-        MessagesProcessProbe(
-            runningApplications: { [self] in lock.withLock { Array(apps.values) } },
-            application: { [self] pid in lock.withLock { apps[pid] } },
-            startTime: { [self] pid in lock.withLock { startTimes[pid] } },
-            processHoldsPath: { [self] pid, path in lock.withLock { heldPaths[pid]?.contains(path) == true } },
-            anyProcessHoldsPath: { path in ProcessInspection.anyProcessHoldsPath(path) },
-            signalProcess: { [self] pid, signal in
-                lock.withLock {
-                    guard startTimes[pid] != nil else { return ESRCH }
-                    recordedSignals.append((pid: pid, signal: signal))
-                    if signal == SIGTERM && deregisterOnSIGTERM.contains(pid) { apps.removeValue(forKey: pid) }
-                    if exitOnSignal.contains(signal) {
-                        apps.removeValue(forKey: pid)
-                        startTimes.removeValue(forKey: pid)
-                    }
-                    return 0
+    /// The owner's lease moves to another process (or is released when `owner` is `nil`).
+    func transferLease(_ pid: Int32, to owner: Int32?) {
+        lock.withLock {
+            if owner == nil, let descriptor = leaseDescriptors.removeValue(forKey: pid) { close(descriptor) }
+            openPaths[lockPath(pid)] = owner.map { [$0] } ?? []
+        }
+    }
+
+    /// The hidden instance Beeper launched for this host: its lock is open and leased inside the host.
+    @discardableResult
+    func launchOwned(_ pid: Int32, age: TimeInterval = 60) -> SecondaryMessagesIdentity {
+        let identity = add(pid, age: age)
+        lease(pid, by: hostPID)
+        return identity
+    }
+
+    func ignoreSignals(_ pid: Int32) { lock.withLock { _ = ignored.insert(pid) } }
+    func onSignal(_ hook: @escaping @Sendable (Int32, Int32) -> Void) { lock.withLock { signalHook = hook } }
+
+    func writeLegacy(_ name: String, single: SecondaryMessagesIdentity?, many: [SecondaryMessagesIdentity]) throws {
+        func entry(_ identity: SecondaryMessagesIdentity) -> [String: Any] {
+            ["pid": identity.pid, "startTimeEpochSeconds": identity.startTime]
+        }
+        var object: [String: Any] = ["hostPid": 7, "updatedAt": "earlier", "secondaryProcesses": many.map(entry)]
+        if let single { object["secondaryMessages"] = entry(single) }
+        try JSONSerialization.data(withJSONObject: object).write(to: stateDirectory.appendingPathComponent(name))
+    }
+
+    func makeProbe() -> MessagesSecondaryProbe {
+        MessagesSecondaryProbe(
+            messagesProcesses: { [self] in lock.withLock { Array(processes.values) } },
+            process: { [self] pid in lock.withLock { processes[pid] } },
+            startTime: { [self] pid in lock.withLock { processes[pid]?.startTime } },
+            holders: { [self] path in lock.withLock { openPaths[path] ?? [] } },
+            signal: { [self] pid, signal in
+                let hook = lock.withLock { () -> (@Sendable (Int32, Int32) -> Void)? in
+                    guard processes[pid] != nil else { return nil }
+                    recorded.append((pid, signal))
+                    if !ignored.contains(pid) { processes[pid] = nil }
+                    return signalHook
                 }
+                hook?(pid, signal)
+                return 0
             },
-            currentPID: { [self] in hostPID },
-            currentUID: { [self] in uid },
-            now: { [self] in nowDate },
-            lockDirectoryURL: lockDirectoryURL,
-            pollSleepSeconds: 0
+            isScreenLocked: { false },
+            now: { [self] in now },
+            currentPID: hostPID,
+            currentUID: getuid(),
+            lockDirectory: root,
+            stateDirectory: stateDirectory,
+            exitPolls: 2,
+            exitPollMicroseconds: 0
         )
     }
 }
 
-@Suite("LiveSecondaryMessagesRuntime Orphan Reclamation")
+@Suite("Messages secondary lifecycle (single-PID, lease-safe)")
 struct LiveSecondaryMessagesRuntimeTests {
-    private let now = Date()
-
-    private func app(_ pid: Int32, age: TimeInterval, regular: Bool = false) -> RunningMessagesApplication {
-        RunningMessagesApplication(
-            pid: pid, startTimeEpochSeconds: now.timeIntervalSince1970 - age, isRegularActivationPolicy: regular
+    func coordinator(
+        _ env: SimulatedMessagesProcesses, idle: String = "2h",
+        watch: MessagesWatchBroadcaster = MessagesWatchBroadcaster(upstream: FixtureMessagesWatchEngine())
+    ) -> MessagesHostCoordinator {
+        MessagesHostCoordinator(
+            readEngine: FixtureMessagesReadEngine(), writeEngine: FixtureMessagesWriteEngine(), watchBroadcaster: watch,
+            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)), probe: env.makeProbe(),
+            config: SmithConfig(messages: CobbleMessagesConfig(secondaryIdleTimeout: idle))
         )
     }
 
-    private func makeTempDirectory() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cobble-lwh-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    private func makePaths(in dir: URL) -> SecondaryMessagesPaths {
-        SecondaryMessagesPaths(
-            socketURL: dir.appendingPathComponent("host.sock"),
-            stateURL: dir.appendingPathComponent("permission-host-messages.json")
-        )
-    }
-
-    private func createLockFile(
-        in dir: URL, pid: Int32, uid: uid_t = getuid(), modifiedAt: Date? = nil
-    ) throws -> URL {
-        let url = dir.appendingPathComponent("beeper-imessage-messages-\(pid)-\(uid).lock", isDirectory: false)
-        try Data().write(to: url)
-        if let modifiedAt {
-            try FileManager.default.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: url.path)
+    /// A real write in which Beeper launches `launch` (if any) on this host's behalf.
+    func write(_ coordinator: MessagesHostCoordinator, launch: (@Sendable () -> Void)? = nil) async throws {
+        _ = try await coordinator.performWrite { _ in
+            launch?()
+            return 0
         }
-        return url
     }
 
-    private func holdLock(at url: URL) throws -> Int32 {
-        let descriptor = open(url.path, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
-        try #require(descriptor >= 0)
-        try #require(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
-        return descriptor
-    }
+    @Test("Journals only the secondary whose Beeper lock this host holds, atomically as { pid, startTime }")
+    func correlatedLaunchProvenanceAndAtomicJournal() async throws {
+        let env = try SimulatedMessagesProcesses()
+        env.add(41_001)
+        env.lease(41_001, by: 777)
+        env.add(41_002, regular: true)
+        let host = coordinator(env)
+        _ = try await host.performRead { _ in 0 }
+        #expect(env.journal == nil && !host.isSecondaryActive)
 
-    @Test("Reclaims an orphaned hidden Messages instance without a journal while preserving lock inode")
-    func reclaimsOrphanedHiddenMessagesWithoutJournal() throws {
-        let dir = try makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let orphanPID: Int32 = 41_001
-        let lockURL = try createLockFile(in: dir, pid: orphanPID)
-        let env = SimulatedProcessEnvironment(apps: [app(orphanPID, age: 60)], now: now, lockDirectoryURL: dir)
-
-        let runtime = LiveSecondaryMessagesRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
-        try runtime.cleanOwnershipJournal()
-
-        #expect(env.signals.map(\.pid) == [orphanPID])
-        #expect(env.signals.map(\.signal) == [SIGTERM])
-        #expect(FileManager.default.fileExists(atPath: lockURL.path))
-    }
-
-    @Test("Leaves a normal user-launched foreground Messages.app untouched even if a stale lock file exists")
-    func leavesNormalUserMessagesUntouched() throws {
-        let dir = try makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let primaryPID: Int32 = 41_002
-        let lockURL = try createLockFile(in: dir, pid: primaryPID)
-        let env = SimulatedProcessEnvironment(
-            apps: [app(primaryPID, age: 120, regular: true)], now: now, lockDirectoryURL: dir
-        )
-
-        let runtime = LiveSecondaryMessagesRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
-        #expect(runtime.hasRunningPrimaryMessages)
-        #expect(runtime.detectOrphanedSecondaryPIDs().isEmpty)
-        try runtime.cleanOwnershipJournal()
-
-        #expect(env.signals.isEmpty)
-        #expect(FileManager.default.fileExists(atPath: lockURL.path))
-    }
-
-    @Test("Leaves a hidden Messages instance untouched when another live owner holds its kernel flock")
-    func leavesActivelyFlockedSecondaryUntouched() throws {
-        let dir = try makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let ownedPID: Int32 = 41_003
-        let lockURL = try createLockFile(in: dir, pid: ownedPID)
-
-        let ownerFD = try holdLock(at: lockURL)
-        defer { close(ownerFD) }
-
-        let env = SimulatedProcessEnvironment(apps: [app(ownedPID, age: 120)], now: now, lockDirectoryURL: dir)
-        let runtime = LiveSecondaryMessagesRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
-        #expect(runtime.detectOrphanedSecondaryPIDs().isEmpty)
-        try runtime.cleanOwnershipJournal()
-
+        let owned = SecondaryMessagesIdentity(pid: 41_003, startTime: env.now.timeIntervalSince1970 - 1)
+        try await write(host) { env.launchOwned(41_003, age: 1) }
+        #expect(env.journal == owned && host.isSecondaryActive)
+        let files = try FileManager.default.contentsOfDirectory(atPath: env.stateDirectory.path)
+        #expect(files == ["secondary-messages-pid.json"])
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: env.journalURL)) as? [String: Any]
+        #expect(Set((json ?? [:]).keys) == ["pid", "startTime"])
         #expect(env.signals.isEmpty)
     }
 
-    @Test("Dead-host journal recovery skips a recorded secondary now leased by another live owner")
-    func deadHostJournalRecoveryRespectsActiveFlock() throws {
-        let dir = try makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let paths = makePaths(in: dir)
-        let deadHostPID: Int32 = 55_002
-        let adoptedPID: Int32 = 41_004
-        let lockURL = try createLockFile(in: dir, pid: adoptedPID)
-        let ownerFD = try holdLock(at: lockURL)
-        defer { close(ownerFD) }
+    @Test("A 0s idle timeout releases the owned secondary under Beeper's in-host lease; never keeps it")
+    func shortAndNeverIdleTimeouts() async throws {
+        let env = try SimulatedMessagesProcesses()
+        let host = coordinator(env, idle: "never")
+        try await write(host) { env.launchOwned(41_011) }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(host.isSecondaryActive && env.signals.isEmpty)
 
-        let recorded = SecondaryMessagesProcessIdentity(
-            pid: adoptedPID, startTimeEpochSeconds: now.timeIntervalSince1970 - 60, isSecondaryMessagesInstance: true
-        )
-        try paths.record(
-            secondaries: [recorded], at: now, hostPid: deadHostPID, hostStartTime: now.timeIntervalSince1970 - 200
-        )
-
-        let env = SimulatedProcessEnvironment(apps: [app(adoptedPID, age: 60)], now: now, lockDirectoryURL: dir)
-        let runtime = LiveSecondaryMessagesRuntime(paths: paths, probe: env.makeProbe())
-        try runtime.cleanOwnershipJournal()
-
-        #expect(env.signals.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: paths.stateURL.path))
-    }
-
-    @Test("Skips young instances, stale lock files older than process start, missing locks, and symlinks")
-    func skipsYoungStaleUnpairedAndSymlinkLockCandidates() throws {
-        let dir = try makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let youngPID: Int32 = 41_005
-        let staleLockPID: Int32 = 41_006
-        let noLockPID: Int32 = 41_007
-        let symlinkPID: Int32 = 41_008
-        _ = try createLockFile(in: dir, pid: youngPID)
-        _ = try createLockFile(in: dir, pid: staleLockPID, modifiedAt: now.addingTimeInterval(-3600))
-
-        let targetURL = dir.appendingPathComponent("real-target.lock")
-        try Data().write(to: targetURL)
-        let symlinkURL = dir.appendingPathComponent("beeper-imessage-messages-\(symlinkPID)-\(getuid()).lock")
-        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: targetURL)
-
-        let env = SimulatedProcessEnvironment(
-            apps: [
-                app(youngPID, age: 2), app(staleLockPID, age: 60),
-                app(noLockPID, age: 90), app(symlinkPID, age: 90)
-            ],
-            now: now, lockDirectoryURL: dir
-        )
-        let runtime = LiveSecondaryMessagesRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
-        #expect(runtime.detectOrphanedSecondaryPIDs().isEmpty)
-        try runtime.cleanOwnershipJournal()
-
-        #expect(env.signals.isEmpty)
-        #expect(FileManager.default.fileExists(atPath: targetURL.path))
-    }
-
-    @Test("Refuses journal cleanup when another recorded host process is still running")
-    func refusesCleanupWhenOwningHostIsStillAlive() throws {
-        let dir = try makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let paths = makePaths(in: dir)
-        let otherHostPID: Int32 = 55_001
-        let otherHostStart = now.timeIntervalSince1970 - 200
-        let secondaryPID: Int32 = 41_009
-        _ = try createLockFile(in: dir, pid: secondaryPID)
-
-        let recorded = SecondaryMessagesProcessIdentity(
-            pid: secondaryPID, startTimeEpochSeconds: now.timeIntervalSince1970 - 60, isSecondaryMessagesInstance: true
-        )
-        try paths.record(secondaries: [recorded], at: now, hostPid: otherHostPID, hostStartTime: otherHostStart)
-
-        let env = SimulatedProcessEnvironment(
-            apps: [app(secondaryPID, age: 60)], extraStartTimes: [otherHostPID: otherHostStart],
-            now: now, lockDirectoryURL: dir
-        )
-        let runtime = LiveSecondaryMessagesRuntime(paths: paths, probe: env.makeProbe())
-        let error = #expect(throws: POSIXError.self) { try runtime.cleanOwnershipJournal() }
-        #expect(error?.code == .EBUSY)
-        #expect(env.signals.isEmpty)
-        #expect(FileManager.default.fileExists(atPath: paths.stateURL.path))
-    }
-
-    @Test("Records a newly spawned suppressed secondary via native activationPolicy and cleans it on shutdown")
-    func recordsOwnedSecondaryAndReclaimsOnCleanShutdown() throws {
-        let dir = try makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let paths = makePaths(in: dir)
-        let primaryPID: Int32 = 41_010
-        let secondaryPID: Int32 = 41_011
-        let orphanPID: Int32 = 41_012
-        let ownedLock = try createLockFile(in: dir, pid: secondaryPID)
-        let ownedLockFD = try holdLock(at: ownedLock)
-        defer { close(ownedLockFD) }
-        _ = try createLockFile(in: dir, pid: orphanPID)
-        let env = SimulatedProcessEnvironment(
-            apps: [app(primaryPID, age: 600, regular: true)], now: now, lockDirectoryURL: dir
-        )
-
-        let runtime = LiveSecondaryMessagesRuntime(paths: paths, probe: env.makeProbe())
-        try runtime.prepareSecondaryJournal()
-        #expect(!runtime.hasRecordedSecondaries)
-
-        env.addApp(app(secondaryPID, age: 60), heldBy: env.hostPID, lockPath: ownedLock.path)
-        try runtime.recordNewSecondary(excluding: [primaryPID], persisted: [])
-        #expect(runtime.hasRecordedSecondaries)
-
-        // Warm write sweep reclaims a separate orphan while preserving this host's flock-leased secondary.
-        env.addApp(app(orphanPID, age: 60))
-        try runtime.reclaimOrphanedSecondaries()
-        #expect(env.signals.map(\.pid) == [orphanPID])
-
-        try runtime.cleanOwnershipJournal()
-        #expect(env.signals.map(\.pid) == [orphanPID, secondaryPID])
-        #expect(!runtime.hasRecordedSecondaries)
-        #expect(!FileManager.default.fileExists(atPath: paths.stateURL.path))
-    }
-
-    @Test("Escalates to SIGKILL when a hung secondary ignores SIGTERM after LaunchServices deregistration")
-    func escalatesToSIGKILLWhenSecondaryHangsAfterDeregistering() throws {
-        let dir = try makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let orphanPID: Int32 = 41_013
-        _ = try createLockFile(in: dir, pid: orphanPID)
-        let env = SimulatedProcessEnvironment(
-            apps: [app(orphanPID, age: 60)], exitOnSignal: [SIGKILL],
-            deregisterOnSIGTERM: [orphanPID], now: now, lockDirectoryURL: dir
-        )
-
-        let runtime = LiveSecondaryMessagesRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
-        try runtime.reclaimOrphanedSecondaries()
-
-        #expect(env.signals.map(\.pid) == [orphanPID, orphanPID])
-        #expect(env.signals.map(\.signal) == [SIGTERM, SIGKILL])
-    }
-
-    @Test("Passive orphan detection reports unleased hidden PIDs without taking flock or mutating")
-    func passiveOrphanDetectionReportsWithoutMutating() throws {
-        let dir = try makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let orphanPID: Int32 = 41_014
-        let primaryPID: Int32 = 41_015
-        let activePID: Int32 = 41_016
-        let orphanLock = try createLockFile(in: dir, pid: orphanPID)
-        _ = try createLockFile(in: dir, pid: primaryPID)
-        let activeLock = try createLockFile(in: dir, pid: activePID)
-        let ownerFD = open(activeLock.path, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
-        try #require(ownerFD >= 0)
-        defer { close(ownerFD) }
-
-        let env = SimulatedProcessEnvironment(
-            apps: [app(orphanPID, age: 45), app(primaryPID, age: 45, regular: true), app(activePID, age: 45)],
-            now: now, lockDirectoryURL: dir
-        )
-        let runtime = LiveSecondaryMessagesRuntime(paths: makePaths(in: dir), probe: env.makeProbe())
-        #expect(runtime.detectOrphanedSecondaryPIDs() == [orphanPID])
-        #expect(env.signals.isEmpty)
-        #expect(FileManager.default.fileExists(atPath: orphanLock.path))
+        let shortEnv = try SimulatedMessagesProcesses()
+        let short = coordinator(shortEnv, idle: "0s")
+        try await write(short) { shortEnv.launchOwned(41_012) }
+        #expect(try await eventually { !short.isSecondaryActive })
+        #expect(shortEnv.signals.map(\.pid) == [41_012] && shortEnv.signals.map(\.signal) == [SIGTERM])
+        #expect(shortEnv.journal == nil)
+        #expect(CobbleMessagesConfig().resolvedSecondaryIdleSeconds == 7_200)
     }
 }
 
 extension LiveSecondaryMessagesRuntimeTests {
-    @Test("Direct write finalization surfaces cleanup failures with leftover PIDs and skips dry-run")
-    func directWriteFinalizationSurfacesCleanupErrors() async {
-        final class FailingSecondaryController: MessagesSecondaryController, @unchecked Sendable {
-            private let lock = NSLock()
-            private var disposeAttempts = 0
-            var disposeCount: Int { lock.withLock { disposeAttempts } }
-            var isActive: Bool { true }
-            var useSecondaryInstance: Bool { true }
-            func ensureReady(primaryInstance: Bool) async throws {}
-            func disposeSecondary() async throws {
-                lock.withLock { disposeAttempts += 1 }
-                throw POSIXError(.EBUSY)
-            }
-        }
-        final class Counter: @unchecked Sendable {
-            private let lock = NSLock()
-            private var count = 0
-            var value: Int { lock.withLock { count } }
-            func increment() { lock.withLock { count += 1 } }
-        }
+    @Test("A held lease is re-verified before SIGKILL: a foreign takeover blocks it, a release hands it to us")
+    func leaseVerifiedBeforeBothSignals() async throws {
+        let env = try SimulatedMessagesProcesses()
+        let host = coordinator(env)
+        try await write(host) { env.launchOwned(41_021) }
+        env.ignoreSignals(41_021)
+        env.onSignal { pid, signal in if signal == SIGTERM { env.transferLease(pid, to: 777) } }
+        await #expect(throws: POSIXError.self) { try await host.shutdown() }
+        #expect(env.signals.map(\.signal) == [SIGTERM])
+        #expect(env.journal != nil && host.isSecondaryActive)
 
-        let controller = FailingSecondaryController()
-        let coordinator = MessagesHostCoordinator(
-            readEngine: FixtureMessagesReadEngine(),
-            writeEngine: FixtureMessagesWriteEngine(),
-            watchBroadcaster: MessagesWatchBroadcaster(upstream: FixtureMessagesWatchEngine()),
-            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: FixtureSecondaryMessagesRuntime(),
-            secondaryController: controller
-        )
-        let engineShutdowns = Counter()
-
-        let dryWarning = await coordinator.finalizeDirectWrite(
-            dryRun: true, remainingSecondaryPIDs: { [41_017] }, shutdownEngine: { engineShutdowns.increment() }
-        )
-        #expect(dryWarning == nil && controller.disposeCount == 0 && engineShutdowns.value == 0)
-
-        let warningWithPID = await coordinator.finalizeDirectWrite(
-            dryRun: false, remainingSecondaryPIDs: { [41_017] }, shutdownEngine: { engineShutdowns.increment() }
-        )
-        #expect(controller.disposeCount == 1 && engineShutdowns.value == 1)
-        #expect(warningWithPID?.contains("41017") == true && warningWithPID?.contains("cobble stop-host") == true)
-
-        let genericWarning = await coordinator.finalizeDirectWrite(
-            dryRun: false, remainingSecondaryPIDs: { [] }, shutdownEngine: { engineShutdowns.increment() }
-        )
-        #expect(controller.disposeCount == 2 && engineShutdowns.value == 2)
-        #expect(genericWarning?.contains("cobble stop-host") == true)
+        let released = try SimulatedMessagesProcesses()
+        let other = coordinator(released)
+        try await write(other) { released.launchOwned(41_022) }
+        released.ignoreSignals(41_022)
+        released.onSignal { pid, signal in if signal == SIGTERM { released.transferLease(pid, to: nil) } }
+        await #expect(throws: POSIXError.self) { try await other.shutdown() }
+        #expect(released.signals.map(\.signal) == [SIGTERM, SIGKILL])
     }
+
+    @Test("Recovery never signals a reused PID, a regular app, a foreign lease or an unjournaled process")
+    func recoveryRefusesUnprovableTargets() throws {
+        let env = try SimulatedMessagesProcesses()
+        let stale = SecondaryMessagesIdentity(pid: 41_031, startTime: env.now.timeIntervalSince1970 - 500)
+        env.add(41_031, age: 30, lockFile: false)
+        try JSONEncoder().encode(stale).write(to: env.journalURL)
+        MessagesHostCoordinator.forceCleanup(probe: env.makeProbe())
+        #expect(env.signals.isEmpty && env.journal == nil)
+
+        let regular = env.add(41_032, regular: true)
+        let foreign = env.add(41_033)
+        env.lease(41_033, by: 777)
+        env.add(41_034)
+        try env.writeLegacy("permission-host-messages.json", single: regular, many: [foreign])
+        MessagesHostCoordinator.forceCleanup(probe: env.makeProbe())
+        #expect(env.signals.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: env.stateDirectory.appendingPathComponent(
+            "permission-host-messages.json").path))
+        #expect(MessagesHostCoordinator.orphanedSecondaryPIDs(probe: env.makeProbe()) == [41_034])
+    }
+
+    @Test("Legacy secondaryMessages, secondaryProcesses and direct journals are unioned, drained and removed")
+    func legacyJournalMigration() async throws {
+        let env = try SimulatedMessagesProcesses()
+        let (first, second, direct) = (env.add(41_041), env.add(41_042), env.add(41_043))
+        let leased = env.add(41_044)
+        env.lease(41_044, by: 777)
+        try env.writeLegacy("permission-host-messages.json", single: first, many: [second, first])
+        try env.writeLegacy("direct-messages-9.json", single: nil, many: [direct])
+        try env.writeLegacy("permission-host-messages-direct-8.json", single: leased, many: [])
+        try await write(coordinator(env))
+        #expect(Set(env.signals.map(\.pid)) == [41_041, 41_042, 41_043])
+        let left = try FileManager.default.contentsOfDirectory(atPath: env.stateDirectory.path)
+        #expect(left == ["permission-host-messages-direct-8.json"])
+    }
+
+    @Test("onForceCleanup drains a dead host's journal synchronously within a bounded exit poll")
+    func boundedSynchronousForceCleanup() throws {
+        let env = try SimulatedMessagesProcesses()
+        let owned = env.add(41_051)
+        try JSONEncoder().encode(owned).write(to: env.journalURL)
+        let stuck = env.add(41_052)
+        env.ignoreSignals(41_052)
+        try env.writeLegacy("direct-messages-1.json", single: stuck, many: [])
+        let started = ContinuousClock.now
+        MessagesHostCoordinator.forceCleanup(probe: env.makeProbe())
+        #expect(ContinuousClock.now - started < .seconds(1))
+        #expect(env.signals.map(\.pid) == [41_051, 41_052, 41_052])
+        #expect(env.journal == nil)
+        let retained = env.stateDirectory.appendingPathComponent("direct-messages-1.json")
+        #expect(FileManager.default.fileExists(atPath: retained.path))
+    }
+
+    @Test("Idle disposal of the secondary leaves an attached watch stream running")
+    func idleDisposalKeepsLiveWatch() async throws {
+        let env = try SimulatedMessagesProcesses()
+        let broadcaster = MessagesWatchBroadcaster(upstream: FixtureMessagesWatchEngine())
+        let host = coordinator(env, idle: "0s", watch: broadcaster)
+        let service = MessagesWatchService(watchEngine: broadcaster, readEngine: FixtureMessagesReadEngine())
+        let (stream, stop) = AsyncStream.makeStream(of: Void.self)
+        let watch = Task {
+            try await service.run(
+                MessagesWatchOptions(debounceMilliseconds: 0), emit: { _ in },
+                waitUntilCancelled: { for await _ in stream {} }
+            )
+        }
+        #expect(try await eventually { broadcaster.subscriberCount == 1 })
+        try await write(host) { env.launchOwned(41_061) }
+        #expect(try await eventually { !host.isSecondaryActive })
+        #expect(broadcaster.subscriberCount == 1)
+        stop.finish()
+        #expect(try await watch.value == .success)
+    }
+}
+
+private func eventually(_ condition: @Sendable () -> Bool) async throws -> Bool {
+    let deadline = ContinuousClock.now + .seconds(3)
+    while ContinuousClock.now < deadline {
+        if condition() { return true }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    return condition()
 }

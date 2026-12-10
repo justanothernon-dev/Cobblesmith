@@ -17,8 +17,9 @@ struct MessagesExtendedWindowOptions: ParsableArguments {
     var cursor: String?
 }
 
+/// The `thread` subcommand (named to avoid shadowing `Foundation.Thread`).
 struct MessagesThread: CobbleCommand {
-    static let configuration = CommandConfiguration(abstract: "Read Turns in a Conversation.")
+    static let configuration = CommandConfiguration(commandName: "thread", abstract: "Read Turns in a Conversation.")
     static let defaultView: OutputView = .full
 
     @OptionGroup var options: CobbleOptions
@@ -36,20 +37,22 @@ struct MessagesThread: CobbleCommand {
     @Option(name: .customLong("limit"), help: .hidden)
     var limitAlias: Int?
 
-    @Option(help: "How far back Turns reach (default: 5d for the latest Turns).")
-    var contextSince: String?
+    @Option(help: "Maximum Messages in the latest Turns (1...100, default: 50).")
+    var maxTurnMessages: Int?
 
     @Flag(help: "Return all Messages within the requested time bounds.")
     var all = false
 
     func validate() throws {
+        if !all && lines == nil && limitAlias == nil { try MessagesPreviewOptions.validate(maxTurnMessages) }
         if lines != nil && limitAlias != nil { throw ValidationError("Pass --lines or --limit, not both.") }
     }
 
     var read: @Sendable (MessagesReadService) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         let query = MessagesThreadOptions(
-            target: target, lines: lines ?? limitAlias, since: window.since, before: window.before,
-            all: all, from: window.from, contextSince: contextSince, cursor: window.cursor,
+            target: target, lines: lines ?? limitAlias, maxTurnMessages: maxTurnMessages,
+            since: window.since, before: window.before,
+            all: all, from: window.from, cursor: window.cursor,
             view: viewOptions.view ?? Self.defaultView
         )
         return { try await $0.thread(query) }
