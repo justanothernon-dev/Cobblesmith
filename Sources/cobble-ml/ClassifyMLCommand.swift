@@ -1,5 +1,5 @@
 import ArgumentParser
-import CobbleMLModels
+import CobbleMLRuntime
 import Foundation
 import os
 import SmithCore
@@ -20,8 +20,8 @@ struct ClassifyML: MLCommand {
         let text = try contract.text ?? contract.textFile.map(readUTF8TextFile(atPath:)) ?? ""
         let imageURL = contract.image.map { URL(fileURLWithPath: $0) }
         let idleTimeout = try D3DynamicBucketRuntime.idleTimeout(configuredIn: SmithConfigLoader.load())
-        let logger = MLRuntimeLog.logger("classify")
-        let signposter = MLRuntimeLog.signposter("classify")
+        let logger = CobbleMLRuntime.logger("classify")
+        let signposter = CobbleMLRuntime.signposter("classify")
         let interval = signposter.beginInterval("classify")
         defer { signposter.endInterval("classify", interval) }
 
@@ -40,7 +40,7 @@ struct ClassifyML: MLCommand {
         // Surfaces an invalid ml.d3BucketIdleTimeout as it does for one item, then keeps every bucket for the
         // whole batch so each loads once; they all go when the process exits.
         _ = try D3DynamicBucketRuntime.idleTimeout(configuredIn: SmithConfigLoader.load())
-        let signposter = MLRuntimeLog.signposter("classify")
+        let signposter = CobbleMLRuntime.signposter("classify")
         let interval = signposter.beginInterval("classify-batch")
         defer { signposter.endInterval("classify-batch", interval) }
 
@@ -51,7 +51,7 @@ struct ClassifyML: MLCommand {
                 cache: .live(), offline: contract.offline, idleTimeout: .seconds(Int64(Int32.max))
             )
         }
-        MLRuntimeLog.logger("classify").info("Classified a batch of \(items.count, privacy: .public) items")
+        CobbleMLRuntime.logger("classify").info("Classified a batch of \(items.count, privacy: .public) items")
         return try D3BatchClassifier.render(items)
     }
 }

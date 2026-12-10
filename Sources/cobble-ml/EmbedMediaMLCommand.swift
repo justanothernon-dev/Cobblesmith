@@ -1,5 +1,5 @@
 import ArgumentParser
-import CobbleMLModels
+import CobbleMLRuntime
 import Darwin
 import Foundation
 import SmithCore
@@ -34,7 +34,7 @@ struct EmbedMediaML: MLCommand {
         let request = try paths.isEmpty ? Self.requestFromStandardInput() : EmbedMediaRequest(
             modality: try requiredModality(), paths: paths, visionBudget: visionBudget
         ).validated()
-        let logger = MLRuntimeLog.logger("embed-media")
+        let logger = CobbleMLRuntime.logger("embed-media")
         logger.info(
             "Embedding \(request.paths.count, privacy: .public) \(request.modality.rawValue, privacy: .public) file(s)"
         )

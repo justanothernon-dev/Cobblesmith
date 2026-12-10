@@ -1,6 +1,7 @@
-@testable import CobbleMLModels
+@testable import CobbleMLRuntime
 import Foundation
 import SmithCore
+import SmithMLContract
 import Synchronization
 import Testing
 

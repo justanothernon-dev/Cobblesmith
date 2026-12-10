@@ -1,5 +1,5 @@
 import ArgumentParser
-import CobbleMLModels
+import CobbleMLRuntime
 import Foundation
 import SmithCore
 import SmithMLContract
@@ -31,8 +31,8 @@ struct ScorePhotosML: MLCommand {
     }
 
     func rendered() async throws -> PermissionHostOneShotResult {
-        let logger = MLRuntimeLog.logger("score-photos")
-        let signposter = MLRuntimeLog.signposter("score-photos")
+        let logger = CobbleMLRuntime.logger("score-photos")
+        let signposter = CobbleMLRuntime.signposter("score-photos")
         let interval = signposter.beginInterval("score-photos")
         defer { signposter.endInterval("score-photos", interval) }
         let labels = contract.labelList

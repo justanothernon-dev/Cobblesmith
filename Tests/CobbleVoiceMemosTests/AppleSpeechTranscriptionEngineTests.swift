@@ -3,7 +3,6 @@ import Foundation
 import SmithCore
 import Speech
 import Testing
-@testable import CobbleVoiceMemos
 @testable import SmithMLContract
 
 struct AppleSpeechTranscriptionEngineTests {

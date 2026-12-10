@@ -1,7 +1,6 @@
 import AVFoundation
 import Foundation
 import SmithCore
-import SmithMLContract
 
 public struct SynthesizedPCM: Sendable, Equatable {
     public let samples: [Float]

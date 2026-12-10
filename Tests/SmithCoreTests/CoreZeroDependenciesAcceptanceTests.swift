@@ -24,7 +24,7 @@ struct CoreZeroDependenciesAcceptanceTests {
         #expect(!FileManager.default.fileExists(atPath: primitivesPath))
 
         let packageCount = manifest.components(separatedBy: ".package(url:").count - 1
-        #expect(packageCount == 8)
+        #expect(packageCount == 9)
 
         let coreDir = repoRoot.appendingPathComponent("Sources/SmithCore", isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(at: coreDir, includingPropertiesForKeys: nil)
@@ -86,8 +86,7 @@ struct CoreZeroDependenciesAcceptanceTests {
         #expect(phoneBlock.contains(#""SmithSQLite""#))
         #expect(phoneBlock.contains(#""SmithIdentity""#))
         for forbidden in [
-            "FluidAudio", "CoreML", "CobbleMLModels", "CobbleAudioRuntime",
-            "CobbleModelListener", "Hummingbird", "MultipartKit", "TSRP", ".product("
+            "FluidAudio", "CoreML", "CobbleMLRuntime", "Hummingbird", "MultipartKit", "TSRP", ".product("
         ] {
             #expect(!phoneBlock.contains(forbidden), "Unexpected dependency \(forbidden) in CobblePhone")
         }

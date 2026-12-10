@@ -1,4 +1,4 @@
-@testable import CobbleMLModels
+@testable import CobbleMLRuntime
 import Foundation
 import Testing
 

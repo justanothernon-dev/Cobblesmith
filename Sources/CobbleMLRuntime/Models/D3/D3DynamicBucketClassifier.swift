@@ -190,12 +190,12 @@ public actor D3DynamicBucketRuntime {
     }
 
     private func evict(_ id: D3BucketID) {
-        let signposter = CobbleMLModels.signposter("d3")
+        let signposter = CobbleMLRuntime.signposter("d3")
         let interval = signposter.beginInterval("bucket-evict", id: signposter.makeSignpostID())
         defer { signposter.endInterval("bucket-evict", interval) }
         idleOrder.removeAll { $0 == id }
         loaded[id] = nil
-        CobbleMLModels.logger("d3").info("Evicted idle bucket \(id.rawValue, privacy: .public)")
+        CobbleMLRuntime.logger("d3").info("Evicted idle bucket \(id.rawValue, privacy: .public)")
     }
 
     /// Holds a lease across loading and prediction, including every suspension and throwing exit.
@@ -300,11 +300,11 @@ public actor D3DynamicBucketRuntime {
         trimIdlePeers(of: bucketID, to: max(0, maxIdleBuckets - 1))
         let loader = loadBucket
         let load = CoalescedLoad<any D3BucketInstance> {
-            let signposter = CobbleMLModels.signposter("d3")
+            let signposter = CobbleMLRuntime.signposter("d3")
             let interval = signposter.beginInterval("bucket-load", id: signposter.makeSignpostID())
             defer { signposter.endInterval("bucket-load", interval) }
             let instance = try await loader(bucketID)
-            CobbleMLModels.logger("d3").info("Loaded bucket \(bucketID.rawValue, privacy: .public)")
+            CobbleMLRuntime.logger("d3").info("Loaded bucket \(bucketID.rawValue, privacy: .public)")
             return instance
         }
         pending[bucketID] = load

@@ -1,5 +1,5 @@
 import AVFoundation
-import CobbleAudioRuntime
+import CobbleMLRuntime
 import Foundation
 import SmithCore
 import SmithMLContract

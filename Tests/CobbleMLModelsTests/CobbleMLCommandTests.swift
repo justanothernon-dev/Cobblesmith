@@ -1,6 +1,7 @@
-import CobbleMLModels
+import CobbleMLRuntime
 import Foundation
 import SmithCore
+import SmithMLContract
 import SmithTestSupport
 import Testing
 

@@ -1,4 +1,3 @@
-import CobbleMLModels
 import Foundation
 import Hummingbird
 import ImageIO

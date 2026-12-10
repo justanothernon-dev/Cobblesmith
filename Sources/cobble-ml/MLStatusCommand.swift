@@ -1,6 +1,5 @@
 import ArgumentParser
-import CobbleAudioRuntime
-import CobbleMLModels
+import CobbleMLRuntime
 import SmithCore
 import SmithMLContract
 
@@ -16,7 +15,7 @@ struct MLStatus: MLCommand {
             traits: AudioRuntimeCapabilities.traits,
             cachedModels: (AudioRuntimeCapabilities.cachedModels() + ModelCacheManager.live().cachedModelIDs()).sorted()
         )
-        MLRuntimeLog.logger("status").debug("Reported \(status.cachedModels.count, privacy: .public) cached models")
+        CobbleMLRuntime.logger("status").debug("Reported \(status.cachedModels.count, privacy: .public) cached models")
         return try SmithRenderer.renderSingleton(status)
     }
 }

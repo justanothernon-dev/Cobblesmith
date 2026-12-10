@@ -1,7 +1,8 @@
-import CobbleMLModels
+import CobbleMLRuntime
 import CryptoKit
 import Foundation
 import SmithCore
+import SmithMLContract
 import Synchronization
 import Testing
 

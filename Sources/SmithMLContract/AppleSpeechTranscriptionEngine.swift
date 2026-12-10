@@ -1,7 +1,6 @@
 import AVFoundation
 import Foundation
 import SmithCore
-import SmithMLContract
 import Speech
 
 /// Transcribes staged audio on-device using the system-managed SpeechTranscriber assets.

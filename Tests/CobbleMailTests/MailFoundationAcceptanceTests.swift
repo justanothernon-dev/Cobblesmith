@@ -195,11 +195,11 @@ struct MailFoundationAcceptanceTests {
         #expect(coldDiag?["shmPresent"] as? Bool == false)
     }
 
-    @Test("Zero new SwiftPM packages added and MIT donor notices recorded in THIRD_PARTY_NOTICES.md")
-    func zeroNewPackagesAndMitNotices() throws {
+    @Test("Nine direct SwiftPM packages declared and MIT donor notices recorded in THIRD_PARTY_NOTICES.md")
+    func directPackageCountAndMitNotices() throws {
         let manifest = try String(contentsOf: repoRoot.appendingPathComponent("Package.swift"), encoding: .utf8)
         let packageCount = manifest.components(separatedBy: ".package(").count - 1
-        #expect(packageCount == 8)
+        #expect(packageCount == 9)
 
         let notices = try String(
             contentsOf: repoRoot.appendingPathComponent("THIRD_PARTY_NOTICES.md"),

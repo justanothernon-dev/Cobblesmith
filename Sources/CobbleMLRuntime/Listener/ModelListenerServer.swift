@@ -1,5 +1,3 @@
-import CobbleAudioRuntime
-import CobbleMLModels
 import Foundation
 import Hummingbird
 import HummingbirdCore
@@ -9,6 +7,7 @@ import NIOHTTP1
 import NIOPosix
 import os
 import SmithCore
+import SmithMLContract
 import Synchronization
 
 /// What the listener is doing right now: requests in flight and when it last did real work. The idle exit
@@ -161,8 +160,8 @@ public final class ModelListenerServer: Sendable {
         ServerBootstrap, @escaping @Sendable (any Channel) -> EventLoopFuture<Connection>
     ) async throws -> NIOAsyncChannel<Connection, Never>
 
-    private static let log = os.Logger(subsystem: CobbleMLModels.logSubsystem, category: "listener")
-    private static let signposter = OSSignposter(subsystem: CobbleMLModels.logSubsystem, category: "listener")
+    private static let log = CobbleMLRuntime.logger("listener")
+    private static let signposter = CobbleMLRuntime.signposter("listener")
     /// How long a stopping listener lets requests already in flight finish.
     private static let drainLimit = Duration.seconds(30)
 
@@ -232,7 +231,7 @@ public final class ModelListenerServer: Sendable {
         let activity = ListenerActivity()
         let connections = ListenerConnections()
         let http = makeHTTPChannel(activity: activity)
-        let quiet = Logging.Logger(label: "\(CobbleMLModels.logSubsystem).listener") { _ in SwiftLogNoOpLogHandler() }
+        let quiet = Logging.Logger(label: "\(CobbleMLRuntime.logSubsystem).listener") { _ in SwiftLogNoOpLogHandler() }
         let bootstrap = ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .childChannelOption(ChannelOptions.allowRemoteHalfClosure, value: true)
 
@@ -310,7 +309,7 @@ public final class ModelListenerServer: Sendable {
         ClassifyRoutes(classifier: classifier).register(on: router)
         AudioRoutes(speech: speechHandler, transcribe: transcribeHandler, activity: activity).register(on: router)
         let responder = router.buildResponder()
-        let quiet = Logging.Logger(label: "\(CobbleMLModels.logSubsystem).request") { _ in SwiftLogNoOpLogHandler() }
+        let quiet = Logging.Logger(label: "\(CobbleMLRuntime.logSubsystem).request") { _ in SwiftLogNoOpLogHandler() }
 
         return HTTP1Channel { (request, writer: consuming ResponseWriter, channel) in
             let path = request.uri.path

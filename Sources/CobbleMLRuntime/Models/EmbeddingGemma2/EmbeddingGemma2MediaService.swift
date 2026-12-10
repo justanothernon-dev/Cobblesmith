@@ -108,7 +108,7 @@ public final class EmbeddingGemma2MediaService: Sendable {
     public func embed(_ request: EmbedMediaRequest) async throws -> EmbeddedTextBatch {
         let request = try request.validated()
         let urls = request.paths.map { URL(fileURLWithPath: $0) }
-        let signposter = CobbleMLModels.signposter("embed-media")
+        let signposter = CobbleMLRuntime.signposter("embed-media")
         let interval = signposter.beginInterval("embed-media")
         defer { signposter.endInterval("embed-media", interval) }
         switch request.modality {

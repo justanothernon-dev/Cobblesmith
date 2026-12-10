@@ -1,5 +1,5 @@
 import ArgumentParser
-import CobbleAudioRuntime
+import CobbleMLRuntime
 import Foundation
 import os
 import SmithCore
@@ -15,8 +15,8 @@ struct SpeakML: MLCommand {
     @OptionGroup var contract: SpeakContractOptions
 
     func rendered() async throws -> PermissionHostOneShotResult {
-        let logger = MLRuntimeLog.logger("speak")
-        let signposter = MLRuntimeLog.signposter("speak")
+        let logger = CobbleMLRuntime.logger("speak")
+        let signposter = CobbleMLRuntime.signposter("speak")
         let interval = signposter.beginInterval("speak")
         defer { signposter.endInterval("speak", interval) }
 

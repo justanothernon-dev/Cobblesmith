@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 import SmithCore
-import CobbleAudioRuntime
+import CobbleMLRuntime
 import SmithMLContract
 import SmithTestSupport
 import Testing
@@ -22,7 +22,7 @@ struct LocalTranscriptionAcceptanceTests {
             .deletingLastPathComponent()
     }
 
-    @Test("Package.swift links FluidAudio only into CobbleAudioRuntime and TSRP only into CobbleVoiceMemos")
+    @Test("Package.swift links FluidAudio only into CobbleMLRuntime and TSRP only into CobbleVoiceMemos")
     func packageManifestLinksFluidAudioDiarizerAndTSRP() throws {
         let manifestURL = repoRoot.appendingPathComponent("Package.swift")
         let manifest = try String(contentsOf: manifestURL, encoding: .utf8)
@@ -33,7 +33,7 @@ struct LocalTranscriptionAcceptanceTests {
         #expect(!manifest.contains("branch:"))
         #expect(manifest.contains("https://github.com/mattt/TSRP"))
 
-        let audioRuntimeSection = try targetSection(named: "CobbleAudioRuntime", in: manifest)
+        let audioRuntimeSection = try targetSection(named: "CobbleMLRuntime", in: manifest)
         #expect(audioRuntimeSection.contains("FluidAudio"))
         #expect(!audioRuntimeSection.contains("TSRP"))
 
@@ -44,7 +44,7 @@ struct LocalTranscriptionAcceptanceTests {
         for zeroML in ["SmithMLContract", "cobble"] {
             let section = try targetSection(named: zeroML, in: manifest)
             #expect(!section.contains("FluidAudio"), "Unexpected FluidAudio in \(zeroML)")
-            #expect(!section.contains("CobbleAudioRuntime"), "Unexpected CobbleAudioRuntime in \(zeroML)")
+            #expect(!section.contains("CobbleMLRuntime"), "Unexpected CobbleMLRuntime in \(zeroML)")
         }
 
         let coreSection = try targetSection(named: "SmithCore", in: manifest)

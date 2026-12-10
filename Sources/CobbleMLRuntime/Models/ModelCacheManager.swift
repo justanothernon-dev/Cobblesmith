@@ -133,7 +133,7 @@ public struct ModelCacheManager: Sendable {
                 freedBytes += size
             }
         }
-        CobbleMLModels.logger("model-cache").info(
+        CobbleMLRuntime.logger("model-cache").info(
             "Pruned \(removedDirectories.count, privacy: .public) revisions, \(freedBytes, privacy: .public) bytes"
         )
         return ModelPruneReceipt(removedDirectories: removedDirectories, freedBytes: freedBytes)

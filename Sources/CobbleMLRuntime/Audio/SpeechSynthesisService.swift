@@ -44,7 +44,7 @@ public struct SynthesizedSpeech: Sendable, Equatable {
 /// that load between concurrent requests, and keeps the model for the next one. A build without the
 /// `MLAudioTTS` trait holds no speech model and answers `capability_not_built`.
 public actor SpeechSynthesisService {
-    private static let log = os.Logger(subsystem: "dev.cobblesmith.ml", category: "speech")
+    private static let log = CobbleMLRuntime.logger("speech")
 
     public init() {
         // Keep CLI stderr empty while FluidAudio continues to log through Unified Logging.

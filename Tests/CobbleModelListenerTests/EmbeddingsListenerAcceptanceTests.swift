@@ -1,5 +1,4 @@
-import CobbleMLModels
-import CobbleModelListener
+import CobbleMLRuntime
 import Darwin
 import Foundation
 import SmithCore

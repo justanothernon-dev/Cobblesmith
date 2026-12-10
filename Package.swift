@@ -3,7 +3,7 @@
 import PackageDescription
 
 // Diarization is always on. FluidAudio's copyleft `TTS` trait is on only under this package's opt-in
-// `MLAudioTTS` trait, and only `CobbleAudioRuntime` (linked by `cobble-ml`, never `cobble`) uses FluidAudio.
+// `MLAudioTTS` trait, and only `CobbleMLRuntime` (linked by `cobble-ml`, never `cobble`) uses FluidAudio.
 let fluidAudioTraits: Set<Package.Dependency.Trait> = [
     "Diarizer", .trait(name: "TTS", condition: .when(traits: ["MLAudioTTS"]))
 ]
@@ -68,28 +68,20 @@ let targets: [Target] = [
     ),
     .target(
         name: "CobbleSemanticIndex",
-        dependencies: ["SmithCore", "SmithSQLite", "SmithMLContract"]
-    ),
-    // Everything below this line links only into `cobble-ml`, never into `cobble` or the Permission Host.
-    .target(
-        name: "CobbleMLModels",
-        dependencies: ["SmithCore", "SmithMLContract"]
-    ),
-    .target(
-        name: "CobbleAudioRuntime",
         dependencies: [
             "SmithCore",
+            "SmithSQLite",
             "SmithMLContract",
-            .product(name: "FluidAudio", package: "FluidAudio")
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms")
         ]
     ),
+    // This runtime links into `cobble-ml`, never into `cobble` or the Permission Host.
     .target(
-        name: "CobbleModelListener",
+        name: "CobbleMLRuntime",
         dependencies: [
             "SmithCore",
             "SmithMLContract",
-            "CobbleMLModels",
-            "CobbleAudioRuntime",
+            .product(name: "FluidAudio", package: "FluidAudio"),
             .product(name: "Hummingbird", package: "hummingbird"),
             .product(name: "MultipartKit", package: "multipart-kit")
         ]
@@ -190,9 +182,7 @@ let targets: [Target] = [
         dependencies: [
             "SmithCore",
             "SmithMLContract",
-            "CobbleMLModels",
-            "CobbleAudioRuntime",
-            "CobbleModelListener",
+            "CobbleMLRuntime",
             .product(name: "ArgumentParser", package: "swift-argument-parser")
         ]
     ),
@@ -230,23 +220,20 @@ let targets: [Target] = [
     .testTarget(
         name: "CobbleAudioRuntimeTests",
         dependencies: [
-            "SmithCore", "SmithMLContract", "CobbleAudioRuntime", "CobbleVoiceMemos", "SmithTestSupport"
+            "SmithCore", "SmithMLContract", "CobbleMLRuntime", "CobbleVoiceMemos", "SmithTestSupport"
         ]
     ),
     .testTarget(
         name: "CobbleAudioTTSTests",
-        dependencies: ["SmithCore", "SmithMLContract", "CobbleAudioRuntime"]
+        dependencies: ["SmithCore", "SmithMLContract", "CobbleMLRuntime"]
     ),
     .testTarget(
         name: "CobbleMLModelsTests",
-        dependencies: ["SmithCore", "SmithMLContract", "CobbleMLModels", "SmithTestSupport"]
+        dependencies: ["SmithCore", "SmithMLContract", "CobbleMLRuntime", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleModelListenerTests",
-        dependencies: [
-            "SmithCore", "SmithMLContract", "CobbleMLModels", "CobbleAudioRuntime",
-            "CobbleModelListener", "SmithTestSupport"
-        ]
+        dependencies: ["SmithCore", "SmithMLContract", "CobbleMLRuntime", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleSemanticIndexTests",
@@ -313,9 +300,6 @@ let package = Package(
         .library(name: "SmithMLContract", targets: ["SmithMLContract"]),
         .library(name: "CobbleVoiceMemos", targets: ["CobbleVoiceMemos"]),
         .library(name: "CobbleSemanticIndex", targets: ["CobbleSemanticIndex"]),
-        .library(name: "CobbleMLModels", targets: ["CobbleMLModels"]),
-        .library(name: "CobbleAudioRuntime", targets: ["CobbleAudioRuntime"]),
-        .library(name: "CobbleModelListener", targets: ["CobbleModelListener"]),
         .library(name: "CobbleCalendar", targets: ["CobbleCalendar"]),
         .library(name: "CobbleContacts", targets: ["CobbleContacts"]),
         .library(name: "CobbleReminders", targets: ["CobbleReminders"]),
@@ -335,6 +319,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.2"),
+        .package(url: "https://github.com/apple/swift-async-algorithms", from: "1.1.7"),
         .package(url: "https://github.com/PhoneNumberKit/PhoneNumberKit.git", exact: "5.0.15"),
         .package(url: "https://github.com/beeper/platform-imessage.git", exact: "0.26.6"),
         .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.5", traits: fluidAudioTraits),

@@ -1,6 +1,5 @@
 import ArgumentParser
-import CobbleAudioRuntime
-import CobbleMLModels
+import CobbleMLRuntime
 import os
 import SmithCore
 import SmithMLContract
@@ -26,8 +25,8 @@ struct WarmML: MLCommand {
     @OptionGroup var contract: WarmContractOptions
 
     func rendered() async throws -> PermissionHostOneShotResult {
-        let logger = MLRuntimeLog.logger("warm")
-        let signposter = MLRuntimeLog.signposter("warm")
+        let logger = CobbleMLRuntime.logger("warm")
+        let signposter = CobbleMLRuntime.signposter("warm")
         let interval = signposter.beginInterval("warm")
         defer { signposter.endInterval("warm", interval) }
         let receipt = try await ModelCacheManager.live().warm(families: contract.models, offline: contract.offline)
@@ -46,7 +45,7 @@ struct PruneML: MLCommand {
 
     func rendered() async throws -> PermissionHostOneShotResult {
         let receipt = try ModelCacheManager.live().prune()
-        MLRuntimeLog.logger("prune").info(
+        CobbleMLRuntime.logger("prune").info(
             "Removed \(receipt.removedDirectories.count, privacy: .public) model revision(s)"
         )
         return try SmithRenderer.renderSingleton(receipt)

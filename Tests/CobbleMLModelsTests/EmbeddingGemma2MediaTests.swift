@@ -1,4 +1,4 @@
-import CobbleMLModels
+import CobbleMLRuntime
 import CoreML
 import Foundation
 import SmithMLContract

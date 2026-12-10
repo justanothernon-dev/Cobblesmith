@@ -27,11 +27,11 @@ public struct EmbeddingGemma2TextBackend: TextEmbeddingBackend {
     ) async throws -> EmbeddingGemma2TextBackend {
         let bundle = ModelManifest.embeddingGemma2Text
         let directory = try await cache.modelDirectory(for: bundle, offline: offline)
-        let signposter = CobbleMLModels.signposter("embeddings")
+        let signposter = CobbleMLRuntime.signposter("embeddings")
         let interval = signposter.beginInterval("load")
         defer { signposter.endInterval("load", interval) }
         let model = try await EmbeddingGemma2TextModel.load(from: directory)
-        CobbleMLModels.logger("embeddings").info("Loaded \(bundle.id, privacy: .public)")
+        CobbleMLRuntime.logger("embeddings").info("Loaded \(bundle.id, privacy: .public)")
         return EmbeddingGemma2TextBackend(modelID: bundle.id, model: model)
     }
 

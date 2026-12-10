@@ -98,7 +98,7 @@ extension ModelCacheManager {
     /// reader never sees a half-written compiled model.
     private func compile(_ source: URL, to compiled: URL, bundle: ModelBundleDescriptor) async throws {
         let files = FileManager.default
-        let signposter = CobbleMLModels.signposter("model-cache")
+        let signposter = CobbleMLRuntime.signposter("model-cache")
         let interval = signposter.beginInterval("compile")
         defer { signposter.endInterval("compile", interval) }
         let staging = compiled.deletingLastPathComponent()
@@ -122,7 +122,7 @@ extension ModelCacheManager {
     }
 
     private func verify(_ compiled: URL, bundle: ModelBundleDescriptor) async throws {
-        let signposter = CobbleMLModels.signposter("model-cache")
+        let signposter = CobbleMLRuntime.signposter("model-cache")
         let interval = signposter.beginInterval("verify")
         defer { signposter.endInterval("verify", interval) }
         do {
@@ -200,7 +200,7 @@ extension ModelCacheManager {
         guard rename(partial.path, destination.path) == 0 else {
             throw Self.downloadFailed(asset, of: bundle, reason: String(cString: strerror(errno)))
         }
-        CobbleMLModels.logger("model-cache").info(
+        CobbleMLRuntime.logger("model-cache").info(
             "Stored \(asset.relativePath, privacy: .public) for \(bundle.id, privacy: .public)"
         )
     }

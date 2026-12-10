@@ -20,16 +20,12 @@ struct TargetGraphBoundaryTests {
         "CobbleSemanticIndex",
         "SmithMLContract",
         "cobble-ml",
-        "CobbleMLModels",
-        "CobbleAudioRuntime",
-        "CobbleModelListener"
+        "CobbleMLRuntime"
     ]
 
     private static let forbiddenDependencies: Set<String> = [
         "FluidAudio",
-        "CobbleMLModels",
-        "CobbleAudioRuntime",
-        "CobbleModelListener",
+        "CobbleMLRuntime",
         "Hummingbird",
         "HummingbirdCore",
         "MultipartKit",

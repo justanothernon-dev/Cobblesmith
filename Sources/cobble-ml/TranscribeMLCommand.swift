@@ -1,5 +1,5 @@
 import ArgumentParser
-import CobbleAudioRuntime
+import CobbleMLRuntime
 import Foundation
 import os
 import SmithCore
@@ -45,8 +45,8 @@ struct TranscribeML: MLCommand {
     }
 
     func rendered() async throws -> PermissionHostOneShotResult {
-        let logger = MLRuntimeLog.logger("transcribe")
-        let signposter = MLRuntimeLog.signposter("transcribe")
+        let logger = CobbleMLRuntime.logger("transcribe")
+        let signposter = CobbleMLRuntime.signposter("transcribe")
         let interval = signposter.beginInterval("transcribe")
         defer { signposter.endInterval("transcribe", interval) }
         logger.info(

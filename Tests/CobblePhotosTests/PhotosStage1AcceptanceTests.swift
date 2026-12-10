@@ -7,7 +7,7 @@ import SQLite3
 import Testing
 
 extension CobblePhotosSuite.PhotosStage1AcceptanceTests {
-    @Test("Package.swift sets macOS 27 floor and zero new external packages; Info.plist and entitlements hold")
+    @Test("Package.swift declares macOS 27 and nine direct packages, with Photos permissions in packaging")
     func packagingManifestAndOSFloorGuard() throws {
         let packageText = try String(
             contentsOf: Stage1Support.repoRoot.appendingPathComponent("Package.swift"),
@@ -15,7 +15,7 @@ extension CobblePhotosSuite.PhotosStage1AcceptanceTests {
         )
         #expect(packageText.contains(#".macOS("27.0")"#))
         let externalPackages = packageText.components(separatedBy: ".package(url:").count - 1
-        #expect(externalPackages == 8)
+        #expect(externalPackages == 9)
 
         let infoData = try Data(contentsOf: Stage1Support.repoRoot.appendingPathComponent("Packaging/Info.plist"))
         let infoPlist = try PropertyListSerialization.propertyList(from: infoData, format: nil) as? [String: Any]
