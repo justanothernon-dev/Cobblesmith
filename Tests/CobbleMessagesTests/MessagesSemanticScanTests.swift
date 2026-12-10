@@ -1,4 +1,5 @@
-import CobbleMessages
+@testable import CobbleMessages
+import SmithCore
 import Foundation
 import SmithIdentity
 import SmithSQLite
@@ -163,5 +164,29 @@ extension MessagesSemanticScanTests {
         try writable.run(
             "INSERT INTO chat_message_join (chat_id, message_id) VALUES (1, 10), (1, 11), (1, 12), (1, 13), (2, 20)"
         )
+    }
+}
+
+extension MessagesSemanticScanTests {
+    /// The exact argument shapes `cobble search` sends. `--direct` stops each one after parsing, at the
+    /// host-only route, so a renamed flag fails as a usage error instead.
+    @Test("index-scan and hydration caller arguments parse and reach the host-only route", arguments: [
+        ["messages", "index-scan", "--limit", "400"],
+        ["messages", "index-scan", "--limit", "400", "--since", "2026-11-01T00:00:00Z",
+         "--window-start", "2026-10-01T00:00:00Z"],
+        ["messages", "thread", "iMessage;-;+15550100101", "--view", "summary",
+         "--since", "2026-11-01T00:00:00Z", "--before", "2026-11-02T00:00:00Z", "--all"],
+        ["messages", "thread", "iMessage;-;+15550100101", "--view", "summary", "--lines", "5"]
+    ])
+    func searchHostSourceArgumentsRoute(arguments: [String]) async throws {
+        let binary = try await TestCLI.buildIfMissing()
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-scan-args-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let output = try await TestCLI.runIsolated(binary, arguments + ["--direct"], home: home.path)
+        #expect(output.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
+        #expect(output.stdout.contains("direct_not_allowed"))
     }
 }

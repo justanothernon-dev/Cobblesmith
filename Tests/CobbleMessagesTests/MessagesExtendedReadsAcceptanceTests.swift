@@ -1,9 +1,8 @@
 import Foundation
 import SmithCore
 import SmithIdentity
-import CobbleMessages
+@testable import CobbleMessages
 import SmithTestSupport
-import SQLite3
 import Testing
 
 @Suite("Messages Thread, Search, and Who Acceptance")
@@ -29,9 +28,8 @@ struct MessagesExtendedReadsAcceptanceTests {
         #expect(allFromMe)
 
         let emptyWin = try await service.thread(
-            MessagesThreadOptions(target: "iMessage;-;+14155550702", contextSince: "1h")
+            MessagesThreadOptions(target: "iMessage;-;+14155550702", since: "1h")
         )
-        #expect(emptyWin.results[0].windowEmpty == true)
         #expect(emptyWin.results[0].turns.isEmpty == true)
 
         do {
@@ -92,7 +90,7 @@ struct MessagesExtendedReadsAcceptanceTests {
         let guids = try sqlStore.conversationGuids(matchingHandles: ["+14155550801"])
         #expect(guids.count == 30)
 
-        let service = ExtendedReadsFixtures.makeWhoService(sqlStore: sqlStore, contactsStatus: .granted)
+        let service = ExtendedReadsFixtures.makeWhoService(contactsStatus: .granted)
         let found = try await service.who(query: "Casey Morgan")
         #expect(found.resolvedExitCode == .success)
         #expect(found.results.count == 30)
@@ -106,7 +104,7 @@ struct MessagesExtendedReadsAcceptanceTests {
             #expect((error.candidates?.count ?? 0) >= 2)
         }
 
-        let deniedService = ExtendedReadsFixtures.makeWhoService(sqlStore: sqlStore, contactsStatus: .denied)
+        let deniedService = ExtendedReadsFixtures.makeWhoService(contactsStatus: .denied)
         do {
             _ = try await deniedService.who(query: "Casey Morgan")
             Issue.record("Expected exit 4 when Contacts access is denied")
@@ -221,16 +219,13 @@ private enum ExtendedReadsFixtures {
         )
         let engine = FixtureMessagesReadEngine(
             conversations: convs,
-            messagesByConversation: [chat1: [hitA, hitB], chat2: [hitC]],
-            attachmentResolutions: ["a1": AttachmentPathResolution(path: "/tmp/inv.png", loading: false)]
+            messagesByConversation: [chat1: [hitA, hitB], chat2: [hitC]]
         )
-        let store = FixtureMessagesExtendedReadStore(indexedMessages: [hitA, hitB, hitC])
         let resolver = ContactResolver(store: FixtureContactStore(status: contactsStatus, cards: sampleContacts()))
-        return MessagesReadService(engine: engine, indexStore: store, contactResolver: resolver, now: { now })
+        return MessagesReadService(engine: engine, contactResolver: resolver, now: { now })
     }
 
     static func makeWhoService(
-        sqlStore: SQLiteChatStore,
         contactsStatus: ContactsAccessStatus
     ) -> MessagesReadService {
         let convs: [EngineConversationSnapshot] = (1...30).map { (idx: Int) -> EngineConversationSnapshot in
@@ -246,15 +241,10 @@ private enum ExtendedReadsFixtures {
         }
         let engine = FixtureMessagesReadEngine(conversations: convs)
         let resolver = ContactResolver(store: FixtureContactStore(status: contactsStatus, cards: sampleContacts()))
-        return MessagesReadService(engine: engine, indexStore: sqlStore, contactResolver: resolver)
+        return MessagesReadService(engine: engine, contactResolver: resolver)
     }
 
     static func createSyntheticFullHistoryDB(at url: URL, chatCount: Int) throws {
-        var handle: OpaquePointer?
-        guard sqlite3_open(url.path, &handle) == SQLITE_OK, let handle else {
-            throw SmithError(code: "sqlite_setup", message: "Could not open synthetic DB.")
-        }
-        defer { sqlite3_close(handle) }
         var sql = """
         CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
         CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT);
@@ -268,8 +258,6 @@ private enum ExtendedReadsFixtures {
             sql += "INSERT INTO chat (ROWID, guid) VALUES (\(idx), 'iMessage;-;group-casey-\(idx)');\n"
             sql += "INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (\(idx), 1);\n"
         }
-        guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else {
-            throw SmithError(code: "sqlite_setup", message: "Could not populate synthetic DB.")
-        }
+        _ = try FixtureSQLiteChatDB(sql, at: url)
     }
 }

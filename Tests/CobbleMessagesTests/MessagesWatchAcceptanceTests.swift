@@ -1,9 +1,8 @@
 import Foundation
 import SmithCore
 import SmithIdentity
-import CobbleMessages
+@testable import CobbleMessages
 import SmithTestSupport
-import SQLite3
 import Testing
 
 @Suite("Messages Stateless Watch Acceptance")
@@ -21,7 +20,7 @@ struct MessagesWatchAcceptanceTests {
         let contactStore = FixtureContactStore(status: .granted, cards: [
             ContactCard(id: "c-1", displayName: "Alex Original", phoneHandles: ["+14155550901"])
         ])
-        let watchEngine = FixtureMessagesWatchEngine(store: .init(maxRowId: 100), conversations: [conv])
+        let watchEngine = FixtureMessagesWatchEngine(conversations: [conv])
         let service = MessagesWatchService(
             watchEngine: watchEngine,
             readEngine: FixtureMessagesReadEngine(conversations: [conv]),
@@ -29,9 +28,9 @@ struct MessagesWatchAcceptanceTests {
             now: { now }
         )
 
-        let collector = WatchLineCollector()
+        let collector = FixtureLineCollector()
         let exitCode = try await service.run(
-            MessagesWatchOptions(afterRowId: 999, debounceMilliseconds: 5),
+            MessagesWatchOptions(debounceMilliseconds: 5),
             emit: { collector.append($0) },
             waitUntilCancelled: {
                 WatchTestHelpers.emitAllLiveEventKinds(
@@ -46,60 +45,51 @@ struct MessagesWatchAcceptanceTests {
 
         #expect(exitCode == .success)
         #expect(watchEngine.stopCount == 1)
-        let frames = try collector.decodedObjects()
+        let frames = try collector.frames()
         let types = Set(frames.compactMap { $0["type"] as? String })
         for expected in WatchEventType.allCases {
             #expect(types.contains(expected.rawValue))
         }
         let reactionFrame = frames.first { ($0["type"] as? String) == "reaction.upserted" }
-        #expect((reactionFrame?["reaction"] as? [String: Any])?["emoji"] as? String == "❤️")
-        let hasReset = frames.contains {
-            ($0["type"] as? String) == "warning" && ($0["code"] as? String) == "rowid_reset"
+        #expect((reactionFrame?["reaction"] as? [String: Any])?["emoji"] as? String == "heart")
+        #expect(frames.first?["type"] as? String == "ready")
+        let hasWarning = frames.contains {
+            ($0["type"] as? String) == "warning" && ($0["code"] as? String) == "invented_warning"
         }
-        #expect(hasReset)
+        #expect(hasWarning)
     }
 
-    @Test("watch --after-rowid replays in ascending ROWID order, deduplicates live handoff, and honors filters")
-    func watchAfterRowIdReplayHandoffDedupAndFilters() async throws {
+    @Test("watch --chat narrows to its Conversation before subscribing and renders Messages like thread --view full")
+    func watchChatFilterAndFullRendering() async throws {
         let now = Self.fixedNow
         let chatA = "iMessage;-;+14155550901"
-        let service = WatchTestHelpers.makeReplayFixtureService(now: now, chatA: chatA)
+        let (service, watchEngine) = WatchTestHelpers.makeRichFixtureService(now: now, chatA: chatA)
 
-        let collector = WatchLineCollector()
+        let collector = FixtureLineCollector()
         _ = try await service.run(
-            MessagesWatchOptions(chatTargets: [chatA], afterRowId: 100, debounceMilliseconds: 5),
+            MessagesWatchOptions(chatTargets: [chatA], debounceMilliseconds: 5),
             emit: { collector.append($0) },
-            waitUntilCancelled: { try? await Task.sleep(for: .milliseconds(30)) }
+            waitUntilCancelled: {
+                WatchTestHelpers.emitRichMessages(to: watchEngine, chatA: chatA, now: now)
+                try? await Task.sleep(for: .milliseconds(30))
+            }
         )
 
-        let frames = try collector.decodedObjects()
-        let upserts = frames.filter { ($0["type"] as? String) == "message.upserted" }
-        #expect(upserts.compactMap { $0["rowId"] as? Int } == [101, 102])
-        let allReplayed = upserts.allSatisfy { ($0["replayed"] as? Bool) == true }
-        #expect(allReplayed)
-
-        let readyIdx = try #require(frames.firstIndex { ($0["type"] as? String) == "ready" })
-        let lastReplayIdx = try #require(frames.lastIndex { ($0["replayed"] as? Bool) == true })
-        #expect(lastReplayIdx < readyIdx)
-        #expect(frames[readyIdx]["contactsAccess"] as? String == "denied")
+        let frames = try collector.frames()
+        #expect(frames.first?["type"] as? String == "ready")
+        #expect(frames.first?["contactsAccess"] as? String == "denied")
         #expect(frames.contains { ($0["code"] as? String) == "contacts_degraded" })
-    }
-
-    @Test("Synthetic read-only SQLiteChatStore queries max(ROWID) and ROWID > N rows in ascending order")
-    func sqliteWatchRowIdQueries() throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cobble-watch-sql-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let dbURL = tempDir.appendingPathComponent("chat.db")
-        try WatchTestHelpers.createSyntheticWatchDB(at: dbURL)
-        let store = SQLiteChatStore(databaseURL: dbURL)
-
-        #expect(try store.currentMaxMessageRowId() == 53)
-        let replayed = try store.rowsAfter(rowId: 50, conversationGuids: ["iMessage;-;+14155550901"])
-        #expect(replayed.map(\.rowId) == [51, 53])
-        #expect(replayed.map(\.messageGuid) == ["m-51", "m-53"])
+        let upserts = frames.filter { ($0["type"] as? String) == "message.upserted" }
+        #expect(upserts.compactMap { $0["conversationId"] as? String } == [chatA])
+        let message = try #require(upserts.first?["message"] as? [String: Any])
+        #expect((message["from"] as? [String: Any])?["handle"] as? String == "+14155550901")
+        let links = try #require(message["links"] as? [[String: Any]])
+        #expect(links.first?["url"] as? String == "https://example.invalid/story")
+        let buttons = try #require(message["buttons"] as? [[String: Any]])
+        #expect(buttons.first?["label"] as? String == "Open")
+        let reactions = try #require(message["reactions"] as? [[String: Any]])
+        #expect(reactions.compactMap { $0["emoji"] as? String } == ["laugh", "🖼️"])
+        #expect(upserts.allSatisfy { $0["replayed"] == nil })
     }
 
     @Test("cobble messages watch CLI exposes flags and streaming help without legacy flags")
@@ -108,30 +98,10 @@ struct MessagesWatchAcceptanceTests {
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "watch", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("--chat"))
-        #expect(help.stdout.contains("--after-rowid"))
+        #expect(!help.stdout.contains("--after-rowid"))
         #expect(help.stdout.contains("--events"))
         #expect(help.stdout.contains("--debounce-ms"))
         #expect(help.stdout.contains("--direct"))
-    }
-}
-
-private final class WatchLineCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private var lines: [String] = []
-
-    func append(_ line: String) {
-        lock.withLock { lines.append(line) }
-    }
-
-    func decodedObjects() throws -> [[String: Any]] {
-        let snapshot = lock.withLock { lines }
-        return try snapshot.map { line in
-            guard !line.contains("\n"),
-                  let obj = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else {
-                throw SmithError(code: "invalid_ndjson", message: "Expected single-line JSON object.")
-            }
-            return obj
-        }
     }
 }
 
@@ -169,10 +139,13 @@ private enum WatchTestHelpers {
         watchEngine.sendLiveEvent(.conversationUpdated(
             conversationId: chatID, unread: true, muted: false, pinned: true, title: nil
         ))
+        watchEngine.sendWarning(code: "invented_warning", message: "Invented upstream warning")
         watchEngine.sendLiveEvent(.conversationDeleted(conversationId: chatID))
     }
 
-    static func makeReplayFixtureService(now: Date, chatA: String) -> MessagesWatchService {
+    static func makeRichFixtureService(
+        now: Date, chatA: String
+    ) -> (MessagesWatchService, FixtureMessagesWatchEngine) {
         let chatB = "iMessage;-;+14155550902"
         let convs = [
             EngineConversationSnapshot(
@@ -184,55 +157,32 @@ private enum WatchTestHelpers {
                 participants: [EngineParticipantSnapshot(handle: "+14155550902")]
             )
         ]
-        let msg101 = EngineMessageSnapshot(
-            id: "guid-101", rowId: 101, threadId: chatA, timestamp: now,
-            senderHandle: "+14155550901", isFromMe: false, text: "Missed 1"
-        )
-        let msg102 = EngineMessageSnapshot(
-            id: "guid-102", rowId: 102, threadId: chatA, timestamp: now.addingTimeInterval(1),
-            senderHandle: "+14155550901", isFromMe: false, text: "Missed 2 + live dup"
-        )
-        let msg103 = EngineMessageSnapshot(
-            id: "guid-103", rowId: 103, threadId: chatB, timestamp: now.addingTimeInterval(2),
-            senderHandle: "+14155550902", isFromMe: false, text: "Other chat filtered out"
-        )
-        let watchStore = FixtureMessagesWatchStore(
-            maxRowId: 103,
-            rows: [
-                ReplayRowSnapshot(rowId: 102, messageGuid: "guid-102", conversationId: chatA),
-                ReplayRowSnapshot(rowId: 101, messageGuid: "guid-101", conversationId: chatA),
-                ReplayRowSnapshot(rowId: 103, messageGuid: "guid-103", conversationId: chatB)
-            ]
-        )
-        let watchEngine = FixtureMessagesWatchEngine(
-            store: watchStore, conversations: convs,
-            hydratedMessages: [msg101, msg102, msg103],
-            preReadyEvents: [.messageUpserted(conversationId: chatA, message: msg102)]
-        )
-        return MessagesWatchService(
+        let watchEngine = FixtureMessagesWatchEngine(conversations: convs)
+        let service = MessagesWatchService(
             watchEngine: watchEngine,
             readEngine: FixtureMessagesReadEngine(conversations: convs),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { now }
         )
+        return (service, watchEngine)
     }
 
-    static func createSyntheticWatchDB(at url: URL) throws {
-        var handle: OpaquePointer?
-        guard sqlite3_open(url.path, &handle) == SQLITE_OK, let handle else {
-            throw SmithError(code: "sqlite_setup", message: "Could not open synthetic watch DB.")
-        }
-        defer { sqlite3_close(handle) }
-        let sql = """
-        CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT);
-        CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, associated_message_type INTEGER DEFAULT 0);
-        CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
-        INSERT INTO chat (ROWID, guid) VALUES (1, 'iMessage;-;+14155550901'), (2, 'iMessage;-;+14155550902');
-        INSERT INTO message (ROWID, guid) VALUES (50, 'm-50'), (51, 'm-51'), (52, 'm-52'), (53, 'm-53');
-        INSERT INTO chat_message_join VALUES (1, 50), (1, 51), (2, 52), (1, 53);
-        """
-        guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else {
-            throw SmithError(code: "sqlite_setup", message: "Could not populate synthetic watch DB.")
-        }
+    static func emitRichMessages(to watchEngine: FixtureMessagesWatchEngine, chatA: String, now: Date) {
+        let rich = EngineMessageSnapshot(
+            id: "guid-101", rowId: 101, threadId: chatA, timestamp: now,
+            senderHandle: "+14155550901", isFromMe: false, text: "Invented rich card",
+            reactions: [
+                EngineReactionSnapshot(reactionKey: "laugh", participantHandle: "+14155550901"),
+                EngineReactionSnapshot(reactionKey: "sticker", participantHandle: "+14155550901")
+            ],
+            links: [MessageLinkItem(url: "https://example.invalid/story", title: "Invented story")],
+            buttons: [MessageButtonItem(label: "Open", url: "https://example.invalid/open")]
+        )
+        let other = EngineMessageSnapshot(
+            id: "guid-103", rowId: 103, threadId: "iMessage;-;+14155550902", timestamp: now,
+            senderHandle: "+14155550902", isFromMe: false, text: "Other chat filtered out"
+        )
+        watchEngine.sendLiveEvent(.messageUpserted(conversationId: chatA, message: rich))
+        watchEngine.sendLiveEvent(.messageUpserted(conversationId: "iMessage;-;+14155550902", message: other))
     }
 }

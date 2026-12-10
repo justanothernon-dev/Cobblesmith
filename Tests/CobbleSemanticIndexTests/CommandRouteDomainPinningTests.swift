@@ -10,10 +10,10 @@ struct CommandRouteDomainPinningTests {
         Cobble.registerBuiltInDomains(in: registry)
 
         let directCapable: Set<String> = [
-            "calendar", "contacts", "reminders", "photos", "maps", "messages", "memos"
+            "calendar", "contacts", "reminders", "photos", "maps", "memos"
         ]
         let hostOnly: Set<String> = [
-            "calls", "voicemail", "notes", "screen"
+            "calls", "voicemail", "notes", "screen", "messages"
         ]
 
         let registered = registry.allDescriptors()
@@ -36,7 +36,7 @@ struct CommandRouteDomainPinningTests {
     @Test("Parsed CLI routes populate CommandRoute.domain on streaming, classify, transcribe, and host-only leaves")
     func parsedRoutesPopulateDomainAcrossStreamingAndHostOnlyLeaves() throws {
         let cases: [RouteDomainCase] = [
-            .init(args: ["messages", "watch"], expectedDomain: "messages", allowDirect: true),
+            .init(args: ["messages", "watch"], expectedDomain: "messages", allowDirect: false),
             .init(args: ["classify", "--schema", "noul", "--question", "Receipt?", "--photo-id", "ABC"],
                   expectedDomain: "photos", allowDirect: true),
             .init(args: ["classify", "--schema", "noul", "--text", "hello"], expectedDomain: nil, allowDirect: nil),

@@ -7,18 +7,15 @@ final class FixtureMessagesReadEngine: MessagesReadEngine, @unchecked Sendable {
     private let lock = NSLock()
     private var conversationsValue: [EngineConversationSnapshot]
     private var messagesByConversationValue: [String: [EngineMessageSnapshot]]
-    private var attachmentResolutionsValue: [String: AttachmentPathResolution]
     private var conversationErrorsValue: [String: ConversationInlineError]
 
     init(
         conversations: [EngineConversationSnapshot] = [],
         messagesByConversation: [String: [EngineMessageSnapshot]] = [:],
-        attachmentResolutions: [String: AttachmentPathResolution] = [:],
         conversationErrors: [String: ConversationInlineError] = [:]
     ) {
         self.conversationsValue = conversations
         self.messagesByConversationValue = messagesByConversation
-        self.attachmentResolutionsValue = attachmentResolutions
         self.conversationErrorsValue = conversationErrors
     }
 
@@ -44,7 +41,7 @@ final class FixtureMessagesReadEngine: MessagesReadEngine, @unchecked Sendable {
         }
     }
 
-    func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] {
+    func listMessages(conversationId: String, request: MessageHistoryRequest) async throws -> [EngineMessageSnapshot] {
         try lock.withLock {
             if let error = conversationErrorsValue[conversationId] {
                 throw SmithError(
@@ -57,18 +54,25 @@ final class FixtureMessagesReadEngine: MessagesReadEngine, @unchecked Sendable {
         }
     }
 
-    func resolveAttachmentPath(
-        attachmentId: String,
-        srcURL: String?
-    ) throws -> AttachmentPathResolution {
+    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {
         lock.withLock {
-            if let explicit = attachmentResolutionsValue[attachmentId] {
-                return explicit
-            }
-            if let srcURL, let url = URL(string: srcURL), url.isFileURL {
-                return AttachmentPathResolution(path: url.path, loading: false)
-            }
-            return AttachmentPathResolution(path: nil, loading: false)
+            var warnings: [String] = []
+            let chats = request.target.map { [$0] } ?? conversationsValue
+            let hits = chats.flatMap { chat -> [FastSearchHit] in
+                if let error = chat.loadError {
+                    warnings.append(error.message)
+                    return []
+                }
+                return (messagesByConversationValue[chat.id] ?? []).compactMap { message in
+                    guard request.selection.includes(message) else { return nil }
+                    guard message.text?.localizedCaseInsensitiveContains(request.selection.query) == true else {
+                        return nil
+                    }
+                    return FastSearchHit(conversation: chat, message: message)
+                }
+            }.sorted { MessagesCursor(message: $0.message).precedes(MessagesCursor(message: $1.message)) }
+            var seen = Set<String>()
+            return FastSearchResult(hits: hits.filter { seen.insert($0.message.id).inserted }, warnings: warnings)
         }
     }
 }

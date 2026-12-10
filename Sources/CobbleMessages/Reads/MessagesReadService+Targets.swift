@@ -7,25 +7,18 @@ extension MessagesReadService {
         query: String, view: OutputView = .summary
     ) async throws -> SmithPage<MessagesOutcomeExtras, WhoConversationItem> {
         let handles = try targetHandles(query)
-        let conversations: [EngineConversationSnapshot]
-        var warnings: [String] = []
-        if let indexStore {
-            let ids = Set(try indexStore.conversationGuids(matchingHandles: handles))
-            conversations = ids.isEmpty ? [] : try await engine.listConversations(matchingIDs: ids)
-            let missing = ids.subtracting(conversations.map(\.id))
-            warnings = missing.sorted().map { "Conversation \($0) could not be loaded." }
-        } else {
-            let keys = Set(handles.flatMap(MessagesHandle.keys))
-            conversations = try await engine.listConversations().filter { Self.matches($0, handleKeys: keys) }
+        let keys = Set(handles)
+        let conversations = try await engine.conversations(matchingHandles: handles).filter {
+            $0.loadError != nil || matches($0, handleKeys: keys)
         }
         let ordered = MessagesReadService.newestFirst(conversations, options: MessagesReadOptions())
         let resolved = resolveNames(ordered.flatMap { MessagesReadRendering.handles($0, messages: []) })
-        let renderer = MessagesReadRendering(engine: engine, names: resolved.names, view: view)
+        let renderer = MessagesReadRendering(names: resolved.names, view: view)
         let items = ordered.map { conversation in
             WhoConversationItem(
                 id: conversation.id, type: conversation.type,
                 title: MessagesReadRendering.nonEmptyTitle(conversation.title),
-                label: renderer.label(conversation, speakers: []),
+                label: renderer.label(conversation),
                 participantCount: conversation.participants.count,
                 participants: view == .full ? renderer.participants(conversation) : nil,
                 lastMessageAt: conversation.timestamp.map(MessagesFormatting.timestampString),
@@ -33,7 +26,7 @@ extension MessagesReadService {
                 error: conversation.loadError
             )
         }
-        warnings += ordered.compactMap { conversation in
+        let warnings = ordered.compactMap { conversation in
             conversation.loadError.map { Self.warning(conversation.id, error: $0) }
         }
         return readPage(items, nextCursor: nil, warnings: warnings, contactsAccess: resolved.access)
@@ -50,7 +43,7 @@ extension MessagesReadService {
     }
 
     func resolveTarget(_ query: String) async throws -> Target {
-        if let exact = try await engine.listConversations(matchingIDs: [query]).first {
+        if let exact = try await engine.lookupConversation(query) {
             return Target(conversation: exact, handles: [])
         }
         if query.split(separator: ";", maxSplits: 2).count == 3 {
@@ -67,15 +60,12 @@ extension MessagesReadService {
         } catch let error as SmithError where error.exitCode == .notFound {
             throw Self.conversationNotFound
         }
-        let indexedIDs = Set(try indexStore?.conversationGuids(matchingHandles: handles) ?? [])
-        let keys = Set(handles.flatMap(MessagesHandle.keys))
-        var matches = try await engine.listConversations().filter {
-            indexedIDs.contains($0.id) || Self.matches($0, handleKeys: keys)
-        }
-        let missing = indexedIDs.subtracting(matches.map(\.id))
-        if !missing.isEmpty {
-            matches += try await engine.listConversations(matchingIDs: missing)
-        }
+        let candidates = try await engine.conversations(matchingHandles: handles)
+        let exact = MessagesTargetMatching.singleConversations(
+            candidates, handles: handles, normalize: contactResolver.normalizeHandle
+        )
+        let groups = candidates.filter { $0.type == "group" && matches($0, handleKeys: handles) }
+        let matches = exact + groups
         guard let match = matches.first else { throw Self.conversationNotFound }
         guard matches.count == 1 else {
             let candidates = matches.sorted { $0.id < $1.id }.map {
@@ -95,16 +85,16 @@ extension MessagesReadService {
 
     private func targetHandles(_ query: String) throws -> Set<String> {
         let cleaned = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if MessagesHandle.looksLikeHandle(cleaned) {
+        if HandleKeys.looksLikeHandle(cleaned) {
             return [contactResolver.normalizeHandle(cleaned)]
         }
         let card = try contactResolver.resolveByName(cleaned)
-        return Set(card.phoneHandles + card.emailHandles)
+        return Set((card.phoneHandles + card.emailHandles).map(contactResolver.normalizeHandle))
     }
 
-    private static func matches(_ conversation: EngineConversationSnapshot, handleKeys: Set<String>) -> Bool {
+    private func matches(_ conversation: EngineConversationSnapshot, handleKeys: Set<String>) -> Bool {
         conversation.participants.contains {
-            !$0.isSelf && !handleKeys.isDisjoint(with: MessagesHandle.keys($0.handle))
+            !$0.isSelf && handleKeys.contains(contactResolver.normalizeHandle($0.handle))
         }
     }
 
@@ -116,13 +106,15 @@ extension MessagesReadService {
         case "target":
             guard let target else { throw Self.usageError("--from target requires a Conversation target.") }
             if !target.handles.isEmpty {
-                return MessageSenderFilter(fromMe: false, handles: target.handles)
+                return MessageSenderFilter(
+                    fromMe: false, handles: target.handles, normalize: contactResolver.normalizeHandle
+                )
             }
             let others = Set(target.conversation.participants.filter { !$0.isSelf }.map(\.handle))
             guard others.count == 1 else {
                 throw Self.usageError("--from target requires a Handle, Contact Card, or one-to-one Conversation.")
             }
-            return MessageSenderFilter(fromMe: false, handles: Set(others.map(contactResolver.normalizeHandle)))
+            return MessageSenderFilter(fromMe: false, handles: others, normalize: contactResolver.normalizeHandle)
         default: throw Self.usageError("--from must be me, others, or target.")
         }
     }
@@ -139,13 +131,8 @@ extension MessagesReadService {
         return (names, access)
     }
 
-    static func readWarnings(
-        _ loaded: MessagesReadService.LoadedConversation, messages: [EngineMessageSnapshot]
-    ) -> [String] {
-        if let error = loaded.error { return [warning(loaded.snapshot.id, error: error)] }
-        return messages.compactMap { message in
-            message.decodeError.map { "Message \(message.id) could not be decoded (\($0.code)): \($0.message)" }
-        }
+    static func readWarnings(_ loaded: MessagesReadService.LoadedConversation) -> [String] {
+        loaded.error.map { [warning(loaded.snapshot.id, error: $0)] } ?? []
     }
 
     static func warning(_ conversationID: String, error: ConversationInlineError) -> String {
@@ -154,7 +141,7 @@ extension MessagesReadService {
 
     /// A read page: coverage gaps (failed Conversations, degraded Contacts) are warnings on line 1 and exit 0.
     func readPage<Item: Encodable & Sendable>(
-        _ items: [Item], nextCursor: String?, warnings: [String], contactsAccess: String, automatedHidden: Int? = nil
+        _ items: [Item], nextCursor: String?, warnings: [String], contactsAccess: String, reactionsOmitted: Bool = false
     ) -> SmithPage<MessagesOutcomeExtras, Item> {
         var warnings = warnings
         if contactsAccess != "granted" {
@@ -163,7 +150,7 @@ extension MessagesReadService {
         }
         return SmithPage(
             outcome: SmithOutcome(nextCursor: nextCursor, warnings: warnings),
-            extras: MessagesOutcomeExtras(automatedHidden: automatedHidden, contactsAccess: contactsAccess),
+            extras: MessagesOutcomeExtras(reactionsOmitted: reactionsOmitted, contactsAccess: contactsAccess),
             results: items
         )
     }

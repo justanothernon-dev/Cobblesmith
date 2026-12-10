@@ -106,6 +106,7 @@ struct Cobble: CobbleCommand {
         _ command: any CobbleCommand, arguments: [String], environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult {
         let route = command.route
+        try route.preflight?()
         let insideHost = PermissionHostContext.current().isRunningInsidePermissionHost
         let config = route.isHostServed ? try SmithConfigLoader.load() : SmithConfig.default
         let isDirect = try CommandRoutingPolicy.shouldRunDirect(command, config: config)

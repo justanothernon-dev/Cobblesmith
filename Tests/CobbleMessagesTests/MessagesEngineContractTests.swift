@@ -12,14 +12,16 @@ struct MessagesEngineContractTests {
     @Test(arguments: ["requested", "different", "unavailable"])
     func creationRequiresMatchingContent(_ readback: String) async throws {
         let outcome = EngineCreateThreadOutcome.conversation(conversationId: chat, sentMessageId: "out")
-        let engine = FixtureMessagesWriteEngine(createThreadOutcome: outcome) { id, message in
+        let engine = FixtureMessagesWriteEngine(
+            createThreadOutcome: outcome, matchingSnapshotsQueue: [[], [.init(conversationId: chat)]]
+        ) { id, message in
             if readback == "unavailable" { throw POSIXError(.EIO) }
             return id == chat && message == "out" ? readback : nil
         }
         let service = MessagesWriteService(writeEngine: engine, readEngine: FixtureMessagesReadEngine(),
-                                           contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime())
+                                           contactResolver: resolver, isScreenLocked: { false })
         let output = try await service.createConversation(.init(recipients: ["fixture@example.invalid"],
-                                                                text: "requested", dryRun: false))
+                                                                text: "requested"))
         let receipt = try #require(output.results.first)
         if readback == "requested" {
             #expect(output.resolvedExitCode == .success)
@@ -38,33 +40,22 @@ extension MessagesEngineContractTests {
         for engine in [IndexedReadFixture(id: chat), FixtureMessagesReadEngine(conversations: [.init(id: chat)])]
             as [any MessagesReadEngine] {
             let service = MessagesWriteService(writeEngine: FixtureMessagesWriteEngine(), readEngine: engine,
-                                               contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime())
-            let output = try await service.send(.init(target: chat, texts: ["preview"], dryRun: true))
-            #expect(output.results.first?.conversationId == chat)
+                                               contactResolver: resolver, isScreenLocked: { false })
+            let output = try await service.send(.init(target: chat, texts: ["hello"]))
+            #expect(output.results.first?.conversationId == chat && output.results.first?.status == "verified")
         }
     }
 
     @Test(arguments: [false, true])
     func markUnreadSkipsAnAlreadyUnreadConversation(_ unread: Bool) async throws {
-        let engine = FixtureMessagesAdvancedWriteEngine(unreadQueues: [chat: [unread]])
-        let service = MessagesAdvancedWriteService(
+        let engine = FixtureMessagesWriteEngine(readStates: [chat: unread ? .unread : .read])
+        let service = MessagesWriteService(
             writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [.init(id: chat)]),
-            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime()
+            contactResolver: resolver, isScreenLocked: { false }
         )
-        let output = try await service.markUnread(.init(targets: [chat], dryRun: false))
+        let output = try await service.markUnread(.init(targets: [chat]))
         #expect(output.results.first?.status == "verified")
-        #expect(engine.actionLog == (unread ? [] : ["markAsUnread:\(chat)"]))
-    }
-
-    @Test func markUnreadWithoutAnIdempotentAdapterDispatchesEvenWhenUnread() async throws {
-        let engine = FixtureMessagesWriteEngine(unreadByConversation: [chat: true])
-        let service = MessagesAdvancedWriteService(
-            writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [.init(id: chat)]),
-            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime()
-        )
-        let output = try await service.markUnread(.init(targets: [chat], dryRun: false))
-        #expect(output.results.first?.status == "verified")
-        #expect(engine.markUnreadCalls == [chat])
+        #expect(engine.markUnreadCalls == (unread ? [] : [chat]))
     }
 
     @Test func boundedHistoryAndSearchUseEngineResults() async throws {
@@ -77,17 +68,23 @@ extension MessagesEngineContractTests {
         #expect(search.results.first?.message.id == "bounded")
     }
 
-    @Test func watchCheckpointStopsBeforeUnjoinedMessage() async throws {
-        let store = FixtureMessagesWatchStore(maxRowId: 103, unjoinedRowId: 101)
-        let service = MessagesWatchService(watchEngine: FixtureMessagesWatchEngine(store: store),
-                                           readEngine: FixtureMessagesReadEngine(), contactResolver: resolver)
+    @Test func watchChatConversationIdResolvesBeforeSubscribingWithoutListing() async throws {
+        let watchEngine = FixtureMessagesWatchEngine()
+        let service = MessagesWatchService(watchEngine: watchEngine, readEngine: IndexedReadFixture(id: chat),
+                                           contactResolver: resolver)
         let (stream, ready) = AsyncStream.makeStream(of: Void.self)
-        _ = try await service.run(.init(afterRowId: 100), emit: { line in
+        let code = try await service.run(.init(chatTargets: [chat]), emit: { line in
             if line.contains("\"type\":\"ready\"") {
-                #expect(line.contains("\"highWaterRowId\":100"))
+                #expect(!line.contains("highWaterRowId"))
                 ready.finish()
             }
         }, waitUntilCancelled: { for await _ in stream {} })
+        #expect(code == .success && watchEngine.startCount == 1 && watchEngine.stopCount == 1)
+        let missing = await #expect(throws: SmithError.self) {
+            _ = try await service.run(.init(chatTargets: ["iMessage;-;missing@example.invalid"]), emit: { _ in },
+                                      waitUntilCancelled: {})
+        }
+        #expect(missing?.exitCode == .notFound && watchEngine.startCount == 1)
     }
 }
 
@@ -99,8 +96,6 @@ private struct IndexedReadFixture: MessagesReadEngine {
     }
 
     func listConversations() async throws -> [EngineConversationSnapshot] { throw POSIXError(.ENOTSUP) }
-    func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] { [] }
-    func resolveAttachmentPath(attachmentId: String, srcURL: String?) throws -> AttachmentPathResolution { .init() }
 
     func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
         identifier == id ? .init(id: id) : nil
@@ -114,7 +109,7 @@ private struct IndexedReadFixture: MessagesReadEngine {
         conversationId == id && request.minTurnCount == 2 ? [message] : []
     }
 
-    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult? {
+    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {
         let matches = request.selection.query == "needle" && request.limit == 3
         return .init(hits: matches ? [.init(conversation: .init(id: id), message: message)] : [], warnings: [])
     }

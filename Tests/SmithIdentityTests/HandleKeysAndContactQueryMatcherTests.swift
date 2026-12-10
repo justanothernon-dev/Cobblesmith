@@ -114,7 +114,9 @@ struct HandleKeysAndContactQueryMatcherTests {
         #expect(deniedFallback.fallbackNameOrHandleQuery == "Alex Alpha")
 
         let messagesHandle = try String(
-            contentsOf: repoRoot.appendingPathComponent("Sources/CobbleMessages/MessagesHandle.swift"),
+            contentsOf: repoRoot.appendingPathComponent(
+                "Sources/CobbleMessages/Reads/SQLiteChatStore+ExtendedReads.swift"
+            ),
             encoding: .utf8
         )
         #expect(messagesHandle.contains("HandleKeys"))

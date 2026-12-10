@@ -1,14 +1,14 @@
 import Foundation
 import SmithCore
 import SmithIdentity
-import CobbleMessages
+@testable import CobbleMessages
 import SmithTestSupport
 import Testing
 
 @Suite("Messages Send and New Acceptance")
 struct MessagesWriteHostAcceptanceTests {
-    @Test("send separates file before text, stops on uncertain, and honors screen_locked, dry-run, and expect-latest")
-    func sendOrderingDryRunFreshnessGuardScreenLockAndCleanup() async throws {
+    @Test("send separates file before text, stops on uncertain, and honors screen_locked and expect-latest")
+    func sendOrderingFreshnessGuardScreenLockAndCleanup() async throws {
         let tempFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("cobble-send-\(UUID().uuidString).txt")
         try Data("hello attachment".utf8).write(to: tempFile)
@@ -16,7 +16,7 @@ struct MessagesWriteHostAcceptanceTests {
 
         let chatID = "iMessage;-;+14155550911"
         let fixture = WriteTestHelpers.makeSendFixture(chatID: chatID)
-        let (service, writeEngine, runtime) = (fixture.service, fixture.writeEngine, fixture.runtime)
+        let (service, writeEngine, screen) = (fixture.service, fixture.writeEngine, fixture.screen)
 
         do {
             _ = try await service.send(MessagesSendOptions(target: chatID, texts: ["Hi"]))
@@ -28,13 +28,7 @@ struct MessagesWriteHostAcceptanceTests {
             #expect(writeEngine.sendCalls.isEmpty)
         }
 
-        runtime.screenLocked = false
-        let dryOut = try await service.send(
-            MessagesSendOptions(target: chatID, texts: ["Caption"], filePath: tempFile.path, dryRun: true)
-        )
-        #expect(dryOut.resolvedExitCode == .success && dryOut.outcome.dryRun == true)
-        #expect(dryOut.results.count == 2 && dryOut.results[0].hint != nil)
-        #expect(writeEngine.sendCalls.isEmpty)
+        screen.locked = false
 
         do {
             _ = try await service.send(MessagesSendOptions(target: chatID, texts: ["Hi"], expectLatest: "m-old"))
@@ -57,8 +51,8 @@ struct MessagesWriteHostAcceptanceTests {
         #expect(batchOut.results[1].retrySafe == false && batchOut.results[1].nextCommand != nil)
     }
 
-    @Test("new resolves Contacts without prior chat, rejects multi-handle exit 10 and --title exit 2, and polls groups")
-    func newConversationResolutionSipRejectionAndGroupSettlePoll() async throws {
+    @Test("new resolves Contacts without prior chat, rejects multi-handle exit 10, and proves new groups post-create")
+    func newConversationResolutionAndGroupPostCreateProof() async throws {
         let contacts = [
             ContactCard(id: "c-one", displayName: "Taylor One", phoneHandles: ["+14155550921"]),
             ContactCard(id: "c-two", displayName: "Quinn Two", phoneHandles: ["+14155550922"]),
@@ -75,17 +69,8 @@ struct MessagesWriteHostAcceptanceTests {
             writeEngine: writeEngine,
             readEngine: FixtureMessagesReadEngine(),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted, cards: contacts)),
-            runtime: FixtureSecondaryMessagesRuntime()
+            isScreenLocked: { false }
         )
-
-        do {
-            _ = try await service.createConversation(
-                MessagesNewOptions(recipients: ["Taylor One", "Quinn Two"], text: "Hello", title: "No Title")
-            )
-            Issue.record("Expected unsupported_sip_on error for --title")
-        } catch let error as SmithError {
-            #expect(error.exitCode == .usageError && error.code == "unsupported_sip_on" && !error.retrySafe)
-        }
 
         do {
             _ = try await service.createConversation(MessagesNewOptions(recipients: ["Morgan Multi"], text: "Hi"))
@@ -128,7 +113,16 @@ private enum WriteTestHelpers {
     struct SendFixture {
         let service: MessagesWriteService
         let writeEngine: FixtureMessagesWriteEngine
-        let runtime: FixtureSecondaryMessagesRuntime
+        let screen: ScreenLockSwitch
+    }
+
+    final class ScreenLockSwitch: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = true
+        var locked: Bool {
+            get { lock.withLock { value } }
+            set { lock.withLock { value = newValue } }
+        }
     }
 
     static func makeSendFixture(chatID: String) -> SendFixture {
@@ -138,7 +132,7 @@ private enum WriteTestHelpers {
                 participants: [EngineParticipantSnapshot(handle: "+14155550911")]
             )
         ])
-        let runtime = FixtureSecondaryMessagesRuntime(screenLocked: true)
+        let screen = ScreenLockSwitch()
         let unseen = SmithErrorMessagePreview(
             id: "m-new", timestamp: "2026-11-29T12:00:00Z", sender: "+14155550911", text: "Wait"
         )
@@ -155,8 +149,8 @@ private enum WriteTestHelpers {
             writeEngine: writeEngine,
             readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: runtime
+            isScreenLocked: { screen.locked }
         )
-        return SendFixture(service: service, writeEngine: writeEngine, runtime: runtime)
+        return SendFixture(service: service, writeEngine: writeEngine, screen: screen)
     }
 }

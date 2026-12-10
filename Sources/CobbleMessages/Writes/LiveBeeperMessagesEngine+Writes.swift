@@ -1,286 +1,241 @@
-import ApplicationServices
 import Foundation
 import SmithCore
+import SmithIdentity
 import IMessage
 import PlatformSDK
 
 extension BeeperPlatformSession {
-    /// Per-write diagnostics. Reads, previews, writes and the event watcher use the same platform API.
+    /// Collects `reportErrorMessage` text only while one write operation is active. The event watcher reports to
+    /// its own observer, so background watcher failures never taint a write's evidence.
     final class WriteSession: @unchecked Sendable {
         private let lock = NSLock()
         private var reports: [String] = []
-        private var primaryMode: Bool
-        private var usedPrimary = false
-        var primary: Bool { lock.withLock { primaryMode } }
-
-        init(primary: Bool) { primaryMode = primary }
 
         func api() throws -> PlatformAPI {
             try BeeperPlatformSession.shared.api(stateDirectory: LiveBeeperMessagesEngine.defaultStateDirectory())
         }
 
-        func select(primary: Bool, runtime: LiveSecondaryMessagesRuntime) throws {
-            // Beeper 0.26.6 retains its primary controller while the app runs. Changing only its mode flag
-            // would send the next secondary operation to the user's primary window.
-            if !primary && lock.withLock({ usedPrimary }) && runtime.hasRunningPrimaryMessages {
-                throw SmithError(code: "primary_controller_in_use",
-                                 message: "Beeper may still hold the primary Messages controller.",
-                                 exitCode: .permissionOrGuardBlocked, retrySafe: true,
-                                 hint: "Run cobble stop-host before the next secondary write.")
-            }
-            lock.withLock {
-                primaryMode = primary
-                if !primary { usedPrimary = false }
-            }
-            applyMode()
-        }
-
-        func applyMode() {
-            let useSecondary = !primary
-            if IMessageHost.useSecondaryMessagesInstance != useSecondary {
-                IMessageHost.useSecondaryMessagesInstance = useSecondary
-            }
-        }
-
         func beginReports() {
-            lock.withLock {
-                usedPrimary = usedPrimary || primaryMode
-                reports.removeAll()
-            }
+            lock.withLock { reports.removeAll() }
             BeeperPlatformSession.shared.setWriteObserver { [weak self] message in
                 self?.lock.withLock { self?.reports.append(message) }
             }
         }
 
-        func takeReportList() -> [String] {
-            lock.withLock {
+        /// Drains every report; called once terminal evidence decides the write, so recovered retries never count.
+        func takeReports() -> String? {
+            let entries = lock.withLock {
                 defer { reports.removeAll() }
                 return reports
             }
-        }
-
-        func takeReports() -> String? {
-            let entries = takeReportList()
-            return entries.isEmpty ? nil : entries.joined(separator: "\n")
+            return entries.isEmpty ? nil : entries.map(LiveBeeperMessagesWriteEngine.userFacing).joined(separator: "\n")
         }
     }
 }
 
-public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesReadEngine, Sendable {
-    let session: BeeperPlatformSession.WriteSession
+/// Live `MessagesWriteEngine` on Beeper's hidden secondary `Messages.app`; reads go through the one shared
+/// `LiveBeeperMessagesEngine`, never through this type.
+final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, Sendable {
+    let session = BeeperPlatformSession.WriteSession()
     let store: SQLiteChatStore
-    let runtime: LiveSecondaryMessagesRuntime
+    let contactResolver: ContactResolver
 
-    public init(primaryInstance: Bool = false, chatStore: SQLiteChatStore = SQLiteChatStore(),
-                runtime: LiveSecondaryMessagesRuntime = LiveSecondaryMessagesRuntime()) {
-        let primary = primaryInstance || ProcessInfo.processInfo.environment["COBBLE_MESSAGES_PRIMARY_INSTANCE"] == "1"
-        session = .init(primary: primary)
+    init(chatStore: SQLiteChatStore = SQLiteChatStore(), contactResolver: ContactResolver = ContactResolver()) {
         store = chatStore
-        self.runtime = runtime
+        self.contactResolver = contactResolver
     }
 
-    /// Verifies pre-dispatch Accessibility and read-only `chat.db` access before any UI dispatch begins.
-    func ensureWritePermissions() throws {
-        guard AXIsProcessTrusted() else {
-            throw SmithError(
-                code: "accessibility_permission_required",
-                message: "Accessibility permission is required to send or update Messages.",
-                exitCode: .permissionOrGuardBlocked,
-                missingPermission: "accessibility",
-                status: "denied",
-                remediation: "Grant Accessibility to Cobblesmith.app in System Settings > Privacy & Security.",
-                retrySafe: true
-            )
+    static func accessibilityRequired() -> SmithError {
+        SmithError(
+            code: "accessibility_permission_required",
+            message: "Accessibility permission is required to send or update Messages.",
+            exitCode: .permissionOrGuardBlocked,
+            missingPermission: "accessibility",
+            status: "denied",
+            remediation: "Grant Accessibility to Cobblesmith.app in System Settings > Privacy & Security.",
+            retrySafe: true
+        )
+    }
+
+    /// Starts one UI write: a passive Accessibility status check before any Beeper controller exists (no prompt,
+    /// no database open), then report collection scoped to this operation.
+    func beginWrite() throws -> (platform: PlatformAPI, finish: @Sendable () -> Void) {
+        guard MacPermissions.getAuthStatus(.accessibility) == .authorized else { throw Self.accessibilityRequired() }
+        let platform = try session.api()
+        session.beginReports()
+        return (platform, { BeeperPlatformSession.shared.setWriteObserver(nil) })
+    }
+
+    /// Beeper's own Accessibility refusal comes from controller creation, before any UI action.
+    static func preDispatch(_ error: any Error) -> SmithError? {
+        let text = String(describing: error)
+        guard text.contains("does not have"), text.contains(LocalizedStrings.accessibilityPermissionLabel) else {
+            return nil
         }
-        _ = try store.isQueryOnlyEnabled()
+        return accessibilityRequired()
     }
 
-    /// Maps pre-dispatch Beeper DB-open errors (such as missing Full Disk Access) to exit-4 permission errors.
-    func mapDatabaseError(_ error: any Error) -> any Error {
-        if let smithError = error as? SmithError { return smithError }
-        do {
-            _ = try store.isQueryOnlyEnabled()
-            return error
-        } catch let permissionError as SmithError where permissionError.exitCode == .permissionOrGuardBlocked {
-            return permissionError
-        } catch {
-            return error
+    /// Turns Beeper's parked-window timeout into the one recovery step that works.
+    static func userFacing(_ detail: String) -> String {
+        guard detail.localizedCaseInsensitiveContains("Timed out verifying parked Messages AX main window") else {
+            return detail
         }
+        return "Messages could not park its window. Leave full-screen Spaces, then run cobble stop-host "
+            + "--restart-messages."
     }
 
-    public func sendMessage(conversationId: String, text: String?, filePath: String?, quotedMessageId: String?)
+    func detail(_ error: any Error) -> String {
+        session.takeReports() ?? Self.userFacing(MessagesWriteShared.describeError(error))
+    }
+
+    func sendMessage(conversationId: String, text: String?, filePath: String?, quotedMessageId: String?)
         async throws -> EngineSendOutcome {
         guard (text == nil) != (filePath == nil) else {
             throw SmithError(code: "invalid_item", message: "Send one text or one file.", exitCode: .usageError)
         }
-        try ensureWritePermissions()
-        let platform = try session.api()
-        let finish = beginOperation()
+        let (platform, finish) = try beginWrite()
         defer { finish() }
+        let preDispatchBaseline = try captureFileBaseline(conversationId: conversationId, filePath: filePath)
+        let result: PlatformSDK.MessageSendResult
         do {
-            let result = try await platform.sendMessage(threadID: conversationId, text: text, filePath: filePath,
-                                                        quotedMessageID: quotedMessageId)
-            if case let .messages(messages) = result, !messages.isEmpty {
-                let expectation = SentMessageExpectation(conversation: conversationId, text: text,
-                                                         file: filePath, link: quotedMessageId)
-                let readback = try await self.readback(messages, expecting: expectation, platform: platform)
-                if let reason = readback.mismatch {
-                    return .uncertain(messageId: readback.message?.id, warning: "send_mismatch", detail: reason)
-                }
-                if let sent = readback.message {
-                    return .verified(messageId: sent.id, linkedMessageId: sent.linkedMessageID)
-                }
-            }
-            return .uncertain(warning: "send_unconfirmed", detail: session.takeReports() ?? "Check the Conversation.")
+            result = try await platform.sendMessage(threadID: conversationId, text: text, filePath: filePath,
+                                                    quotedMessageID: quotedMessageId)
         } catch {
-            // Once UI dispatch has started, any failure (including readback DB errors) is post-dispatch uncertain.
-            let detail = session.takeReports() ?? MessagesAdvancedWriteService.describeError(error)
-            return .uncertain(warning: "send_unconfirmed", detail: detail)
+            if let refusal = Self.preDispatch(error) { throw refusal }
+            return .uncertain(warning: "send_unconfirmed", detail: detail(error))
+        }
+        guard case let .messages(messages) = result, !messages.isEmpty else {
+            return .uncertain(warning: "send_unconfirmed",
+                              detail: session.takeReports() ?? "Messages returned no sent Message to verify.")
+        }
+        let expectation = SentMessageExpectation(conversation: conversationId, text: text, file: filePath,
+                                                 link: quotedMessageId)
+        let readback: (message: PlatformSDK.Message?, mismatch: String?)
+        do {
+            readback = try await expectation.readback(
+                in: messages,
+                conversationsForMessage: { messageId in
+                    Set(try self.store.conversationGuids(containingMessageGuid: messageGUID(fromID: messageId)))
+                },
+                fetch: { try await platform.getMessage(threadID: conversationId, messageID: $0) }
+            )
+        } catch {
+            return .uncertain(messageId: messages.first?.id, warning: "send_unconfirmed", detail: detail(error))
+        }
+        let reports = session.takeReports()
+        if let sent = readback.message, readback.mismatch == nil {
+            if filePath != nil, let mismatch = fileSendAmbiguity(
+                conversationId: conversationId, sent: sent, baseline: preDispatchBaseline, expectation: expectation
+            ) {
+                return .uncertain(messageId: sent.id, warning: "send_unconfirmed", detail: mismatch)
+            }
+            return .verified(messageId: sent.id, linkedMessageId: sent.linkedMessageID)
+        }
+        let wrongRoot = quotedMessageId != nil && readback.message.map { $0.linkedMessageID != quotedMessageId } == true
+        return .uncertain(messageId: readback.message?.id,
+                          warning: wrongRoot ? "reply_thread_mismatch" : "send_unconfirmed",
+                          detail: readback.mismatch ?? reports ?? "Check the Conversation.")
+    }
+
+    private func captureFileBaseline(
+        conversationId: String, filePath: String?
+    ) throws -> Result<Int64, any Error>? {
+        guard filePath != nil else { return nil }
+        do {
+            return .success(try store.latestOutgoingRowId(conversationId: conversationId))
+        } catch let error as SmithError where error.exitCode == .permissionOrGuardBlocked {
+            throw error
+        } catch {
+            return .failure(error)
         }
     }
 
-    public func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome {
-        try ensureWritePermissions()
-        let platform = try session.api()
-        let finish = beginOperation()
+    private func fileSendAmbiguity(
+        conversationId: String, sent: PlatformSDK.Message,
+        baseline: Result<Int64, any Error>?, expectation: SentMessageExpectation
+    ) -> String? {
+        guard let baseline else { return "Pre-dispatch Messages database baseline could not be captured." }
+        do {
+            let afterRowId = try baseline.get()
+            let candidates = try store.outgoingFileCandidates(conversationId: conversationId, afterRowId: afterRowId)
+            let matchingGuids = Set(candidates.filter {
+                expectation.matchesFileMetadata(fileName: $0.fileName, fileSize: $0.totalBytes, mimeType: $0.mimeType)
+            }.map(\.guid))
+            if matchingGuids.count > 1 {
+                return "Several sent Messages match this file; identification is ambiguous."
+            }
+            return nil
+        } catch {
+            return detail(error)
+        }
+    }
+
+    func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome {
+        let (platform, finish) = try beginWrite()
         defer { finish() }
         do {
             switch try await platform.createThread(userIDs: handles, title: nil, messageText: text) {
             case .thread(let thread):
-                // For an existing single chat, Beeper returns its pre-send snapshot; caller must settle-poll.
+                // Beeper returns an existing chat's pre-send snapshot; the service proves the send itself.
                 return .conversation(conversationId: thread.id, sentMessageId: nil)
             case .boolean:
                 return .acceptedWithoutId
             }
         } catch {
-            // Post-dispatch failure cannot be treated as retry-safe.
-            let detail = session.takeReports() ?? MessagesAdvancedWriteService.describeError(error)
-            throw SmithError(code: "create_thread_unconfirmed",
-                             message: detail,
+            if let refusal = Self.preDispatch(error) { throw refusal }
+            throw SmithError(code: "create_thread_unconfirmed", message: detail(error),
                              exitCode: .runtimeOrUncertainFailure, retrySafe: false)
         }
     }
 
-    public func sendReadReceipt(conversationId: String) async throws {
-        try ensureWritePermissions()
-        let platform = try session.api()
-        let finish = beginOperation()
-        defer { finish() }
-        try await platform.sendReadReceipt(threadID: conversationId)
-        if let report = session.takeReports() {
-            throw SmithError(code: "read_receipt_failed", message: report, exitCode: .runtimeOrUncertainFailure)
-        }
+    func sendReadReceipt(conversationId: String) async throws {
+        try await perform { try await $0.sendReadReceipt(threadID: conversationId) }
     }
 
-    /// Matches the send result against the request, re-reading a pending Message until it settles.
-    func readback(
-        _ messages: [PlatformSDK.Message], expecting expectation: SentMessageExpectation, platform: PlatformAPI
-    ) async throws -> (message: PlatformSDK.Message?, mismatch: String?) {
-        try await expectation.readback(in: messages, runtime: runtime) {
-            try await platform.getMessage(threadID: expectation.conversation, messageID: $0)
-        }
+    func readObservation(conversationId: String) async throws -> ConversationReadObservation {
+        try store.readObservation(conversationId: conversationId)
     }
 
-    func beginOperation() -> @Sendable () -> Void {
-        session.beginReports()
-        session.applyMode()
-        let finish = session.primary ? nil : runtime.trackSecondaryLaunches()
-        return {
-            finish?()
-            BeeperPlatformSession.shared.setWriteObserver(nil)
-        }
-    }
-
-    public func isConversationUnread(conversationId: String) async throws -> Bool {
-        try store.isConversationUnread(conversationId: conversationId)
-    }
-
-    public func newestIncomingMessages(conversationId: String, afterMessageId: String) async throws
+    func newestIncomingMessages(conversationId: String, afterMessageId: String) async throws
         -> [SmithErrorMessagePreview] {
-        let anchor = messageGUID(fromID: afterMessageId)
-        return try store.newestIncomingMessages(conversationId: conversationId, afterMessageId: anchor)
+        try store.newestIncomingMessages(conversationId: conversationId, afterMessageId: afterMessageId)
     }
 
-    public func matchingConversations(normalizedHandles: Set<String>) async throws
+    func matchingConversations(normalizedHandles: Set<String>) async throws
         -> [ParticipantConversationSnapshot] {
-        try store.matchingConversations(normalizedHandles: normalizedHandles)
+        try store.matchingConversations(
+            normalizedHandles: normalizedHandles, normalize: contactResolver.normalizeHandle
+        )
     }
 
-    public func dispose() async throws {
-        if !session.primary { try runtime.terminateCurrentHostSecondaries() }
-    }
-
-    public func listConversations() async throws -> [EngineConversationSnapshot] {
-        do {
-            let platform = try session.api()
-            var result: [EngineConversationSnapshot] = []
-            var pagination: PlatformSDK.PaginationArg?
-            while true {
-                let page = try await platform.getThreads(folderName: "normal", pagination: pagination)
-                result += page.items.map(LiveBeeperMessagesEngine.snapshot(thread:))
-                guard page.hasMore, let cursor = page.oldestCursor else { return result }
-                pagination = .init(cursor: cursor, direction: .before)
-            }
-        } catch {
-            throw mapDatabaseError(error)
-        }
-    }
-
-    public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
-        guard !ids.isEmpty else { return [] }
-        do {
-            let platform = try session.api()
-            var snapshots: [EngineConversationSnapshot] = []
-            for id in ids.sorted() {
-                if let thread = try await platform.getThread(threadID: id) {
-                    snapshots.append(LiveBeeperMessagesEngine.snapshot(thread: thread))
-                }
-            }
-            return snapshots
-        } catch {
-            throw mapDatabaseError(error)
-        }
-    }
-
-    public func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] {
-        do {
-            return try await session.api().getMessages(threadID: conversationId, pagination: nil).items.map {
-                LiveBeeperMessagesEngine.snapshot(message: $0, threadId: conversationId)
-            }
-        } catch {
-            throw mapDatabaseError(error)
-        }
-    }
-
-    public func resolveAttachmentPath(attachmentId: String, srcURL: String?) throws -> AttachmentPathResolution {
-        try LiveBeeperMessagesEngine(chatStore: store).resolveAttachmentPath(attachmentId: attachmentId, srcURL: srcURL)
-    }
-}
-
-extension LiveBeeperMessagesWriteEngine {
-    public func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
-        do {
-            let thread = try await session.api().getThread(threadID: identifier)
-            return thread.map(LiveBeeperMessagesEngine.snapshot(thread:))
-        } catch {
-            throw mapDatabaseError(error)
-        }
-    }
-
-    public func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot] {
-        let ids = Set(try store.conversationGuids(matchingHandles: handles))
-        return ids.isEmpty ? [] : try await listConversations(matchingIDs: ids)
-    }
-    public func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
+    func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
         let platform = try session.api()
         guard let sent = try await platform.getMessage(threadID: conversationId, messageID: messageId) else {
             return false
         }
+        let joined = Set(try store.conversationGuids(containingMessageGuid: messageGUID(fromID: sent.id)))
         return SentMessageExpectation(conversation: conversationId, text: expectedText, file: nil, link: nil)
-            .mismatch(sent) == nil
+            .mismatch(sent, verifiedConversations: joined) == nil
+    }
+
+    /// Runs one UI action; a report Beeper raised during it means the action did not complete cleanly.
+    func perform(_ operation: (PlatformAPI) async throws -> Void) async throws {
+        let (platform, finish) = try beginWrite()
+        defer { finish() }
+        do {
+            try await operation(platform)
+        } catch {
+            if let refusal = Self.preDispatch(error) { throw refusal }
+            throw SmithError(code: "write_unconfirmed", message: detail(error), exitCode: .runtimeOrUncertainFailure)
+        }
+        if let report = session.takeReports() {
+            throw SmithError(code: "write_unconfirmed", message: report, exitCode: .runtimeOrUncertainFailure)
+        }
     }
 }
 
+/// What a sent Message must look like in Beeper's readback: self-sent, not failed, in the canonical
+/// Conversation, with the requested text or unambiguous file evidence, linked to the exact Thread Root.
 struct SentMessageExpectation {
     let conversation: String
     let text: String?
@@ -300,23 +255,28 @@ struct SentMessageExpectation {
         let right = rhs.components(separatedBy: ";")
         let services = ["any", "iMessage", "SMS"]
         guard left.count == 3, right.count == 3, services.contains(left[0]), services.contains(right[0]),
+              left[0] == right[0] || left[0] == "any" || right[0] == "any",
               !left[2].isEmpty, !right[2].isEmpty, left[1] == right[1] else { return false }
         if left[1] == "+" { return left[2] == right[2] }
-        return left[1] == "-" && MessagesHandle.keys(left[2]).first == MessagesHandle.keys(right[2]).first
+        return left[1] == "-" && HandleKeys.keys(left[2]).first == HandleKeys.keys(right[2]).first
     }
 
-    func mismatch(_ message: PlatformSDK.Message) -> String? {
-        if let reason = contentMismatch(message) { return reason }
+    func mismatch(_ message: PlatformSDK.Message, verifiedConversations: Set<String>? = nil) -> String? {
+        if let reason = contentMismatch(message, verifiedConversations: verifiedConversations) { return reason }
         return message.sendStatus?.status == .pending ? "Delivery is pending." : nil
     }
 
-    private func contentMismatch(_ message: PlatformSDK.Message) -> String? {
-        if message.isSender == false { return "Readback sender is not self." }
+    private func contentMismatch(_ message: PlatformSDK.Message, verifiedConversations: Set<String>?) -> String? {
+        if message.isSender != true { return "Readback sender is not self." }
         if message.isErrored == true || [.failPermanent, .failRetriable].contains(message.sendStatus?.status) {
             return "Readback reported a delivery failure."
         }
-        if let actual = message.threadID, !Self.sameConversation(actual, conversation) {
-            return "Readback conversation differs from the requested conversation."
+        if let actual = message.threadID {
+            if !Self.sameConversation(actual, conversation) {
+                return "Readback conversation differs from the requested conversation."
+            }
+        } else if verifiedConversations?.contains(where: { Self.sameConversation($0, conversation) }) != true {
+            return "Readback conversation could not be verified."
         }
         if let text, message.text?.trimmingCharacters(in: .whitespacesAndNewlines)
             != text.trimmingCharacters(in: .whitespacesAndNewlines) { return "Readback text differs." }
@@ -325,41 +285,78 @@ struct SentMessageExpectation {
         return nil
     }
 
+    /// Returns at once when a settled match exists; only a matching `.pending` Message is re-read (up to 4 s),
+    /// and a pending Message that turns failed is rejected. Two Messages matching one file send are ambiguous.
     func readback(
-        in messages: [PlatformSDK.Message], runtime: any SecondaryMessagesRuntime,
+        in messages: [PlatformSDK.Message],
+        conversationsForMessage: ((String) throws -> Set<String>)? = nil,
         fetch: (String) async throws -> PlatformSDK.Message?
     ) async throws -> (message: PlatformSDK.Message?, mismatch: String?) {
-        if let sent = messages.first(where: { mismatch($0) == nil }) { return (sent, nil) }
-        guard var pending = messages.first(where: { $0.sendStatus?.status == .pending && contentMismatch($0) == nil })
-        else { return (messages.first, messages.first.flatMap(mismatch)) }
+        func verified(_ message: PlatformSDK.Message) throws -> Set<String>? {
+            message.threadID == nil ? try conversationsForMessage?(message.id) : nil
+        }
+        let settled = try messages.filter { try mismatch($0, verifiedConversations: verified($0)) == nil }
+        if file != nil, settled.count > 1 {
+            return (settled.first, "Several sent Messages match this file; identification is ambiguous.")
+        }
+        if let sent = settled.first { return (sent, nil) }
+        var pendingMatch: PlatformSDK.Message?
+        for candidate in messages where candidate.sendStatus?.status == .pending {
+            if try contentMismatch(candidate, verifiedConversations: verified(candidate)) == nil {
+                pendingMatch = candidate
+                break
+            }
+        }
+        guard var pending = pendingMatch else {
+            let first = messages.first
+            return (first, try first.flatMap { try mismatch($0, verifiedConversations: verified($0)) })
+        }
         let deadline = ContinuousClock.now + .seconds(4)
-        for _ in 0..<20 where ContinuousClock.now < deadline {
-            try await runtime.sleep(milliseconds: 200)
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(200))
             if let updated = try await fetch(pending.id), updated.id == pending.id {
                 pending = updated
-                if updated.sendStatus?.status != .pending || contentMismatch(updated) != nil {
-                    return (updated, mismatch(updated))
+                let joined = try verified(updated)
+                if updated.sendStatus?.status != .pending
+                    || contentMismatch(updated, verifiedConversations: joined) != nil {
+                    return (updated, mismatch(updated, verifiedConversations: joined))
                 }
             }
         }
-        return (pending, mismatch(pending))
+        return (pending, try mismatch(pending, verifiedConversations: verified(pending)))
+    }
+
+    func matchesFileMetadata(fileName: String?, fileSize: Int64?, mimeType: String?) -> Bool {
+        guard let file else { return false }
+        let mediaType: String? = if mimeType?.hasPrefix("image/") == true {
+            "img"
+        } else if mimeType?.hasPrefix("video/") == true {
+            "video"
+        } else {
+            nil
+        }
+        return matchesAttachmentFields(fileName: fileName, fileSize: fileSize, typeRaw: mediaType, expected: file)
     }
 
     private func matchesAttachment(_ message: PlatformSDK.Message, _ expectedFile: FileExpectation) -> Bool {
         (message.attachments ?? []).contains { attachment in
-            let nameMatch = attachment.fileName?.lowercased() == expectedFile.name
-            let sizeMatch = expectedFile.size != nil && attachment.fileSize == expectedFile.size
-            let stemMatch = attachment.fileName.map {
-                URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent.lowercased()
-                    == expectedFile.stem
-            } ?? false
-            let exactNameAndSize = nameMatch && (
-                expectedFile.size == nil || attachment.fileSize == nil
-                    || sizeMatch || expectedFile.transcodedType != nil
-            )
-            let transcodedMedia = expectedFile.transcodedType == attachment.type.rawValue && stemMatch
-            return exactNameAndSize || transcodedMedia
+            matchesAttachmentFields(fileName: attachment.fileName, fileSize: attachment.fileSize,
+                                    typeRaw: attachment.type.rawValue, expected: expectedFile)
         }
+    }
+
+    private func matchesAttachmentFields(
+        fileName: String?, fileSize: Int64?, typeRaw: String?, expected expectedFile: FileExpectation
+    ) -> Bool {
+        let baseName = fileName.map { URL(fileURLWithPath: $0).lastPathComponent }
+        let nameMatch = baseName?.lowercased() == expectedFile.name
+        let sizeMatch = expectedFile.size != nil && fileSize == expectedFile.size
+        let stemMatch = baseName.map {
+            URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent.lowercased() == expectedFile.stem
+        } ?? false
+        let exactNameAndSize = nameMatch && (sizeMatch || expectedFile.transcodedType != nil)
+        let transcodedMedia = expectedFile.transcodedType != nil && expectedFile.transcodedType == typeRaw && stemMatch
+        return exactNameAndSize || transcodedMedia
     }
 
     private struct FileExpectation {
@@ -376,8 +373,7 @@ struct SentMessageExpectation {
 
     private static func fileExpectation(path: String) -> FileExpectation {
         let url = URL(fileURLWithPath: path)
-        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
-        let size = (attrs?[.size] as? NSNumber)?.int64Value
+        let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value
         let ext = url.pathExtension.lowercased()
         let transcodedType: String? = if transcodableImageExtensions.contains(ext) {
             "img"
@@ -386,11 +382,8 @@ struct SentMessageExpectation {
         } else {
             nil
         }
-        return FileExpectation(
-            name: url.lastPathComponent.lowercased(),
-            stem: url.deletingPathExtension().lastPathComponent.lowercased(),
-            size: size,
-            transcodedType: transcodedType
-        )
+        return FileExpectation(name: url.lastPathComponent.lowercased(),
+                               stem: url.deletingPathExtension().lastPathComponent.lowercased(),
+                               size: size, transcodedType: transcodedType)
     }
 }

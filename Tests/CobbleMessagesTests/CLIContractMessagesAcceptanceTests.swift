@@ -12,7 +12,10 @@ struct CLIContractMessagesAcceptanceTests {
 
     @Test("S-10 & S-15: messages owe 26-person untitled group trims summary, groups reactions, and hits >=65% budget")
     func messagesOweGroupSummaryFullAndByteBudget() async throws {
-        let fixture = Self.makeUntitled26GroupFixture()
+        let attachmentURL = URL(fileURLWithPath: "/tmp").appendingPathComponent("\(UUID().uuidString.prefix(8)).pdf")
+        defer { try? FileManager.default.removeItem(at: attachmentURL) }
+        try Data("fixture".utf8).write(to: attachmentURL)
+        let fixture = Self.makeUntitled26GroupFixture(attachmentURL: attachmentURL)
         let service = MessagesReadService(
             engine: fixture.engine,
             contactResolver: ContactResolver(store: fixture.contactStore),
@@ -29,7 +32,7 @@ struct CLIContractMessagesAcceptanceTests {
         let summaryItem = try #require((summaryRoot["results"] as? [[String: Any]])?.first)
         #expect(summaryItem["participantCount"] as? Int == 26)
         #expect(summaryItem["title"] == nil)
-        #expect(summaryItem["label"] as? String == "Sam Patel, Jordan Kim, Alex A01, +22")
+        #expect(summaryItem["label"] as? String == "Jordan Kim, Sam Patel, Alex A01, +22")
         #expect(summaryItem["latestMessageId"] as? String == "msg-group-2")
         #expect(summaryItem["participants"] == nil)
 
@@ -44,7 +47,7 @@ struct CLIContractMessagesAcceptanceTests {
         #expect((grouped["senders"] as? [String])?.count == 3)
 
         let attachment = try #require((firstMsg["attachments"] as? [[String: Any]])?.first)
-        #expect(attachment["path"] as? String == "/tmp/agenda.pdf")
+        #expect(attachment["path"] as? String == attachmentURL.path)
         #expect(attachment["mime"] == nil && attachment["fileSize"] == nil)
         #expect(attachment["fileName"] as? String == "agenda.pdf")
 
@@ -59,7 +62,7 @@ struct CLIContractMessagesAcceptanceTests {
         let fullTurns = fullItem["turns"] as? [[String: Any]]
         let fullMsgs = fullTurns?.first?["messages"] as? [[String: Any]]
         let fullAttach = (fullMsgs?.first?["attachments"] as? [[String: Any]])?.first
-        #expect(fullAttach?["path"] as? String == "/tmp/agenda.pdf")
+        #expect(fullAttach?["path"] as? String == attachmentURL.path)
     }
 
     @Test("S-06 & S-07: Degraded Contacts read exits 0 with warnings; batch partial write failure exits 5")
@@ -84,11 +87,11 @@ struct CLIContractMessagesAcceptanceTests {
                 id: chatID, rowId: 1, participants: [EngineParticipantSnapshot(handle: "+14155550931")]
             )
         ])
-        let advService = MessagesAdvancedWriteService(
-            writeEngine: FixtureMessagesAdvancedWriteEngine(),
+        let advService = MessagesWriteService(
+            writeEngine: FixtureMessagesWriteEngine(),
             readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: FixtureSecondaryMessagesRuntime()
+            isScreenLocked: { false }
         )
         let batchPage = try await advService.markRead(
             MessagesBatchTargetOptions(targets: [chatID, "iMessage;-;+14155559999"])
@@ -110,7 +113,7 @@ struct CLIContractMessagesAcceptanceTests {
         let store = FixtureContactStore(status: .granted, cards: [
             ContactCard(id: "c-1", displayName: "Alex Jordan", phoneHandles: ["+14155550901"])
         ])
-        let watchEngine = FixtureMessagesWatchEngine(store: .init(maxRowId: 10), conversations: [conv])
+        let watchEngine = FixtureMessagesWatchEngine(conversations: [conv])
         let service = MessagesWatchService(
             watchEngine: watchEngine,
             readEngine: FixtureMessagesReadEngine(conversations: [conv]),
@@ -228,8 +231,10 @@ struct CLIContractMessagesAcceptanceTests {
         let convFrame = try #require(decoded.first { $0["type"] as? String == "conversation.updated" })
         #expect(convFrame["participants"] != nil)
     }
+}
 
-    private static func makeUntitled26GroupFixture() -> (
+private extension CLIContractMessagesAcceptanceTests {
+    static func makeUntitled26GroupFixture(attachmentURL: URL? = nil) -> (
         engine: FixtureMessagesReadEngine, contactStore: FixtureContactStore
     ) {
         let chatID = "iMessage;+;chat260001"
@@ -258,7 +263,7 @@ struct CLIContractMessagesAcceptanceTests {
                 senderHandle: "+14155550101", isFromMe: false, text: "Draft deck attached",
                 attachments: [
                     EngineAttachmentSnapshot(
-                        id: "att-1", type: "file", srcURL: "file:///tmp/agenda.pdf",
+                        id: "att-1", type: "file", srcURL: attachmentURL?.absoluteString,
                         mimeType: "application/pdf", fileName: "agenda.pdf", fileSize: 42_000
                     )
                 ],

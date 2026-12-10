@@ -32,7 +32,7 @@ protocol CobbleStreamingCommand: CobbleCommand {
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment,
         emit: @escaping @Sendable (String) -> Void
-    ) throws -> Int32
+    ) async throws -> Int32
 }
 
 /// One request inside the Permission Host: the caller's context plus the warm services the host keeps alive.
@@ -79,6 +79,9 @@ struct CommandRoute {
     /// Replaces the plain forward to the Permission Host when the caller must validate first or recover a
     /// lost receipt. Such a command renders its own failures, so the host reports them unrendered.
     var callerHandoff: ((CallerHandoff) async throws -> PermissionHostOneShotResult)?
+    /// Validates the invocation in the caller's process before any routing decision, so a local usage refusal
+    /// (such as a SIP-on flag) wins over `--direct` refusal and never reaches the Permission Host.
+    var preflight: (() throws -> Void)?
     var body: Body
 
     /// Whether the Permission Host runs this command when the caller does not run it in-process.
@@ -138,7 +141,7 @@ extension CobbleStreamingCommand {
     /// Streams from the Permission Host; in the caller's own process it writes each line to stdout.
     var route: CommandRoute {
         CommandRoute(domain: domain, requirement: .requiresPermissionHost(.streaming)) { mode, environment, _ in
-            let code = try runStreaming(executionMode: mode, environment: environment) { line in
+            let code = try await runStreaming(executionMode: mode, environment: environment) { line in
                 FileHandle.standardOutput.write(Data((line + "\n").utf8))
             }
             return PermissionHostOneShotResult(exitCode: code, stdout: Data(), stderr: Data())
