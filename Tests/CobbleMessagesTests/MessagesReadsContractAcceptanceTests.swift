@@ -1,6 +1,6 @@
 import Foundation
 import SmithCore
-import CobbleMessages
+@testable import CobbleMessages
 import SmithTestSupport
 import SQLite3
 import Testing
@@ -46,13 +46,12 @@ struct MessagesReadsContractAcceptanceTests {
         let item = ConversationReadItem(
             id: "iMessage;-;+14155550101",
             type: "single",
-            windowEmpty: true,
             participants: [MessageParticipant(handle: "+14155550101", name: "Alex Rivera")],
             turns: []
         )
         let page = SmithPage(
             outcome: SmithOutcome(nextCursor: "opaque-token", warnings: ["One conversation could not be decoded."]),
-            extras: MessagesOutcomeExtras(automatedHidden: 2, contactsAccess: "granted"),
+            extras: MessagesOutcomeExtras(reactionsOmitted: true, contactsAccess: "granted"),
             results: [item]
         )
         let encoded = try SmithRenderer.renderList(page).stdout
@@ -60,11 +59,11 @@ struct MessagesReadsContractAcceptanceTests {
         let first = (root?["results"] as? [[String: Any]])?.first
 
         #expect(root?["nextCursor"] as? String == "opaque-token")
-        #expect(root?["automatedHidden"] as? Int == 2)
+        #expect(root?["reactionsOmitted"] as? Bool == true)
         #expect(root?["warnings"] as? [String] == ["One conversation could not be decoded."])
         #expect(root?["contactsAccess"] == nil)
         #expect((first?["turns"] as? [Any])?.isEmpty == true)
-        #expect(first?["windowEmpty"] as? Bool == true)
+        #expect(first?["olderCursor"] == nil)
 
         let preview = SmithErrorMessagePreview(
             id: "msg-99",
@@ -97,69 +96,46 @@ struct MessagesReadsContractAcceptanceTests {
         let registry = DomainRegistry(descriptors: [CobbleMessagesDomain.descriptor])
         let cfgURL = tempDir.appendingPathComponent("config.json")
         let cfgJSON = """
-        {"messages":{"autoMarkRead":false,"defaultDryRun":true,"writeHostIdleTimeout":"30m"}}
+        {"messages":{"autoMarkRead":false,"secondaryIdleTimeout":"30m"}}
         """
         try Data(cfgJSON.utf8).write(to: cfgURL)
         let loaded = try SmithConfigLoader.load(from: cfgURL, registry: registry)
         #expect(loaded.messages.autoMarkRead == false)
-        #expect(loaded.messages.defaultDryRun == true)
-        #expect(loaded.resolvedWriteHostIdleSeconds == 1800)
+        #expect(loaded.messages.resolvedSecondaryIdleSeconds == 1800)
 
         let neverURL = tempDir.appendingPathComponent("never.json")
-        try Data(#"{"messages":{"writeHostIdleTimeout":"never"}}"#.utf8).write(to: neverURL)
-        #expect(try SmithConfigLoader.load(from: neverURL, registry: registry).resolvedWriteHostIdleSeconds == nil)
-
-        let overridden = loaded.applyingOverrides(autoMarkRead: true, defaultDryRun: false)
-        #expect(overridden.messages.autoMarkRead == true)
-        #expect(overridden.messages.defaultDryRun == false)
+        try Data(#"{"messages":{"secondaryIdleTimeout":"never"}}"#.utf8).write(to: neverURL)
+        let never = try SmithConfigLoader.load(from: neverURL, registry: registry)
+        #expect(never.messages.resolvedSecondaryIdleSeconds == nil)
 
         let badDurationURL = tempDir.appendingPathComponent("bad.json")
-        try Data(#"{"messages":{"writeHostIdleTimeout":"forever-ish"}}"#.utf8).write(to: badDurationURL)
+        try Data(#"{"messages":{"secondaryIdleTimeout":"forever-ish"}}"#.utf8).write(to: badDurationURL)
         #expect(throws: SmithError.self) {
             _ = try SmithConfigLoader.load(from: badDurationURL, registry: registry)
         }
     }
 
-    @Test("Synthetic read-only SQLiteChatStore enforces query_only and resolves PNG tilde paths vs iCloud loading")
-    func sqliteChatStoreReadOnlyAndPNGFallback() throws {
+    @Test("Synthetic read-only SQLiteChatStore enforces query_only")
+    func sqliteChatStoreReadOnly() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("cobble-sqlite-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let fakeHome = tempDir.appendingPathComponent("home", isDirectory: true)
-        let attachDir = fakeHome.appendingPathComponent("Library/Messages/Attachments/00", isDirectory: true)
-        try FileManager.default.createDirectory(at: attachDir, withIntermediateDirectories: true)
-        let localPNG = attachDir.appendingPathComponent("sample.png")
-        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: localPNG)
 
         let dbURL = tempDir.appendingPathComponent("synthetic-chat.db")
         try Self.createSyntheticAttachmentDB(at: dbURL)
 
         let store = SQLiteChatStore(databaseURL: dbURL)
         #expect(try store.isQueryOnlyEnabled() == true)
-        #expect(throws: SmithError.self) {
-            try store.attemptWriteProbeForTesting()
+        let refused = #expect(throws: SmithError.self) {
+            try store.withReadOnlyDatabase { try $0.execute("CREATE TABLE cobble_write_probe (value INTEGER)") }
         }
-
-        let downloaded = try store.resolveAttachmentLocalPath(
-            attachmentGuid: "att-local-png",
-            homeDirectoryURL: fakeHome
-        )
-        #expect(downloaded.path == localPNG.path)
-        #expect(downloaded.loading == false)
-
-        let missing = try store.resolveAttachmentLocalPath(
-            attachmentGuid: "att-icloud-png",
-            homeDirectoryURL: fakeHome
-        )
-        #expect(missing.path == nil)
-        #expect(missing.loading == true)
+        #expect(refused?.code == "messages_database_read_only_violation")
     }
 
     @Test("cobble messages CLI exposes unread, recent, owe with --direct and omits legacy aliases/flags")
     func cliExposesWaveAMessagesVerbsWithoutLegacyAliases() async throws {
-        let binaryURL = try await Self.locateCobbleExecutable(repoRoot: repoRoot)
+        let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("unread"))
@@ -177,37 +153,11 @@ struct MessagesReadsContractAcceptanceTests {
     }
 
     private static func createSyntheticAttachmentDB(at url: URL) throws {
-        var handle: OpaquePointer?
-        guard sqlite3_open(url.path, &handle) == SQLITE_OK, let handle else {
-            throw SmithError(code: "sqlite_setup", message: "Could not create synthetic test DB.")
-        }
-        defer { sqlite3_close(handle) }
-        let sql = """
+        _ = try FixtureSQLiteChatDB("""
         CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, guid TEXT, filename TEXT, mime_type TEXT);
         INSERT INTO attachment (ROWID, guid, filename, mime_type) VALUES
           (1, 'att-local-png', '~/Library/Messages/Attachments/00/sample.png', 'image/png'),
           (2, 'att-icloud-png', '~/Library/Messages/Attachments/00/missing.png', 'image/png');
-        """
-        guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else {
-            throw SmithError(code: "sqlite_setup", message: "Could not populate synthetic test DB.")
-        }
-    }
-
-    private static func locateCobbleExecutable(repoRoot: URL) async throws -> URL {
-        let candidates = [
-            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/cobble"),
-            repoRoot.appendingPathComponent(".build/debug/cobble")
-        ]
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        _ = try await TestProcess.run(
-            executable: URL(fileURLWithPath: "/usr/bin/env"),
-            arguments: ["swift", "build", "--product", "cobble"], workingDirectory: repoRoot
-        )
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        throw SmithError(code: "binary_not_found", message: "Built cobble executable not found.")
+        """, at: url)
     }
 }

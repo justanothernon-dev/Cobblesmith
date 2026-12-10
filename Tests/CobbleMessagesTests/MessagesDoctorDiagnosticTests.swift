@@ -20,19 +20,21 @@ struct MessagesDoctorDiagnosticTests {
         bundledSkills: []
     )
 
-    @Test("Messages reports orphaned hidden instances with the stop-host remediation")
+    @Test("Messages reports orphaned hidden instances no app holds a lease on, with a quit remediation")
     func orphanedInstancesCarryPidsAndRemediation() throws {
         let one = CobbleMessagesDomain.orphanedInstancesDiagnostic([41_001])
         #expect(one.key == "orphanedMessagesPids")
         #expect(try JSONDecoder().decode([Int32].self, from: #require(one.payload)) == [41_001])
         #expect(one.remediations == [
-            "Found orphaned hidden Messages process (PID 41001). Run cobble stop-host to reclaim."
+            "Found orphaned hidden Messages process (PID 41001) that no app holds a lease on. "
+                + "Quit it in Activity Monitor."
         ])
 
         let several = CobbleMessagesDomain.orphanedInstancesDiagnostic([41_002, 41_001, 41_002])
         #expect(try JSONDecoder().decode([Int32].self, from: #require(several.payload)) == [41_001, 41_002])
         #expect(several.remediations == [
-            "Found orphaned hidden Messages processes (PID 41001, 41002). Run cobble stop-host to reclaim."
+            "Found orphaned hidden Messages processes (PID 41001, 41002) that no app holds a lease on. "
+                + "Quit them in Activity Monitor."
         ])
 
         let clean = CobbleMessagesDomain.orphanedInstancesDiagnostic([])

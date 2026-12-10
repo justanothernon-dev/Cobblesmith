@@ -1,25 +1,24 @@
 import Darwin
 import Foundation
+import PlatformSDK
 import SmithCore
 import SmithIdentity
 @testable import CobbleMessages
 import SmithTestSupport
-import SQLite3
 import Testing
 
 @Suite("Messages write and watch edge cases")
 struct MessagesWriteAndWatchEdgeTests {
-    @Test func newOnExistingSingleChatRequiresOutgoingReadback() async throws {
+    @Test("S-12: new to a unique existing 1:1 DM is a verified send, never a creation")
+    func newOnExistingSingleChatRoutesThroughVerifiedSend() async throws {
         let chatID = "iMessage;-;recipient@example.invalid"
         let noChange = FixtureMessagesWriteEngine(
+            sendOutcomes: [.uncertain(warning: "send_unconfirmed", detail: "No readback")],
             createThreadOutcome: .conversation(conversationId: chatID, sentMessageId: nil),
-            matchingSnapshotsQueue: [
-                [.init(conversationId: chatID, latestMessageId: "old-out")],
-                [.init(conversationId: chatID, latestMessageId: "old-out")]
-            ]
+            matchingSnapshotsQueue: [[.init(conversationId: chatID, latestMessageId: "old-out")]]
         )
         let unconfirmedService = MessagesWriteService(
-            writeEngine: noChange, readEngine: FixtureMessagesReadEngine(), runtime: FixtureSecondaryMessagesRuntime()
+            writeEngine: noChange, readEngine: FixtureMessagesReadEngine(), isScreenLocked: { false }
         )
         let unconfirmed = try await unconfirmedService.createConversation(
             .init(recipients: ["recipient@example.invalid"], text: "Hello")
@@ -28,31 +27,28 @@ struct MessagesWriteAndWatchEdgeTests {
         #expect(unconfirmed.results.first?.status == "uncertain")
         #expect(unconfirmed.results.first?.retrySafe == false)
         #expect(unconfirmed.results.first?.nextCommand == "cobble messages thread '\(chatID)'")
+        #expect(noChange.sendCalls.map(\.conversationId) == [chatID])
 
         let confirmedEngine = FixtureMessagesWriteEngine(
             createThreadOutcome: .conversation(conversationId: chatID, sentMessageId: nil),
-            matchingSnapshotsQueue: [
-                [.init(conversationId: chatID, latestMessageId: "old-out")],
-                [.init(conversationId: chatID, latestMessageId: "new-out")]
-            ]
+            matchingSnapshotsQueue: [[.init(conversationId: chatID, latestMessageId: "old-out")]]
         )
         let confirmedService = MessagesWriteService(
             writeEngine: confirmedEngine, readEngine: FixtureMessagesReadEngine(),
-            runtime: FixtureSecondaryMessagesRuntime()
+            isScreenLocked: { false }
         )
         let confirmed = try await confirmedService.createConversation(
             .init(recipients: ["recipient@example.invalid"], text: "Hello")
         )
         #expect(confirmed.resolvedExitCode == .success)
         #expect(confirmed.results.first?.status == "verified")
-        #expect(confirmed.results.first?.sentMessageId == "new-out")
+        #expect(confirmed.results.first?.sentMessageId == "sent-1")
         #expect(confirmed.results.first?.created == false)
+        #expect(confirmedEngine.sendCalls.map(\.text) == ["Hello"])
     }
 
     @Test func matchingConversationsTracksOnlyOutgoingMessages() throws {
-        let dbURL = try tempSQLiteURL()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        try execSQL(dbURL, """
+        let database = try FixtureSQLiteChatDB("""
             CREATE TABLE chat (guid TEXT);
             CREATE TABLE handle (id TEXT);
             CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
@@ -64,63 +60,104 @@ struct MessagesWriteAndWatchEdgeTests {
             INSERT INTO message VALUES ('out-1', 100, 1), ('in-2', 200, 0);
             INSERT INTO chat_message_join VALUES (1, 1, 100), (1, 2, 200);
             """)
-        let store = SQLiteChatStore(databaseURL: dbURL)
-        let snapshots = try store.matchingConversations(normalizedHandles: ["peer@example.invalid"])
+        defer { database.remove() }
+        let store = database.store
+        let snapshots = try store.matchingConversations(
+            normalizedHandles: ["peer@example.invalid"], normalize: { $0.lowercased() }
+        )
         #expect(snapshots == [.init(conversationId: "iMessage;-;peer@example.invalid", latestMessageId: "out-1")])
     }
 
-    @Test func watchMultipartRowIdNonTapbackReplayAndCheckpointPreservation() async throws {
-        let dbURL = try tempSQLiteURL()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        try execSQL(dbURL, """
-            CREATE TABLE chat (guid TEXT);
-            CREATE TABLE message (guid TEXT, associated_message_type INTEGER DEFAULT 0);
-            CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
-            INSERT INTO chat VALUES ('c1');
-            INSERT INTO message VALUES ('G-1', 0), ('G-2', 1000), ('G-3', 2000), ('G-4', 3007);
-            INSERT INTO chat_message_join VALUES (1, 1), (1, 2), (1, 3), (1, 4);
-            """)
-        let store = SQLiteChatStore(databaseURL: dbURL)
-        #expect(try store.messageRowId(guid: "G-1_2") == 1)
-        let rows = try store.rowsAfter(rowId: 0, conversationGuids: nil)
-        #expect(rows.map(\.messageGuid) == ["G-1", "G-2"])
+    private static let watchChat = "iMessage;-;+12025550101"
 
-        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        let okMsg = EngineMessageSnapshot(
-            id: "G-1", rowId: 1, threadId: "c1", timestamp: now,
-            senderHandle: "+12025550101", isFromMe: false, text: "First"
+    @Test("Reaction removals pair with same-batch typed removals once; unreadable unpaired IDs warn")
+    func batchCorrelatedReactionRemoval() async {
+        let target = "p:0/invented-target"
+        let typed = LiveBeeperMessagesWatchEngine.TypedReactionRemoval(
+            threadID: Self.watchChat, targetMessageID: target, participantID: "+14155550911", reactionKey: "😂",
+            isEmoji: true
         )
-        let watchStore = FixtureMessagesWatchStore(
-            maxRowId: 3,
-            rows: [
-                .init(rowId: 1, messageGuid: "G-1", conversationId: "c1"),
-                .init(rowId: 2, messageGuid: "G-MISSING", conversationId: "c1"),
-                .init(rowId: 3, messageGuid: "G-3", conversationId: "c1")
-            ]
+        var removals = [typed]
+        let paired = LiveBeeperMessagesWatchEngine.removedReaction(
+            "+14155550911😂", threadID: Self.watchChat, messageID: target, removals: &removals
         )
-        let service = MessagesWatchService(
-            watchEngine: FixtureMessagesWatchEngine(store: watchStore, hydratedMessages: [okMsg]),
-            readEngine: FixtureMessagesReadEngine(),
-            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            now: { now }
+        #expect(paired == EngineReactionSnapshot(reactionKey: "😂", participantHandle: "+14155550911", isEmoji: true))
+        #expect(removals.isEmpty)
+        // A second ID with the same tuple finds no typed removal left and falls back to parsing.
+        let again = LiveBeeperMessagesWatchEngine.removedReaction(
+            "+14155550911like", threadID: Self.watchChat, messageID: target, removals: &removals
         )
-        let collector = LineCollector()
-        let (readyStream, readyDone) = AsyncStream.makeStream(of: Void.self)
-        let code = try await service.run(.init(afterRowId: 0), emit: { line in
-            collector.append(line)
-            if line.contains("\"type\":\"ready\"") { readyDone.finish() }
-        }, waitUntilCancelled: {
-            for await _ in readyStream {}
-        })
-        #expect(code == .success)
-        let ready = try #require(collector.frames().first { ($0["type"] as? String) == "ready" })
-        #expect((ready["highWaterRowId"] as? Int) == 1)
+        #expect(again == EngineReactionSnapshot(reactionKey: "like", participantHandle: "+14155550911"))
+        // A typed removal for another Message never pairs.
+        var other = [typed]
+        _ = LiveBeeperMessagesWatchEngine.removedReaction(
+            "+14155550911😂", threadID: Self.watchChat, messageID: "p:0/other", removals: &other
+        )
+        #expect(other.count == 1)
+
+        let engine = LiveBeeperMessagesWatchEngine()
+        let warnings = WatchWarningBox()
+        let events = await engine.map(batch: [
+            .deleteMessageReactions(threadID: Self.watchChat, messageID: target,
+                                    ids: ["+14155550911", "", "+14155550911dislike"])
+        ], onWarning: { warnings.append($0, $1) })
+        #expect(events == [.reactionDeleted(
+            conversationId: Self.watchChat, messageId: target,
+            reaction: EngineReactionSnapshot(reactionKey: "dislike", participantHandle: "+14155550911")
+        )])
+        #expect(warnings.all == ["unkeyed_reaction_removal", "unkeyed_reaction_removal"])
+    }
+
+    @Test("A typed removal Message in the same callback batch supplies the exact key and is consumed once")
+    func typedRemovalFromUpsertBatch() async {
+        let target = "p:0/invented-target"
+        let action = PlatformSDK.PartialMessageReactionAction(
+            messageID: target, id: nil, reactionKey: "question", imgURL: nil, participantID: "alex@example.invalid",
+            emoji: false
+        )
+        let removal = PlatformSDK.Message(
+            id: "invented-removal-row", timestamp: 1, senderID: "alex@example.invalid", text: nil,
+            linkedMessageID: target, action: .messageReactionDeleted(action)
+        )
+        let engine = LiveBeeperMessagesWatchEngine()
+        let events = await engine.map(batch: [
+            .upsertMessages(threadID: Self.watchChat, messages: [removal]),
+            .deleteMessageReactions(threadID: Self.watchChat, messageID: target,
+                                    ids: ["alex@example.invalidquestion", "alex@example.invalidquestion"])
+        ])
+        let removed = EngineReactionSnapshot(reactionKey: "question", participantHandle: "alex@example.invalid")
+        #expect(events == [
+            .reactionDeleted(conversationId: Self.watchChat, messageId: target, reaction: removed),
+            .reactionDeleted(conversationId: Self.watchChat, messageId: target, reaction: removed)
+        ])
+    }
+
+    @Test("Live upserts load row IDs by bare GUID for ordinary and multipart IDs in one lookup")
+    func bareGuidRowIds() async throws {
+        let database = try FixtureSQLiteChatDB("""
+            CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT);
+            INSERT INTO message (ROWID, guid) VALUES (51, 'G-51'), (52, 'G-52');
+            """)
+        defer { database.remove() }
+        let engine = LiveBeeperMessagesWatchEngine(chatStore: database.store)
+        let messages = ["G-51", "G-52", "G-52_1", "G-missing"].map {
+            PlatformSDK.Message(id: $0, timestamp: 1, senderID: "alex@example.invalid", text: "Invented")
+        }
+        let warnings = WatchWarningBox()
+        let events = await engine.map(
+            batch: [.upsertMessages(threadID: Self.watchChat, messages: messages)],
+            onWarning: { warnings.append($0, $1) }
+        )
+        let rowIds = events.compactMap { event -> Int64? in
+            guard case let .messageUpserted(_, message) = event else { return nil }
+            return message.rowId
+        }
+        #expect(rowIds == [51, 52, 52, 0])
+        #expect(warnings.all == ["rowid_lookup_failed"])
     }
 
     @Test func chatMetadataAndInternationalHandlesAndEmptyInboxContactsAccess() async throws {
-        let dbURL = try tempSQLiteURL()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        try execSQL(dbURL, """
+        let database = try FixtureSQLiteChatDB("""
             CREATE TABLE chat (guid TEXT, last_read_message_timestamp INTEGER DEFAULT 0);
             CREATE TABLE message (guid TEXT, date INTEGER, date_read INTEGER DEFAULT 0,
                 is_from_me INTEGER, is_read INTEGER, item_type INTEGER DEFAULT 0,
@@ -138,19 +175,18 @@ struct MessagesWriteAndWatchEdgeTests {
             INSERT INTO chat_message_join VALUES
                 (1, 1, 400), (2, 2, 100), (2, 3, 200), (3, 4, 100), (3, 5, 200);
             """)
-        let store = SQLiteChatStore(databaseURL: dbURL)
+        defer { database.remove() }
+        let store = database.store
         let meta = try store.chatMetadata(guids: ["c-manual", "c-rxn-only", "c-rxn-plus-text"])
         #expect(meta["c-manual"]?.isMarkedUnread == true)
-        #expect(meta["c-rxn-only"]?.isReactionOnly == true)
-        #expect(meta["c-rxn-plus-text"]?.isReactionOnly == false)
         let state1 = try store.messageMutationState(conversationId: "c-manual", messageGuid: "m1")
         #expect(state1.present && state1.dateEdited == 123 && state1.dateRetracted == 0)
         let state5 = try store.messageMutationState(conversationId: "c-rxn-plus-text", messageGuid: "m5")
         #expect(state5.present && state5.dateRetracted == 999)
 
         // Ofcom UK drama range (+44 1632 960xxx) vs unassignable NANP N=1 prefix (+1 163...) share last 10 digits.
-        #expect(Set(MessagesHandle.keys("+441632960101")).isDisjoint(with: MessagesHandle.keys("+11632960101")))
-        #expect(!Set(MessagesHandle.keys("(202) 555-0101")).isDisjoint(with: MessagesHandle.keys("+12025550101")))
+        #expect(Set(HandleKeys.keys("+441632960101")).isDisjoint(with: HandleKeys.keys("+11632960101")))
+        #expect(!Set(HandleKeys.keys("(202) 555-0101")).isDisjoint(with: HandleKeys.keys("+12025550101")))
 
         let emptyService = MessagesReadService(
             engine: FixtureMessagesReadEngine(),
@@ -187,55 +223,44 @@ extension MessagesWriteAndWatchEdgeTests {
         #expect(page3.outcome.nextCursor == nil)
 
         // Extreme future/past dates clamp instead of overflowing Int64 nanoseconds.
-        let farFuture = try MessagesTimeParser.parse("2500-01-01", now: now)
-        let farPast = try MessagesTimeParser.parse("1600-01-01", now: now)
+        let farFuture = try SmithTimeParser.parse("2500-01-01", now: now)
+        let farPast = try SmithTimeParser.parse("1600-01-01", now: now)
         #expect(MessagesFormatting.cocoaNanoseconds(farFuture, rounding: .up) == Int64.max)
         #expect(MessagesFormatting.cocoaNanoseconds(farPast, rounding: .down) == Int64.min)
 
         let removed = LiveBeeperMessagesWatchEngine.reaction(fromID: "+12025550101sticker")
-        #expect(removed.participantHandle == "+12025550101" && removed.reactionKey == "sticker")
-        #expect(MessagesFormatting.emoji(forReactionKey: removed.reactionKey, isEmoji: removed.isEmoji) == "🖼️")
+        #expect(removed?.participantHandle == "+12025550101" && removed?.reactionKey == "sticker")
+        #expect(removed.map { MessagesFormatting.emoji(forReactionKey: $0.reactionKey, isEmoji: $0.isEmoji) } == "🖼️")
 
         // Mid-batch permission loss preserves item 1 verified receipt and marks item 2 not_sent.
         let permEngine = SecondItemPermissionErrorWriteEngine()
         let writeSvc = MessagesWriteService(
             writeEngine: permEngine,
             readEngine: FixtureMessagesReadEngine(conversations: [.init(id: chatID)]),
-            runtime: FixtureSecondaryMessagesRuntime()
+            isScreenLocked: { false }
         )
         let batch = try await writeSvc.send(.init(target: chatID, texts: ["One", "Two"]))
         #expect(batch.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(batch.results.map(\.status) == ["verified", "not_sent"])
         #expect(batch.results[0].sentMessageId == "sent-first")
         #expect(batch.results[1].retrySafe == true && batch.results[1].warning == "accessibility_permission_required")
-
-        // Primary-instance state file records primaryInstance == true and nil parentASN.
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("wh-primary-\(UUID().uuidString.prefix(8))")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let paths = SecondaryMessagesPaths(socketURL: dir.appendingPathComponent("s"),
-                                   stateURL: dir.appendingPathComponent("state.json"))
-        try paths.recoverState(runtime: FixtureSecondaryMessagesRuntime(), primaryInstance: true)
-        let saved = try JSONDecoder().decode(SecondaryMessagesStateRecord.self, from: Data(contentsOf: paths.stateURL))
-        #expect(saved.primaryInstance == true && saved.hostApplicationSerialNumber == nil)
     }
 
-    @Test func sipGuardsDryRunMessageValidationStickerEmojiWhoErrorAndContextPrecedence() async throws {
+    @Test func sipGuardsDryRunMessageValidationStickerEmojiWhoError() async throws {
         let chatID = "iMessage;-;peer@example.invalid"
         let stickerErr = #expect(throws: SmithError.self) {
-            _ = try MessagesAdvancedWriteService.reactionKey("sticker")
+            _ = try MessagesWriteService.reactionKey("sticker")
         }
         #expect(stickerErr?.code == "unsupported_sip_on" && stickerErr?.exitCode == .usageError)
         #expect(MessagesFormatting.emoji(forReactionKey: "sticker", isEmoji: false) == "🖼️")
 
-        let engine = FixtureMessagesAdvancedWriteEngine(messages: [])
+        let engine = FixtureMessagesWriteEngine()
         let readEngine = FixtureMessagesReadEngine(conversations: [.init(id: chatID)])
-        let adv = MessagesAdvancedWriteService(
-            writeEngine: engine, readEngine: readEngine, runtime: FixtureSecondaryMessagesRuntime()
+        let writes = MessagesWriteService(
+            writeEngine: engine, readEngine: readEngine, isScreenLocked: { false }
         )
         let missing = await #expect(throws: SmithError.self) {
-            _ = try await adv.react(.init(target: chatID, messageId: "nope", reaction: "heart", dryRun: true))
+            _ = try await writes.react(.init(target: chatID, messageId: "nope", reaction: "heart"))
         }
         #expect(missing?.code == "message_not_found" && missing?.exitCode == .notFound)
 
@@ -249,11 +274,6 @@ extension MessagesWriteAndWatchEdgeTests {
         let whoOut = try await whoSvc.who(query: "peer@example.invalid")
         #expect(whoOut.results.first?.error == err && whoOut.resolvedExitCode == .success)
 
-        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        let window = try MessagesReadService.ReadWindow(
-            options: MessagesReadOptions(since: "5d", contextSince: "1h"), now: now
-        )
-        #expect(window.lower == now.addingTimeInterval(-3600))
     }
 
     @Test func cliRejectsStickerReactionAccountOnEditAndHidesThreadAlias() async throws {
@@ -294,7 +314,7 @@ private final class SecondItemPermissionErrorWriteEngine: MessagesWriteEngine, @
 
     func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome { .acceptedWithoutId }
     func sendReadReceipt(conversationId: String) async throws {}
-    func isConversationUnread(conversationId: String) async throws -> Bool { false }
+    func readObservation(conversationId: String) async throws -> ConversationReadObservation { .read }
     func newestIncomingMessages(conversationId: String, afterMessageId: String)
         async throws -> [SmithErrorMessagePreview] { [] }
     func matchingConversations(normalizedHandles: Set<String>)
@@ -302,24 +322,14 @@ private final class SecondItemPermissionErrorWriteEngine: MessagesWriteEngine, @
     func dispose() async throws {}
 }
 
-private final class LineCollector: @unchecked Sendable {
+private final class WatchWarningBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var lines: [String] = []
-    func append(_ line: String) { lock.withLock { lines.append(line) } }
-    func frames() -> [[String: Any]] {
-        lock.withLock {
-            lines.compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
-        }
+    private var codes: [String] = []
+
+    var all: [String] { lock.withLock { codes } }
+
+    func append(_ code: String, _ message: String) {
+        _ = message
+        lock.withLock { codes.append(code) }
     }
-}
-
-private func tempSQLiteURL() throws -> URL {
-    FileManager.default.temporaryDirectory.appendingPathComponent("cobble-fix-\(UUID().uuidString).sqlite")
-}
-
-private func execSQL(_ url: URL, _ sql: String) throws {
-    var database: OpaquePointer?
-    try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
-    defer { sqlite3_close(database) }
-    try #require(sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK)
 }

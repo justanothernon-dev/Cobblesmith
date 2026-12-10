@@ -1,3 +1,4 @@
+import CobbleMessages
 import Foundation
 import SmithCore
 import Testing
@@ -32,7 +33,10 @@ struct MessagesDocsSkillAcceptanceTests {
             #expect(content.contains(verb), "Missing verb \(verb) in skills/texting/SKILL.md")
         }
 
-        let concepts = ["Write Receipt", "Uncertain Write", "--dry-run", "--expect-latest"]
+        let concepts = [
+            "Write Receipt", "Uncertain Write", "--expect-latest", "load-attachment", "--max-turn-messages",
+            "autoMarkRead", "secondaryIdleTimeout", "unsupported_reaction_modifier", "watch_buffer_overflow"
+        ]
         for concept in concepts {
             #expect(content.contains(concept), "Missing \(concept) in skills/texting/SKILL.md")
         }
@@ -40,6 +44,16 @@ struct MessagesDocsSkillAcceptanceTests {
         let lower = content.lowercased()
         #expect(!lower.contains(["", "users", ""].joined(separator: "/")))
         #expect(!lower.contains("scheduled"))
+    }
+
+    @Test("The public client surface quotes thread targets and names a Message's time `at`")
+    func publicThreadCommandAndMessageTime() {
+        #expect(
+            MessagesFormatting.threadCommand(for: "iMessage;-;+14155550101")
+                == "cobble messages thread 'iMessage;-;+14155550101'"
+        )
+        let time: KeyPath<MessageItem, String> = \.at
+        #expect(time == \MessageItem.at)
     }
 
     @Test("README.md and ADR 0002 changelog document Wave 1 CobbleMessages and narrowed SQLite3 helper scope")

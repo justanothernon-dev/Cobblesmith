@@ -3,7 +3,6 @@ import SmithCore
 import SmithIdentity
 @testable import CobbleMessages
 import SmithTestSupport
-import SQLite3
 import Testing
 
 /// `owe` drops Conversations `chat.db` proves the user answered last, such as with an Apple Cash payment
@@ -14,11 +13,7 @@ struct MessagesOweLastSpeakerTests {
 
     @Test("chatMetadata reports the newest visible non-reaction, non-retracted sender")
     func metadataLastSpeaker() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ls-\(UUID().uuidString.prefix(8)).db")
-        defer { try? FileManager.default.removeItem(at: url) }
-        var database: OpaquePointer?
-        try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
-        let schema = """
+        let database = try FixtureSQLiteChatDB("""
         CREATE TABLE chat (guid TEXT, last_read_message_timestamp INTEGER DEFAULT 0);
         CREATE TABLE message (guid TEXT, date INTEGER, date_read INTEGER DEFAULT 0, is_from_me INTEGER,
             is_read INTEGER DEFAULT 1, item_type INTEGER DEFAULT 0, is_finished INTEGER DEFAULT 1,
@@ -33,11 +28,9 @@ struct MessagesOweLastSpeakerTests {
           ('u1', 100, 0, 0, 0), ('u2', 200, 1, 0, 900);
         INSERT INTO chat_message_join VALUES
           (1, 1, 100), (1, 2, 200), (2, 3, 100), (2, 4, 200), (3, 5, 100), (3, 6, 200), (4, 7, 100), (4, 8, 200);
-        """
-        let created = sqlite3_exec(database, schema, nil, nil, nil)
-        sqlite3_close(database)
-        try #require(created == SQLITE_OK)
-        let meta = try SQLiteChatStore(databaseURL: url)
+        """)
+        defer { database.remove() }
+        let meta = try database.store
             .chatMetadata(guids: ["c-paid", "c-tapback", "c-owed", "c-unsent", "c-empty"])
         // p2 stands in for an outgoing Apple Cash row: is_from_me = 1, associated_message_type = 0, no text.
         #expect(meta["c-paid"]?.lastSpeakerIsSelf == true)
@@ -99,5 +92,47 @@ struct MessagesOweLastSpeakerTests {
             id: id, rowId: Int64(id.count), threadId: chatID, timestamp: fixedNow.addingTimeInterval(-120),
             senderHandle: fromMe ? "+15550100199" : "+15550100111", isFromMe: fromMe, text: "Invented text"
         )
+    }
+}
+
+extension MessagesOweLastSpeakerTests {
+    @Test(arguments: [true, false])
+    func messageSummaryRetractionUsesAllOriginalPartIndices(_ fullyRetracted: Bool) throws {
+                let summary = try PropertyListSerialization.data(
+            fromPropertyList: ["otr": ["0": ["lo": 0, "le": 1], "1": ["lo": 1, "le": 1]],
+                               "rp": fullyRetracted ? [0, 1] : [1]],
+            format: .binary, options: 0
+        )
+        let hex = summary.map { String(format: "%02x", $0) }.joined()
+        let database = try FixtureSQLiteChatDB("""
+            CREATE TABLE chat (guid TEXT);
+            CREATE TABLE message (guid TEXT, date INTEGER, is_from_me INTEGER, is_read INTEGER DEFAULT 1,
+                item_type INTEGER DEFAULT 0, is_finished INTEGER DEFAULT 1, is_system_message INTEGER DEFAULT 0,
+                date_edited INTEGER DEFAULT 0, date_retracted INTEGER DEFAULT 0, message_summary_info BLOB);
+            CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER, message_date INTEGER);
+            INSERT INTO chat VALUES ('peer');
+            INSERT INTO message (guid, date, is_from_me, date_edited, message_summary_info) VALUES
+                ('incoming', 10, 0, 0, NULL), ('outgoing', 20, 1, 30, X'\(hex)');
+            INSERT INTO chat_message_join VALUES (1, 1, 10), (1, 2, 20);
+            """)
+        defer { database.remove() }
+        let metadata = try database.store.chatMetadata(guids: ["peer"])
+        #expect(metadata["peer"]?.lastSpeakerIsSelf == !fullyRetracted)
+    }
+
+    @Test("Time-bounded owe ignores typed SMS Reaction actions and fully retracted outgoing Messages")
+    func boundedOweIgnoresActionsAndRetractions() async throws {
+        let chat = Self.conversation("SMS;-;+15550100111", lastSpeakerIsSelf: nil)
+        let now = Self.fixedNow
+        let messages = [
+            Self.message("question", in: chat.id, fromMe: false),
+            EngineMessageSnapshot(id: "retracted", rowId: 2, threadId: chat.id, timestamp: now,
+                                  senderHandle: "self@example.invalid", isFromMe: true, isDeleted: true),
+            EngineMessageSnapshot(id: "reaction", rowId: 3, threadId: chat.id, timestamp: now,
+                                  senderHandle: "self@example.invalid", isFromMe: true, isAction: true)
+        ]
+        let engine = FixtureMessagesReadEngine(conversations: [chat], messagesByConversation: [chat.id: messages])
+        let page = try await Self.service(engine).owe(.init(before: MessagesFormatting.timestampString(now)))
+        #expect(page.results.map(\.id) == [chat.id])
     }
 }

@@ -10,14 +10,14 @@ struct MessageContentGuards: ParsableArguments {
     @Flag(help: .hidden) var richFormat = false
 
     func check() throws {
-        if schedule != nil { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Scheduled messages") }
-        if account != nil { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Account selection") }
-        if effect != nil { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Message effects") }
-        if richFormat { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Rich formatting") }
+        if schedule != nil { throw MessagesWriteService.unsupportedSIPOnError(feature: "Scheduled messages") }
+        if account != nil { throw MessagesWriteService.unsupportedSIPOnError(feature: "Account selection") }
+        if effect != nil { throw MessagesWriteService.unsupportedSIPOnError(feature: "Message effects") }
+        if richFormat { throw MessagesWriteService.unsupportedSIPOnError(feature: "Rich formatting") }
     }
 }
 
-private struct ConversationArgument: ParsableArguments {
+struct ConversationArgument: ParsableArguments {
     @Argument(help: "Conversation GUID, Handle, Contact Card name or group title.") var target: String?
     @Option(name: .customLong("to"), help: "Conversation target.") var named: String?
 
@@ -32,7 +32,7 @@ private struct ConversationArgument: ParsableArguments {
 struct Reply: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Reply to a Message in its thread.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, flags, action) }
+    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup private var recipient: ConversationArgument
     @OptionGroup private var guards: MessageContentGuards
@@ -45,7 +45,7 @@ struct Reply: CobbleCommand {
         try guards.check()
         let target = try recipient.resolve()
         let path = file.map { SmithPaths.resolvePath($0, relativeTo: callerCwd) }
-        try MessagesAdvancedWriteService.validateReply(.init(target: target, messageId: message, text: text,
+        try MessagesWriteService.validateReply(.init(target: target, messageId: message, text: text,
                                                             filePath: path))
         return .reply(target: target, message: message, text: text, file: path, anchor: expectLatest)
     }
@@ -55,7 +55,7 @@ struct AccountSelectionGuard: ParsableArguments {
     @Option(help: .hidden) var account: String?
 
     func check() throws {
-        if account != nil { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Account selection") }
+        if account != nil { throw MessagesWriteService.unsupportedSIPOnError(feature: "Account selection") }
     }
 }
 
@@ -68,11 +68,11 @@ struct ReactionArguments: ParsableArguments {
 
     func action(adding: Bool) throws -> WriteAction {
         try accountGuard.check()
-        if sticker { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Sticker reactions") }
+        if sticker { throw MessagesWriteService.unsupportedSIPOnError(feature: "Sticker reactions") }
         guard let reaction else {
             throw SmithError(code: "usage_error", message: "Specify --reaction.", exitCode: .usageError)
         }
-        let key = try MessagesAdvancedWriteService.reactionKey(reaction)
+        let key = try MessagesWriteService.reactionKey(reaction)
         return .reaction(target: try recipient.resolve(), message: message, key: key, adding: adding)
     }
 }
@@ -80,7 +80,7 @@ struct ReactionArguments: ParsableArguments {
 struct React: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Add a reaction to a Message.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, flags, action) }
+    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var arguments: ReactionArguments
     func action(callerCwd: String) throws -> WriteAction { try arguments.action(adding: true) }
@@ -89,7 +89,7 @@ struct React: CobbleCommand {
 struct Unreact: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Remove a reaction from a Message.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, flags, action) }
+    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var arguments: ReactionArguments
     func action(callerCwd: String) throws -> WriteAction { try arguments.action(adding: false) }
@@ -98,7 +98,7 @@ struct Unreact: CobbleCommand {
 struct Edit: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Edit a sent Message.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, flags, action) }
+    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup private var recipient: ConversationArgument
     @OptionGroup private var accountGuard: AccountSelectionGuard
@@ -109,8 +109,8 @@ struct Edit: CobbleCommand {
 
     func action(callerCwd: String) throws -> WriteAction {
         try accountGuard.check()
-        if richFormat { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Rich formatting") }
-        if effect != nil { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Message effects") }
+        if richFormat { throw MessagesWriteService.unsupportedSIPOnError(feature: "Rich formatting") }
+        if effect != nil { throw MessagesWriteService.unsupportedSIPOnError(feature: "Message effects") }
         return .edit(target: try recipient.resolve(), message: message, text: text)
     }
 }
@@ -118,7 +118,7 @@ struct Edit: CobbleCommand {
 struct UndoSend: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Undo a sent Message.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, flags, action) }
+    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup private var recipient: ConversationArgument
     @OptionGroup private var accountGuard: AccountSelectionGuard
@@ -127,7 +127,7 @@ struct UndoSend: CobbleCommand {
 
     func action(callerCwd: String) throws -> WriteAction {
         try accountGuard.check()
-        if forMe { throw MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "Delete for me") }
+        if forMe { throw MessagesWriteService.unsupportedSIPOnError(feature: "Delete for me") }
         return .undoSend(target: try recipient.resolve(), message: message)
     }
 }
@@ -135,7 +135,7 @@ struct UndoSend: CobbleCommand {
 struct NotifyAnyway: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Request notification delivery through Focus.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, flags, action) }
+    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup private var recipient: ConversationArgument
     @OptionGroup private var accountGuard: AccountSelectionGuard
@@ -152,7 +152,7 @@ enum BatchWriteVerb: String, Sendable {
     case mute
     case unmute
 
-    func execute(_ service: MessagesAdvancedWriteService, options: MessagesBatchTargetOptions) async throws
+    func execute(_ service: MessagesWriteService, options: MessagesBatchTargetOptions) async throws
         -> MessagesWritePage {
         switch self {
         case .markRead: try await service.markRead(options)
@@ -177,7 +177,7 @@ struct MarkRead: CobbleCommand {
     static let verb = BatchWriteVerb.markRead
     static let configuration = CommandConfiguration(abstract: "Mark Conversations as read.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, flags) { _ in try action() } }
+    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead) { _ in try action() } }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
@@ -189,7 +189,7 @@ struct MarkUnread: CobbleCommand {
     static let verb = BatchWriteVerb.markUnread
     static let configuration = CommandConfiguration(abstract: "Mark Conversations as unread.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, flags) { _ in try action() } }
+    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead) { _ in try action() } }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
@@ -201,7 +201,7 @@ struct Mute: CobbleCommand {
     static let verb = BatchWriteVerb.mute
     static let configuration = CommandConfiguration(abstract: "Hide alerts for Conversations.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, flags) { _ in try action() } }
+    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead) { _ in try action() } }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
@@ -213,12 +213,30 @@ struct Unmute: CobbleCommand {
     static let verb = BatchWriteVerb.unmute
     static let configuration = CommandConfiguration(abstract: "Restore alerts for Conversations.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, flags) { _ in try action() } }
+    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead) { _ in try action() } }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
 
     func action() throws -> WriteAction { try Self.verb.action(accountGuard, targets: targets) }
+}
+
+struct LoadAttachment: CobbleCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "load-attachment", abstract: "Download a Message's offloaded attachments to disk."
+    )
+    @OptionGroup var options: CobbleOptions
+    var route: CommandRoute { .messagesWrite(self, markRead: nil, action) }
+    @OptionGroup private var recipient: ConversationArgument
+    @Option(help: "Message ID whose attachments to load.") var message: String
+
+    func action(callerCwd: String) throws -> WriteAction {
+        let target = try recipient.resolve()
+        guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SmithError(code: "usage_error", message: "Specify a Message ID.", exitCode: .usageError)
+        }
+        return .loadAttachment(target: target, message: message)
+    }
 }
 
 struct UnsupportedMessagesWrite: CobbleCommand {
@@ -232,7 +250,7 @@ struct UnsupportedMessagesWrite: CobbleCommand {
     var route: CommandRoute {
         .local { _, _ in
             WriteInvocation.errorResult(
-                for: MessagesAdvancedWriteService.unsupportedSIPOnError(feature: "This action")
+                for: MessagesWriteService.unsupportedSIPOnError(feature: "This action")
             )
         }
     }
