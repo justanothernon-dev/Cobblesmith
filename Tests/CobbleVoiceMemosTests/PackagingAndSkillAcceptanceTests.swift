@@ -3,7 +3,7 @@ import SmithCore
 import SmithTestSupport
 import Testing
 
-@Suite("Packaging, Notices, and Transcribe Skill Acceptance")
+@Suite("Packaging, Notices, and Shipped Skill Acceptance")
 struct PackagingAndSkillAcceptanceTests {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
@@ -58,6 +58,52 @@ struct PackagingAndSkillAcceptanceTests {
         let agentsURL = repoRoot.appendingPathComponent("AGENTS.md")
         let agents = try String(contentsOf: agentsURL, encoding: .utf8)
         #expect(agents.contains("skills/transcribe/"))
+    }
+
+    @Test("Runtime documentation covers the Mach XPC, Apple engine, and Semantic Index cutover")
+    func runtimeDocsCoverCurrentContracts() throws {
+        let adr = "0017-xpc-model-listener-and-zero-download-apple-ml-core.md"
+        let contracts: [(path: String, terms: [String])] = [
+            ("docs/adr/\(adr)", [
+                "MachServices", "listener_signing_required", "ThrottleInterval = 0", "launchctl print",
+                "--kokoro-folded", "ml.kokoroFoldedGenerator", "--model apple", "--language <bcp47>",
+                "--engine <d3|apple>", "modelRevision", "Schema v4", "contentless FTS5",
+                "Reciprocal Rank Fusion", "CobbleMLRuntime", "SmithMLContract"
+            ]),
+            ("docs/adr/0013-opt-in-ml-runtime-outside-permission-host.md", [
+                "Amendments from ADR 0017", adr
+            ]),
+            ("CODING_STANDARDS.md", ["third-party model weights", "Apple OS frameworks", "CobbleMLRuntime"]),
+            ("GLOSSARY.md", ["**Model Listener**", "Mach XPC", "**Semantic Index**", "keyed word matches"]),
+            ("README.md", ["--model apple", "--engine apple", "--language", "listener_signing_required", "Schema v4"]),
+            ("docs/designs/cli-contract.md", ["--engine apple", "modelRevision", "ml.listener", adr]),
+            ("docs/designs/cobble-ml-runtime.md", [
+                "MachServices", "listener_signing_required", "CobbleMLRuntime", adr
+            ]),
+            ("docs/designs/semantic-index-pass-2.md", [
+                "Mach XPC", "Schema v4", "contentless FTS5", "rerankScore"
+            ]),
+            ("skills/transcribe/SKILL.md", ["--language", "--model apple", "MLAudioTTS", "Model Listener"]),
+            ("skills/search/SKILL.md", ["--engine apple", "probabilities", "exact-word", "score", "--rerank"])
+        ]
+        for (path, terms) in contracts {
+            let content = try String(contentsOf: repoRoot.appendingPathComponent(path), encoding: .utf8)
+            for term in terms {
+                #expect(content.contains(term), "\(path) is missing \(term)")
+            }
+        }
+    }
+
+    @Test(arguments: ["GLOSSARY.md", "README.md", "skills/transcribe/SKILL.md", "skills/search/SKILL.md"])
+    func userGuidesOmitRetiredListenerAndVoiceOptions(_ path: String) throws {
+        let content = try String(contentsOf: repoRoot.appendingPathComponent(path), encoding: .utf8)
+        let retiredOptions = [
+            "127.0.0.1:30000", "/v1/classify", "/v1/embeddings", "/v1/audio/", "COBBLE_ML_LISTENER_URL",
+            "--socket-activated", "--kokoro-folded"
+        ]
+        for option in retiredOptions {
+            #expect(!content.contains(option), "\(path) still mentions \(option)")
+        }
     }
 
     @Test("Installer bundles transcribe skill with zero LuxTtsG2pResources or Rust xcframework artifacts")

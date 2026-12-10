@@ -72,38 +72,8 @@ package enum AudioFixtureBuilder {
         }
     }
 
-    package static func locateCobbleExecutable(repoRoot: URL) async throws -> URL {
-        let candidates = [
-            repoRoot.appendingPathComponent(".build/out/Products/Debug/cobble"),
-            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/cobble"),
-            repoRoot.appendingPathComponent(".build/debug/cobble")
-        ]
-        if let newest = newestExecutable(among: candidates) {
-            return newest
-        }
-        _ = try await TestProcess.run(
-            executable: URL(fileURLWithPath: "/usr/bin/env"),
-            arguments: ["swift", "build", "--product", "cobble"], workingDirectory: repoRoot
-        )
-        if let newest = newestExecutable(among: candidates) {
-            return newest
-        }
-        throw SmithError(
-            code: "binary_not_found",
-            message: "Built cobble binary not found under .build.",
-            exitCode: .runtimeOrUncertainFailure
-        )
-    }
-
-    private static func newestExecutable(among urls: [URL]) -> URL? {
-        let existing = urls.filter { FileManager.default.isExecutableFile(atPath: $0.path) }
-        return existing.max { lhs, rhs in
-            let lhsDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
-                ?? .distantPast
-            let rhsDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
-                ?? .distantPast
-            return lhsDate < rhsDate
-        }
+    package static func locateCobbleExecutable(repoRoot _: URL) async throws -> URL {
+        try TestCLI.executable()
     }
 
     package static func runProcess(

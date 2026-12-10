@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 @testable import SmithCore
-@testable import CobbleAudioRuntime
+@testable import CobbleMLRuntime
 import CobbleVoiceMemos
 @testable import SmithMLContract
 import SQLite3
@@ -19,13 +19,13 @@ struct TranscriptionEdgeCaseTests {
 
     @Test("Silent transcript preserves empty text, segments, and optional words keys in JSON")
     func silentTranscriptPreservesRequiredJSONFields() throws {
+        let output = FluidAudioTranscriptionEngine.diarizedOutput(
+            text: "", duration: 1, words: [], diarization: .init(probabilities: [], frameCount: 0, numSpeakers: 8)
+        )
         let silent = TranscriptionResultItem(
-            file: "/tmp/silent.wav",
-            text: "",
-            duration: 1.0,
-            characters: 0,
-            segments: [],
-            words: []
+            file: "/tmp/silent.wav", text: output.text, duration: output.duration, characters: 0,
+            segments: output.segments,
+            words: output.words
         )
         let data = try SmithRenderer.renderList(SmithPage(results: [silent])).stdout
         let raw = try JSONSerialization.jsonObject(with: data) as? [String: Any]

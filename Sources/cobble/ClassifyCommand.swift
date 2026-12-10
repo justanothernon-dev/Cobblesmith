@@ -35,11 +35,18 @@ struct Classify: CobbleCommand {
     )
 
     @OptionGroup var contract: ClassifyOptions<ClassifyPhotoInput>
+    @Option(help: "d3 (Decision 3.0 mini, with probabilities) or apple (the built-in Apple model, winner only).")
+    var engine: ClassifyEngineKind = .d3
     @OptionGroup var options: CobbleOptions
 
     var route: CommandRoute {
         guard !contract.input.photoIds.isEmpty else {
-            return .local { _, _ in try await MLBridge.classify(contract) }
+            return .local { _, _ in
+                switch engine {
+                case .d3: try await MLBridge.classify(contract)
+                case .apple: try await Self.classifyWithApple(contract, engine: AppleFoundationClassifyEngine())
+                }
+            }
         }
         let maxSize = contract.input.maxSize
         var route = CommandRoute.host(domain: CobblePhotosDomain.descriptor) { _, _, host in
@@ -70,10 +77,42 @@ struct Classify: CobbleCommand {
 
     private func classifyPhotos(export: PhotoClassification.Export) async throws -> PermissionHostOneShotResult {
         try await PhotoClassification.run(ids: contract.input.photoIds, export: export) { previews in
-            let input = try previews.map { try JSONEncoder().encode($0) }.joined(separator: Data([0x0A]))
-            let reply = try await MLBridge.classify(contract, batchInput: Data(input))
-            return try MLBridge.batchClassifications(from: reply)
+            let input = Data(try previews.map { try JSONEncoder().encode($0) }.joined(separator: Data([0x0A])))
+            switch engine {
+            case .d3:
+                return try MLBridge.batchClassifications(
+                    from: try await MLBridge.classify(contract, batchInput: input)
+                )
+            case .apple:
+                return try await AppleFoundationClassifyEngine().classify(
+                    try ClassifyBatchInput.parse(input, defaults: contract),
+                    relativeTo: FileManager.default.currentDirectoryPath
+                )
+            }
         }
+    }
+
+    /// `--engine apple` for one item or a `--jsonl` batch, answered in this process.
+    static func classifyWithApple<Input>(
+        _ contract: ClassifyOptions<Input>, engine: AppleFoundationClassifyEngine
+    ) async throws -> PermissionHostOneShotResult {
+        let cwd = FileManager.default.currentDirectoryPath
+        func resolve(_ path: String) -> String { SmithPaths.resolvePath(path, relativeTo: cwd) }
+        if let jsonl = contract.jsonl {
+            let input = try ClassifyBatchInput.read(path: jsonl == "-" ? "-" : resolve(jsonl))
+            let items = try await engine.classify(
+                try ClassifyBatchInput.parse(input, defaults: contract), relativeTo: cwd
+            )
+            return try SmithRenderer.renderList(
+                SmithPage(results: items, hasBatchPartialFailure: items.contains { $0.error != nil })
+            )
+        }
+        let text = try contract.text ?? contract.textFile.map { try readUTF8TextFile(atPath: resolve($0)) } ?? ""
+        let result = try await engine.classify(
+            options: try contract.optionSet(), question: contract.question, text: text,
+            imageURL: contract.image.map { URL(fileURLWithPath: resolve($0)) }
+        )
+        return try SmithRenderer.renderList(SmithPage(results: [result]))
     }
 }
 

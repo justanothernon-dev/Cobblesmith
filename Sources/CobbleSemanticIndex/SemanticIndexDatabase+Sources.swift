@@ -33,9 +33,6 @@ extension SemanticIndexDatabase {
                     "SELECT value FROM index_meta WHERE key = 'schema_version'"
                 ) { $0.string(at: 0) }.first ?? nil
                 guard version == Self.schemaVersion else { return [:] }
-                if requiresCompleteText, try !connection.columns(in: "index_items").contains("text_complete") {
-                    return [:]
-                }
                 let space = try connection.query(
                     "SELECT value FROM index_meta WHERE key = 'vector_space_id'"
                 ) { $0.string(at: 0) }.first ?? nil

@@ -92,15 +92,75 @@ struct MultimodalIngestionTests {
 }
 
 extension MultimodalIngestionTests {
+    @Test("Bumping one encoder revision re-embeds only that modality and keeps the shared vector space")
+    func encoderRevisionBumpReembedsOnlyThatModality() async throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-mm-rev-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+        let indexURL = rootDir.appendingPathComponent("semantic-index.sqlite")
+        #expect(MediaIngestionService.pinnedEncoderRevisions == [
+            .audio: EmbeddingGemma2MediaRevisions.audioRevision, .image: EmbeddingGemma2MediaRevisions.visionRevision
+        ])
+        let candidates = [(SearchDomainKind.memos, "memo-1", SemanticMediaModality.audio), (.photos, "photo-1", .image)]
+            .map { SemanticMediaCandidate(domain: $0, sourceID: $1, updatedAt: 1, modality: $2, fingerprint: $1) }
+        let embedded = MediaBox<[SemanticMediaModality]>([])
+        func service(revisions: [SemanticMediaModality: String]) -> MediaIngestionService {
+            Self.makeIngestionService(
+                indexURL: indexURL, observedBatchDirs: MediaBox([]), failOnSecondBatch: false,
+                encoderRevisions: revisions, embedded: embedded
+            )
+        }
+        let pinned = MediaIngestionService.pinnedEncoderRevisions
+        #expect(try await service(revisions: pinned).ingest(candidates: candidates) == 2)
+        let space = try SemanticIndexDatabase.inspectStatus(at: indexURL).vectorSpaceId
+        #expect(try await service(revisions: pinned).ingest(candidates: candidates) == 0)
+
+        embedded.withValue { $0 = [] }
+        var bumped = pinned
+        bumped[.image] = "next-vision-revision"
+        #expect(try await service(revisions: bumped).ingest(candidates: candidates) == 1)
+        #expect(embedded.snapshot() == [.image])
+        let status = try SemanticIndexDatabase.inspectStatus(at: indexURL)
+        #expect(status.vectorSpaceId == space)
+        #expect(status.totalVectors == 2)
+    }
+
+    @Test("Media digests are read for the candidates only, across several key batches")
+    func mediaDigestsAreReadPerCandidateBatch() async throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-mm-keys-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+        let indexURL = rootDir.appendingPathComponent("semantic-index.sqlite")
+        let ingestion = Self.makeIngestionService(
+            indexURL: indexURL, observedBatchDirs: MediaBox([]), failOnSecondBatch: false
+        )
+        let candidates = (0..<250).map { index in
+            SemanticMediaCandidate(
+                domain: .photos, sourceID: "photo-\(index)", updatedAt: 1, modality: .image, fingerprint: "fp-\(index)"
+            )
+        }
+        #expect(try await ingestion.ingest(candidates: candidates) == 250)
+        #expect(try await ingestion.ingest(candidates: candidates) == 0)
+        let changed = SemanticMediaCandidate(
+            domain: .photos, sourceID: "photo-249", updatedAt: 2, modality: .image, fingerprint: "fp-changed"
+        )
+        #expect(try await ingestion.ingest(candidates: Array(candidates.prefix(5)) + [changed]) == 1)
+    }
+
     fileprivate static func makeIngestionService(
         indexURL: URL,
         observedBatchDirs: MediaBox<[URL]>,
-        failOnSecondBatch: Bool
+        failOnSecondBatch: Bool,
+        encoderRevisions: [SemanticMediaModality: String] = MediaIngestionService.pinnedEncoderRevisions,
+        embedded: MediaBox<[SemanticMediaModality]>? = nil
     ) -> MediaIngestionService {
         let batchCounter = MediaBox<Int>(0)
         return MediaIngestionService(
             databaseURL: indexURL,
             batchSize: 2,
+            encoderRevisions: encoderRevisions,
             stageBatch: { batch, tempDir in
                 observedBatchDirs.withValue { $0.append(tempDir) }
                 var info = stat()
@@ -119,6 +179,7 @@ extension MultimodalIngestionTests {
                     count += 1
                     return count
                 }
+                embedded?.withValue { $0.append(modality) }
                 if failOnSecondBatch && callNumber >= 2 {
                     throw SmithError(code: "embed_media_failed", message: "Synthetic media embedder failure")
                 }

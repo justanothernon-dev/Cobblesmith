@@ -1,26 +1,11 @@
 import ArgumentParser
-import CobbleMLModels
 import Foundation
-import os
 import SmithCore
 import SmithMLContract
 
 /// A `cobble-ml` subcommand: it returns the final JSON document and exit code `cobble` forwards verbatim.
 protocol MLCommand: ParsableCommand {
     func rendered() async throws -> PermissionHostOneShotResult
-}
-
-/// Unified Logging and signposts for `cobble-ml`, so stdout stays JSON and stderr stays quiet on success.
-enum MLRuntimeLog {
-    static let subsystem = CobbleMLModels.logSubsystem
-
-    static func logger(_ category: String) -> os.Logger {
-        os.Logger(subsystem: subsystem, category: category)
-    }
-
-    static func signposter(_ category: String) -> OSSignposter {
-        OSSignposter(subsystem: subsystem, category: category)
-    }
 }
 
 @main

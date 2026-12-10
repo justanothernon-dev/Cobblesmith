@@ -34,7 +34,7 @@ struct DomainIdentityMigrationAcceptanceTests {
         let isolatedTargets = [
             "CobbleMaps", "CobbleScreen", "CobbleScreenTests",
             "CobbleNotes", "CobbleNotesTests", "SmithVision", "SmithVisionTests",
-            "CobblePhotos", "CobblePhotosTests", "SmithMLContract", "CobbleVoiceMemos", "CobbleAudioRuntime",
+            "CobblePhotos", "CobblePhotosTests", "SmithMLContract", "CobbleVoiceMemos", "CobbleMLRuntime",
             "CobbleVoiceMemosTests", "CobbleAudioRuntimeTests"
         ]
         for isolated in isolatedTargets {
@@ -69,7 +69,7 @@ struct DomainIdentityMigrationAcceptanceTests {
             "Sources/CobbleMaps", "Sources/CobbleScreen",
             "Sources/CobbleNotes", "Sources/SmithVision",
             "Sources/CobblePhotos", "Sources/SmithMLContract", "Sources/CobbleVoiceMemos",
-            "Sources/CobbleAudioRuntime", "Sources/cobble-ml"
+            "Sources/CobbleMLRuntime", "Sources/cobble-ml"
         ]
         for isolatedDir in isolatedDirs {
             let files = try swiftFiles(in: repoRoot.appendingPathComponent(isolatedDir, isDirectory: true))

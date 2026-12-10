@@ -4,6 +4,16 @@ status: accepted
 
 # Run local ML models in an opt-in `cobble-ml` executable outside the Permission Host
 
+The original decision to install a same-commit sibling executable with no Apple data access still applies. [ADR 0017](0017-xpc-model-listener-and-zero-download-apple-ml-core.md) supersedes the original transport, target layout, binary boundary, and index storage described below. [ADR 0018](0018-core-pruning-schema-scope-retirement-and-hardened-host.md) supersedes the schema and Scope Token clauses.
+
+## Amendments from ADR 0017
+
+- **Listener and diagnostics.** The `Sockets` LaunchAgent, loopback HTTP endpoints, SwiftNIO, and HTTP health checks are superseded by authenticated Mach XPC, a `MachServices` LaunchAgent, and live-PID-only XPC health checks.
+- **Targets and binary boundary.** `CobbleMLRuntime` replaces `CobbleAudioRuntime`, `CobbleMLModels`, and `CobbleModelListener`. The original “link zero ML” rule now excludes third-party weights, Core ML, Metal, FluidAudio, SwiftNIO, and `MLAudioTTS` resources while allowing Apple OS frameworks. `SmithMLContract` owns the shared audio encoder and Apple engines, including Apple Speech.
+- **Semantic Index.** Schema v4 adds Keychain-keyed, contentless exact-word postings to the zero-plaintext store. Vectors still rely on the owner-only file and FileVault.
+
+## Original decision
+
 Cobblesmith runs speech-to-text, embeddings, text-to-speech, zero-shot photo label scoring, and dynamic-bucket classification locally on Apple Silicon. Every one of them links heavy model code (`FluidAudio`, Core ML managers, and the `Hummingbird 2` / `SwiftNIO` **Model Listener**), and FluidAudio's text-to-speech trait links copyleft resources. `scripts/install-macos.sh` copies and signs the `cobble` binary inside `Cobblesmith.app` as the **Permission Host**, so anything `cobble` links also sits inside the process that holds macOS privacy grants and active **Write Lanes**.
 
 All local ML and audio model execution therefore moves to one sibling executable in the same Swift package, `cobble-ml`, installed beside the CLI at `~/.local/opt/cobble/current/cobble-ml` and never inside `Cobblesmith.app`. `cobble` and the Permission Host link zero ML, audio-model, or HTTP server code. The zero-ML side keeps the shared CLI contract (`SmithMLContract`), Voice Memos and Apple Speech (`CobbleVoiceMemos`), and the **Semantic Index** storage (`CobbleSemanticIndex`); the ML side holds `CobbleAudioRuntime`, `CobbleMLModels`, and `CobbleModelListener`. `cobble` reaches `cobble-ml` through `MLBridge`, which finds the binary (beside `cobble`, then the installed copy, then `PATH`), checks that its build commit matches, and forwards its JSON output and exit code unchanged.
@@ -50,3 +60,4 @@ An image runs a vision bucket followed by a text bucket. The listener retains on
 - 2026-12-09: [ADR 0018](0018-core-pruning-schema-scope-retirement-and-hardened-host.md) signs `cobble-ml` with Hardened Runtime and no personal-data entitlements on every install route, removes `cobble schema` from the commands that need no `cobble-ml`, and reports `cobble-ml` output past `16 MiB` as `ml_output_limit_exceeded` (exit `5`, not retry-safe) instead of `ml_runtime_failed`.
 - 2026-12-09. Narrowed the Semantic Index scope to messages, memos, photos, calendar, and reminders. Mail and Contacts leave the index scope. Contact Card lookups use `cobble contacts`.
 - 2026-12-09. `CobbleMaps` delegates transit requests to Apple system frameworks through `CGeoServices` and no longer makes custom `URLSession` calls ([ADR 0019](0019-native-maps-transit-and-domain-pruning.md)).
+- 2026-12-09. [ADR 0017](0017-xpc-model-listener-and-zero-download-apple-ml-core.md) replaces loopback HTTP with Mach XPC, allows Apple system engines in `cobble`, consolidates the internal ML targets, and adds exact-word retrieval to the **Semantic Index**.

@@ -75,8 +75,9 @@ jobs:
             echo "run_swift=false" >> "$GITHUB_OUTPUT"
           fi
 
-          ml_traits_re='^(Package\.swift|Package\.resolved|\.github/workflows/ci\.yml|\.swiftlint\.yml|Sources/SmithCore/.*|Sources/SmithMLContract/.*|Sources/CobbleMLModels/.*|Sources/CobbleAudioRuntime/.*|Sources/CobbleModelListener/.*|Sources/cobble-ml/.*|Tests/CobbleAudioTTSTests/.*|Tests/CobbleAudioRuntimeTests/.*|Tests/CobbleMLModelsTests/.*|Tests/CobbleModelListenerTests/.*|Tests/CobbleMLBoundaryTests/.*)$'
-          if grep -qE "$ml_traits_re" <<< "$files"; then
+          ml_traits_re='^(Package\.swift|Package\.resolved|\.github/workflows/ci\.yml|\.swiftlint\.yml|Sources/SmithCore/.*|Sources/SmithMLContract/.*|Sources/CobbleMLRuntime/.*|Sources/cobble-ml/.*)$'
+          ml_traits_tests_re='^Tests/(CobbleAudioTTSTests|CobbleAudioRuntimeTests|CobbleMLModelsTests|CobbleModelListenerTests|CobbleMLBoundaryTests)/'
+          if grep -qE -e "$ml_traits_re" -e "$ml_traits_tests_re" <<< "$files"; then
             echo "run_all_traits=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_all_traits=false" >> "$GITHUB_OUTPUT"
@@ -266,6 +267,7 @@ jobs:
             echo "::error::Expected MLAudioTTS-enabled speech test to run and pass"
             exit 1
           fi
+          swift test --traits MLAudioTTS --filter BinaryFrameworkLinkageTests --disable-xctest --disable-index-store --force-resolved-versions
 
       - name: Report MLAudioTTS cache footprint
         if: steps.tts-cache.outputs.cache-hit != 'true'

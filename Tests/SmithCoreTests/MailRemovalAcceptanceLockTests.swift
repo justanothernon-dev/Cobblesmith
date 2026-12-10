@@ -91,7 +91,7 @@ struct MailRemovalAcceptanceLockTests {
         #expect(notices.contains("mp-consulting/apple-mail-mcp"))
 
         let mapsSlice2 = try String(
-            contentsOf: repoRoot.appendingPathComponent("Tests/CobbleMLBoundaryTests/MapsSlice2AcceptanceTests.swift"),
+            contentsOf: repoRoot.appendingPathComponent("Tests/CobbleMapsTests/MapsSlice2AcceptanceTests.swift"),
             encoding: .utf8
         )
         #expect(!mapsSlice2.contains("Sources/CobbleMail"))

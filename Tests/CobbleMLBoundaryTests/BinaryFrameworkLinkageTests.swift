@@ -9,12 +9,14 @@ struct BinaryFrameworkLinkageTests {
         let cobbleBinary = try await TestCLI.buildIfMissing()
         let otoolRun = try await TestPackageInspection.shared.otoolLinks(for: cobbleBinary)
         #expect(otoolRun.exitCode == 0)
-        #expect(!otoolRun.stdout.contains("CoreML.framework"))
-        #expect(!otoolRun.stdout.contains("Metal.framework"))
+        for library in ["CoreML.framework", "Metal.framework", "FluidAudio", "NIOCore", "NIOPosix",
+                        "Hummingbird", "MLAudioTTS"] {
+            #expect(!otoolRun.stdout.contains(library), "Unexpected library linked to cobble: \(library)")
+        }
 
         let nmUndefRun = try await TestPackageInspection.shared.nmOutput(flags: ["-u"], for: cobbleBinary)
         #expect(nmUndefRun.exitCode == 0)
-        for forbidden in ["FluidAudio", "MLModel", "NIOCore", "NIOPosix", "Hummingbird"] {
+        for forbidden in ["FluidAudio", "MLModel", "NIOCore", "NIOPosix", "Hummingbird", "MLAudioTTS"] {
             #expect(!nmUndefRun.stdout.contains(forbidden), "Unexpected undefined symbol containing \(forbidden)")
         }
     }

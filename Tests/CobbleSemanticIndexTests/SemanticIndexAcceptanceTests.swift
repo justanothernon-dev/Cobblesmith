@@ -1,3 +1,4 @@
+@testable import cobble
 import CobbleSemanticIndex
 import Darwin
 import Foundation
@@ -9,6 +10,43 @@ import Testing
 
 @Suite("Privacy-Preserving Cross-Domain Semantic Index Acceptance")
 struct SemanticIndexAcceptanceTests {
+    @Test("S-12: an offline embed through MLBridge reports a missing model without creating a cache")
+    func offlineBridgeFailsWithoutCachedWeights() async {
+        await #expect(processExitsWith: .success) {
+            let fixture = try OfflineEmbeddingHome()
+            defer { fixture.remove() }
+
+            let error = await #expect(throws: SmithError.self) {
+                _ = try await MLBridge.embedTexts(["Quarterly invoice"], offline: true)
+            }
+            try #require(error?.payload.code == "model_not_cached")
+            try #require(!FileManager.default.fileExists(atPath: fixture.cache.path))
+        }
+    }
+
+    @Test(
+        "S-12: MLBridge embeds offline using the pinned local Core ML model",
+        .enabled(if: ProcessInfo.processInfo.environment["COBBLE_LIVE_EMBEDDING_TESTS"] == "1")
+    )
+    func offlineBridgeUsesCachedWeights() async {
+        await #expect(processExitsWith: .success) {
+            let liveCache = SmithPaths.homeDirectoryURL().appendingPathComponent(OfflineEmbeddingHome.cachePath)
+            let fixture = try OfflineEmbeddingHome()
+            defer { fixture.remove() }
+            let files = FileManager.default
+            try files.createDirectory(at: fixture.cache.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try files.createSymbolicLink(at: fixture.cache, withDestinationURL: liveCache)
+            let status = try await MLBridge.verifiedStatus()
+            let cached = try #require(status.cachedModels.first { $0.hasPrefix("embeddinggemma-2-coreml-") })
+
+            let batch = try await MLBridge.embedTexts(["Quarterly invoice", "Plant delivery"], offline: true)
+
+            try #require(batch.modelID == cached)
+            try #require(batch.vectors.count == 2)
+            try #require(batch.vectors.allSatisfy { $0.count == 768 && $0.allSatisfy(\.isFinite) })
+        }
+    }
+
     @Test("S-09: zero plaintext stored on disk, 0600 backup-excluded file, and 5-domain default sync")
     func zeroPlaintextPermissionsAndDefaultSyncDomains() async throws {
         let fixture = try Self.makeFixtureDirectory()
@@ -27,9 +65,17 @@ struct SemanticIndexAcceptanceTests {
         let resourceValues = try fixture.indexURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
         #expect(resourceValues.isExcludedFromBackup == true)
 
+        let postings = try SmithSQLiteDatabase.withSnapshot(at: fixture.indexURL.path) { connection in
+            try connection.query("SELECT rowid FROM index_lexical_fts") { $0.int64(at: 0) }
+        }
+        #expect(postings.count == SearchDomainKind.allCases.count)
         let rawDiskBytes = try Self.allSQLiteBytes(around: fixture.indexURL)
         for canary in Self.canaryMarkers {
             #expect(rawDiskBytes.range(of: Data(canary.utf8)) == nil, "Leaked canary \(canary) in SQLite bytes")
+            // Skip the CANARY marker and its domain name, which the domain column holds by design.
+            for word in canary.lowercased().split(separator: "-").dropFirst(2) where word.count >= 5 {
+                #expect(rawDiskBytes.range(of: Data(word.utf8)) == nil, "Leaked word \(word) in SQLite bytes")
+            }
         }
     }
 
@@ -56,6 +102,8 @@ struct SemanticIndexAcceptanceTests {
         )
         #expect(page.results.map(\.domain) == ["calendar"])
         #expect(page.results.map(\.id) == ["event-505"])
+        #expect(page.outcome.warnings == nil)
+        #expect(observedQueries.snapshot().contains { $0.0.contains("index_lexical_fts") })
 
         let vectorSelects = observedQueries.snapshot().filter { $0.0.localizedCaseInsensitiveContains("index_items") }
         #expect(!vectorSelects.isEmpty)
@@ -168,6 +216,26 @@ struct SemanticIndexAcceptanceTests {
     }
 }
 
+/// A Swift Testing exit test owns this process, so changing its environment cannot affect other tests.
+private struct OfflineEmbeddingHome {
+    static let cachePath = "Library/Caches/Cobblesmith/models"
+    let home: URL
+    var cache: URL { home.appendingPathComponent(Self.cachePath) }
+
+    init() throws {
+        let products = try TestCLI.executable().deletingLastPathComponent()
+        let runtime = products.appendingPathComponent(MLRuntimePaths.executableName)
+        try #require(FileManager.default.isExecutableFile(atPath: runtime.path), "cobble-ml is not built")
+        home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-offline-embed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try #require(setenv("HOME", home.path, 1) == 0)
+        try #require(setenv("PATH", "\(products.path):/usr/bin:/bin", 1) == 0)
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: home) }
+}
+
 extension SemanticIndexAcceptanceTests {
     fileprivate static let canaryMarkers = [
         "CANARY-MSG-BRAVO-5920184-PRIVATE-TURN",
@@ -205,6 +273,11 @@ extension SemanticIndexAcceptanceTests {
         return combined
     }
 
+    /// A fixed exact-word key, so the suite never touches the login Keychain.
+    fileprivate static let lexicalKey: SemanticLexicalKey.Provider = { _ in
+        SemanticLexicalKey(hex: String(repeating: "5a", count: 32))
+    }
+
     fileprivate static func basisVector(slot: Int) -> [Float] {
         var vec = [Float](repeating: 0, count: 768)
         vec[slot] = 1.0
@@ -232,7 +305,8 @@ extension SemanticIndexAcceptanceTests {
                     vectors: vectors,
                     promptTokens: texts.count * 8
                 )
-            }
+            },
+            lexicalKey: lexicalKey
         )
     }
 
@@ -290,6 +364,7 @@ extension SemanticIndexAcceptanceTests {
                     "summary": .string("hydrated-\(candidate.domain.rawValue)")
                 ]))
             },
+            lexicalKey: lexicalKey,
             sqlObserver: { sql, bindings in
                 observedQueries.withValue { $0.append((sql, bindings)) }
             }

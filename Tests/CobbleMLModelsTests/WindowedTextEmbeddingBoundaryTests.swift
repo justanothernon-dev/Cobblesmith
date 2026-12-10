@@ -1,4 +1,4 @@
-@testable import CobbleMLModels
+@testable import CobbleMLRuntime
 import Foundation
 import Testing
 
@@ -55,21 +55,17 @@ struct WindowedTextEmbeddingBoundaryTests {
     @Test("836 content tokens end exactly on window 2, with no empty third window")
     func exactTwoWindowBoundary() {
         let tokens = (0..<836).map(Int32.init)
-        let windows = WindowedTextEmbedder.planWindows(tokens: tokens)
+        let windows = WindowedTextEmbedder.slidingWindows(tokens: tokens)
         #expect(windows.map(\.count) == [450, 450])
         #expect(windows[1].first == 386)
         #expect(windows[1].last == 835)
-        #expect(WindowedTextEmbedder.planWindows(tokens: tokens + [836]).map(\.count) == [450, 450, 65])
+        #expect(WindowedTextEmbedder.slidingWindows(tokens: tokens + [836]).map(\.count) == [450, 450, 65])
     }
 
     @Test("Empty input is one empty window, embedded once without windowing")
     func emptyInput() async throws {
-        #expect(WindowedTextEmbedder.planWindows(tokens: []) == [[]])
-        let pooled = try await WindowedTextEmbedder.embed(tokens: []) { window in
-            #expect(window.isEmpty)
-            return [3, 4]
-        }
-        #expect(pooled == .init(vector: [0.6, 0.8], windowCount: 1, windowed: false))
+        #expect(WindowedTextEmbedder.slidingWindows(tokens: []) == [[]])
+        #expect(try WindowedTextEmbedder.pooled([[3, 4]]) == [0.6, 0.8])
     }
 
     @Test("A batch with one long text is windowed while its short text keeps a single pass")

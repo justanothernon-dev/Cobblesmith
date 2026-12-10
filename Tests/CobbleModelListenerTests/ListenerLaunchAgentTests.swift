@@ -31,7 +31,7 @@ struct ListenerLaunchAgentTests {
         healthCalls: SharedBox<Int> = .init(0)
     ) -> ModelListenerLaunchAgent {
         ModelListenerLaunchAgent(
-            home: home, userID: 501,
+            home: home, userID: 501, signingRequirement: { "test" },
             launchctl: { arguments in
                 calls.update { $0.append(arguments) }
                 switch arguments.first {
@@ -49,8 +49,8 @@ struct ListenerLaunchAgentTests {
         )
     }
 
-    @Test("The job file declares an on-demand loopback socket and the installed cobble-ml")
-    func plistDeclaresOnDemandLoopbackSocket() throws {
+    @Test("The job file declares an on-demand Mach service and the installed cobble-ml")
+    func plistDeclaresOnDemandMachService() throws {
         let home = URL(fileURLWithPath: "/tmp/example-home", isDirectory: true)
         let data = try Self.agent(home: home, calls: .init([])).plistData()
         let plist = try #require(
@@ -58,15 +58,13 @@ struct ListenerLaunchAgentTests {
         )
         #expect(plist["Label"] as? String == "dev.cobblesmith.model-listener")
         #expect(plist["ProgramArguments"] as? [String] == [
-            "/tmp/example-home/.local/opt/cobble/current/cobble-ml", "serve", "--socket-activated"
+            "/tmp/example-home/.local/opt/cobble/current/cobble-ml", "serve"
         ])
         #expect(plist["RunAtLoad"] as? Bool == false)
         #expect(plist["KeepAlive"] as? Bool == false)
-        let sockets = try #require(plist["Sockets"] as? [String: [String: String]])
-        #expect(sockets == [
-            "CobbleModelListener": ["SockNodeName": "127.0.0.1", "SockServiceName": "30000", "SockType": "stream"]
-        ])
-        #expect(plist.count == 5)
+        #expect(plist["MachServices"] as? [String: Bool] == [ModelListenerXPC.serviceName: true])
+        #expect(plist["ThrottleInterval"] as? Int == 0)
+        #expect(plist["Sockets"] == nil)
     }
 
     @Test("install replaces a loaded job, waits out launchd's teardown, and reports the loaded job")
@@ -81,6 +79,7 @@ struct ListenerLaunchAgentTests {
         let status = try await agent.install()
         let plistPath = MLRuntimePaths.listenerPlistURL(home: home).path
         #expect(calls.value == [
+            ["print", "gui/501/dev.cobblesmith.model-listener"],
             ["bootout", "gui/501/dev.cobblesmith.model-listener"],
             ["bootstrap", "gui/501", plistPath],
             ["bootstrap", "gui/501", plistPath],
@@ -139,10 +138,10 @@ struct ListenerLaunchAgentTests {
             let status = try await agent.uninstall()
             #expect(!status.plistInstalled && !status.loaded && !status.running)
         }
-        #expect(calls.value.count { $0 == ["bootout", "gui/501/dev.cobblesmith.model-listener"] } == 2)
+        #expect(calls.value.count { $0 == ["bootout", "gui/501/dev.cobblesmith.model-listener"] } == 0)
     }
 
-    @Test("status reads /health only from a running listener, and doctor asks launchd only when installed")
+    @Test("status reads health only from a running listener, and doctor asks launchd only when installed")
     func statusNeverWakesADormantListener() async throws {
         let home = try Self.temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -176,50 +175,48 @@ struct ListenerLaunchAgentTests {
         let configured = try JSONDecoder().decode(
             SmithConfig.self, from: Data(#"{"ml":{"listenerIdleTimeout":"2m"}}"#.utf8)
         )
-        #expect(try ModelListenerEndpoint.idleTimeout(flag: nil, config: .default) == .seconds(900))
-        #expect(try ModelListenerEndpoint.idleTimeout(flag: nil, config: configured) == .seconds(120))
-        #expect(try ModelListenerEndpoint.idleTimeout(flag: "45s", config: configured) == .seconds(45))
+        #expect(try ModelListenerXPC.idleTimeout(flag: nil, config: .default) == .seconds(900))
+        #expect(try ModelListenerXPC.idleTimeout(flag: nil, config: configured) == .seconds(120))
+        #expect(try ModelListenerXPC.idleTimeout(flag: "45s", config: configured) == .seconds(45))
         for refused in ["never", "0s", "soon"] {
             #expect(throws: SmithError.self) {
-                try ModelListenerEndpoint.idleTimeout(flag: refused, config: .default)
+                try ModelListenerXPC.idleTimeout(flag: refused, config: .default)
             }
         }
     }
 
-    @Test("cobble ml listener writes, reports, and removes the job file, and doctor then reports it installed")
-    func cliInstallStatusUninstall() async throws {
+    @Test("ml status runs the sibling exactly once and reports its cached models")
+    func singleStatusInvocation() async throws {
+        let home = try Self.temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let cobble = home.appendingPathComponent("cobble")
+        try FileManager.default.copyItem(at: try await TestCLI.buildIfMissing(), to: cobble)
+        let sibling = home.appendingPathComponent("cobble-ml")
+        let script = """
+        #!/bin/sh
+        echo "$1" >> "$HOME/invocations"
+        echo '{"version":"1","commit":"fixture","traits":[],"cachedModels":["cached"]}'
+        """
+        try script.write(to: sibling, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sibling.path)
+        let result = try await TestCLI.runIsolated(cobble, ["ml", "status"], home: home.path,
+                                                   environment: ["COBBLE_BUILD_COMMIT": "fixture"])
+        #expect(result.exitCode == 0)
+        let status = try JSONDecoder().decode(MLRuntimeStatus.self, from: Data(result.stdout.utf8))
+        #expect(status.cachedModels == ["cached"])
+        let calls = try String(contentsOf: home.appendingPathComponent("invocations"), encoding: .utf8)
+        #expect(calls == "status\n")
+    }
+
+    @Test("An ad-hoc CLI refuses listener installation and leaves the plist absent")
+    func adhocInstall() async throws {
         let cobble = try await TestCLI.buildIfMissing()
         let home = try Self.temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        func run(_ arguments: [String]) async throws -> [String: Any] {
-            let output = try await TestCLI.runIsolated(cobble, arguments, home: home.path)
-            #expect(output.exitCode == 0, "\(arguments): \(output.stdout)")
-            return try #require(try JSONSerialization.jsonObject(with: Data(output.stdout.utf8)) as? [String: Any])
-        }
-        let plistPath = MLRuntimePaths.listenerPlistURL(home: home).path
-
-        let installed = try await run(["ml", "listener", "install", "--plist-only"])
-        #expect(installed["plistInstalled"] as? Bool == true)
-        #expect(installed["plistPath"] as? String == plistPath)
-        let plist = try #require(NSDictionary(contentsOfFile: plistPath))
-        let program = (plist["ProgramArguments"] as? [String])?.first
-        #expect(program == MLRuntimePaths.installedExecutableURL(home: home).path)
-
-        let status = try await run(["ml", "listener", "status"])
-        #expect(status["plistInstalled"] as? Bool == true)
-        #expect(status["label"] as? String == MLRuntimePaths.listenerLabel)
-
-        let doctor = try await run(["doctor", "--direct"])
-        let listener = try #require((doctor["ml"] as? [String: Any])?["listener"] as? [String: Any])
-        #expect(listener["plistInstalled"] as? Bool == true)
-
-        let removed = try await run(["ml", "listener", "uninstall", "--plist-only"])
-        #expect(removed["plistInstalled"] as? Bool == false)
-        #expect(!FileManager.default.fileExists(atPath: plistPath))
-
-        let refused = try await TestCLI.runIsolated(cobble, ["ml", "listener", "install"], home: home.path)
-        #expect(refused.exitCode == SmithExitCode.usageError.rawValue)
-        #expect(refused.stdout.contains("capability_not_built"))
-        #expect(!FileManager.default.fileExists(atPath: plistPath))
+        let refused = try await TestCLI.runIsolated(cobble, ["ml", "listener", "install", "--plist-only"],
+                                                    home: home.path)
+        #expect(refused.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
+        #expect(refused.stdout.contains("listener_signing_required"))
+        #expect(!FileManager.default.fileExists(atPath: MLRuntimePaths.listenerPlistURL(home: home).path))
     }
 }

@@ -12,6 +12,14 @@ public enum TranscriptionEngineKind: String, CaseIterable, Sendable {
 
     /// Rejects flag combinations the engine cannot serve, before any audio is decoded or model loaded.
     public func validate(configuration: EngineConfiguration) throws {
+        guard self == .apple || configuration.language == nil else {
+            throw SmithError(
+                code: "language_unsupported",
+                message: "--language is only supported by Apple Speech.",
+                exitCode: .usageError,
+                remediation: "Use --engine apple with --language, or omit --language."
+            )
+        }
         guard supports(diarize: configuration.diarize) else {
             throw SmithError(
                 code: "apple_diarization_unsupported",
@@ -27,10 +35,13 @@ public enum TranscriptionEngineKind: String, CaseIterable, Sendable {
 public struct EngineConfiguration: Sendable, Equatable {
     public let offline: Bool
     public let diarize: Bool
+    /// BCP 47 tag of the spoken language, for Apple Speech only. `nil` uses the system locale.
+    public let language: String?
 
-    public init(offline: Bool = false, diarize: Bool = false) {
+    public init(offline: Bool = false, diarize: Bool = false, language: String? = nil) {
         self.offline = offline
         self.diarize = diarize
+        self.language = language
     }
 }
 
@@ -39,6 +50,10 @@ public struct EngineConfiguration: Sendable, Equatable {
 public protocol FileTranscriptionEngine: TranscriptionEngine {
     func transcribe(fileAt url: URL, configuration: EngineConfiguration) async throws -> RawTranscriptionOutput
 }
+
+/// A `FileTranscriptionEngine` that decodes the original file in this process. The service checks the file and
+/// loads the engine before handing it over.
+public protocol DirectAssetTranscriptionEngine: FileTranscriptionEngine {}
 
 /// Loads an on-device engine, enforces offline operation, and transcribes audio with optional speaker labels.
 public protocol TranscriptionEngine: Sendable {

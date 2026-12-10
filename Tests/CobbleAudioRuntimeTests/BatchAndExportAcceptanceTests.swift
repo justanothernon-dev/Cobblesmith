@@ -1,6 +1,6 @@
 import Foundation
 import SmithCore
-import CobbleAudioRuntime
+import CobbleMLRuntime
 import SmithMLContract
 import SmithTestSupport
 import Testing

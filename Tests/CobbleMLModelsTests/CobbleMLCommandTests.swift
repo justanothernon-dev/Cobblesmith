@@ -1,6 +1,7 @@
-import CobbleMLModels
+import CobbleMLRuntime
 import Foundation
 import SmithCore
+import SmithMLContract
 import SmithTestSupport
 import Testing
 
@@ -57,9 +58,9 @@ struct CobbleMLCommandTests {
         let files = FileManager.default
         let text = ModelManifest.embeddingGemma2Text
         let ready = text.modelDirectory(in: fixture.cacheRoot)
-        try files.createDirectory(
-            at: ready.appendingPathComponent("EmbeddingGemma2Text.mlmodelc"), withIntermediateDirectories: true
-        )
+        let compiled = ready.appendingPathComponent("EmbeddingGemma2Text.mlmodelc", isDirectory: true)
+        try files.createDirectory(at: compiled, withIntermediateDirectories: true)
+        try Data("compiled".utf8).write(to: compiled.appendingPathComponent("coremldata.bin"))
         for asset in text.looseAssets {
             try Data("placeholder".utf8).write(to: ready.appendingPathComponent(asset.relativePath))
         }
@@ -85,6 +86,26 @@ struct CobbleMLCommandTests {
         #expect(cachedModels.contains(ModelManifest.embeddingGemma2TextModelID))
         #expect(cachedModels == cachedModels.sorted())
     }
+
+    @Test("S-12: prune reports a revision lock failure and leaves the cache intact")
+    func pruneReportsCacheLockFailure() async throws {
+        let fixture = try await CommandFixture()
+        defer { fixture.remove() }
+        let files = FileManager.default
+        let revision = fixture.cacheRoot.appendingPathComponent("retired/stale", isDirectory: true)
+        let weights = revision.appendingPathComponent("weights.bin")
+        try files.createDirectory(at: revision, withIntermediateDirectories: true)
+        try Data("stale data".utf8).write(to: weights)
+        let lock = revisionLockURL(revision)
+        try files.createDirectory(at: lock, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: lock) }
+
+        let result = try await fixture.run(["prune"])
+
+        #expect(result.exitCode == SmithExitCode.runtimeOrUncertainFailure.rawValue)
+        #expect(try result.errorCode() == "model_cache_locked")
+        #expect(try Data(contentsOf: weights) == Data("stale data".utf8))
+    }
 }
 
 private struct CommandFixture {
@@ -96,7 +117,7 @@ private struct CommandFixture {
         let cobble = try await TestCLI.buildIfMissing()
         executable = cobble.deletingLastPathComponent().appendingPathComponent(MLRuntimePaths.executableName)
         try #require(FileManager.default.isExecutableFile(atPath: executable.path), "cobble-ml is not built")
-        home = FileManager.default.temporaryDirectory
+        home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("cbl-ml-\(UUID().uuidString.prefix(8))", isDirectory: true)
         cacheRoot = home.appendingPathComponent("Library/Caches/Cobblesmith/models", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

@@ -39,17 +39,7 @@ public enum MediaAudioDecoder {
     ) async throws -> T {
         try Task.checkCancellation()
         let files = FileManager.default
-        var isDirectory: ObjCBool = false
-        guard files.fileExists(atPath: inputURL.path, isDirectory: &isDirectory) else {
-            throw SmithError(
-                code: "file_not_found",
-                message: "Media file not found at \(inputURL.path).",
-                exitCode: .notFound
-            )
-        }
-        guard inputURL.isFileURL, !isDirectory.boolValue, files.isReadableFile(atPath: inputURL.path) else {
-            throw unsupportedMedia(inputURL)
-        }
+        try checkReadableFile(inputURL)
 
         let (reader, output) = try await makeReader(for: inputURL)
         try Task.checkCancellation()
@@ -82,6 +72,47 @@ public enum MediaAudioDecoder {
         let result = try await operation(staged)
         try Task.checkCancellation()
         return result
+    }
+
+    /// Where a file's first audio track sits on its own timeline.
+    public struct AudioTrackTiming: Sendable, Equatable {
+        public let duration: Double
+        public let startOffset: Double
+    }
+
+    /// Checks, without decoding, that `url` is a readable file with an audio track that holds audio.
+    public static func inspect(_ url: URL) async throws -> AudioTrackTiming {
+        try Task.checkCancellation()
+        try checkReadableFile(url)
+        let range: CMTimeRange
+        do {
+            guard let track = try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).first else {
+                throw unsupportedMedia(url)
+            }
+            range = try await track.load(.timeRange)
+        } catch {
+            try Task.checkCancellation()
+            throw unsupportedMedia(url)
+        }
+        let duration = range.duration.seconds
+        guard duration.isFinite, duration > 0 else { throw unsupportedMedia(url) }
+        let start = range.start.seconds
+        return AudioTrackTiming(duration: duration, startOffset: start.isFinite && start > 0 ? start : 0)
+    }
+
+    private static func checkReadableFile(_ url: URL) throws {
+        let files = FileManager.default
+        var isDirectory: ObjCBool = false
+        guard files.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+            throw SmithError(
+                code: "file_not_found",
+                message: "Media file not found at \(url.path).",
+                exitCode: .notFound
+            )
+        }
+        guard url.isFileURL, !isDirectory.boolValue, files.isReadableFile(atPath: url.path) else {
+            throw unsupportedMedia(url)
+        }
     }
 
     private struct DecodedTiming: Sendable {

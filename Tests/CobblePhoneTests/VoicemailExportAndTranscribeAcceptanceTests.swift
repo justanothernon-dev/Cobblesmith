@@ -299,7 +299,6 @@ private extension VoicemailExportTranscribeTests {
         var env = ProcessInfo.processInfo.environment
         env.removeValue(forKey: "COBBLE_IN_PERMISSION_HOST")
         env.removeValue(forKey: "COBBLE_APP_BUNDLE")
-        env.removeValue(forKey: "COBBLE_ML_LISTENER_URL")
         env["COBBLE_BUILD_COMMIT"] = "voicemail-slice4-v1"
         env["TMPDIR"] = stageRoot.path
         let host = try await TestPermissionHost.start(executable: isolatedCobble, home: homeURL, environment: env)

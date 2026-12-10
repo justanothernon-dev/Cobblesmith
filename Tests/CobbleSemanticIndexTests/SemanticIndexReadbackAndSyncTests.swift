@@ -93,26 +93,33 @@ struct SemanticIndexReadbackAndSyncTests {
         }
     }
 
-    @Test("A v3 index with unknown text completeness keeps vectors and retries its existing records")
-    func existingIndexIsUpgradedInPlace() async throws {
+    @Test("A Schema v3 index is recreated as Schema v4 on the next sync and its records are read again")
+    func v3IndexIsRecreatedAsV4() async throws {
         try await Self.withIndex { url in
-            let document = SemanticSourceDocument(
-                domain: .memos, sourceID: "memo-1", updatedAt: Self.stamp, text: "Untitled Recording"
-            )
-            try await Self.seed([document], domain: .memos, at: url)
-            let database = try SmithSQLiteWritableDatabase(path: url.path)
-            let columns = try database.query("PRAGMA table_info(index_items)") { $0.string(at: 1) }
-            if columns.contains("text_complete") {
-                try database.execute("ALTER TABLE index_items DROP COLUMN text_complete")
-            }
-            #expect(try SemanticIndexDatabase.inspectStatus(at: url).totalVectors == 1)
-            let unknown = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: .memos, at: url)
-            #expect(unknown.isEmpty)
+            try SemanticIndexLexicalFTS5Tests.writeV3Index(at: url)
+            #expect(try SemanticIndexDatabase.readIndexedTextTimestamps(domain: .calendar, at: url).isEmpty)
 
             let probe = TextSource(domain: .memos, date: Self.date(Self.stamp))
             await probe.makeTextAvailable()
-            try await Self.sync(SearchHostSources(send: probe.send), domain: .memos, at: url)
-            #expect(try SemanticIndexDatabase.inspectStatus(at: url).totalVectors == 1)
+            let scopedError = await #expect(throws: SmithError.self) {
+                try await Self.sync(SearchHostSources(send: probe.send), domain: .memos, at: url)
+            }
+            #expect(scopedError?.code == "search_index_schema_mismatch")
+            #expect(try SemanticIndexDatabase.readMetaValue("schema_version", at: url) == "3")
+
+            let host = SearchHostSources(send: probe.send)
+            _ = try await SemanticIndexSyncService(
+                databaseURL: url,
+                planSlice: { domain in
+                    guard domain == .memos else { return SemanticSlicePlan(streamPages: { _ in }) }
+                    return try await host.planSlice(in: domain, indexURL: url, rebuildFirst: false)
+                },
+                embedTexts: Self.embed
+            ).sync(requestedDomains: nil, now: Date(timeIntervalSince1970: 1_780_000_000))
+            #expect(try SemanticIndexDatabase.readMetaValue("schema_version", at: url) == "4")
+            let status = try SemanticIndexDatabase.inspectStatus(at: url)
+            #expect(status.totalVectors == 1)
+            #expect(status.domainCounts == ["memos": 1])
             #expect(await probe.fullTextReads == 1)
         }
     }
@@ -250,6 +257,48 @@ struct SemanticIndexReadbackAndSyncTests {
 }
 
 extension SemanticIndexReadbackAndSyncTests {
+    @Test("A Reminders read with warnings upserts what it returned and prunes nothing", arguments: [false, true])
+    func partialRemindersReadNeverPrunes(partial: Bool) async throws {
+        try await Self.withIndex { url in
+            let seeded = ["rem-1", "rem-2"].map {
+                SemanticSourceDocument(domain: .reminders, sourceID: $0, updatedAt: Self.stamp, text: "Task \($0)")
+            }
+            try await Self.seed(seeded, domain: .reminders, at: url)
+            let source = SearchHostSources { _ in
+                var page: [String: JSONValue] = ["results": .array([.object([
+                    "id": .string("rem-1"), "title": .string("Renew passport"), "notes": .string("Bring photos")
+                ])])]
+                if partial { page["warnings"] = .array([.string("A Reminder List could not be read.")]) }
+                return try PermissionHostOneShotResult(exitCode: 0, stdout: JSONEncoder().encode(page))
+            }
+            let plan = try await source.planSlice(in: .reminders, indexURL: url, rebuildFirst: false)
+            #expect(plan.activeSourceIDs?() == (partial ? nil : ["rem-1"]))
+
+            try await Self.sync(source, domain: .reminders, at: url)
+            let indexed = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: .reminders, at: url)
+            #expect(Set(indexed.keys) == (partial ? ["rem-1", "rem-2"] : ["rem-1"]))
+            let rows = try SmithSQLiteDatabase.withSnapshot(at: url.path) { connection in
+                try connection.query("SELECT hex(content_hash) FROM index_items WHERE source_id = 'rem-1'") {
+                    $0.string(at: 0)
+                }
+            }
+            let reread = SearchHostSources.reminderDocuments(.object([
+                "id": .string("rem-1"), "title": .string("Renew passport"), "notes": .string("Bring photos")
+            ]))
+            let expected = reread.map { SyncPage.contentHash($0).map { String(format: "%02X", $0) }.joined() }
+            #expect(rows == expected)
+        }
+    }
+
+    @Test("The vector space prefix hash derives from the live prompt formatters and matches its pinned digest")
+    func prefixHashMatchesGoldenDigest() {
+        let document = SemanticVectorSpace.formatDocument(title: "<title-or-none>", text: "")
+        #expect(document == "title: <title-or-none> | text: ")
+        #expect(SemanticVectorSpace.formatQuery("") == "task: search result | query: ")
+        #expect(SemanticVectorSpace.prefixHash == "582d7d20474210fe")
+        #expect(SemanticVectorSpace.id(modelRevision: "rev") == "rev:768:582d7d20474210fe")
+    }
+
     @Test("Calendar sync reads two spans of at most four years, deduplicates, and keeps slices on a partial read",
           arguments: [nil, 0, 1] as [Int?])
     func calendarSyncSplitsIntoTwoReads(warningRead: Int?) async throws {
@@ -332,7 +381,6 @@ extension SemanticIndexReadbackAndSyncTests {
                     // Write the complete transcript straight to SQLite (bypassing the sync lock) to verify
                     // SyncPage.store's DB-level defense against overwriting complete text with a stale fallback.
                     let database = try SemanticIndexDatabase(url: url)
-                    try database.ensureTextCompletenessColumn()
                     let page = SyncPage(domain: .memos, account: nil, documents: [transcript])
                     _ = try page.beginWrite(in: database)
                     let embedded = try await Self.embed([transcript.canonicalPrefixedText])

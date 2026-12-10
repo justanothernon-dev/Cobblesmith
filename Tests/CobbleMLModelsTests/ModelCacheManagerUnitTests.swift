@@ -1,7 +1,9 @@
-import CobbleMLModels
+import CobbleMLRuntime
 import CryptoKit
+import Darwin
 import Foundation
 import SmithCore
+import SmithMLContract
 import Synchronization
 import Testing
 
@@ -33,6 +35,8 @@ struct ModelCacheManagerUnitTests {
         #expect(mini.modelDirectory(in: cacheRoot).path == "/cache/d3-coreml/\(mini.revision)/mini")
         #expect(mini.revisionDirectory(in: cacheRoot).path == "/cache/d3-coreml/\(mini.revision)")
         #expect(ModelCacheManager().cacheRoot.path.hasSuffix("/Library/Caches/Cobblesmith/models"))
+        #expect(ModelManifest.embeddingGemma2Audio.revision == EmbeddingGemma2MediaRevisions.audioRevision)
+        #expect(ModelManifest.embeddingGemma2Vision.revision == EmbeddingGemma2MediaRevisions.visionRevision)
     }
 
     @Test("Every pinned model has well-formed digests, whole source packages, and a revision prune keeps")
@@ -152,10 +156,10 @@ struct ModelCacheManagerUnitTests {
     }
 
     @Test("prune keeps revisions the pinned manifest uses and leaves files and links alone")
-    func pruneKeepsManifestRevisions() throws {
+    func pruneKeepsManifestRevisions() async throws {
         let fixture = try CacheFixture()
         defer { fixture.remove() }
-        #expect(try fixture.manager().prune() == ModelPruneReceipt(removedDirectories: [], freedBytes: 0))
+        #expect(try await fixture.manager().prune() == ModelPruneReceipt(removedDirectories: [], freedBytes: 0))
 
         let files = FileManager.default
         let pinned = ModelManifest.sigLIP2Base256.revisionDirectory(in: fixture.root)
@@ -172,7 +176,7 @@ struct ModelCacheManagerUnitTests {
         let note = fixture.root.appendingPathComponent("retired-model/notes.txt")
         try Data("keep".utf8).write(to: note)
 
-        let receipt = try fixture.manager().prune()
+        let receipt = try await fixture.manager().prune()
         #expect(receipt.removedDirectories.count == 1)
         #expect(receipt.removedDirectories.first?.hasSuffix("retired-model/1111111111111111111111111111111111111111")
             == true)
@@ -182,6 +186,80 @@ struct ModelCacheManagerUnitTests {
         #expect(files.fileExists(atPath: outside.appendingPathComponent("weights.bin").path))
         #expect(files.fileExists(atPath: note.path))
     }
+
+    @Test("S-12: all prepare entry points fail closed if the revision lock cannot be opened")
+    func prepareFailsClosedWhenLockCannotOpen() async throws {
+        let fixture = try CacheFixture()
+        defer { fixture.remove() }
+        let alias = try fixture.makeRootAlias()
+        let revision = fixture.bundle.revisionDirectory(in: fixture.root)
+        let lock = revisionLockURL(revision)
+        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: lock) }
+
+        let manager = fixture.manager(cacheRoot: alias)
+        let full = await #expect(throws: SmithError.self) {
+            _ = try await manager.modelDirectory(for: fixture.bundle)
+        }
+        let loose = await #expect(throws: SmithError.self) {
+            _ = try await manager.prepareLooseAssets(for: fixture.bundle)
+        }
+        let package = await #expect(throws: SmithError.self) {
+            try await manager.preparePackage("Synthetic.mlpackage", of: fixture.bundle)
+        }
+        #expect([full?.code, loose?.code, package?.code] == Array(repeating: "model_cache_locked", count: 3))
+        #expect(fixture.counts == [0, 0, 0])
+        #expect(!FileManager.default.fileExists(atPath: revision.path))
+    }
+
+    @Test("S-12: a contended later revision is locked through a cache alias and leaves all candidates untouched")
+    func pruneLocksAllCandidatesBeforeRemovingAny() async throws {
+        let fixture = try CacheFixture()
+        defer { fixture.remove() }
+        let files = FileManager.default
+        let alias = try fixture.makeRootAlias()
+        let candidates = ["first", "second"].map {
+            fixture.root.appendingPathComponent("models/retired/\($0)", isDirectory: true)
+        }
+        for revision in candidates {
+            try files.createDirectory(at: revision, withIntermediateDirectories: true)
+            try Data(revision.lastPathComponent.utf8).write(to: revision.appendingPathComponent("weights.bin"))
+        }
+        let manager = ModelCacheManager(cacheRoot: alias.appendingPathComponent("models"), bundles: [fixture.bundle])
+        let lock = revisionLockURL(candidates[1])
+        try files.createDirectory(at: lock.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let descriptor = open(lock.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        try #require(descriptor >= 0)
+        defer {
+            close(descriptor)
+            try? files.removeItem(at: lock)
+        }
+        try #require(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
+
+        let failure = await #expect(throws: SmithError.self) { _ = try await manager.prune() }
+        #expect(failure?.code == "model_cache_locked")
+        for revision in candidates {
+            #expect(try Data(contentsOf: revision.appendingPathComponent("weights.bin"))
+                == Data(revision.lastPathComponent.utf8))
+        }
+
+        try #require(flock(descriptor, LOCK_UN) == 0)
+        let receipt = try await manager.prune()
+        #expect(receipt.removedDirectories.map { URL(fileURLWithPath: $0).lastPathComponent }
+            == candidates.map(\.lastPathComponent))
+        #expect(candidates.allSatisfy { !files.fileExists(atPath: $0.path) })
+    }
+}
+
+func revisionLockURL(_ revision: URL) -> URL {
+    let canonical = revision.standardizedFileURL.resolvingSymlinksInPath()
+    let digest = SHA256.hash(data: Data(canonical.path.utf8))
+        .map { String(format: "%02x", $0) }.joined()
+    return canonical
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent(".cobble-ml-locks/\(digest).lock")
 }
 
 /// A temporary cache with one invented model, and counters for every download, compile, and verification.
@@ -194,12 +272,16 @@ private final class CacheFixture: Sendable {
     let verifications = LockedCounter()
     private let warmed = Mutex<[String]>([])
 
+    private var alias: URL {
+        root.deletingLastPathComponent().appendingPathComponent("alias-\(root.lastPathComponent)", isDirectory: true)
+    }
+
     var externalWarms: [String] { warmed.withLock { $0 } }
     /// Downloads, compiles, and verifications so far.
     var counts: [Int] { [downloads.value, compiles.value, verifications.value] }
 
     init() throws {
-        root = FileManager.default.temporaryDirectory
+        root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("cbl-cache-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let files = [
@@ -221,13 +303,21 @@ private final class CacheFixture: Sendable {
         )
     }
 
-    func remove() { try? FileManager.default.removeItem(at: root) }
+    func makeRootAlias() throws -> URL {
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root)
+        return alias
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: alias)
+        try? FileManager.default.removeItem(at: root)
+    }
 
     func manager(
-        ttsCompiled: Bool = false, downloader: ModelCacheManager.Downloader? = nil
+        cacheRoot: URL? = nil, ttsCompiled: Bool = false, downloader: ModelCacheManager.Downloader? = nil
     ) -> ModelCacheManager {
         ModelCacheManager(
-            cacheRoot: root,
+            cacheRoot: cacheRoot ?? root,
             bundles: [bundle],
             ttsCompiled: ttsCompiled,
             downloader: downloader ?? { [self] url in
@@ -243,6 +333,7 @@ private final class CacheFixture: Sendable {
                     package.deletingPathExtension().lastPathComponent + ".mlmodelc", isDirectory: true
                 )
                 try FileManager.default.createDirectory(at: compiled, withIntermediateDirectories: true)
+                try Data("compiled".utf8).write(to: compiled.appendingPathComponent("coremldata.bin"))
                 return compiled
             },
             verifier: { [self] _ in verifications.increment() },

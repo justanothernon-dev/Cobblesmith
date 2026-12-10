@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 @testable import SmithCore
-@testable import CobbleAudioRuntime
+@testable import CobbleMLRuntime
 @testable import SmithMLContract
 import SmithTestSupport
 import Testing

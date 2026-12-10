@@ -1,3 +1,4 @@
+import AsyncAlgorithms
 import Darwin
 import Foundation
 import SmithCore
@@ -16,14 +17,18 @@ public struct SemanticIndexSyncService: Sendable {
     public let databaseURL: URL
     public let planSlice: SlicePlanner
     public let embedTexts: BatchEmbedder
+    /// Loads the exact-word key; `nil` leaves exact-word matching off and stores no keyed tokens.
+    public let lexicalKey: SemanticLexicalKey.Provider?
 
     public init(
         databaseURL: URL = SemanticIndexDatabase.defaultURL(),
         fetchDocuments: @escaping SourceFetcher,
-        embedTexts: @escaping BatchEmbedder
+        embedTexts: @escaping BatchEmbedder,
+        lexicalKey: SemanticLexicalKey.Provider? = nil
     ) {
         self.databaseURL = databaseURL
         self.embedTexts = embedTexts
+        self.lexicalKey = lexicalKey
         self.planSlice = { domain in
             let fetched = try await fetchDocuments(domain)
             let active: Set<String>? = domain == .messages ? nil : Set(fetched.map(\.sourceID))
@@ -37,9 +42,11 @@ public struct SemanticIndexSyncService: Sendable {
 
     public init(
         databaseURL: URL = SemanticIndexDatabase.defaultURL(),
-        planSlice: @escaping SlicePlanner, embedTexts: @escaping BatchEmbedder
+        planSlice: @escaping SlicePlanner, embedTexts: @escaping BatchEmbedder,
+        lexicalKey: SemanticLexicalKey.Provider? = nil
     ) {
         self.databaseURL = databaseURL; self.planSlice = planSlice; self.embedTexts = embedTexts
+        self.lexicalKey = lexicalKey
     }
 
     public func sync(
@@ -55,11 +62,19 @@ public struct SemanticIndexSyncService: Sendable {
         )
         let processLock = try await SyncProcessLock.acquire(for: databaseURL)
         defer { processLock.release() }
-        let writer = try IndexWriter(url: databaseURL, allowSchemaReset: true)
+        try Task.checkCancellation()
+        let isScoped = requestedDomains != nil
+        let fullReset = rebuildFirst && !isScoped
+        // Resolve the key before any writer opens: a locked Keychain must leave a v3 or v4 index untouched.
+        let key = try Self.preflightLexicalKey(lexicalKey, indexURL: databaseURL, intentionalRebuild: fullReset)
+        try Self.guardScopedSchemaUpgrade(isScoped: isScoped, indexURL: databaseURL)
+        try Task.checkCancellation()
+        let writer = try IndexWriter(url: databaseURL, allowSchemaReset: !isScoped, lexicalKey: key)
         try await writer.pruneRetiredDomains()
         if rebuildFirst {
-            try await writer.resetSlices(slices, fullReset: requestedDomains == nil)
+            try await writer.resetSlices(slices, fullReset: fullReset)
         }
+        try await writer.stampLexicalKey()
         let stamp = SemanticIndexDatabase.timestamp(now)
         let canSkip = allowPermissionSkip ?? (requestedDomains == nil)
         var skippedWarnings: [String] = []
@@ -92,52 +107,106 @@ public struct SemanticIndexSyncService: Sendable {
         )
     }
 
+    /// Checks the key against the index's `lexical_key_check` without writing anything. First use and a full
+    /// `rebuild` may create the key; otherwise a missing or different key fails with rebuild remediation.
+    static func preflightLexicalKey(
+        _ provider: SemanticLexicalKey.Provider?, indexURL: URL, intentionalRebuild: Bool
+    ) throws -> SemanticLexicalKey? {
+        let version = try SemanticIndexDatabase.readMetaValue("schema_version", at: indexURL)
+        let stored = version == SemanticIndexDatabase.schemaVersion
+            ? try SemanticIndexDatabase.readMetaValue(SemanticIndexDatabase.lexicalKeyCheckMeta, at: indexURL)
+            : nil
+        guard let provider else {
+            if !intentionalRebuild, stored != nil { throw SemanticLexicalKey.mismatchError }
+            return nil
+        }
+        let stampsNewCheck = intentionalRebuild || stored == nil
+        guard let key = try provider(stampsNewCheck) else { throw SemanticLexicalKey.mismatchError }
+        if !stampsNewCheck, key.check != stored { throw SemanticLexicalKey.mismatchError }
+        return key
+    }
+
+    private static func guardScopedSchemaUpgrade(isScoped: Bool, indexURL: URL) throws {
+        guard isScoped, let stored = try SemanticIndexDatabase.readMetaValue("schema_version", at: indexURL),
+              stored != SemanticIndexDatabase.schemaVersion else { return }
+        throw SmithError(
+            code: "search_index_schema_mismatch",
+            message: "The Semantic Index uses schema \(stored); upgrading to schema "
+                + "\(SemanticIndexDatabase.schemaVersion) replaces all domains and cannot run scoped.",
+            exitCode: .usageError,
+            remediation: "Run cobble search index rebuild (add --include-media to restore audio/image coverage)."
+        )
+    }
+
     private func syncOneSlice(domain: SearchDomainKind, stamp: String, writer: IndexWriter) async throws {
         let plan = try await planSlice(domain)
-        try await streamPrefetched(plan: plan) { rawPage in
+        let failure = PrefetchFailure()
+        try await streamPrefetched(plan: plan, failure: failure) { rawPage in
             let page = SyncPage(domain: domain, account: nil, documents: rawPage)
-            try await embedChanged(in: page, writer: writer)
-            try await writer.finishPage(page, replaceWindowStart: plan.replaceWindowStart)
+            try await embedChanged(in: page, writer: writer, failure: failure)
+            try await writer.finishPage(page, replaceWindowStart: plan.replaceWindowStart, failure: failure)
         }
-        try await writer.finishSlice(domain: domain, plan: plan, stamp: stamp)
+        // Reached only when every page committed, so an incomplete slice never publishes cursors or prunes.
+        try await writer.finishSlice(domain: domain, plan: plan, stamp: stamp, failure: failure)
     }
 
     /// Runs `plan.streamPages` one page ahead of `consume` so source reads overlap Neural Engine embedding.
+    /// Either side's failure cancels the other; pages already committed stay committed.
     private func streamPrefetched(
         plan: SemanticSlicePlan,
-        consume: ([SemanticSourceDocument]) async throws -> Void
+        failure: PrefetchFailure,
+        consume: @escaping @Sendable ([SemanticSourceDocument]) async throws -> Void
     ) async throws {
-        let channel = PagePrefetchChannel()
+        let channel = AsyncThrowingChannel<[SemanticSourceDocument], any Error>()
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
                 do {
-                    try await plan.streamPages { rawPage in try await channel.send(rawPage) }
-                    await channel.finish()
+                    try await plan.streamPages { rawPage in
+                        try failure.check()
+                        await channel.send(rawPage)
+                        try failure.check()
+                        try Task.checkCancellation()
+                    }
+                    channel.finish()
                 } catch {
-                    await channel.fail(error)
+                    failure.record(error)
+                    channel.fail(error)
+                    throw error
+                }
+            }
+            group.addTask {
+                do {
+                    for try await rawPage in channel.buffer(policy: .bounded(1)) {
+                        try failure.check()
+                        try Task.checkCancellation()
+                        try await consume(rawPage)
+                    }
+                    try failure.check()
+                    try Task.checkCancellation()
+                } catch {
+                    failure.record(error)
+                    channel.finish()
+                    throw error
                 }
             }
             do {
-                while let rawPage = try await channel.next() {
-                    try await consume(rawPage)
-                }
-                try await group.waitForAll()
+                while try await group.next() != nil {}
             } catch {
-                await channel.cancel()
                 group.cancelAll()
-                _ = try? await group.next()
                 throw error
             }
         }
     }
 
-    private func embedChanged(in page: SyncPage, writer: IndexWriter) async throws {
+    private func embedChanged(in page: SyncPage, writer: IndexWriter, failure: PrefetchFailure) async throws {
         guard !page.documents.isEmpty else { return }
-        let pending = try await writer.beginPage(page)
+        let pending = try await writer.beginPage(page, failure: failure)
         var start = 0
         while start < pending.count {
             let chunk = Array(pending[start..<min(start + Self.embeddingBatchSize, pending.count)])
             start += chunk.count
+            try failure.check()
+            try Task.checkCancellation()
             let batch = try await embedTexts(chunk.map(\.canonicalPrefixedText))
             guard batch.vectors.count == chunk.count,
                   batch.vectors.allSatisfy({ $0.count == SemanticVectorSpace.dimension }) else {
@@ -149,7 +218,7 @@ public struct SemanticIndexSyncService: Sendable {
                     retrySafe: true
                 )
             }
-            try await writer.store(chunk, batch: batch)
+            try await writer.store(chunk, batch: batch, failure: failure)
         }
     }
 
@@ -162,14 +231,27 @@ public struct SemanticIndexSyncService: Sendable {
 /// Holds one open `SemanticIndexDatabase` handle (with cached prepared statements and WAL) across a `sync()` run.
 private actor IndexWriter {
     private let database: SemanticIndexDatabase
-    init(url: URL, allowSchemaReset: Bool) throws {
+    private let lexicalKey: SemanticLexicalKey?
+
+    init(url: URL, allowSchemaReset: Bool, lexicalKey: SemanticLexicalKey?) throws {
         database = try SemanticIndexDatabase(url: url, allowSchemaReset: allowSchemaReset)
-        try database.ensureTextCompletenessColumn()
+        self.lexicalKey = lexicalKey
     }
 
-    func pruneRetiredDomains() throws { try database.pruneRetiredDomains() }
+    /// Records which key the keyed tokens are built with, after any v3 recreation or full rebuild.
+    func stampLexicalKey() throws {
+        try Task.checkCancellation()
+        guard let lexicalKey else { return }
+        try database.setMeta(SemanticIndexDatabase.lexicalKeyCheckMeta, lexicalKey.check)
+    }
+
+    func pruneRetiredDomains() throws {
+        try Task.checkCancellation()
+        try database.pruneRetiredDomains()
+    }
 
     func resetSlices(_ slices: [SemanticIndexScopeSlice], fullReset: Bool) throws {
+        try Task.checkCancellation()
         if fullReset {
             try database.rebuild()
         } else {
@@ -178,18 +260,26 @@ private actor IndexWriter {
         }
     }
 
-    func beginPage(_ page: SyncPage) throws -> [SemanticSourceDocument] {
-        try page.beginWrite(in: database)
+    func beginPage(_ page: SyncPage, failure: PrefetchFailure) throws -> [SemanticSourceDocument] {
+        try failure.check(); try Task.checkCancellation()
+        return try page.beginWrite(in: database)
     }
-    func store(_ chunk: [SemanticSourceDocument], batch: EmbeddedTextBatch) throws {
-        try SyncPage.store(chunk, batch: batch, in: database)
+    func store(_ chunk: [SemanticSourceDocument], batch: EmbeddedTextBatch, failure: PrefetchFailure) throws {
+        try failure.check(); try Task.checkCancellation()
+        try SyncPage.store(chunk, batch: batch, in: database, lexicalKey: lexicalKey)
     }
 
-    func finishPage(_ page: SyncPage, replaceWindowStart: SemanticSlicePlan.ReplacementStart?) throws {
+    func finishPage(
+        _ page: SyncPage, replaceWindowStart: SemanticSlicePlan.ReplacementStart?, failure: PrefetchFailure
+    ) throws {
+        try failure.check(); try Task.checkCancellation()
         try page.finishWrite(in: database, replaceWindowStart: replaceWindowStart)
     }
 
-    func finishSlice(domain: SearchDomainKind, plan: SemanticSlicePlan, stamp: String) throws {
+    func finishSlice(
+        domain: SearchDomainKind, plan: SemanticSlicePlan, stamp: String, failure: PrefetchFailure
+    ) throws {
+        try failure.check(); try Task.checkCancellation()
         let scope = SemanticMediaCandidate.defaultAccountScope
         if let activeIDs = plan.activeSourceIDs?() {
             try SyncPage.removeDisappearedSources(domain: domain, account: nil, activeIDs: activeIDs, in: database)
@@ -208,75 +298,25 @@ private actor IndexWriter {
         try database.setMeta("synced_at:\(domain.rawValue)", stamp)
     }
 
-    func markSynced(_ stamp: String) throws { try database.setMeta("synced_at", stamp) }
+    func markSynced(_ stamp: String) throws {
+        try Task.checkCancellation()
+        try database.setMeta("synced_at", stamp)
+    }
     func checkpoint() throws { try database.checkpointWAL() }
 }
 
-/// Single-slot async handoff so the producer fetches page `N + 1` while the consumer embeds page `N`.
-private actor PagePrefetchChannel {
-    private var buffered: [SemanticSourceDocument]?
-    private var terminal: Result<Void, any Error>?
-    private var cancelled = false
-    private var waitingSender: CheckedContinuation<Void, any Error>?
-    private var waitingReceiver: CheckedContinuation<[SemanticSourceDocument]?, any Error>?
+/// The first failure of either prefetch side. The consumer checks it before it embeds or commits each page, so a
+/// failed source read never publishes a buffered page; the producer checks it around each send.
+final class PrefetchFailure: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failure: (any Error)?
 
-    func send(_ page: [SemanticSourceDocument]) async throws {
-        if cancelled { throw CancellationError() }
-        while buffered != nil && !cancelled {
-            try await withCheckedThrowingContinuation { waitingSender = $0 }
-        }
-        if cancelled { throw CancellationError() }
-        if let receiver = waitingReceiver {
-            waitingReceiver = nil
-            receiver.resume(returning: page)
-            return
-        }
-        buffered = page
+    func record(_ error: any Error) {
+        lock.withLock { if failure == nil { failure = error } }
     }
 
-    func next() async throws -> [SemanticSourceDocument]? {
-        if cancelled { return nil }
-        if let page = buffered {
-            buffered = nil
-            defer { waitingSender?.resume(); waitingSender = nil }
-            return page
-        }
-        if let terminal {
-            if case let .failure(error) = terminal { throw error }
-            return nil
-        }
-        return try await withCheckedThrowingContinuation { waitingReceiver = $0 }
-    }
-
-    func finish() {
-        guard terminal == nil else { return }
-        terminal = .success(())
-        if let receiver = waitingReceiver {
-            waitingReceiver = nil
-            if let page = buffered {
-                buffered = nil
-                receiver.resume(returning: page)
-            } else {
-                receiver.resume(returning: nil)
-            }
-        }
-    }
-
-    func fail(_ error: any Error) {
-        guard terminal == nil else { return }
-        buffered = nil
-        terminal = .failure(error)
-        defer { waitingReceiver = nil }
-        waitingReceiver?.resume(throwing: error)
-    }
-
-    func cancel() {
-        cancelled = true
-        buffered = nil
-        waitingSender?.resume(throwing: CancellationError())
-        waitingSender = nil
-        waitingReceiver?.resume(returning: nil)
-        waitingReceiver = nil
+    func check() throws {
+        if let failure = lock.withLock({ failure }) { throw failure }
     }
 }
 

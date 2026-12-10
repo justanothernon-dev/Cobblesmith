@@ -1,5 +1,5 @@
 import AVFoundation
-import CobbleAudioRuntime
+import CobbleMLRuntime
 import Foundation
 import SmithCore
 import SmithMLContract
@@ -40,6 +40,7 @@ struct SpeechSynthesisTests {
             let failure = error as? SmithError
             return failure?.code == "capability_not_built" && failure?.exitCode == .usageError
                 && failure?.payload.remediation?.hasSuffix("--traits MLAudioTTS") == true
+                && failure?.payload.remediation?.contains("--model apple") == true
         }
         await #expect { try await AudioModelWarmer.warm(.tts, offline: true) } throws: { error in
             (error as? SmithError)?.code == "capability_not_built"
@@ -48,7 +49,7 @@ struct SpeechSynthesisTests {
     }
     #endif
 
-    @Test("WAV output carries the sample rate and length, and Opus refuses a rate it cannot encode")
+    @Test("WAV output carries the sample rate and length, and Opus resamples a rate it cannot encode")
     func encoderHeaderAndRates() throws {
         let pcm = SynthesizedPCM(samples: [0, 2, -2, .nan], sampleRate: 22_050)
         let wav = try AudioFormatEncoder.encode(pcm, format: " WAV ")
@@ -58,9 +59,7 @@ struct SpeechSynthesisTests {
         #expect(bytes[24..<28] == [0x22, 0x56, 0x00, 0x00])
         #expect(bytes[40..<44] == [8, 0, 0, 0])
         #expect(bytes[44...] == [0x00, 0x00, 0xFF, 0x7F, 0x01, 0x80, 0x00, 0x00])
-        #expect { try AudioFormatEncoder.encode(pcm, format: "opus") } throws: { error in
-            (error as? SmithError)?.code == "audio_encoding_failed"
-        }
+        #expect(try AudioFormatEncoder.encode(pcm, format: "opus").data.prefix(4) == Data("caff".utf8))
     }
 
     @Test("Opus CAF output carries no padding and still reads back with every frame")
@@ -102,12 +101,12 @@ struct SpeechSynthesisTests {
         try Data("From a file.".utf8).write(to: script)
         let fromFile = try SpeakContractOptions.parse([
             "--text-file", "script.txt", "--out", "reply.caf", "--format", "wav", "--model", "kokoro-v3",
-            "--kokoro-folded", "--offline"
+            "--offline"
         ])
         let fileRequest = try fromFile.request(resolvePath: resolve)
         #expect(fileRequest.text == "From a file.")
         #expect(fileRequest.format == .wav && fileRequest.model == .kokoroV3)
-        #expect(fileRequest.kokoroFolded && fileRequest.offline)
+        #expect(fileRequest.offline)
         #expect(fromFile.forwardedArguments(resolvePath: resolve).contains(script.path))
 
         #expect(throws: (any Error).self) { try SpeakContractOptions.parse(["--out", "reply.wav"]) }
@@ -121,13 +120,15 @@ struct SpeechSynthesisTests {
         #expect { try blank.request(resolvePath: resolve) } throws: { ($0 as? SmithError)?.code == "empty_input" }
     }
 
-    @Test("ml.kokoroFoldedGenerator turns the folded generator on from the config file")
-    func kokoroFoldedSetting() throws {
-        let configured = try JSONDecoder().decode(
-            SmithConfig.self, from: Data(#"{"ml":{"kokoroFoldedGenerator":true}}"#.utf8)
-        )
-        #expect(SpeechSettings.kokoroFoldedGenerator(config: configured))
-        #expect(!SpeechSettings.kokoroFoldedGenerator(config: .default))
+    @Test("A config file that still sets the retired ml.kokoroFoldedGenerator key loads without error")
+    func retiredKokoroSettingIsIgnored() throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("config.json")
+        try Data(#"{"ml":{"kokoroFoldedGenerator":true,"listenerIdleTimeout":"1m"}}"#.utf8).write(to: url)
+        let config = try SmithConfigLoader.load(from: url)
+        struct Settings: Decodable { let listenerIdleTimeout: String }
+        #expect(config.domainConfig(Settings.self, for: "ml")?.listenerIdleTimeout == "1m")
     }
 
     @Test("Spoken audio is written to --out with a receipt, and protected containers are refused")

@@ -65,6 +65,14 @@ public struct MediaIngestionService: Sendable {
     public let batchSize: Int
     public let stageBatch: BatchStager
     public let embedMediaBatch: MediaBatchEmbedder
+    /// The pinned encoder revision of each modality, folded into its media digest.
+    public let encoderRevisions: [SemanticMediaModality: String]
+
+    /// The shipped audio and vision encoder revisions.
+    public static let pinnedEncoderRevisions: [SemanticMediaModality: String] = [
+        .audio: EmbeddingGemma2MediaRevisions.audioRevision,
+        .image: EmbeddingGemma2MediaRevisions.visionRevision
+    ]
 
     /// The temporary root each batch's `0700` staging directory is created under.
     public let temporaryRoot: URL
@@ -73,10 +81,12 @@ public struct MediaIngestionService: Sendable {
         databaseURL: URL = SemanticIndexDatabase.defaultURL(),
         batchSize: Int = MediaIngestionService.defaultBatchSize,
         temporaryRoot: URL = FileManager.default.temporaryDirectory,
+        encoderRevisions: [SemanticMediaModality: String] = MediaIngestionService.pinnedEncoderRevisions,
         stageBatch: @escaping BatchStager,
         embedMediaBatch: @escaping MediaBatchEmbedder
     ) {
         self.databaseURL = databaseURL
+        self.encoderRevisions = encoderRevisions
         self.batchSize = min(max(1, batchSize), Self.defaultBatchSize)
         self.temporaryRoot = temporaryRoot
         self.stageBatch = stageBatch
@@ -93,7 +103,7 @@ public struct MediaIngestionService: Sendable {
     ) async throws -> Int {
         let processLock = try await SyncProcessLock.acquire(for: databaseURL)
         defer { processLock.release() }
-        let pending = try withDatabase { try Self.pending(candidates, in: $0) }
+        let pending = try withDatabase { try pending(candidates, in: $0) }
         var stored = 0
         for modality in [SemanticMediaModality.audio, .image] {
             let items = pending.filter { $0.modality == modality }
@@ -110,9 +120,11 @@ public struct MediaIngestionService: Sendable {
         return stored
     }
 
-    /// The raw SHA-256 digest of a media fingerprint; neither the media nor its fingerprint is stored.
-    static func mediaHash(_ candidate: SemanticMediaCandidate) -> Data {
-        Data(SHA256.hash(data: Data(candidate.fingerprint.utf8)))
+    /// The raw SHA-256 digest of a media fingerprint and its modality's encoder revision, so a revision bump
+    /// re-embeds only that modality. Neither the media nor its fingerprint is stored.
+    func mediaHash(_ candidate: SemanticMediaCandidate) -> Data {
+        let revision = encoderRevisions[candidate.modality] ?? ""
+        return Data(SHA256.hash(data: Data("\(revision)\u{0}\(candidate.fingerprint)".utf8)))
     }
 
     private func ingest(_ chunk: [SemanticMediaCandidate], modality: SemanticMediaModality) async throws -> Int {
@@ -132,7 +144,7 @@ public struct MediaIngestionService: Sendable {
                 retrySafe: true
             )
         }
-        try withDatabase { try Self.store(staged.map(\.candidate), batch: batch, in: $0) }
+        try withDatabase { try store(staged.map(\.candidate), batch: batch, in: $0) }
         return staged.count
     }
 
@@ -156,28 +168,34 @@ public struct MediaIngestionService: Sendable {
         }
     }
 
-    /// Candidates that are new, changed, or have no media vector in the index's active vector space.
-    private static func pending(
+    /// Candidates that are new, changed, or have no media vector in the index's active vector space. Reads only
+    /// the candidates' own digests, in batches of 200 keys.
+    private func pending(
         _ candidates: [SemanticMediaCandidate], in database: SemanticIndexDatabase
     ) throws -> [SemanticMediaCandidate] {
         let activeSpace = try database.meta("vector_space_id") ?? ""
-        var current: [String: Data] = [:]
-        _ = try database.query(
-            "SELECT i.item_key, i.media_hash FROM index_items i JOIN index_vectors v ON v.item_key = i.item_key "
-                + "AND v.vector_space_id = ? AND v.modality = 'media'",
-            [.text(activeSpace)]
-        ) { row in
-            if let key = row.string(at: 0) { current[key] = row.data(at: 1) }
-        }
         var seen: Set<String> = []
-        return candidates.filter { candidate in
-            seen.insert(candidate.itemKey).inserted && current[candidate.itemKey] != mediaHash(candidate)
+        let unique = candidates.filter { seen.insert($0.itemKey).inserted }
+        var current: [String: Data] = [:]
+        var start = 0
+        while start < unique.count {
+            let keys = unique[start..<min(start + 200, unique.count)].map(\.itemKey)
+            start += keys.count
+            _ = try database.query(
+                "SELECT i.item_key, i.media_hash FROM index_items i JOIN index_vectors v "
+                    + "ON v.item_key = i.item_key AND v.vector_space_id = ? AND v.modality = 'media' "
+                    + "WHERE i.item_key IN (\(SemanticIndexScope.placeholders(keys.count)))",
+                [.text(activeSpace)] + keys.map(SmithSQLiteValue.text)
+            ) { row in
+                if let key = row.string(at: 0) { current[key] = row.data(at: 1) }
+            }
         }
+        return unique.filter { current[$0.itemKey] != mediaHash($0) }
     }
 
     /// Writes one embedded batch in a single transaction. An item that already has a text vector keeps its text
     /// `content_hash`; a media-only item takes the media digest as its `content_hash`.
-    private static func store(
+    private func store(
         _ items: [SemanticMediaCandidate], batch: EmbeddedTextBatch, in database: SemanticIndexDatabase
     ) throws {
         let space = SemanticVectorSpace.id(modelRevision: batch.modelID)
@@ -214,6 +232,6 @@ public struct MediaIngestionService: Sendable {
     }
 
     private func withDatabase<T>(_ body: (SemanticIndexDatabase) throws -> T) throws -> T {
-        try body(SemanticIndexDatabase(url: databaseURL))
+        try body(SemanticIndexDatabase(url: databaseURL, allowSchemaReset: false))
     }
 }

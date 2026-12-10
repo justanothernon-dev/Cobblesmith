@@ -21,6 +21,7 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
     private let terminate: @Sendable () async -> Void
     private let lock = NSLock()
     private var lines: Lines
+    private var shutdownRequested = false
     private var activeDirectory: URL?
 
     private init(writer: StandardInputWriter, lines: Lines, terminate: @escaping @Sendable () async -> Void) {
@@ -37,11 +38,14 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
         let teardown = [TeardownStep.gracefulShutDown(allowedDurationToNextStep: terminateGrace)]
         var options = PlatformOptions()
         options.teardownSequence = teardown
+        let watchdog = LockBox<Task<Void, Never>?>(nil)
+        let teardownFlag = LockBox(false)
+        defer { watchdog.withLock { $0?.cancel() } }
         let finished = try await launchFailureTranslated(executableURL) {
             try await Subprocess.run(
                 .path(FilePath(executableURL.path)), arguments: Arguments(arguments), platformOptions: options,
                 input: .inputWriter, output: .sequence, error: .currentStandardError
-            ) { execution -> Result<Value, any Error> in
+            ) { execution -> Result<RunOutcome<Value>, any Error> in
                 let pid = execution.processIdentifier.value
                 let child = PhotosScoreStreamChild(
                     writer: execution.standardInputWriter,
@@ -57,24 +61,54 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
                     kill(pid, SIGKILL)
                     child.removeActiveDirectory()
                 }
-                defer {
-                    SmithSignalCleanup.unregister(token)
-                    signal(SIGPIPE, previousPipeHandler)
-                }
+                defer { SmithSignalCleanup.unregister(token); signal(SIGPIPE, previousPipeHandler) }
                 do {
                     let value = try await body(child)
-                    _ = await child.closeAndDrain()
-                    return .success(value)
+                    let remaining = await child.closeAndDrain(watchdog: watchdog, teardownFlag: teardownFlag)
+                    let failure = ChildFailure(stdout: Data(remaining.joined(separator: "\n").utf8))
+                    return .success(RunOutcome(value: value, failure: failure))
                 } catch {
+                    teardownFlag.withLock { $0 = true }
                     await child.terminate()
                     return .failure(error)
                 }
             }
         }
+        watchdog.withLock { $0?.cancel() }
+        return try Self.resolveFinished(
+            finished.closureResult, status: finished.terminationStatus, teardownRequested: teardownFlag.withLock { $0 }
+        )
+    }
+
+    private static func resolveFinished<Value: Sendable>(
+        _ result: Result<RunOutcome<Value>, any Error>, status: TerminationStatus, teardownRequested: Bool
+    ) throws -> Value {
         do {
-            return try finished.closureResult.get()
+            let outcome = try result.get()
+            switch status {
+            case .exited(0): return outcome.value
+            case .exited: throw outcome.failure
+            case .signaled(let sig) where teardownRequested && (sig == SIGTERM || sig == SIGKILL): return outcome.value
+            default: throw outcome.failure
+            }
         } catch let failure as ChildFailure {
-            throw failure.reported(status: finished.terminationStatus)
+            throw failure.reported(status: status)
+        }
+    }
+
+    private struct RunOutcome<Value: Sendable>: Sendable {
+        let value: Value
+        let failure: ChildFailure
+    }
+
+    private final class LockBox<Value>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Value
+        init(_ value: Value) { self.value = value }
+        func withLock<Result>(_ body: (inout Value) -> Result) -> Result {
+            lock.lock()
+            defer { lock.unlock() }
+            return body(&value)
         }
     }
 
@@ -86,8 +120,16 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
     /// Sends one batch and returns its Label Scores, or throws what the child printed instead.
     func score(_ request: PhotosScoreRequest) async throws -> [PhotoLabelScoreItem] {
         let line = try JSONEncoder().encode(request) + Data("\n".utf8)
-        let wrote = (try? await writer.write(Array(line))) != nil
-        let reply = wrote ? await nextLine() : nil
+        let reply: String? = try await AsyncTimeout.withTimeout(
+            after: .seconds(120),
+            timeoutError: SmithError(code: "ml_runtime_timeout", message: "Timed out waiting for photo Label Scores.",
+                                     exitCode: .runtimeOrUncertainFailure),
+            onCancel: {},
+            operation: {
+                guard (try? await self.writer.write(Array(line))) != nil else { return nil }
+                return await self.nextLine()
+            }
+        )
         if let reply, let decoded = try? JSONDecoder().decode(PhotosScoreBatchReply.self, from: Data(reply.utf8)) {
             return decoded.results
         }
@@ -102,21 +144,26 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
         return try? await iterator.next()
     }
 
-    /// Closes the child's stdin and reads its remaining stdout until it exits, terminating it if that
-    /// takes longer than `completionGrace`.
-    private func closeAndDrain() async -> [String] {
+    /// Closes the child's stdin and drains remaining stdout, arming a watchdog that stays alive until the
+    /// enclosing `Subprocess.run` exits so a child that closes stdout without exiting is still terminated.
+    private func closeAndDrain(
+        watchdog: LockBox<Task<Void, Never>?>? = nil, teardownFlag: LockBox<Bool>? = nil
+    ) async -> [String] {
         try? await writer.finish()
         let terminate = terminate
-        return await withTaskGroup(of: Void.self) { group in
-            group.addTask {
-                guard (try? await Task.sleep(for: Self.completionGrace)) != nil else { return }
-                await terminate()
-            }
-            var rest: [String] = []
-            while let line = await nextLine() { rest.append(line) }
-            group.cancelAll()
-            return rest
+        let timer = Task {
+            guard (try? await Task.sleep(for: Self.completionGrace)) != nil else { return }
+            self.lock.withLock { self.shutdownRequested = true }
+            teardownFlag?.withLock { $0 = true }
+            await terminate()
         }
+        if let watchdog {
+            watchdog.withLock { $0 = timer }
+        }
+        var rest: [String] = []
+        while let line = await nextLine() { rest.append(line) }
+        if watchdog == nil { timer.cancel() }
+        return rest
     }
 
     private func removeActiveDirectory() {

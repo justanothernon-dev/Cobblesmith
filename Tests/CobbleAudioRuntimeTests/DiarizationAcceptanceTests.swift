@@ -1,12 +1,47 @@
+import FluidAudio
 import Foundation
 import SmithCore
-import CobbleAudioRuntime
+@testable import CobbleMLRuntime
 import SmithMLContract
 import SmithTestSupport
+import Synchronization
 import Testing
 
 @Suite("Diarization Acceptance")
 struct DiarizationAcceptanceTests {
+    @Test(.enabled(if: AudioRuntimeCapabilities.cachedModels().contains(Repo.nemotron3Diarization.folderName)))
+    func streamedNemotronMatchesCompleteAndResetsAfterCancellation() async throws {
+        let fixtures = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-diarization-parity")
+        defer { try? FileManager.default.removeItem(at: fixtures) }
+        let input = fixtures.appendingPathComponent("stream.wav")
+        try AudioFixtureBuilder.writeSineWAV(to: input, durationSeconds: 34.321, sampleRate: 16_000, channels: 1)
+        let samples = try AudioConverter(sampleRate: 16_000).resampleAudioFile(input)
+        let diarizer = try await StreamedDiarizer.load(offline: true)
+        let complete = try await AudioModelLoader.shared.load(offline: true, modelName: "Nemotron 3") {
+            let models = try await Nemotron3Models.loadFromHuggingFace(config: .offline)
+            return try Nemotron3Diarizer(config: .offline, models: models).processComplete(samples)
+        }
+        let slices = Mutex(0)
+        let cancelled = Task {
+            try await diarizer.diarize(samples: samples) {
+                let checks = slices.withLock { count in
+                    count += 1
+                    return count
+                }
+                if checks == 33 { withUnsafeCurrentTask { $0?.cancel() } }
+                try Task.checkCancellation()
+            }
+        }
+        await #expect(throws: CancellationError.self) { _ = try await cancelled.value }
+        #expect(slices.withLock { $0 } == 33)
+
+        let streamed = try await diarizer.diarize(samples: samples)
+        #expect(streamed.frameCount == complete.frameCount)
+        #expect(streamed.probabilities.count == complete.probabilities.count)
+        let maxProbDiff = zip(streamed.probabilities, complete.probabilities).map { abs($0 - $1) }.max()
+        #expect(maxProbDiff == 0)
+    }
+
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

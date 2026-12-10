@@ -1,11 +1,21 @@
 import Foundation
-import CobbleAudioRuntime
+@testable import CobbleMLRuntime
 import SmithMLContract
 import SmithTestSupport
 import Testing
 
 @Suite("Diarization Unit")
 struct DiarizationUnitTests {
+    @Test func untimedDiarizedTextProducesOneUnlabeledCue() {
+        let output = FluidAudioTranscriptionEngine.diarizedOutput(
+            text: "A speaker without word timings.", duration: 1.75, words: [],
+            diarization: .init(probabilities: [0.95, 0.05], frameCount: 1, numSpeakers: 2)
+        )
+        #expect(output.words.isEmpty)
+        #expect(output.segments == [TranscriptSegment(start: 0, end: 1.75, text: output.text)])
+        #expect(output.segments.first?.speaker == nil)
+    }
+
     @Test func emptyWordsProduceNoCues() {
         let aligned = align([], frames: [[0.9, 0]])
         #expect(aligned.words.isEmpty)

@@ -1,5 +1,5 @@
 import ArgumentParser
-import CobbleMLModels
+import CobbleMLRuntime
 import Darwin
 import Foundation
 import os
@@ -26,8 +26,8 @@ struct EmbedML: MLCommand {
 
     func rendered() async throws -> PermissionHostOneShotResult {
         let request = try text.isEmpty ? Self.requestFromStandardInput() : EmbedRequest(texts: text).validated()
-        let logger = MLRuntimeLog.logger("embed")
-        let signposter = MLRuntimeLog.signposter("embed")
+        let logger = CobbleMLRuntime.logger("embed")
+        let signposter = CobbleMLRuntime.signposter("embed")
         let interval = signposter.beginInterval("embed")
         defer { signposter.endInterval("embed", interval) }
         logger.info("Embedding \(request.texts.count, privacy: .public) text(s)")

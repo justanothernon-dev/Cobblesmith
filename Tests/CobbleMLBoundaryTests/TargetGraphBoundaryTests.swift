@@ -20,16 +20,12 @@ struct TargetGraphBoundaryTests {
         "CobbleSemanticIndex",
         "SmithMLContract",
         "cobble-ml",
-        "CobbleMLModels",
-        "CobbleAudioRuntime",
-        "CobbleModelListener"
+        "CobbleMLRuntime"
     ]
 
     private static let forbiddenDependencies: Set<String> = [
         "FluidAudio",
-        "CobbleMLModels",
-        "CobbleAudioRuntime",
-        "CobbleModelListener",
+        "CobbleMLRuntime",
         "Hummingbird",
         "HummingbirdCore",
         "MultipartKit",
@@ -108,6 +104,28 @@ struct TargetGraphBoundaryTests {
         #expect(combinedGuidance.contains("cobble-ml"))
     }
 
+    @Test func retiredListenerAndSpeechSettingsHaveNoLiveReferences() throws {
+        let negativeContractTests = [
+            "MLPruningAcceptanceLockTests.swift", "PackagingAndSkillAcceptanceTests.swift",
+            "TargetGraphBoundaryTests.swift"
+        ]
+        let retired = ["COBBLE_ML_LISTENER_URL", "127.0.0.1:30000", "--kokoro-folded", "kokoroFolded"]
+        for directory in ["Sources", "Tests"] {
+            let root = TestCLI.repoRoot.appendingPathComponent(directory)
+            let files = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+            for case let url as URL in files where url.pathExtension == "swift" {
+                if directory == "Tests", negativeContractTests.contains(url.lastPathComponent) { continue }
+                var source = try String(contentsOf: url, encoding: .utf8)
+                if url.lastPathComponent == "SpeechSynthesisTests.swift" {
+                    source = source.replacingOccurrences(of: "kokoroFoldedGenerator", with: "")
+                }
+                for name in retired {
+                    #expect(!source.contains(name), "Retired setting in \(url.lastPathComponent): \(name)")
+                }
+            }
+        }
+    }
+
     private static func loadPackageTargets() async throws -> [String: [String: Any]] {
         let describeRun = try await TestPackageInspection.shared.packageDescribeJSON()
         #expect(describeRun.exitCode == 0, "swift package describe failed: \(describeRun.stderr)")
@@ -130,6 +148,7 @@ struct TargetGraphBoundaryTests {
                 || line.contains("NIOCore")
                 || line.contains("NIOPosix")
                 || line.contains("Hummingbird")
+                || line.contains("MLAudioTTS")
         }
     }
 

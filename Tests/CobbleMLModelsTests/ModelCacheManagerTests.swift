@@ -1,7 +1,8 @@
-import CobbleMLModels
+import CobbleMLRuntime
 import CryptoKit
 import Foundation
 import SmithCore
+import SmithMLContract
 import Synchronization
 import Testing
 
@@ -51,7 +52,7 @@ struct ModelCacheManagerTests {
         try FileManager.default.createDirectory(at: staleDir, withIntermediateDirectories: true)
         try Data(repeating: 0xAB, count: 4_096).write(to: staleDir.appendingPathComponent("old.bin"))
 
-        let pruneReceipt = try manager.prune()
+        let pruneReceipt = try await manager.prune()
         #expect(pruneReceipt.removedDirectories.contains(where: { $0.contains("0000000000000000") }))
         #expect(pruneReceipt.freedBytes >= 4_096)
         #expect(!FileManager.default.fileExists(atPath: staleDir.path))
@@ -102,6 +103,45 @@ struct ModelCacheManagerTests {
             .appendingPathComponent(syntheticBundle.descriptor.revision, isDirectory: true)
             .appendingPathComponent("SyntheticEmbed.mlpackage", isDirectory: true)
         #expect(FileManager.default.fileExists(atPath: sourcePackageDir.path))
+    }
+
+    @Test("S-12: warm downloads a shared vision weight once across three source packages")
+    func sharedVisionWeightDownloadsOncePerPrepare() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-shared-weights-\(UUID().uuidString)", isDirectory: true)
+        let files = FileManager.default
+        defer { try? files.removeItem(at: root) }
+        let weights = Data("identical vision weights".utf8)
+        let checksum = SHA256.hash(data: weights).map { String(format: "%02x", $0) }.joined()
+        let packages = ["vision_P320.mlpackage", "vision_P1536.mlpackage", "vision_P3072.mlpackage"]
+        let weightPath = "Data/com.apple.CoreML/weights/weight.bin"
+        let bundle = ModelBundleDescriptor(
+            id: "synthetic-vision", family: .d3Mini, repository: "example/d3", repoSlug: "d3",
+            revision: "fixture-revision", remoteSubdirectory: "mini", mlpackages: packages,
+            assets: packages.map { ModelAssetDescriptor(relativePath: "\($0)/\(weightPath)", sha256: checksum) }
+        )
+        let downloads = LockedBox<[URL]>([])
+        let manager = ModelCacheManager(
+            cacheRoot: root, bundles: [bundle],
+            downloader: { url in
+                downloads.withLock { $0.append(url) }
+                return weights
+            },
+            compiler: { source, staging in
+                #expect(try Data(contentsOf: source.appendingPathComponent(weightPath)) == weights)
+                let compiled = staging.appendingPathComponent("Vision.mlmodelc", isDirectory: true)
+                try FileManager.default.createDirectory(at: compiled, withIntermediateDirectories: true)
+                return compiled
+            },
+            verifier: { _ in }
+        )
+
+        _ = try await manager.warm(families: [.d3Mini])
+
+        #expect(downloads.value.count == 1)
+        let directory = bundle.modelDirectory(in: root)
+        #expect(try files.contentsOfDirectory(atPath: directory.path).sorted()
+            == packages.map(ModelBundleDescriptor.compiledName(forPackage:)).sorted())
     }
 
     @Test("S-06: Four parallel 32-text cold embedding requests coalesce into a single model load")

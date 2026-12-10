@@ -23,7 +23,8 @@ struct SyncPage {
     }
 
     static func contentHash(_ document: SemanticSourceDocument) -> Data {
-        Data(SHA256.hash(data: Data(document.canonicalPrefixedText.utf8)))
+        let titleTag = document.title.map { "1:\($0.utf8.count):\($0)" } ?? "0"
+        return Data(SHA256.hash(data: Data("\(titleTag)\u{0}\(document.canonicalPrefixedText)".utf8)))
     }
 
     func beginWrite(in database: SemanticIndexDatabase) throws -> [SemanticSourceDocument] {
@@ -64,8 +65,11 @@ struct SyncPage {
         return candidates.filter { current[$0.itemKey] != Self.contentHash($0) }
     }
 
+    /// Publishes each document's text vector and replaces its keyed-token postings in one transaction, so an
+    /// edited item stops matching its old words. A `nil` key (exact-word matching off) only clears postings.
     static func store(
-        _ chunk: [SemanticSourceDocument], batch: EmbeddedTextBatch, in database: SemanticIndexDatabase
+        _ chunk: [SemanticSourceDocument], batch: EmbeddedTextBatch, in database: SemanticIndexDatabase,
+        lexicalKey: SemanticLexicalKey? = nil
     ) throws {
         let space = SemanticVectorSpace.id(modelRevision: batch.modelID)
         try database.transaction {
@@ -83,13 +87,17 @@ struct SyncPage {
                     + "ON CONFLICT(item_key) DO UPDATE SET chunk_id = excluded.chunk_id, "
                     + "span_start = excluded.span_start, span_end = excluded.span_end, "
                     + "updated_at = excluded.updated_at, content_hash = excluded.content_hash, "
-                    + "text_complete = excluded.text_complete"
-                try database.run(sql, [
+                    + "text_complete = excluded.text_complete RETURNING id"
+                let itemIDs = try database.integers(sql, [
                     .text(doc.itemKey), .text(doc.domain.rawValue), .text(doc.accountScope), .text(doc.sourceID),
                     .text(doc.chunkID), doc.spanStart.map(SmithSQLiteValue.integer) ?? .null,
                     doc.spanEnd.map(SmithSQLiteValue.integer) ?? .null, .integer(doc.updatedAt),
                     .blob(contentHash(doc)), .integer(doc.textComplete && !doc.domain.tracksTextCompletion ? 1 : 0)
                 ])
+                if let itemID = itemIDs.first {
+                    let tokens = lexicalKey.map { $0.tokens(in: lexicalText(doc)) } ?? []
+                    try database.replaceLexicalPostings(itemID: itemID, tokens: tokens)
+                }
                 let delSQL = "DELETE FROM index_vectors WHERE item_key = ? AND modality = 'text'"
                 try database.run(delSQL, [.text(doc.itemKey)])
                 try database.run(
@@ -98,6 +106,11 @@ struct SyncPage {
                 )
             }
         }
+    }
+
+    /// The words an item is found by: its title and its text, the same plaintext its vector embeds.
+    static func lexicalText(_ document: SemanticSourceDocument) -> String {
+        [document.title ?? "", document.text].joined(separator: "\n")
     }
 
     func finishWrite(
@@ -194,6 +207,11 @@ struct SyncPage {
     }
 
     private static func deleteTextModality(itemKey: String, in database: SemanticIndexDatabase) throws {
+        // A media item keeps its row (so the delete trigger never fires) but loses the text's postings.
+        try database.run(
+            "DELETE FROM index_lexical_fts WHERE rowid = (SELECT id FROM index_items WHERE item_key = ?)",
+            [.text(itemKey)]
+        )
         try database.run("DELETE FROM index_vectors WHERE item_key = ? AND modality = 'text'", [.text(itemKey)])
         try database.run("DELETE FROM index_items WHERE item_key = ? AND media_hash IS NULL", [.text(itemKey)])
         try database.run(

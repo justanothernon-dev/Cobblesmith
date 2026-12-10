@@ -4,6 +4,8 @@ import Foundation
 import SmithCore
 
 public enum SpeechModelID: String, Codable, Sendable, CaseIterable, ExpressibleByArgument {
+    /// A macOS system voice, spoken inside `cobble` with no download.
+    case apple
     case phonon31m
     case kokoroV3 = "kokoro-v3"
 
@@ -12,7 +14,7 @@ public enum SpeechModelID: String, Codable, Sendable, CaseIterable, ExpressibleB
     /// The voice the model speaks with when the caller names none.
     public var defaultVoice: String {
         switch self {
-        case .phonon31m: "default"
+        case .apple, .phonon31m: "default"
         case .kokoroV3: "af_heart"
         }
     }
@@ -76,7 +78,6 @@ public struct SpeakRequest: Sendable, Equatable {
     public let model: SpeechModelID
     public let voice: String?
     public let format: SpeechAudioContainerFormat
-    public let kokoroFolded: Bool
     public let offline: Bool
     public let outputURL: URL
 
@@ -85,7 +86,6 @@ public struct SpeakRequest: Sendable, Equatable {
         model: SpeechModelID = .standard,
         voice: String? = nil,
         format: SpeechAudioContainerFormat = .wav,
-        kokoroFolded: Bool = false,
         offline: Bool = false,
         outputURL: URL
     ) {
@@ -93,7 +93,6 @@ public struct SpeakRequest: Sendable, Equatable {
         self.model = model
         self.voice = voice
         self.format = format
-        self.kokoroFolded = kokoroFolded
         self.offline = offline
         self.outputURL = outputURL
     }
@@ -110,17 +109,14 @@ public struct SpeakContractOptions: ParsableArguments {
     @Option(help: "Audio file to write. Audio never goes to stdout.")
     public var out: String
 
-    @Option(help: "Speech model: phonon31m or kokoro-v3.")
+    @Option(help: "Speech model: phonon31m, kokoro-v3, or apple (a built-in macOS voice).")
     public var model: SpeechModelID = .standard
 
-    @Option(help: "Voice ID. Defaults to the model's own voice.")
+    @Option(help: "Voice ID, or a macOS voice name with --model apple. Defaults to the model's own voice.")
     public var voice: String?
 
     @Option(help: "Audio container: wav (16-bit PCM) or caf (Opus). Defaults to caf for a .caf path, else wav.")
     public var format: SpeechAudioContainerFormat?
-
-    @Flag(help: "Use Kokoro's folded all-ANE generator when this build has it.")
-    public var kokoroFolded = false
 
     @Flag(help: "Use only models already on disk and disable downloads.")
     public var offline = false
@@ -148,7 +144,7 @@ public struct SpeakContractOptions: ParsableArguments {
         let inferred: SpeechAudioContainerFormat = outputURL.pathExtension.lowercased() == "caf" ? .caf : .wav
         return SpeakRequest(
             text: spoken, model: model, voice: voice, format: format ?? inferred,
-            kokoroFolded: kokoroFolded, offline: offline, outputURL: outputURL
+            offline: offline, outputURL: outputURL
         )
     }
 
@@ -157,20 +153,10 @@ public struct SpeakContractOptions: ParsableArguments {
         var arguments = ["--out", resolvePath(out), "--model", model.rawValue]
         if let voice { arguments += ["--voice", voice] }
         if let format { arguments += ["--format", format.rawValue] }
-        if kokoroFolded { arguments.append("--kokoro-folded") }
         if offline { arguments.append("--offline") }
         if let textFile { arguments += ["--text-file", resolvePath(textFile)] }
         if let text { arguments += ["--", text] }
         return arguments
-    }
-}
-
-/// The `ml` settings in `~/.config/cobble/config.json` that speech synthesis reads.
-public enum SpeechSettings {
-    /// `ml.kokoroFoldedGenerator`: ask for Kokoro's folded generator without passing `--kokoro-folded`.
-    public static func kokoroFoldedGenerator(config: SmithConfig) -> Bool {
-        struct Settings: Decodable { let kokoroFoldedGenerator: Bool? }
-        return config.domainConfig(Settings.self, for: "ml")?.kokoroFoldedGenerator ?? false
     }
 }
 

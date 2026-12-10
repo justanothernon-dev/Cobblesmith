@@ -41,11 +41,10 @@ struct Transcribe: CobbleCommand {
         }
         guard engine == .fluid, let memo else { return route }
         route.callerHandoff = { call in
-            let bridge = try await MLBridge.verified()
             let reply = try await call.send(["memos", "stage", "--", memo], .concurrent)
             guard reply.exitCode == SmithExitCode.success.rawValue else { return reply }
             let staged = try Self.stagedMemo(fromHostReply: reply.stdout)
-            return try await transcribe(staged, through: bridge, callerCwd: call.callerCwd)
+            return try await transcribe(staged, callerCwd: call.callerCwd)
         }
         return route
     }
@@ -54,6 +53,10 @@ struct Transcribe: CobbleCommand {
         let inputs = [!files.isEmpty, memo != nil, voicemail != nil]
         guard inputs.filter({ $0 }).count == 1 else {
             throw ValidationError("Choose exactly one input: files, --memo <id-or-title>, or --voicemail <uuid>.")
+        }
+        // Checked here so no route reaches FluidAudio with a language it would ignore.
+        if engine == .fluid, contract.language != nil {
+            throw ValidationError("--language needs --engine apple.")
         }
     }
 
@@ -88,10 +91,9 @@ struct Transcribe: CobbleCommand {
                     try await MLBridge.verified().forward(arguments)
                 }.transcribe(.files(files.map { URL(fileURLWithPath: $0) }), options: transcriptionOptions(cwd: cwd))
             }
-            let bridge = try await MLBridge.verified()
             // `--direct`: this process reads the Voice Memos library itself, so it stages the audio too.
             let staged = try await VoiceMemoStagingService(store: LiveTSRPVoiceMemosStore()).stage(matching: memo)
-            return try await transcribe(staged, through: bridge, callerCwd: cwd)
+            return try await transcribe(staged, callerCwd: cwd)
         }
     }
 
@@ -103,15 +105,14 @@ struct Transcribe: CobbleCommand {
             throw SmithError.directNotAllowed(domainId: "voicemail")
         }
         guard VoicemailService.isValidID(id) else { throw PhoneErrors.invalidVoicemailID(id) }
-        let bridge = engine == .fluid ? try await MLBridge.verified() : nil
         return try await call.lease(["voicemail", "stage", "--", id]) { line in
             let staged: StagedVoicemail = try Self.stagedRecording(
                 from: Data(line.utf8), errorCode: "voicemail_stage_failed", name: "Voicemail"
             )
             return try await withStagedVoicemail(staged) { url, source, root in
-                if let bridge {
+                if engine == .fluid {
                     return try await forwardResolved(
-                        url, source: source, protectedRoots: [root], through: bridge, callerCwd: call.callerCwd
+                        url, source: source, protectedRoots: [root], callerCwd: call.callerCwd
                     )
                 }
                 let service = TranscriptionService(engine: AppleSpeechTranscriptionEngine())
@@ -144,7 +145,7 @@ struct Transcribe: CobbleCommand {
     /// Hands a staged Voice Memo to the Model Listener or `cobble-ml` and removes the staging directory
     /// whether or not it succeeds.
     private func transcribe(
-        _ staged: StagedVoiceMemo, through bridge: MLBridge, callerCwd: String
+        _ staged: StagedVoiceMemo, callerCwd: String
     ) async throws -> PermissionHostOneShotResult {
         defer { Self.removeStagingDirectory(staged.tempDir) }
         let library = LiveTSRPVoiceMemosStore().recordingsDirectory
@@ -152,13 +153,13 @@ struct Transcribe: CobbleCommand {
             URL(fileURLWithPath: staged.stagedPath),
             source: TranscriptionSourceLabel(memoId: staged.memo.id, title: staged.memo.title),
             protectedRoots: library.map { [$0] } ?? [],
-            through: bridge, callerCwd: callerCwd
+            callerCwd: callerCwd
         )
     }
 
     private func forwardResolved(
         _ url: URL, source: TranscriptionSourceLabel, protectedRoots: [URL],
-        through bridge: MLBridge, callerCwd: String
+        callerCwd: String
     ) async throws -> PermissionHostOneShotResult {
         var sourceArguments = [String]()
         if let memoId = source.memoId { sourceArguments += ["--memo-id", memoId] }
@@ -166,7 +167,8 @@ struct Transcribe: CobbleCommand {
         if let voicemailId = source.voicemailId { sourceArguments += ["--voicemail-id", voicemailId] }
         let roots = protectedRoots.flatMap { ["--protected-root", $0.path] }
         let forwarded = mlArguments(callerCwd: callerCwd) + sourceArguments + roots + ["--", url.path]
-        return try await MLBridge.transcriptionTransport { try await bridge.forward(forwarded) }.transcribe(
+        let transport = MLBridge.transcriptionTransport { try await MLBridge.verified().forward(forwarded) }
+        return try await transport.transcribe(
             .resolved(url, source: source, protectedRoots: protectedRoots),
             options: transcriptionOptions(cwd: callerCwd)
         )

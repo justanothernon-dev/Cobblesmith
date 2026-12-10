@@ -17,6 +17,7 @@ public struct ClassifyBatchResultItem: Codable, Sendable, Equatable {
 
     public let id: String?
     public let kind: ClassifySchemaKind?
+    public let engine: ClassifyEngineKind?
     public let winner: String?
     public let probability: Double?
     public let probabilities: [String: Double]?
@@ -27,6 +28,7 @@ public struct ClassifyBatchResultItem: Codable, Sendable, Equatable {
     public init(id: String?, result: ClassifyResult) {
         self.id = id
         kind = result.kind
+        engine = result.engine
         winner = result.winner
         probability = result.probability
         probabilities = result.probabilities
@@ -38,6 +40,7 @@ public struct ClassifyBatchResultItem: Codable, Sendable, Equatable {
     public init(id: String?, error: any Error) {
         self.id = id
         kind = nil
+        engine = nil
         winner = nil
         probability = nil
         probabilities = nil
@@ -186,33 +189,83 @@ public enum ClassifyBatchInput {
     }
 }
 
-/// One item encoded for the loopback listener. File paths are resolved only in the calling process.
-enum ListenerClassifyInput {
-    static let maxRequestBytes = 12 * 1_024 * 1_024
-    static let maxImages = 16
-
-    static func encode(
-        _ item: ClassifyBatchItem, id: String?, relativeTo cwd: String, offline: Bool = false
-    ) throws -> Data {
-        var fields: [String: JSONValue] = ["text": .string(item.text), "schema": .string(item.options.kind.rawValue)]
-        fields["id"] = id.map(JSONValue.string)
-        fields["question"] = item.question.map(JSONValue.string)
-        if offline { fields["offline"] = .bool(true) }
-        let options = item.options.options
-        if options.contains(where: { $0.description != nil }) {
-            fields["options"] = .object(Dictionary(uniqueKeysWithValues: options.map {
-                ($0.key, .string($0.description ?? ""))
+package extension ListenerClassifyItemRequest {
+    func options() throws -> ClassifyOptionSet {
+        let encoded: Data?
+        if let optionDescriptions {
+            guard Set(optionDescriptions.keys).isSubset(of: Set(optionKeys)), kind != .score else {
+                throw ModelListenerXPC.invalidMessage
+            }
+            encoded = try JSONEncoder().encode(Dictionary(uniqueKeysWithValues: Set(optionKeys).map {
+                ($0, optionDescriptions[$0] ?? "")
             }))
-        } else if item.options.kind != .noul {
-            fields["options"] = .array(options.map { .string($0.key) })
+        } else {
+            encoded = kind == .noul ? nil : try JSONEncoder().encode(optionKeys)
         }
-        if let path = item.imagePath {
-            let url = URL(fileURLWithPath: SmithPaths.resolvePath(path, relativeTo: cwd))
-            fields["imageBase64"] = .string(try readImage(at: url).base64EncodedString())
+        let result = try ClassifyOptionSet.parse(encoded.flatMap { String(data: $0, encoding: .utf8) }, kind: kind)
+        guard result.optionKeys == optionKeys else { throw ModelListenerXPC.invalidMessage }
+        return result
+    }
+}
+
+extension ModelListenerXPCClient {
+    /// Carries already-completed chunk results when a later chunk falls back pre-admission, so callers only
+    /// execute remaining items one-shot instead of repeating completed chunks.
+    package struct PartialClassifyFallback: Error {
+        package let completed: [Int: ClassifyBatchResultItem]
+    }
+
+    package func classify(
+        _ lines: [ClassifyBatchLine], relativeTo cwd: String, offline: Bool, singleItem: Bool = false
+    ) async throws -> [ClassifyBatchResultItem] {
+        var results = [ClassifyBatchResultItem?](repeating: nil, count: lines.count)
+        var chunk = ClassifyChunk(offline: offline)
+        func flush(_ chunk: ClassifyChunk) async throws {
+            guard !chunk.items.isEmpty else { return }
+            let input = ListenerClassifyRequest(
+                items: chunk.items, offline: offline, singleItem: singleItem ? true : nil
+            )
+            do {
+                let (answers, _) = try await request(.classify, input,
+                                                     images: chunk.images, as: [ClassifyBatchResultItem].self)
+                guard answers.count == chunk.indices.count else { throw ModelListenerXPC.invalidMessage }
+                for (index, answer) in zip(chunk.indices, answers) { results[index] = answer }
+            } catch is Fallback {
+                let completed = Dictionary(uniqueKeysWithValues: results.enumerated().compactMap { idx, item in
+                    item.map { (idx, $0) }
+                })
+                if completed.isEmpty { throw Fallback() }
+                throw PartialClassifyFallback(completed: completed)
+            }
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        return try encoder.encode(fields)
+        for (index, line) in lines.enumerated() {
+            let item: ClassifyBatchItem
+            let image: Data?
+            do {
+                item = try line.item.get()
+                image = try item.imagePath.map {
+                    try Self.readImage(at: URL(fileURLWithPath: SmithPaths.resolvePath($0, relativeTo: cwd)))
+                }
+            } catch let error as SmithError where error.code == "protected_input_path" {
+                if singleItem { throw error }
+                results[index] = .init(id: line.id, error: error)
+                continue
+            } catch {
+                if singleItem { throw error }
+                results[index] = .init(id: line.id, error: error)
+                continue
+            }
+            if try !chunk.append(item, id: line.id, index: index, image: image) {
+                try await flush(chunk)
+                chunk = ClassifyChunk(offline: offline)
+                if try !chunk.append(item, id: line.id, index: index, image: image) {
+                    if singleItem { throw Self.tooLarge }
+                    results[index] = .init(id: line.id, error: Self.tooLarge)
+                }
+            }
+        }
+        try await flush(chunk)
+        return results.compactMap { $0 }
     }
 
     static var tooLarge: SmithError {
@@ -220,14 +273,34 @@ enum ListenerClassifyInput {
                    exitCode: .usageError)
     }
 
+    package static let inputPathPolicy = SmithPathSafetyErrorPolicy(
+        invalidPath: { SmithError(code: "invalid_input_path", message: $0, exitCode: .usageError) },
+        protectedPath: {
+            SmithError(
+                code: "protected_input_path", message: $0, exitCode: .permissionOrGuardBlocked,
+                remediation: "Stage media outside protected Apple containers before passing it to the Model Listener."
+            )
+        }
+    )
+
+    package static func validateOpenDescriptor(_ descriptor: Int32, fallbackURL: URL) throws {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let resolvedURL: URL = fcntl(descriptor, F_GETPATH, &buffer) == 0
+            ? URL(fileURLWithPath: String(cString: buffer))
+            : fallbackURL
+        try SmithPathSafety.validateDestinationURL(resolvedURL, context: .init(policy: inputPathPolicy))
+    }
+
     private static func readImage(at url: URL) throws -> Data {
-        let limit = maxRequestBytes / 4 * 3
+        try SmithPathSafety.validateDestinationURL(url, context: .init(policy: inputPathPolicy))
+        let limit = ModelListenerXPC.maxClassifyBatchBytes
         let unreadable = SmithError(code: "image_unreadable", message: "Could not read an image at \(url.path).",
                                     exitCode: .usageError)
         let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw unreadable }
         let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? file.close() }
+        try validateOpenDescriptor(descriptor, fallbackURL: url)
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw unreadable }
         guard info.st_size <= limit else { throw tooLarge }
@@ -238,28 +311,37 @@ enum ListenerClassifyInput {
     }
 }
 
-/// Accumulates already-encoded items so the limit counts JSON and base64 exactly, without re-encoding images.
-struct ListenerClassifyChunk {
-    private var body: Data
-    private(set) var indices: [Int] = []
-    private var images = 0
+private struct ClassifyChunk {
+    let offline: Bool
+    var items = [ListenerClassifyItemRequest]()
+    var images = [Data]()
+    var indices = [Int]()
+    var imageBytes = 0
+    var jsonBytes: Int
 
     init(offline: Bool) {
-        body = Data((offline ? #"{"offline":true,"items":["# : #"{"items":["#).utf8)
+        self.offline = offline
+        jsonBytes = offline ? #"{"items":[],"offline":true}"#.utf8.count : #"{"items":[],"offline":false}"#.utf8.count
     }
 
-    func fits(bytes: Int, image: Bool) -> Bool {
-        let separator = indices.isEmpty ? 0 : 1
-        return body.count + separator + bytes + 2 <= ListenerClassifyInput.maxRequestBytes
-            && (!image || images < ListenerClassifyInput.maxImages)
-    }
-
-    mutating func append(_ encoded: Data, at index: Int, image: Bool) {
-        if !indices.isEmpty { body.append(0x2C) }
-        body.append(encoded)
+    mutating func append(_ item: ClassifyBatchItem, id: String?, index: Int, image: Data?) throws -> Bool {
+        let descriptions = item.options.options.compactMap { option in option.description.map { (option.key, $0) } }
+        let wire = ListenerClassifyItemRequest(
+            id: id, kind: item.options.kind, optionKeys: item.options.optionKeys,
+            optionDescriptions: descriptions.isEmpty ? nil : Dictionary(uniqueKeysWithValues: descriptions),
+            question: item.question, text: item.text, imageIndex: image.map { _ in images.count }
+        )
+        let bytes = try JSONEncoder().encode(wire).count + (items.isEmpty ? 0 : 1)
+        guard items.count < ClassifyBatchInput.maxItems, jsonBytes + bytes <= ModelListenerXPC.maxJSONBytes,
+              image == nil || images.count < ModelListenerXPC.maxClassifyBatchImages,
+              imageBytes + (image?.count ?? 0) <= ModelListenerXPC.maxClassifyBatchBytes else { return false }
+        if let image {
+            imageBytes += image.count
+            images.append(image)
+        }
+        items.append(wire)
         indices.append(index)
-        if image { images += 1 }
+        jsonBytes += bytes
+        return true
     }
-
-    var payload: Data { body + Data("]}".utf8) }
 }

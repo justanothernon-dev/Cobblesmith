@@ -9,24 +9,33 @@ public enum ClassifySchemaKind: String, Codable, Sendable, CaseIterable, Express
     case score
 }
 
-/// One classification answer: the probability of every option, the top option, and the bucket that ran it.
+/// Which model answers: Decision 3.0 mini through `cobble-ml`, or the built-in Apple model inside `cobble`.
+public enum ClassifyEngineKind: String, Codable, Sendable, CaseIterable, ExpressibleByArgument {
+    case d3, apple // swiftlint:disable:this identifier_name
+}
+
+/// One classification answer. Decision 3.0 mini reports the probability of every option and the bucket that
+/// ran it; the Apple model names only the winner.
 public struct ClassifyResult: Codable, Sendable, Equatable {
     public let kind: ClassifySchemaKind
+    public let engine: ClassifyEngineKind?
     public let winner: String?
     public let probability: Double?
-    public let probabilities: [String: Double]
-    public let bucket: String
-    public let modelRevision: String
+    public let probabilities: [String: Double]?
+    public let bucket: String?
+    public let modelRevision: String?
 
     public init(
         kind: ClassifySchemaKind,
+        engine: ClassifyEngineKind? = nil,
         winner: String? = nil,
         probability: Double? = nil,
-        probabilities: [String: Double],
-        bucket: String,
-        modelRevision: String
+        probabilities: [String: Double]? = nil,
+        bucket: String? = nil,
+        modelRevision: String? = nil
     ) {
         self.kind = kind
+        self.engine = engine
         self.winner = winner
         self.probability = probability
         self.probabilities = probabilities

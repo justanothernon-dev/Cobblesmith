@@ -3,15 +3,16 @@ import SmithCore
 import SmithMLContract
 import SmithSQLite
 
-/// Three-table zero-plaintext SQLite store (`index_meta`, `index_items`, `index_vectors`) at `0600` mode.
-/// Long records can store multiple slice rows (`chunk_id`, `span_start`, `span_end`) sharing one `source_id`.
+/// Zero-plaintext SQLite store (`index_meta`, `index_items`, `index_vectors`, keyed-token `index_lexical_fts`) at
+/// `0600` mode. Long records can store multiple slice rows (`chunk_id`, `span_start`, `span_end`) per `source_id`.
 public final class SemanticIndexDatabase {
-    public static let schemaVersion = "3"
+    public static let schemaVersion = "4"
+    /// `index_meta` key holding `SemanticLexicalKey.check` for the key the FTS5 tokens were built with.
+    public static let lexicalKeyCheckMeta = "lexical_key_check"
     public static let defaultStaleAfterHours = 24
     public static let defaultAutoSyncAfterMinutes = 15
 
     public let url: URL
-    public var sqlObserver: ((String, [SmithSQLiteValue]) -> Void)?
     private let database: SmithSQLiteWritableDatabase
 
     public static func defaultURL(home: URL = SmithPaths.homeDirectoryURL()) -> URL {
@@ -74,12 +75,12 @@ public final class SemanticIndexDatabase {
         }
     }
 
-    /// Passive list of domains already initialized in the v3 index so unscoped auto-sync refreshes only active domains.
+    /// Passive list of domains already initialized in the index so unscoped auto-sync refreshes only active domains.
     public static func syncedDomains(at url: URL = defaultURL()) throws -> [SearchDomainKind] {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         return try translating {
             try SmithSQLiteDatabase.withSnapshot(at: url.path) { connection in
-                guard try isInitializedV3(connection) else { return [] }
+                guard try isInitialized(connection) else { return [] }
                 var present = Set(try connection.query("SELECT DISTINCT domain FROM index_items") {
                     $0.string(at: 0)
                 }.compactMap { $0 })
@@ -93,7 +94,7 @@ public final class SemanticIndexDatabase {
         }
     }
 
-    /// Returns `true` only when an initialized v3 index exists on disk and any slice in `domains` has not
+    /// Returns `true` only when an initialized index exists on disk and any slice in `domains` has not
     /// been synced within `maxAgeMinutes`. Returns `false` when no index exists yet so `search_index_not_ready` fires.
     public static func needsAutoSync(
         domains: [SearchDomainKind],
@@ -104,7 +105,7 @@ public final class SemanticIndexDatabase {
         guard maxAgeMinutes > 0, FileManager.default.fileExists(atPath: url.path) else { return false }
         return try translating {
             try SmithSQLiteDatabase.withSnapshot(at: url.path) { connection in
-                guard try isInitializedV3(connection) else { return false }
+                guard try isInitialized(connection) else { return false }
                 var meta: [String: String] = [:]
                 _ = try connection.query(
                     "SELECT key, value FROM index_meta WHERE key = 'synced_at' OR key LIKE 'synced_at:%'"
@@ -202,20 +203,17 @@ extension SemanticIndexDatabase {
     }
 
     func run(_ sql: String, _ bindings: [SmithSQLiteValue] = []) throws {
-        sqlObserver?(sql, bindings)
         try Self.translating { try database.run(sql, bindings) }
     }
 
     func integers(_ sql: String, _ bindings: [SmithSQLiteValue] = []) throws -> [Int64] {
-        sqlObserver?(sql, bindings)
-        return try Self.translating { try database.integers(sql, bindings) }
+        try Self.translating { try database.integers(sql, bindings) }
     }
 
     func query<T>(
         _ sql: String, _ bindings: [SmithSQLiteValue] = [], map: (SmithSQLiteRow) throws -> T
     ) throws -> [T] {
-        sqlObserver?(sql, bindings)
-        return try Self.translating { try database.query(sql, bindings: bindings, map: map) }
+        try Self.translating { try database.query(sql, bindings: bindings, map: map) }
     }
 
     func transaction<T>(_ body: () throws -> T) throws -> T {
@@ -234,7 +232,18 @@ extension SemanticIndexDatabase {
         )
     }
 
-    /// Removes one slice row; its vectors go with it through the foreign key.
+    /// Replaces one item's keyed-token postings by its stable `id` (an empty list only clears them) inside the
+    /// caller's text-publishing transaction.
+    func replaceLexicalPostings(itemID: Int64, tokens: [String]) throws {
+        try run("DELETE FROM index_lexical_fts WHERE rowid = ?", [.integer(itemID)])
+        guard !tokens.isEmpty else { return }
+        try run(
+            "INSERT INTO index_lexical_fts (rowid, tokens) VALUES (?, ?)",
+            [.integer(itemID), .text(tokens.joined(separator: " "))]
+        )
+    }
+
+    /// Removes one slice row; its vectors and keyed-token postings go with it.
     func deleteItem(_ itemKey: String) throws {
         try run("DELETE FROM index_items WHERE item_key = ?", [.text(itemKey)])
     }
@@ -281,16 +290,15 @@ extension SemanticIndexDatabase {
 // MARK: - Schema and error translation
 
 extension SemanticIndexDatabase {
-    private static let textCompletenessColumn = "text_complete INTEGER NOT NULL DEFAULT 0"
-
     private static let connectionPragmas = "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;"
 
     private static let schema = """
     CREATE TABLE IF NOT EXISTS index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS index_items (
-        item_key TEXT PRIMARY KEY, domain TEXT NOT NULL, account_scope TEXT NOT NULL,
+        id INTEGER PRIMARY KEY, item_key TEXT UNIQUE NOT NULL, domain TEXT NOT NULL, account_scope TEXT NOT NULL,
         source_id TEXT NOT NULL, chunk_id TEXT NOT NULL DEFAULT '', span_start INTEGER, span_end INTEGER,
-        updated_at INTEGER NOT NULL, content_hash BLOB NOT NULL, media_hash BLOB, \(textCompletenessColumn)
+        updated_at INTEGER NOT NULL, content_hash BLOB NOT NULL, media_hash BLOB,
+        text_complete INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_index_items_domain_account ON index_items(domain, account_scope);
     CREATE INDEX IF NOT EXISTS idx_index_items_domain_source ON index_items(domain, account_scope, source_id);
@@ -299,24 +307,19 @@ extension SemanticIndexDatabase {
         vector_space_id TEXT NOT NULL, modality TEXT NOT NULL DEFAULT 'text', vec_768 BLOB NOT NULL,
         PRIMARY KEY (item_key, vector_space_id, modality)
     );
+    CREATE VIRTUAL TABLE IF NOT EXISTS index_lexical_fts USING fts5(
+        tokens, content = '', contentless_delete = 1, detail = none, tokenize = 'ascii'
+    );
+    CREATE TRIGGER IF NOT EXISTS trg_index_items_delete_fts AFTER DELETE ON index_items BEGIN
+        DELETE FROM index_lexical_fts WHERE rowid = old.id;
+    END;
     """
-
-    /// Add a marker for older v3 rows when a sync opens its writer.
-    func ensureTextCompletenessColumn() throws {
-        try transaction {
-            let sql = "SELECT 1 FROM pragma_table_info('index_items') WHERE name = 'text_complete'"
-            let present = try query(sql) { _ in true }
-            if present.isEmpty {
-                try run("ALTER TABLE index_items ADD COLUMN \(Self.textCompletenessColumn)")
-            }
-        }
-    }
 
     private func recreate() throws {
         try database.transaction {
             try database.execute(
-                "DROP TABLE IF EXISTS index_vectors; DROP TABLE IF EXISTS index_items; "
-                    + "DROP TABLE IF EXISTS index_meta;"
+                "DROP TABLE IF EXISTS index_lexical_fts; DROP TABLE IF EXISTS index_vectors; "
+                    + "DROP TABLE IF EXISTS index_items; DROP TABLE IF EXISTS index_meta;"
             )
             try database.execute(Self.schema)
             try stampSchemaVersion()
@@ -330,7 +333,7 @@ extension SemanticIndexDatabase {
         )
     }
 
-    private static func isInitializedV3(_ connection: SmithSQLiteConnection) throws -> Bool {
+    private static func isInitialized(_ connection: SmithSQLiteConnection) throws -> Bool {
         guard try connection.tables().isSuperset(of: ["index_meta", "index_items", "index_vectors"]) else {
             return false
         }
@@ -365,9 +368,8 @@ extension SemanticIndexDatabase {
             return true
         }
         let formatter = ISO8601DateFormatter()
-        let dated = sliceKeys.compactMap { key -> (String, Date)? in
-            guard let raw = meta[key], let parsed = formatter.date(from: raw) else { return nil }
-            return (raw, parsed)
+        let dated = sliceKeys.compactMap { key in
+            meta[key].flatMap { raw in formatter.date(from: raw).map { (raw, $0) } }
         }
         if let oldest = dated.min(by: { $0.1 < $1.1 }) { return oldest.0 }
         return scope == nil ? (meta["synced_at"] ?? meta["media_synced_at"]) : nil
@@ -381,9 +383,7 @@ extension SemanticIndexDatabase {
     }
 
     static func translating<T>(_ body: () throws -> T) throws -> T {
-        do {
-            return try body()
-        } catch let error as SmithSQLiteError {
+        do { return try body() } catch let error as SmithSQLiteError {
             let busy: Bool
             if case .busy = error { busy = true } else { busy = false }
             throw SmithError(

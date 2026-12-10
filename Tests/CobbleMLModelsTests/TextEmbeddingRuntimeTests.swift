@@ -1,6 +1,7 @@
-@testable import CobbleMLModels
+@testable import CobbleMLRuntime
 import Foundation
 import SmithCore
+import SmithMLContract
 import Synchronization
 import Testing
 
@@ -89,10 +90,10 @@ struct TextEmbeddingRuntimeTests {
 
     @Test("Vectors are rescaled to unit length, and a zero vector is left alone")
     func normalizesVectors() {
-        let normalized = EmbeddingGemma2TextBackend.l2Normalized([3, 4])
+        let normalized = WindowedTextEmbedder.l2Normalized([3, 4])
         #expect(abs(normalized[0] - 0.6) < 1e-6)
         #expect(abs(normalized[1] - 0.8) < 1e-6)
-        #expect(EmbeddingGemma2TextBackend.l2Normalized([0, 0]) == [0, 0])
+        #expect(WindowedTextEmbedder.l2Normalized([0, 0]) == [0, 0])
         #expect(EmbeddingGemma2TextBackend.dimension == 768)
         #expect(EmbeddingGemma2TextBackend.maxTokens == 512)
     }

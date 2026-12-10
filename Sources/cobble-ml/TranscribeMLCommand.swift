@@ -1,5 +1,5 @@
 import ArgumentParser
-import CobbleAudioRuntime
+import CobbleMLRuntime
 import Foundation
 import os
 import SmithCore
@@ -39,14 +39,17 @@ struct TranscribeML: MLCommand {
         guard !files.isEmpty else {
             throw ValidationError("Pass one or more input files.")
         }
+        guard contract.language == nil else {
+            throw ValidationError("--language is only supported by cobble transcribe --engine apple.")
+        }
         if memoId != nil || voicemailId != nil || memoTitle != nil, files.count != 1 {
             throw ValidationError("A staged recording is transcribed one file at a time.")
         }
     }
 
     func rendered() async throws -> PermissionHostOneShotResult {
-        let logger = MLRuntimeLog.logger("transcribe")
-        let signposter = MLRuntimeLog.signposter("transcribe")
+        let logger = CobbleMLRuntime.logger("transcribe")
+        let signposter = CobbleMLRuntime.signposter("transcribe")
         let interval = signposter.beginInterval("transcribe")
         defer { signposter.endInterval("transcribe", interval) }
         logger.info(

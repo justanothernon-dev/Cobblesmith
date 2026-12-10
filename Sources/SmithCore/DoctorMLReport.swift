@@ -153,8 +153,8 @@ public struct DoctorMLReport: Codable, Sendable, Equatable {
         )
     }
 
-    /// Probes `launchctl print` first and fetches `/health` only when a live PID is already running.
-    /// Connecting to a dormant listener's socket would make launchd start it, so without a PID nothing
+    /// Probes `launchctl print` first and requests XPC health only when a live PID is already running.
+    /// Connecting to a dormant Mach service would make launchd start it, so without a PID nothing
     /// connects.
     package static func inspectLiveListener(
         plistInstalled: Bool,
