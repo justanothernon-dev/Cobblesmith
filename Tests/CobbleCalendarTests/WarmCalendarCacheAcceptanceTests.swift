@@ -13,8 +13,12 @@ struct WarmCalendarCacheAcceptanceTests {
     func eventStoreChangedDefersResetToNextUse() {
         let center = NotificationCenter()
         let eventStore = CountingEventStore()
-        let store = LiveEventKitCalendarStore(notificationCenter: center, makeEventStore: { eventStore })
-        func use() -> ObjectIdentifier { store.withEventStore { ObjectIdentifier($0) } }
+        let cache = EventStoreCache(
+            notificationCenter: center,
+            makeStore: { eventStore },
+            resetStore: { $0.reset() }
+        )
+        func use() -> ObjectIdentifier { cache.withStore { ObjectIdentifier($0) } }
 
         let first = use()
         #expect(eventStore.resetCount == 0)
@@ -24,11 +28,11 @@ struct WarmCalendarCacheAcceptanceTests {
         eventStore.publishUpdatedTitle("Updated Standup")
         #expect(use() == first)
         #expect(eventStore.resetCount == 1)
-        #expect(store.withEventStore { ($0 as? CountingEventStore)?.visibleTitle } == "Updated Standup")
+        #expect(cache.withStore { $0.visibleTitle } == "Updated Standup")
         _ = use()
         #expect(eventStore.resetCount == 1)
 
-        store.invalidate()
+        cache.invalidate()
         _ = use()
         #expect(eventStore.resetCount == 2)
     }
@@ -71,7 +75,7 @@ struct WarmCalendarCacheAcceptanceTests {
     }
 }
 
-private final class CountingEventStore: EKEventStore, @unchecked Sendable {
+private final class CountingEventStore: Sendable {
     private let resets = Mutex(0)
     private let cachedTitle = Mutex("Initial Standup")
     private let backingTitle = Mutex("Initial Standup")
@@ -83,10 +87,9 @@ private final class CountingEventStore: EKEventStore, @unchecked Sendable {
         backingTitle.withLock { $0 = title }
     }
 
-    override func reset() {
+    func reset() {
         resets.withLock { $0 += 1 }
         let latest = backingTitle.withLock { $0 }
         cachedTitle.withLock { $0 = latest }
-        super.reset()
     }
 }

@@ -3,34 +3,24 @@ import Foundation
 import SmithCore
 import Synchronization
 
-/// Live Apple EventKit store adapter.
-public final class LiveEventKitCalendarStore: CalendarStore {
-    // One EventKit store, used only while holding this lock.
-    private let operations = Mutex<EKEventStore?>(nil)
+/// Lock-confined store cache that defers `reset` until the next access after an invalidation or change notification.
+final class EventStoreCache<Store: AnyObject>: @unchecked Sendable {
+    private let operations = Mutex<Store?>(nil)
     // EventKit can publish a change during an operation, so the observer only raises this flag.
     private let needsReset = Mutex(false)
     private let notificationCenter: NotificationCenter
-    private let makeEventStore: @Sendable () -> EKEventStore
-    let civilCalendar: Calendar
+    private let makeStore: @Sendable () -> Store
+    private let resetStore: @Sendable (Store) -> Void
     nonisolated(unsafe) private var changeObserver: (any NSObjectProtocol)?
-
-    public convenience init(
-        notificationCenter: NotificationCenter = .default,
-        timeZone: TimeZone = .current
-    ) {
-        self.init(notificationCenter: notificationCenter, timeZone: timeZone, makeEventStore: { EKEventStore() })
-    }
 
     init(
         notificationCenter: NotificationCenter,
-        timeZone: TimeZone = .current,
-        makeEventStore: @escaping @Sendable () -> EKEventStore
+        makeStore: @escaping @Sendable () -> Store,
+        resetStore: @escaping @Sendable (Store) -> Void
     ) {
         self.notificationCenter = notificationCenter
-        var gregorian = Calendar(identifier: .gregorian)
-        gregorian.timeZone = timeZone
-        self.civilCalendar = gregorian
-        self.makeEventStore = makeEventStore
+        self.makeStore = makeStore
+        self.resetStore = resetStore
         changeObserver = notificationCenter.addObserver(
             forName: .EKEventStoreChanged, object: nil, queue: nil
         ) { [weak self] _ in
@@ -42,23 +32,51 @@ public final class LiveEventKitCalendarStore: CalendarStore {
         if let changeObserver { notificationCenter.removeObserver(changeObserver) }
     }
 
-    /// Marks the cached EventKit objects stale, so the next read or write discards them first.
-    public func invalidate() {
+    func invalidate() {
         needsReset.withLock { $0 = true }
     }
 
-    /// Runs `operation` on the confined store, first discarding cached objects if EventKit reported a change.
-    func withEventStore<Value: Sendable>(_ operation: (EKEventStore) throws -> Value) rethrows -> Value {
+    func withStore<Value: Sendable>(_ operation: (Store) throws -> Value) rethrows -> Value {
         try operations.withLock { slot in
-            let store = slot ?? makeEventStore()
+            let store = slot ?? makeStore()
             slot = store
             let stale = needsReset.withLock { flag in
                 defer { flag = false }
                 return flag
             }
-            if stale { store.reset() }
+            if stale { resetStore(store) }
             return try operation(store)
         }
+    }
+}
+
+/// Live Apple EventKit store adapter.
+public final class LiveEventKitCalendarStore: CalendarStore {
+    private let storeCache: EventStoreCache<EKEventStore>
+    let civilCalendar: Calendar
+
+    public init(
+        notificationCenter: NotificationCenter = .default,
+        timeZone: TimeZone = .current
+    ) {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = timeZone
+        self.civilCalendar = gregorian
+        self.storeCache = EventStoreCache(
+            notificationCenter: notificationCenter,
+            makeStore: { EKEventStore() },
+            resetStore: { $0.reset() }
+        )
+    }
+
+    /// Marks the cached EventKit objects stale, so the next read or write discards them first.
+    public func invalidate() {
+        storeCache.invalidate()
+    }
+
+    /// Runs `operation` on the confined store, first discarding cached objects if EventKit reported a change.
+    func withEventStore<Value: Sendable>(_ operation: (EKEventStore) throws -> Value) rethrows -> Value {
+        try storeCache.withStore(operation)
     }
 
     public func authorizationStatus() -> CalendarsAccessStatus {
