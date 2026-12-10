@@ -1,5 +1,5 @@
 {
-  "originHash" : "69cf06da122d066aabbb93d6ffb1cf05d7732dd84808325e540eb85af86e6c1e",
+  "originHash" : "123e8fb359f7ed3e58f08ade5e2be08ff78e9a9e295aee0bf523873a61008f2a",
   "pins" : [
     {
       "identity" : "betterswiftax",
@@ -8,15 +8,6 @@
       "state" : {
         "revision" : "b329f6fd8b52c8fc15caec26d406526af24d294f",
         "version" : "0.5.0"
-      }
-    },
-    {
-      "identity" : "chroma",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/onevcat/Chroma.git",
-      "state" : {
-        "revision" : "982a672a333f8d77fac8f64a6a84668a7b308e12",
-        "version" : "0.3.1"
       }
     },
     {
@@ -42,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/PhoneNumberKit/PhoneNumberKit.git",
       "state" : {
-        "revision" : "3c9c4e9f084c7bf8b51b1f078867dbd8f51eb1b2",
-        "version" : "5.0.15"
+        "revision" : "77bee85ba05da94379b8863e78720a2e61472307",
+        "version" : "5.0.16"
       }
     },
     {
@@ -53,15 +44,6 @@
       "state" : {
         "revision" : "d08daa7670336633124c9d49cec3fc954caa5715",
         "version" : "0.26.6"
-      }
-    },
-    {
-      "identity" : "rainbow",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/onevcat/Rainbow.git",
-      "state" : {
-        "revision" : "711ca908ca19d16e577d575c8d0a48151a16bb1b",
-        "version" : "4.2.2"
       }
     },
     {
@@ -92,30 +74,12 @@
       }
     },
     {
-      "identity" : "swift-configuration",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-configuration",
-      "state" : {
-        "revision" : "9d5e40727efd060fb9b41b69932738f478abaa43",
-        "version" : "0.2.0"
-      }
-    },
-    {
       "identity" : "swift-log",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-log.git",
       "state" : {
         "revision" : "c7413d967b97aae67c46452bf7645bdb7b200e8e",
         "version" : "1.17.2"
-      }
-    },
-    {
-      "identity" : "swift-service-lifecycle",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swift-server/swift-service-lifecycle",
-      "state" : {
-        "revision" : "a18ee16b8039866fd919bdb4e8e906882d4ecc75",
-        "version" : "2.13.0"
       }
     },
     {
