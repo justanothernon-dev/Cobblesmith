@@ -3,7 +3,7 @@ import SmithCore
 import SmithMLContract
 
 extension SearchDomainKind {
-    var tracksTextCompletion: Bool { self == .mail || self == .memos || self == .photos }
+    var tracksTextCompletion: Bool { self == .memos || self == .photos }
 }
 
 /// Ephemeral source slice passed into `SemanticIndexSyncService` for embedding; its plaintext is never persisted.

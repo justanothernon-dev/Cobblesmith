@@ -34,7 +34,7 @@ struct MapsShippedSkillAndDocsAcceptanceTests {
     @Test("README, AGENTS, GLOSSARY, CHANGELOG, and ADRs describe maps without private data")
     func docs() throws {
         let expectations = [
-            ("README.md", ["CobbleMaps", "cobble maps", "skills/maps/SKILL.md", "`mail`, `maps`, `photos`"]),
+            ("README.md", ["CobbleMaps", "cobble maps", "skills/maps/SKILL.md", "`maps`, `photos`"]),
             ("AGENTS.md", ["skills/maps/"]), ("GLOSSARY.md", ["## Maps & Transit", "**Transit Feed**:"]),
             ("CHANGELOG.md", ["cobble maps", "maps:paid", "SmithContentFence"]),
             ("docs/adr/0015-outbound-network-and-env-keys-for-maps.md", [

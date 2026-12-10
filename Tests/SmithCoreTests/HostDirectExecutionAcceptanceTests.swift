@@ -51,7 +51,6 @@ struct HostDirectExecutionAcceptanceTests {
         #expect(removedScope.stdout.contains(#""code":"usage_error""#))
 
         let hostOnlyInvocations: [[String]] = [
-            ["mail", "accounts", "--direct"],
             ["notes", "list", "--direct"],
             ["calls", "list", "--direct"],
             ["voicemail", "list", "--direct"],
@@ -85,10 +84,10 @@ struct HostDirectExecutionAcceptanceTests {
 
         let readOK = try await client.sendOneShot(PermissionHostWireRequest(
             kind: .oneShot, lane: .concurrent, buildCommit: "direct-v2",
-            callerCwd: dir.path, callerInteractiveTTY: false, arguments: ["mail", "accounts"]
+            callerCwd: dir.path, callerInteractiveTTY: false, arguments: ["notes", "list"]
         ))
         #expect(readOK.exitCode == 0)
-        #expect(String(data: readOK.stdout, encoding: .utf8) == "mail:accounts")
+        #expect(String(data: readOK.stdout, encoding: .utf8) == "notes:list")
 
         let writeOK = try await client.sendOneShot(PermissionHostWireRequest(
             kind: .oneShot, lane: .serializedWrite(domain: "notes"), buildCommit: "direct-v2",

@@ -53,7 +53,7 @@ struct PhotosBatchIDParserTests {
     @Test("JSONL lines apply the same domain and key rules")
     func jsonLines() throws {
         let batch = try parse("""
-        {"domain":"mail","id":"mail-1"}
+        {"domain":"calendar","id":"calendar-1"}
         {"domain":"photos","id":"\(Self.first)"}
 
         {"mediaAssetId":"\(Self.second)"}
@@ -97,7 +97,7 @@ struct PhotosBatchIDParserTests {
 
     @Test("input resolving to no identifiers is rejected")
     func emptyInput() {
-        for text in ["", "\n  \n", #"{"results":[]}"#, #"{"results":[{"domain":"mail","id":"mail-1"}]}"#] {
+        for text in ["", "\n  \n", #"{"results":[]}"#, #"{"results":[{"domain":"calendar","id":"calendar-1"}]}"#] {
             expectUsageError(text, mentioning: "No Media Asset IDs")
         }
     }

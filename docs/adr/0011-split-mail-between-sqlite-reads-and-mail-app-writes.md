@@ -1,8 +1,10 @@
 ---
-status: accepted
+status: superseded
 ---
 
 # Split Mail between read-only local-store reads and Mail.app-mediated writes
+
+Cobblesmith retired `CobbleMail`. Provider-native email tools already handle those workflows, so Cobblesmith no longer maintains a separate reader for Apple Mail’s local SQLite index and message files. The shared export guard still protects the Mail data directory.
 
 `CobbleMail` (`cobble mail`) serves as the primary daily mail driver (~80–85% of everyday email workflows across every **Mail Account** configured in Apple Mail - iCloud, Google, Exchange, Fastmail, IMAP, and local **Mailboxes** - with shared **Contact Resolution**, offline SQLite speed, and zero extra credentials), paired with an explicit escape hatch to a provider-native mail connector (such as a Gmail API, Microsoft Graph, or JMAP integration) or Mail.app itself for server-only operations. Within `CobbleMail`, we split reads and writes across two lanes under **Permission Host** v2: WAL-aware read-only `SQLite3` + `.emlx`/`.partial.emlx` + MIME reads on `SmithSQLite` (adapting MIT patterns from `mattt/Envelope` and `mp-consulting/apple-mail-mcp`, with zero new external SwiftPM dependencies per [CODING_STANDARDS.md](../../CODING_STANDARDS.md)), and phased Mail.app-mediated writes built on an internal Objective-C `ScriptingBridge` target (adapting MIT patterns from `eneko-codes/apple-mail-mcp`, avoiding Swift's `sdp` link failure), selective background App Intents (`SendMail` with `AttributedString` body), and an optional headless MIME import-draft route (`mp-consulting/apple-mail-mcp`) gated behind live verification.
 
@@ -27,3 +29,4 @@ status: accepted
 
 - Adopted the [shared CLI output contract](../designs/cli-contract.md). Every **Email**, **Mailbox**, **Email Thread**, and attachment receipt keeps `account`. Reads use a `results` array with one item per line. An index older than one hour adds `syncedAt`, `newestDateReceived` when known, and a warning while still exiting `0`. `cobble doctor` keeps the full `indexFreshness` diagnostic. The three `mail index` commands return flat status objects. Search and thread lists default to 25 rows, and `--view full` restores the Message-ID and full preview for Email lists.
 - 2026-12-09: [ADR 0018](0018-core-pruning-schema-scope-retirement-and-hardened-host.md) supersedes the **Scope Token** account isolation: the `mail:r` -> `mail:send` ladder and `COBBLE_SCOPE_TOKEN` are gone, while account filtering in SQL, `--account` / `--all-accounts`, per-item `account`, and the `--direct` refusal stay. A failed `Envelope Index` query now reports `store_query_failed` (exit `5`, not retry-safe) instead of `mail_index_not_ready`.
+- 2026-12-09. Retired `CobbleMail`, its CLI commands, passive doctor diagnostic, and Shipped Skill. File exports still protect `~/Library/Mail`.

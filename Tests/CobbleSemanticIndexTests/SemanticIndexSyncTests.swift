@@ -15,7 +15,7 @@ struct SemanticIndexSyncTests {
         let source = Recorder(memos: (1...140).map { "memo-\($0)" })
         let service = SemanticIndexSyncService(
             databaseURL: indexURL,
-            fetchDocuments: { _, _ in source.documents() },
+            fetchDocuments: { _ in source.documents() },
             embedTexts: { texts in
                 source.recordBatch(texts.count)
                 return EmbeddedTextBatch(
@@ -54,7 +54,7 @@ struct SemanticIndexSyncTests {
         func service(model: String, text: String) -> SemanticIndexSyncService {
             SemanticIndexSyncService(
                 databaseURL: indexURL,
-                fetchDocuments: { _, _ in
+                fetchDocuments: { _ in
                     [SemanticSourceDocument(domain: .memos, sourceID: "memo-1", updatedAt: 1, text: text)]
                 },
                 embedTexts: { texts in

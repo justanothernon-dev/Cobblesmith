@@ -20,56 +20,44 @@ struct SemanticIndexReviewFixTests {
 
         let service = SemanticIndexSyncService(
             databaseURL: indexURL,
-            fetchDocuments: { domain, account in
-                guard domain == .mail else { return [] }
-                return [
-                    Self.mailDoc(account: account ?? "work", id: "m-1", text: "hello"),
-                    Self.mailDoc(account: "other", id: "m-2", text: "secret")
-                ]
+            fetchDocuments: { domain in
+                guard domain == .memos else { return [] }
+                return [Self.memoDoc(id: "memo-1", text: "hello"), Self.memoDoc(id: "memo-2", text: "secret")]
             },
             embedTexts: { texts in
                 EmbeddedTextBatch(modelID: "model-v3", vectors: texts.map { _ in Self.axis(0) }, promptTokens: 2)
             }
         )
 
-        let upgraded = try await service.sync(requestedDomains: [.mail])
-        #expect(upgraded.domainCounts == ["mail": 2])
+        let upgraded = try await service.sync(requestedDomains: [.memos])
+        #expect(upgraded.domainCounts == ["memos": 2])
         let filteredStatus = try SemanticIndexDatabase.inspectStatus(
             at: indexURL, now: Date(), staleAfterHours: 24,
-            scope: [SemanticIndexScopeSlice(domain: .mail, accounts: ["work"])]
+            scope: [SemanticIndexScopeSlice(domain: .calendar)]
         )
-        #expect(filteredStatus.domainCounts == ["mail": 1])
-        #expect(filteredStatus.totalVectors == 1)
+        #expect(filteredStatus.domainCounts.isEmpty)
+        #expect(filteredStatus.totalVectors == 0)
         #expect(filteredStatus.syncedAt == nil)
         let rebuilt = try await service.sync(rebuildFirst: true)
-        #expect(rebuilt.domainCounts == ["mail": 2])
+        #expect(rebuilt.domainCounts == ["memos": 2])
     }
 
-    @Test("Mail account filter skips Messages cursor and allowPermissionSkip continues past blocked domains")
-    func accountFilterAndPermissionSkipContinue() async throws {
+    @Test("allowPermissionSkip continues past a blocked Calendar slice and reports it in warning")
+    func permissionSkipContinuesPastBlockedDomain() async throws {
         let dir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let indexURL = dir.appendingPathComponent("guards.sqlite")
-        let messagesCalled = SyncFlag()
         let service = SemanticIndexSyncService(
             databaseURL: indexURL,
-            planSlice: { domain, _ in
-                if domain == .messages {
-                    messagesCalled.set()
-                    return SemanticSlicePlan(
-                        streamPages: { _ in },
-                        commitMetadata: { ["cursor:messages": "2026-12-07T00:00:00Z"] }
-                    )
-                }
-                if domain == .contacts {
+            planSlice: { domain in
+                if domain == .calendar {
                     throw SmithError(
-                        code: "contacts_permission_required", message: "Denied", exitCode: .permissionOrGuardBlocked
+                        code: "calendar_permission_required", message: "Denied", exitCode: .permissionOrGuardBlocked
                     )
                 }
                 return SemanticSlicePlan(streamPages: { consume in
                     try await consume([SemanticSourceDocument(
-                        domain: domain, accountScope: domain == .mail ? "work" : "default",
-                        sourceID: "id-1", updatedAt: 100, text: "body"
+                        domain: domain, sourceID: "id-1", updatedAt: 100, text: "body"
                     )])
                 })
             },
@@ -77,13 +65,14 @@ struct SemanticIndexReviewFixTests {
                 EmbeddedTextBatch(modelID: "model-v3", vectors: texts.map { _ in Self.axis(0) }, promptTokens: 2)
             }
         )
-        _ = try await service.sync(requestedAccount: "work")
-        #expect(!messagesCalled.value())
-        #expect(try SemanticIndexDatabase.readMetaValue("cursor:messages", at: indexURL) == nil)
-
-        let autoStatus = try await service.sync(requestedDomains: [.contacts, .reminders], allowPermissionSkip: true)
+        let autoStatus = try await service.sync(requestedDomains: [.calendar, .reminders], allowPermissionSkip: true)
         #expect(autoStatus.domainCounts["reminders"] == 1)
-        #expect(autoStatus.warning?.contains("Skipped contacts") == true)
+        #expect(autoStatus.domainCounts["calendar"] == nil)
+        #expect(autoStatus.warning?.contains("Skipped calendar") == true)
+
+        await #expect(throws: SmithError.self) {
+            _ = try await service.sync(requestedDomains: [.calendar], allowPermissionSkip: false)
+        }
     }
 
     @Test("Empty retracted Messages replacement window removes only slices at or after windowStart")
@@ -97,7 +86,7 @@ struct SemanticIndexReviewFixTests {
         ])
         let initial = SemanticIndexSyncService(
             databaseURL: indexURL,
-            fetchDocuments: { domain, _ in domain == .messages ? chunks : [] },
+            fetchDocuments: { domain in domain == .messages ? chunks : [] },
             embedTexts: { texts in
                 EmbeddedTextBatch(modelID: "model-v3", vectors: texts.map { _ in Self.axis(0) }, promptTokens: 2)
             }
@@ -106,7 +95,7 @@ struct SemanticIndexReviewFixTests {
 
         let retracting = SemanticIndexSyncService(
             databaseURL: indexURL,
-            planSlice: { _, _ in
+            planSlice: { _ in
                 SemanticSlicePlan(
                     streamPages: { _ in },
                     replaceWindowStart: { _ in 1_715_000_000 },
@@ -130,7 +119,7 @@ struct SemanticIndexReviewFixTests {
         let firstStarted = AsyncGate()
         let firstSync = SemanticIndexSyncService(
             databaseURL: indexURL,
-            fetchDocuments: { _, _ in [evtA] },
+            fetchDocuments: { _ in [evtA] },
             embedTexts: { texts in
                 await firstStarted.open()
                 try await Task.sleep(for: .milliseconds(80))
@@ -139,7 +128,7 @@ struct SemanticIndexReviewFixTests {
         )
         let secondSync = SemanticIndexSyncService(
             databaseURL: indexURL,
-            fetchDocuments: { _, _ in [evtA, evtB] },
+            fetchDocuments: { _ in [evtA, evtB] },
             embedTexts: { texts in
                 EmbeddedTextBatch(modelID: "model-v3", vectors: texts.map { _ in Self.axis(1) }, promptTokens: 2)
             }
@@ -165,7 +154,7 @@ struct SemanticIndexReviewFixTests {
         let sources = SearchHostSources { _ in
             PermissionHostOneShotResult(exitCode: 0, stdout: Data(payload.utf8))
         }
-        let plan = try await sources.planSlice(in: .calendar, account: nil, indexURL: indexURL, rebuildFirst: false)
+        let plan = try await sources.planSlice(in: .calendar, indexURL: indexURL, rebuildFirst: false)
         #expect(plan.activeSourceIDs?() == nil)
     }
 
@@ -176,8 +165,8 @@ struct SemanticIndexReviewFixTests {
         return dir
     }
 
-    private static func mailDoc(account: String, id: String, text: String) -> SemanticSourceDocument {
-        SemanticSourceDocument(domain: .mail, accountScope: account, sourceID: id, updatedAt: 10, text: text)
+    private static func memoDoc(id: String, text: String) -> SemanticSourceDocument {
+        SemanticSourceDocument(domain: .memos, sourceID: id, updatedAt: 10, text: text)
     }
 
     private static func axis(_ index: Int) -> [Float] {
@@ -185,13 +174,6 @@ struct SemanticIndexReviewFixTests {
         vec[index] = 1
         return vec
     }
-}
-
-private final class SyncFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var flag = false
-    func set() { lock.withLock { flag = true } }
-    func value() -> Bool { lock.withLock { flag } }
 }
 
 private actor AsyncGate {

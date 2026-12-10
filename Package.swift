@@ -33,14 +33,6 @@ let targets: [Target] = [
         ]
     ),
     .target(
-        name: "CobbleMail",
-        dependencies: ["SmithCore", "SmithSQLite", "SmithIdentity"],
-        linkerSettings: [
-            .linkedLibrary("sqlite3"),
-            .linkedFramework("Security")
-        ]
-    ),
-    .target(
         name: "CobbleMessages",
         dependencies: [
             "SmithCore",
@@ -178,7 +170,7 @@ let targets: [Target] = [
     ),
     .executableTarget(
         name: "cobble", dependencies: [
-            "SmithCore", "SmithIdentity", "SmithSubprocess", "CobbleMail", "CobbleMessages",
+            "SmithCore", "SmithIdentity", "SmithSubprocess", "CobbleMessages",
             "SmithMLContract", "CobbleVoiceMemos", "CobbleSemanticIndex", "CobbleCalendar", "CobbleContacts",
             "CobbleReminders", "CobbleMaps", "CobblePhotos", "CobbleNotes", "CobblePhone", "CobbleScreen",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
@@ -285,11 +277,6 @@ let targets: [Target] = [
         linkerSettings: [.linkedLibrary("sqlite3")]
     ),
     .testTarget(
-        name: "CobbleMailTests",
-        dependencies: ["CobbleMail", "SmithIdentity", "SmithCore", "SmithSQLite", "SmithTestSupport"],
-        linkerSettings: [.linkedLibrary("sqlite3")]
-    ),
-    .testTarget(
         name: "SmithVisionTests",
         dependencies: ["SmithVision", "SmithCore"]
     ),
@@ -308,7 +295,6 @@ let package = Package(
         .library(name: "SmithSQLite", targets: ["SmithSQLite"]),
         .library(name: "SmithIdentity", targets: ["SmithIdentity"]),
         .library(name: "CobbleMaps", targets: ["CobbleMaps"]),
-        .library(name: "CobbleMail", targets: ["CobbleMail"]),
         .library(name: "CobbleMessages", targets: ["CobbleMessages"]),
         .library(name: "SmithMLContract", targets: ["SmithMLContract"]),
         .library(name: "CobbleVoiceMemos", targets: ["CobbleVoiceMemos"]),

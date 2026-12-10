@@ -58,7 +58,7 @@ struct SemanticIndexV2ChunkingAndQueryTests {
 
         let pruning = SemanticIndexSyncService(
             databaseURL: indexURL,
-            planSlice: { _, _ in
+            planSlice: { _ in
                 SemanticSlicePlan(
                     streamPages: { _ in }, replaceWindowStart: { _ in Int64.min }, removeSourceIDs: { ["chat-42"] }
                 )
@@ -94,8 +94,8 @@ struct SemanticIndexV2ChunkingAndQueryTests {
         #expect(afterStatus.totalVectors == 1)
     }
 
-    @Test("Multi-slice Email deduplicates to its strongest slice score and notFound tombstones every slice")
-    func multiSliceEmailDeduplicatesAndTombstonesCleanly() async throws {
+    @Test("Multi-slice Voice Memo deduplicates to its strongest slice score and notFound tombstones every slice")
+    func multiSliceMemoDeduplicatesAndTombstonesCleanly() async throws {
         let dir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let indexURL = dir.appendingPathComponent("semantic-index.sqlite")
@@ -104,9 +104,9 @@ struct SemanticIndexV2ChunkingAndQueryTests {
             + "\nCRITICAL ROOF INSPECTION ESTIMATE $1,450\n"
             + String(repeating: "closing legal footer text ", count: 90)
         let slices = SemanticDocumentChunker.chunkTextRecord(
-            domain: .mail, accountScope: "work", sourceID: "V10:900",
+            domain: .memos, sourceID: "memo-900",
             updatedAt: 1_790_000_000, title: "Building Maintenance",
-            headerPrefix: "from: Facilities", body: longBody, maxChunkChars: 900
+            headerPrefix: "speaker: Facilities", body: longBody, maxChunkChars: 900
         )
         #expect(slices.count >= 3)
         #expect(slices[0].chunkID.isEmpty)
@@ -114,24 +114,24 @@ struct SemanticIndexV2ChunkingAndQueryTests {
 
         let sync = SemanticIndexSyncService(
             databaseURL: indexURL,
-            fetchDocuments: { domain, _ in domain == .mail ? slices : [] },
+            fetchDocuments: { domain in domain == .memos ? slices : [] },
             embedTexts: { texts in
                 let vectors = texts.map { $0.contains("ROOF INSPECTION") ? Self.axis(0) : Self.axis(2) }
                 return EmbeddedTextBatch(modelID: "model-v3", vectors: vectors, promptTokens: texts.count * 10)
             }
         )
-        let status = try await sync.sync(requestedDomains: [.mail])
-        #expect(status.domainCounts == ["mail": 1])
+        let status = try await sync.sync(requestedDomains: [.memos])
+        #expect(status.domainCounts == ["memos": 1])
         #expect(status.totalVectors == slices.count)
-        let indexed = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: .mail, account: "work", at: indexURL)
-        #expect(indexed["V10:900"] == 1_790_000_000)
+        let indexed = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: .memos, at: indexURL)
+        #expect(indexed["memo-900"] == 1_790_000_000)
 
         let query = SemanticIndexQueryService(
             databaseURL: indexURL,
             embedQuery: { _ in EmbeddedTextBatch(modelID: "model-v3", vectors: [Self.axis(0)], promptTokens: 4) },
-            hydrate: { .found(.object(["emailId": .string($0.sourceID)])) }
+            hydrate: { .found(.object(["id": .string($0.sourceID)])) }
         )
-        let hits = try await query.search(query: "roof estimate", requestedDomains: [.mail])
+        let hits = try await query.search(query: "roof estimate", requestedDomains: [.memos])
         #expect(hits.results.count == 1)
         #expect(abs((hits.results.first?.score ?? 0) - 1.0) < 1e-5)
 
@@ -140,7 +140,7 @@ struct SemanticIndexV2ChunkingAndQueryTests {
             embedQuery: { _ in EmbeddedTextBatch(modelID: "model-v3", vectors: [Self.axis(0)], promptTokens: 4) },
             hydrate: { _ in .notFound }
         )
-        let gone = try await tombstoning.search(query: "roof estimate", requestedDomains: [.mail])
+        let gone = try await tombstoning.search(query: "roof estimate", requestedDomains: [.memos])
         #expect(gone.results.isEmpty)
         #expect(try SemanticIndexDatabase.inspectStatus(at: indexURL).totalVectors == 0)
     }
@@ -152,16 +152,16 @@ struct SemanticIndexV2ChunkingAndQueryTests {
         let indexURL = dir.appendingPathComponent("semantic-index.sqlite")
         let baseNow = Date(timeIntervalSince1970: 1_796_650_000)
 
-        #expect(try !SemanticIndexDatabase.needsAutoSync(domains: [.mail], at: indexURL, now: baseNow))
+        #expect(try !SemanticIndexDatabase.needsAutoSync(domains: [.memos], at: indexURL, now: baseNow))
         #expect(try SemanticIndexDatabase.syncedDomains(at: indexURL).isEmpty)
 
         let sync = SemanticIndexSyncService(
             databaseURL: indexURL,
-            fetchDocuments: { domain, _ in
-                if domain == .contacts {
+            fetchDocuments: { domain in
+                if domain == .calendar {
                     throw SmithError(
-                        code: "contacts_permission_required",
-                        message: "Contacts access is not determined.",
+                        code: "calendar_permission_required",
+                        message: "Calendar access is not determined.",
                         exitCode: .permissionOrGuardBlocked
                     )
                 }
@@ -177,21 +177,21 @@ struct SemanticIndexV2ChunkingAndQueryTests {
         )
 
         let status = try await sync.sync(now: baseNow)
-        #expect(status.domainCounts.count == 6)
-        #expect(status.domainCounts["contacts"] == nil)
-        #expect(status.warning?.contains("Skipped contacts") == true)
-        #expect(try !SemanticIndexDatabase.syncedDomains(at: indexURL).contains(.contacts))
-        #expect(try SemanticIndexDatabase.syncedDomains(at: indexURL).count == 6)
+        #expect(status.domainCounts.count == 4)
+        #expect(status.domainCounts["calendar"] == nil)
+        #expect(status.warning?.contains("Skipped calendar") == true)
+        #expect(try !SemanticIndexDatabase.syncedDomains(at: indexURL).contains(.calendar))
+        #expect(try SemanticIndexDatabase.syncedDomains(at: indexURL).count == 4)
 
         await #expect(throws: SmithError.self) {
-            _ = try await sync.sync(requestedDomains: [.contacts], now: baseNow)
+            _ = try await sync.sync(requestedDomains: [.calendar], now: baseNow)
         }
 
         #expect(try !SemanticIndexDatabase.needsAutoSync(
-            domains: [.mail, .messages], at: indexURL, now: baseNow.addingTimeInterval(10 * 60)
+            domains: [.memos, .messages], at: indexURL, now: baseNow.addingTimeInterval(10 * 60)
         ))
         #expect(try SemanticIndexDatabase.needsAutoSync(
-            domains: [.mail, .messages], at: indexURL, now: baseNow.addingTimeInterval(16 * 60)
+            domains: [.memos, .messages], at: indexURL, now: baseNow.addingTimeInterval(16 * 60)
         ))
     }
 }
@@ -229,7 +229,7 @@ extension SemanticIndexV2ChunkingAndQueryTests {
         let embedCount = LockedValue<Int>(0)
         let sync = SemanticIndexSyncService(
             databaseURL: indexURL,
-            fetchDocuments: { domain, _ in
+            fetchDocuments: { domain in
                 guard domain == .calendar else { return [] }
                 return [SemanticSourceDocument(
                     domain: .calendar, sourceID: "evt-1", updatedAt: dateBox.get(),
@@ -265,7 +265,7 @@ extension SemanticIndexV2ChunkingAndQueryTests {
         let pageCount = 24
         let sync = SemanticIndexSyncService(
             databaseURL: indexURL,
-            planSlice: { _, _ in
+            planSlice: { _ in
                 SemanticSlicePlan(streamPages: { consume in
                     for idx in 0..<pageCount {
                         try await consume([SemanticSourceDocument(
@@ -305,12 +305,18 @@ extension SemanticIndexV2ChunkingAndQueryTests {
         #expect(!skillText.contains("Scope Token"))
         let agentsText = try String(contentsOf: repoRoot.appendingPathComponent("AGENTS.md"), encoding: .utf8)
         #expect(agentsText.contains("skills/search/"))
-        for domainSkill in ["mail", "texting", "calendar", "reminders", "contacts", "photos", "transcribe"] {
+        for domainSkill in ["texting", "calendar", "reminders", "contacts", "photos", "transcribe"] {
             let text = try String(
                 contentsOf: repoRoot.appendingPathComponent("skills/\(domainSkill)/SKILL.md"), encoding: .utf8
             )
             #expect(text.contains("skills/search"), "Missing skills/search pointer in skills/\(domainSkill)/SKILL.md")
+            #expect(!text.contains("Emails"), "Retired Mail search claim in skills/\(domainSkill)/SKILL.md")
         }
+        let contactsText = try String(
+            contentsOf: repoRoot.appendingPathComponent("skills/contacts/SKILL.md"), encoding: .utf8
+        )
+        #expect(contactsText.contains("Contact Card lookups stay in `cobble contacts`"))
+        #expect(!contactsText.contains("meaning search across Contact Cards"))
     }
 }
 
@@ -330,7 +336,7 @@ extension SemanticIndexV2ChunkingAndQueryTests {
     ) async throws -> SearchIndexStatus {
         let sync = SemanticIndexSyncService(
             databaseURL: indexURL,
-            fetchDocuments: { domain, _ in domain == .messages ? chunks : [] },
+            fetchDocuments: { domain in domain == .messages ? chunks : [] },
             embedTexts: { texts in
                 let vectors = texts.map { $0.contains("dentist") ? Self.axis(0) : Self.axis(1) }
                 return EmbeddedTextBatch(modelID: "model-v3", vectors: vectors, promptTokens: texts.count * 8)

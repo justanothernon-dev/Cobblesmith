@@ -45,7 +45,7 @@ struct UnifiedCommandRouteAcceptanceTests {
         }
 
         let root = try #require(all.first { $0.name == "Cobble.swift" }).text
-        for name in ["MessagesHostWiring", "HostedMessages", "MailReadCommand", "MailBodyIndexCommand"] {
+        for name in ["MessagesHostWiring", "HostedMessages"] {
             #expect(!root.contains(name), "Cobble.swift still names \(name)")
         }
         #expect(!all.contains { $0.name == "MessagesHostWiring.swift" })

@@ -5,13 +5,11 @@ import SmithCore
 
 /// Domains participating in the zero-plaintext cross-domain Semantic Index.
 public enum SearchDomainKind: String, Codable, Sendable, Equatable, CaseIterable, ExpressibleByArgument {
-    case mail
     case messages
     case memos
     case photos
     case calendar
     case reminders
-    case contacts
 
     /// Domains indexed by default when `--domain` is omitted.
     public static let defaultSyncDomains: [Self] = Self.allCases
