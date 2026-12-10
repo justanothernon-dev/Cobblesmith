@@ -211,13 +211,8 @@ SmithOutcome (emitted on line 1 before "results":[; every field omitted when nil
 | **Mail** | `syncedAt: Date?`, `newestDateReceived: Date?` | Silent when fresh or when `latestTimestamp == nil`. When `now() - latestTimestamp > 3600s` (using injectable `now: @Sendable () -> Date = Date.init` in `MailReader`), emits `syncedAt`, `newestDateReceived`, and warning `"Mail index last updated at <ISO8601> (>1h ago)."` on line 1 with exit `0`. Full 5-field `indexFreshness` remains in `cobble doctor`. |
 | **Calendar** | `window: CalendarWindow?`, `calendarsSkipped: [CalendarSkippedRef]?`, `calendarsRead: [CalendarSummaryRef]?` | `window` on windowed reads; `calendarsSkipped` when non-empty; `calendarsRead` only when a read failure occurred or `--view full`. |
 | **Contacts** | `cardsScanned: Int?` | Emitted only on `contacts duplicates`. |
-<<<<<<< HEAD
-| **Reminders** | `fidelity: RemindersReadFidelity?`, `storesSkipped: [String]?`, `window: RemindersWindowBounds?` | `fidelity` only when `!= .sqliteFull` (`eventkit_limited` or `reminderkit_deleted`); `storesSkipped` when non-empty; `window` on windowed reads. |
-| **Photos** | `libraryPath: String?` | Emitted **only** when querying a non-system `--library` (absence means **System Photo Library**). |
-=======
 | **Reminders** | `fidelity: RemindersReadFidelity?`, `storesSkipped: [String]?`, `window: RemindersWindowBounds?` | `fidelity` only when `!= .sqliteFull` (`reminderkit_deleted`); `storesSkipped` when non-empty; `window` on windowed reads. |
-| **Photos** | `libraryPath: String?`, `totalReclaimableBytes: Int64?` | `libraryPath` emitted **only** when querying a non-system `--library` (absence means **System Photo Library**); `totalReclaimableBytes` on `duplicates`. |
->>>>>>> origin/main
+| **Photos** | `libraryPath: String?` | Emitted **only** when querying a non-system `--library` (absence means **System Photo Library**). |
 | **Memos / Transcribe** | *(none)* | Uses `SmithOutcome` directly (`warnings`). |
 
 #### Unified Exit-Code Split & Single Owner
