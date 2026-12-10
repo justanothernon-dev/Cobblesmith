@@ -251,12 +251,15 @@ extension LiveBeeperMessagesWatchEngine {
                 return EngineReactionSnapshot(reactionKey: key, participantHandle: handle)
             }
         }
-        // Handles are ASCII, so a single trailing emoji cluster after a valid Handle is a custom emoji reaction.
-        let emoji = String(identifier.reversed().prefix { !$0.isASCII }.reversed())
-        let handle = String(identifier.dropLast(emoji.count))
-        guard HandleKeys.looksLikeHandle(handle), emoji.count == 1,
-              emoji.unicodeScalars.contains(where: { $0.properties.isEmoji && !$0.isASCII })
-        else { return nil }
+        // A trailing single emoji cluster (including keycap sequences) after a valid Handle is a custom emoji reaction.
+        guard let last = identifier.last else { return nil }
+        let emoji = String(last)
+        let handle = String(identifier.dropLast())
+        let scalars = emoji.unicodeScalars
+        let isNonASCIIEmoji = scalars.contains { $0.properties.isEmoji && !$0.isASCII }
+        let isKeycap = scalars.first.map { "0123456789#*".unicodeScalars.contains($0) } == true
+            && scalars.contains("\u{20E3}")
+        guard HandleKeys.looksLikeHandle(handle), isNonASCIIEmoji || isKeycap else { return nil }
         return EngineReactionSnapshot(reactionKey: emoji, participantHandle: handle, isEmoji: true)
     }
 

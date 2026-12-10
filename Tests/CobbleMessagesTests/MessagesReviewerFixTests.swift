@@ -74,6 +74,11 @@ struct MessagesReviewerFixTests {
         #expect(page.results.first?.id == chatID)
         #expect(page.results.first?.error == nil)
         #expect(page.results.first?.turns.first?.messages.first?.text == "Edited hello")
+
+        // When the healthy dated snapshot sorts before --cursor, the stale failed seed must be dropped too.
+        let cursor = MessagesCursor(conversation: healthy).token
+        let afterCursor = try await service.recent(.init(since: "1h", cursor: cursor))
+        #expect(afterCursor.results.isEmpty)
     }
 
     @Test("Write target resolution fails closed when a candidate Conversation failed to load")
@@ -100,6 +105,12 @@ struct MessagesReviewerFixTests {
         #expect(error?.code == "messages_load_failed")
         #expect(error?.exitCode == SmithExitCode.runtimeOrUncertainFailure)
         #expect(writeEngine.actionLog.isEmpty)
+
+        // In batch writes, a pre-dispatch candidate load error must stay status: "failed", retrySafe: true.
+        let batch = try await service.mute(.init(targets: ["peer@example.invalid"]))
+        #expect(batch.results.first?.status == "failed")
+        #expect(batch.results.first?.retrySafe == true)
+        #expect(writeEngine.actionLog.isEmpty)
     }
 
     @Test("Sticker reaction and literal frame emoji stay distinct reaction groups")
@@ -121,6 +132,9 @@ struct MessagesReviewerFixTests {
         let valid = LiveBeeperMessagesWatchEngine.reaction(fromID: "+12025550101🔥")
         #expect(valid?.participantHandle == "+12025550101")
         #expect(valid?.reactionKey == "🔥" && valid?.isEmoji == true)
+        let keycap = LiveBeeperMessagesWatchEngine.reaction(fromID: "+120255501011️⃣")
+        #expect(keycap?.participantHandle == "+12025550101")
+        #expect(keycap?.reactionKey == "1️⃣" && keycap?.isEmoji == true)
 
         let lock = NSLock()
         nonisolated(unsafe) var warnings: [String] = []

@@ -313,7 +313,16 @@ extension MessagesWriteService {
         try requireUnlocked()
         let warning = verb.replacingOccurrences(of: "-", with: "_") + "_unconfirmed"
         return try await sequential(options.targets, describe: { ($0, nil) }, warning: warning, run: { raw in
-            try await perTarget(try await self.conversation(raw))
+            let target: String
+            do {
+                target = try await self.conversation(raw)
+            } catch let error as SmithError where error.exitCode != .permissionOrGuardBlocked {
+                return WriteReceiptItem(
+                    conversationId: raw, status: "failed", retrySafe: error.retrySafe, hint: error.hint,
+                    error: .init(code: error.code, message: error.message), candidates: error.candidates
+                )
+            }
+            return try await perTarget(target)
         })
     }
 }

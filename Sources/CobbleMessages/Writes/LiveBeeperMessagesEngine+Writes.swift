@@ -95,8 +95,7 @@ final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, Sendable {
         }
         let (platform, finish) = try beginWrite()
         defer { finish() }
-        let preDispatchRowId: Int64? = filePath == nil
-            ? nil : (try? store.latestOutgoingRowId(conversationId: conversationId))
+        let preDispatchBaseline = try captureFileBaseline(conversationId: conversationId, filePath: filePath)
         let result: PlatformSDK.MessageSendResult
         do {
             result = try await platform.sendMessage(threadID: conversationId, text: text, filePath: filePath,
@@ -126,7 +125,7 @@ final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, Sendable {
         let reports = session.takeReports()
         if let sent = readback.message, readback.mismatch == nil {
             if filePath != nil, let mismatch = fileSendAmbiguity(
-                conversationId: conversationId, sent: sent, afterRowId: preDispatchRowId, expectation: expectation
+                conversationId: conversationId, sent: sent, baseline: preDispatchBaseline, expectation: expectation
             ) {
                 return .uncertain(messageId: sent.id, warning: "send_unconfirmed", detail: mismatch)
             }
@@ -138,11 +137,26 @@ final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, Sendable {
                           detail: readback.mismatch ?? reports ?? "Check the Conversation.")
     }
 
-    private func fileSendAmbiguity(
-        conversationId: String, sent: PlatformSDK.Message, afterRowId: Int64?, expectation: SentMessageExpectation
-    ) -> String? {
-        guard let afterRowId else { return nil }
+    private func captureFileBaseline(
+        conversationId: String, filePath: String?
+    ) throws -> Result<Int64, any Error>? {
+        guard filePath != nil else { return nil }
         do {
+            return .success(try store.latestOutgoingRowId(conversationId: conversationId))
+        } catch let error as SmithError where error.exitCode == .permissionOrGuardBlocked {
+            throw error
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private func fileSendAmbiguity(
+        conversationId: String, sent: PlatformSDK.Message,
+        baseline: Result<Int64, any Error>?, expectation: SentMessageExpectation
+    ) -> String? {
+        guard let baseline else { return "Pre-dispatch Messages database baseline could not be captured." }
+        do {
+            let afterRowId = try baseline.get()
             let candidates = try store.outgoingFileCandidates(conversationId: conversationId, afterRowId: afterRowId)
             let matchingGuids = Set(candidates.filter {
                 expectation.matchesFileMetadata(fileName: $0.fileName, fileSize: $0.totalBytes, mimeType: $0.mimeType)

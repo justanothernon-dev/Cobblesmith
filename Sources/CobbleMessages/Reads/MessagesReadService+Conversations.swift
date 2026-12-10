@@ -157,6 +157,7 @@ extension MessagesReadService {
                 guard chat.loadError == nil, !emitted.contains(chat.id), failedSeeds.remove(chat.id) != nil else {
                     return
                 }
+                pending.removeValue(forKey: chat.id)
             } else if chat.loadError != nil {
                 failedSeeds.insert(chat.id)
             }
