@@ -178,7 +178,11 @@ extension HostedMessagesWatchTests {
         #expect(try await s09WaitUntil {
             slowLines.contains(#""type":"ready""#) && fastLines.contains(#""type":"ready""#)
         })
-        for idx in 1...310 {
+        for idx in 1...200 {
+            watchEngine.sendLiveEvent(.messageDeleted(conversationId: chatID, messageId: "m-\(idx)"))
+        }
+        #expect(try await s09WaitUntil { fastLines.contains("m-200") })
+        for idx in 201...310 {
             watchEngine.sendLiveEvent(.messageDeleted(conversationId: chatID, messageId: "m-\(idx)"))
         }
         #expect(try await s09WaitUntil { fastLines.contains("m-310") })
