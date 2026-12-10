@@ -31,7 +31,7 @@ struct ClassifyML: MLCommand {
         let result = try await classifier.classify(D3ClassifyRequest(
             options: options, question: contract.question, text: text, imageURL: imageURL
         ))
-        logger.info("Classified on bucket \(result.bucket, privacy: .public)")
+        logger.info("Classified on bucket \(result.bucket ?? "none", privacy: .public)")
         return try SmithRenderer.renderList(SmithPage(results: [result]))
     }
 

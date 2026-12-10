@@ -53,6 +53,18 @@ struct SearchRerankTests {
         }
     }
 
+    @Test("Reranking needs Decision 3.0 probabilities, so a winner-only answer keeps vector order")
+    func winnerOnlyAnswersDoNotRerank() async throws {
+        let indexURL = try await Self.makeIndex()
+        let winnerOnly = ClassifyBatchResultItem(
+            id: nil, result: ClassifyResult(kind: .noul, engine: .apple, winner: "yes")
+        )
+        let page = try await Self.search(indexURL, limit: 1, reranker: SearchReranker { _, snippets in
+            snippets.map { _ in winnerOnly }
+        })
+        try Self.expectVectorOrder(page, mentioning: "no yes probability")
+    }
+
     @Test("S-07: a classifier past the deadline degrades the same way")
     func timeoutDegrades() async throws {
         let indexURL = try await Self.makeIndex()

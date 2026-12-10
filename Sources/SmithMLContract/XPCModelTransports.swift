@@ -16,7 +16,7 @@ package struct SpeechTransport: Sendable {
         try SpeakOutput.checkDestination(request.outputURL)
         if let client {
             let input = ListenerSpeakRequest(text: request.text, model: request.model, voice: request.voice,
-                                             kokoroFolded: request.kokoroFolded, format: request.format,
+                                             format: request.format,
                                              offline: request.offline)
             do {
                 let (reply, audio) = try await client.request(.speak, input, as: ListenerSpeakReply.self)

@@ -62,6 +62,18 @@ struct ClassifyContractTests {
         #expect(first["tokens"] == nil)
     }
 
+    @Test("An Apple answer encodes only kind, engine, and winner, alone and inside a batch item")
+    func appleAnswerOmitsDecisionFields() throws {
+        let result = ClassifyResult(kind: .choice, engine: .apple, winner: "receipt")
+        let rendered = try SmithRenderer.renderList(SmithPage(results: [
+            ClassifyBatchResultItem(id: "a", result: result)
+        ])).stdout
+        let root = try #require(try JSONSerialization.jsonObject(with: rendered) as? [String: Any])
+        let first = try #require((root["results"] as? [[String: Any]])?.first)
+        #expect(Set(first.keys) == ["id", "kind", "engine", "winner"])
+        #expect(first["engine"] as? String == "apple")
+    }
+
     @Test("cobble classify hands absolute paths to cobble-ml and forwards its answer")
     func cobbleClassifyForwards() async throws {
         let root = FileManager.default.temporaryDirectory

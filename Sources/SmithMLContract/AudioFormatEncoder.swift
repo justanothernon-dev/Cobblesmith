@@ -40,33 +40,33 @@ public enum AudioFormatEncoder {
             throw encodingFailure("The sample rate \(pcm.sampleRate) is not a usable audio rate.")
         }
         let data = switch format {
-        case .wav: wavData(pcm)
-        case .caf: try opusCAFData(pcm)
+        case .wav: try wavData(pcm)
+        case .caf: try opusCAFData(opusSampleRates.contains(pcm.sampleRate) ? pcm : resampled(pcm, to: 24_000))
         }
         return EncodedAudioPayload(data: data, format: format, contentType: format.contentType)
     }
 
     /// A canonical 44-byte RIFF header followed by little-endian 16-bit mono samples.
-    private static func wavData(_ pcm: SynthesizedPCM) -> Data {
+    private static func wavData(_ pcm: SynthesizedPCM) throws -> Data {
         let bytesPerSample = 2
         let sampleRate = UInt32(pcm.sampleRate.rounded())
-        let dataBytes = UInt32(pcm.samples.count * bytesPerSample)
-        var data = Data(capacity: 44 + Int(dataBytes))
+        let sizes = try wavSizes(sampleRate: sampleRate, sampleCount: pcm.samples.count)
+        var data = Data(capacity: 44 + Int(sizes.dataBytes))
         func append<Value: FixedWidthInteger>(_ value: Value) {
             withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
         }
         data.append(Data("RIFF".utf8))
-        append(36 + dataBytes)
+        append(sizes.riffBytes)
         data.append(Data("WAVEfmt ".utf8))
         append(UInt32(16))
         append(UInt16(1)) // PCM
         append(UInt16(1)) // mono
         append(sampleRate)
-        append(sampleRate * UInt32(bytesPerSample))
+        append(sizes.byteRate)
         append(UInt16(bytesPerSample))
         append(UInt16(bytesPerSample * 8))
         data.append(Data("data".utf8))
-        append(dataBytes)
+        append(sizes.dataBytes)
         for sample in pcm.samples {
             let clamped = max(-1, min(1, sample.isFinite ? sample : 0))
             append(Int16((clamped * Float(Int16.max)).rounded()))
@@ -74,12 +74,52 @@ public enum AudioFormatEncoder {
         return data
     }
 
+    struct WAVSizes: Equatable {
+        let byteRate: UInt32
+        let dataBytes: UInt32
+        let riffBytes: UInt32
+    }
+
+    /// The three 32-bit header sizes of a 16-bit mono WAV, refusing audio too large to describe.
+    static func wavSizes(sampleRate: UInt32, sampleCount: Int) throws -> WAVSizes {
+        let (byteRate, rateOverflow) = sampleRate.multipliedReportingOverflow(by: 2)
+        let (byteCount, countOverflow) = sampleCount.multipliedReportingOverflow(by: 2)
+        guard !rateOverflow, !countOverflow, let dataBytes = UInt32(exactly: byteCount),
+              dataBytes <= UInt32.max - 36 else {
+            throw encodingFailure("The audio is too large for a WAV file.")
+        }
+        return WAVSizes(byteRate: byteRate, dataBytes: dataBytes, riffBytes: 36 + dataBytes)
+    }
+
+    private static func resampled(_ pcm: SynthesizedPCM, to rate: Double) throws -> SynthesizedPCM {
+        guard !pcm.samples.isEmpty else { return SynthesizedPCM(samples: [], sampleRate: rate) }
+        let failure = encodingFailure("Could not resample audio from \(Int(pcm.sampleRate)) Hz.")
+        guard let source = AVAudioFormat(standardFormatWithSampleRate: pcm.sampleRate, channels: 1),
+              let target = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+              let converter = AVAudioConverter(from: source, to: target) else { throw failure }
+        let capacity = (Double(pcm.samples.count) * rate / pcm.sampleRate).rounded(.up) + 1_024
+        guard capacity <= Double(AVAudioFrameCount.max),
+              let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(capacity)) else {
+            throw failure
+        }
+        // The converter calls the input block synchronously, on this thread.
+        nonisolated(unsafe) var pending: AVAudioPCMBuffer? = try buffer(of: pcm.samples, format: source)
+        var conversionError: NSError?
+        let status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
+            defer { pending = nil }
+            inputStatus.pointee = pending == nil ? .endOfStream : .haveData
+            return pending
+        }
+        guard status != .error, conversionError == nil, let channel = output.floatChannelData?[0] else {
+            throw failure
+        }
+        let samples = Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+        return SynthesizedPCM(samples: samples, sampleRate: rate)
+    }
+
     /// `AVAudioFile` runs AudioToolbox's Opus encoder and writes the CAF container, so the file is staged
     /// in an owner-only temporary directory and read back.
     private static func opusCAFData(_ pcm: SynthesizedPCM) throws -> Data {
-        guard opusSampleRates.contains(pcm.sampleRate) else {
-            throw encodingFailure("Opus cannot encode audio sampled at \(Int(pcm.sampleRate)) Hz.")
-        }
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("cobble-opus-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }

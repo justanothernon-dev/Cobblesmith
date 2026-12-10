@@ -52,7 +52,7 @@ struct D3BucketSelectionTests {
         let buckets = try await withThrowingTaskGroup(of: String.self) { group in
             for _ in 0..<8 {
                 group.addTask {
-                    try await runtime.classifyText(tokenCount: 120, kind: .choice, optionKeys: ["a", "b"]).bucket
+                    try await runtime.classifyText(tokenCount: 120, kind: .choice, optionKeys: ["a", "b"]).bucket ?? ""
                 }
             }
             return try await group.reduce(into: [String]()) { $0.append($1) }

@@ -16,6 +16,9 @@ public struct TranscribeContractOptions: ParsableArguments {
     @Flag(help: "Attach anonymous speaker labels using Nemotron 3 diarization (fluid only).")
     public var diarize = false
 
+    @Option(help: "BCP 47 tag of the spoken language, such as en-US (apple only).")
+    public var language: String?
+
     @Flag(help: "Keep long transcripts inline on stdout instead of spilling them to the cache.")
     public var inline = false
 
@@ -31,7 +34,7 @@ public struct TranscribeContractOptions: ParsableArguments {
     public init() {}
 
     public var engineConfiguration: EngineConfiguration {
-        EngineConfiguration(offline: offline, diarize: diarize)
+        EngineConfiguration(offline: offline, diarize: diarize, language: language)
     }
 
     /// The options a `TranscriptionService` runs with; `resolvePath` makes export paths absolute.
@@ -44,7 +47,8 @@ public struct TranscribeContractOptions: ParsableArguments {
             format: format,
             outPath: out.map(resolvePath),
             outDir: outDir.map(resolvePath),
-            view: view
+            view: view,
+            language: language
         )
     }
 
@@ -54,6 +58,7 @@ public struct TranscribeContractOptions: ParsableArguments {
         if words { arguments.append("--words") }
         if offline { arguments.append("--offline") }
         if diarize { arguments.append("--diarize") }
+        if let language { arguments += ["--language", language] }
         if inline { arguments.append("--inline") }
         if let format { arguments += ["--format", format.rawValue] }
         if let out { arguments += ["--out", resolvePath(out)] }

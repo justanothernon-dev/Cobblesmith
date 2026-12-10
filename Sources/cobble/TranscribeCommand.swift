@@ -54,6 +54,10 @@ struct Transcribe: CobbleCommand {
         guard inputs.filter({ $0 }).count == 1 else {
             throw ValidationError("Choose exactly one input: files, --memo <id-or-title>, or --voicemail <uuid>.")
         }
+        // Checked here so no route reaches FluidAudio with a language it would ignore.
+        if engine == .fluid, contract.language != nil {
+            throw ValidationError("--language needs --engine apple.")
+        }
     }
 
     func rendered(

@@ -1,12 +1,14 @@
 import AVFoundation
 import Foundation
+import os
 import SmithCore
 import Speech
 
-/// Transcribes staged audio on-device using the system-managed SpeechTranscriber assets.
-public actor AppleSpeechTranscriptionEngine: TranscriptionEngine {
+/// Transcribes audio and video files on-device using the system-managed SpeechTranscriber assets, reading the
+/// original file without staging a copy.
+public actor AppleSpeechTranscriptionEngine: DirectAssetTranscriptionEngine {
     private let requestedLocale: Locale
-    private var preparedLocale: Locale?
+    private var preparedLocales: Set<Locale> = []
 
     public init(locale: Locale = .current) {
         requestedLocale = locale
@@ -18,10 +20,10 @@ public actor AppleSpeechTranscriptionEngine: TranscriptionEngine {
 
     public func prepare(configuration: EngineConfiguration) async throws {
         try Self.validate(configuration: configuration)
-        _ = try await prepareLocale(offline: configuration.offline)
+        _ = try await prepareLocale(configuration)
     }
 
-    private func prepareLocale(offline: Bool) async throws -> Locale {
+    private func prepareLocale(_ configuration: EngineConfiguration) async throws -> Locale {
         try Task.checkCancellation()
         guard SpeechTranscriber.isAvailable else {
             throw SmithError(
@@ -31,35 +33,40 @@ public actor AppleSpeechTranscriptionEngine: TranscriptionEngine {
                 remediation: "Use --engine fluid."
             )
         }
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requestedLocale) else {
-            throw Self.unsupportedLocale(requestedLocale)
+        let requested = configuration.language.map(Locale.init(identifier:)) ?? requestedLocale
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) else {
+            throw Self.unsupportedLocale(requested)
         }
+        if preparedLocales.contains(locale) { return locale }
         let transcriber = Self.transcriber(locale: locale)
         try await Self.prepareAssets(
             status: await AssetInventory.status(forModules: [transcriber]),
             locale: locale,
-            offline: offline
+            offline: configuration.offline
         ) {
             try await AssetInventory.assetInstallationRequest(supporting: [transcriber])?.downloadAndInstall()
             return await AssetInventory.status(forModules: [transcriber]) == .installed
         }
-        preparedLocale = locale
+        preparedLocales.insert(locale)
         return locale
     }
 
     public func transcribe(
         stagedPCMURL: URL, duration: Double, configuration: EngineConfiguration
     ) async throws -> RawTranscriptionOutput {
+        try await transcribe(fileAt: stagedPCMURL, configuration: configuration)
+    }
+
+    public func transcribe(
+        fileAt url: URL, configuration: EngineConfiguration
+    ) async throws -> RawTranscriptionOutput {
         try Self.validate(configuration: configuration)
-        let locale = if let preparedLocale {
-            preparedLocale
-        } else {
-            try await prepareLocale(offline: configuration.offline)
-        }
+        let timing = try await MediaAudioDecoder.inspect(url)
+        let locale = try await prepareLocale(configuration)
         try Task.checkCancellation()
         let transcriber = Self.transcriber(locale: locale)
         do {
-            return try await Self.analyze(stagedPCMURL, transcriber: transcriber, duration: duration)
+            return try await Self.analyze(url, transcriber: transcriber, timing: timing)
         } catch {
             try Task.checkCancellation()
             if configuration.offline, let speechError = error as? SFSpeechError, speechError.code == .noModel {
@@ -102,9 +109,9 @@ public actor AppleSpeechTranscriptionEngine: TranscriptionEngine {
     private static func unsupportedLocale(_ locale: Locale) -> SmithError {
         SmithError(
             code: "apple_speech_locale_unsupported",
-            message: "Apple Speech transcription does not support the system locale \(locale.identifier).",
+            message: "Apple Speech transcription does not support the locale \(locale.identifier).",
             exitCode: .runtimeOrUncertainFailure,
-            remediation: "Use --engine fluid or choose a supported language in macOS Language & Region settings."
+            remediation: "Use --engine fluid, or pass --language with a supported language."
         )
     }
 
@@ -118,21 +125,31 @@ public actor AppleSpeechTranscriptionEngine: TranscriptionEngine {
     }
 
     private static func analyze(
-        _ url: URL, transcriber: SpeechTranscriber, duration: Double
+        _ url: URL, transcriber: SpeechTranscriber, timing: MediaAudioDecoder.AudioTrackTiming
     ) async throws -> RawTranscriptionOutput {
         let input = try await AssetInputSequenceProvider.provider(from: AVURLAsset(url: url),
                                                                   compatibleWith: [transcriber])
         let analyzer = SpeechAnalyzer(modules: [transcriber])
-        async let output = collect(transcriber, duration: duration)
+        async let output = collect(transcriber, duration: timing.duration)
+        let firstInputStart = OSAllocatedUnfairLock<Double?>(initialState: nil)
+        let inputs = input.analyzerInputs.map { buffer in
+            let start = buffer.bufferStartTime?.seconds ?? 0
+            firstInputStart.withLock { $0 = $0 ?? start }
+            return buffer
+        }
         do {
-            let lastSample = try await analyzer.analyzeSequence(input.analyzerInputs)
+            let lastSample = try await analyzer.analyzeSequence(inputs)
             try Task.checkCancellation()
             if let lastSample {
                 try await analyzer.finalizeAndFinish(through: lastSample)
             } else {
                 await analyzer.cancelAndFinishNow()
             }
-            return try await output
+            let transcript = try await output
+            return TranscriptionService.applyingStartOffset(
+                missingOffset(assetStart: timing.startOffset, firstInputStart: firstInputStart.withLock { $0 }),
+                to: transcript
+            )
         } catch {
             await analyzer.cancelAndFinishNow()
             throw error
@@ -158,11 +175,37 @@ public actor AppleSpeechTranscriptionEngine: TranscriptionEngine {
                                       duration: duration, words: words, segments: segments)
     }
 
+    /// How far Apple Speech's times fall short of the file's timeline. Input buffers that already start at the
+    /// asset's start offset need no shift.
+    static func missingOffset(assetStart: Double, firstInputStart: Double?) -> Double {
+        max(0, assetStart - (firstInputStart ?? 0))
+    }
+
     static func appendTranscriptPart(_ part: String, to text: inout String) {
-        if let last = text.last, let first = part.first, !last.isWhitespace, !first.isWhitespace {
+        if let last = text.last, let first = part.first, needsSpace(between: last, and: first) {
             text.append(" ")
         }
         text.append(part)
+    }
+
+    /// Chinese and Japanese join without spaces, and no script puts one before closing punctuation or after an
+    /// opening bracket.
+    private static func needsSpace(between last: Character, and first: Character) -> Bool {
+        if last.isWhitespace || first.isWhitespace { return false }
+        if ".,!?;:)]}%…".contains(first) || "([{".contains(last) { return false }
+        return !isUnspacedScript(last) && !isUnspacedScript(first)
+    }
+
+    private static func isUnspacedScript(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first?.value else { return false }
+        return switch scalar {
+        case 0x3000...0x30FF, // CJK punctuation, Hiragana, Katakana
+             0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x3FFFF, // Han
+             0xFF00...0xFF9F: // fullwidth forms and halfwidth Katakana
+            true
+        default:
+            false
+        }
     }
 
     static func timedWords(in text: AttributedString) -> [TranscriptWord] {

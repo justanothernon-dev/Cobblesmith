@@ -29,11 +29,11 @@ struct LiveListenerAudio: Sendable {
     }
 
     func speech(_ input: ListenerSpeakRequest) async throws -> (ListenerSpeakReply, Data) {
-        let configured = (try? SmithConfigLoader.load()).map(SpeechSettings.kokoroFoldedGenerator) ?? false
+        guard input.model != .apple else { throw SpeechSynthesisService.appleModelUnsupported }
         return try await lane.run { [synthesize] in
             let speech = try await synthesize(SpeechSynthesisRequest(
                 text: input.text, model: input.model, voice: input.voice,
-                kokoroFolded: input.kokoroFolded || configured, offline: input.offline
+                offline: input.offline
             ))
             let encoded = try AudioFormatEncoder.encode(speech.pcm, format: input.format.rawValue)
             return (ListenerSpeakReply(format: input.format, model: speech.model, voice: speech.voice,

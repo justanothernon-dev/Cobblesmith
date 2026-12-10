@@ -81,7 +81,7 @@ struct ListenerFixture {
                                           healthCalls.update { $0 += 1 }
                                           return []
                                       }, synthesize: {
-            #expect($0.offline && $0.kokoroFolded)
+            #expect($0.offline)
             return SynthesizedSpeech(pcm: .init(samples: [0, 0], sampleRate: 24_000), model: $0.model, voice: "voice")
         })
         server = ModelListenerXPCServer(listener: listener, peerRequirement: serverRequirement,

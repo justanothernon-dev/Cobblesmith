@@ -17,6 +17,7 @@ public struct ClassifyBatchResultItem: Codable, Sendable, Equatable {
 
     public let id: String?
     public let kind: ClassifySchemaKind?
+    public let engine: ClassifyEngineKind?
     public let winner: String?
     public let probability: Double?
     public let probabilities: [String: Double]?
@@ -27,6 +28,7 @@ public struct ClassifyBatchResultItem: Codable, Sendable, Equatable {
     public init(id: String?, result: ClassifyResult) {
         self.id = id
         kind = result.kind
+        engine = result.engine
         winner = result.winner
         probability = result.probability
         probabilities = result.probabilities
@@ -38,6 +40,7 @@ public struct ClassifyBatchResultItem: Codable, Sendable, Equatable {
     public init(id: String?, error: any Error) {
         self.id = id
         kind = nil
+        engine = nil
         winner = nil
         probability = nil
         probabilities = nil

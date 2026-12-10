@@ -13,11 +13,15 @@ struct ModelListenerXPCIntegrationTests {
         let client = fixture.client
         let health = try await client.request(.health, [String: String](), as: ListenerHealth.self).0
         #expect(health.commit == SmithCore.buildCommit && health.status == "ok")
-        let speech = ListenerSpeakRequest(text: "hello", model: .standard, voice: nil, kokoroFolded: true,
+        let speech = ListenerSpeakRequest(text: "hello", model: .standard, voice: nil,
                                           format: .wav, offline: true)
         let (meta, bytes) = try await client.request(.speak, speech, as: ListenerSpeakReply.self)
         #expect(meta.voice == "voice" && meta.format == .wav)
         #expect(bytes?.prefix(4) == Data("RIFF".utf8))
+        let apple = ListenerSpeakRequest(text: "hello", model: .apple, voice: nil, format: .wav, offline: true)
+        await #expect { try await client.request(.speak, apple, as: ListenerSpeakReply.self) } throws: {
+            ($0 as? SmithError)?.exitCode == .usageError
+        }
         let input = ListenerTranscribeRequest(filenameHint: "clip.wav", offline: true)
         let (raw, _) = try await client.request(.transcribe, input, audio: Data([1, 2, 3]),
                                                 as: RawTranscriptionOutput.self)

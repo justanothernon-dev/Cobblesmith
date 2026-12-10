@@ -37,7 +37,9 @@ public struct TranscriptionService: Sendable {
         options: TranscriptionOptions = .init()
     ) async throws -> TranscriptionBatchResult {
         let plan = try TranscriptExporter.plan(inputs: urls, options: options)
-        let configuration = EngineConfiguration(offline: options.offline, diarize: options.diarize)
+        let configuration = EngineConfiguration(
+            offline: options.offline, diarize: options.diarize, language: options.language
+        )
         let preparation = EnginePreparation(engine: engine, configuration: configuration)
         var items: [TranscriptionResultItem] = []
         var partialFailure = false
@@ -73,9 +75,10 @@ public struct TranscriptionService: Sendable {
         let targets = try TranscriptExporter.plan(
             inputs: [audioURL], options: options, protectedRoots: protectedRoots
         )?.first
-        let preparation = EnginePreparation(
-            engine: engine, configuration: EngineConfiguration(offline: options.offline, diarize: options.diarize)
+        let configuration = EngineConfiguration(
+            offline: options.offline, diarize: options.diarize, language: options.language
         )
+        let preparation = EnginePreparation(engine: engine, configuration: configuration)
         do {
             return try await batchItem(
                 url: audioURL,
@@ -143,6 +146,11 @@ public struct TranscriptionService: Sendable {
     private func rawOutput(of url: URL, preparation: EnginePreparation) async throws -> RawTranscriptionOutput {
         let configuration = preparation.configuration
         if let fileEngine = engine as? any FileTranscriptionEngine {
+            if fileEngine is any DirectAssetTranscriptionEngine {
+                _ = try await MediaAudioDecoder.inspect(url)
+                try await preparation.prepareIfNeeded()
+                try Task.checkCancellation()
+            }
             return try await fileEngine.transcribe(fileAt: url, configuration: configuration)
         }
         let (output, startOffset) = try await MediaAudioDecoder.withStagedPCM(

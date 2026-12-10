@@ -1,6 +1,7 @@
 @testable import cobble
 import CobblePhotos
 import Foundation
+import os
 import SmithCore
 import SmithMLContract
 import SmithTestSupport
@@ -115,6 +116,51 @@ struct ClassifyPhotoIDTests {
         }
         #expect(result.exitCode == 5)
         #expect(try PhotosBatchIDParser.parse(result.stdout).ids == ["A"])
+    }
+
+    @Test func engineDefaultsToD3AndAcceptsApple() throws {
+        let plain = try #require(Cobble.parseAsRoot(question + ["--text", "hi"]) as? Classify)
+        #expect(plain.engine == .d3)
+        let apple = try #require(Cobble.parseAsRoot(question + ["--photo-id", "A", "--engine", "apple"]) as? Classify)
+        #expect(apple.engine == .apple)
+        #expect(throws: (any Error).self) { try Cobble.parseAsRoot(question + ["--text", "hi", "--engine", "x"]) }
+    }
+
+    @Test func appleBatchRunsInOrderWithPerLineErrorsAndExitsFive() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("cbl-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("""
+        {"id":"A","text":"first"}
+        {"id":"B","text":"second"}
+        {"id":"C","imagePath":"/nonexistent/image.png"}
+        {"id":"D","text":"fourth"}
+        """.utf8).write(to: file)
+        let command = try #require(Cobble.parseAsRoot(question + ["--jsonl", file.path, "--engine", "apple"])
+            as? Classify)
+        let seen = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let engine = AppleFoundationClassifyEngine { query in
+            seen.withLock { $0.append(query.text) }
+            if query.text == "second" { throw CocoaError(.fileReadUnknown) }
+            return "yes"
+        }
+        let result = try await Classify.classifyWithApple(command.contract, engine: engine)
+        struct Page: Decodable { let results: [ClassifyBatchResultItem] }
+        let items = try JSONDecoder().decode(Page.self, from: result.stdout).results
+        #expect(result.exitCode == 5)
+        #expect(seen.withLock { $0 } == ["first", "second", "fourth"])
+        #expect(items.map(\.id) == ["A", "B", "C", "D"])
+        #expect(items.map { $0.error?.code } == [nil, "apple_foundation_model_unavailable", "image_unreadable", nil])
+        #expect(items[0].engine == .apple && items[0].winner == "yes" && items[0].probabilities == nil)
+    }
+
+    @Test func appleSingleItemPrintsTheWinner() async throws {
+        let command = try #require(Cobble.parseAsRoot(question + ["--text", "hi", "--engine", "apple"]) as? Classify)
+        let result = try await Classify.classifyWithApple(
+            command.contract, engine: AppleFoundationClassifyEngine { _ in "no" }
+        )
+        let output = String(bytes: result.stdout, encoding: .utf8) ?? ""
+        #expect(result.exitCode == 0)
+        #expect(output.contains(#""engine""#) && !output.contains("probabilit"))
     }
 
     @Test func removesStagingWhenExportIsDenied() async throws {

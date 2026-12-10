@@ -22,11 +22,10 @@ struct SpeakML: MLCommand {
 
         let cwd = FileManager.default.currentDirectoryPath
         let request = try contract.request { SmithPaths.resolvePath($0, relativeTo: cwd) }
+        guard request.model != .apple else { throw SpeechSynthesisService.appleModelUnsupported }
         try SpeakOutput.checkDestination(request.outputURL)
-        let folded = try request.kokoroFolded || SpeechSettings.kokoroFoldedGenerator(config: SmithConfigLoader.load())
         let speech = try await SpeechSynthesisService().synthesize(SpeechSynthesisRequest(
-            text: request.text, model: request.model, voice: request.voice,
-            kokoroFolded: folded, offline: request.offline
+            text: request.text, model: request.model, voice: request.voice, offline: request.offline
         ))
         let audio = try AudioFormatEncoder.encode(speech.pcm, format: request.format.rawValue)
         let receipt = try SpeakOutput.write(
