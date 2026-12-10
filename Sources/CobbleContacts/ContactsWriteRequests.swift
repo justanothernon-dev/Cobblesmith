@@ -12,7 +12,6 @@ public struct ContactsCreateRequest: Sendable, Equatable {
     public let addresses: [ContactsPostalAddress]
     public let note: String?
     public let allowDuplicate: Bool
-    public let dryRun: Bool
 
     public init(
         givenName: String? = nil,
@@ -26,8 +25,7 @@ public struct ContactsCreateRequest: Sendable, Equatable {
         urls: [ContactsLabeledValue] = [],
         addresses: [ContactsPostalAddress] = [],
         note: String? = nil,
-        allowDuplicate: Bool = false,
-        dryRun: Bool = false
+        allowDuplicate: Bool = false
     ) {
         self.givenName = givenName
         self.familyName = familyName
@@ -41,7 +39,6 @@ public struct ContactsCreateRequest: Sendable, Equatable {
         self.addresses = addresses
         self.note = note
         self.allowDuplicate = allowDuplicate
-        self.dryRun = dryRun
     }
 }
 
@@ -63,7 +60,6 @@ public struct ContactsUpdateRequest: Sendable, Equatable {
     public let addAddresses: [ContactsPostalAddress]
     public let removeAddresses: [String]
     public let note: String?
-    public let dryRun: Bool
 
     public init(
         id: String,
@@ -81,8 +77,7 @@ public struct ContactsUpdateRequest: Sendable, Equatable {
         removeURLs: [String] = [],
         addAddresses: [ContactsPostalAddress] = [],
         removeAddresses: [String] = [],
-        note: String? = nil,
-        dryRun: Bool = false
+        note: String? = nil
     ) {
         self.id = id
         self.givenName = givenName
@@ -100,6 +95,5 @@ public struct ContactsUpdateRequest: Sendable, Equatable {
         self.addAddresses = addAddresses
         self.removeAddresses = removeAddresses
         self.note = note
-        self.dryRun = dryRun
     }
 }

@@ -18,4 +18,16 @@ public enum ScreenAccessPolicy {
     ) -> [ScreenWindowInfo] {
         windows.filter { isWindowPermitted(bundleId: $0.bundleId, config: config) }
     }
+
+    /// The access checks a Screen Snapshot, Window Recording and Replay Buffer share before capture.
+    static func permittedTarget(
+        windowId: UInt32, backend: any ScreenBackend, config: CobbleScreenConfig
+    ) async throws -> ScreenTarget {
+        guard backend.preflightAccess() else { throw ScreenErrorTranslator.consentRequired }
+        let target = try await backend.target(windowId: windowId)
+        guard isWindowPermitted(bundleId: target.info.bundleId, config: config) else {
+            throw ScreenErrorTranslator.windowNotFound
+        }
+        return target
+    }
 }

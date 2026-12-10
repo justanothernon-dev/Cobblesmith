@@ -8,7 +8,6 @@ extension ScreenVideoFormat: ExpressibleByArgument {}
 struct ScreenStreamOptions: ParsableArguments {
     @Option(help: "Frames per second (1...60).") var fps = 30
     @Option(help: "Maximum width or height in pixels (256...3840).") var maxDimension = 1920
-    @Flag(help: "Unavailable: macOS mixes other apps' audio into a window capture.") var audio = false
     @Flag(help: "Show the cursor.") var showCursor = false
     @Flag(help: "Include window shadows.") var includeShadows = false
     @Flag(help: "Include child windows.") var includeChildWindows = false
@@ -43,7 +42,7 @@ struct ScreenRecord: CobbleCommand {
     private var recordOptions: ScreenRecordOptions {
         ScreenRecordOptions(
             durationSeconds: duration, format: format, fps: stream.fps, maxDimension: stream.maxDimension,
-            audio: stream.audio, showCursor: stream.showCursor, includeShadows: stream.includeShadows,
+            showCursor: stream.showCursor, includeShadows: stream.includeShadows,
             includeChildWindows: stream.includeChildWindows
         )
     }
@@ -56,8 +55,7 @@ struct ScreenRecord: CobbleCommand {
         .screenRead { host, config in
             try await renderPage(SmithPage(extras: EmptyOutcomeExtras(), results: [ScreenService().recordWindow(
                 windowId: windowId, outPath: WarmHostInvocation.resolvePath(out, host: host),
-                options: recordOptions, overwrite: overwrite, config: config,
-                videoBackend: LiveScreenVideoBackend()
+                options: recordOptions, overwrite: overwrite, config: config
             )]))
         }
     }
@@ -82,7 +80,7 @@ struct ScreenBufferStart: CobbleCommand {
 
     private var startOptions: ScreenBufferStartOptions {
         ScreenBufferStartOptions(
-            fps: stream.fps, maxDimension: stream.maxDimension, audio: stream.audio,
+            fps: stream.fps, maxDimension: stream.maxDimension,
             lifetimeSeconds: lifetimeSeconds, showCursor: stream.showCursor,
             includeShadows: stream.includeShadows, includeChildWindows: stream.includeChildWindows
         )

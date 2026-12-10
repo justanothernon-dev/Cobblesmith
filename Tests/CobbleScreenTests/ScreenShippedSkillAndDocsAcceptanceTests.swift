@@ -9,12 +9,12 @@ struct ScreenShippedSkillAndDocsAcceptanceTests {
         #expect(skill.contains("name: screen"))
         for required in [
             "screen windows", "screen capture", "screen record", "--extract-document", "--wrap-untrusted",
-            "buffer start", "buffer status", "buffer export", "buffer stop", "screen.excludeApps", "cobble stop-host"
+            "buffer start", "buffer status", "buffer export", "buffer stop", "--include-offscreen",
+            "screen.excludeApps", "password managers", "minimized window", "cobble stop-host"
         ] {
             #expect(skill.contains(required), "Missing Screen skill guidance: \(required)")
         }
         #expect(!skill.contains("screen:r"))
-        #expect(skill.contains("screen_capture_unsupported"))
     }
 
     @Test("S-09 repository documentation and ADR changelogs include the Screen domain")

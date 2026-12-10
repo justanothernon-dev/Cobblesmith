@@ -13,8 +13,18 @@ struct MapsImagePublisher: Sendable {
     ) async throws -> MapImageReceipt {
         let pathContext = SmithPathValidationContext(homeDirectories: [home] + SmithPathSafety.liveHomes())
         let destination = try SmithPathSafety.validatedOutputFile(options.out, context: pathContext)
-        let parent = destination.deletingLastPathComponent()
-        let descriptor = try SmithPathSafety.openOutputDirectory(parent)
+        try checkDestination(destination, overwrite: options.overwrite)
+        let image = try await render()
+        let data = try encode(image.cgImage, format: options.format)
+        try SmithPublishedFile.writeData(data, to: destination, overwrite: options.overwrite)
+        return MapImageReceipt(
+            path: destination.path, format: options.format, widthPx: image.widthPx,
+            heightPx: image.heightPx, bytes: data.count, center: image.coordinate,
+            spanMeters: span, style: style)
+    }
+
+    private func checkDestination(_ destination: URL, overwrite: Bool) throws {
+        let descriptor = try SmithPathSafety.openOutputDirectory(destination.deletingLastPathComponent())
         defer { close(descriptor) }
         let policy = SmithPublishErrorPolicy.standard
         var info = stat()
@@ -22,32 +32,10 @@ struct MapsImagePublisher: Sendable {
             guard info.st_mode & S_IFMT == S_IFREG else {
                 throw policy.protectedTarget("Expected a regular file.")
             }
-            guard options.overwrite else { throw policy.destinationExists(destination) }
+            guard overwrite else { throw policy.destinationExists(destination) }
         } else if errno != ENOENT {
             throw policy.publishFailed("Could not inspect image destination.")
         }
-        let image = try await render()
-        let data = try encode(image.cgImage, format: options.format)
-        let temp = parent.appendingPathComponent(".cobble-maps-\(UUID()).tmp")
-        let file = openat(descriptor, temp.lastPathComponent, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-        guard file >= 0 else { throw policy.publishFailed("Could not create the staged image.") }
-        defer { _ = unlinkat(descriptor, temp.lastPathComponent, 0) }
-        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
-        do {
-            try handle.write(contentsOf: data)
-            try handle.synchronize()
-            try handle.close()
-        } catch {
-            throw policy.publishFailed("Could not write the staged image: \(error.localizedDescription)")
-        }
-        let context = SmithPublishPinnedContext(
-            directory: parent, outputFD: descriptor, scratch: parent,
-            overwrite: options.overwrite)
-        try SmithPublishedFile.publishAll([.init(temp: temp, destination: destination)], context: context)
-        return MapImageReceipt(
-            path: destination.path, format: options.format, widthPx: image.widthPx,
-            heightPx: image.heightPx, bytes: data.count, center: image.coordinate,
-            spanMeters: span, style: style)
     }
 
     private func encode(_ image: CGImage, format: MapImageFormat) throws -> Data {

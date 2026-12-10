@@ -57,7 +57,7 @@ struct WarmSharedCachesAcceptanceTests {
         #expect(store.enumerateCallCount == 3)
     }
 
-    @Test("Contacts writes invalidate the shared ContactResolver synchronously while dry-run leaves cache warm")
+    @Test("Each saved Contacts write invalidates the shared ContactResolver once through the service")
     func contactsWritesInvalidateSharedResolverSynchronously() throws {
         let store = FixtureContactStore(status: .granted, cards: [
             ContactCard(
@@ -83,14 +83,14 @@ struct WarmSharedCachesAcceptanceTests {
         _ = try resolver.allCards()
         #expect(store.enumerateCallCount == 1)
 
-        _ = try service.create(ContactsCreateRequest(givenName: "Preview", familyName: "Only", dryRun: true))
-        _ = try resolver.allCards()
-        #expect(store.enumerateCallCount == 1)
-
         let created = try service.create(ContactsCreateRequest(givenName: "Casey", familyName: "New"))
         let createdID = try #require(created.results.first?.id)
         _ = try resolver.allCards()
         #expect(store.enumerateCallCount == 2)
+
+        _ = try service.update(ContactsUpdateRequest(id: createdID, nickname: "Case"))
+        _ = try resolver.allCards()
+        #expect(store.enumerateCallCount == 3)
 
         _ = try service.update(ContactsUpdateRequest(id: createdID, nickname: "Case"))
         _ = try resolver.allCards()

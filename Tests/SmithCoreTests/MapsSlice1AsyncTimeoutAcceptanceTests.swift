@@ -51,4 +51,39 @@ struct MapsSlice1AsyncTimeoutAcceptanceTests {
         }
         #expect(cancelled.withLock { $0 })
     }
+
+    @Test("AsyncTimeout does not start work when the calling task is already cancelled")
+    func asyncTimeoutSkipsWorkWhenPreCancelled() async {
+        let timeoutError = SmithError(code: "maps_timeout", message: "Timed out.", exitCode: .runtimeOrUncertainFailure)
+        let started = Mutex(0)
+        let task = Task<Void, Never> {
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                let _: Int = try await AsyncTimeout.withTimeout(after: .seconds(5), timeoutError: timeoutError) { _ in
+                    started.withLock { $0 += 1 }
+                    return { started.withLock { $0 += 10 } }
+                }
+                Issue.record("Expected CancellationError from callback overload")
+            } catch is CancellationError {
+            } catch {
+                Issue.record("Unexpected error: \(error)")
+            }
+            do {
+                let _: Int = try await AsyncTimeout.withTimeout(
+                    after: .seconds(5), timeoutError: timeoutError,
+                    onCancel: { started.withLock { $0 += 100 } },
+                    operation: {
+                        started.withLock { $0 += 1000 }
+                        return 1
+                    }
+                )
+                Issue.record("Expected CancellationError from async overload")
+            } catch is CancellationError {
+            } catch {
+                Issue.record("Unexpected error: \(error)")
+            }
+        }
+        await task.value
+        #expect(started.withLock { $0 } == 0)
+    }
 }

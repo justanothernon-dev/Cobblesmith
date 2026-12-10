@@ -83,7 +83,7 @@ struct ContactsAcceptanceTests {
         })
     }
 
-    @Test("create runs duplicate-handle preflight, honors --allow-duplicate and --dry-run, and refuses unentitled note")
+    @Test("create runs duplicate-handle preflight, honors --allow-duplicate, and refuses unentitled note")
     func createDuplicatePreflightDryRunAndNoteGuard() throws {
         let existing = ContactsFullCard(
             id: "c-existing",
@@ -97,10 +97,9 @@ struct ContactsAcceptanceTests {
         do {
             _ = try service.create(ContactsCreateRequest(
                 givenName: "Morgan", familyName: "Lee",
-                phones: [ContactsLabeledValue(label: "mobile", value: "(415) 555-0188")],
-                dryRun: true
+                phones: [ContactsLabeledValue(label: "mobile", value: "(415) 555-0188")]
             ))
-            Issue.record("Expected duplicate_contact even on --dry-run")
+            Issue.record("Expected duplicate_contact")
         } catch let err as SmithError {
             #expect(err.code == "duplicate_contact")
             #expect(err.candidates?.map(\.id) == ["c-existing"])
@@ -115,13 +114,14 @@ struct ContactsAcceptanceTests {
             #expect(err.code == "unsupported_entitlement")
         }
 
-        let preview = try service.create(ContactsCreateRequest(
+        #expect(repo.mutationCount == 0)
+        let allowed = try service.create(ContactsCreateRequest(
             givenName: "Morgan", familyName: "Lee",
             phones: [ContactsLabeledValue(label: "mobile", value: "(415) 555-0188")],
-            allowDuplicate: true, dryRun: true
+            allowDuplicate: true
         ))
-        #expect(preview.outcome.dryRun == true)
-        #expect(repo.mutationCount == 0)
+        #expect(allowed.results.first?.displayName == "Morgan Lee")
+        #expect(repo.mutationCount == 1)
 
         let created = try service.create(ContactsCreateRequest(
             givenName: "Taylor", familyName: "Brooks",
@@ -130,10 +130,10 @@ struct ContactsAcceptanceTests {
         ))
         #expect(created.resolvedExitCode == .success)
         #expect(created.results.first?.phones.first?.normalized == "+14155550177")
-        #expect(repo.mutationCount == 1)
+        #expect(repo.mutationCount == 2)
     }
 
-    @Test("update modifies multi-value fields additively with before/after dry-run diff and delete verifies removal")
+    @Test("update modifies multi-value fields additively with a before/after diff and delete returns the old card")
     func additiveUpdateDiffAndGuardedDelete() throws {
         let initial = ContactsFullCard(
             id: "c-upd", displayName: "Samira Chen", givenName: "Samira", familyName: "Chen",
@@ -143,18 +143,6 @@ struct ContactsAcceptanceTests {
         let repo = FixtureContactsRepository(hasNotesEntitlement: false, cards: [initial])
         let service = ContactsService(repository: repo)
 
-        let dryUpdate = try service.update(ContactsUpdateRequest(
-            id: "c-upd", organizationName: "Cedar Works",
-            addPhones: [ContactsLabeledValue(label: "work", value: "(415) 555-0151")],
-            addEmails: [ContactsLabeledValue(label: "work", value: "samira@cedar.example")],
-            dryRun: true
-        ))
-        #expect(dryUpdate.outcome.dryRun == true)
-        #expect(dryUpdate.results.first?.before.phones.count == 1)
-        #expect(dryUpdate.results.first?.after.phones.count == 2)
-        #expect(dryUpdate.results.first?.after.organizationName == "Cedar Works")
-        #expect(repo.mutationCount == 0)
-
         let committed = try service.update(ContactsUpdateRequest(
             id: "c-upd", organizationName: "Cedar Works",
             addPhones: [ContactsLabeledValue(label: "work", value: "(415) 555-0151")],
@@ -163,6 +151,8 @@ struct ContactsAcceptanceTests {
         ))
         #expect(committed.results.first?.after.phones.map(\.normalized) == ["+14155550150", "+14155550151"])
         #expect(committed.results.first?.after.emails.map(\.value) == ["samira@cedar.example"])
+        #expect(committed.results.first?.before.phones.count == 1)
+        #expect(committed.results.first?.after.organizationName == "Cedar Works")
         #expect(repo.mutationCount == 1)
 
         do {
@@ -172,13 +162,9 @@ struct ContactsAcceptanceTests {
             #expect(err.code == "unsupported_entitlement")
         }
 
-        let dryDel = try service.delete(id: "c-upd", dryRun: true)
-        #expect(dryDel.outcome.dryRun == true)
-        #expect(dryDel.results.first?.deleted == false)
-        #expect(repo.allCards.count == 1)
-
         let del = try service.delete(id: "c-upd")
         #expect(del.results.first?.deleted == true)
+        #expect(del.results.first?.card.organizationName == "Cedar Works")
         #expect(repo.allCards.isEmpty)
     }
 

@@ -3,34 +3,38 @@ import CoreGraphics
 @preconcurrency import ScreenCaptureKit
 import SmithCore
 
-public protocol ScreenCaptureBackend: Sendable {
-    func preflightAccess() -> Bool
-    func shareableContent(onScreenOnly: Bool) async throws -> ScreenShareableSnapshot
-    func captureWindow(windowId: UInt32, options: ScreenCaptureRenderOptions) async throws -> CGImage
-}
+/// One window bound at lookup time, so access checks and the capture that follows act on the same window.
+public struct ScreenTarget: Sendable {
+    public let info: ScreenWindowInfo
+    public let capture: @Sendable (ScreenCaptureRenderOptions) async throws -> CGImage
+    public let record: @Sendable (ScreenRecordOptions, URL) async throws -> ScreenRecordingMetrics
+    public let startReplay: @Sendable (ScreenBufferStartOptions) async throws -> any ScreenReplayHandle
 
-/// Keeps the native window selected for access checks bound to the subsequent screenshot.
-struct ScreenCaptureTarget: Sendable {
-    let info: ScreenWindowInfo
-    let capture: @Sendable (ScreenCaptureRenderOptions) async throws -> CGImage
-}
-
-extension ScreenCaptureBackend {
-    func target(_ id: UInt32) async throws -> ScreenCaptureTarget {
-        if let live = self as? LiveScreenCaptureBackend { return try await live.nativeTarget(id) }
-        let snapshot = try await shareableContent(onScreenOnly: true)
-        guard let info = snapshot.windows.first(where: { $0.windowId == id && $0.onScreen }) else {
-            throw ScreenErrorTranslator.windowNotFound
-        }
-        return ScreenCaptureTarget(info: info) { try await captureWindow(windowId: id, options: $0) }
+    package init(
+        info: ScreenWindowInfo,
+        capture: @escaping @Sendable (ScreenCaptureRenderOptions) async throws -> CGImage,
+        record: @escaping @Sendable (ScreenRecordOptions, URL) async throws -> ScreenRecordingMetrics,
+        startReplay: @escaping @Sendable (ScreenBufferStartOptions) async throws -> any ScreenReplayHandle
+    ) {
+        self.info = info
+        self.capture = capture
+        self.record = record
+        self.startReplay = startReplay
     }
 }
 
-/// Shared bounded ScreenCaptureKit window lookup used by both still and video backends.
+public protocol ScreenBackend: Sendable {
+    func preflightAccess() -> Bool
+    func listWindows(onScreenOnly: Bool) async throws -> [ScreenWindowInfo]
+    /// Finds the window whether or not it is on screen.
+    func target(windowId: UInt32) async throws -> ScreenTarget
+}
+
+/// Shared bounded ScreenCaptureKit window lookup used by both still and video capture.
 enum ScreenNativeWindowLookup {
     static func content(onScreenOnly: Bool) async throws -> SCShareableContent {
         guard CGPreflightScreenCaptureAccess() else { throw ScreenErrorTranslator.consentRequired }
-        return try await bounded(seconds: 5, timeout: ScreenErrorTranslator.consentRequired) {
+        return try await bounded(seconds: 5, timeout: ScreenErrorTranslator.captureTimedOut) {
             // The host has no UI loop that initializes WindowServer for ScreenCaptureKit.
             await MainActor.run { _ = NSApplication.shared }
             try Task.checkCancellation()
@@ -38,12 +42,12 @@ enum ScreenNativeWindowLookup {
         }
     }
 
-    static func window(_ id: UInt32) async throws -> (window: SCWindow, info: ScreenWindowInfo) {
-        let content = try await content(onScreenOnly: true)
-        guard let window = content.windows.first(where: { $0.windowID == id && $0.isOnScreen }) else {
+    static func window(_ id: UInt32) async throws -> SCWindow {
+        let content = try await content(onScreenOnly: false)
+        guard let window = content.windows.first(where: { $0.windowID == id }) else {
             throw ScreenErrorTranslator.windowNotFound
         }
-        return (window, info(window, displays: content.displays))
+        return window
     }
 
     static func bounded<Value: Sendable>(
@@ -59,74 +63,65 @@ enum ScreenNativeWindowLookup {
         }
     }
 
-    static func info(_ window: SCWindow, displays: [SCDisplay]) -> ScreenWindowInfo {
-        // A window straddling displays belongs to the display containing its largest visible area.
-        var bestId = kCGNullDirectDisplay
-        var bestArea = 0.0
-        for display in displays {
-            let rect = window.frame.intersection(display.frame)
-            guard !rect.isNull else { continue }
-            let area = rect.width * rect.height
-            if area > bestArea {
-                bestArea = area
-                bestId = display.displayID
-            }
-        }
+    static func info(_ window: SCWindow) -> ScreenWindowInfo {
         let app = window.owningApplication
         return ScreenWindowInfo(windowId: window.windowID, appName: app?.applicationName ?? "",
                                 bundleId: app?.bundleIdentifier, pid: app?.processID ?? 0, title: window.title,
                                 frame: ScreenRect(window.frame), onScreen: window.isOnScreen,
-                                displayId: bestId, windowLayer: window.windowLayer, active: window.isActive)
+                                windowLayer: window.windowLayer, active: window.isActive)
     }
 }
 
-public struct LiveScreenCaptureBackend: ScreenCaptureBackend {
+public struct LiveScreenBackend: ScreenBackend {
     public init() {}
 
     public func preflightAccess() -> Bool { CGPreflightScreenCaptureAccess() }
 
-    public func shareableContent(onScreenOnly: Bool) async throws -> ScreenShareableSnapshot {
-        let content = try await ScreenNativeWindowLookup.content(onScreenOnly: onScreenOnly)
-        return ScreenShareableSnapshot(
-            windows: content.windows.map { ScreenNativeWindowLookup.info($0, displays: content.displays) },
-            displays: content.displays.map { ScreenDisplayInfo(displayId: $0.displayID, frame: ScreenRect($0.frame)) }
+    public func listWindows(onScreenOnly: Bool) async throws -> [ScreenWindowInfo] {
+        try await ScreenNativeWindowLookup.content(onScreenOnly: onScreenOnly).windows
+            .map(ScreenNativeWindowLookup.info)
+    }
+
+    public func target(windowId: UInt32) async throws -> ScreenTarget {
+        let window = try await ScreenNativeWindowLookup.window(windowId)
+        return ScreenTarget(
+            info: ScreenNativeWindowLookup.info(window),
+            capture: { try await Self.screenshot(window, options: $0) },
+            record: { try await LiveScreenVideoBackend.recordWindow(nativeWindow: window, options: $0, tempURL: $1) },
+            startReplay: { try await LiveScreenVideoBackend.startReplaySession(nativeWindow: window, options: $0) }
         )
     }
 
-    func nativeWindow(_ id: UInt32) async throws -> (window: SCWindow, info: ScreenWindowInfo) {
-        try await ScreenNativeWindowLookup.window(id)
-    }
-
-    fileprivate func nativeTarget(_ id: UInt32) async throws -> ScreenCaptureTarget {
-        let resolved = try await ScreenNativeWindowLookup.window(id)
-        let window = resolved.window
-        return ScreenCaptureTarget(info: resolved.info) { options in
-            try await ScreenNativeWindowLookup.bounded(seconds: 10, timeout: ScreenErrorTranslator.consentRequired) {
-                let filter = SCContentFilter(desktopIndependentWindow: window)
-                let configuration = SCScreenshotConfiguration()
-                configuration.dynamicRange = .sdr
-                configuration.showsCursor = options.showCursor
-                configuration.ignoreShadows = !options.includeShadows
-                configuration.includeChildWindows = options.includeChildWindows
-                if let crop = options.crop {
-                    try ScreenOptionValidation.validateCrop(crop)
-                    configuration.sourceRect = crop.cgRect
-                    // Preserve the crop's aspect ratio on both standard and Retina displays.
-                    let capScale = Double(options.maxDimension) / max(crop.width, crop.height)
-                    let scale = min(max(Double(filter.pointPixelScale), 1), capScale)
-                    configuration.width = max(1, Int((crop.width * scale).rounded()))
-                    configuration.height = max(1, Int((crop.height * scale).rounded()))
-                }
-                let output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter,
-                                                                            configuration: configuration)
-                guard let image = output.sdrImage else { throw ScreenErrorTranslator.captureFailed }
-                return image
+    private static func screenshot(_ window: SCWindow, options: ScreenCaptureRenderOptions) async throws -> CGImage {
+        try await ScreenNativeWindowLookup.bounded(seconds: 10, timeout: ScreenErrorTranslator.captureTimedOut) {
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let configuration = SCScreenshotConfiguration()
+            configuration.dynamicRange = .sdr
+            configuration.showsCursor = options.showCursor
+            configuration.ignoreShadows = !options.includeShadows
+            configuration.includeChildWindows = options.includeChildWindows
+            var sourceSize: CGSize?
+            if let crop = options.crop {
+                try ScreenOptionValidation.validateCrop(crop)
+                configuration.sourceRect = crop.cgRect
+                sourceSize = crop.cgRect.size
+            } else if !options.includeChildWindows {
+                sourceSize = window.frame.size
             }
+            // Child windows can extend past the frame, so their size stays native and is capped afterwards.
+            if let sourceSize {
+                let size = ScreenCaptureGeometry.outputSize(
+                    sourceSize: sourceSize, pixelScale: Double(filter.pointPixelScale),
+                    maxDimension: options.maxDimension, evenAlign: false
+                )
+                configuration.width = size.width
+                configuration.height = size.height
+            }
+            let output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter,
+                                                                        configuration: configuration)
+            guard let image = output.sdrImage else { throw ScreenErrorTranslator.captureFailed }
+            return image
         }
-    }
-
-    public func captureWindow(windowId: UInt32, options: ScreenCaptureRenderOptions) async throws -> CGImage {
-        try await nativeTarget(windowId).capture(options)
     }
 }
 

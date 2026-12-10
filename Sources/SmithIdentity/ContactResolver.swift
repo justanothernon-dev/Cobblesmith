@@ -1,3 +1,4 @@
+import Contacts
 import Foundation
 import Synchronization
 
@@ -80,6 +81,12 @@ public final class ContactResolver: Sendable {
         self.store = store
         self.preferTargetedEmailLookups = preferTargetedEmailLookups
         state = Mutex(State(normalizer: ContactHandleNormalizer(defaultRegion: defaultRegion)))
+    }
+
+    /// The Contacts country code for regionless phone numbers at live entry points, or `US` when unset.
+    public static func defaultRegionCode() -> String {
+        let code = CNContactsUserDefaults.shared().countryCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        return code.isEmpty ? "US" : code.uppercased()
     }
 
     public func authorizationStatus() -> ContactsAccessStatus {

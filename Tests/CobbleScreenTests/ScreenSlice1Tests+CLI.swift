@@ -19,6 +19,20 @@ struct ScreenSlice1Tests {
         #expect(error.error.code == "direct_not_allowed")
     }
 
+    @Test("MCSM-16 --view stays valid on screen windows")
+    func windowsKeepsViewFlag() async throws {
+        let binary = try await TestCLI.buildIfMissing()
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let result = try await TestCLI.runIsolated(
+            binary, ["screen", "windows", "--view", "full", "--direct"], home: home.path
+        )
+        // Parsing succeeds, so the command reaches the Permission Host requirement.
+        #expect(result.exitCode == 4)
+    }
+
     @Test("S-01 doctor reports passive Screen Recording status")
     func doctorReportsScreenRecording() async throws {
         let binary = try await TestCLI.buildIfMissing()

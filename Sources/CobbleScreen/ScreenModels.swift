@@ -11,11 +11,6 @@ public struct ScreenRect: Codable, Sendable, Equatable {
     public let height: Double
 }
 
-public struct ScreenDisplayInfo: Sendable, Equatable {
-    public let displayId: UInt32
-    public let frame: ScreenRect
-}
-
 public struct ScreenWindowInfo: Codable, Sendable, Equatable {
     public let windowId: UInt32
     public let appName: String
@@ -24,15 +19,9 @@ public struct ScreenWindowInfo: Codable, Sendable, Equatable {
     public let title: String?
     public let frame: ScreenRect
     public let onScreen: Bool
-    public let displayId: UInt32
     // Full view only (nil in summary):
     public let windowLayer: Int?
     public let active: Bool?
-}
-
-public struct ScreenShareableSnapshot: Sendable, Equatable {
-    public let windows: [ScreenWindowInfo]
-    public let displays: [ScreenDisplayInfo]
 }
 
 public enum ScreenImageFormat: String, Codable, Sendable, Equatable, CaseIterable {
@@ -66,12 +55,11 @@ public struct ScreenCaptureReceipt: Codable, Sendable, Equatable {
     public let windowId: UInt32
     public let appName: String
     public let bundleId: String?
-    public let displayId: UInt32?                   // full view only
     public var document: SmithRecognizedDocument? { extractedDocument?.document }
     let extractedDocument: ScreenDocumentFields?
 
     private enum CodingKeys: String, CodingKey {
-        case path, format, widthPx, heightPx, bytes, windowId, appName, bundleId, displayId
+        case path, format, widthPx, heightPx, bytes, windowId, appName, bundleId
         case extractedDocument = "document"
     }
 }

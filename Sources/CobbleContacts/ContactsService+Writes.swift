@@ -5,18 +5,16 @@ extension ContactsService {
     public func create(_ request: ContactsCreateRequest) throws -> SmithPage<ContactsOutcomeExtras, ContactsFullCard> {
         try requirePermission()
         try requireNotesEntitlement(for: request.note)
-        let given = request.givenName ?? ""
-        let family = request.familyName ?? ""
-        let nickname = request.nickname ?? ""
-        let organization = request.organizationName ?? ""
-        let displayName = Self.displayName(names: [given, family], nickname: nickname, organization: organization)
-        guard !displayName.isEmpty else {
+        let identity = [request.givenName, request.familyName, request.nickname, request.organizationName]
+        guard identity.contains(where: { !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
             throw ContactsErrors.usage("Set a given name, family name, nickname, or organization.")
         }
 
+        // The repository derives the display name, as Apple Contacts does.
         let card = ContactsFullCard(
-            id: "", displayName: displayName, givenName: given, familyName: family, nickname: nickname,
-            organizationName: organization, jobTitle: request.jobTitle ?? "",
+            id: "", displayName: "", givenName: request.givenName ?? "", familyName: request.familyName ?? "",
+            nickname: request.nickname ?? "", organizationName: request.organizationName ?? "",
+            jobTitle: request.jobTitle ?? "",
             phones: try newPhones(request.phones), emails: try newEmails(request.emails),
             addresses: request.addresses, urls: request.urls,
             birthday: try ContactsBirthday.validated(request.birthday), note: request.note
@@ -24,17 +22,9 @@ extension ContactsService {
         if !request.allowDuplicate {
             try checkDuplicates(for: card)
         }
-        if request.dryRun {
-            return output(card, dryRun: true)
-        }
         let id = try repository.createContact(card)
         invalidateAfterWrite()
-        let saved = try readback("create", id: id)
-        let mismatches = Set(saved.changedFields(from: card))
-        if request.suppliedFields.contains(where: mismatches.contains) {
-            throw ContactsErrors.unverifiedWrite("create", id: id)
-        }
-        return output(saved)
+        return output(try readback("create", id: id))
     }
 
     public func update(
@@ -43,45 +33,30 @@ extension ContactsService {
         try requirePermission()
         let before = try existingCard(id: request.id)
         try requireNotesEntitlement(for: request.note)
-        guard request.dryRun || request.hasMutation else {
+        guard request.hasMutation else {
             throw ContactsErrors.usage("Supply at least one field to update.")
         }
 
         let expected = try applying(request, to: before)
-        let requestedFields = expected.changedFields(from: before)
-        var after = expected
-        if !request.dryRun, !requestedFields.isEmpty {
-            try repository.updateContact(expected, replacing: before)
-            invalidateAfterWrite()
-            after = try readback("update", id: before.id)
-            let mismatches = Set(after.changedFields(from: expected))
-            if requestedFields.contains(where: { mismatches.contains($0) }) {
-                throw ContactsErrors.unverifiedWrite("update", id: before.id)
-            }
+        guard !expected.changedFields(from: before).isEmpty else {
+            // Supplied values already match: nothing to save, read back, or invalidate.
+            return output(ContactsUpdateReceipt(id: before.id, changedFields: [], before: before, after: before))
         }
-        let receipt = ContactsUpdateReceipt(
+        try repository.updateContact(expected, replacing: before)
+        invalidateAfterWrite()
+        let after = try readback("update", id: before.id)
+        return output(ContactsUpdateReceipt(
             id: before.id, changedFields: after.changedFields(from: before).map(\.rawValue),
             before: before, after: after
-        )
-        return output(receipt, dryRun: request.dryRun)
+        ))
     }
 
-    public func delete(
-        id: String, dryRun: Bool = false
-    ) throws -> SmithPage<ContactsOutcomeExtras, ContactsDeleteReceipt> {
+    public func delete(id: String) throws -> SmithPage<ContactsOutcomeExtras, ContactsDeleteReceipt> {
         try requirePermission()
         let card = try existingCard(id: id)
-        if !dryRun {
-            try repository.deleteContact(id: card.id)
-            invalidateAfterWrite()
-            guard (try? repository.contactExists(id: card.id)) == false else {
-                throw ContactsErrors.unverifiedWrite("delete", id: card.id)
-            }
-        }
-        let receipt = ContactsDeleteReceipt(
-            id: card.id, displayName: card.displayName, deleted: !dryRun
-        )
-        return output(receipt, dryRun: dryRun)
+        try repository.deleteContact(id: card.id)
+        invalidateAfterWrite()
+        return output(ContactsDeleteReceipt(id: card.id, displayName: card.displayName, deleted: true, card: card))
     }
 
     private func applying(_ request: ContactsUpdateRequest, to before: ContactsFullCard) throws -> ContactsFullCard {
@@ -94,15 +69,6 @@ extension ContactsService {
         card.note = request.note ?? before.note
         if let birthday = request.birthday {
             card.birthday = try ContactsBirthday.validated(birthday)
-        }
-        let nameChanged = card.givenName != before.givenName || card.familyName != before.familyName
-        let hasName = [card.givenName, card.middleName, card.familyName].contains { !$0.isEmpty }
-        let fallbackChanged = card.nickname != before.nickname || card.organizationName != before.organizationName
-        if nameChanged || (!hasName && fallbackChanged) {
-            card.displayName = Self.displayName(
-                names: [card.namePrefix ?? "", card.givenName, card.middleName, card.familyName, card.nameSuffix ?? ""],
-                nickname: card.nickname, organization: card.organizationName
-            )
         }
 
         let phoneRemovals = try ContactsValueRemovals(request.removePhones, normalize: normalize)
@@ -153,26 +119,6 @@ extension ContactsService {
             guard !value.isEmpty else { throw ContactsErrors.usage("Email values must be nonempty.") }
             return ContactsLabeledValue(label: $0.label, value: value)
         }
-    }
-
-    private static func displayName(names: [String], nickname: String, organization: String) -> String {
-        let fullName = names.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }.joined(separator: " ")
-        let names = [fullName, nickname, organization].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        return names.first { !$0.isEmpty } ?? ""
-    }
-}
-
-private extension ContactsCreateRequest {
-    /// Fields the caller set, compared on readback. System-derived fields such as the display name are not.
-    var suppliedFields: [ContactsField] {
-        let supplied: [(ContactsField, Bool)] = [
-            (.givenName, givenName != nil), (.familyName, familyName != nil), (.nickname, nickname != nil),
-            (.organizationName, organizationName != nil), (.jobTitle, jobTitle != nil),
-            (.birthday, birthday != nil), (.phones, !phones.isEmpty), (.emails, !emails.isEmpty),
-            (.urls, !urls.isEmpty), (.addresses, !addresses.isEmpty), (.note, note != nil)
-        ]
-        return supplied.compactMap { field, isSet in isSet ? field : nil }
     }
 }
 

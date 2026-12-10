@@ -15,7 +15,9 @@ struct WarmHostRouter: Sendable {
 
     init(
         registry: DomainRegistry = .shared,
-        contactResolver: ContactResolver = ContactResolver(preferTargetedEmailLookups: false)
+        contactResolver: ContactResolver = ContactResolver(
+            defaultRegion: ContactResolver.defaultRegionCode(), preferTargetedEmailLookups: false
+        )
     ) {
         descriptors = registry.allDescriptors()
         self.contactResolver = contactResolver

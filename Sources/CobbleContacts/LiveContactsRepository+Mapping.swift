@@ -4,20 +4,8 @@ import SmithCore
 import SmithIdentity
 
 extension LiveContactsRepository {
-    static var handleKeys: [any CNKeyDescriptor] {
-        [
-            CNContactFormatter.descriptorForRequiredKeys(for: .fullName),
-            CNContactGivenNameKey as NSString,
-            CNContactFamilyNameKey as NSString,
-            CNContactNicknameKey as NSString,
-            CNContactOrganizationNameKey as NSString,
-            CNContactPhoneNumbersKey as NSString,
-            CNContactEmailAddressesKey as NSString
-        ]
-    }
-
     static func fullKeys(includeNotes: Bool) -> [any CNKeyDescriptor] {
-        var keys: [any CNKeyDescriptor] = handleKeys + [
+        var keys: [any CNKeyDescriptor] = LiveContactStore.compactKeys + [
             CNContactMiddleNameKey as NSString,
             CNContactNamePrefixKey as NSString,
             CNContactNameSuffixKey as NSString,
@@ -48,6 +36,16 @@ extension LiveContactsRepository {
                 phone($0, normalize: normalizePhones)
             },
             emails: contact.emailAddresses.map(Self.scalar)
+        )
+    }
+
+    /// A card read with only `LiveContactStore.compactKeys`; it never touches an unfetched key.
+    func summaryCard(_ contact: CNContact) -> ContactsFullCard {
+        let compact = compactCard(contact, normalizePhones: true)
+        return ContactsFullCard(
+            id: compact.id, displayName: compact.displayName, givenName: compact.givenName,
+            familyName: compact.familyName, nickname: compact.nickname, organizationName: compact.organizationName,
+            phones: compact.phones, emails: compact.emails
         )
     }
 
@@ -152,15 +150,7 @@ extension LiveContactsRepository {
     }
 
     private static func nativeLabel(_ label: String?) -> String? {
-        guard let label else { return nil }
-        let builtIn = [
-            "home": CNLabelHome, "work": CNLabelWork, "school": CNLabelSchool, "other": CNLabelOther,
-            "mobile": CNLabelPhoneNumberMobile, "main": CNLabelPhoneNumberMain, "iphone": CNLabelPhoneNumberiPhone,
-            "home fax": CNLabelPhoneNumberHomeFax, "work fax": CNLabelPhoneNumberWorkFax,
-            "other fax": CNLabelPhoneNumberOtherFax, "pager": CNLabelPhoneNumberPager,
-            "icloud": CNLabelEmailiCloud, "homepage": CNLabelURLAddressHomePage
-        ]
-        return builtIn[label.lowercased()] ?? label
+        LiveContactStore.nativeLabel(label)
     }
 
     /// Retain native identifiers and extra fields on every untouched entry.

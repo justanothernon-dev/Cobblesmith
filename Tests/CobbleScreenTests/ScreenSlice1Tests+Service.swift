@@ -50,6 +50,33 @@ extension ScreenSlice1Tests {
         #expect(await backend.captureRequests.isEmpty)
     }
 
+    @Test("MCSM-14 an offscreen window is capturable by ID")
+    func offscreenWindowCaptures() async throws {
+        let backend = Self.fixtureBackend()
+        let service = ScreenService(backend: backend)
+        try await Self.withDirectory { directory in
+            let receipt = try await Self.capture(service, id: 44, in: directory)
+            #expect(receipt.windowId == 44)
+        }
+        #expect(await backend.captureRequests.count == 1)
+    }
+
+    @Test("MCSM-16 Screen JSON carries no display or audio keys")
+    func payloadsOmitRemovedKeys() async throws {
+        let service = ScreenService(backend: Self.fixtureBackend())
+        let page = try await service.listWindows(
+            appFilter: nil, includeOffscreen: true, limit: 20, view: .full, config: .default
+        )
+        try await Self.withDirectory { directory in
+            let receipt = try await Self.capture(service, id: 17, in: directory)
+            for data in [try JSONEncoder().encode(page.results), try JSONEncoder().encode(receipt)] {
+                let json = try #require(String(bytes: data, encoding: .utf8))
+                #expect(!json.contains("displayId"))
+                #expect(!json.contains("audio"))
+            }
+        }
+    }
+
     @Test("S-02 whitespace bundle IDs fail configuration validation")
     func whitespaceExclusionRejected() throws {
         let config = try JSONDecoder().decode(CobbleScreenConfig.self, from: Data(#"{"excludeApps":[" "]}"#.utf8))
@@ -207,7 +234,7 @@ extension ScreenSlice1Tests {
         NativeErrorCase(nativeCode: -3814, code: "window_not_found", exitCode: 3, retrySafe: false),
         NativeErrorCase(nativeCode: -3815, code: "window_not_found", exitCode: 3, retrySafe: false),
         NativeErrorCase(nativeCode: -3817, code: "capture_interrupted", exitCode: 5, retrySafe: true),
-        NativeErrorCase(nativeCode: -3818, code: "audio_capture_failed", exitCode: 5, retrySafe: true),
+        NativeErrorCase(nativeCode: -3818, code: "capture_failed", exitCode: 5, retrySafe: true),
         NativeErrorCase(nativeCode: -3821, code: "capture_interrupted", exitCode: 5, retrySafe: true),
         NativeErrorCase(nativeCode: -3822, code: "insufficient_storage", exitCode: 5, retrySafe: false),
         NativeErrorCase(nativeCode: -3823, code: "screen_capture_unsupported", exitCode: 5, retrySafe: false),
@@ -225,7 +252,7 @@ extension ScreenSlice1Tests {
         let page = try await service.captureWindow(
             windowId: id, outPath: directory.appendingPathComponent(name).path, format: .jpeg,
             options: options, extractDocument: extract, wrapUntrusted: wrap, overwrite: false,
-            view: .summary, config: config
+            config: config
         )
         return try #require(page.results.first)
     }
@@ -262,7 +289,7 @@ extension ScreenSlice1Tests {
     }
 }
 
-private actor ScreenFixtureBackend: ScreenCaptureBackend {
+private actor ScreenFixtureBackend: ScreenBackend {
     let windows: [ScreenWindowInfo]
     nonisolated let granted: Bool
     private(set) var captureRequests: [ScreenCaptureRenderOptions] = []
@@ -275,12 +302,24 @@ private actor ScreenFixtureBackend: ScreenCaptureBackend {
 
     nonisolated func preflightAccess() -> Bool { granted }
 
-    func shareableContent(onScreenOnly: Bool) async throws -> ScreenShareableSnapshot {
+    func listWindows(onScreenOnly: Bool) async throws -> [ScreenWindowInfo] {
         enumerations += 1
-        return ScreenShareableSnapshot(windows: onScreenOnly ? windows.filter(\.onScreen) : windows, displays: [])
+        return onScreenOnly ? windows.filter(\.onScreen) : windows
     }
 
-    func captureWindow(windowId: UInt32, options: ScreenCaptureRenderOptions) async throws -> CGImage {
+    func target(windowId: UInt32) async throws -> ScreenTarget {
+        guard let info = windows.first(where: { $0.windowId == windowId }) else {
+            throw ScreenErrorTranslator.windowNotFound
+        }
+        return ScreenTarget(
+            info: info,
+            capture: { try await self.render($0) },
+            record: { _, _ in throw CocoaError(.featureUnsupported) },
+            startReplay: { _ in throw CocoaError(.featureUnsupported) }
+        )
+    }
+
+    private func render(_ options: ScreenCaptureRenderOptions) throws -> CGImage {
         captureRequests.append(options)
         let context = try #require(CGContext(
             data: nil, width: 640, height: 360, bitsPerComponent: 8, bytesPerRow: 0,
@@ -292,7 +331,7 @@ private actor ScreenFixtureBackend: ScreenCaptureBackend {
     static func window(_ id: UInt32, _ app: String, _ bundle: String?, onScreen: Bool = true) -> ScreenWindowInfo {
         ScreenWindowInfo(
             windowId: id, appName: app, bundleId: bundle, pid: 100, title: "Sample",
-            frame: ScreenRect(x: 0, y: 0, width: 640, height: 360), onScreen: onScreen, displayId: 1,
+            frame: ScreenRect(x: 0, y: 0, width: 640, height: 360), onScreen: onScreen,
             windowLayer: 0, active: true
         )
     }

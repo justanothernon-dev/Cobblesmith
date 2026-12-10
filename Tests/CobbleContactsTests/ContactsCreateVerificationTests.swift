@@ -12,14 +12,19 @@ struct ContactsCreateVerificationTests {
         emails: [ContactsLabeledValue(label: "work", value: "sample@fixture.example")]
     )
 
-    @Test("A created Contact Card missing a supplied email is an Uncertain Write naming the saved ID")
-    func createWithDroppedEmailIsUnverified() throws {
+    @Test("MCSM-12: create returns the post-save readback card as Apple Contacts stored it")
+    func createReturnsReadbackCard() throws {
         let service = ContactsService(repository: AlteringCreateRepository { $0.emails = [] })
-        let error = try #require(throws: SmithError.self) { try service.create(Self.request) }
-        #expect(error.code == "contact_write_unverified")
-        #expect(error.retrySafe == false)
-        #expect(error.exitCode == .runtimeOrUncertainFailure)
-        #expect(error.message.contains("contact-created-1"))
+        let output = try service.create(Self.request)
+        #expect(output.results.first?.id == "contact-created-1")
+        #expect(output.results.first?.emails.isEmpty == true)
+    }
+
+    @Test("MCSM-12: create leaves display-name derivation to the repository")
+    func createPassesEmptyDisplayName() throws {
+        let service = ContactsService(repository: AlteringCreateRepository { #expect($0.displayName.isEmpty) })
+        let output = try service.create(ContactsCreateRequest(nickname: "Sample"))
+        #expect(output.results.first?.displayName == "Sample")
     }
 
     @Test("A system-derived display name difference still verifies the created Contact Card")
@@ -60,17 +65,6 @@ struct ContactsCreateVerificationTests {
         ))
         #expect(output.results.first?.phones.first?.label == "work")
     }
-
-    @Test("Dry-run create previews the card without writing or reading back")
-    func dryRunCreateIsUnchanged() throws {
-        let repository = FixtureContactsRepository()
-        let preview = try ContactsService(repository: repository).create(ContactsCreateRequest(
-            givenName: "Sample", emails: [ContactsLabeledValue(value: "sample@fixture.example")], dryRun: true
-        ))
-        #expect(preview.outcome.dryRun == true)
-        #expect(preview.results.first?.displayName == "Sample")
-        #expect(repository.mutationCount == 0)
-    }
 }
 
 /// Saves a created card after applying `alter`, like Apple Contacts dropping or rewriting a field.
@@ -82,17 +76,17 @@ private struct AlteringCreateRepository: ContactsRepository {
 
     func authorizationStatus() -> ContactsAccessStatus { .granted }
     func hasNotesEntitlement() -> Bool { false }
-    func fetchAllContacts(includeNotes: Bool) throws -> [ContactsFullCard] {
-        try base.fetchAllContacts(includeNotes: includeNotes)
-    }
-    func fetchContact(id: String, includeNotes: Bool) throws -> ContactsFullCard? {
-        try base.fetchContact(id: id, includeNotes: includeNotes)
+    func fetchHandleCards() throws -> [ContactsCompactCard] { try base.fetchHandleCards() }
+    func fetchContact(id: String, includeExtended: Bool, includeNotes: Bool) throws -> ContactsFullCard? {
+        try base.fetchContact(id: id, includeExtended: includeExtended, includeNotes: includeNotes)
     }
     func createContact(_ card: ContactsFullCard) throws -> String {
         var saved = card
         alter(&saved)
         return try base.createContact(saved)
     }
-    func updateContact(_ card: ContactsFullCard) throws { try base.updateContact(card) }
+    func updateContact(_ card: ContactsFullCard, replacing previous: ContactsFullCard) throws {
+        try base.updateContact(card, replacing: previous)
+    }
     func deleteContact(id: String) throws { try base.deleteContact(id: id) }
 }

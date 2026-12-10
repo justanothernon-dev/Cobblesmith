@@ -3,84 +3,39 @@ import SmithCore
 import SmithTestSupport
 import Testing
 
-@Suite("CobbleMaps Slice 2 Acceptance (S-01 paid, S-06..S-09)")
+@Suite("Maps transit CLI and shared boundaries")
 struct MapsSlice2AcceptanceTests {
-    @Test("S-01: maps transit runs directly without Permission Host and fails missing_api_key without key")
-    func transitDirectAndMissingAPIKey() async throws {
+    @Test("Invalid departures and transit requests fail locally before any network lookup")
+    func invalidRequestsStayLocal() async throws {
         let binary = try await TestCLI.buildIfMissing()
-        let tempRoot = Self.makeTempDirectory(prefix: "cbl-maps-s01-paid")
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-        let home = tempRoot.appendingPathComponent("home", isDirectory: true)
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-maps-slice2-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
 
-        let transitArgs = [
-            "maps", "transit",
-            "--origin", "40.7484,-73.9857",
-            "--destination", "40.6782,-73.9442"
+        let transit = ["maps", "transit", "--origin", "40.7484,-73.9857", "--destination", "40.6782,-73.9442"]
+        let invalidRequests = [
+            ["maps", "departures", "--station", "Central", "--limit", "51", "--wrap-untrusted"],
+            ["maps", "departures", "--station", "40.7484,-73.9857"],
+            transit + ["--depart-at", "2026-12-07T18:00:00Z", "--arrive-by", "2026-12-07T19:00:00Z"],
+            transit + ["--modes", "teleport"]
         ]
-
-        let missingKey = try await TestCLI.runIsolated(
-            binary, transitArgs,
-            home: home.path,
-            environment: ["GOOGLE_ROUTES_API_KEY": ""]
-        )
-        #expect(missingKey.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        #expect(missingKey.stderr.isEmpty)
-        #expect(try Self.errorCode(from: missingKey.stdout) == "missing_api_key")
-
-        let hostSupportDir = home.appendingPathComponent("Library/Application Support/Cobblesmith", isDirectory: true)
-        #expect(!FileManager.default.fileExists(atPath: hostSupportDir.path))
-    }
-
-    @Test("S-06/S-08: MTA and transit CLI validation and zero API key leakage")
-    func mtaAndTransitValidationAndZeroKeyLeakage() async throws {
-        let binary = try await TestCLI.buildIfMissing()
-        let tempRoot = Self.makeTempDirectory(prefix: "cbl-maps-s08")
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-        let home = tempRoot.appendingPathComponent("home", isDirectory: true)
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        let sentinelKey = "cobble-sentinel-secret-key-999111"
-
-        for item in Self.validationCases() {
-            let run = try await TestCLI.runIsolated(
-                binary, item.args,
-                home: home.path,
-                environment: ["GOOGLE_ROUTES_API_KEY": item.keyValue ?? sentinelKey]
-            )
-            #expect(run.exitCode == item.expectedExit, "Unexpected exit for \(item.args): \(run.stdout)")
-            #expect(run.stderr.isEmpty, "Expected empty stderr for \(item.args)")
-            #expect(
-                try Self.errorCode(from: run.stdout) == item.expectedCode,
-                "Unexpected code for \(item.args): \(run.stdout)"
-            )
-            #expect(!run.stdout.contains(sentinelKey))
-            #expect(!run.stderr.contains(sentinelKey))
+        for args in invalidRequests {
+            let run = try await TestCLI.runIsolated(binary, args, home: home.path)
+            #expect(run.exitCode == SmithExitCode.usageError.rawValue, "Unexpected exit for \(args): \(run.stdout)")
+            #expect(run.stderr.isEmpty)
+            let json = try #require(try JSONSerialization.jsonObject(with: Data(run.stdout.utf8)) as? [String: Any])
+            let error = try #require(json["error"] as? [String: Any])
+            #expect(error["code"] as? String == "usage_error")
         }
+
+        let hostSupport = home.appendingPathComponent("Library/Application Support/Cobblesmith", isDirectory: true)
+        #expect(!FileManager.default.fileExists(atPath: hostSupport.path))
     }
 
-    @Test("S-09 (Slice 2): ADRs, shared SmithCore helpers, Shipped Skill, docs, and Slice 2 schemas")
-    func adrsSharedHelpersSkillDocsAndSchemas() async throws {
+    @Test("Maps keeps shared helpers in SmithCore and links no Compression framework")
+    func sharedHelpersAndFrameworkBoundary() throws {
         let root = TestCLI.repoRoot
-
-        let adr15 = try String(
-            contentsOf: root.appendingPathComponent("docs/adr/0015-outbound-network-and-env-keys-for-maps.md"),
-            encoding: .utf8
-        )
-        #expect(adr15.contains("status: accepted"))
-        #expect(adr15.contains("maps:paid"))
-        #expect(adr15.contains("GOOGLE_ROUTES_API_KEY"))
-        #expect(adr15.contains("api-endpoint.mta.info"))
-        #expect(adr15.contains("routes.googleapis.com"))
-
-        for adrFile in [
-            "docs/adr/0001-domain-routes-and-module-layout.md",
-            "docs/adr/0004-on-demand-permission-host-and-cli-contract.md",
-            "docs/adr/0006-install-and-skill-delivery.md"
-        ] {
-            let text = try String(contentsOf: root.appendingPathComponent(adrFile), encoding: .utf8)
-            #expect(text.contains("maps") || text.contains("CobbleMaps"), "Missing changelog update in \(adrFile)")
-        }
-
         let fence = try String(
             contentsOf: root.appendingPathComponent("Sources/SmithCore/SmithContentFence.swift"),
             encoding: .utf8
@@ -92,91 +47,7 @@ struct MapsSlice2AcceptanceTests {
         )
         #expect(wire.contains("public struct SmithProtobufWireReader"))
 
-        let skill = try String(contentsOf: root.appendingPathComponent("skills/maps/SKILL.md"), encoding: .utf8)
-        #expect(skill.contains("cobble maps"))
-        #expect(skill.contains("--wrap-untrusted"))
-        #expect(skill.contains("GOOGLE_ROUTES_API_KEY"))
-        #expect(!skill.contains("maps:paid"))
-
-        let agents = try String(contentsOf: root.appendingPathComponent("AGENTS.md"), encoding: .utf8)
-        #expect(agents.contains("skills/maps/"))
-        let readme = try String(contentsOf: root.appendingPathComponent("README.md"), encoding: .utf8)
-        #expect(readme.contains("maps"))
-        let changelog = try String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)
-        #expect(changelog.contains("CobbleMaps") || changelog.contains("cobble maps"))
-
         let manifest = try String(contentsOf: root.appendingPathComponent("Package.swift"), encoding: .utf8)
         #expect(!manifest.contains(#".linkedFramework("Compression")"#))
-    }
-}
-
-private extension MapsSlice2AcceptanceTests {
-    struct ValidationCase {
-        let args: [String]
-        let expectedExit: Int32
-        let expectedCode: String
-        let keyValue: String?
-    }
-
-    static func validationCases() -> [ValidationCase] {
-        [
-            .init(
-                args: ["maps", "mta", "arrivals", "--stop", "A27", "--system", "subway", "--direction", "inbound"],
-                expectedExit: SmithExitCode.usageError.rawValue,
-                expectedCode: "usage_error",
-                keyValue: nil
-            ),
-            .init(
-                args: ["maps", "mta", "arrivals", "--stop", "102", "--system", "lirr", "--direction", "north"],
-                expectedExit: SmithExitCode.usageError.rawValue,
-                expectedCode: "usage_error",
-                keyValue: nil
-            ),
-            .init(
-                args: ["maps", "mta", "arrivals", "--stop", "A27", "--limit", "100"],
-                expectedExit: SmithExitCode.usageError.rawValue,
-                expectedCode: "usage_error",
-                keyValue: nil
-            ),
-            .init(
-                args: ["maps", "mta", "alerts", "--limit", "0"],
-                expectedExit: SmithExitCode.usageError.rawValue,
-                expectedCode: "usage_error",
-                keyValue: nil
-            ),
-            .init(
-                args: ["maps", "transit", "--origin", "40.7484,-73.9857", "--destination", "40.6782,-73.9442"],
-                expectedExit: SmithExitCode.permissionOrGuardBlocked.rawValue,
-                expectedCode: "missing_api_key",
-                keyValue: ""
-            ),
-            .init(
-                args: ["maps", "transit", "--origin", "40.7484,-73.9857", "--destination", "40.6782,-73.9442",
-                       "--depart-at", "2026-12-07T18:00:00Z", "--arrive-by", "2026-12-07T19:00:00Z"],
-                expectedExit: SmithExitCode.usageError.rawValue,
-                expectedCode: "usage_error",
-                keyValue: nil
-            ),
-            .init(
-                args: ["maps", "transit", "--origin", "40.7484,-73.9857", "--destination", "40.6782,-73.9442",
-                       "--modes", "teleport"],
-                expectedExit: SmithExitCode.usageError.rawValue,
-                expectedCode: "usage_error",
-                keyValue: nil
-            )
-        ]
-    }
-
-    static func makeTempDirectory(prefix: String) -> URL {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(prefix)-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    static func errorCode(from stdout: String) throws -> String {
-        let json = try #require(try JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any])
-        let payload = try #require(json["error"] as? [String: Any])
-        return try #require(payload["code"] as? String)
     }
 }

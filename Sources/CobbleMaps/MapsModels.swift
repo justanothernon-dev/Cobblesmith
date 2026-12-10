@@ -1,10 +1,14 @@
+import CGeoServices
 import CoreGraphics
 import Foundation
+import MapKit
 import SmithCore
 
 public struct MapCoordinate: Codable, Sendable, Equatable {
     public let lat: Double
     public let lon: Double
+
+    var location: CLLocation { CLLocation(latitude: lat, longitude: lon) }
 }
 
 public enum MapLocationSpec: Sendable, Equatable {
@@ -45,23 +49,22 @@ public struct MapResolvedEndpoint: Codable, Sendable, Equatable {
     public let coordinate: MapCoordinate
 }
 
-public struct ResolvedMapItem: Sendable, Equatable {
-    public let id: String?
-    public let name: String?
-    public let coordinate: MapCoordinate
-    public let shortAddress: String?
-    public let fullAddress: String?
-    public let cityName: String?
-    public let cityWithContext: String?
-    public let regionName: String?
-    public let regionCode: String?
-    public let category: String?
-    public let phone: String?
-    public let url: String?
-    public let timeZone: String?
-    public let alternateIds: [String]?
+final class NativeMapItemBox: @unchecked Sendable {
+    @MainActor let item: MKMapItem
 
-    var endpoint: MapResolvedEndpoint { .init(id: id, name: name, coordinate: coordinate) }
+    @MainActor init(_ item: MKMapItem) {
+        self.item = item
+    }
+}
+
+public struct MapResolvedTarget: Sendable {
+    public let place: MapPlace
+    let nativeBox: NativeMapItemBox?
+
+    init(place: MapPlace, nativeBox: NativeMapItemBox? = nil) {
+        self.place = place
+        self.nativeBox = nativeBox
+    }
 }
 
 public struct MapPlace: Codable, Sendable, Equatable {
@@ -83,8 +86,40 @@ public struct MapPlace: Codable, Sendable, Equatable {
     public let alternateIds: [String]?
 }
 
+extension MapPlace {
+    init(coordinate: MapCoordinate) {
+        self.init(
+            id: nil, name: nil, coordinate: coordinate, shortAddress: nil, cityWithContext: nil,
+            category: nil, distanceMeters: nil, fullAddress: nil, cityName: nil, regionName: nil,
+            regionCode: nil, phone: nil, url: nil, timeZone: nil, alternateIds: nil)
+    }
+
+    var endpoint: MapResolvedEndpoint { .init(id: id, name: name, coordinate: coordinate) }
+
+    func projected(view: OutputView, near: MapCoordinate? = nil) -> MapPlace {
+        let full = view == .full
+        return MapPlace(
+            id: id, name: name, coordinate: coordinate, shortAddress: shortAddress,
+            cityWithContext: cityWithContext, category: category,
+            distanceMeters: near.map { Int($0.location.distance(from: coordinate.location).rounded()) },
+            fullAddress: full ? fullAddress : nil, cityName: full ? cityName : nil,
+            regionName: full ? regionName : nil, regionCode: full ? regionCode : nil,
+            phone: full ? phone : nil, url: full ? url : nil, timeZone: full ? timeZone : nil,
+            alternateIds: full ? alternateIds : nil)
+    }
+}
+
 public enum MapTransportMode: String, Codable, Sendable, Equatable, CaseIterable {
     case walk, drive, cycle, transit
+
+    var transport: MKDirectionsTransportType {
+        switch self {
+        case .walk: .walking
+        case .drive: .automobile
+        case .cycle: .cycling
+        case .transit: .transit
+        }
+    }
 }
 
 public enum MapSnapshotStyle: String, Codable, Sendable, Equatable, CaseIterable {
@@ -139,4 +174,44 @@ public struct MapImageReceipt: Codable, Sendable, Equatable {
     public let center: MapCoordinate
     public let spanMeters: Double?  // snapshot only
     public let style: MapSnapshotStyle?  // snapshot only
+}
+
+extension StationBoardSnapshot {
+    init(dto: CGSStationBoardDTO) {
+        self.init(
+            hasTransitInfo: dto.hasTransitInfo, lines: dto.lines, systems: dto.systems,
+            departures: dto.departures.map {
+                .init(
+                    line: $0.line, system: $0.system, direction: $0.direction, headsign: $0.headsign,
+                    departureDate: $0.departureDate, scheduledDepartureDate: $0.scheduledDepartureDate,
+                    liveStatus: $0.liveStatus)
+            },
+            incidents: dto.incidents.map {
+                .init(
+                    title: $0.title, summary: $0.summary, fullDescription: $0.fullDescription,
+                    startDate: $0.startDate, endDate: $0.endDate, isBlocking: $0.isBlocking,
+                    affectedLines: $0.affectedLines)
+            })
+    }
+}
+
+extension TransitItinerary {
+    init(dto: CGSTransitRouteDTO, origin: MapResolvedEndpoint, destination: MapResolvedEndpoint) {
+        self.init(
+            origin: origin, destination: destination,
+            durationSeconds: dto.durationSeconds, distanceMeters: dto.distanceMeters,
+            departureTime: dto.departureTime, arrivalTime: dto.arrivalTime, fareText: dto.fareText,
+            legs: dto.legs.map { TransitLeg(dto: $0) })
+    }
+}
+
+private extension TransitLeg {
+    init(dto: CGSTransitLegDTO) {
+        self.init(
+            mode: dto.mode, distanceMeters: dto.distanceMeters?.intValue,
+            durationSeconds: dto.durationSeconds?.intValue, instruction: dto.instruction,
+            line: dto.line, headsign: dto.headsign, agency: dto.agency,
+            departureStop: dto.departureStop, arrivalStop: dto.arrivalStop, departureTime: dto.departureTime,
+            arrivalTime: dto.arrivalTime, stopCount: dto.stopCount?.intValue)
+    }
 }

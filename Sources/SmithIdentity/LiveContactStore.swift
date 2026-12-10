@@ -34,15 +34,7 @@ public struct LiveContactStore: ContactStore {
 
     private func fetchCards(includeNotes: Bool, emails: Set<String>?) throws -> [ContactCard] {
         let fetchNotes = includeNotes && hasNotesEntitlement()
-        var keys: [any CNKeyDescriptor] = [
-            CNContactFormatter.descriptorForRequiredKeys(for: .fullName),
-            CNContactGivenNameKey as NSString,
-            CNContactFamilyNameKey as NSString,
-            CNContactNicknameKey as NSString,
-            CNContactOrganizationNameKey as NSString,
-            CNContactPhoneNumbersKey as NSString,
-            CNContactEmailAddressesKey as NSString
-        ]
+        var keys = Self.compactKeys
         if fetchNotes {
             keys.append(CNContactNoteKey as NSString)
         }
@@ -90,8 +82,41 @@ public struct LiveContactStore: ContactStore {
         )
     }
 
+    /// Keys for a compact Contact Card: display name, names, organization, phones, and emails.
+    package static var compactKeys: [any CNKeyDescriptor] {
+        [
+            CNContactFormatter.descriptorForRequiredKeys(for: .fullName),
+            CNContactGivenNameKey as NSString,
+            CNContactFamilyNameKey as NSString,
+            CNContactNicknameKey as NSString,
+            CNContactOrganizationNameKey as NSString,
+            CNContactPhoneNumbersKey as NSString,
+            CNContactEmailAddressesKey as NSString
+        ]
+    }
+
+    /// Built-in Contacts labels as locale-independent English strings, paired with their native constants.
+    package static let builtInLabels: [(canonical: String, constant: String)] = [
+        ("home", CNLabelHome), ("work", CNLabelWork), ("school", CNLabelSchool), ("other", CNLabelOther),
+        ("mobile", CNLabelPhoneNumberMobile), ("main", CNLabelPhoneNumberMain),
+        ("iPhone", CNLabelPhoneNumberiPhone), ("Apple Watch", CNLabelPhoneNumberAppleWatch),
+        ("home fax", CNLabelPhoneNumberHomeFax), ("work fax", CNLabelPhoneNumberWorkFax),
+        ("other fax", CNLabelPhoneNumberOtherFax), ("pager", CNLabelPhoneNumberPager),
+        ("iCloud", CNLabelEmailiCloud), ("homepage", CNLabelURLAddressHomePage)
+    ]
+
+    /// Canonical English text for a built-in label; Apple's localized text for custom and other labels.
     package static func displayLabel(_ label: String?) -> String? {
-        label.map { CNLabeledValue<NSString>.localizedString(forLabel: $0) }
+        guard let label else { return nil }
+        return builtInLabels.first { $0.constant == label }?.canonical
+            ?? CNLabeledValue<NSString>.localizedString(forLabel: label)
+    }
+
+    /// Native constant for a built-in label matched case-insensitively; any other label is kept as written.
+    package static func nativeLabel(_ label: String?) -> String? {
+        guard let label else { return nil }
+        let key = label.lowercased()
+        return builtInLabels.first { $0.canonical.lowercased() == key }?.constant ?? label
     }
 
     public func observeChanges(_ handler: @escaping @Sendable () -> Void) -> AnyObject? {
