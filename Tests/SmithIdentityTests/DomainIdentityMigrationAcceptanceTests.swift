@@ -116,4 +116,30 @@ struct DomainIdentityMigrationAcceptanceTests {
         }
         throw NSError(domain: "Manifest", code: 3)
     }
+
+    @Test("S-03: Messages drops SQLiteChatStore.normalizedHandle and normalizes Handles via warm ContactResolver")
+    func s03_messagesUsesWarmRegionAwareContactResolver() throws {
+        let writesSQLite = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/CobbleMessages/Writes/SQLiteChatStore+Writes.swift"),
+            encoding: .utf8
+        )
+        #expect(!writesSQLite.contains("func normalizedHandle("))
+        #expect(!writesSQLite.contains("canParseSamplePhoneNumber"))
+
+        for relativePath in [
+            "Sources/CobbleMessages/Reads/MessagesTargetMatching.swift",
+            "Sources/CobbleMessages/Writes/MessagesWriteShared.swift"
+        ] {
+            let source = try String(contentsOf: repoRoot.appendingPathComponent(relativePath), encoding: .utf8)
+            #expect(
+                !source.contains("SQLiteChatStore.normalizedHandle"),
+                "Stale normalizedHandle call in \(relativePath)"
+            )
+        }
+
+        let gbResolver = ContactResolver(store: FixtureContactStore(status: .granted), defaultRegion: "GB")
+        #expect(gbResolver.normalizeHandle("07700 900123") == "+447700900123")
+        let usResolver = ContactResolver(store: FixtureContactStore(status: .granted), defaultRegion: "US")
+        #expect(usResolver.normalizeHandle("(415) 555-0199") == "+14155550199")
+    }
 }
