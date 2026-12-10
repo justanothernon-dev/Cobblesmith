@@ -83,7 +83,10 @@ struct PackagingAndSkillAcceptanceTests {
             ("docs/designs/semantic-index-pass-2.md", [
                 "Mach XPC", "Schema v4", "contentless FTS5", "rerankScore"
             ]),
-            ("skills/transcribe/SKILL.md", ["--language", "kokoro-v3", "MLAudioTTS", "Model Listener"]),
+            (
+                "skills/transcribe/SKILL.md",
+                ["--language", "en_us_Miles", "--temperature", "MLAudioTTS", "Model Listener"]
+            ),
             ("skills/search/SKILL.md", ["--engine apple", "probabilities", "exact-word", "score", "--rerank"])
         ]
         for (path, terms) in contracts {
@@ -99,7 +102,7 @@ struct PackagingAndSkillAcceptanceTests {
         let content = try String(contentsOf: repoRoot.appendingPathComponent(path), encoding: .utf8)
         let retiredOptions = [
             "127.0.0.1:30000", "/v1/classify", "/v1/embeddings", "/v1/audio/", "COBBLE_ML_LISTENER_URL",
-            "--socket-activated", "--kokoro-folded"
+            "--socket-activated", "--kokoro-folded", "kokoro-v3"
         ]
         for option in retiredOptions {
             #expect(!content.contains(option), "\(path) still mentions \(option)")

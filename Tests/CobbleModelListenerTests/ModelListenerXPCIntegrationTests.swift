@@ -14,7 +14,7 @@ struct ModelListenerXPCIntegrationTests {
         let health = try await client.request(.health, [String: String](), as: ListenerHealth.self).0
         #expect(health.commit == SmithCore.buildCommit && health.status == "ok")
         let speech = ListenerSpeakRequest(text: "hello", model: .standard, voice: nil,
-                                          format: .wav, offline: true)
+                                          temperature: 0.65, format: .wav, offline: true)
         let (meta, bytes) = try await client.request(.speak, speech, as: ListenerSpeakReply.self)
         #expect(meta.voice == "voice" && meta.format == .wav)
         #expect(bytes?.prefix(4) == Data("RIFF".utf8))

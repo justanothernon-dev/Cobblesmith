@@ -78,6 +78,7 @@ public struct ListenerSpeakRequest: Codable, Sendable, Equatable {
     public let text: String
     public let model: SpeechModelID
     public let voice: String?
+    public let temperature: Float?
     public let format: SpeechAudioContainerFormat
     public let offline: Bool
 
@@ -85,12 +86,14 @@ public struct ListenerSpeakRequest: Codable, Sendable, Equatable {
         text: String,
         model: SpeechModelID,
         voice: String?,
+        temperature: Float? = nil,
         format: SpeechAudioContainerFormat,
         offline: Bool
     ) {
         self.text = text
         self.model = model
         self.voice = voice
+        self.temperature = temperature
         self.format = format
         self.offline = offline
     }

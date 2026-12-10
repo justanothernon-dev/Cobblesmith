@@ -192,7 +192,7 @@ With the **Model Listener** installed, plain Parakeet transcription sends up to 
 
 ```bash
 cobble speak --out reply.wav "Your order is ready."
-cobble speak --model kokoro-v3 --voice af_heart --out reply.caf --text-file script.txt
+cobble speak --voice en_us_Miles --temperature 0.6 --out reply.caf --text-file script.txt
 cobble photos score --labels "a photo of a receipt,a photo of a whiteboard" --since 30d --threshold 0.2
 cobble classify --engine apple --schema choice --options '["receipt","invoice","note"]' --text "Total due 42.00"
 cobble ml warm --models asr,tts
@@ -201,7 +201,7 @@ cobble ml listener install
 
 Apple engines use macOS system assets. Third-party models live in the internal `CobbleMLRuntime` target and execute in `cobble-ml`. `cobble ml warm` downloads models ahead of time, `cobble ml prune` removes unused revisions, and `--offline` on model requests uses the local cache. See [ADR 0017](docs/adr/0017-xpc-model-listener-and-zero-download-apple-ml-core.md).
 
-- **`cobble speak`** writes 16-bit PCM WAV or Opus CAF to `--out` and prints a receipt with `path`, `format`, `model`, `voice`, `durationSeconds`, and `bytes`. Phonon 31m is the default and `--model kokoro-v3` selects Kokoro v3. The former Kokoro folded flag was removed and its old config key is ignored.
+- **`cobble speak`** writes 16-bit PCM WAV or Opus CAF to `--out` using Phonon 31m (`en_us_Miles` default) and prints a receipt with `path`, `format`, `model`, `voice`, `durationSeconds`, and `bytes`. Pass `--voice <id>` to switch voices and `--temperature <float>` to tune sampling liveliness (defaults to the pack's `0.8`). Kokoro and native Apple TTS were retired, and the old `ml.kokoroFoldedGenerator` config key is ignored.
 - **Neural text-to-speech is opt-in.** Build it with `bash scripts/install-macos.sh --with-tts` or `swift build -c release --product cobble-ml --traits MLAudioTTS`. The trait links FluidAudio's `LuxTtsG2pResources` (GPL-3.0-or-later and CC-BY-SA-4.0 pronunciation data) into `cobble-ml` alone. Neural voices return `capability_not_built` with the rebuild command on a default build.
 - **`cobble photos score`** prints one read-only **Label Score** per Media Asset and label from SigLIP 2 and changes nothing in the Photo Library. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - **`cobble classify`** answers a `choice`, `noul` (yes or no), or `score` question. Decision 3.0 mini (`--engine d3`, the default) returns probabilities. `--engine apple` uses the Mac's available on-device Foundation Models system model and returns the winner without probability, bucket, or model revision fields. Both accept `--photo-id <id>` and `--jsonl`.
@@ -213,8 +213,7 @@ The models are downloaded at runtime and are not part of this repository. Their 
 | --- | --- | --- |
 | Parakeet Ultra | `cobble transcribe --engine fluid` | CC-BY-4.0 |
 | Nemotron 3 | `cobble transcribe --diarize` | NVIDIA Open Model License |
-| Phonon 31m (`MLAudioTTS`) | `cobble speak --model phonon31m` | Apache-2.0 |
-| Kokoro v3 (`MLAudioTTS`) | `cobble speak --model kokoro-v3` | Apache-2.0 |
+| Phonon 31m (`MLAudioTTS`) | `cobble speak` (`phonon31m`) | Apache-2.0 |
 | EmbeddingGemma 2 | `cobble search` | Apache-2.0 per its model cards |
 | SigLIP 2 Base-256 | `cobble photos score` | Apache-2.0 |
 | Decision 3.0 mini | `cobble classify` | Apache-2.0 |

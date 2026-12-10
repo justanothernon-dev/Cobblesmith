@@ -5,7 +5,7 @@ import os
 import SmithCore
 import SmithMLContract
 
-/// Speaks text into an audio file with Phonon 31m or Kokoro v3. Needs a build with the `MLAudioTTS` trait.
+/// Speaks text into an audio file with Phonon 31m. Needs a build with the `MLAudioTTS` trait.
 struct SpeakML: MLCommand {
     static let configuration = CommandConfiguration(
         commandName: "speak",
@@ -24,7 +24,8 @@ struct SpeakML: MLCommand {
         let request = try contract.request { SmithPaths.resolvePath($0, relativeTo: cwd) }
         try SpeakOutput.checkDestination(request.outputURL)
         let speech = try await SpeechSynthesisService().synthesize(SpeechSynthesisRequest(
-            text: request.text, model: request.model, voice: request.voice, offline: request.offline
+            text: request.text, model: request.model, voice: request.voice,
+            temperature: request.temperature, offline: request.offline
         ))
         let audio = try AudioFormatEncoder.encode(speech.pcm, format: request.format.rawValue)
         let receipt = try SpeakOutput.write(

@@ -40,9 +40,6 @@ public enum AudioRuntimeCapabilities {
         if hasPhononCache(in: speechDirectory) {
             cached.append(SpeechModelID.phonon31m.rawValue)
         }
-        if hasKokoroCache(in: speechDirectory) {
-            cached.append(SpeechModelID.kokoroV3.rawValue)
-        }
         return cached.sorted()
     }
 
@@ -66,33 +63,6 @@ public enum AudioRuntimeCapabilities {
             && ["arch.json", "pocket_state.json", "constants_bin/bos_emb.bin", "constants_bin/input_bias.bin",
                 "constants_bin/tokenizer.model", "constants_bin/text_embed_table.bin",
                 "constants_bin/default.safetensors"].allSatisfy { isRegularFile($0, in: root) }
-    }
-
-    private static func hasKokoroCache(in directory: URL) -> Bool {
-        // FluidAudio's pinned KokoroAneV3Assets revision and default English checkpoint.
-        let revision = "6c0750dd02ef9d981fb82f147d784a3f171755ee"
-        let root = directory.appendingPathComponent("kokoro-82m-coreml/ANE-v3/\(revision)/en")
-        let frontend = directory.appendingPathComponent(Repo.kokoro.folderName)
-        let stages = [
-            "base/KokoroAlbert", "base/KokoroPostAlbert", "base/KokoroNoise_v2", "base/KokoroProsody_v2",
-            "base/KokoroTail_v2", "base/KokoroVocoder", "fast/KokoroAlbert_32", "fast/KokoroAlbert_64"
-        ]
-        let assets = ["manifest.json", "base-index-v3.json", "vocab.json"]
-        return ModelNames.G2P.requiredModels.allSatisfy { file in
-            file.hasSuffix(".mlmodelc") ? hasCompiledBundle(file, in: frontend) : isRegularFile(file, in: frontend)
-        }
-            && assets.allSatisfy { isRegularFile($0, in: root) }
-            && ["af_heart.bin", "voices/af_heart.bin"].contains { isRegularFile($0, in: root) }
-            && stages.allSatisfy { hasKokoroStage($0, in: root) }
-    }
-
-    private static func hasKokoroStage(_ stage: String, in directory: URL) -> Bool {
-        let source = directory.appendingPathComponent(stage + ".mlpackage")
-        let sourceFiles = [
-            "Manifest.json", "Data/com.apple.CoreML/model.mlmodel", "Data/com.apple.CoreML/weights/weight.bin"
-        ]
-        return hasCompiledBundle(stage + ".mlmodelc", in: directory)
-            || sourceFiles.allSatisfy { isRegularFile($0, in: source) }
     }
 
     private static func hasCompiledBundle(_ path: String, in directory: URL) -> Bool {

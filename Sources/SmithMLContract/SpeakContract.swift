@@ -3,17 +3,15 @@ import AVFoundation
 import Foundation
 import SmithCore
 
-public enum SpeechModelID: String, Codable, Sendable, CaseIterable, ExpressibleByArgument {
+public enum SpeechModelID: String, Codable, Sendable, CaseIterable {
     case phonon31m
-    case kokoroV3 = "kokoro-v3"
 
     public static let standard = SpeechModelID.phonon31m
 
     /// The voice the model speaks with when the caller names none.
     public var defaultVoice: String {
         switch self {
-        case .phonon31m: "default"
-        case .kokoroV3: "af_heart"
+        case .phonon31m: "en_us_Miles"
         }
     }
 }
@@ -75,6 +73,7 @@ public struct SpeakRequest: Sendable, Equatable {
     public let text: String
     public let model: SpeechModelID
     public let voice: String?
+    public let temperature: Float?
     public let format: SpeechAudioContainerFormat
     public let offline: Bool
     public let outputURL: URL
@@ -83,6 +82,7 @@ public struct SpeakRequest: Sendable, Equatable {
         text: String,
         model: SpeechModelID = .standard,
         voice: String? = nil,
+        temperature: Float? = nil,
         format: SpeechAudioContainerFormat = .wav,
         offline: Bool = false,
         outputURL: URL
@@ -90,6 +90,7 @@ public struct SpeakRequest: Sendable, Equatable {
         self.text = text
         self.model = model
         self.voice = voice
+        self.temperature = temperature
         self.format = format
         self.offline = offline
         self.outputURL = outputURL
@@ -107,11 +108,11 @@ public struct SpeakContractOptions: ParsableArguments {
     @Option(help: "Audio file to write. Audio never goes to stdout.")
     public var out: String
 
-    @Option(help: "Speech model: phonon31m or kokoro-v3.")
-    public var model: SpeechModelID = .standard
-
-    @Option(help: "Voice ID. Defaults to the model's own voice.")
+    @Option(help: "Voice ID. Defaults to en_us_Miles.")
     public var voice: String?
+
+    @Option(help: "Sampling temperature (> 0). Defaults to the model pack's 0.8.")
+    public var temperature: Float?
 
     @Option(help: "Audio container: wav (16-bit PCM) or caf (Opus). Defaults to caf for a .caf path, else wav.")
     public var format: SpeechAudioContainerFormat?
@@ -124,6 +125,9 @@ public struct SpeakContractOptions: ParsableArguments {
     public func validate() throws {
         guard (text == nil) != (textFile == nil) else {
             throw ValidationError("Pass either <text> or --text-file <path>.")
+        }
+        if let temperature, !temperature.isFinite || temperature <= 0 {
+            throw ValidationError("--temperature must be a finite number greater than 0.")
         }
     }
 
@@ -141,15 +145,16 @@ public struct SpeakContractOptions: ParsableArguments {
         let outputURL = URL(fileURLWithPath: resolvePath(out)).standardizedFileURL
         let inferred: SpeechAudioContainerFormat = outputURL.pathExtension.lowercased() == "caf" ? .caf : .wav
         return SpeakRequest(
-            text: spoken, model: model, voice: voice, format: format ?? inferred,
-            offline: offline, outputURL: outputURL
+            text: spoken, model: .standard, voice: voice, temperature: temperature,
+            format: format ?? inferred, offline: offline, outputURL: outputURL
         )
     }
 
     /// These flags as `cobble-ml speak` arguments, with paths made absolute by `resolvePath`.
     public func forwardedArguments(resolvePath: (String) -> String) -> [String] {
-        var arguments = ["--out", resolvePath(out), "--model", model.rawValue]
+        var arguments = ["--out", resolvePath(out)]
         if let voice { arguments += ["--voice", voice] }
+        if let temperature { arguments += ["--temperature", String(temperature)] }
         if let format { arguments += ["--format", format.rawValue] }
         if offline { arguments.append("--offline") }
         if let textFile { arguments += ["--text-file", resolvePath(textFile)] }
