@@ -105,12 +105,12 @@ public final class EmbeddingGemma2Audio: Sendable {
         try Task.checkCancellation()
         let failure = SmithError(code: "unsupported_media", message: "Could not decode audio from \(url.path).",
                                  exitCode: .usageError)
-        let (reader, provider) = try await openPCMTrack(url, failure: failure)
-        defer { reader.cancelReading() }
+        let stream = try await openPCMTrack(url, failure: failure)
+        defer { stream.close() }
         var window: [Float] = []
         window.reserveCapacity(windowSamples)
         var results: [Value] = []
-        while let samples = try await readPacket(from: provider, failure: failure) {
+        while let samples = try await readPacket(from: stream, failure: failure) {
             var start = 0
             while start < samples.count {
                 let end = start + min(windowSamples - window.count, samples.count - start)
@@ -132,44 +132,106 @@ public final class EmbeddingGemma2Audio: Sendable {
         return results
     }
 
-    private typealias PCMProvider = AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>
+    /// Serialized off-cooperative-pool queue avoids AVAssetReader/MediaToolbox races and 3-core pool starvation.
+    private static let decodeQueue = DispatchQueue(
+        label: "dev.cobblesmith.embeddinggemma2-audio-decode", qos: .userInitiated
+    )
 
-    private static func readPacket(from provider: PCMProvider, failure: SmithError) async throws -> [Int16]? {
-        do {
-            try Task.checkCancellation()
-            guard let payload = try await provider.next() else { return nil }
-            // The provider can also send a zero-sample marker.
-            guard let pcm = CMReadySampleBuffer<CMReadOnlyDataBlockBuffer>(payload) else { return [] }
-            var samples = [Int16](repeating: 0, count: pcm.sampleCount)
-            guard pcm.content.count == samples.count * MemoryLayout<Int16>.size else { throw failure }
-            _ = samples.withUnsafeMutableBytes { pcm.content.copyBytes(to: $0) }
-            return samples
-        } catch {
-            try Task.checkCancellation()
-            throw failure
+    private final class PCMStreamBox: @unchecked Sendable {
+        let reader: AVAssetReader
+        let output: AVAssetReaderTrackOutput
+        private let lock = NSLock()
+        private var closed = false
+
+        init(reader: AVAssetReader, output: AVAssetReaderTrackOutput) {
+            self.reader = reader
+            self.output = output
+        }
+
+        var isClosed: Bool { lock.withLock { closed } }
+
+        func close() {
+            let shouldCancel = lock.withLock {
+                let first = !closed
+                closed = true
+                return first
+            }
+            guard shouldCancel else { return }
+            EmbeddingGemma2Audio.decodeQueue.async { [reader] in
+                if reader.status == .reading { reader.cancelReading() }
+            }
         }
     }
 
-    private static func openPCMTrack(_ url: URL, failure: SmithError) async throws -> (AVAssetReader, PCMProvider) {
+    private static func readPacket(from stream: PCMStreamBox, failure: SmithError) async throws -> [Int16]? {
+        try Task.checkCancellation()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                decodeQueue.async {
+                    do {
+                        guard !stream.isClosed else { throw CancellationError() }
+                        guard let sample = stream.output.copyNextSampleBuffer() else {
+                            if stream.reader.status == .failed { throw failure }
+                            continuation.resume(returning: nil)
+                            return
+                        }
+                        continuation.resume(returning: try decodeInt16Samples(sample, failure: failure))
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } onCancel: {
+            stream.close()
+        }
+    }
+
+    private static func decodeInt16Samples(_ sample: CMSampleBuffer, failure: SmithError) throws -> [Int16] {
+        let count = CMSampleBufferGetNumSamples(sample)
+        guard count > 0, let block = CMSampleBufferGetDataBuffer(sample) else { return [] }
+        let byteCount = CMBlockBufferGetDataLength(block)
+        guard byteCount == count * MemoryLayout<Int16>.size else { throw failure }
+        var samples = [Int16](repeating: 0, count: count)
+        let status = samples.withUnsafeMutableBytes { destination -> OSStatus in
+            guard let base = destination.baseAddress else { return kCMBlockBufferBadLengthParameterErr }
+            return CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: byteCount, destination: base)
+        }
+        guard status == kCMBlockBufferNoErr else { throw failure }
+        return samples
+    }
+
+    private static func openPCMTrack(_ url: URL, failure: SmithError) async throws -> PCMStreamBox {
         let asset = AVURLAsset(url: url)
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw SmithError(code: "file_not_found", message: "Media file not found at \(url.path).",
                              exitCode: .notFound)
         }
+        let track: AVAssetTrack
         do {
-            guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw failure }
-            let reader = try AVAssetReader(asset: asset)
-            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
-                AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false
-            ])
-            guard reader.canAdd(output) else { throw failure }
-            let provider = reader.outputProvider(for: output)
-            try reader.start()
-            return (reader, provider)
+            guard let loaded = try await asset.loadTracks(withMediaType: .audio).first else { throw failure }
+            track = loaded
         } catch {
             try Task.checkCancellation()
             throw failure
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            decodeQueue.async {
+                do {
+                    let reader = try AVAssetReader(asset: asset)
+                    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
+                        AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
+                        AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false
+                    ])
+                    output.alwaysCopiesSampleData = false
+                    guard reader.canAdd(output) else { throw failure }
+                    reader.add(output)
+                    guard reader.startReading() else { throw failure }
+                    continuation.resume(returning: PCMStreamBox(reader: reader, output: output))
+                } catch {
+                    continuation.resume(throwing: failure)
+                }
+            }
         }
     }
 }
