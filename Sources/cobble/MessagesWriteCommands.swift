@@ -4,8 +4,6 @@ import SmithCore
 import CobbleMessages
 
 struct MessagesWriteFlags: ParsableArguments {
-    @Flag(inversion: .prefixedNo, help: "Preview the write without sending.")
-    var dryRun: Bool?
     @Flag(inversion: .prefixedNo, help: "Clear unread state after a verified write.")
     var markRead: Bool?
 }
@@ -13,7 +11,7 @@ struct MessagesWriteFlags: ParsableArguments {
 struct Send: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "send", abstract: "Send text or a file.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, flags, action) }
+    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var guards: MessageContentGuards
     @Argument(help: "Conversation GUID, Handle, Contact Card name or group title.") var target: String?
@@ -36,7 +34,7 @@ struct Send: CobbleCommand {
 struct New: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "new", abstract: "Start a Conversation.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, flags, action) }
+    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var guards: MessageContentGuards
     @Option(name: .customLong("to"), parsing: .upToNextOption, help: "Recipient Handles or Contact Card names.")
@@ -47,8 +45,11 @@ struct New: CobbleCommand {
 
     func action(callerCwd: String) throws -> WriteAction {
         try guards.check()
-        let creation = MessagesNewOptions(recipients: recipients, text: text, title: title, name: name)
-        try MessagesWriteService.validateCreation(creation)
+        // SIP-on refusal runs here, in preflight, so it wins over --direct and host routing.
+        if title != nil || name != nil {
+            throw MessagesWriteService.unsupportedSIPOnError(feature: "Setting a Conversation title")
+        }
+        try MessagesWriteService.validateCreation(MessagesNewOptions(recipients: recipients, text: text))
         return .new(recipients: recipients, text: text)
     }
 }
@@ -63,6 +64,7 @@ enum WriteAction: Sendable {
     case undoSend(target: String, message: String)
     case batch(verb: BatchWriteVerb, targets: [String])
     case notifyAnyway(target: String)
+    case loadAttachment(target: String, message: String)
 
     var name: String {
         switch self {
@@ -74,19 +76,18 @@ enum WriteAction: Sendable {
         case .undoSend: "undo-send"
         case let .batch(verb, _): verb.rawValue
         case .notifyAnyway: "notify-anyway"
+        case .loadAttachment: "load-attachment"
         }
     }
 }
 
 struct WriteInvocation: Sendable {
     let action: WriteAction
-    let dryRun: Bool
     let markRead: Bool
 
-    init(_ action: WriteAction, flags: MessagesWriteFlags, config: SmithConfig) {
+    init(_ action: WriteAction, markRead: Bool?, config: SmithConfig) {
         self.action = action
-        dryRun = flags.dryRun ?? false
-        markRead = flags.markRead ?? config.messages.autoMarkRead
+        self.markRead = markRead ?? config.messages.autoMarkRead
     }
 
     static func errorResult(for error: any Error) -> PermissionHostOneShotResult {
@@ -117,7 +118,9 @@ struct WriteInvocation: Sendable {
         case let .reply(target, message, _, _, _),
              let .reaction(target, message, _, _),
              let .edit(target, message, _),
-             let .undoSend(target, message):
+             let .undoSend(target, message),
+             let .loadAttachment(target, message):
+            // A lost load-attachment receipt omits downloaded: nothing proves whether bytes arrived.
             return [WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
                                      targetMessageId: message, warning: "write_host_disconnected", hint: hint,
                                      nextCommand: Self.threadNextCommand(target))]
@@ -139,32 +142,32 @@ struct WriteInvocation: Sendable {
         return "cobble messages thread \(quoted)"
     }
 
-    func execute(_ service: MessagesWriteService, advanced: MessagesAdvancedWriteService) async throws
-        -> PermissionHostOneShotResult {
+    func execute(_ service: MessagesWriteService) async throws -> PermissionHostOneShotResult {
         let output: MessagesWritePage
         switch action {
         case let .send(target, texts, file, anchor):
-            output = try await service.send(.init(target: target, texts: texts, filePath: file, dryRun: dryRun,
-                                                  markRead: markRead, expectLatest: anchor))
+            output = try await service.send(.init(target: target, texts: texts, filePath: file, markRead: markRead,
+                                                  expectLatest: anchor))
         case let .new(recipients, text):
-            output = try await service.createConversation(.init(recipients: recipients, text: text, dryRun: dryRun,
+            output = try await service.createConversation(.init(recipients: recipients, text: text,
                                                                 markRead: markRead))
         case let .reply(target, message, text, file, anchor):
-            output = try await advanced.reply(.init(target: target, messageId: message, text: text, filePath: file,
-                                                    dryRun: dryRun, markRead: markRead, expectLatest: anchor))
+            output = try await service.reply(.init(target: target, messageId: message, text: text, filePath: file,
+                                                   markRead: markRead, expectLatest: anchor))
         case let .reaction(target, message, key, adding):
             let options = MessagesReactionOptions(target: target, messageId: message, reaction: key,
-                                                  dryRun: dryRun, markRead: markRead)
-            output = try await (adding ? advanced.react(options) : advanced.unreact(options))
+                                                  markRead: markRead)
+            output = try await (adding ? service.react(options) : service.unreact(options))
         case let .edit(target, message, text):
-            output = try await advanced.edit(.init(target: target, messageId: message, text: text, dryRun: dryRun))
+            output = try await service.edit(.init(target: target, messageId: message, text: text))
         case let .undoSend(target, message):
-            output = try await advanced.undoSend(.init(target: target, messageId: message, dryRun: dryRun))
+            output = try await service.undoSend(.init(target: target, messageId: message))
         case let .batch(verb, targets):
-            let options = MessagesBatchTargetOptions(targets: targets, dryRun: dryRun)
-            output = try await verb.execute(advanced, options: options)
+            output = try await verb.execute(service, options: MessagesBatchTargetOptions(targets: targets))
         case let .notifyAnyway(target):
-            output = try await advanced.notifyAnyway(.init(target: target, dryRun: dryRun))
+            output = try await service.notifyAnyway(.init(target: target))
+        case let .loadAttachment(target, message):
+            output = try await service.loadAttachment(.init(target: target, messageId: message))
         }
         return try SmithRenderer.renderList(output)
     }

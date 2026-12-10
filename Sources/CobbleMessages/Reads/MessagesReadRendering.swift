@@ -126,7 +126,7 @@ struct MessagesReadRendering {
         return view == .full ? item : item.summarized()
     }
 
-    private static func localAttachmentPath(_ url: URL) -> String? {
+    static func localAttachmentPath(_ url: URL) -> String? {
         if url.isFileURL { return url.standardizedFileURL.path }
         guard url.scheme == "asset", let host = url.host, !host.isEmpty, url.query == nil, url.fragment == nil else {
             return nil

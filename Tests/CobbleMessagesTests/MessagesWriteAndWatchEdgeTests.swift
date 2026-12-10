@@ -10,14 +10,13 @@ import Testing
 
 @Suite("Messages write and watch edge cases")
 struct MessagesWriteAndWatchEdgeTests {
-    @Test func newOnExistingSingleChatRequiresOutgoingReadback() async throws {
+    @Test("S-12: new to a unique existing 1:1 DM is a verified send, never a creation")
+    func newOnExistingSingleChatRoutesThroughVerifiedSend() async throws {
         let chatID = "iMessage;-;recipient@example.invalid"
         let noChange = FixtureMessagesWriteEngine(
+            sendOutcomes: [.uncertain(warning: "send_unconfirmed", detail: "No readback")],
             createThreadOutcome: .conversation(conversationId: chatID, sentMessageId: nil),
-            matchingSnapshotsQueue: [
-                [.init(conversationId: chatID, latestMessageId: "old-out")],
-                [.init(conversationId: chatID, latestMessageId: "old-out")]
-            ]
+            matchingSnapshotsQueue: [[.init(conversationId: chatID, latestMessageId: "old-out")]]
         )
         let unconfirmedService = MessagesWriteService(
             writeEngine: noChange, readEngine: FixtureMessagesReadEngine(), isScreenLocked: { false }
@@ -29,13 +28,11 @@ struct MessagesWriteAndWatchEdgeTests {
         #expect(unconfirmed.results.first?.status == "uncertain")
         #expect(unconfirmed.results.first?.retrySafe == false)
         #expect(unconfirmed.results.first?.nextCommand == "cobble messages thread '\(chatID)'")
+        #expect(noChange.sendCalls.map(\.conversationId) == [chatID])
 
         let confirmedEngine = FixtureMessagesWriteEngine(
             createThreadOutcome: .conversation(conversationId: chatID, sentMessageId: nil),
-            matchingSnapshotsQueue: [
-                [.init(conversationId: chatID, latestMessageId: "old-out")],
-                [.init(conversationId: chatID, latestMessageId: "new-out")]
-            ]
+            matchingSnapshotsQueue: [[.init(conversationId: chatID, latestMessageId: "old-out")]]
         )
         let confirmedService = MessagesWriteService(
             writeEngine: confirmedEngine, readEngine: FixtureMessagesReadEngine(),
@@ -46,8 +43,9 @@ struct MessagesWriteAndWatchEdgeTests {
         )
         #expect(confirmed.resolvedExitCode == .success)
         #expect(confirmed.results.first?.status == "verified")
-        #expect(confirmed.results.first?.sentMessageId == "new-out")
+        #expect(confirmed.results.first?.sentMessageId == "sent-1")
         #expect(confirmed.results.first?.created == false)
+        #expect(confirmedEngine.sendCalls.map(\.text) == ["Hello"])
     }
 
     @Test func matchingConversationsTracksOnlyOutgoingMessages() throws {
@@ -258,18 +256,18 @@ extension MessagesWriteAndWatchEdgeTests {
     @Test func sipGuardsDryRunMessageValidationStickerEmojiWhoError() async throws {
         let chatID = "iMessage;-;peer@example.invalid"
         let stickerErr = #expect(throws: SmithError.self) {
-            _ = try MessagesAdvancedWriteService.reactionKey("sticker")
+            _ = try MessagesWriteService.reactionKey("sticker")
         }
         #expect(stickerErr?.code == "unsupported_sip_on" && stickerErr?.exitCode == .usageError)
         #expect(MessagesFormatting.emoji(forReactionKey: "sticker", isEmoji: false) == "🖼️")
 
-        let engine = FixtureMessagesAdvancedWriteEngine(messages: [])
+        let engine = FixtureMessagesWriteEngine()
         let readEngine = FixtureMessagesReadEngine(conversations: [.init(id: chatID)])
-        let adv = MessagesAdvancedWriteService(
+        let writes = MessagesWriteService(
             writeEngine: engine, readEngine: readEngine, isScreenLocked: { false }
         )
         let missing = await #expect(throws: SmithError.self) {
-            _ = try await adv.react(.init(target: chatID, messageId: "nope", reaction: "heart", dryRun: true))
+            _ = try await writes.react(.init(target: chatID, messageId: "nope", reaction: "heart"))
         }
         #expect(missing?.code == "message_not_found" && missing?.exitCode == .notFound)
 
@@ -323,7 +321,7 @@ private final class SecondItemPermissionErrorWriteEngine: MessagesWriteEngine, @
 
     func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome { .acceptedWithoutId }
     func sendReadReceipt(conversationId: String) async throws {}
-    func isConversationUnread(conversationId: String) async throws -> Bool { false }
+    func readObservation(conversationId: String) async throws -> ConversationReadObservation { .read }
     func newestIncomingMessages(conversationId: String, afterMessageId: String)
         async throws -> [SmithErrorMessagePreview] { [] }
     func matchingConversations(normalizedHandles: Set<String>)

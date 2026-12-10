@@ -149,7 +149,7 @@ struct MessagesTitleTargetTests {
                 isScreenLocked: { false }
             )
             let error = await #expect(throws: SmithError.self) {
-                _ = try await service.send(.init(target: "Avery Stone", texts: ["Invented hello"], dryRun: false))
+                _ = try await service.send(.init(target: "Avery Stone", texts: ["Invented hello"]))
             }
             #expect(error?.exitCode == exit)
             #expect(engine.sendCalls.isEmpty)
@@ -165,18 +165,18 @@ struct MessagesTitleTargetTests {
         #expect(error?.code == "contacts_permission_required")
     }
 
-    @Test("send --dry-run to a group title previews that group and dispatches nothing")
-    func sendDryRunToTitle() async throws {
+    @Test("send to a group title sends to that group")
+    func sendToTitle() async throws {
         let engine = FixtureMessagesWriteEngine()
         let service = MessagesWriteService(
             writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [Self.bookClub]),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
             isScreenLocked: { false }
         )
-        let output = try await service.send(.init(target: "Book Club", texts: ["Invented hello"], dryRun: true))
-        #expect(output.results.map(\.status) == ["dry_run"])
+        let output = try await service.send(.init(target: "Book Club", texts: ["Invented hello"]))
+        #expect(output.results.map(\.status) == ["verified"])
         #expect(output.results.first?.conversationId == Self.bookClub.id)
-        #expect(engine.sendCalls.isEmpty)
+        #expect(engine.sendCalls.map(\.conversationId) == [Self.bookClub.id])
     }
 
     @Test("Title matching folds case beyond ASCII")

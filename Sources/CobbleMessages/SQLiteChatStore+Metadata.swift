@@ -153,7 +153,7 @@ extension SQLiteChatStore {
     }
 
     /// Apple encodes the original part indices in `otr` and the retracted indices in `rp`.
-    private static func isFullyRetracted(_ hex: String) -> Bool {
+    static func isFullyRetracted(_ hex: String) -> Bool {
         guard !hex.isEmpty, let bytes = MessagesFormatting.hexBytes(hex),
               let plist = try? PropertyListSerialization.propertyList(from: Data(bytes), format: nil),
               let summary = plist as? [String: Any],

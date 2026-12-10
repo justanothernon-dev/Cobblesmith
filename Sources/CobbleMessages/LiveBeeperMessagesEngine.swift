@@ -170,7 +170,7 @@ extension LiveBeeperMessagesEngine {
             text: msg.text, attachments: msg.attachments, reactions: msg.reactions,
             links: msg.links, buttons: msg.buttons,
             linkedMessageId: msg.linkedMessageId, isDeleted: msg.isDeleted, isAction: msg.isAction,
-            decodeError: msg.decodeError
+            decodeError: msg.decodeError, isErrored: msg.isErrored, sendStatus: msg.sendStatus
         )
     }
 
@@ -219,8 +219,19 @@ extension LiveBeeperMessagesEngine {
             },
             linkedMessageId: message.linkedMessageID,
             isDeleted: message.isDeleted ?? false,
-            isAction: (message.isAction ?? false) || message.action != nil
+            isAction: (message.isAction ?? false) || message.action != nil,
+            isErrored: message.isErrored ?? false,
+            sendStatus: sendStatus(message)
         )
+    }
+
+    static func sendStatus(_ message: PlatformSDK.Message) -> EngineSendStatus {
+        switch message.sendStatus?.status {
+        case .failPermanent, .failRetriable: .failed
+        case .pending: .pending
+        case .success: .settled
+        case nil: message.isSender == true && message.isErrored == nil ? .indeterminate : .settled
+        }
     }
 
     static func snapshot(attachment: PlatformSDK.Attachment) -> EngineAttachmentSnapshot {

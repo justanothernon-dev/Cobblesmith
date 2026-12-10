@@ -10,7 +10,11 @@ struct MessagesAdvancedWritesAcceptanceTests {
     @Test("reply normalizes nested targets to Thread Root, flags mismatches as Uncertain Write, and rejects file+text")
     func replyThreadRootNormalizationMismatchAndFileTextRejection() async throws {
         let chatID = "iMessage;-;+14155550931"
-        let fixture = AdvancedWriteFixtures.makeReplyFixture(chatID: chatID)
+        let fixture = AdvancedWriteFixtures.makeReplyFixture(chatID: chatID, sendOutcomes: [
+            .verified(messageId: "sent-reply-1", linkedMessageId: "msg-root"),
+            .verified(messageId: "sent-bad-link", linkedMessageId: "wrong-root"),
+            .uncertain(messageId: "sent-reported", warning: "reply_thread_mismatch", detail: "Wrong thread")
+        ])
         let service = fixture.service
 
         let tempFile = FileManager.default.temporaryDirectory
@@ -18,16 +22,13 @@ struct MessagesAdvancedWritesAcceptanceTests {
         try Data("file".utf8).write(to: tempFile)
         defer { try? FileManager.default.removeItem(at: tempFile) }
 
-        do {
+        let both = await #expect(throws: SmithError.self) {
             _ = try await service.reply(MessagesReplyOptions(
                 target: chatID, messageId: "msg-nested", text: "both", filePath: tempFile.path
             ))
-            Issue.record("Expected exit 2 when combining --file and --text on reply")
-        } catch let error as SmithError {
-            #expect(error.exitCode == .usageError && error.hint != nil)
         }
+        #expect(both?.exitCode == .usageError && both?.hint != nil)
 
-        // Verified nested reply normalizes to msg-root.
         let verified = try await service.reply(MessagesReplyOptions(
             target: chatID, messageId: "msg-nested", text: "Nested answer"
         ))
@@ -37,140 +38,135 @@ struct MessagesAdvancedWritesAcceptanceTests {
         #expect(verified.results.first?.targetMessageId == "msg-nested")
         #expect(verified.results.first?.threadRootId == "msg-root")
 
-        // Mismatched linkedMessageId becomes Uncertain Write (exit 5, retrySafe: false).
-        fixture.engine.setReplyOutcome(EngineReplyOutcome(
-            confirmed: true, messageId: "sent-bad-link", linkedMessageId: "wrong-root"
-        ))
-        let badLink = try await service.reply(MessagesReplyOptions(
-            target: chatID, messageId: "msg-nested", text: "Bad link"
-        ))
-        #expect(badLink.resolvedExitCode == .runtimeOrUncertainFailure)
-        #expect(badLink.results.first?.status == "uncertain")
-        #expect(badLink.results.first?.warning == "reply_thread_mismatch")
-        #expect(badLink.results.first?.retrySafe == false)
-        #expect(badLink.results.first?.sentMessageId == "sent-bad-link")
-
-        // reportErrorMessage mismatch also becomes Uncertain Write (exit 5).
-        fixture.engine.setReplyOutcome(EngineReplyOutcome(
-            confirmed: true, messageId: "sent-reported", linkedMessageId: "msg-root",
-            reportedErrorMessage: "Reply did not attach to expected thread"
-        ))
-        let reported = try await service.reply(MessagesReplyOptions(
-            target: chatID, messageId: "msg-nested", text: "Reported mismatch"
-        ))
-        #expect(reported.resolvedExitCode == .runtimeOrUncertainFailure)
-        #expect(reported.results.first?.status == "uncertain")
-        #expect(reported.results.first?.warning == "reply_thread_mismatch")
-        #expect(reported.results.first?.retrySafe == false)
+        for expectedId in ["sent-bad-link", "sent-reported"] {
+            let mismatch = try await service.reply(MessagesReplyOptions(
+                target: chatID, messageId: "msg-nested", text: "Mismatch"
+            ))
+            let receipt = try #require(mismatch.results.first)
+            #expect(mismatch.resolvedExitCode == .runtimeOrUncertainFailure)
+            #expect(receipt.status == "uncertain" && receipt.retrySafe == false)
+            #expect(receipt.warning == "reply_thread_mismatch")
+            #expect(receipt.sentMessageId == expectedId)
+            #expect(receipt.targetMessageId == "msg-nested" && receipt.threadRootId == "msg-root")
+        }
     }
 
-    @Test("react, unreact, edit, and undo-send support standard/custom emoji, dry-run, and reject SIP-on non-goals")
-    func reactUnreactEditUndoSendAndSIPGuards() async throws {
+    @Test("react, unreact, edit, and undo-send verify classic and custom keys, skip satisfied state, refuse bad input")
+    func reactUnreactEditUndoSendAndGuards() async throws {
         let chatID = "iMessage;-;+14155550931"
         let fixture = AdvancedWriteFixtures.makeReplyFixture(chatID: chatID)
         let service = fixture.service
 
-        let stdReact = try await service.react(MessagesReactionOptions(
-            target: chatID, messageId: "msg-root", reaction: "heart"
-        ))
+        let stdReact = try await service.react(.init(target: chatID, messageId: "msg-root", reaction: "heart"))
         #expect(stdReact.resolvedExitCode == .success && stdReact.results.first?.status == "verified")
 
-        let customReact = try await service.react(MessagesReactionOptions(
-            target: chatID, messageId: "msg-root", reaction: "🔥"
-        ))
+        let customReact = try await service.react(.init(target: chatID, messageId: "msg-root", reaction: "🔥"))
         #expect(customReact.resolvedExitCode == .success && fixture.engine.lastReactionKey == "🔥")
 
-        let unreactOut = try await service.unreact(MessagesReactionOptions(
-            target: chatID, messageId: "msg-root", reaction: "🔥"
-        ))
+        let again = try await service.react(.init(target: chatID, messageId: "msg-root", reaction: "🔥"))
+        #expect(again.results.first?.status == "verified" && again.results.first?.hint != nil)
+        #expect(fixture.engine.actionLog.filter { $0.hasPrefix("addReaction") }.count == 2)
+
+        let unreactOut = try await service.unreact(.init(target: chatID, messageId: "msg-root", reaction: "🔥"))
         #expect(unreactOut.resolvedExitCode == .success)
 
-        let editOut = try await service.edit(MessagesEditOptions(
-            target: chatID, messageId: "msg-root", text: "Fixed typo"
-        ))
+        let editOut = try await service.edit(.init(target: chatID, messageId: "msg-root", text: "Fixed typo"))
         #expect(editOut.resolvedExitCode == .success && editOut.results.first?.status == "verified")
 
-        let undoOut = try await service.undoSend(MessagesUndoSendOptions(
-            target: chatID, messageId: "msg-root"
-        ))
+        let undoOut = try await service.undoSend(.init(target: chatID, messageId: "msg-mine"))
         #expect(undoOut.resolvedExitCode == .success && undoOut.results.first?.status == "verified")
 
-        let guards: [@Sendable () async throws -> Void] = [
-            { _ = try await service.react(
-                .init(target: chatID, messageId: "msg-root", reaction: "s", isSticker: true)
-            ) },
-            { _ = try await service.edit(.init(target: chatID, messageId: "msg-root", text: "x", richFormat: true)) },
-            { _ = try await service.edit(.init(target: chatID, messageId: "msg-root", text: "x", effect: "slam")) },
-            { _ = try await service.undoSend(.init(target: chatID, messageId: "msg-root", deleteForMe: true)) }
-        ]
-        for rejectBlock in guards {
-            do {
-                try await rejectBlock()
-                Issue.record("Expected unsupported_sip_on exit 2")
-            } catch let error as SmithError {
-                #expect(error.exitCode == .usageError && error.code == "unsupported_sip_on" && !error.retrySafe)
+        for (reaction, code) in [("sticker", "unsupported_sip_on"), ("👍🏽", "unsupported_reaction_modifier"),
+                                 ("love", "usage_error")] {
+            let error = await #expect(throws: SmithError.self) {
+                _ = try await service.react(.init(target: chatID, messageId: "msg-root", reaction: reaction))
             }
+            #expect(error?.exitCode == .usageError && error?.code == code)
         }
+        let foreign = await #expect(throws: SmithError.self) {
+            _ = try await service.react(.init(target: chatID, messageId: "msg-elsewhere", reaction: "like"))
+        }
+        #expect(foreign?.code == "message_not_found" && foreign?.exitCode == .notFound)
     }
 
-    @Test("mark-read escalates through the 3-rung ladder, fails exit 5 if still unread, and batch status continues")
-    func markReadLadderMultiTargetContinuationAndNotifyAnyway() async throws {
-        let chat1 = "iMessage;-;+14155550931"
-        let chat2 = "iMessage;-;+14155550932"
+    @Test("S-13: mark-read calls the read receipt directly and mark-unread follows the 3-state observation")
+    func markReadDirectAndThreeStateMarkUnreadAcceptance() async throws {
+        let (chat1, chat2) = ("iMessage;-;+14155550931", "iMessage;-;+14155550932")
+        let cleared = AdvancedWriteFixtures.makeBatchFixture(chat1: chat1, chat2: chat2,
+                                                              readStates: [chat1: .unread])
+        let markRead = try await cleared.service.markRead(.init(targets: [chat1]))
+        #expect(markRead.resolvedExitCode == .success && markRead.results.first?.markedRead == true)
+        #expect(cleared.engine.actionLog == ["sendReadReceipt:\(chat1)"])
 
-        // Stays unread after rung 1 and rung 2, clears after rung 3.
-        let clearedFixture = AdvancedWriteFixtures.makeBatchFixture(
-            chat1: chat1, chat2: chat2,
-            unreadQueues: [chat1: [true, true, false]]
+        let stuck = AdvancedWriteFixtures.makeBatchFixture(chat1: chat1, chat2: chat2, unreadQueues: [chat1: [true]])
+        let stillUnread = try await stuck.service.markRead(.init(targets: [chat1, chat2]))
+        #expect(stillUnread.resolvedExitCode == .runtimeOrUncertainFailure)
+        #expect(stillUnread.results.map(\.status) == ["uncertain", "not_sent"])
+        #expect(stillUnread.results[0].retrySafe == false && stillUnread.results[1].retrySafe == true)
+
+        let states = AdvancedWriteFixtures.makeBatchFixture(
+            chat1: chat1, chat2: chat2, readStates: [chat1: .unread, chat2: .read]
         )
-        let ladderOk = try await clearedFixture.service.markRead(MessagesBatchTargetOptions(targets: [chat1]))
-        #expect(ladderOk.resolvedExitCode == .success && ladderOk.results.first?.status == "verified")
-        #expect(clearedFixture.engine.actionLog == [
-            "sendReadReceipt:\(chat1)",
-            "openConversation:\(chat1)",
-            "markAsUnread:\(chat1)",
-            "sendReadReceipt:\(chat1)",
-            "openConversation:\(chat1)"
-        ])
+        let unread = try await states.service.markUnread(.init(targets: [chat1, chat2]))
+        #expect(unread.resolvedExitCode == .success && unread.results.map(\.status) == ["verified", "verified"])
+        #expect(states.engine.actionLog == ["markAsUnread:\(chat2)"])
 
-        // Still unread after rung 3 -> exit 5 uncertain.
-        let stuckFixture = AdvancedWriteFixtures.makeBatchFixture(
-            chat1: chat1, chat2: chat2,
-            unreadQueues: [chat1: [true, true, true]]
-        )
-        let ladderStuck = try await stuckFixture.service.markRead(MessagesBatchTargetOptions(targets: [chat1]))
-        #expect(ladderStuck.resolvedExitCode == .runtimeOrUncertainFailure)
-        #expect(ladderStuck.results.first?.status == "uncertain")
+        let outgoingOnly = AdvancedWriteFixtures.makeBatchFixture(chat1: chat1, chat2: chat2,
+                                                                   readStates: [chat1: .noIncomingRows])
+        let refused = await #expect(throws: SmithError.self) {
+            _ = try await outgoingOnly.service.markUnread(.init(targets: [chat1]))
+        }
+        #expect(refused?.code == "cannot_verify_unread_state" && refused?.exitCode == .permissionOrGuardBlocked)
+        #expect(refused?.retrySafe == true && outgoingOnly.engine.actionLog.isEmpty)
 
-        // Multi-target mute continues past failure on chat1 and succeeds on chat2, exiting non-zero.
-        let partialFixture = AdvancedWriteFixtures.makeBatchFixture(
-            chat1: chat1, chat2: chat2,
-            failingTargets: [chat1: SmithError(code: "mute_failed", message: "Could not mute")]
-        )
-        let batchMute = try await partialFixture.service.mute(MessagesBatchTargetOptions(targets: [chat1, chat2]))
-        #expect(batchMute.resolvedExitCode != .success)
-        #expect(batchMute.results.count == 2)
-        #expect(batchMute.results[0].error != nil)
-        #expect(batchMute.results[1].status == "verified")
-
-        let unmuteOut = try await clearedFixture.service.unmute(MessagesBatchTargetOptions(targets: [chat2]))
-        #expect(unmuteOut.resolvedExitCode == .success)
-
-        let unreadOut = try await clearedFixture.service.markUnread(MessagesBatchTargetOptions(targets: [chat2]))
-        #expect(unreadOut.resolvedExitCode == .success)
-
-        let notifyOut = try await clearedFixture.service.notifyAnyway(MessagesNotifyAnywayOptions(target: chat1))
-        #expect(notifyOut.resolvedExitCode == .success && notifyOut.results.first?.status == "verified")
+        let notify = try await cleared.service.notifyAnyway(.init(target: chat1))
+        #expect(notify.resolvedExitCode == .success && notify.results.first?.status == "verified")
     }
 
-    @Test("cobble messages CLI exposes all 10 Wave C write verbs and enforces reply --file --text exit 2")
-    func cliExposesAllWaveCWriteVerbs() async throws {
+    @Test("S-14: load-attachment returns local files without UI and verifies downloads with the voiceNote projection")
+    func loadAttachmentFastPathAndDownload() async throws {
+        let chatID = "iMessage;-;+14155550931"
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-load-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let audio = directory.appendingPathComponent("memo.caf")
+        try Data("voice".utf8).write(to: audio)
+        let local = EngineAttachmentSnapshot(id: "att-1", type: "audio", srcURL: audio.absoluteString,
+                                             fileName: "memo.caf", fileSize: 5, isVoiceNote: true)
+        let offloaded = EngineAttachmentSnapshot(id: "att-1", type: "audio", srcURL: audio.absoluteString + ".gone",
+                                                 fileName: "memo.caf", isVoiceNote: true, isLoading: true)
+        let message = { (attachment: EngineAttachmentSnapshot) in
+            EngineMessageSnapshot(id: "msg-voice", rowId: 1, threadId: chatID, timestamp: Date(),
+                                  senderHandle: "+14155550931", isFromMe: false, attachments: [attachment])
+        }
+
+        let localFixture = AdvancedWriteFixtures.makeLoadFixture(chatID: chatID, message: message(local), locked: true)
+        let fast = try await localFixture.service.loadAttachment(.init(target: chatID, messageId: "msg-voice"))
+        let fastReceipt = try #require(fast.results.first)
+        #expect(fast.resolvedExitCode == .success && fastReceipt.downloaded == false)
+        #expect(fastReceipt.attachments == [MessageAttachmentItem(id: "att-1", type: "audio", path: audio.path,
+                                                                 fileName: "memo.caf", fileSize: 5, voiceNote: true)])
+        #expect(localFixture.engine.actionLog.isEmpty)
+        let json = try #require(String(bytes: try JSONEncoder().encode(fastReceipt), encoding: .utf8))
+        #expect(json.contains("\"voiceNote\":true") && json.contains("\"downloaded\":false"))
+
+        let remote = AdvancedWriteFixtures.makeLoadFixture(chatID: chatID, message: message(offloaded),
+                                                            afterLoad: [local])
+        let fetched = try await remote.service.loadAttachment(.init(target: chatID, messageId: "msg-voice"))
+        #expect(fetched.resolvedExitCode == .success && fetched.results.first?.downloaded == true)
+        #expect(fetched.results.first?.attachments?.first?.path == audio.path)
+        #expect(remote.engine.actionLog == ["loadAttachment:\(chatID):msg-voice"])
+    }
+
+    @Test("cobble messages CLI exposes every write verb and enforces reply --file --text exit 2")
+    func cliExposesAllWriteVerbs() async throws {
         let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         for verb in [
             "reply", "react", "unreact", "edit", "undo-send",
-            "mark-read", "mark-unread", "mute", "unmute", "notify-anyway"
+            "mark-read", "mark-unread", "mute", "unmute", "notify-anyway", "load-attachment"
         ] {
             #expect(help.stdout.contains(verb))
         }
@@ -188,69 +184,54 @@ struct MessagesAdvancedWritesAcceptanceTests {
 
 private enum AdvancedWriteFixtures {
     struct Harness {
-        let service: MessagesAdvancedWriteService
-        let engine: FixtureMessagesAdvancedWriteEngine
+        let service: MessagesWriteService
+        let engine: FixtureMessagesWriteEngine
     }
 
-    static func makeReplyFixture(chatID: String) -> Harness {
-        let now = Date()
-        let rootMsg = EngineMessageSnapshot(
-            id: "msg-root", rowId: 10, threadId: chatID, timestamp: now.addingTimeInterval(-60),
-            senderHandle: "+14155550931", isFromMe: false, text: "Root message"
-        )
-        let nestedMsg = EngineMessageSnapshot(
-            id: "msg-nested", rowId: 11, threadId: chatID, timestamp: now,
-            senderHandle: "+14155550931", isFromMe: false, text: "Nested reply",
-            linkedMessageId: "msg-root"
-        )
-        let readEngine = FixtureMessagesReadEngine(
-            conversations: [
-                EngineConversationSnapshot(
-                    id: chatID, rowId: 1,
-                    participants: [EngineParticipantSnapshot(handle: "+14155550931")]
-                )
-            ],
-            messagesByConversation: [chatID: [rootMsg, nestedMsg]]
-        )
-        let engine = FixtureMessagesAdvancedWriteEngine(
-            messages: [rootMsg, nestedMsg],
-            replyOutcome: EngineReplyOutcome(confirmed: true, messageId: "sent-reply-1", linkedMessageId: "msg-root")
-        )
-        let service = MessagesAdvancedWriteService(
-            writeEngine: engine,
-            readEngine: readEngine,
+    static func service(_ engine: FixtureMessagesWriteEngine, chats: [String], locked: Bool = false) -> Harness {
+        let readEngine = FixtureMessagesReadEngine(conversations: chats.enumerated().map { index, chat in
+            EngineConversationSnapshot(id: chat, rowId: Int64(index + 1), participants: [
+                EngineParticipantSnapshot(handle: String(chat.split(separator: ";").last ?? ""))
+            ])
+        })
+        let service = MessagesWriteService(
+            writeEngine: engine, readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            isScreenLocked: { false }
+            isScreenLocked: { locked }
         )
         return Harness(service: service, engine: engine)
+    }
+
+    static func makeReplyFixture(chatID: String, sendOutcomes: [EngineSendOutcome] = [.verified(messageId: "s")])
+        -> Harness {
+        let now = Date()
+        let messages = [
+            EngineMessageSnapshot(id: "msg-root", rowId: 10, threadId: chatID, timestamp: now.addingTimeInterval(-60),
+                                  senderHandle: "+14155550931", isFromMe: false, text: "Root message"),
+            EngineMessageSnapshot(id: "msg-nested", rowId: 11, threadId: chatID, timestamp: now,
+                                  senderHandle: "+14155550931", isFromMe: false, text: "Nested reply",
+                                  linkedMessageId: "msg-root"),
+            EngineMessageSnapshot(id: "msg-mine", rowId: 12, threadId: chatID, timestamp: now,
+                                  senderHandle: "", isFromMe: true, text: "Mine"),
+            EngineMessageSnapshot(id: "msg-elsewhere", rowId: 13, threadId: "iMessage;-;+14155550999",
+                                  timestamp: now, senderHandle: "+14155550999", isFromMe: false, text: "Other")
+        ]
+        return service(FixtureMessagesWriteEngine(sendOutcomes: sendOutcomes, messages: messages), chats: [chatID])
     }
 
     static func makeBatchFixture(
-        chat1: String,
-        chat2: String,
-        unreadQueues: [String: [Bool]] = [:],
-        failingTargets: [String: SmithError] = [:]
+        chat1: String, chat2: String, readStates: [String: ConversationReadObservation] = [:],
+        unreadQueues: [String: [Bool]] = [:]
     ) -> Harness {
-        let readEngine = FixtureMessagesReadEngine(conversations: [
-            EngineConversationSnapshot(
-                id: chat1, rowId: 1,
-                participants: [EngineParticipantSnapshot(handle: "+14155550931")]
-            ),
-            EngineConversationSnapshot(
-                id: chat2, rowId: 2,
-                participants: [EngineParticipantSnapshot(handle: "+14155550932")]
-            )
-        ])
-        let engine = FixtureMessagesAdvancedWriteEngine(
-            unreadQueues: unreadQueues,
-            failingTargets: failingTargets
-        )
-        let service = MessagesAdvancedWriteService(
-            writeEngine: engine,
-            readEngine: readEngine,
-            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            isScreenLocked: { false }
-        )
-        return Harness(service: service, engine: engine)
+        service(FixtureMessagesWriteEngine(readStates: readStates, unreadQueues: unreadQueues), chats: [chat1, chat2])
+    }
+
+    static func makeLoadFixture(
+        chatID: String, message: EngineMessageSnapshot, afterLoad: [EngineAttachmentSnapshot]? = nil,
+        locked: Bool = false
+    ) -> Harness {
+        let engine = FixtureMessagesWriteEngine(messages: [message],
+                                                attachmentsAfterLoad: afterLoad.map { [message.id: $0] } ?? [:])
+        return service(engine, chats: [chatID], locked: locked)
     }
 }

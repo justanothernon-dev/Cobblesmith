@@ -56,30 +56,27 @@ struct MessagesHardeningAcceptanceTests {
         #expect(oweDefault.results.map(\.id) == [human.id, smsft.id, markedAuto.id])
     }
 
-    @Test("Batch verbs time out a stalled target as failed and continue to remaining targets")
-    func batchPerTargetTimeoutContinuesToNextTarget() async throws {
+    @Test("Batch verbs await a slow target in turn instead of abandoning it on a timer")
+    func batchAwaitsSlowTargetSequentially() async throws {
         let chat1 = "iMessage;-;+14155550941"
         let chat2 = "iMessage;-;+14155550942"
         let readEngine = FixtureMessagesReadEngine(conversations: [
             EngineConversationSnapshot(id: chat1, rowId: 1, participants: [.init(handle: "+14155550941")]),
             EngineConversationSnapshot(id: chat2, rowId: 2, participants: [.init(handle: "+14155550942")])
         ])
-        let service = MessagesAdvancedWriteService(
-            writeEngine: FixtureMessagesAdvancedWriteEngine(stalledTargets: [chat1]),
+        let engine = FixtureMessagesWriteEngine(lateTargets: [chat1: .milliseconds(150)])
+        let service = MessagesWriteService(
+            writeEngine: engine,
             readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            isScreenLocked: { false },
-            batchTargetTimeout: .milliseconds(120)
+            isScreenLocked: { false }
         )
 
         let output = try await service.mute(MessagesBatchTargetOptions(targets: [chat1, chat2]))
-        #expect(output.resolvedExitCode != .success)
-        #expect(output.results.count == 2)
-        #expect(output.results[0].conversationId == chat1)
-        #expect(output.results[0].status == "failed")
-        #expect(output.results[0].error?.message.lowercased().contains("timed out") == true)
-        #expect(output.results[1].conversationId == chat2)
-        #expect(output.results[1].status == "verified")
+        #expect(output.resolvedExitCode == .success)
+        #expect(output.results.map(\.conversationId) == [chat1, chat2])
+        #expect(output.results.map(\.status) == ["verified", "verified"])
+        #expect(engine.actionLog == ["mute:\(chat1)", "mute:\(chat2)"])
     }
 
     @Test("CLI exposes new unread, owe, recent, and stop-host flags")

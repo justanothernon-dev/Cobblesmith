@@ -18,7 +18,7 @@ struct Messages: ParsableCommand {
             Send.self,
             New.self,
             Reply.self, React.self, Unreact.self, Edit.self, UndoSend.self,
-            MarkRead.self, MarkUnread.self, Mute.self, Unmute.self, NotifyAnyway.self,
+            MarkRead.self, MarkUnread.self, Mute.self, Unmute.self, NotifyAnyway.self, LoadAttachment.self,
             IndexScan.self,
             UnsupportedMessagesWrite.self
         ]

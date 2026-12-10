@@ -140,7 +140,7 @@ struct LiveSecondaryMessagesRuntimeTests {
 
     /// A real write in which Beeper launches `launch` (if any) on this host's behalf.
     func write(_ coordinator: MessagesHostCoordinator, launch: (@Sendable () -> Void)? = nil) async throws {
-        _ = try await coordinator.performWrite(dryRun: false) { _, _ in
+        _ = try await coordinator.performWrite { _ in
             launch?()
             return 0
         }
@@ -153,7 +153,7 @@ struct LiveSecondaryMessagesRuntimeTests {
         env.lease(41_001, by: 777)
         env.add(41_002, regular: true)
         let host = coordinator(env)
-        _ = try await host.performWrite(dryRun: true) { _, _ in 0 }
+        _ = try await host.performRead { _ in 0 }
         #expect(env.journal == nil && !host.isSecondaryActive)
 
         let owned = SecondaryMessagesIdentity(pid: 41_003, startTime: env.now.timeIntervalSince1970 - 1)

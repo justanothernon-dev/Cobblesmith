@@ -10,143 +10,247 @@ import Testing
 struct MessagesAdvancedWritesUnitTests {
     private let target = "iMessage;-;fixture@example.invalid"
     private let other = "iMessage;-;other@example.invalid"
+    private let third = "iMessage;-;third@example.invalid"
 
     private func fixture(
-        base: FixtureMessagesWriteEngine = .init(), unread: [Bool] = [],
-        failures: [String: SmithError] = [:], locked: Bool = false
-    ) -> (MessagesAdvancedWriteService, FixtureMessagesAdvancedWriteEngine) {
-        let engine = FixtureMessagesAdvancedWriteEngine(
-            base: base, messages: [.init(id: "child", rowId: 1, threadId: target, timestamp: Date(),
-                                        senderHandle: "fixture@example.invalid", isFromMe: false,
-                                        linkedMessageId: "root")],
-            replyOutcome: .init(confirmed: true, messageId: "sent", linkedMessageId: "root"),
-            unreadQueues: [target: unread], failingTargets: failures
-        )
-        let chats = [target, other].map { identifier in
+        engine: FixtureMessagesWriteEngine? = nil, messages: [EngineMessageSnapshot]? = nil,
+        locked: Bool = false
+    ) -> (MessagesWriteService, FixtureMessagesWriteEngine) {
+        let child = EngineMessageSnapshot(id: "child", rowId: 1, threadId: target, timestamp: Date(),
+                                          senderHandle: "fixture@example.invalid", isFromMe: false,
+                                          linkedMessageId: "root")
+        let engine = engine ?? FixtureMessagesWriteEngine(messages: messages ?? [child])
+        let chats = [target, other, third].map { identifier in
             EngineConversationSnapshot(id: identifier, participants: [
                 .init(handle: String(identifier.split(separator: ";").last ?? ""))
             ])
         }
-        let service = MessagesAdvancedWriteService(
+        let service = MessagesWriteService(
             writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: chats),
-            contactResolver: .init(store: FixtureContactStore()),
-            isScreenLocked: { locked }
+            contactResolver: .init(store: FixtureContactStore()), isScreenLocked: { locked }
         )
         return (service, engine)
     }
 
-    @Test func fileReply() async throws {
+    private func snapshot(_ id: String, mine: Bool = true, errored: Bool = false,
+                          status: EngineSendStatus = .settled) -> EngineMessageSnapshot {
+        .init(id: id, rowId: 1, threadId: target, timestamp: Date(), senderHandle: "", isFromMe: mine,
+              isErrored: errored, sendStatus: status)
+    }
+
+    @Test func fileReplyTargetsResolvedRoot() async throws {
         let (service, engine) = fixture()
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data("attachment".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
-        let result = try await service.reply(.init(target: target, messageId: "child", filePath: file.path))
+        let result = try await service.reply(.init(target: "FIXTURE@example.invalid", messageId: "child",
+                                                   filePath: file.path))
         #expect(result.resolvedExitCode == .success)
-        #expect(result.results.first?.sentMessageId == "sent")
+        #expect(result.results.first?.sentMessageId == "sent-1" && result.results.first?.threadRootId == "root")
         #expect(engine.actionLog == ["sendReply:\(target):root"])
     }
 
-    @Test func replyPreviewResolvesHandleAndRoot() async throws {
-        let (service, engine) = fixture(locked: true)
-        let result = try await service.reply(
-            .init(target: "FIXTURE@example.invalid", messageId: "child", text: "test", dryRun: true)
-        )
-        #expect(result.outcome.dryRun == true)
-        #expect(result.results.first?.threadRootId == "root")
-        #expect(result.results.first?.status == "dry_run")
-        #expect(engine.actionLog.isEmpty)
-    }
-
-    @Test func replyFreshnessGuard() async throws {
-        let newer = SmithErrorMessagePreview(id: "newer", timestamp: "now", sender: "fixture", text: "update")
-        let (service, engine) = fixture(base: .init(unseenByConversation: [target: [newer]]))
-        do {
-            _ = try await service.reply(.init(target: target, messageId: "child", text: "test", expectLatest: "anchor"))
-            Issue.record("Expected the freshness guard to block the reply")
-        } catch let error as SmithError {
-            #expect(error.code == "new_messages_arrived" && error.exitCode == .permissionOrGuardBlocked)
-            #expect(error.retrySafe && error.newMessages == [newer])
+    @Test("--expect-latest blocks before dispatch and shows at most the newest 20 new Messages")
+    func replyFreshnessGuardCapsPreview() async throws {
+        let unseen = (1...23).map {
+            SmithErrorMessagePreview(id: "new-\($0)", timestamp: "now", sender: "fixture", text: "update \($0)")
         }
-        #expect(engine.actionLog.isEmpty)
+        let child = EngineMessageSnapshot(id: "child", rowId: 1, threadId: target, timestamp: Date(),
+                                          senderHandle: "fixture@example.invalid", isFromMe: false)
+        let (service, engine) = fixture(engine: .init(unseenByConversation: [target: unseen], messages: [child]))
+        let error = await #expect(throws: SmithError.self) {
+            _ = try await service.reply(.init(target: target, messageId: "child", text: "test", expectLatest: "a"))
+        }
+        #expect(error?.code == "new_messages_arrived" && error?.exitCode == .permissionOrGuardBlocked)
+        #expect(error?.retrySafe == true && error?.newMessages?.map(\.id) == unseen.suffix(20).map(\.id))
+        #expect(error?.hint?.contains("3 earlier") == true)
+        #expect(engine.sendCalls.isEmpty)
     }
 
-    @Test(arguments: ["HEART", "Like", "dislike", "laugh", "emphasize", "question", "👩🏽‍💻", "1️⃣"])
+    @Test(arguments: ["HEART", "Like", "dislike", "laugh", "emphasize", "question", "😂", "❤️", "1️⃣"])
     func acceptedReaction(_ key: String) async throws {
         let (service, engine) = fixture()
         _ = try await service.react(.init(target: target, messageId: "child", reaction: key))
-        #expect(engine.lastReactionKey == key.lowercased())
+        let expected = ReactionStorageKey.classicKeys.contains(key.lowercased()) ? key.lowercased() : key
+        #expect(engine.lastReactionKey == expected)
     }
 
-    @Test(arguments: ["two words", "", "xy", "🙂🙂", "1", "#"])
+    @Test(arguments: ["two words", "", "xy", "🙂🙂", "1", "#", "love", "haha", "👩🏽‍💻", "👍🏿"])
     func invalidReaction(_ key: String) async throws {
         let (service, engine) = fixture()
-        do {
+        let error = await #expect(throws: SmithError.self) {
             _ = try await service.unreact(.init(target: target, messageId: "child", reaction: key))
-            Issue.record("Expected invalid reaction to be rejected")
-        } catch let error as SmithError {
-            #expect(error.exitCode == .usageError)
+        }
+        #expect(error?.exitCode == .usageError)
+        if key.unicodeScalars.contains(where: { (0x1F3FB...0x1F3FF).contains($0.value) }) {
+            #expect(error?.code == "unsupported_reaction_modifier")
+            #expect(error?.hint?.unicodeScalars.contains { (0x1F3FB...0x1F3FF).contains($0.value) } == false)
         }
         #expect(engine.actionLog.isEmpty)
     }
 
-    @Test(arguments: [false, true])
-    func ladderStopsWhenRead(_ needsOpen: Bool) async throws {
-        let (service, engine) = fixture(unread: needsOpen ? [true, false] : [false])
-        let output = try await service.markRead(.init(targets: [target]))
-        #expect(output.results.first?.markedRead == true)
-        let first = ["sendReadReceipt:\(target)"]
-        #expect(engine.actionLog == (needsOpen ? first + ["openConversation:\(target)"] : first))
+    @Test("S-11: undo-send refuses failed and pending targets before dispatch and verifies settled ones")
+    func undoSendFailsClosed() async throws {
+        let messages = [snapshot("failed", errored: true), snapshot("rejected", status: .failed),
+                        snapshot("pending", status: .pending), snapshot("unknown", status: .indeterminate),
+                        snapshot("settled")]
+        let (service, engine) = fixture(messages: messages)
+        for (id, code) in [("failed", "cannot_undo_failed_message"), ("rejected", "cannot_undo_failed_message"),
+                           ("pending", "cannot_undo_pending_message"), ("unknown", "cannot_undo_pending_message")] {
+            let error = await #expect(throws: SmithError.self) {
+                _ = try await service.undoSend(.init(target: target, messageId: id))
+            }
+            #expect(error?.code == code && error?.exitCode == .permissionOrGuardBlocked && error?.retrySafe == true)
+        }
+        #expect(engine.actionLog.isEmpty)
+        let undone = try await service.undoSend(.init(target: target, messageId: "settled"))
+        #expect(undone.results.first?.status == "verified" && engine.actionLog == ["undoSend:\(target):settled"])
     }
 
-    @Test(arguments: [false, true])
-    func batchContinuesAfterFailure(_ unmute: Bool) async throws {
-        let (service, _) = fixture(failures: [target: .init(code: "fixture_failure", message: "failed")])
-        let options = MessagesBatchTargetOptions(targets: [target, other])
-        let output = try await (unmute ? service.unmute(options) : service.markUnread(options))
+    @Test("A post-dispatch undo-send readback failure is an Uncertain Write")
+    func undoSendMissingReadbackIsUncertain() async throws {
+        let engine = FixtureMessagesWriteEngine(
+            messages: [snapshot("settled")],
+            failingTargets: [target: SmithError(code: "undo_send_unconfirmed", message: "No readback",
+                                                exitCode: .runtimeOrUncertainFailure)]
+        )
+        let (service, _) = fixture(engine: engine)
+        let output = try await service.undoSend(.init(target: target, messageId: "settled"))
         #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
-        #expect(output.results.map(\.conversationId) == [target, other])
-        #expect(output.results.first?.error?.code == "fixture_failure")
-        #expect(output.results.last?.status == "verified")
+        #expect(output.results.first?.status == "uncertain" && output.results.first?.retrySafe == false)
+        #expect(output.results.first?.error?.code == "undo_send_unconfirmed")
     }
 
-    @Test func notifyPreview() async throws {
-        let (service, engine) = fixture(locked: true)
-        let output = try await service.notifyAnyway(.init(target: target, dryRun: true))
-        #expect(output.resolvedExitCode == .success && output.results.first?.status == "dry_run")
-        #expect(engine.actionLog.isEmpty)
+    @Test("S-13: a post-dispatch failure (even on item 1) is uncertain, stops dispatch, and leaves the rest not_sent")
+    func sequentialBatchStopsAfterDispatchFailure() async throws {
+        let failure = SmithError(code: "fixture_failure", message: "failed")
+        for (failing, expected) in [(target, ["uncertain", "not_sent", "not_sent"]),
+                                    (other, ["verified", "uncertain", "not_sent"])] {
+            let (service, engine) = fixture(engine: .init(failingTargets: [failing: failure]))
+            let output = try await service.mute(.init(targets: [target, other, third]))
+            #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
+            #expect(output.results.map(\.status) == expected)
+            #expect(output.results.map(\.conversationId) == [target, other, third])
+            #expect(output.results.first { $0.status == "uncertain" }?.retrySafe == false)
+            #expect(output.results.filter { $0.status == "not_sent" }.allSatisfy { $0.retrySafe == true })
+            #expect(!engine.actionLog.contains("mute:\(third)"))
+        }
     }
 
-    @Test func replyRequiresPositiveEvidence() async throws {
+    @Test("S-13: a guard before any dispatch exits 4; a later guard keeps earlier receipts and stops")
+    func sequentialBatchPreDispatchGuards() async throws {
+        let (locked, lockedEngine) = fixture(locked: true)
+        let lockError = await #expect(throws: SmithError.self) {
+            _ = try await locked.mute(.init(targets: [target, other]))
+        }
+        #expect(lockError?.code == "screen_locked" && lockError?.retrySafe == true && lockedEngine.actionLog.isEmpty)
+
+        let engine = FixtureMessagesWriteEngine(readStates: [target: .read, other: .noIncomingRows, third: .read])
+        let (service, _) = fixture(engine: engine)
+        let output = try await service.markUnread(.init(targets: [target, other, third]))
+        #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
+        #expect(output.results.map(\.status) == ["verified", "not_sent", "not_sent"])
+        #expect(output.results[1].warning == "cannot_verify_unread_state" && output.results[1].retrySafe == true)
+        #expect(engine.actionLog == ["markAsUnread:\(target)"])
+    }
+
+    @Test("A target that never resolves fails alone while the batch continues")
+    func unresolvedTargetFailsAlone() async throws {
         let (service, engine) = fixture()
-        for link in [nil, "root"] as [String?] {
-            engine.setReplyOutcome(.init(confirmed: false, messageId: "sent", linkedMessageId: link))
-            let output = try await service.reply(.init(target: target, messageId: "child", text: "test"))
-            #expect(output.resolvedExitCode == .runtimeOrUncertainFailure && output.results.first?.retrySafe == false)
-            #expect(output.results.first?.warning == (link == nil ? "reply_thread_mismatch" : "reply_unconfirmed"))
-        }
-        #expect(engine.actionLog == Array(repeating: "sendReply:\(target):root", count: 2))
+        let output = try await service.unmute(.init(targets: ["iMessage;-;missing@example.invalid", target]))
+        #expect(output.results.map(\.status) == ["failed", "verified"])
+        #expect(output.results.first?.error?.code == "target_not_found")
+        #expect(engine.actionLog == ["unmute:\(target)"])
     }
+}
 
-    @Test func lockedReplyStopsBeforeDispatch() async throws {
-        let (service, engine) = fixture(locked: true)
-        do {
-            _ = try await service.reply(.init(target: target, messageId: "child", text: "test"))
-            Issue.record("Expected a screen lock error")
-        } catch let error as SmithError {
-            #expect(error.code == "screen_locked" && error.exitCode == .permissionOrGuardBlocked && error.retrySafe)
+extension MessagesAdvancedWritesUnitTests {
+    @Test("S-14: load-attachment refuses multi-Conversation joins, foreign, empty and virtual-only parts pre-UI")
+    func loadAttachmentPreDispatchRefusals() async throws {
+        let plugin = EngineAttachmentSnapshot(id: "dt", type: "img", fileName: "touch.pluginpayloadattachment")
+        let virtual = EngineAttachmentSnapshot(id: "hw", type: "img", srcURL: "asset://account/handwriting/1")
+        let file = EngineAttachmentSnapshot(id: "file", type: "img", srcURL: "file:///tmp/cbl-missing.heic",
+                                            isLoading: true)
+        let base = { (id: String, attachments: [EngineAttachmentSnapshot]) in
+            EngineMessageSnapshot(id: id, rowId: 1, threadId: self.target, timestamp: Date(),
+                                  senderHandle: "x", isFromMe: false, attachments: attachments)
+        }
+        let engine = FixtureMessagesWriteEngine(
+            messages: [base("shared", [file]), base("empty", []), base("virtual", [plugin, virtual])],
+            memberships: ["shared": [target, other], "foreign": [other]]
+        )
+        let (service, _) = fixture(engine: engine)
+        for (id, code, exit) in [
+            ("shared", "ambiguous_message_membership", SmithExitCode.permissionOrGuardBlocked),
+            ("foreign", "message_not_found", .notFound), ("empty", "no_attachments", .usageError),
+            ("virtual", "no_downloadable_attachments", .usageError)
+        ] {
+            let error = await #expect(throws: SmithError.self) {
+                _ = try await service.loadAttachment(.init(target: target, messageId: id))
+            }
+            #expect(error?.code == code && error?.exitCode == exit, "\(id)")
         }
         #expect(engine.actionLog.isEmpty)
     }
 
-    @Test func verifiedReplyWithFailedCleanup() async throws {
-        let base = FixtureMessagesWriteEngine(unreadByConversation: [target: true],
-                                              readReceiptError: SmithError(code: "cleanup_failed", message: "failed"))
-        let (service, engine) = fixture(base: base)
-        let result = try await service.reply(.init(target: target, messageId: "child", text: "test"))
-        let item = try #require(result.results.first)
-        #expect(result.resolvedExitCode == .success && item.status == "verified")
-        #expect(item.markedRead == false && item.warning != nil)
-        #expect(engine.actionLog == ["sendReply:\(target):root", "sendReadReceipt:\(target)"])
+    @Test("S-14: downloads verify the exact expected set, ignore virtual siblings, and stay uncertain otherwise")
+    func loadAttachmentSetIdentity() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-set-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let folder = directory.appendingPathComponent("folder.heic", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let photo = directory.appendingPathComponent("photo.heic")
+        try Data("img".utf8).write(to: photo)
+        let sibling = EngineAttachmentSnapshot(id: "dt", type: "img", fileName: "a.pluginpayloadattachment",
+                                               isLoading: true)
+        let pending = EngineAttachmentSnapshot(id: "photo", type: "img", srcURL: photo.absoluteString + ".tmp",
+                                               isLoading: true)
+        let ready = EngineAttachmentSnapshot(id: "photo", type: "img", srcURL: photo.absoluteString)
+        let message = EngineMessageSnapshot(id: "m", rowId: 1, threadId: target, timestamp: Date(),
+                                            senderHandle: "x", isFromMe: false, attachments: [pending, sibling])
+        for (after, verified) in [([ready, sibling], true),
+                                  ([EngineAttachmentSnapshot(id: "swap", type: "img", srcURL: photo.absoluteString)],
+                                   false),
+                                  ([EngineAttachmentSnapshot(id: "photo", type: "img", srcURL: folder.absoluteString)],
+                                   false)] {
+            let engine = FixtureMessagesWriteEngine(messages: [message], attachmentsAfterLoad: ["m": after])
+            let (service, _) = fixture(engine: engine)
+            let output = try await service.loadAttachment(.init(target: target, messageId: "m"))
+            let receipt = try #require(output.results.first)
+            #expect(receipt.status == (verified ? "verified" : "uncertain"))
+            #expect(receipt.downloaded == (verified ? true : nil))
+            #expect(receipt.attachments?.map(\.id) == (verified ? ["photo"] : nil))
+            #expect(engine.actionLog == ["loadAttachment:\(target):m"])
+        }
+    }
+
+    @Test("S-11: reaction proof keys on (part, type, emoji), direction and the latest self row")
+    func reactionStorageProof() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var database: OpaquePointer?
+        try #require(sqlite3_open(file.path, &database) == SQLITE_OK)
+        defer { sqlite3_close(database) }
+        let schema = """
+        CREATE TABLE message (ROWID INTEGER PRIMARY KEY, associated_message_guid TEXT,
+                              associated_message_type INTEGER, associated_message_emoji TEXT, is_from_me INTEGER);
+        INSERT INTO message VALUES (1, 'p:0/G', 2000, NULL, 1), (2, 'p:0/G', 3000, NULL, 1),
+            (3, 'p:0/G', 2000, NULL, 0), (4, 'bp:G', 2006, '😂', 1), (5, 'p:1/G', 2001, NULL, 1),
+            (6, 'p:0/G', 2001, NULL, 1);
+        """
+        try #require(sqlite3_exec(database, schema, nil, nil, nil) == SQLITE_OK)
+        let store = SQLiteChatStore(databaseURL: file)
+        let heart = try store.selfReactionState(partId: "G", key: ReactionStorageKey("heart"))
+        #expect(heart.maxRowId == 6 && heart.latestIsActive == false)
+        #expect(try store.selfReactionState(partId: "G", key: ReactionStorageKey("😂")).latestIsActive == true)
+        #expect(try store.selfReactionState(partId: "G", key: ReactionStorageKey("laugh")).latestIsActive == nil)
+        #expect(try store.selfReactionState(partId: "G_1", key: ReactionStorageKey("like")).maxRowId == 5)
+        // add -> remove -> unrelated add: a later self "like" never proves a "heart" react.
+        let afterHeart = try store.selfReactionState(partId: "G", key: ReactionStorageKey("heart"), newerThan: 2)
+        #expect(afterHeart.newerSelfTypes.isEmpty && afterHeart.latestIsActive != true)
+        let removed = try store.selfReactionState(partId: "G", key: ReactionStorageKey("heart"), newerThan: 1)
+        #expect(removed.newerSelfTypes == [3000] && removed.latestIsActive == false)
     }
 
     @Test func originatorFallbackIsScopedAndPreservesMultipartRoot() throws {
@@ -161,18 +265,18 @@ struct MessagesAdvancedWritesUnitTests {
         CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
         INSERT INTO chat VALUES ('first'), ('second');
         INSERT INTO message VALUES ('child', 'root', '2:0'), ('root', NULL, NULL);
-        INSERT INTO chat_message_join VALUES (1, 1), (1, 2);
+        INSERT INTO chat_message_join VALUES (1, 1), (1, 2), (2, 2);
         """
         try #require(sqlite3_exec(database, schema, nil, nil, nil) == SQLITE_OK)
         let store = SQLiteChatStore(databaseURL: file)
         #expect(try store.replyOriginator(conversationId: "first", messageGuid: "child") == "root_2")
         #expect(try store.replyOriginator(conversationId: "first", messageGuid: "root") == nil)
-        do {
+        #expect(try store.conversationGuids(containingMessageGuid: "child") == ["first"])
+        #expect(try store.conversationGuids(containingMessageGuid: "root") == ["first", "second"])
+        let error = #expect(throws: SmithError.self) {
             _ = try store.replyOriginator(conversationId: "second", messageGuid: "child")
-            Issue.record("Expected cross-Conversation lookup to fail")
-        } catch let error as SmithError {
-            #expect(error.exitCode == .notFound)
         }
+        #expect(error?.exitCode == .notFound)
     }
 
     @Test func unsupportedCLI() async throws {
@@ -187,13 +291,9 @@ struct MessagesAdvancedWritesUnitTests {
             ["react", "sample", "--message", "child", "--reaction", "heart", "--sticker"],
             ["unreact", "sample", "--message", "child", "--sticker"]
         ]
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
         for args in arguments {
-            let result = try await TestProcess.run(
-                executable: root.appendingPathComponent(".build/debug/cobble"),
-                arguments: ["messages"] + args + ["--direct"]
-            )
+            let result = try await TestProcess.run(executable: try TestCLI.executable(),
+                                                   arguments: ["messages"] + args + ["--direct"])
             #expect(result.exitCode == 2, "\(args)")
             let error = try JSONDecoder().decode(SmithErrorEnvelope.self, from: Data(result.stdout.utf8)).error
             #expect(error.code == "unsupported_sip_on" && !error.retrySafe, "\(args)")

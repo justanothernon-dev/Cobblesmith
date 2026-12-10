@@ -25,16 +25,16 @@ extension CommandRoute {
     /// before anything touches the Permission Host; the hand-off then forwards it and recovers a lost receipt.
     /// Messages runs only inside the host, so the body never runs in the caller's own process.
     static func messagesWrite(
-        _ command: some CobbleCommand, _ flags: MessagesWriteFlags,
+        _ command: some CobbleCommand, markRead: Bool?,
         _ action: @escaping (_ callerCwd: String) throws -> WriteAction
     ) -> CommandRoute {
         func invocation(_ config: SmithConfig, _ cwd: String) throws -> WriteInvocation {
-            try WriteInvocation(action(cwd), flags: flags, config: config)
+            try WriteInvocation(action(cwd), markRead: markRead, config: config)
         }
         return CommandRoute(
             domain: CobbleMessagesDomain.descriptor,
             requirement: .zeroPermission,
-            lane: { _ in WriteInvocation.lane(dryRun: flags.dryRun ?? false) },
+            lane: { _ in WriteInvocation.lane },
             callerHandoff: { call in
                 let write: WriteInvocation
                 do {
@@ -55,23 +55,18 @@ extension CommandRoute {
 }
 
 extension WriteInvocation {
-    static func lane(dryRun: Bool) -> PermissionHostWireRequest.Lane {
-        dryRun ? .concurrent : .writeLane(of: CobbleMessagesDomain.descriptor)
-    }
+    static var lane: PermissionHostWireRequest.Lane { .writeLane(of: CobbleMessagesDomain.descriptor) }
 
     func perform(on service: MessagesWarmService) async throws -> PermissionHostOneShotResult {
-        try await service.coordinator.performWrite(dryRun: dryRun) { writes, advanced in
-            try await execute(writes, advanced: advanced)
-        }
+        try await service.coordinator.performWrite { try await execute($0) }
     }
 
     /// Forwards a locally validated write and turns a lost or malformed receipt into an Uncertain Write.
     func forward(_ call: CallerHandoff) async throws -> PermissionHostOneShotResult {
-        let lane = Self.lane(dryRun: dryRun)
+        let lane = Self.lane
         do {
             return try await call.send(call.arguments, lane)
         } catch let error as SmithError where error.code == "uncertain_write" {
-            guard !dryRun else { throw error }
             return try postDispatchDisconnectResult(error.message)
         } catch let error as POSIXError where error.code == .EPROTO && lane.isSerializedWrite {
             return try postDispatchDisconnectResult("Invalid Permission Host receipt")

@@ -87,8 +87,8 @@ struct CLIContractMessagesAcceptanceTests {
                 id: chatID, rowId: 1, participants: [EngineParticipantSnapshot(handle: "+14155550931")]
             )
         ])
-        let advService = MessagesAdvancedWriteService(
-            writeEngine: FixtureMessagesAdvancedWriteEngine(),
+        let advService = MessagesWriteService(
+            writeEngine: FixtureMessagesWriteEngine(),
             readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
             isScreenLocked: { false }

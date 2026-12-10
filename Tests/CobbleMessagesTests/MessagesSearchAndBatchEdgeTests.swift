@@ -21,7 +21,7 @@ private final class SecondItemRuntimeErrorWriteEngine: MessagesWriteEngine, @unc
     }
     func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome { .acceptedWithoutId }
     func sendReadReceipt(conversationId: String) async throws {}
-    func isConversationUnread(conversationId: String) async throws -> Bool { false }
+    func readObservation(conversationId: String) async throws -> ConversationReadObservation { .read }
     func newestIncomingMessages(conversationId: String, afterMessageId: String)
         async throws -> [SmithErrorMessagePreview] { [] }
     func matchingConversations(normalizedHandles: Set<String>)
@@ -32,7 +32,7 @@ private final class SecondItemRuntimeErrorWriteEngine: MessagesWriteEngine, @unc
 struct MessagesSearchAndBatchEdgeTests {
     @Test func describeErrorPrefersCustomStringConvertibleOverOpaqueNSErrorBridge() {
         let err = CustomTextError(description: "Notify Anyway button not found")
-        #expect(MessagesAdvancedWriteService.describeError(err) == "Notify Anyway button not found")
+        #expect(MessagesWriteShared.describeError(err) == "Notify Anyway button not found")
     }
 
     @Test func sinceFilterRecoversOlderMessageEditedAfterCutoffAndRejectsBareAtHandle() async throws {

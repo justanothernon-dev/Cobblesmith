@@ -17,13 +17,13 @@ struct MessagesExpectLatestPreviewTests {
         CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
         CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, date INTEGER, handle_id INTEGER, text TEXT,
                               is_from_me INTEGER);
-        CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
+        CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER, message_date INTEGER);
         INSERT INTO chat VALUES (1, 'iMessage;-;+14155550177');
         INSERT INTO handle VALUES (1, '+14155550177');
         INSERT INTO message VALUES (1, 'anchor', 0, 1, 'anchor', 1),
             (2, 'legacy', 700000000, 1, 'legacy seconds', 0),
             (3, 'current', 700000000000000000, 1, 'nanoseconds', 0);
-        INSERT INTO chat_message_join VALUES (1, 1), (1, 2), (1, 3);
+        INSERT INTO chat_message_join VALUES (1, 1, 0), (1, 2, 700000000), (1, 3, 700000000000000000);
         """
         try #require(sqlite3_exec(database, schema, nil, nil, nil) == SQLITE_OK)
 

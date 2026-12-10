@@ -64,6 +64,9 @@ public struct EngineMessageSnapshot: Sendable, Equatable {
     public let isDeleted: Bool
     public let isAction: Bool
     public let decodeError: ConversationInlineError?
+    /// Messages flagged the row with a delivery error (`message.error != 0`).
+    public let isErrored: Bool
+    public let sendStatus: EngineSendStatus
     // SQLite's activity date can differ from the visible edit date, for example after a retraction.
     var historyChangeTimestamp: Date?
     var isRetracted: Bool {
@@ -103,7 +106,9 @@ public struct EngineMessageSnapshot: Sendable, Equatable {
         linkedMessageId: String? = nil,
         isDeleted: Bool = false,
         isAction: Bool = false,
-        decodeError: ConversationInlineError? = nil
+        decodeError: ConversationInlineError? = nil,
+        isErrored: Bool = false,
+        sendStatus: EngineSendStatus = .settled
     ) {
         self.id = id
         self.rowId = rowId
@@ -121,7 +126,17 @@ public struct EngineMessageSnapshot: Sendable, Equatable {
         self.isDeleted = isDeleted
         self.isAction = isAction
         self.decodeError = decodeError
+        self.isErrored = isErrored
+        self.sendStatus = sendStatus
     }
+}
+
+/// Delivery state of a Message as Beeper reports it; `indeterminate` means an outgoing row with no error flag.
+public enum EngineSendStatus: Sendable, Equatable {
+    case settled
+    case pending
+    case failed
+    case indeterminate
 }
 
 /// Raw participant snapshot crossing the internal Messages Engine seam.

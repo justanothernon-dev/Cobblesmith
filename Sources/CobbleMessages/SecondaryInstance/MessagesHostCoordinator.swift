@@ -214,8 +214,8 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
     public let watchBroadcaster: MessagesWatchBroadcaster
     public let contactResolver: ContactResolver
     private let reads: MessagesReadService
+    private let readEngine: any MessagesReadEngine
     private let writeEngine: any MessagesWriteEngine
-    private let writeReadEngine: any MessagesReadEngine
     private let tracker: MessagesSecondaryTracker
     private let lane = MessagesLane()
     private let lock = NSLock()
@@ -226,14 +226,13 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
     private var timer: Task<Void, Never>?
 
     init(
-        readEngine: any MessagesReadEngine,
-        writeEngine: any MessagesWriteEngine, writeReadEngine: (any MessagesReadEngine)? = nil,
+        readEngine: any MessagesReadEngine, writeEngine: any MessagesWriteEngine,
         watchBroadcaster: MessagesWatchBroadcaster, contactResolver: ContactResolver,
         probe: MessagesSecondaryProbe = .live, config: SmithConfig = .default
     ) {
         reads = MessagesReadService(engine: readEngine, contactResolver: contactResolver)
+        self.readEngine = readEngine
         self.writeEngine = writeEngine
-        self.writeReadEngine = writeReadEngine ?? readEngine
         self.watchBroadcaster = watchBroadcaster
         self.contactResolver = contactResolver
         tracker = MessagesSecondaryTracker(probe: probe)
@@ -276,15 +275,12 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
         try await operation(reads)
     }
 
+    /// Runs one write on the Write Lane; the lane stays held until the write returns, so a write whose UI work
+    /// is still running can never overlap the next one.
     public func performWrite<Value: Sendable>(
-        dryRun: Bool,
-        _ operation: @Sendable (MessagesWriteService, MessagesAdvancedWriteService) async throws -> Value
+        _ operation: @Sendable (MessagesWriteService) async throws -> Value
     ) async throws -> Value {
-        if dryRun {
-            let config = lock.withLock { self.config }
-            return try await operation(writeService(config), advanced(config))
-        }
-        return try await lane.run {
+        try await lane.run {
             try Task.checkCancellation()
             let config = self.lock.withLock {
                 self.lastWrite = nil
@@ -293,19 +289,11 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
             }
             await self.recoverPreviousHostSecondaries()
             defer { self.trackOwnedSecondary() }
-            return try await operation(self.writeService(config), self.advanced(config))
+            return try await operation(MessagesWriteService(
+                writeEngine: self.writeEngine, readEngine: self.readEngine, contactResolver: self.contactResolver,
+                isScreenLocked: self.tracker.probe.isScreenLocked, config: config
+            ))
         }
-    }
-
-    private func writeService(_ config: SmithConfig) -> MessagesWriteService {
-        MessagesWriteService(writeEngine: writeEngine, readEngine: writeReadEngine, contactResolver: contactResolver,
-                             isScreenLocked: tracker.probe.isScreenLocked, config: config)
-    }
-
-    private func advanced(_ config: SmithConfig) -> MessagesAdvancedWriteService {
-        MessagesAdvancedWriteService(writeEngine: writeEngine, readEngine: writeReadEngine,
-                                     contactResolver: contactResolver,
-                                     isScreenLocked: tracker.probe.isScreenLocked, config: config)
     }
 
     /// Drains secondaries an earlier host journaled (including legacy multi-PID journals) once per host.

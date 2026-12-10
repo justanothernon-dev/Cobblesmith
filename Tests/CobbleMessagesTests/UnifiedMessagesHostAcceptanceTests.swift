@@ -7,7 +7,7 @@ import Testing
 
 @Suite("Unified Messages Host Acceptance")
 struct UnifiedMessagesHostAcceptanceTests {
-    @Test("Reads and dry-runs stay passive while writes track the secondary and run alongside concurrent reads")
+    @Test("Reads stay passive while writes track the secondary and run alongside concurrent reads")
     func passiveReadsLazySecondaryLaunchAndConcurrentReads() async throws {
         let chatID = "iMessage;-;+14155550931"
         let processes = try SimulatedMessagesProcesses()
@@ -29,12 +29,9 @@ struct UnifiedMessagesHostAcceptanceTests {
         )
 
         _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
-        _ = try await coordinator.performWrite(dryRun: true) { service, _ in
-            try await service.send(MessagesSendOptions(target: chatID, texts: ["Preview"], dryRun: true))
-        }
         #expect(!coordinator.isSecondaryActive)
 
-        async let slowWrite = coordinator.performWrite(dryRun: false) { service, _ in
+        async let slowWrite = coordinator.performWrite { service in
             processes.launchOwned(41_901)
             return try await service.send(MessagesSendOptions(target: chatID, texts: ["Hello"]))
         }
@@ -75,7 +72,7 @@ struct UnifiedMessagesHostAcceptanceTests {
 
         _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
         let scansBefore = contacts.enumerateCallCount
-        _ = try await coordinator.performWrite(dryRun: false) { service, _ in
+        _ = try await coordinator.performWrite { service in
             processes.launchOwned(41_902)
             return try await service.send(MessagesSendOptions(target: chatID, texts: ["First"]))
         }
@@ -88,7 +85,7 @@ struct UnifiedMessagesHostAcceptanceTests {
         #expect(contacts.enumerateCallCount == scansBefore)
 
         coordinator.configDidReload(SmithConfig(messages: CobbleMessagesConfig(secondaryIdleTimeout: "0s")))
-        _ = try await coordinator.performWrite(dryRun: false) { service, _ in
+        _ = try await coordinator.performWrite { service in
             processes.launchOwned(41_903)
             return try await service.send(MessagesSendOptions(target: chatID, texts: ["Second"]))
         }
@@ -246,7 +243,7 @@ private final class SlowFixtureWriteEngine: MessagesWriteEngine, @unchecked Send
 
     func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome { .acceptedWithoutId }
     func sendReadReceipt(conversationId: String) async throws {}
-    func isConversationUnread(conversationId: String) async throws -> Bool { false }
+    func readObservation(conversationId: String) async throws -> ConversationReadObservation { .read }
     func newestIncomingMessages(conversationId: String, afterMessageId: String) async throws
         -> [SmithErrorMessagePreview] { [] }
     func matchingConversations(normalizedHandles: Set<String>) async throws -> [ParticipantConversationSnapshot] { [] }

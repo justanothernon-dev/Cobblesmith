@@ -7,8 +7,8 @@ import Testing
 
 @Suite("Messages Send and New Acceptance")
 struct MessagesWriteHostAcceptanceTests {
-    @Test("send separates file before text, stops on uncertain, and honors screen_locked, dry-run, and expect-latest")
-    func sendOrderingDryRunFreshnessGuardScreenLockAndCleanup() async throws {
+    @Test("send separates file before text, stops on uncertain, and honors screen_locked and expect-latest")
+    func sendOrderingFreshnessGuardScreenLockAndCleanup() async throws {
         let tempFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("cobble-send-\(UUID().uuidString).txt")
         try Data("hello attachment".utf8).write(to: tempFile)
@@ -29,12 +29,6 @@ struct MessagesWriteHostAcceptanceTests {
         }
 
         screen.locked = false
-        let dryOut = try await service.send(
-            MessagesSendOptions(target: chatID, texts: ["Caption"], filePath: tempFile.path, dryRun: true)
-        )
-        #expect(dryOut.resolvedExitCode == .success && dryOut.outcome.dryRun == true)
-        #expect(dryOut.results.count == 2 && dryOut.results[0].hint != nil)
-        #expect(writeEngine.sendCalls.isEmpty)
 
         do {
             _ = try await service.send(MessagesSendOptions(target: chatID, texts: ["Hi"], expectLatest: "m-old"))
@@ -57,8 +51,8 @@ struct MessagesWriteHostAcceptanceTests {
         #expect(batchOut.results[1].retrySafe == false && batchOut.results[1].nextCommand != nil)
     }
 
-    @Test("new resolves Contacts without prior chat, rejects multi-handle exit 10 and --title exit 2, and polls groups")
-    func newConversationResolutionSipRejectionAndGroupSettlePoll() async throws {
+    @Test("new resolves Contacts without prior chat, rejects multi-handle exit 10, and proves new groups post-create")
+    func newConversationResolutionAndGroupPostCreateProof() async throws {
         let contacts = [
             ContactCard(id: "c-one", displayName: "Taylor One", phoneHandles: ["+14155550921"]),
             ContactCard(id: "c-two", displayName: "Quinn Two", phoneHandles: ["+14155550922"]),
@@ -77,15 +71,6 @@ struct MessagesWriteHostAcceptanceTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted, cards: contacts)),
             isScreenLocked: { false }
         )
-
-        do {
-            _ = try await service.createConversation(
-                MessagesNewOptions(recipients: ["Taylor One", "Quinn Two"], text: "Hello", title: "No Title")
-            )
-            Issue.record("Expected unsupported_sip_on error for --title")
-        } catch let error as SmithError {
-            #expect(error.exitCode == .usageError && error.code == "unsupported_sip_on" && !error.retrySafe)
-        }
 
         do {
             _ = try await service.createConversation(MessagesNewOptions(recipients: ["Morgan Multi"], text: "Hi"))

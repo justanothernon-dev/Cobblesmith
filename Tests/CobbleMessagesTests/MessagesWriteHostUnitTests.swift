@@ -16,7 +16,7 @@ struct MessagesWriteHostUnitTests {
         #expect(output.results.first?.warning == "create_thread_unconfirmed")
     }
 
-    @Test func commandOverridesConfiguredPreviewAndCleanup() async throws {
+    @Test func commandOverridesConfiguredCleanup() async throws {
         let target = "iMessage;-;user@example.invalid"
         let engine = FixtureMessagesWriteEngine(unreadByConversation: [target: true])
         let service = MessagesWriteService(
@@ -24,28 +24,42 @@ struct MessagesWriteHostUnitTests {
             isScreenLocked: { false },
             config: .init(messages: .init(autoMarkRead: false))
         )
-        #expect(try await service.send(.init(target: target, texts: ["Preview"], dryRun: true)).outcome.dryRun == true)
-        #expect(engine.sendCalls.isEmpty)
-        let sent = try await service.send(.init(target: target, texts: ["First"], dryRun: false))
+        let sent = try await service.send(.init(target: target, texts: ["First"]))
         #expect(sent.resolvedExitCode == .success && engine.readReceiptCalls.isEmpty)
-        let cleanup = try await service.send(.init(target: target, texts: ["Next"], dryRun: false, markRead: true))
+        let cleanup = try await service.send(.init(target: target, texts: ["Next"], markRead: true))
         #expect(cleanup.results.first?.markedRead == true && engine.readReceiptCalls == [target])
     }
 
-    @Test func changedLatestVerifiesExistingConversationAndCleansUnread() async throws {
+    @Test("S-12: a unique existing 1:1 DM is sent to directly and cleans unread state")
+    func existingDirectMessageRoutesThroughVerifiedSend() async throws {
         let chat = "existing"
         let engine = FixtureMessagesWriteEngine(
             unreadByConversation: [chat: true],
-            matchingSnapshotsQueue: [[.init(conversationId: chat, latestMessageId: "old")],
-                                     [.init(conversationId: chat, latestMessageId: "new")]]
+            matchingSnapshotsQueue: [[.init(conversationId: chat, latestMessageId: "old")]]
         )
         let service = MessagesWriteService(writeEngine: engine, readEngine: FixtureMessagesReadEngine(),
                                           isScreenLocked: { false })
         let result = try await service.createConversation(.init(recipients: ["user@example.invalid"], text: "Hello"))
         let receipt = try #require(result.results.first)
         #expect(result.resolvedExitCode == .success && receipt.status == "verified")
-        #expect(receipt.created == false && receipt.sentMessageId == "new")
+        #expect(receipt.created == false && receipt.sentMessageId == "sent-1")
         #expect(receipt.markedRead == true && engine.readReceiptCalls == [chat])
+        #expect(engine.sendCalls.map(\.conversationId) == [chat])
+    }
+
+    @Test("S-12: a new group whose exact participant set cannot be read back is uncertain")
+    func unprovableGroupCreationIsUncertain() async throws {
+        let engine = FixtureMessagesWriteEngine(
+            createThreadOutcome: .conversation(conversationId: "iMessage;+;chat-new", sentMessageId: "m-1")
+        )
+        let service = MessagesWriteService(writeEngine: engine, readEngine: FixtureMessagesReadEngine(),
+                                          isScreenLocked: { false })
+        let output = try await service.createConversation(
+            .init(recipients: ["first@example.invalid", "second@example.invalid"], text: "Hello")
+        )
+        #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
+        #expect(output.results.first?.status == "uncertain" && output.results.first?.retrySafe == false)
+        #expect(output.results.first?.conversationId == "iMessage;+;chat-new")
     }
 
     @Test func readOnlyChatQueriesScopeAnchorUnreadAndParticipantSet() throws {
@@ -72,8 +86,9 @@ struct MessagesWriteHostUnitTests {
         """
         try #require(sqlite3_exec(database, schema, nil, nil, nil) == SQLITE_OK)
         let store = SQLiteChatStore(databaseURL: databaseURL)
-        #expect(try store.isConversationUnread(conversationId: "group"))
-        #expect(try !store.isConversationUnread(conversationId: "single"))
+        #expect(try store.readObservation(conversationId: "group") == .unread)
+        #expect(try store.readObservation(conversationId: "single") == .read)
+        #expect(try store.readObservation(conversationId: "missing") == .noIncomingRows)
         let incoming = try store.newestIncomingMessages(conversationId: "group", afterMessageId: "anchor")
         #expect(incoming.map(\.id) == ["incoming"])
         #expect(incoming.first?.sender == "second@example.invalid")
