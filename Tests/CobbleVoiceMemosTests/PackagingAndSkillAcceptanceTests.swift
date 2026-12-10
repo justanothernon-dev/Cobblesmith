@@ -66,7 +66,7 @@ struct PackagingAndSkillAcceptanceTests {
         let contracts: [(path: String, terms: [String])] = [
             ("docs/adr/\(adr)", [
                 "MachServices", "listener_signing_required", "ThrottleInterval = 0", "launchctl print",
-                "--kokoro-folded", "ml.kokoroFoldedGenerator", "--model apple", "--language <bcp47>",
+                "--kokoro-folded", "ml.kokoroFoldedGenerator", "phonon31m", "--language <bcp47>",
                 "--engine <d3|apple>", "modelRevision", "Schema v4", "contentless FTS5",
                 "Reciprocal Rank Fusion", "CobbleMLRuntime", "SmithMLContract"
             ]),
@@ -75,7 +75,7 @@ struct PackagingAndSkillAcceptanceTests {
             ]),
             ("CODING_STANDARDS.md", ["third-party model weights", "Apple OS frameworks", "CobbleMLRuntime"]),
             ("GLOSSARY.md", ["**Model Listener**", "Mach XPC", "**Semantic Index**", "keyed word matches"]),
-            ("README.md", ["--model apple", "--engine apple", "--language", "listener_signing_required", "Schema v4"]),
+            ("README.md", ["phonon31m", "--engine apple", "--language", "listener_signing_required", "Schema v4"]),
             ("docs/designs/cli-contract.md", ["--engine apple", "modelRevision", "ml.listener", adr]),
             ("docs/designs/cobble-ml-runtime.md", [
                 "MachServices", "listener_signing_required", "CobbleMLRuntime", adr
@@ -83,7 +83,7 @@ struct PackagingAndSkillAcceptanceTests {
             ("docs/designs/semantic-index-pass-2.md", [
                 "Mach XPC", "Schema v4", "contentless FTS5", "rerankScore"
             ]),
-            ("skills/transcribe/SKILL.md", ["--language", "--model apple", "MLAudioTTS", "Model Listener"]),
+            ("skills/transcribe/SKILL.md", ["--language", "kokoro-v3", "MLAudioTTS", "Model Listener"]),
             ("skills/search/SKILL.md", ["--engine apple", "probabilities", "exact-word", "score", "--rerank"])
         ]
         for (path, terms) in contracts {

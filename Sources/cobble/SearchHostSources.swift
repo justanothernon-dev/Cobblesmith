@@ -145,41 +145,65 @@ struct SearchHostSources: Sendable {
 extension SearchHostSources {
     static let mediaDomains: [SearchDomainKind] = [.memos, .photos]
     private static let skippableStagingCodes: Set<String> = [
-        "voice_memo_icloud_only", "voice_memo_stage_failed", "voice_memo_not_found", "not_found",
-        "photo_export_failed", "asset_not_found"
+        "voice_memo_icloud_only", "voice_memo_stage_failed", "voice_memo_not_found", "icloud_only", "not_found",
+        "photo_export_failed", "asset_not_found",
+        "icloud_download_required", "icloud_download_timed_out", "no_exportable_resource"
     ]
 
     func mediaCandidates(in domain: SearchDomainKind) async throws -> [SemanticMediaCandidate] {
         switch domain {
         case .memos:
-            return try await run(["memos", "list", "--all"]).results.compactMap { memo in
-                guard let id = memo["id"]?.text, memo["local"] != .bool(false), memo["deleted"] != .bool(true) else {
-                    return nil
-                }
-                let date = memo["date"]?.text ?? ""
-                let duration: String
-                switch memo["duration"] {
-                case let .double(seconds)?: duration = String(seconds)
-                case let .int(seconds)?: duration = String(seconds)
-                default: duration = ""
-                }
-                return SemanticMediaCandidate(
-                    domain: .memos, sourceID: id, updatedAt: Self.epochSeconds(date), modality: .audio,
-                    fingerprint: "\(id):\(date):\(duration)"
-                )
-            }
+            return try await memoMediaCandidates()
         case .photos:
-            return try await run(["photos", "query", "--all", "--media", "image"]).results.compactMap { asset in
-                guard let id = asset["id"]?.text else { return nil }
-                let created = asset["creationDate"]?.text ?? ""
-                return SemanticMediaCandidate(
-                    domain: .photos, sourceID: id, updatedAt: Self.epochSeconds(created), modality: .image,
-                    fingerprint: "\(id):\(created):\(asset["isEdited"] == .bool(true) ? "edited" : "original")"
-                )
-            }
+            return try await photoMediaCandidates()
         case .messages, .calendar, .reminders:
             return []
         }
+    }
+
+    private func memoMediaCandidates() async throws -> [SemanticMediaCandidate] {
+        try await run(["memos", "list", "--all"]).results.compactMap { memo in
+            guard let id = memo["id"]?.text, memo["local"] != .bool(false), memo["deleted"] != .bool(true) else {
+                return nil
+            }
+            let date = memo["date"]?.text ?? ""
+            let duration: String
+            switch memo["duration"] {
+            case let .double(seconds)?: duration = String(seconds)
+            case let .int(seconds)?: duration = String(seconds)
+            default: duration = ""
+            }
+            return SemanticMediaCandidate(
+                domain: .memos, sourceID: id, updatedAt: Self.epochSeconds(date), modality: .audio,
+                fingerprint: "\(id):\(date):\(duration)"
+            )
+        }
+    }
+
+    private func photoMediaCandidates() async throws -> [SemanticMediaCandidate] {
+        let base = ["photos", "query", "--limit", "2000", "--media", "image"]
+        var candidates: [SemanticMediaCandidate] = []
+        var cursor: String?
+        while true {
+            let args = cursor.map { base + ["--cursor", $0] } ?? base
+            let page = try await run(args)
+            for asset in page.results {
+                guard let id = asset["id"]?.text else { continue }
+                let created = asset["creationDate"]?.text ?? ""
+                let state = asset["isEdited"] == .bool(true) ? "edited" : "original"
+                let adjusted = asset["adjustmentTimestamp"]?.text ?? ""
+                let fingerprint = adjusted.isEmpty
+                    ? "\(id):\(created):\(state)"
+                    : "\(id):\(created):\(state):\(adjusted)"
+                candidates.append(SemanticMediaCandidate(
+                    domain: .photos, sourceID: id, updatedAt: Self.epochSeconds(created), modality: .image,
+                    fingerprint: fingerprint
+                ))
+            }
+            guard let next = page.nextCursor else { break }
+            cursor = next
+        }
+        return candidates
     }
 
     func stageMedia(_ batch: [SemanticMediaCandidate], in directory: URL) async throws -> [StagedSemanticMedia] {
@@ -226,7 +250,12 @@ extension SearchHostSources {
         try Self.throwIfFailed(reply)
         let receipts = (try? JSONDecoder().decode(PhotoExportReply.self, from: reply.stdout).results) ?? []
         return receipts.reduce(into: [:]) { files, receipt in
-            if let path = receipt.files.first?.path { files[receipt.id] = URL(fileURLWithPath: path) }
+            guard let path = receipt.files.first?.path else { return }
+            if receipt.degraded == true {
+                try? FileManager.default.removeItem(atPath: path)
+                return
+            }
+            files[receipt.id] = URL(fileURLWithPath: path)
         }
     }
 
@@ -253,7 +282,7 @@ extension SearchHostSources {
 
 private struct PhotoExportReply: Decodable {
     struct File: Decodable { let path: String }
-    struct Receipt: Decodable { let id: String; let files: [File] }
+    struct Receipt: Decodable { let id: String; let degraded: Bool?; let files: [File] }
     let results: [Receipt]
 }
 

@@ -145,11 +145,9 @@ struct MLPruningSlice3LockTests {
     func tier1AppleEnginesAndCLIFlags() async throws {
         let root = TestCLI.repoRoot
         let fileManager = FileManager.default
-        let synthPath = root.appendingPathComponent("Sources/SmithMLContract/AppleSpeechSynthesisEngine.swift").path
         let classifyPath = root.appendingPathComponent(
             "Sources/SmithMLContract/AppleFoundationClassifyEngine.swift"
         ).path
-        #expect(fileManager.fileExists(atPath: synthPath))
         #expect(fileManager.fileExists(atPath: classifyPath))
 
         let cobble = try await TestCLI.buildIfMissing()
@@ -180,6 +178,13 @@ struct MLPruningSlice3LockTests {
         let mlSpeakHelp = try await TestCLI.run(cobbleML, ["speak", "--help"])
         #expect(mlSpeakHelp.exitCode == 0)
         #expect(!mlSpeakHelp.stdout.contains("--kokoro-folded"))
+
+        let cobbleSpeakApple = try await TestCLI.runIsolated(
+            cobble,
+            ["speak", "--model", "apple", "--out", tempDir.appendingPathComponent("out.wav").path, "hello"],
+            home: tempDir.path
+        )
+        #expect(cobbleSpeakApple.exitCode == SmithExitCode.usageError.rawValue)
 
         let mlSpeakApple = try await TestCLI.runIsolated(
             cobbleML,
@@ -292,7 +297,6 @@ struct MLPruningSlice5LockTests {
             encoding: .utf8
         )
         #expect(transcribeSkill.contains("--language"))
-        #expect(transcribeSkill.contains("--model apple"))
         #expect(!transcribeSkill.contains("--kokoro-folded"))
 
         let searchSkill = try String(contentsOf: root.appendingPathComponent("skills/search/SKILL.md"), encoding: .utf8)

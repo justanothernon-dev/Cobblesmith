@@ -36,7 +36,7 @@ extension CommandRoute {
         _ command: some CobbleCommand,
         _ execute: @escaping (RemindersWriteService, WarmHostInvocation?) async throws -> RemindersWritePage
     ) -> CommandRoute {
-        .write(to: CobbleRemindersDomain.descriptor, dryRun: false) { _, _, host in
+        .write(to: CobbleRemindersDomain.descriptor) { _, _, host in
             try command.renderPage(await execute(RemindersCLI.writeService(host), host))
         }
     }

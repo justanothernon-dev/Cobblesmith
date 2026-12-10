@@ -162,6 +162,7 @@ struct PhotosCatalog {
                \(schema.rawAlternatePredicate) AS hasRawAlternate,
                a.ZWIDTH, a.ZHEIGHT, a.ZORIENTATION, a.ZDURATION, a.ZDATECREATED, a.ZMODIFICATIONDATE,
                a.ZADDEDDATE, a.ZLATITUDE, a.ZLONGITUDE, a.ZFAVORITE, a.ZHIDDEN, a.ZADJUSTMENTSSTATE,
+               \(schema.adjustmentTimestampProjection) AS adjustmentTimestamp,
                a.ZAVALANCHEUUID, \(PhotosModelConstants.burstPick) AS isPick, a.ZSPATIALTYPE,
                \(schema.assetScopeProjection) AS assetScope,
                \(PhotosModelConstants.originalFileSize),

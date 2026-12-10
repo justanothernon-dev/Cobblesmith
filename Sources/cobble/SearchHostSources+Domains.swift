@@ -21,15 +21,7 @@ extension SearchHostSources {
                 indexURL: indexURL, rebuildFirst: rebuildFirst, repairIncomplete: repairIncomplete
             )
         case .photos:
-            let page = try await run(["photos", "query", "--all", "--view", "full", "--include-search-labels"])
-            let degraded = page.warnings?.contains { $0.localizedCaseInsensitiveContains("search index") } == true
-            let active = Set(page.results.compactMap { $0["id"]?.text })
-            return SemanticSlicePlan(
-                streamPages: { consume in
-                    try await consume(page.results.flatMap { Self.mediaAssetDocuments($0, textComplete: !degraded) })
-                },
-                activeSourceIDs: degraded ? nil : { @Sendable in active }
-            )
+            return try await planPhotos()
         case .calendar:
             return try await planCalendar(now: now)
         case .reminders:
@@ -43,6 +35,41 @@ extension SearchHostSources {
                 activeSourceIDs: complete ? { @Sendable in active } : nil
             )
         }
+    }
+
+    // MARK: - Photos (cursor-paged SQLite reads + Rule 7 warning guard)
+
+    private func planPhotos() async throws -> SemanticSlicePlan {
+        let base = ["photos", "query", "--limit", "1000", "--view", "full", "--include-search-labels"]
+        let firstPage = try await run(base)
+        let tracker = PhotosScanTracker()
+        if Self.isPhotosPageDegraded(firstPage) { tracker.markDegraded() }
+        return SemanticSlicePlan(
+            streamPages: { consume in
+                var current: HostPage? = firstPage
+                while let page = current {
+                    let pageDegraded = Self.isPhotosPageDegraded(page)
+                    if pageDegraded { tracker.markDegraded() }
+                    var docs: [SemanticSourceDocument] = []
+                    for item in page.results {
+                        let itemDocs = Self.mediaAssetDocuments(item, textComplete: !pageDegraded)
+                        if !itemDocs.isEmpty, let id = item["id"]?.text { tracker.insert(id) }
+                        docs += itemDocs
+                    }
+                    if !docs.isEmpty { try await consume(docs) }
+                    if let next = page.nextCursor {
+                        current = try await self.run(base + ["--cursor", next])
+                    } else {
+                        current = nil
+                    }
+                }
+            },
+            activeSourceIDs: { @Sendable in tracker.activeIDsIfComplete() }
+        )
+    }
+
+    private static func isPhotosPageDegraded(_ page: HostPage) -> Bool {
+        page.warnings?.isEmpty == false
     }
 
     // MARK: - Voice Memos (embedded transcript + in-memory Parakeet Ultra fallback)
@@ -254,5 +281,23 @@ extension SearchHostSources {
             domain: .reminders, sourceID: id, updatedAt: stamp,
             title: reminder["title"]?.text, body: parts.joined(separator: "\n")
         )
+    }
+}
+
+private final class PhotosScanTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids: Set<String> = []
+    private var degraded = false
+
+    func insert(_ id: String) {
+        lock.withLock { _ = ids.insert(id) }
+    }
+
+    func markDegraded() {
+        lock.withLock { degraded = true }
+    }
+
+    func activeIDsIfComplete() -> Set<String>? {
+        lock.withLock { degraded ? nil : ids }
     }
 }

@@ -4,8 +4,6 @@ import Foundation
 import SmithCore
 
 public enum SpeechModelID: String, Codable, Sendable, CaseIterable, ExpressibleByArgument {
-    /// A macOS system voice, spoken inside `cobble` with no download.
-    case apple
     case phonon31m
     case kokoroV3 = "kokoro-v3"
 
@@ -14,7 +12,7 @@ public enum SpeechModelID: String, Codable, Sendable, CaseIterable, ExpressibleB
     /// The voice the model speaks with when the caller names none.
     public var defaultVoice: String {
         switch self {
-        case .apple, .phonon31m: "default"
+        case .phonon31m: "default"
         case .kokoroV3: "af_heart"
         }
     }
@@ -109,10 +107,10 @@ public struct SpeakContractOptions: ParsableArguments {
     @Option(help: "Audio file to write. Audio never goes to stdout.")
     public var out: String
 
-    @Option(help: "Speech model: phonon31m, kokoro-v3, or apple (a built-in macOS voice).")
+    @Option(help: "Speech model: phonon31m or kokoro-v3.")
     public var model: SpeechModelID = .standard
 
-    @Option(help: "Voice ID, or a macOS voice name with --model apple. Defaults to the model's own voice.")
+    @Option(help: "Voice ID. Defaults to the model's own voice.")
     public var voice: String?
 
     @Option(help: "Audio container: wav (16-bit PCM) or caf (Opus). Defaults to caf for a .caf path, else wav.")

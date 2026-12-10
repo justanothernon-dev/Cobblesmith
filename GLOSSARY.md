@@ -25,7 +25,7 @@ An agent skill that this repository distributes with `cobble`, kept in `skills/`
 _Avoid_: Project skill, bundled skill
 
 **Write Receipt**:
-The structured evidence returned for each item in a cobble write, reporting the resulting record, pre-delete snapshot, previewed outcome (for write verbs that still support previews), or whether a change was left as an **Uncertain Write** or skipped.
+The structured evidence returned for each item in a cobble write, reporting the resulting record, pre-delete snapshot, or whether a change was left as an **Uncertain Write** or skipped.
 _Avoid_: Confirmation, ack
 
 **Uncertain Write**:

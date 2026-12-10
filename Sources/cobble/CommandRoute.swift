@@ -102,11 +102,11 @@ struct CommandRoute {
         }
     }
 
-    /// A domain write: a dry run stays concurrent, a real write queues on the domain's Write Lane.
-    static func write(to descriptor: DomainDescriptor, dryRun: Bool, _ body: @escaping Body) -> CommandRoute {
+    /// A domain write queued on the domain's Write Lane.
+    static func write(to descriptor: DomainDescriptor, _ body: @escaping Body) -> CommandRoute {
         CommandRoute(
             domain: descriptor,
-            lane: { _ in dryRun ? .concurrent : .writeLane(of: descriptor) },
+            lane: { _ in .writeLane(of: descriptor) },
             body: body
         )
     }

@@ -151,6 +151,6 @@ private extension CommandRoute {
             return try SmithRenderer.renderList(result)
         }
         guard write else { return .host(domain: CobbleContactsDomain.descriptor, body) }
-        return .write(to: CobbleContactsDomain.descriptor, dryRun: false, body)
+        return .write(to: CobbleContactsDomain.descriptor, body)
     }
 }

@@ -22,7 +22,7 @@ struct CLIContractFoundationAcceptanceTests {
             SampleListRow(id: "row-2", title: "Second item", flagged: true)
         ]
         let page = SmithPage(
-            outcome: SmithOutcome(nextCursor: "cur-2", warnings: ["Partial source"], total: 9, dryRun: true),
+            outcome: SmithOutcome(nextCursor: "cur-2", warnings: ["Partial source"], total: 9),
             extras: SampleWindowExtras(windowLabel: "2026-W49"),
             results: rows
         )
@@ -33,7 +33,7 @@ struct CLIContractFoundationAcceptanceTests {
         let text = try #require(String(data: rendered.stdout, encoding: .utf8))
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         #expect(lines.count == 5)
-        let expectedHeader = #"{"dryRun":true,"nextCursor":"cur-2","total":9,"#
+        let expectedHeader = #"{"nextCursor":"cur-2","total":9,"#
             + #""warnings":["Partial source"],"windowLabel":"2026-W49","results":["#
         #expect(String(lines[0]) == expectedHeader)
         #expect(String(lines[1]) == #"{"id":"row-1","title":"First item"},"#)
@@ -43,7 +43,7 @@ struct CLIContractFoundationAcceptanceTests {
         _ = try JSONSerialization.jsonObject(with: rendered.stdout)
 
         let emptyClean = try SmithRenderer.renderList(
-            SmithPage(outcome: SmithOutcome(warnings: [], dryRun: false), results: [SampleListRow]())
+            SmithPage(outcome: SmithOutcome(warnings: []), results: [SampleListRow]())
         )
         #expect(String(data: emptyClean.stdout, encoding: .utf8) == "{\"results\":[]}\n")
         #expect(emptyClean.stderr.isEmpty && emptyClean.exitCode == 0)

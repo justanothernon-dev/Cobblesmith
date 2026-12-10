@@ -9,7 +9,7 @@ extension PhotosCLI {
             abstract: "Import Media Assets into the System Photo Library with automatic pairing and duplicate checks."
         )
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .write(to: CobblePhotosDomain.descriptor, dryRun: false, rendered) }
+        var route: CommandRoute { .write(to: CobblePhotosDomain.descriptor, rendered) }
         @OptionGroup var selection: LibraryOption
         @Argument(help: "Files or directories to import.") var paths: [String]
         @Option(help: "User Album UUID, path, or title to receive created Media Assets.") var album: String?
@@ -39,7 +39,7 @@ extension PhotosCLI {
         )
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute {
-            let write = CommandRoute.write(to: CobblePhotosDomain.descriptor, dryRun: false, rendered)
+            let write = CommandRoute.write(to: CobblePhotosDomain.descriptor, rendered)
             return editInput.jsonl == nil ? batchInput.handingOff(write) : editInput.handingOff(write)
         }
         @OptionGroup var selection: LibraryOption
@@ -118,7 +118,7 @@ extension PhotosCLI {
 struct PhotosAlbumCreate: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "create", abstract: "Create a user Album.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .write(to: CobblePhotosDomain.descriptor, dryRun: false, rendered) }
+    var route: CommandRoute { .write(to: CobblePhotosDomain.descriptor, rendered) }
     @OptionGroup var selection: PhotosCLI.LibraryOption
     @Argument(help: "Title of the new user Album.") var title: String
 
@@ -163,7 +163,7 @@ private struct PhotosAlbumMembershipInput: ParsableArguments {
     }
 
     func route(adding: Bool) -> CommandRoute {
-        batchInput.handingOff(.write(to: CobblePhotosDomain.descriptor, dryRun: false) { _, _, host in
+        batchInput.handingOff(.write(to: CobblePhotosDomain.descriptor) { _, _, host in
             let batch = try batchInput.resolve(positional: assetIDs, host: host)
             let service = PhotosService()
             let libraryPath = selection.path(host)

@@ -39,7 +39,7 @@ struct MapsShippedSkillAndDocsAcceptanceTests {
             ("AGENTS.md", ["skills/maps/"]),
             ("GLOSSARY.md", [
                 "**Transit Itinerary**:", "**Departure Board**:", "**Transit Incident**:",
-                "pre-delete snapshot", "previewed outcome"
+                "pre-delete snapshot"
             ]),
             ("CHANGELOG.md", ["cobble maps", "departures", "otherStations", "--wrap-untrusted", "SmithContentFence"]),
             ("docs/adr/0015-outbound-network-and-env-keys-for-maps.md", [

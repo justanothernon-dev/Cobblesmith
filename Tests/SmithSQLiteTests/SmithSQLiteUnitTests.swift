@@ -181,4 +181,36 @@ struct SmithSQLiteUnitTests {
             _ = try held.query("SELECT id FROM items") { $0.int(at: 0) }
         }
     }
+
+    @Test("Immutable URI opener reads WAL databases cleanly without creating sidecars and escapes URI characters")
+    func immutableURISnapshotReadsWithoutSidecars() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("smith-imm-\(UUID().uuidString.prefix(8))#q?%25", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let dbPath = dir.appendingPathComponent("store#1?v%2.sqlite").path
+        var handle: OpaquePointer?
+        #expect(sqlite3_open_v2(dbPath, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        let database = try #require(handle)
+        #expect(sqlite3_exec(
+            database,
+            "PRAGMA journal_mode = WAL; CREATE TABLE notes(id INT, body TEXT); INSERT INTO notes VALUES (7, 'clean');",
+            nil, nil, nil
+        ) == SQLITE_OK)
+        #expect(sqlite3_close(database) == SQLITE_OK)
+        try? FileManager.default.removeItem(atPath: dbPath + "-wal")
+        try? FileManager.default.removeItem(atPath: dbPath + "-shm")
+
+        let policy = SmithSQLitePolicy(useDeferredSnapshotTransaction: false, immutable: true)
+        let body = try SmithSQLiteDatabase.withSnapshot(at: dbPath, policy: policy) { connection in
+            #expect(connection.isDatabaseReadOnly)
+            return try connection.query("SELECT body FROM notes WHERE id = ?", bindings: [.integer(7)]) {
+                $0.string(at: 0)
+            }.first ?? nil
+        }
+        #expect(body == "clean")
+        #expect(!FileManager.default.fileExists(atPath: dbPath + "-wal"))
+        #expect(!FileManager.default.fileExists(atPath: dbPath + "-shm"))
+    }
 }

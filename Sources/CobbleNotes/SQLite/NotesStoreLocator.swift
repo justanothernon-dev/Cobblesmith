@@ -3,7 +3,6 @@ import Darwin
 import Foundation
 import SmithCore
 import SmithSQLite
-import SQLite3
 
 /// Finds `NoteStore.sqlite` and opens the one passive read snapshot a command runs against.
 ///
@@ -80,8 +79,21 @@ struct NotesStoreLocator {
     }
 
     private func immutableSnapshot<T>(at path: String, _ body: (NotesSQLSnapshot) throws -> T) throws -> T {
-        let connection = try NotesImmutableConnection(path: path)
-        return try body(NotesSQLSnapshot { sql, bindings in try connection.query(sql, bindings) })
+        do {
+            let policy = SmithSQLitePolicy(
+                busyTimeoutMilliseconds: 0,
+                maxBusyRetries: 0,
+                useDeferredSnapshotTransaction: false,
+                immutable: true
+            )
+            return try SmithSQLiteDatabase.withSnapshot(at: path, policy: policy) { connection in
+                try body(NotesSQLSnapshot { sql, bindings in
+                    try connection.query(sql, bindings: bindings) { NotesSQLRow($0) }
+                })
+            }
+        } catch let error as SmithSQLiteError {
+            throw Self.translate(error)
+        }
     }
 
     private static func translate(_ error: SmithSQLiteError) -> SmithError {
@@ -130,106 +142,5 @@ private struct StoreFingerprint: Equatable {
         size = Int64(info.st_size)
         modifiedSeconds = Int64(info.st_mtimespec.tv_sec)
         modifiedNanoseconds = Int64(info.st_mtimespec.tv_nsec)
-    }
-}
-
-/// Read-only `immutable=1` connection for the guarded clean-shutdown read. `SmithSQLite` opens plain paths
-/// only, and a plain read-only open of a WAL store would create `-shm` and `-wal` inside the Notes container.
-private final class NotesImmutableConnection {
-    private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-
-    private let handle: OpaquePointer
-
-    init(path: String) throws {
-        let escaped = path
-            .replacingOccurrences(of: "%", with: "%25")
-            .replacingOccurrences(of: "?", with: "%3f")
-            .replacingOccurrences(of: "#", with: "%23")
-        var opened: OpaquePointer?
-        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX
-        let code = sqlite3_open_v2("file:" + escaped + "?immutable=1", &opened, flags, nil)
-        let reason = opened.map { sqlite3_system_errno($0) } ?? errno
-        guard code == SQLITE_OK, let opened else {
-            sqlite3_close(opened)
-            if reason == EACCES || reason == EPERM { throw NotesErrors.fullDiskAccessRequired }
-            throw NotesErrors.storeNotReady("The Notes store could not be opened.")
-        }
-        handle = opened
-    }
-
-    deinit {
-        sqlite3_close(handle)
-    }
-
-    func query(_ sql: String, _ bindings: [SmithSQLiteValue]) throws -> [NotesSQLRow] {
-        var prepared: OpaquePointer?
-        guard sqlite3_prepare_v2(handle, sql, -1, &prepared, nil) == SQLITE_OK, let statement = prepared else {
-            sqlite3_finalize(prepared)
-            throw failure()
-        }
-        defer { sqlite3_finalize(statement) }
-        for (index, value) in bindings.enumerated() {
-            guard bind(value, at: Int32(index + 1), to: statement) == SQLITE_OK else { throw failure() }
-        }
-        let count = sqlite3_column_count(statement)
-        let names = (0..<count).map { sqlite3_column_name(statement, $0).map { String(cString: $0) } ?? "" }
-        var rows: [NotesSQLRow] = []
-        while true {
-            switch sqlite3_step(statement) {
-            case SQLITE_ROW:
-                var values: [String: SmithSQLiteValue] = [:]
-                for index in 0..<count where values[names[Int(index)]] == nil {
-                    values[names[Int(index)]] = value(of: statement, at: index)
-                }
-                rows.append(NotesSQLRow(values: values))
-            case SQLITE_DONE:
-                return rows
-            default:
-                throw failure()
-            }
-        }
-    }
-
-    private func failure() -> SmithError {
-        let reason = sqlite3_system_errno(handle)
-        if reason == EACCES || reason == EPERM { return NotesErrors.fullDiskAccessRequired }
-        return NotesErrors.readFailed(String(cString: sqlite3_errmsg(handle)))
-    }
-
-    private func bind(_ value: SmithSQLiteValue, at index: Int32, to statement: OpaquePointer) -> Int32 {
-        switch value {
-        case .null:
-            sqlite3_bind_null(statement, index)
-        case let .integer(number):
-            sqlite3_bind_int64(statement, index, number)
-        case let .real(number):
-            sqlite3_bind_double(statement, index, number)
-        case let .text(text):
-            sqlite3_bind_text(statement, index, text, -1, Self.transient)
-        case let .blob(data):
-            data.withUnsafeBytes { bytes in
-                sqlite3_bind_blob(statement, index, bytes.baseAddress, Int32(bytes.count), Self.transient)
-            }
-        }
-    }
-
-    private func value(of statement: OpaquePointer, at index: Int32) -> SmithSQLiteValue {
-        switch sqlite3_column_type(statement, index) {
-        case SQLITE_INTEGER:
-            return .integer(sqlite3_column_int64(statement, index))
-        case SQLITE_FLOAT:
-            return .real(sqlite3_column_double(statement, index))
-        case SQLITE_TEXT:
-            guard let bytes = sqlite3_column_text(statement, index) else { return .null }
-            let count = Int(sqlite3_column_bytes(statement, index))
-            let buffer = UnsafeRawBufferPointer(start: bytes, count: max(0, count))
-            return .text(String(bytes: buffer, encoding: .utf8) ?? String(cString: bytes))
-        case SQLITE_BLOB:
-            let count = Int(sqlite3_column_bytes(statement, index))
-            guard count > 0, let bytes = sqlite3_column_blob(statement, index) else { return .blob(Data()) }
-            return .blob(Data(bytes: bytes, count: count))
-        default:
-            return .null
-        }
     }
 }

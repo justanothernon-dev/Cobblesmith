@@ -25,17 +25,21 @@ public struct SmithSQLitePolicy: Sendable, Equatable {
     public var maxBusyRetries: Int
     public var retryBackoffMilliseconds: Int
     public var useDeferredSnapshotTransaction: Bool
+    /// Opens via a SQLite `file:<path>?immutable=1` URI without creating `-wal` or `-shm` sidecars.
+    public var immutable: Bool
 
     public init(
         busyTimeoutMilliseconds: Int32 = 250,
         maxBusyRetries: Int = 2,
         retryBackoffMilliseconds: Int = 50,
-        useDeferredSnapshotTransaction: Bool = true
+        useDeferredSnapshotTransaction: Bool = true,
+        immutable: Bool = false
     ) {
         self.busyTimeoutMilliseconds = busyTimeoutMilliseconds
         self.maxBusyRetries = maxBusyRetries
         self.retryBackoffMilliseconds = retryBackoffMilliseconds
         self.useDeferredSnapshotTransaction = useDeferredSnapshotTransaction
+        self.immutable = immutable
     }
 }
 
@@ -201,7 +205,7 @@ public enum SmithSQLiteDatabase {
                 }
                 continue
             }
-            return try snapshot.run(transactional: policy.useDeferredSnapshotTransaction, body)
+            return try snapshot.run(transactional: policy.useDeferredSnapshotTransaction && !policy.immutable, body)
         }
     }
 
@@ -230,7 +234,20 @@ public enum SmithSQLiteDatabase {
         try verifyReadablePath(path)
 
         var handle: OpaquePointer?
-        let openCode = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil)
+        let openTarget: String
+        let openFlags: Int32
+        if policy.immutable {
+            let escaped = path
+                .replacingOccurrences(of: "%", with: "%25")
+                .replacingOccurrences(of: "?", with: "%3f")
+                .replacingOccurrences(of: "#", with: "%23")
+            openTarget = "file:" + escaped + "?immutable=1"
+            openFlags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX
+        } else {
+            openTarget = path
+            openFlags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
+        }
+        let openCode = sqlite3_open_v2(openTarget, &handle, openFlags, nil)
         let openErrno = errno
 
         guard openCode == SQLITE_OK, let handle else {
@@ -260,7 +277,7 @@ public enum SmithSQLiteDatabase {
             }
 
             try snapshot.connection.execute("PRAGMA query_only = ON;")
-            if policy.useDeferredSnapshotTransaction {
+            if policy.useDeferredSnapshotTransaction && !policy.immutable {
                 try snapshot.connection.execute("BEGIN DEFERRED;")
             }
             // Take the schema-page read lock now so lock contention surfaces before `body` observes rows.

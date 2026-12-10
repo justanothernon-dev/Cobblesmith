@@ -40,7 +40,6 @@ struct SpeechSynthesisTests {
             let failure = error as? SmithError
             return failure?.code == "capability_not_built" && failure?.exitCode == .usageError
                 && failure?.payload.remediation?.hasSuffix("--traits MLAudioTTS") == true
-                && failure?.payload.remediation?.contains("--model apple") == true
         }
         await #expect { try await AudioModelWarmer.warm(.tts, offline: true) } throws: { error in
             (error as? SmithError)?.code == "capability_not_built"
@@ -115,6 +114,9 @@ struct SpeechSynthesisTests {
         }
         #expect(throws: (any Error).self) {
             try SpeakContractOptions.parse(["--out", "r.mp3", "--format", "mp3", "hi"])
+        }
+        #expect(throws: (any Error).self) {
+            try SpeakContractOptions.parse(["--model", "apple", "--out", "r.wav", "hi"])
         }
         let blank = try SpeakContractOptions.parse(["--out", "reply.wav", "  "])
         #expect { try blank.request(resolvePath: resolve) } throws: { ($0 as? SmithError)?.code == "empty_input" }

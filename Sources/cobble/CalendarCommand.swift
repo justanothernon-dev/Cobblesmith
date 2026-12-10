@@ -114,7 +114,7 @@ extension CommandRoute {
             return try command.renderPage(result)
         }
         guard writes else { return .host(domain: CobbleCalendarDomain.descriptor, body) }
-        return .write(to: CobbleCalendarDomain.descriptor, dryRun: false, body)
+        return .write(to: CobbleCalendarDomain.descriptor, body)
     }
 }
 

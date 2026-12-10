@@ -51,18 +51,7 @@ public actor SpeechSynthesisService {
             code: "capability_not_built",
             message: "This cobble-ml was built without text-to-speech, so it holds no speech model.",
             exitCode: .usageError,
-            remediation: "Use cobble speak --model apple for a built-in macOS voice, or rebuild cobble-ml with: "
-                + "\(MLRuntimePaths.buildCommand) --traits MLAudioTTS"
-        )
-    }
-
-    /// The Apple voice runs inside `cobble`, so `cobble-ml` and the Model Listener refuse it.
-    public static var appleModelUnsupported: SmithError {
-        SmithError(
-            code: "usage_error",
-            message: "cobble-ml does not speak with --model apple.",
-            exitCode: .usageError,
-            remediation: "Run cobble speak --model apple."
+            remediation: "Rebuild cobble-ml with: \(MLRuntimePaths.buildCommand) --traits MLAudioTTS"
         )
     }
 
@@ -87,7 +76,6 @@ public actor SpeechSynthesisService {
         guard !request.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw SmithError(code: "empty_input", message: "There is no text to speak.", exitCode: .usageError)
         }
-        guard request.model != .apple else { throw Self.appleModelUnsupported }
         let backend = try await backend(for: request.model, offline: request.offline)
         let voice = request.voice ?? backend.defaultVoice
         do {
@@ -113,7 +101,6 @@ public actor SpeechSynthesisService {
 
     private func backend(for model: SpeechModelID, offline: Bool) async throws -> any SpeechBackend {
         try Task.checkCancellation()
-        guard model != .apple else { throw Self.appleModelUnsupported }
         if let ready = loaded[model] { return ready }
         let key = LoadKey(model: model, offline: offline)
         let name = Self.displayName(of: model)
@@ -121,7 +108,6 @@ public actor SpeechSynthesisService {
             let created = CoalescedLoad<any SpeechBackend> {
                 try await AudioModelLoader.shared.load(offline: offline, modelName: name) {
                     switch model {
-                    case .apple: throw SpeechSynthesisService.appleModelUnsupported
                     case .phonon31m: try await PhononBackend.load()
                     case .kokoroV3: try await KokoroBackend.load()
                     }
@@ -143,7 +129,6 @@ public actor SpeechSynthesisService {
 
     private static func displayName(of model: SpeechModelID) -> String {
         switch model {
-        case .apple: "the Apple voice"
         case .phonon31m: "Phonon 31m"
         case .kokoroV3: "Kokoro v3"
         }

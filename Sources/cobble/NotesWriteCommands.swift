@@ -51,7 +51,7 @@ extension CommandRoute {
         forwarded: @escaping (CallerHandoff) throws -> [String] = { $0.arguments }, body: @escaping Body
     ) -> CommandRoute {
         let descriptor = CobbleNotesDomain.descriptor
-        var route = CommandRoute.write(to: descriptor, dryRun: false, body)
+        var route = CommandRoute.write(to: descriptor, body)
         route.callerHandoff = { call in
             do {
                 let arguments = try forwarded(call)
