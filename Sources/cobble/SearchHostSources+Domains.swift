@@ -38,12 +38,14 @@ extension SearchHostSources {
         case .calendar:
             return try await planCalendar(now: now)
         case .reminders:
-            let items = try await run(["reminders", "list", "--all-lists", "--completed", "--all", "--view", "full"])
-                .results
+            let page = try await run(["reminders", "list", "--all-lists", "--completed", "--all", "--view", "full"])
+            let items = page.results
             let active = Set(items.compactMap { $0["id"]?.text })
+            // A partial read (any warning) still upserts what it returned but never prunes what it missed.
+            let complete = page.warnings?.isEmpty ?? true
             return SemanticSlicePlan(
                 streamPages: { consume in try await consume(items.flatMap(Self.reminderDocuments)) },
-                activeSourceIDs: { active }
+                activeSourceIDs: complete ? { @Sendable in active } : nil
             )
         case .contacts:
             let items = try await run(["contacts", "find", "", "--all", "--view", "full"]).results

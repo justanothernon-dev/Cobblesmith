@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import CobbleSemanticIndex
 import Foundation
 import SmithCore
@@ -383,4 +384,55 @@ private final class LockedValue<T>: @unchecked Sendable {
     func get() -> T { lock.withLock { value } }
     func set(_ next: T) { lock.withLock { value = next } }
     func update(_ body: (inout T) -> Void) { lock.withLock { body(&value) } }
+}
+
+extension SemanticIndexV2ChunkingAndQueryTests {
+    @Test("Text records pack whole NLTokenizer sentences inside the body budget beside the header prefix")
+    func textRecordsPackWholeSentences() {
+        let sentences = (1...30).map { "Sentence number \($0) covers the harbor schedule." }
+        let header = "from: Facilities"
+        let slices = SemanticDocumentChunker.chunkTextRecord(
+            domain: .mail, accountScope: "work", sourceID: "V10:1", updatedAt: 1, title: "Harbor",
+            headerPrefix: header, body: sentences.joined(separator: " "), maxChunkChars: 300
+        )
+        let budget = 300 - header.count - 1
+        let bodies = slices.map { String($0.text.dropFirst(header.count + 1)) }
+        #expect(slices.count > 1)
+        #expect(slices.allSatisfy { $0.text.hasPrefix(header + "\n") })
+        #expect(bodies.allSatisfy { $0.count <= budget && $0.hasPrefix("Sentence") && $0.hasSuffix(".") })
+        #expect(bodies.joined(separator: " ") == sentences.joined(separator: " "))
+    }
+
+    @Test("An oversized unpunctuated sentence falls back to character windows and header-only text stays one slice")
+    func oversizedSentenceAndHeaderOnlyFallbacks() {
+        let run = String(repeating: "word ", count: 400).trimmingCharacters(in: .whitespaces)
+        let windows = SemanticDocumentChunker.chunkTextRecord(
+            domain: .memos, sourceID: "memo-1", updatedAt: 1, title: nil, body: run, maxChunkChars: 300
+        )
+        #expect(windows.count >= 6)
+        #expect(windows.allSatisfy { $0.text.count <= 300 })
+        #expect(windows.map(\.text).joined(separator: " ") == run)
+
+        let headerOnly = SemanticDocumentChunker.chunkTextRecord(
+            domain: .mail, sourceID: "V10:2", updatedAt: 1, title: "Subject", headerPrefix: "from: Desk", body: "  "
+        )
+        #expect(headerOnly.map(\.text) == ["from: Desk"])
+        #expect(headerOnly.first?.chunkID == "")
+    }
+
+    @Test("Timed transcript segments keep their character windows and spans")
+    func timedSegmentsKeepWindows() {
+        let segments = (0..<3).map { index in
+            SemanticTimedSegment(
+                startOffset: Int64(index * 10), endOffset: Int64(index * 10 + 9),
+                text: String(repeating: "s\(index) ", count: 130).trimmingCharacters(in: .whitespaces)
+            )
+        }
+        let slices = SemanticDocumentChunker.chunkTimedSegments(
+            sourceID: "memo-1", updatedAt: 1, title: nil, baseEpoch: 1_000, segments: segments
+        )
+        #expect(slices.map(\.spanStart) == [1_000, 1_020])
+        #expect(slices.map(\.spanEnd) == [1_019, 1_029])
+        #expect(slices.first?.text == segments[0].text + " " + segments[1].text)
+    }
 }

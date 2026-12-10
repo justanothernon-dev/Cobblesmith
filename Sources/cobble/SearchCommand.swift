@@ -73,8 +73,9 @@ struct SearchCLI: ParsableCommand {
                 let requestedDomains = try domainOption.domains
                 let sinceEpoch = try since.map { try SearchTimeParser.epochSeconds($0, now: now) }
                 let beforeEpoch = try before.map { try SearchTimeParser.epochSeconds($0, now: now) }
+                var syncWarning: String?
                 if !noSync {
-                    try await Self.autoSyncIfStale(
+                    syncWarning = try await Self.autoSyncIfStale(
                         requestedDomains: requestedDomains, account: account, now: now
                     )
                 }
@@ -82,9 +83,10 @@ struct SearchCLI: ParsableCommand {
                 let sources = SearchHostSources()
                 let service = SemanticIndexQueryService(
                     embedQuery: { try await MLBridge.embedTexts([$0]) },
-                    hydrate: { try await sources.hydrate($0) }
+                    hydrate: { try await sources.hydrate($0) },
+                    lexicalKey: SearchCLI.lexicalKeyProvider(indexURL: SemanticIndexDatabase.defaultURL())
                 )
-                return try renderPage(try await service.search(
+                let page = try await service.search(
                     query: query,
                     requestedDomains: requestedDomains,
                     requestedAccount: account,
@@ -94,7 +96,10 @@ struct SearchCLI: ParsableCommand {
                     now: Date(),
                     staleAfterHours: try SearchSettings.staleAfterHours(),
                     reranker: reranker
-                ))
+                )
+                guard let syncWarning else { return try renderPage(page) }
+                let warnings = [syncWarning] + (page.outcome.warnings ?? [])
+                return try renderPage(SmithPage(outcome: SmithOutcome(warnings: warnings), results: page.results))
             }
         }
 
@@ -104,11 +109,13 @@ struct SearchCLI: ParsableCommand {
             }
         }
 
+        /// Catches up a stale index first. Sync failures stay silent as before, except a locked or replaced
+        /// exact-word key, which returns a warning while the search continues on the existing index.
         private static func autoSyncIfStale(
             requestedDomains: [SearchDomainKind]?,
             account: String?,
             now: Date
-        ) async throws {
+        ) async throws -> String? {
             let maxAge = try SearchSettings.autoSyncAfterMinutes()
             let indexURL = SemanticIndexDatabase.defaultURL()
             let slices = SemanticIndexScope.resolve(
@@ -127,12 +134,24 @@ struct SearchCLI: ParsableCommand {
             }
             guard !targetDomains.isEmpty, try SemanticIndexDatabase.needsAutoSync(
                 domains: targetDomains, account: account, at: indexURL, now: now, maxAgeMinutes: maxAge
-            ) else { return }
-            _ = try? await SearchCLI.sync(
-                domains: requestedDomains ?? targetDomains, account: account, rebuildFirst: false,
-                includeMedia: false, repairIncomplete: false, allowPermissionSkip: requestedDomains == nil
-            )
+            ) else { return nil }
+            do {
+                _ = try await SearchCLI.sync(
+                    domains: requestedDomains ?? targetDomains, account: account, rebuildFirst: false,
+                    includeMedia: false, repairIncomplete: false, allowPermissionSkip: requestedDomains == nil
+                )
+            } catch let error as SmithError where error.code.hasPrefix("search_index_key_") {
+                return "Skipped automatic Semantic Index catch-up: \(error.message)"
+            } catch {
+                return nil
+            }
+            return nil
         }
+    }
+
+    /// The login Keychain key, or the fixture key for an index under an alternate test home.
+    static func lexicalKeyProvider(indexURL: URL) -> SemanticLexicalKey.Provider {
+        SemanticLexicalKey.provider(home: SmithPaths.homeDirectoryURL(), indexURL: indexURL)
     }
 
     static func sync(
@@ -151,7 +170,8 @@ struct SearchCLI: ParsableCommand {
                     repairIncomplete: repairIncomplete, now: syncNow
                 )
             },
-            embedTexts: { try await MLBridge.embedTexts($0) }
+            embedTexts: { try await MLBridge.embedTexts($0) },
+            lexicalKey: lexicalKeyProvider(indexURL: indexURL)
         ).sync(
             requestedDomains: domains,
             requestedAccount: account,

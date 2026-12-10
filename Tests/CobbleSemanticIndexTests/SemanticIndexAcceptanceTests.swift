@@ -27,9 +27,17 @@ struct SemanticIndexAcceptanceTests {
         let resourceValues = try fixture.indexURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
         #expect(resourceValues.isExcludedFromBackup == true)
 
+        let postings = try SmithSQLiteDatabase.withSnapshot(at: fixture.indexURL.path) { connection in
+            try connection.query("SELECT rowid FROM index_lexical_fts") { $0.int64(at: 0) }
+        }
+        #expect(postings.count == SearchDomainKind.allCases.count)
         let rawDiskBytes = try Self.allSQLiteBytes(around: fixture.indexURL)
         for canary in Self.canaryMarkers {
             #expect(rawDiskBytes.range(of: Data(canary.utf8)) == nil, "Leaked canary \(canary) in SQLite bytes")
+            // Skip the CANARY marker and its domain name, which the domain column holds by design.
+            for word in canary.lowercased().split(separator: "-").dropFirst(2) where word.count >= 5 {
+                #expect(rawDiskBytes.range(of: Data(word.utf8)) == nil, "Leaked word \(word) in SQLite bytes")
+            }
         }
     }
 
@@ -50,13 +58,15 @@ struct SemanticIndexAcceptanceTests {
         )
 
         let page = try await queryService.search(
-            query: "quarterly invoice",
+            query: "quarterly invoice alpha",
             requestedDomains: [.mail],
             requestedAccount: "work",
             now: fixture.syncTime
         )
         #expect(page.results.map(\.domain) == ["mail"])
         #expect(page.results.map(\.id) == ["msg-101"])
+        #expect(page.outcome.warnings == nil)
+        #expect(observedQueries.snapshot().contains { $0.0.contains("index_lexical_fts") })
 
         let vectorSelects = observedQueries.snapshot().filter { $0.0.localizedCaseInsensitiveContains("index_items") }
         #expect(!vectorSelects.isEmpty)
@@ -197,6 +207,11 @@ extension SemanticIndexAcceptanceTests {
         return combined
     }
 
+    /// A fixed exact-word key, so the suite never touches the login Keychain.
+    fileprivate static let lexicalKey: SemanticLexicalKey.Provider = { _ in
+        SemanticLexicalKey(hex: String(repeating: "5a", count: 32))
+    }
+
     fileprivate static func basisVector(slot: Int) -> [Float] {
         var vec = [Float](repeating: 0, count: 768)
         vec[slot] = 1.0
@@ -224,7 +239,8 @@ extension SemanticIndexAcceptanceTests {
                     vectors: vectors,
                     promptTokens: texts.count * 8
                 )
-            }
+            },
+            lexicalKey: lexicalKey
         )
     }
 
@@ -292,6 +308,7 @@ extension SemanticIndexAcceptanceTests {
                     "summary": .string("hydrated-\(candidate.domain.rawValue)")
                 ]))
             },
+            lexicalKey: lexicalKey,
             sqlObserver: { sql, bindings in
                 observedQueries.withValue { $0.append((sql, bindings)) }
             }

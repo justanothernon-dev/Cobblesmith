@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 import SmithMLContract
 
 /// One chronological Message line inside a Conversation, used for session-slice chunking before plaintext is dropped.
@@ -130,7 +131,7 @@ public enum SemanticDocumentChunker {
             ]
         }
         let bodyBudget = prefix.isEmpty ? cap : max(64, cap - prefix.count - 1)
-        let parts = splitLongText(trimmedBody, maxChars: bodyBudget)
+        let parts = packSentences(trimmedBody, maxChars: bodyBudget)
         return parts.enumerated().map { index, part in
             let combined = prefix.isEmpty ? part : "\(prefix)\n\(part)"
             return SemanticSourceDocument(
@@ -198,6 +199,37 @@ public enum SemanticDocumentChunker {
                 text: group.parts.joined(separator: " ")
             )
         }
+    }
+
+    /// Packs whole `NLTokenizer` sentences into parts of at most `maxChars`, so a slice never ends mid-sentence.
+    /// A sentence longer than `maxChars`, or text the tokenizer finds no sentence in, falls back to
+    /// `splitLongText`'s character windows.
+    static func packSentences(_ text: String, maxChars: Int) -> [String] {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleaned.count > maxChars else { return cleaned.isEmpty ? [] : [cleaned] }
+        let tokenizer = NLTokenizer(unit: .sentence)
+        tokenizer.string = cleaned
+        var sentences: [String] = []
+        tokenizer.enumerateTokens(in: cleaned.startIndex..<cleaned.endIndex) { range, _ in
+            let sentence = cleaned[range].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !sentence.isEmpty { sentences.append(sentence) }
+            return true
+        }
+        guard !sentences.isEmpty else { return splitLongText(cleaned, maxChars: maxChars) }
+        var parts: [String] = []
+        var current = ""
+        for piece in sentences.flatMap({ $0.count > maxChars ? splitLongText($0, maxChars: maxChars) : [$0] }) {
+            if current.isEmpty {
+                current = piece
+            } else if current.count + 1 + piece.count <= maxChars {
+                current += " " + piece
+            } else {
+                parts.append(current)
+                current = piece
+            }
+        }
+        if !current.isEmpty { parts.append(current) }
+        return parts
     }
 
     static func splitLongText(_ text: String, maxChars: Int) -> [String] {

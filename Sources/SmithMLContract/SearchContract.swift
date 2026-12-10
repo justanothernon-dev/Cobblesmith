@@ -32,8 +32,9 @@ public enum SemanticVectorSpace {
         return "title: \(titleToken) | text: \(text)"
     }
 
+    /// Derived from the live prompt formatters, so changing either prefix changes every `vector_space_id`.
     public static var prefixHash: String {
-        let descriptor = "doc=title: <title-or-none> | text: \nquery=task: search result | query: "
+        let descriptor = "doc=" + formatDocument(title: "<title-or-none>", text: "") + "\nquery=" + formatQuery("")
         return SHA256.hash(data: Data(descriptor.utf8))
             .prefix(8)
             .map { String(format: "%02x", $0) }
