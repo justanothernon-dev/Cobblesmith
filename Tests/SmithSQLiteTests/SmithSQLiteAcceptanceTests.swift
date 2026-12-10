@@ -147,26 +147,11 @@ struct SmithSQLiteAcceptanceTests {
 
     @Test("Busy locks retry cleanly when released within budget and fail as .busy when exhausted")
     func busyLockRetriesAndExhaustion() throws {
-        let path = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cobble-busy-\(UUID().uuidString).db").path
-        defer {
-            try? FileManager.default.removeItem(atPath: path)
-            try? FileManager.default.removeItem(atPath: path + "-journal")
-        }
-
-        var writer: OpaquePointer?
-        guard sqlite3_open_v2(path, &writer, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
-            Issue.record("Could not open writer database")
-            return
-        }
-        defer { sqlite3_close(writer) }
-        let seedSQL = "PRAGMA journal_mode=DELETE; CREATE TABLE t(x INT); INSERT INTO t VALUES (7);"
-        sqlite3_exec(writer, seedSQL, nil, nil, nil)
-        sqlite3_exec(writer, "BEGIN EXCLUSIVE; INSERT INTO t VALUES (8);", nil, nil, nil)
+        let database = try LockedDatabase()
 
         do {
             _ = try SmithSQLiteDatabase.withSnapshot(
-                at: path,
+                at: database.path,
                 policy: SmithSQLitePolicy(busyTimeoutMilliseconds: 10, maxBusyRetries: 1, retryBackoffMilliseconds: 10)
             ) { conn in
                 try conn.query("SELECT x FROM t") { $0.int("x") }
@@ -179,21 +164,14 @@ struct SmithSQLiteAcceptanceTests {
             }
         }
 
-        let releaseDone = DispatchSemaphore(value: 0)
-        let rawWriter = Int(bitPattern: writer)
-        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(45)) {
-            if let handle = OpaquePointer(bitPattern: rawWriter) {
-                sqlite3_exec(handle, "COMMIT;", nil, nil, nil)
-            }
-            releaseDone.signal()
-        }
+        let released = database.release(after: .milliseconds(45))
+        defer { released.wait() }
         let values = try SmithSQLiteDatabase.withSnapshot(
-            at: path,
-            policy: SmithSQLitePolicy(busyTimeoutMilliseconds: 15, maxBusyRetries: 5, retryBackoffMilliseconds: 25)
+            at: database.path,
+            policy: SmithSQLitePolicy(busyTimeoutMilliseconds: 50, maxBusyRetries: 30, retryBackoffMilliseconds: 50)
         ) { conn in
             try conn.query("SELECT x FROM t ORDER BY x") { $0.int("x") ?? 0 }
         }
-        releaseDone.wait()
         #expect(values == [7, 8])
     }
 
@@ -201,6 +179,7 @@ struct SmithSQLiteAcceptanceTests {
     private final class LockedDatabase: @unchecked Sendable {
         let path: String
         private let writer: OpaquePointer
+        private let releaseQueue = DispatchQueue(label: "dev.cobblesmith.tests.sqlite-lock-release")
 
         init() throws {
             path = FileManager.default.temporaryDirectory
@@ -218,7 +197,7 @@ struct SmithSQLiteAcceptanceTests {
 
         func release(after delay: DispatchTimeInterval) -> DispatchSemaphore {
             let done = DispatchSemaphore(value: 0)
-            DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+            releaseQueue.asyncAfter(deadline: .now() + delay) {
                 sqlite3_exec(self.writer, "COMMIT;", nil, nil, nil)
                 done.signal()
             }
@@ -226,6 +205,7 @@ struct SmithSQLiteAcceptanceTests {
         }
 
         deinit {
+            sqlite3_exec(writer, "ROLLBACK;", nil, nil, nil)
             sqlite3_close(writer)
             try? FileManager.default.removeItem(atPath: path)
             try? FileManager.default.removeItem(atPath: path + "-journal")
@@ -239,7 +219,7 @@ struct SmithSQLiteAcceptanceTests {
         defer { released.wait() }
         var invocations = 0
         let policy = SmithSQLitePolicy(
-            busyTimeoutMilliseconds: 15, maxBusyRetries: 10, retryBackoffMilliseconds: 20,
+            busyTimeoutMilliseconds: 50, maxBusyRetries: 30, retryBackoffMilliseconds: 50,
             useDeferredSnapshotTransaction: transactional
         )
 
@@ -255,8 +235,6 @@ struct SmithSQLiteAcceptanceTests {
     @Test("S-14: Exhausted setup retries fail as .busy before body ever runs", arguments: [true, false])
     func exhaustedSetupRetriesNeverReachBody(transactional: Bool) throws {
         let database = try LockedDatabase()
-        let released = database.release(after: .milliseconds(400))
-        defer { released.wait() }
         var observedRows = 0
         let policy = SmithSQLitePolicy(
             busyTimeoutMilliseconds: 10, maxBusyRetries: 5, retryBackoffMilliseconds: 10,

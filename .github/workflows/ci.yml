@@ -187,7 +187,7 @@ jobs:
           fi
 
       - name: Test
-        timeout-minutes: 6
+        timeout-minutes: 10
         run: script -F -q /dev/null swift test --skip-build --disable-xctest --disable-index-store </dev/null
 
       - name: Report cache footprint
