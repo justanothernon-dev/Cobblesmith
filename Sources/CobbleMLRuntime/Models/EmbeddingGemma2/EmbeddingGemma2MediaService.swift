@@ -22,10 +22,10 @@ struct VisionInputs {
             array.dataPointer.assumingMemoryBound(to: Float16.self).update(repeating: fill, count: array.count)
             return array
         }
-        let width = EmbeddingGemma2Vision.patchValues
-        patches = try array([1, total, width], fill: 0)
+        let featureWidth = EmbeddingGemma2Vision.patchValues
+        patches = try array([1, total, featureWidth], fill: 0)
         positions = try array([1, total, 2], fill: -1)
-        positionEmbeddings = try array([1, total, width], fill: 0)
+        positionEmbeddings = try array([1, total, featureWidth], fill: 0)
         valid = try array([1, total], fill: 0)
         pool = try array([tokens, total], fill: 0)
         self.total = total

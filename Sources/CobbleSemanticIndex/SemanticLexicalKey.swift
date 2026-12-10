@@ -23,11 +23,12 @@ public struct SemanticLexicalKey: Sendable, Equatable {
         self.bytes = bytes
     }
 
-    /// 64 hex digits. Anything else is `nil`.
+    /// 64 ASCII hex digits. Anything else is `nil`.
     public init?(hex: String) {
+        guard hex.count == Self.length * 2, hex.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
         let digits = hex.compactMap(\.hexDigitValue)
-        guard hex.utf8.count == Self.length * 2, digits.count == hex.count else { return nil }
-        bytes = stride(from: 0, to: digits.count, by: 2).map { UInt8(digits[$0] << 4 | digits[$0 + 1]) }
+        guard digits.count == Self.length * 2 else { return nil }
+        self.init(bytes: stride(from: 0, to: digits.count, by: 2).map { UInt8(digits[$0] << 4 | digits[$0 + 1]) })
     }
 
     /// The home directory and the index path decide, not the environment alone: no variable makes the real

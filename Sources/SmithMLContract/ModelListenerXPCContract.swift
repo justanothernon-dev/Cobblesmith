@@ -62,13 +62,16 @@ public struct ListenerClassifyItemRequest: Codable, Sendable, Equatable {
 public struct ListenerClassifyRequest: Codable, Sendable, Equatable {
     public let items: [ListenerClassifyItemRequest]
     public let offline: Bool
+    public let singleItem: Bool?
 
     package init(
         items: [ListenerClassifyItemRequest],
-        offline: Bool
+        offline: Bool,
+        singleItem: Bool? = nil
     ) {
         self.items = items
         self.offline = offline
+        self.singleItem = singleItem
     }
 }
 public struct ListenerSpeakRequest: Codable, Sendable, Equatable {

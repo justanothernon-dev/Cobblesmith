@@ -58,19 +58,31 @@ extension ModelCacheManager {
     }
 
     /// The same advisory lock guards prepare and prune, including bundles in subdirectories of a revision.
-    /// The lock lives outside the revision so removing the revision cannot replace a held lock's inode.
+    /// The lock lives beside `cacheRoot` (outside prunable revisions and outside `cacheRoot` itself so offline
+    /// misses never create `cacheRoot`) so CLI and listener processes share one namespace regardless of `TMPDIR`,
+    /// and removing a revision cannot replace a held lock's inode.
+    static func lockFileURL(for revision: URL) -> URL {
+        let canonical = canonicalRevisionPath(revision)
+        let digest = SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
+        let cacheParent = URL(fileURLWithPath: canonical)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return cacheParent
+            .appendingPathComponent(".cobble-ml-locks", isDirectory: true)
+            .appendingPathComponent("\(digest).lock")
+    }
+
     static func lockRevision(_ revision: URL, waitIfBusy: Bool = false) async throws -> Int32 {
         try Task.checkCancellation()
-        let revisionKey = Data(canonicalRevisionPath(revision).utf8)
-        let digest = SHA256.hash(data: revisionKey).map { String(format: "%02x", $0) }.joined()
-        let lockDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cobble-ml-locks", isDirectory: true)
+        let lockURL = lockFileURL(for: revision)
+        let lockDirectory = lockURL.deletingLastPathComponent()
         do {
             try FileManager.default.createDirectory(at: lockDirectory, withIntermediateDirectories: true)
         } catch {
             throw cacheLocked(revision, reason: error.localizedDescription)
         }
-        let lockPath = lockDirectory.appendingPathComponent("\(digest).lock").path
+        let lockPath = lockURL.path
         let descriptor = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard descriptor >= 0 else { throw cacheLocked(revision, reason: String(cString: strerror(errno))) }
         do {

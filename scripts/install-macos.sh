@@ -337,9 +337,7 @@ stop_existing_hosts() {
 refresh_model_listener() {
     local plist="$HOME/Library/LaunchAgents/$listener_label.plist" target loaded=0
     target="gui/$(id -u)/$listener_label"
-    if [[ -f $plist ]]; then
-        if launchctl print "$target" >/dev/null 2>&1; then loaded=1; fi
-    fi
+    if launchctl print "$target" >/dev/null 2>&1; then loaded=1; fi
     if [[ $install_ml == 0 || $sign_identity == - ]]; then
         if [[ $loaded == 1 ]]; then
             launchctl bootout "$target" ||

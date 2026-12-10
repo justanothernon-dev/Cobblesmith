@@ -209,13 +209,16 @@ package extension ListenerClassifyItemRequest {
 }
 
 extension ModelListenerXPCClient {
-    package func classify(_ lines: [ClassifyBatchLine], relativeTo cwd: String, offline: Bool) async throws
-        -> [ClassifyBatchResultItem] {
+    package func classify(
+        _ lines: [ClassifyBatchLine], relativeTo cwd: String, offline: Bool, singleItem: Bool = false
+    ) async throws -> [ClassifyBatchResultItem] {
         var results = [ClassifyBatchResultItem?](repeating: nil, count: lines.count)
         var chunk = ClassifyChunk(offline: offline)
         func flush(_ chunk: ClassifyChunk) async throws {
             guard !chunk.items.isEmpty else { return }
-            let input = ListenerClassifyRequest(items: chunk.items, offline: offline)
+            let input = ListenerClassifyRequest(
+                items: chunk.items, offline: offline, singleItem: singleItem ? true : nil
+            )
             let (answers, _) = try await request(.classify, input,
                                                  images: chunk.images, as: [ClassifyBatchResultItem].self)
             guard answers.count == chunk.indices.count else { throw ModelListenerXPC.invalidMessage }

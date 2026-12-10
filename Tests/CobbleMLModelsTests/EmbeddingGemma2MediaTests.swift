@@ -73,4 +73,39 @@ struct EmbeddingGemma2MediaTests {
         let patches = (resized.width / 16) * (resized.height / 16)
         #expect(patches <= EmbeddingGemma2Vision.Budget.fast.patches)
     }
+
+    @Test("VisionInputs indexes RGBA pixels using the resized image width, not the 768 patch-feature width")
+    func visionInputsUsesResizedPixelWidthStride() throws {
+        let width = 48
+        let height = 48
+        let columns = width / 16
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        // Paint patch (row: 1, column: 0) pure red and patch (row: 0, column: 1) pure green.
+        for row in 16..<32 {
+            for col in 0..<16 {
+                let offset = (row * width + col) * 4
+                pixels[offset] = 255
+                pixels[offset + 3] = 255
+            }
+        }
+        for row in 0..<16 {
+            for col in 16..<32 {
+                let offset = (row * width + col) * 4
+                pixels[offset + 1] = 255
+                pixels[offset + 3] = 255
+            }
+        }
+        let tableCount = EmbeddingGemma2Vision.tableRows * 2 * EmbeddingGemma2Vision.patchValues
+        let table = [Float16](repeating: 0, count: tableCount)
+        let inputs = try VisionInputs(total: 9, tokens: 1, columns: columns, width: width)
+        table.withUnsafeBufferPointer { buffer in
+            inputs.write(row: 1, column: 0, pixels: pixels, table: buffer)
+            inputs.write(row: 0, column: 1, pixels: pixels, table: buffer)
+        }
+        let ptr = inputs.patches.dataPointer.assumingMemoryBound(to: Float16.self)
+        let redBase = (1 * columns + 0) * EmbeddingGemma2Vision.patchValues
+        let greenBase = (0 * columns + 1) * EmbeddingGemma2Vision.patchValues
+        #expect(Float(ptr[redBase]) > 0.99 && Float(ptr[redBase + 1]) < 0.01)
+        #expect(Float(ptr[greenBase]) < 0.01 && Float(ptr[greenBase + 1]) > 0.99)
+    }
 }

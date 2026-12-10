@@ -111,7 +111,9 @@ public struct ModelCacheManager: Sendable {
     /// Removes every `<repo-slug>/<commit-sha>/` directory that neither this manager's models nor the pinned
     /// `ModelManifest` uses, and reports what it removed.
     public func prune() async throws -> ModelPruneReceipt {
-        let candidates = Self.subdirectories(of: cacheRoot).flatMap { repository in
+        let candidates = Self.subdirectories(of: cacheRoot)
+            .filter { !$0.lastPathComponent.hasPrefix(".") }
+            .flatMap { repository in
             Self.subdirectories(of: repository).filter { revision in
                 let slug = repository.lastPathComponent
                 let commit = revision.lastPathComponent

@@ -12,10 +12,14 @@ public struct AppleSpeechSynthesisEngine: Sendable {
     /// Speaks `request.text` into its output file. A protected destination is refused before any audio is made.
     public func speak(_ request: SpeakRequest) async throws -> SpeakReceipt {
         try SpeakOutput.checkDestination(request.outputURL)
-        let voice = try Self.resolveVoice(
-            request.voice,
-            installed: AVSpeechSynthesisVoice.speechVoices().map { .init(identifier: $0.identifier, name: $0.name) }
-        )
+        let voice: String? = if let requested = request.voice {
+            try Self.resolveVoice(
+                requested,
+                installed: AVSpeechSynthesisVoice.speechVoices().map { .init(identifier: $0.identifier, name: $0.name) }
+            )
+        } else {
+            nil
+        }
         let pcm = try await Self.collect(from: LiveSpeechBufferSource(text: request.text, voiceIdentifier: voice))
         let audio = try AudioFormatEncoder.encode(pcm, format: request.format.rawValue)
         let spokenBy = voice ?? AVSpeechSynthesisVoice(language: nil)?.identifier

@@ -130,10 +130,19 @@ public enum SemanticDocumentChunker {
                 )
             ]
         }
-        let bodyBudget = prefix.isEmpty ? cap : max(64, cap - prefix.count - 1)
+        let boundedPrefix: String
+        let bodyBudget: Int
+        if prefix.isEmpty {
+            boundedPrefix = ""
+            bodyBudget = cap
+        } else {
+            let maxPrefix = max(0, cap - 65)
+            boundedPrefix = maxPrefix > 0 ? String(prefix.prefix(maxPrefix)) : ""
+            bodyBudget = boundedPrefix.isEmpty ? cap : max(64, cap - boundedPrefix.count - 1)
+        }
         let parts = packSentences(trimmedBody, maxChars: bodyBudget)
         return parts.enumerated().map { index, part in
-            let combined = prefix.isEmpty ? part : "\(prefix)\n\(part)"
+            let combined = boundedPrefix.isEmpty ? part : "\(boundedPrefix)\n\(part)"
             return SemanticSourceDocument(
                 domain: domain,
                 accountScope: accountScope,

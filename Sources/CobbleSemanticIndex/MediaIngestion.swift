@@ -232,6 +232,6 @@ public struct MediaIngestionService: Sendable {
     }
 
     private func withDatabase<T>(_ body: (SemanticIndexDatabase) throws -> T) throws -> T {
-        try body(SemanticIndexDatabase(url: databaseURL))
+        try body(SemanticIndexDatabase(url: databaseURL, allowSchemaReset: false))
     }
 }

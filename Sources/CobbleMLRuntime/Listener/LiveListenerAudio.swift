@@ -75,7 +75,9 @@ struct LiveListenerAudio: Sendable {
             throw SmithError(
                 code: error.code,
                 message: error.message.replacingOccurrences(of: staged.path, with: "the uploaded audio"),
-                exitCode: error.exitCode
+                exitCode: error.exitCode,
+                remediation: error.remediation,
+                retrySafe: error.retrySafe
             )
         }
     }

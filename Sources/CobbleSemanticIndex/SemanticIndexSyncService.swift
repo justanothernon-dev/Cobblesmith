@@ -133,8 +133,11 @@ public struct SemanticIndexSyncService: Sendable {
             let page = SyncPage(domain: domain, account: account, documents: rawPage)
             try await embedChanged(in: page, writer: writer, failure: failure)
             try failure.check()
+            try Task.checkCancellation()
             try await writer.finishPage(page, replaceWindowStart: plan.replaceWindowStart)
         }
+        try failure.check()
+        try Task.checkCancellation()
         // Reached only when every page committed, so an incomplete slice never publishes cursors or prunes.
         try await writer.finishSlice(domain: domain, account: account, plan: plan, stamp: stamp)
     }
@@ -167,8 +170,11 @@ public struct SemanticIndexSyncService: Sendable {
                 do {
                     for try await rawPage in channel.buffer(policy: .bounded(1)) {
                         try failure.check()
+                        try Task.checkCancellation()
                         try await consume(rawPage)
                     }
+                    try failure.check()
+                    try Task.checkCancellation()
                 } catch {
                     failure.record(error)
                     channel.finish()
@@ -192,6 +198,7 @@ public struct SemanticIndexSyncService: Sendable {
             let chunk = Array(pending[start..<min(start + Self.embeddingBatchSize, pending.count)])
             start += chunk.count
             try failure.check()
+            try Task.checkCancellation()
             let batch = try await embedTexts(chunk.map(\.canonicalPrefixedText))
             guard batch.vectors.count == chunk.count,
                   batch.vectors.allSatisfy({ $0.count == SemanticVectorSpace.dimension }) else {
@@ -204,6 +211,7 @@ public struct SemanticIndexSyncService: Sendable {
                 )
             }
             try failure.check()
+            try Task.checkCancellation()
             try await writer.store(chunk, batch: batch)
         }
     }

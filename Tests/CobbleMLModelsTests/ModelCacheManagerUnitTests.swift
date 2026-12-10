@@ -252,9 +252,14 @@ struct ModelCacheManagerUnitTests {
 }
 
 func revisionLockURL(_ revision: URL) -> URL {
-    let digest = SHA256.hash(data: Data(revision.standardizedFileURL.path.utf8))
+    let canonical = revision.standardizedFileURL.resolvingSymlinksInPath()
+    let digest = SHA256.hash(data: Data(canonical.path.utf8))
         .map { String(format: "%02x", $0) }.joined()
-    return FileManager.default.temporaryDirectory.appendingPathComponent("cobble-ml-locks/\(digest).lock")
+    return canonical
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent(".cobble-ml-locks/\(digest).lock")
 }
 
 /// A temporary cache with one invented model, and counters for every download, compile, and verification.

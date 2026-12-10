@@ -22,6 +22,7 @@ struct SemanticIndexLexicalFTS5Tests {
         #expect(Self.keyA.check.count == 64 && Self.keyA.check != Self.keyB.check)
         #expect(Self.keyA.tokens(in: "?! ... --").isEmpty)
         #expect(SemanticLexicalKey(hex: "ab") == nil)
+        #expect(SemanticLexicalKey(hex: String(repeating: "\u{FF10}", count: 64)) == nil)
     }
 
     @Test("The fixture key needs both an alternate HOME and an index outside the real home")
@@ -168,6 +169,10 @@ struct SemanticIndexLexicalFTS5Tests {
                 try connection.query("SELECT item_key FROM index_items") { $0.string(at: 0) }
             }
             #expect(legacyRows == ["calendar:default:legacy"])
+            let legacySearch = try await Self.query(url, key: nil, provider: locked).search(query: "alpha")
+            #expect(legacySearch.results.map(\.id) == ["legacy"])
+            #expect(legacySearch.outcome.warnings?.contains { $0.contains("schema 3") } == true)
+            #expect(try SemanticIndexDatabase.readMetaValue("schema_version", at: url) == "3")
 
             try await Self.sync([event], at: url)
             #expect(try SemanticIndexDatabase.readMetaValue("schema_version", at: url) == "4")
@@ -413,9 +418,10 @@ extension SemanticIndexLexicalFTS5Tests {
         INSERT INTO index_items (item_key, domain, account_scope, source_id, updated_at, content_hash)
             VALUES ('calendar:default:legacy', 'calendar', 'default', 'legacy', 1, x'00');
         """)
+        let space = SemanticVectorSpace.id(modelRevision: model)
         try database.run(
-            "INSERT INTO index_vectors VALUES ('calendar:default:legacy', 'space', 'text', ?)",
-            [.blob(VectorScorer.encodeFloat32Blob(vector(for: "")))]
+            "INSERT INTO index_vectors VALUES ('calendar:default:legacy', ?, 'text', ?)",
+            [.text(space), .blob(VectorScorer.encodeFloat32Blob(vector(for: "")))]
         )
     }
 

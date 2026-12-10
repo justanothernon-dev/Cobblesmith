@@ -107,7 +107,7 @@ struct MLBridge: Sendable {
                 let item = ClassifyBatchItem(options: try contract.optionSet(), question: contract.question,
                                              text: text, imagePath: contract.image)
                 let answers = try await client.classify([.init(id: nil, item: .success(item))],
-                                                        relativeTo: cwd, offline: contract.offline)
+                                                        relativeTo: cwd, offline: contract.offline, singleItem: true)
                 guard let answer = answers.first else { throw ModelListenerXPC.invalidMessage }
                 if let failure = answer.error {
                     throw SmithError(code: failure.code, message: failure.message, exitCode: .usageError)

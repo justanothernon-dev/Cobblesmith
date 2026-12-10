@@ -149,6 +149,58 @@ extension SemanticIndexSyncTests {
         }
     }
 
+    @Test("Cancellation after the producer finishes stops the buffered page from committing or publishing a cursor")
+    func cancellationAfterProducerFinishesDoesNotPublishCursor() async throws {
+        try await Self.withIndex { url in
+            let seeded = Date(timeIntervalSince1970: 1_000)
+            @Sendable func event(_ id: String) -> SemanticSourceDocument {
+                SemanticSourceDocument(domain: .calendar, sourceID: id, updatedAt: 1, text: "Event \(id)")
+            }
+            let initial = SemanticIndexSyncService(
+                databaseURL: url,
+                planSlice: { _, _ in
+                    SemanticSlicePlan(
+                        streamPages: { try await $0([event("old")]) },
+                        activeSourceIDs: { ["old"] }
+                    )
+                },
+                embedTexts: Self.embed
+            )
+            _ = try await initial.sync(requestedDomains: [.calendar], now: seeded)
+
+            let producerDone = Gate()
+            let embedStarted = Gate()
+            let service = SemanticIndexSyncService(
+                databaseURL: url,
+                planSlice: { _, _ in
+                    SemanticSlicePlan(
+                        streamPages: { consume in
+                            try await consume([event("fresh")])
+                            await producerDone.open()
+                        },
+                        activeSourceIDs: { ["fresh"] }
+                    )
+                },
+                embedTexts: { texts in
+                    await producerDone.wait()
+                    await embedStarted.open()
+                    try? await Task.sleep(for: .milliseconds(150))
+                    return try await Self.embed(texts)
+                }
+            )
+            let task = Task {
+                try await service.sync(requestedDomains: [.calendar], now: Date(timeIntervalSince1970: 2_000))
+            }
+            await embedStarted.wait()
+            task.cancel()
+            await #expect(throws: CancellationError.self) { _ = try await task.value }
+            let indexed = try SemanticIndexDatabase.readIndexedTextTimestamps(domain: .calendar, at: url)
+            #expect(Set(indexed.keys) == ["old"])
+            let watermark = try SemanticIndexDatabase.readMetaValue("synced_at:calendar", at: url)
+            #expect(watermark == ISO8601DateFormatter().string(from: seeded))
+        }
+    }
+
     static func embed(_ texts: [String]) async throws -> EmbeddedTextBatch {
         EmbeddedTextBatch(
             modelID: "sample-model-rev1", vectors: texts.map { _ in [Float](repeating: 0.5, count: 768) },

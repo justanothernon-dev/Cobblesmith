@@ -42,7 +42,7 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
             try await Subprocess.run(
                 .path(FilePath(executableURL.path)), arguments: Arguments(arguments), platformOptions: options,
                 input: .inputWriter, output: .sequence, error: .currentStandardError
-            ) { execution -> Result<(Value, ChildFailure?), any Error> in
+            ) { execution -> Result<RunOutcome<Value>, any Error> in
                 let pid = execution.processIdentifier.value
                 let child = PhotosScoreStreamChild(
                     writer: execution.standardInputWriter,
@@ -58,16 +58,13 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
                     kill(pid, SIGKILL)
                     child.removeActiveDirectory()
                 }
-                defer {
-                    SmithSignalCleanup.unregister(token)
-                    signal(SIGPIPE, previousPipeHandler)
-                }
+                defer { SmithSignalCleanup.unregister(token); signal(SIGPIPE, previousPipeHandler) }
                 do {
                     let value = try await body(child)
                     let remaining = await child.closeAndDrain()
                     let expected = child.lock.withLock { child.shutdownRequested }
                     let failure = ChildFailure(stdout: Data(remaining.joined(separator: "\n").utf8))
-                    return .success((value, expected ? nil : failure))
+                    return .success(RunOutcome(value: value, failure: failure, teardownRequested: expected))
                 } catch {
                     await child.terminate()
                     return .failure(error)
@@ -75,14 +72,23 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
             }
         }
         do {
-            let (value, unexpectedExit) = try finished.closureResult.get()
-            if let unexpectedExit, case let .exited(code) = finished.terminationStatus, code != 0 {
-                throw unexpectedExit
+            let outcome = try finished.closureResult.get()
+            switch finished.terminationStatus {
+            case .exited(0): return outcome.value
+            case .exited: throw outcome.failure
+            default:
+                if !outcome.teardownRequested { throw outcome.failure }
+                return outcome.value
             }
-            return value
         } catch let failure as ChildFailure {
             throw failure.reported(status: finished.terminationStatus)
         }
+    }
+
+    private struct RunOutcome<Value: Sendable>: Sendable {
+        let value: Value
+        let failure: ChildFailure
+        let teardownRequested: Bool
     }
 
     /// Names the batch directory a signal must remove; the batch runner removes it in every other case.
@@ -93,13 +99,16 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
     /// Sends one batch and returns its Label Scores, or throws what the child printed instead.
     func score(_ request: PhotosScoreRequest) async throws -> [PhotoLabelScoreItem] {
         let line = try JSONEncoder().encode(request) + Data("\n".utf8)
-        let wrote = (try? await writer.write(Array(line))) != nil
-        let reply = wrote ? try await AsyncTimeout.withTimeout(
+        let reply: String? = try await AsyncTimeout.withTimeout(
             after: .seconds(120),
             timeoutError: SmithError(code: "ml_runtime_timeout", message: "Timed out waiting for photo Label Scores.",
                                      exitCode: .runtimeOrUncertainFailure),
-            onCancel: {}, operation: { await self.nextLine() }
-        ) : nil
+            onCancel: {},
+            operation: {
+                guard (try? await self.writer.write(Array(line))) != nil else { return nil }
+                return await self.nextLine()
+            }
+        )
         if let reply, let decoded = try? JSONDecoder().decode(PhotosScoreBatchReply.self, from: Data(reply.utf8)) {
             return decoded.results
         }

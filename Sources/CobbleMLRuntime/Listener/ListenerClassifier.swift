@@ -71,6 +71,7 @@ extension ListenerClassifier {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                if request.singleItem == true { throw error }
                 results[index] = .init(id: item.id, error: error)
             }
         }
