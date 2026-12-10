@@ -15,6 +15,7 @@ final class ListenerActivity: Sendable {
 
     private struct State {
         var inFlight = 0
+        var stopping = false
         var lastActivity: ContinuousClock.Instant
         var lastEmbeddings: ContinuousClock.Instant?
         var servedModelID: String?
@@ -26,6 +27,23 @@ final class ListenerActivity: Sendable {
 
     init() {
         state = Mutex(State(lastActivity: .now))
+    }
+
+    /// Atomically checks the shutdown gate and claims an in-flight slot before scheduling work.
+    func tryBegin() -> Bool {
+        state.withLock {
+            guard !$0.stopping else { return false }
+            $0.inFlight += 1
+            return true
+        }
+    }
+
+    func beginStopping() {
+        state.withLock { $0.stopping = true }
+    }
+
+    var isStopping: Bool {
+        state.withLock { $0.stopping }
     }
 
     func begin() {

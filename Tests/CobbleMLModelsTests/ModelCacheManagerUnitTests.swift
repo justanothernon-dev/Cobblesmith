@@ -333,6 +333,7 @@ private final class CacheFixture: Sendable {
                     package.deletingPathExtension().lastPathComponent + ".mlmodelc", isDirectory: true
                 )
                 try FileManager.default.createDirectory(at: compiled, withIntermediateDirectories: true)
+                try Data("compiled".utf8).write(to: compiled.appendingPathComponent("coremldata.bin"))
                 return compiled
             },
             verifier: { [self] _ in verifications.increment() },

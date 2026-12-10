@@ -32,7 +32,7 @@ struct SemanticIndexReviewFixTests {
             }
         )
 
-        let upgraded = try await service.sync(requestedDomains: [.mail])
+        let upgraded = try await service.sync()
         #expect(upgraded.domainCounts == ["mail": 2])
         let filteredStatus = try SemanticIndexDatabase.inspectStatus(
             at: indexURL, now: Date(), staleAfterHours: 24,

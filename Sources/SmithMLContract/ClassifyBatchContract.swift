@@ -209,6 +209,12 @@ package extension ListenerClassifyItemRequest {
 }
 
 extension ModelListenerXPCClient {
+    /// Carries already-completed chunk results when a later chunk falls back pre-admission, so callers only
+    /// execute remaining items one-shot instead of repeating completed chunks.
+    package struct PartialClassifyFallback: Error {
+        package let completed: [Int: ClassifyBatchResultItem]
+    }
+
     package func classify(
         _ lines: [ClassifyBatchLine], relativeTo cwd: String, offline: Bool, singleItem: Bool = false
     ) async throws -> [ClassifyBatchResultItem] {
@@ -219,10 +225,18 @@ extension ModelListenerXPCClient {
             let input = ListenerClassifyRequest(
                 items: chunk.items, offline: offline, singleItem: singleItem ? true : nil
             )
-            let (answers, _) = try await request(.classify, input,
-                                                 images: chunk.images, as: [ClassifyBatchResultItem].self)
-            guard answers.count == chunk.indices.count else { throw ModelListenerXPC.invalidMessage }
-            for (index, answer) in zip(chunk.indices, answers) { results[index] = answer }
+            do {
+                let (answers, _) = try await request(.classify, input,
+                                                     images: chunk.images, as: [ClassifyBatchResultItem].self)
+                guard answers.count == chunk.indices.count else { throw ModelListenerXPC.invalidMessage }
+                for (index, answer) in zip(chunk.indices, answers) { results[index] = answer }
+            } catch is Fallback {
+                let completed = Dictionary(uniqueKeysWithValues: results.enumerated().compactMap { idx, item in
+                    item.map { (idx, $0) }
+                })
+                if completed.isEmpty { throw Fallback() }
+                throw PartialClassifyFallback(completed: completed)
+            }
         }
         for (index, line) in lines.enumerated() {
             let item: ClassifyBatchItem
@@ -232,7 +246,12 @@ extension ModelListenerXPCClient {
                 image = try item.imagePath.map {
                     try Self.readImage(at: URL(fileURLWithPath: SmithPaths.resolvePath($0, relativeTo: cwd)))
                 }
+            } catch let error as SmithError where error.code == "protected_input_path" {
+                if singleItem { throw error }
+                results[index] = .init(id: line.id, error: error)
+                continue
             } catch {
+                if singleItem { throw error }
                 results[index] = .init(id: line.id, error: error)
                 continue
             }
@@ -240,6 +259,7 @@ extension ModelListenerXPCClient {
                 try await flush(chunk)
                 chunk = ClassifyChunk(offline: offline)
                 if try !chunk.append(item, id: line.id, index: index, image: image) {
+                    if singleItem { throw Self.tooLarge }
                     results[index] = .init(id: line.id, error: Self.tooLarge)
                 }
             }
@@ -253,7 +273,18 @@ extension ModelListenerXPCClient {
                    exitCode: .usageError)
     }
 
+    package static let inputPathPolicy = SmithPathSafetyErrorPolicy(
+        invalidPath: { SmithError(code: "invalid_input_path", message: $0, exitCode: .usageError) },
+        protectedPath: {
+            SmithError(
+                code: "protected_input_path", message: $0, exitCode: .permissionOrGuardBlocked,
+                remediation: "Stage media outside protected Apple containers before passing it to the Model Listener."
+            )
+        }
+    )
+
     private static func readImage(at url: URL) throws -> Data {
+        try SmithPathSafety.validateDestinationURL(url, context: .init(policy: inputPathPolicy))
         let limit = ModelListenerXPC.maxClassifyBatchBytes
         let unreadable = SmithError(code: "image_unreadable", message: "Could not read an image at \(url.path).",
                                     exitCode: .usageError)

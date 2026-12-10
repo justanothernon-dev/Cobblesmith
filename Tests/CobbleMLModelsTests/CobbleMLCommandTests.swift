@@ -58,9 +58,9 @@ struct CobbleMLCommandTests {
         let files = FileManager.default
         let text = ModelManifest.embeddingGemma2Text
         let ready = text.modelDirectory(in: fixture.cacheRoot)
-        try files.createDirectory(
-            at: ready.appendingPathComponent("EmbeddingGemma2Text.mlmodelc"), withIntermediateDirectories: true
-        )
+        let compiled = ready.appendingPathComponent("EmbeddingGemma2Text.mlmodelc", isDirectory: true)
+        try files.createDirectory(at: compiled, withIntermediateDirectories: true)
+        try Data("compiled".utf8).write(to: compiled.appendingPathComponent("coremldata.bin"))
         for asset in text.looseAssets {
             try Data("placeholder".utf8).write(to: ready.appendingPathComponent(asset.relativePath))
         }

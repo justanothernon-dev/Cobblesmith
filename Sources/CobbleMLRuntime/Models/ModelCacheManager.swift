@@ -162,8 +162,8 @@ public struct ModelCacheManager: Sendable {
         try await externalWarmer(family, offline)
     }
 
-    /// Compiled, verified, and complete: every compiled model and loose file is present, and no source
-    /// package is left waiting for verification.
+    /// Compiled, verified, and complete: every compiled model is a non-empty directory, every loose file is
+    /// present, and no source package is left waiting for verification.
     private func isReady(_ bundle: ModelBundleDescriptor) -> Bool {
         let directory = bundle.modelDirectory(in: cacheRoot)
         func exists(_ name: String) -> Bool {
@@ -171,8 +171,39 @@ public struct ModelCacheManager: Sendable {
         }
         return bundle.looseAssets.allSatisfy { exists($0.relativePath) }
             && bundle.mlpackages.allSatisfy {
-                exists(ModelBundleDescriptor.compiledName(forPackage: $0)) && !exists($0)
+                let compiled = directory.appendingPathComponent(ModelBundleDescriptor.compiledName(forPackage: $0))
+                return Self.hasNonEmptyDirectory(at: compiled) && !exists($0)
             }
+    }
+
+    static func hasNonEmptyDirectory(at url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              isDirectory.boolValue,
+              let entries = try? FileManager.default.contentsOfDirectory(atPath: url.path) else {
+            return false
+        }
+        return !entries.isEmpty
+    }
+
+    /// Passive offline pre-check before touching locks or disk: an offline miss fails immediately without
+    /// creating lock directories or waiting on a concurrent online download.
+    func requireOfflineReady(_ bundle: ModelBundleDescriptor, checkLoose: Bool = true, packages: [String]) throws {
+        let directory = bundle.modelDirectory(in: cacheRoot)
+        let files = FileManager.default
+        if checkLoose {
+            for asset in bundle.looseAssets {
+                guard files.fileExists(atPath: directory.appendingPathComponent(asset.relativePath).path) else {
+                    throw Self.notCached(bundle)
+                }
+            }
+        }
+        for package in packages {
+            let compiled = directory.appendingPathComponent(ModelBundleDescriptor.compiledName(forPackage: package))
+            let source = directory.appendingPathComponent(package)
+            if Self.hasNonEmptyDirectory(at: compiled) { continue }
+            guard files.fileExists(atPath: source.path) else { throw Self.notCached(bundle) }
+        }
     }
 
     /// Real directories directly inside `directory`, sorted by name. Symbolic links and hidden entries are

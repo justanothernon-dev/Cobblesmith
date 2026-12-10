@@ -118,6 +118,7 @@ private struct ListenerTranscriptionEngine: FileTranscriptionEngine {
     }
 
     private func upload(_ url: URL, offline: Bool) async throws -> RawTranscriptionOutput {
+        try SmithPathSafety.validateDestinationURL(url, context: .init(policy: ModelListenerXPCClient.inputPathPolicy))
         let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw ModelListenerXPCClient.Fallback() }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)

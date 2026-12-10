@@ -23,7 +23,8 @@ struct SyncPage {
     }
 
     static func contentHash(_ document: SemanticSourceDocument) -> Data {
-        Data(SHA256.hash(data: Data(document.canonicalPrefixedText.utf8)))
+        let titleTag = document.title.map { "1:\($0.utf8.count):\($0)" } ?? "0"
+        return Data(SHA256.hash(data: Data("\(titleTag)\u{0}\(document.canonicalPrefixedText)".utf8)))
     }
 
     func beginWrite(in database: SemanticIndexDatabase) throws -> [SemanticSourceDocument] {

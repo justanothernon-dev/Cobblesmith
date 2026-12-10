@@ -127,6 +127,7 @@ public final class EmbeddingGemma2Audio: Sendable {
         guard !results.isEmpty || !window.isEmpty else { throw failure }
         if !window.isEmpty && (results.isEmpty || window.count >= sampleRate / 2) {
             results.append(try await transform(window))
+            try Task.checkCancellation()
         }
         return results
     }

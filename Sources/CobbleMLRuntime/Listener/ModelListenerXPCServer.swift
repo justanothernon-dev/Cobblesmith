@@ -14,7 +14,6 @@ package final class ModelListenerXPCServer: Sendable {
     private let audio: LiveListenerAudio
     private let activity: ListenerActivity
     private let peers = Mutex<[ObjectIdentifier: ListenerPeer]>([:])
-    private let stopping = Mutex(false)
 
     init(
         listener: xpc_connection_t, peerRequirement: String?, idleTimeout: Duration,
@@ -71,20 +70,21 @@ package final class ModelListenerXPCServer: Sendable {
             if xpc_get_type(message) == XPC_TYPE_ERROR {
                 peer.close()
                 _ = peers.withLock { $0.removeValue(forKey: key) }
-            } else if xpc_get_type(message) == XPC_TYPE_DICTIONARY, !stopping.withLock({ $0 }),
-                      let reply = xpc_dictionary_create_reply(message) {
+            } else if xpc_get_type(message) == XPC_TYPE_DICTIONARY,
+                      let reply = xpc_dictionary_create_reply(message),
+                      activity.tryBegin() {
                 peer.run { await self.respond(to: message, with: reply, on: connection) }
             }
         }
         xpc_connection_activate(connection)
-        if stopping.withLock({ $0 }) { peer.close() }
+        if activity.isStopping { peer.close() }
     }
 
     package func run() async throws {
         let signals = [SIGTERM, SIGINT].map { number in
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number)
-            source.setEventHandler { [weak self] in self?.stopping.withLock { $0 = true } }
+            source.setEventHandler { [weak self] in self?.activity.beginStopping() }
             source.resume()
             return source
         }
@@ -100,10 +100,10 @@ package final class ModelListenerXPCServer: Sendable {
             }
         }
         defer { eviction.cancel() }
-        while !stopping.withLock({ $0 }), let remaining = activity.timeUntilIdle(after: idleTimeout) {
+        while !activity.isStopping, let remaining = activity.timeUntilIdle(after: idleTimeout) {
             try await Task.sleep(for: min(remaining, .milliseconds(200)))
         }
-        stopping.withLock { $0 = true }
+        activity.beginStopping()
         let deadline = ContinuousClock.now + .seconds(30)
         while activity.inFlight > 0 && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
@@ -111,7 +111,7 @@ package final class ModelListenerXPCServer: Sendable {
     }
 
     func stop() {
-        stopping.withLock { $0 = true }
+        activity.beginStopping()
         xpc_connection_cancel(listener)
         for peer in peers.withLock({ Array($0.values) }) { peer.close() }
     }
@@ -119,7 +119,6 @@ package final class ModelListenerXPCServer: Sendable {
     private func respond(to message: xpc_object_t, with reply: xpc_object_t, on peer: xpc_connection_t) async {
         let operation = xpc_dictionary_get_string(message, ModelListenerXPC.opKey)
             .flatMap { ModelListenerOperation(rawValue: String(cString: $0)) }
-        activity.begin()
         defer { activity.end(countsAsWork: operation != .health) }
         do {
             try Task.checkCancellation()
@@ -139,7 +138,12 @@ package final class ModelListenerXPCServer: Sendable {
             guard let data = try? JSONEncoder().encode(envelope) else { return }
             ModelListenerXPC.setData(data, key: ModelListenerXPC.payloadKey, in: reply)
         }
-        if !Task.isCancelled { xpc_connection_send_message(peer, reply) }
+        if !Task.isCancelled {
+            xpc_connection_send_message(peer, reply)
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                xpc_connection_send_barrier(peer) { continuation.resume() }
+            }
+        }
     }
 
     private func dispatch(

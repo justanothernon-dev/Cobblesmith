@@ -174,7 +174,13 @@ struct SemanticIndexLexicalFTS5Tests {
             #expect(legacySearch.outcome.warnings?.contains { $0.contains("schema 3") } == true)
             #expect(try SemanticIndexDatabase.readMetaValue("schema_version", at: url) == "3")
 
-            try await Self.sync([event], at: url)
+            let scopedUpgrade = await #expect(throws: SmithError.self) {
+                try await Self.sync([event], at: url)
+            }
+            #expect(scopedUpgrade?.code == "search_index_schema_mismatch")
+            #expect(try SemanticIndexDatabase.readMetaValue("schema_version", at: url) == "3")
+
+            _ = try await Self.service([event], at: url, key: Self.keyA).sync(requestedDomains: nil)
             #expect(try SemanticIndexDatabase.readMetaValue("schema_version", at: url) == "4")
             #expect(try SemanticIndexDatabase.readMetaValue("lexical_key_check", at: url) == Self.keyA.check)
             #expect(try Self.matches("alpha", at: url).count == 1)

@@ -97,9 +97,16 @@ struct MLBridge: Sendable {
         if let client = try listenerClient() {
             do {
                 if let lines {
-                    let items = try await client.classify(lines, relativeTo: cwd, offline: contract.offline)
-                    let partial = items.contains { $0.error != nil }
-                    return try SmithRenderer.renderList(SmithPage(results: items, hasBatchPartialFailure: partial))
+                    do {
+                        let items = try await client.classify(lines, relativeTo: cwd, offline: contract.offline)
+                        let partial = items.contains { $0.error != nil }
+                        return try SmithRenderer.renderList(SmithPage(results: items, hasBatchPartialFailure: partial))
+                    } catch let partialFallback as ModelListenerXPCClient.PartialClassifyFallback {
+                        return try await finishPartialClassify(
+                            input: input, lines: lines, completed: partialFallback.completed,
+                            contract: contract, resolve: resolve
+                        )
+                    }
                 }
                 let text = try contract.text ?? contract.textFile.map {
                     try readUTF8TextFile(atPath: resolve($0))
@@ -139,19 +146,6 @@ struct MLBridge: Sendable {
             stdinData: Data(input)
         )
         return try batchClassifications(from: result)
-    }
-
-    static func batchClassifications(from result: PermissionHostOneShotResult) throws -> [ClassifyBatchResultItem] {
-        // Exit 5 still carries a page, with the failed lines' errors inline.
-        struct ClassifyFallbackPage: Decodable { let results: [ClassifyBatchResultItem] }
-        if let page = try? JSONDecoder().decode(ClassifyFallbackPage.self, from: result.stdout) {
-            return page.results
-        }
-        throw SmithError.reported(stdout: result.stdout, exitCode: result.exitCode) ?? SmithError(
-            code: "ml_runtime_failed",
-            message: "cobble-ml returned no classifications (exit \(result.exitCode)).",
-            exitCode: .runtimeOrUncertainFailure
-        )
     }
 
     /// Embeds `texts` exactly as given. An installed Model Listener serves them from its warm model;
@@ -304,7 +298,49 @@ struct MLBridge: Sendable {
     }
 }
 
+extension MLBridge {
+    static func batchClassifications(from result: PermissionHostOneShotResult) throws -> [ClassifyBatchResultItem] {
+        // Exit 5 still carries a page, with the failed lines' errors inline.
+        struct ClassifyFallbackPage: Decodable { let results: [ClassifyBatchResultItem] }
+        if let page = try? JSONDecoder().decode(ClassifyFallbackPage.self, from: result.stdout) {
+            return page.results
+        }
+        throw SmithError.reported(stdout: result.stdout, exitCode: result.exitCode) ?? SmithError(
+            code: "ml_runtime_failed",
+            message: "cobble-ml returned no classifications (exit \(result.exitCode)).",
+            exitCode: .runtimeOrUncertainFailure
+        )
+    }
+}
+
 private extension MLBridge {
+    static func finishPartialClassify<Input: ClassifyInputOptions>(
+        input: Data?, lines: [ClassifyBatchLine], completed: [Int: ClassifyBatchResultItem],
+        contract: ClassifyOptions<Input>, resolve: (String) -> String
+    ) async throws -> PermissionHostOneShotResult {
+        let rawLines = (input.flatMap { String(data: $0, encoding: .utf8) } ?? "")
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map(String.init)
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let pendingIndices = lines.indices.filter { completed[$0] == nil }
+        guard rawLines.count == lines.count, !pendingIndices.isEmpty else {
+            var arguments = contract.forwardedArguments(resolvePath: resolve)
+            if input != nil { arguments += ["--jsonl", "-"] }
+            return try await verified().forward(["classify"] + arguments, stdinData: input)
+        }
+        let pendingInput = Data(pendingIndices.map { rawLines[$0] }.joined(separator: "\n").utf8)
+        var arguments = contract.forwardedArguments(resolvePath: resolve)
+        if !arguments.contains("--jsonl") { arguments += ["--jsonl", "-"] }
+        let oneShot = try await verified().forward(["classify"] + arguments, stdinData: pendingInput)
+        let pendingAnswers = try batchClassifications(from: oneShot)
+        guard pendingAnswers.count == pendingIndices.count else { throw ModelListenerXPC.invalidMessage }
+        var merged = completed
+        for (index, answer) in zip(pendingIndices, pendingAnswers) { merged[index] = answer }
+        let ordered = lines.indices.compactMap { merged[$0] }
+        let partial = ordered.contains { $0.error != nil }
+        return try SmithRenderer.renderList(SmithPage(results: ordered, hasBatchPartialFailure: partial))
+    }
+
     /// `verified()` for speech, where a missing `cobble-ml` still leaves the Apple voice.
     static func speechBridge() async throws -> MLBridge {
         do {

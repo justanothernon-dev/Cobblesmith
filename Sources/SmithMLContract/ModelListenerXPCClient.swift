@@ -95,41 +95,78 @@ package struct ModelListenerXPCClient: Sendable {
         _ operation: ModelListenerOperation, _ payload: Payload, audio: Data? = nil, images: [Data] = [],
         as type: Body.Type
     ) async throws -> (Body, Data?) {
-        let message = try Self.message(operation, payload, audio: audio, images: images)
-        let ping = try Self.message(.health, [String: String]())
-        let budget = computeTimeout ?? .seconds(operation == .transcribe ? 3_600 : 600)
-        var computeDeadline: ContinuousClock.Instant?
-        var retried = false
+        let context = RequestContext(
+            operation: operation,
+            message: try Self.message(operation, payload, audio: audio, images: images),
+            ping: try Self.message(.health, [String: String]()),
+            budget: computeTimeout ?? .seconds(operation == .transcribe ? 3_600 : 600),
+            initialReadinessDeadline: ContinuousClock.now + readiness
+        )
+        var state = RetryState()
         while true {
-            let peer = try connect()
-            defer { xpc_connection_cancel(peer) }
-            xpc_connection_set_event_handler(peer) { _ in }
-            xpc_connection_activate(peer)
-            var admitting = true
             do {
-                let readyBy = min(.now + readiness, computeDeadline ?? (.now + readiness))
-                if operation == .health {
-                    return try await retriableExchange(message, on: peer, until: readyBy, as: type)
-                }
-                let (health, _) = try await retriableExchange(ping, on: peer, until: readyBy, as: ListenerHealth.self)
-                guard health.status == "ok", health.commit == expectedCommit else {
-                    throw ModelListenerXPC.invalidMessage
-                }
-                admitting = false
-                let deadline = computeDeadline ?? (.now + budget)
-                computeDeadline = deadline
-                return try await retriableExchange(message, on: peer, until: deadline, as: type)
+                return try await attempt(context, state: &state, as: type)
             } catch TransportFailure.interrupted {
-                guard !retried, computeDeadline.map({ $0 > .now }) ?? true else { throw Self.unreachable }
-                retried = true
+                try state.recordInterrupted(initialReadinessDeadline: context.initialReadinessDeadline)
             } catch TransportFailure.invalid {
-                if computeDeadline == nil && !retried { throw Fallback() }
-                throw Self.unreachable
-            } catch let error as SmithError where error == Self.timeout && admitting {
-                if retried { throw Self.unreachable }
-                throw Fallback()
+                throw state.invalidFailure()
+            } catch let error as SmithError where error == Self.timeout && state.admitting {
+                throw state.admitTimeoutFailure()
             }
         }
+    }
+
+    private struct RequestContext {
+        let operation: ModelListenerOperation
+        let message: xpc_object_t
+        let ping: xpc_object_t
+        let budget: Duration
+        let initialReadinessDeadline: ContinuousClock.Instant
+    }
+
+    private struct RetryState {
+        var computeDeadline: ContinuousClock.Instant?
+        var admitRetried = false
+        var computeRetried = false
+        var admitting = true
+
+        mutating func recordInterrupted(initialReadinessDeadline: ContinuousClock.Instant) throws {
+            if let computeDeadline {
+                guard !computeRetried, computeDeadline > .now else { throw ModelListenerXPCClient.unreachable }
+                computeRetried = true
+            } else {
+                guard !admitRetried, initialReadinessDeadline > .now else { throw ModelListenerXPCClient.unreachable }
+                admitRetried = true
+            }
+        }
+
+        func invalidFailure() -> any Error {
+            computeDeadline == nil && !admitRetried ? Fallback() : ModelListenerXPCClient.unreachable
+        }
+
+        func admitTimeoutFailure() -> any Error {
+            computeDeadline != nil || admitRetried ? ModelListenerXPCClient.unreachable : Fallback()
+        }
+    }
+
+    private func attempt<Body: Codable & Sendable>(
+        _ context: RequestContext, state: inout RetryState, as type: Body.Type
+    ) async throws -> (Body, Data?) {
+        let peer = try connect()
+        defer { xpc_connection_cancel(peer) }
+        xpc_connection_set_event_handler(peer) { _ in }
+        xpc_connection_activate(peer)
+        state.admitting = true
+        let readyBy = state.computeDeadline.map { min(.now + readiness, $0) } ?? context.initialReadinessDeadline
+        if context.operation == .health {
+            return try await retriableExchange(context.message, on: peer, until: readyBy, as: type)
+        }
+        let (health, _) = try await retriableExchange(context.ping, on: peer, until: readyBy, as: ListenerHealth.self)
+        guard health.status == "ok", health.commit == expectedCommit else { throw ModelListenerXPC.invalidMessage }
+        state.admitting = false
+        let deadline = state.computeDeadline ?? (.now + context.budget)
+        state.computeDeadline = deadline
+        return try await retriableExchange(context.message, on: peer, until: deadline, as: type)
     }
 
     private func retriableExchange<Body: Codable & Sendable>(

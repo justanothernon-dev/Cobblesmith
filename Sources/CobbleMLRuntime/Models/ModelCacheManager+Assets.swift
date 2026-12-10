@@ -10,7 +10,8 @@ extension ModelCacheManager {
     /// Brings one model to its ready state and returns its directory. `recheck` re-hashes loose files and
     /// re-verifies compiled models that are already in place, which is what `warm` asks for.
     func prepare(_ bundle: ModelBundleDescriptor, offline: Bool, recheck: Bool) async throws -> URL {
-        try await withRevisionLock(for: bundle) {
+        if offline { try requireOfflineReady(bundle, packages: bundle.mlpackages) }
+        return try await withRevisionLock(for: bundle) {
             let directory = bundle.modelDirectory(in: cacheRoot)
             for asset in bundle.looseAssets {
                 try await ensure(asset, of: bundle, in: directory, offline: offline, recheck: recheck)
@@ -32,7 +33,8 @@ extension ModelCacheManager {
     }
 
     func prepareLoose(_ bundle: ModelBundleDescriptor, offline: Bool) async throws -> URL {
-        try await withRevisionLock(for: bundle) {
+        if offline { try requireOfflineReady(bundle, packages: []) }
+        return try await withRevisionLock(for: bundle) {
             let directory = bundle.modelDirectory(in: cacheRoot)
             for asset in bundle.looseAssets {
                 try await ensure(asset, of: bundle, in: directory, offline: offline, recheck: false)
@@ -42,6 +44,7 @@ extension ModelCacheManager {
     }
 
     func prepareSinglePackage(_ package: String, of bundle: ModelBundleDescriptor, offline: Bool) async throws {
+        if offline { try requireOfflineReady(bundle, checkLoose: false, packages: [package]) }
         try await withRevisionLock(for: bundle) {
             let directory = bundle.modelDirectory(in: cacheRoot)
             try await ensureCompiled(package, of: bundle, in: directory, offline: offline, recheck: false)
@@ -343,7 +346,7 @@ extension ModelCacheManager {
 
     // MARK: - Typed failures
 
-    private static func notCached(_ bundle: ModelBundleDescriptor) -> SmithError {
+    static func notCached(_ bundle: ModelBundleDescriptor) -> SmithError {
         SmithError(
             code: "model_not_cached",
             message: "\(bundle.id) is not in the local model cache and downloads are disabled.",

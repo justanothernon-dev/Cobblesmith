@@ -58,16 +58,19 @@ public struct SemanticIndexSyncService: Sendable {
         staleAfterHours: Int = SemanticIndexDatabase.defaultStaleAfterHours
     ) async throws -> SearchIndexStatus {
         let slices = SemanticIndexScope.resolve(
-            requestedDomains: requestedDomains,
-            defaultDomains: SearchDomainKind.defaultSyncDomains,
+            requestedDomains: requestedDomains, defaultDomains: SearchDomainKind.defaultSyncDomains,
             requestedAccount: requestedAccount
         )
         let processLock = try await SyncProcessLock.acquire(for: databaseURL)
         defer { processLock.release() }
-        let fullReset = rebuildFirst && requestedDomains == nil && requestedAccount == nil
+        try Task.checkCancellation()
+        let isScoped = requestedDomains != nil || requestedAccount != nil
+        let fullReset = rebuildFirst && !isScoped
         // Resolve the key before any writer opens: a locked Keychain must leave a v3 or v4 index untouched.
         let key = try Self.preflightLexicalKey(lexicalKey, indexURL: databaseURL, intentionalRebuild: fullReset)
-        let writer = try IndexWriter(url: databaseURL, allowSchemaReset: true, lexicalKey: key)
+        try Self.guardScopedSchemaUpgrade(isScoped: isScoped, indexURL: databaseURL)
+        try Task.checkCancellation()
+        let writer = try IndexWriter(url: databaseURL, allowSchemaReset: !isScoped, lexicalKey: key)
         if rebuildFirst {
             try await writer.resetSlices(slices, fullReset: fullReset)
         }
@@ -113,15 +116,30 @@ public struct SemanticIndexSyncService: Sendable {
     static func preflightLexicalKey(
         _ provider: SemanticLexicalKey.Provider?, indexURL: URL, intentionalRebuild: Bool
     ) throws -> SemanticLexicalKey? {
-        guard let provider else { return nil }
         let version = try SemanticIndexDatabase.readMetaValue("schema_version", at: indexURL)
         let stored = version == SemanticIndexDatabase.schemaVersion
             ? try SemanticIndexDatabase.readMetaValue(SemanticIndexDatabase.lexicalKeyCheckMeta, at: indexURL)
             : nil
+        guard let provider else {
+            if !intentionalRebuild, stored != nil { throw SemanticLexicalKey.mismatchError }
+            return nil
+        }
         let stampsNewCheck = intentionalRebuild || stored == nil
         guard let key = try provider(stampsNewCheck) else { throw SemanticLexicalKey.mismatchError }
         if !stampsNewCheck, key.check != stored { throw SemanticLexicalKey.mismatchError }
         return key
+    }
+
+    private static func guardScopedSchemaUpgrade(isScoped: Bool, indexURL: URL) throws {
+        guard isScoped, let stored = try SemanticIndexDatabase.readMetaValue("schema_version", at: indexURL),
+              stored != SemanticIndexDatabase.schemaVersion else { return }
+        throw SmithError(
+            code: "search_index_schema_mismatch",
+            message: "The Semantic Index uses schema \(stored); upgrading to schema "
+                + "\(SemanticIndexDatabase.schemaVersion) replaces all domains and cannot run scoped.",
+            exitCode: .usageError,
+            remediation: "Run cobble search index rebuild (add --include-media to restore audio/image coverage)."
+        )
     }
 
     private func syncOneSlice(
@@ -132,14 +150,10 @@ public struct SemanticIndexSyncService: Sendable {
         try await streamPrefetched(plan: plan, failure: failure) { rawPage in
             let page = SyncPage(domain: domain, account: account, documents: rawPage)
             try await embedChanged(in: page, writer: writer, failure: failure)
-            try failure.check()
-            try Task.checkCancellation()
-            try await writer.finishPage(page, replaceWindowStart: plan.replaceWindowStart)
+            try await writer.finishPage(page, replaceWindowStart: plan.replaceWindowStart, failure: failure)
         }
-        try failure.check()
-        try Task.checkCancellation()
         // Reached only when every page committed, so an incomplete slice never publishes cursors or prunes.
-        try await writer.finishSlice(domain: domain, account: account, plan: plan, stamp: stamp)
+        try await writer.finishSlice(domain: domain, account: account, plan: plan, stamp: stamp, failure: failure)
     }
 
     /// Runs `plan.streamPages` one page ahead of `consume` so source reads overlap Neural Engine embedding.
@@ -192,7 +206,7 @@ public struct SemanticIndexSyncService: Sendable {
 
     private func embedChanged(in page: SyncPage, writer: IndexWriter, failure: PrefetchFailure) async throws {
         guard !page.documents.isEmpty else { return }
-        let pending = try await writer.beginPage(page)
+        let pending = try await writer.beginPage(page, failure: failure)
         var start = 0
         while start < pending.count {
             let chunk = Array(pending[start..<min(start + Self.embeddingBatchSize, pending.count)])
@@ -210,9 +224,7 @@ public struct SemanticIndexSyncService: Sendable {
                     retrySafe: true
                 )
             }
-            try failure.check()
-            try Task.checkCancellation()
-            try await writer.store(chunk, batch: batch)
+            try await writer.store(chunk, batch: batch, failure: failure)
         }
     }
 
@@ -247,18 +259,26 @@ private actor IndexWriter {
         }
     }
 
-    func beginPage(_ page: SyncPage) throws -> [SemanticSourceDocument] {
-        try page.beginWrite(in: database)
+    func beginPage(_ page: SyncPage, failure: PrefetchFailure) throws -> [SemanticSourceDocument] {
+        try failure.check(); try Task.checkCancellation()
+        return try page.beginWrite(in: database)
     }
-    func store(_ chunk: [SemanticSourceDocument], batch: EmbeddedTextBatch) throws {
+    func store(_ chunk: [SemanticSourceDocument], batch: EmbeddedTextBatch, failure: PrefetchFailure) throws {
+        try failure.check(); try Task.checkCancellation()
         try SyncPage.store(chunk, batch: batch, in: database, lexicalKey: lexicalKey)
     }
 
-    func finishPage(_ page: SyncPage, replaceWindowStart: SemanticSlicePlan.ReplacementStart?) throws {
+    func finishPage(
+        _ page: SyncPage, replaceWindowStart: SemanticSlicePlan.ReplacementStart?, failure: PrefetchFailure
+    ) throws {
+        try failure.check(); try Task.checkCancellation()
         try page.finishWrite(in: database, replaceWindowStart: replaceWindowStart)
     }
 
-    func finishSlice(domain: SearchDomainKind, account: String?, plan: SemanticSlicePlan, stamp: String) throws {
+    func finishSlice(
+        domain: SearchDomainKind, account: String?, plan: SemanticSlicePlan, stamp: String, failure: PrefetchFailure
+    ) throws {
+        try failure.check(); try Task.checkCancellation()
         if let activeIDs = plan.activeSourceIDs?() {
             try SyncPage.removeDisappearedSources(domain: domain, account: account, activeIDs: activeIDs, in: database)
         }

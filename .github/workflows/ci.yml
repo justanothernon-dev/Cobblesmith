@@ -267,6 +267,7 @@ jobs:
             echo "::error::Expected MLAudioTTS-enabled speech test to run and pass"
             exit 1
           fi
+          swift test --traits MLAudioTTS --filter BinaryFrameworkLinkageTests --disable-xctest --disable-index-store --force-resolved-versions
 
       - name: Report MLAudioTTS cache footprint
         if: steps.tts-cache.outputs.cache-hit != 'true'

@@ -101,7 +101,21 @@ struct SemanticIndexReadbackAndSyncTests {
 
             let probe = TextSource(domain: .mail, date: Self.date(Self.stamp))
             await probe.makeTextAvailable()
-            try await Self.sync(SearchHostSources(send: probe.send), domain: .mail, at: url)
+            let scopedError = await #expect(throws: SmithError.self) {
+                try await Self.sync(SearchHostSources(send: probe.send), domain: .mail, at: url)
+            }
+            #expect(scopedError?.code == "search_index_schema_mismatch")
+            #expect(try SemanticIndexDatabase.readMetaValue("schema_version", at: url) == "3")
+
+            let host = SearchHostSources(send: probe.send)
+            _ = try await SemanticIndexSyncService(
+                databaseURL: url,
+                planSlice: { domain, account in
+                    guard domain == .mail else { return SemanticSlicePlan(streamPages: { _ in }) }
+                    return try await host.planSlice(in: domain, account: account, indexURL: url, rebuildFirst: false)
+                },
+                embedTexts: Self.embed
+            ).sync(requestedDomains: nil, now: Date(timeIntervalSince1970: 1_780_000_000))
             #expect(try SemanticIndexDatabase.readMetaValue("schema_version", at: url) == "4")
             let status = try SemanticIndexDatabase.inspectStatus(at: url)
             #expect(status.totalVectors == 1)

@@ -229,7 +229,14 @@ private enum InstallerTestHarness {
         env["HOME"] = home.path
         env["COBBLE_PREBUILT_BIN_DIR"] = prebuiltBinDir.path
         env["COBBLE_SKIP_LAUNCHSERVICES_SMOKE"] = "1"
-        let basePath = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        let stubBin = home.appendingPathComponent(".test-stub-bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: stubBin, withIntermediateDirectories: true)
+        let launchctlStub = stubBin.appendingPathComponent("launchctl")
+        if !FileManager.default.fileExists(atPath: launchctlStub.path) {
+            try Data("#!/bin/sh\nexit 1\n".utf8).write(to: launchctlStub)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launchctlStub.path)
+        }
+        let basePath = "\(stubBin.path):/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         if includeLocalBinOnPath {
             env["PATH"] = "\(home.appendingPathComponent(".local/bin").path):\(basePath)"
         } else {

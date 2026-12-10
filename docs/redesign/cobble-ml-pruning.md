@@ -742,11 +742,12 @@ public protocol D3BatchBackend: Sendable {
       && swift build --product cobble-ml --traits MLAudioTTS \
       && swift test --traits MLAudioTTS --filter CobbleAudioTTSTests \
       && swift test -c release --traits MLAudioTTS --filter CobbleAudioTTSTests \
+      && swift test -c release --traits MLAudioTTS --filter BinaryFrameworkLinkageTests \
       && swift test -c release --filter CobbleMLBoundaryTests \
       && swiftlint lint --strict
     ```
     *(Executable and linkage tests resolve binaries from the active SwiftPM configuration/trait product directory; anonymous XPC and fixture-key tests stay enabled in release builds.)*
-- **Live Signed macOS 27.2.1 Verification (manual; back up `~/Applications/Cobblesmith.app`, `~/.local/bin/cobble`, `~/.local/opt/cobble/current/`, `~/Library/LaunchAgents/dev.cobblesmith.model-listener.plist`, and `~/.local/share/cobble/semantic-index.sqlite*` first; install with `scripts/install-macos.sh --no-link-skills --with-tts --sign-identity "Cobblesmith Local Code Signing"` or your local signing identity; restore backups if rolling back):**
+- **Live Signed macOS 27.2.1 Verification (manual; back up `~/Applications/Cobblesmith.app`, `~/.local/bin/cobble`, `~/.local/opt/cobble/current/`, `~/Library/LaunchAgents/dev.cobblesmith.model-listener.plist`, and `~/.local/state/cobble/semantic-index.sqlite*` first; install with `scripts/install-macos.sh --no-link-skills --with-tts --sign-identity "Cobblesmith Local Code Signing"` or your local signing identity; restore backups if rolling back):**
   1. Verify `Sockets` -> `MachServices` upgrade migration across loaded-running, loaded-idle, and unloaded signed plists plus ad-hoc upgrade cleanup, and verify `codesign -d --entitlements -` confirms zero entitlements on `cobble-ml`.
   2. Exercise `cobble doctor` (dormant `pid == nil` listener stays asleep), `cobble ml status` (single spawn, accurate cache list), warm Mach XPC `embed`, `classify`, `speak`, and plain `transcribe --offline`, ad-hoc rogue rejection (both client and server sides), and non-Aqua SSH fallback to one-shot.
   3. Exercise Tier 1 zero-third-party-download commands (`cobble transcribe --engine apple --language en-US`, `cobble speak --model apple` WAV + Opus CAF, `cobble classify --engine apple` text + image).
