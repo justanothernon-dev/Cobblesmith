@@ -241,15 +241,36 @@ extension MapsSlice2TransitTests {
         #expect(request.cancellationCount.withLock { $0 } == 1)
     }
 
-    @Test func cancellationClearsCapturedCompletion() throws {
-        weak var captured: NSObject?
+    @Test func cancellationClearsCapturedCompletionWithoutBlocking() throws {
+        final class BlockingMarker: NSObject, @unchecked Sendable {
+            let began: DispatchSemaphore
+            let release: DispatchSemaphore
+            let finished: DispatchSemaphore
+            init(began: DispatchSemaphore, release: DispatchSemaphore, finished: DispatchSemaphore) {
+                self.began = began
+                self.release = release
+                self.finished = finished
+            }
+            deinit {
+                began.signal()
+                _ = release.wait(timeout: .now() + 3)
+                finished.signal()
+            }
+        }
+        let began = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        weak var captured: BlockingMarker?
         let token: CGSCancelToken = try autoreleasepool {
-            let marker = NSObject()
+            let marker = BlockingMarker(began: began, release: release, finished: finished)
             captured = marker
             return try makeToken { _, _ in withExtendedLifetime(marker) {} }.0
         }
         #expect(captured != nil)
         token.cancel()
+        #expect(began.wait(timeout: .now() + 3) == .success)
+        release.signal()
+        #expect(finished.wait(timeout: .now() + 3) == .success)
         #expect(captured == nil)
     }
 

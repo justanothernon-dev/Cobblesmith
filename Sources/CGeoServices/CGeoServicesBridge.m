@@ -145,8 +145,7 @@ static void CGSCancelRequest(id request) {
 }
 
 - (void)cancel {
-    // Releasing the caller's captured state can run arbitrary deinitializers.
-    __attribute__((objc_precise_lifetime, unused)) CGSCompletion completion = nil;
+    CGSCompletion completion = nil;
     id request = nil;
     os_unfair_lock_lock(&_lock);
     if (!_finished && !_cancelled) {
@@ -157,7 +156,18 @@ static void CGSCancelRequest(id request) {
         _geoRequest = nil;
     }
     os_unfair_lock_unlock(&_lock);
-    CGSCancelRequest(request);
+    if (request || completion) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            (void)completion;
+            if (request) {
+                @try {
+                    CGSVoid(request, "cancel");
+                } @catch (id exception) {
+                    (void)exception;
+                }
+            }
+        });
+    }
 }
 @end
 
