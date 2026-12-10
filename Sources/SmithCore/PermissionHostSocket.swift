@@ -3,6 +3,8 @@ import Foundation
 
 /// Keeping the descriptor in a retained object prevents a queued poll or write from using a recycled descriptor.
 final class PermissionHostSocket: Sendable {
+    static let maxFrameBytes = 32 * 1024 * 1024
+
     let descriptor: Int32
 
     init(owning descriptor: Int32) throws {
@@ -85,7 +87,8 @@ final class PermissionHostSocket: Sendable {
 
     func send<T: Encodable>(_ value: T) throws {
         let payload = try JSONEncoder().encode(value)
-        guard var size = UInt32(exactly: payload.count)?.bigEndian else { throw POSIXError(.EMSGSIZE) }
+        guard payload.count <= Self.maxFrameBytes,
+              var size = UInt32(exactly: payload.count)?.bigEndian else { throw POSIXError(.EMSGSIZE) }
         try withUnsafeBytes(of: &size, writeAll)
         try payload.withUnsafeBytes(writeAll)
     }
@@ -103,6 +106,7 @@ final class PermissionHostSocket: Sendable {
     func receive<T: Decodable>(_ type: T.Type) throws -> T {
         let header = try readExactly(MemoryLayout<UInt32>.size)
         let size = header.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).bigEndian }
+        guard Int(size) <= Self.maxFrameBytes else { throw POSIXError(.EMSGSIZE) }
         return try JSONDecoder().decode(type, from: readExactly(Int(size)))
     }
 

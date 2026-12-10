@@ -9,7 +9,6 @@ import Foundation
 /// is used only when `ZTRANSCRIPT` is null or empty and the bytes begin with a property-list header.
 /// `ZRECORDUUID` is a 16-byte BLOB, and purged CloudKit tombstones carry a non-null `ZDATEDELETED`.
 public enum VoicemailSchemaConstants {
-    public static let staleThresholdSeconds: TimeInterval = 86_400
     public static let defaultLimit = 25
     public static let maxLimit = 200
     public static let maxSegments = 2_000
@@ -24,13 +23,13 @@ public enum VoicemailSchemaConstants {
 
     /// Columns every supported `ZSTOREDMESSAGE` carries; a missing one is `voicemail_schema_unsupported`.
     public static let requiredColumns: [String] = [
-        "Z_PK", "ZRECORDUUID", "ZFROM", "ZDATECREATED", "ZDATEDELETED", "ZDURATION", "ZISREAD", "ZFILETYPE"
+        "Z_PK", "ZRECORDUUID", "ZFROM", "ZDATECREATED", "ZDATEDELETED", "ZDURATION", "ZFILETYPE"
     ]
     /// At least one transcript column must exist.
     public static let transcriptColumns: [String] = ["ZTRANSCRIPT", "ZTRANSCRIPTDATA"]
     /// Columns that degrade to `nil` when absent.
     public static let optionalColumns: [String] = [
-        "ZDATEMODIFIED", "ZCALLUUID", "ZRECIPIENT", "ZTRANSCRIPTIONSTATUS", "ZTRANSCRIPTTYPE"
+        "ZISREAD", "ZDATEMODIFIED", "ZCALLUUID", "ZRECIPIENT", "ZTRANSCRIPTIONSTATUS", "ZTRANSCRIPTTYPE"
     ]
     public static let mailboxColumn = "ZMAILBOXTYPE"
     public static let mailboxV2Column = "ZMAILBOXTYPEV2"
@@ -40,7 +39,6 @@ public enum VoicemailSchemaConstants {
     public static let faceTimeProviders: [String] = [faceTimeProvider, "com.apple.FaceTime"]
     /// Carrier `ZMESSAGETYPE` values (`0` with `MOV`, `1` with `amr`).
     public static let carrierMessageTypes: [Int] = [0, 1]
-    public static let faceTimeAudioMessageType = 0
     public static let faceTimeAudioMessageTypes: [Int] = [0, 1]
     public static let faceTimeVideoMessageType = 2
 

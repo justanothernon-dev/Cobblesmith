@@ -48,7 +48,7 @@ struct NotesReviewHardeningTests {
         await expectNotesSmithError(
             "notes_shortcut_import_timeout", exit: .runtimeOrUncertainFailure, retrySafe: true
         ) {
-            _ = try await bridge.install(callerInteractiveTTY: true, scopeRule: nil, pollTimeoutMilliseconds: 100)
+            _ = try await bridge.install(callerInteractiveTTY: true, pollTimeoutMilliseconds: 100)
         }
         #expect(!FileManager.default.fileExists(atPath: harness.manifestURL.path))
     }
@@ -234,7 +234,7 @@ extension NotesReviewHardeningTests {
         defer { harness.cleanup() }
         let store = try #require(harness.writeHarness.store)
         let id = NotesWriteCoordinatorUnitTests.richNoteUUID
-        let bridge = harness.makeBridge(scopeRule: .init(level: "rw", accounts: ["work"]))
+        let bridge = harness.makeBridge()
         let output = harness.writeHarness.rootURL.appendingPathComponent("unique.pdf")
         try store.exec("""
         INSERT INTO ZICCLOUDSYNCINGOBJECT (Z_PK, Z_ENT, Z_OPT, ZIDENTIFIER, ZACCOUNT8, ZFOLDERTYPE, ZPARENT)

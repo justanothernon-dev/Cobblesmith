@@ -6,10 +6,10 @@ import SmithSQLite
 import Testing
 @testable import cobble
 
-@Suite("Semantic Index v2 Schema Upgrade, Scope Guards, and Empty-Window Pruning")
+@Suite("Semantic Index v2 Schema Upgrade and Empty-Window Pruning")
 struct SemanticIndexReviewFixTests {
-    @Test("Schema-2 DELETE index upgrades cleanly on owner sync/rebuild and refuses scoped sync reset")
-    func schemaTwoDeleteIndexUpgradesOnOwnerSyncAndRefusesScopedReset() async throws {
+    @Test("Schema-2 DELETE index upgrades cleanly on sync and rebuild")
+    func schemaTwoDeleteIndexUpgradesOnSyncAndRebuild() async throws {
         let dir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let indexURL = dir.appendingPathComponent("upgrade-v2.sqlite")
@@ -18,16 +18,6 @@ struct SemanticIndexReviewFixTests {
         try legacyDB.execute("CREATE TABLE index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
         try legacyDB.run("INSERT INTO index_meta (key, value) VALUES ('schema_version', '2')")
 
-        let rawToken = ScopeToken.generate()
-        let entry = ScopeEntry(
-            tokenSha256: ScopeToken.sha256Hex(rawToken),
-            createdAt: "2026-12-07T12:00:00Z",
-            domains: ["mail": ScopeDomainRule(level: "r", accounts: ["work"])]
-        )
-        let scopeDoc = ScopeFileDocument(scopes: ["mail-only": entry])
-        let registry = DomainRegistry(descriptors: [
-            DomainDescriptor(id: "mail", capabilityLevels: ["r"], requiresScopedAccounts: true)
-        ])
         let service = SemanticIndexSyncService(
             databaseURL: indexURL,
             fetchDocuments: { domain, account in
@@ -41,22 +31,16 @@ struct SemanticIndexReviewFixTests {
                 EmbeddedTextBatch(modelID: "model-v3", vectors: texts.map { _ in Self.axis(0) }, promptTokens: 2)
             }
         )
-        let scopedErr = await #expect(throws: SmithError.self) {
-            _ = try await service.sync(
-                requestedDomains: [.mail], scopeToken: rawToken, scopeDocument: scopeDoc, registry: registry
-            )
-        }
-        #expect(scopedErr?.code == "search_index_schema_mismatch")
 
         let upgraded = try await service.sync(requestedDomains: [.mail])
         #expect(upgraded.domainCounts == ["mail": 2])
-        let scopedStatus = try SemanticIndexDatabase.inspectStatus(
+        let filteredStatus = try SemanticIndexDatabase.inspectStatus(
             at: indexURL, now: Date(), staleAfterHours: 24,
             scope: [SemanticIndexScopeSlice(domain: .mail, accounts: ["work"])]
         )
-        #expect(scopedStatus.domainCounts == ["mail": 1])
-        #expect(scopedStatus.totalVectors == 1)
-        #expect(scopedStatus.syncedAt == nil)
+        #expect(filteredStatus.domainCounts == ["mail": 1])
+        #expect(filteredStatus.totalVectors == 1)
+        #expect(filteredStatus.syncedAt == nil)
         let rebuilt = try await service.sync(rebuildFirst: true)
         #expect(rebuilt.domainCounts == ["mail": 2])
     }

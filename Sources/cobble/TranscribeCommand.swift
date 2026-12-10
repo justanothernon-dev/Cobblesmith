@@ -1,6 +1,5 @@
 import ArgumentParser
 import CobblePhone
-import CobbleSchemas
 import CobbleVoiceMemos
 import Foundation
 import SmithCore
@@ -11,7 +10,7 @@ struct Transcribe: CobbleCommand {
         commandName: "transcribe",
         abstract: "Transcribe local media files, a Voice Memo, or a Voicemail on-device."
     )
-    static let defaultView: OutputView = SchemaDefaultViews.transcribe
+    static let defaultView: OutputView = .summary
 
     @Argument(help: "Local AMR, WAV, M4A, QTA, CAF, MP4, or MOV files.")
     var files: [String] = []
@@ -33,7 +32,9 @@ struct Transcribe: CobbleCommand {
     var route: CommandRoute {
         let local = (memo == nil && voicemail == nil)
             || (voicemail == nil && !engine.supports(diarize: contract.diarize))
-        var route = CommandRoute.host(rendered).runningLocally(when: local)
+        let domain = (voicemail != nil && memo == nil)
+            ? CobbleVoicemailDomain.descriptor : CobbleMemosDomain.descriptor
+        var route = CommandRoute.host(domain: domain, rendered).runningLocally(when: local)
         if let voicemail {
             route.callerHandoff = { call in try await transcribeVoicemail(id: voicemail, call: call) }
             return route

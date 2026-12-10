@@ -40,7 +40,7 @@ struct Messages: ParsableCommand {
         @Option(help: "ISO-8601 activity cutoff for incremental sync.") var since: String?
         @Option(help: "ISO-8601 slice window start for incremental sync.") var windowStart: String?
 
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobbleMessagesDomain.descriptor, rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,

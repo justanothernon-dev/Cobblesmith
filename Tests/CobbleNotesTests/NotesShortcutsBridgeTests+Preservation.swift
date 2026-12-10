@@ -28,12 +28,12 @@ struct NotesShortcutsPreservationAndPDFTests {
         }
     }
 
-    @Test("S-17b: append --markdown --section preserves rich objects, proves #shipped, and guards link scope")
-    func appendPreservesRichObjectsProvesHashtagAndGuardsLinkScope() async throws {
+    @Test("S-17b: append --markdown --section preserves rich objects, proves #shipped, and rejects missing link target")
+    func appendPreservesRichObjectsProvesHashtagAndRejectsMissingLinkTarget() async throws {
         let harness = try ShortcutsTestHarness(installValidManifest: true)
         defer { harness.cleanup() }
         let store = try #require(harness.writeHarness.store)
-        let bridge = harness.makeBridge(scopeRule: ScopeDomainRule(level: "rw", accounts: ["work"]))
+        let bridge = harness.makeBridge()
         let noteId = NotesWriteCoordinatorUnitTests.richNoteUUID
 
         harness.controller.onRun = { req, _, outURL, _ in
@@ -57,7 +57,7 @@ struct NotesShortcutsPreservationAndPDFTests {
 
         await expectNotesSmithError("not_found", exit: .notFound) {
             _ = try await bridge.addLink(
-                id: noteId, targetNoteId: ShortcutsTestHarness.personalNoteUUID, label: nil, ifRevision: nil
+                id: noteId, targetNoteId: "B9999999-0000-4000-8000-000000000099", label: nil, ifRevision: nil
             )
         }
     }

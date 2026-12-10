@@ -42,6 +42,8 @@ public enum SubprocessFailure: Error, Sendable, Equatable {
     case timedOut(executablePath: String, timeout: Duration)
     case launchFailed(executablePath: String, message: String)
     case signaled(executablePath: String, signal: Int32)
+    /// The child wrote more than `limit` bytes to stdout or stderr.
+    case outputLimitExceeded(executablePath: String, limit: Int)
 }
 
 /// Narrow seam for running bounded child processes without blocking indefinitely.
@@ -89,25 +91,5 @@ public enum SubprocessRunnerRegistry {
 
     public static func register(_ runner: any SubprocessRunner) {
         storage.withLock { $0 = runner }
-    }
-}
-
-public extension PermissionHostClient {
-    init(
-        paths: PermissionHostPaths = .default(),
-        buildCommit: String = SmithCore.buildCommit,
-        launchTimeout: Duration,
-        subprocessRunner: any SubprocessRunner,
-        appBundleURLOverride: URL? = nil
-    ) {
-        self.init(
-            paths: paths,
-            buildCommit: buildCommit,
-            stopDrainMilliseconds: 15_000,
-            spawner: nil,
-            launchTimeout: launchTimeout,
-            subprocessRunner: subprocessRunner,
-            appBundleURLOverride: appBundleURLOverride
-        )
     }
 }

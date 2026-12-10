@@ -18,7 +18,7 @@ extension PhotosCLI {
             abstract: "List named Persons and optionally unnamed Face Clusters."
         )
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobblePhotosDomain.descriptor, rendered) }
         @OptionGroup var selection: LibraryOption
         @Flag(help: "Count hidden assets.") var includeHidden = false
         @Flag(help: "Include unnamed Face Clusters and sort by asset count.") var includeUnnamed = false

@@ -26,7 +26,7 @@ extension CommandRoute {
         _ command: some CobbleCommand,
         _ execute: @escaping (RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, Item>
     ) -> CommandRoute {
-        .host { _, _, host in
+        .host(domain: CobbleRemindersDomain.descriptor) { _, _, host in
             try command.renderPage(execute(RemindersCLI.readService(host)))
         }
     }

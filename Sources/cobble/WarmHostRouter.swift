@@ -40,7 +40,6 @@ struct WarmHostRouter: Sendable {
             hasActiveBackgroundWork: {
                 descriptors.contains { $0.hostHooks.hasActiveBackgroundWork?(domainServices[$0.id]) == true }
             },
-            scopeResolver: { CommandScope.accessRequest($0.arguments) },
             oneShotHandler: oneShot,
             streamHandler: stream
         )

@@ -1,6 +1,7 @@
+import Darwin
 import SmithTestSupport
 import Foundation
-import SmithCore
+@testable import SmithCore
 import Testing
 import os
 
@@ -209,5 +210,64 @@ struct UnifiedHostLifecycleAcceptanceTests {
         #expect(warmStop.stdout.contains(#""stopped":true"#) && warmStop.stdout.contains(#""wasRunning":true"#))
         #expect(try await HostTestFixture.waitUntil(timeout: .seconds(5)) { !host.isRunning })
         #expect(host.terminationStatus == 0 && !FileManager.default.fileExists(atPath: paths.socketURL.path))
+    }
+
+    @Test("S-02: Idle expires under isListening probes, defers during handshake, and stop-host finishes fast")
+    func handshakeAccountingIdleExpiryAndImmediateStopHost() async throws {
+        let dir = try HostTestFixture.makeShortDir(prefix: "hsk")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 1. Repeated isListening() probes must NOT renew the idle deadline.
+        let pollPaths = HostTestFixture.paths(in: dir, prefix: "poll")
+        let pollCfg = dir.appendingPathComponent("poll-config.json")
+        try Data(#"{"hostIdleTimeout": "1s"}"#.utf8).write(to: pollCfg)
+        let pollServer = PermissionHostServer(
+            paths: pollPaths, configURL: pollCfg, buildCommit: "hsk-v1",
+            oneShotHandler: { _, _ in .init(exitCode: 0) }
+        )
+        try pollServer.start()
+        let pollClient = PermissionHostClient(paths: pollPaths, buildCommit: "hsk-v1")
+        let pollStart = ContinuousClock.now
+        var expired = false
+        while pollStart.duration(to: ContinuousClock.now) < .seconds(3) {
+            if (try? pollClient.isListening()) == false { expired = true; break }
+            try await Task.sleep(for: .milliseconds(120))
+        }
+        #expect(expired, "Host idle timer should expire despite isListening() probes")
+
+        // 2. An in-flight handshake prevents disposal when the idle timer fires, and disconnecting releases it.
+        let holdPaths = HostTestFixture.paths(in: dir, prefix: "hold")
+        let holdCfg = dir.appendingPathComponent("hold-config.json")
+        try Data(#"{"hostIdleTimeout": "1s"}"#.utf8).write(to: holdCfg)
+        let disposeState = RotationTracker()
+        let holdServer = PermissionHostServer(
+            paths: holdPaths, configURL: holdCfg, buildCommit: "hsk-v1",
+            onDispose: { disposeState.incrementDispose() },
+            oneShotHandler: { _, _ in .init(exitCode: 0) }
+        )
+        try holdServer.start()
+        let holdClient = PermissionHostClient(paths: holdPaths, buildCommit: "hsk-v1")
+        var peer: PermissionHostSocket? = try PermissionHostSocket.connected(to: holdPaths.socketURL)
+        try await Task.sleep(for: .milliseconds(1_250))
+        #expect(disposeState.disposeCount == 0, "Host must not dispose while handshake is in flight")
+        peer?.disconnect()
+        peer = nil
+        #expect(try await HostTestFixture.waitUntil(timeout: .seconds(3)) {
+            (try? holdClient.isListening()) == false
+        })
+        #expect(disposeState.disposeCount == 1)
+
+        // 3. Idle stop-host returns immediately without waiting on itself.
+        let stopPaths = HostTestFixture.paths(in: dir, prefix: "stp")
+        let stopServer = PermissionHostServer(
+            paths: stopPaths, buildCommit: "hsk-v1", stopDrainMilliseconds: 5_000,
+            oneShotHandler: { _, _ in .init(exitCode: 0) }
+        )
+        try stopServer.start()
+        let stopClient = PermissionHostClient(paths: stopPaths, buildCommit: "hsk-v1", stopDrainMilliseconds: 5_000)
+        let stopStart = ContinuousClock.now
+        let stopped = try await stopClient.stopHostAsync()
+        #expect(stopped.stopped && stopped.wasRunning)
+        #expect(stopStart.duration(to: ContinuousClock.now) < .seconds(2))
     }
 }

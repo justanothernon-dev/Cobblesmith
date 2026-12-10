@@ -18,12 +18,7 @@ extension CalendarService {
             availability: request.availability, alarms: try request.alarms.map(CalendarAlarm.init(duration:)),
             recurrence: try recurrence(for: request, start: range.start)
         )
-        if request.dryRun { return writeReceipt("create", record: draft, dryRun: true) }
-        let saved = try store.createEvent(CalendarStoreCreateInput(
-            title: draft.title, startDate: draft.startDate, endDate: draft.endDate, allDay: draft.allDay,
-            calendarId: draft.calendarId, location: draft.location, notes: draft.notes, url: draft.url,
-            availability: draft.availability, alarms: draft.alarms, recurrence: draft.recurrence
-        ))
+        let saved = try store.apply(CalendarMutationPlan(operation: .create, draft: draft))
         let verified = try readBack(saved, expecting: draft, action: "create")
         return writeReceipt("create", record: verified)
     }
@@ -61,17 +56,9 @@ extension CalendarService {
         if request.clearAlarms || !request.alarms.isEmpty {
             draft.alarms = try request.alarms.map(CalendarAlarm.init(duration:))
         }
-        if request.dryRun {
-            return writeReceipt("update", record: draft, before: existing, span: request.span, dryRun: true)
-        }
-        let input = CalendarStoreUpdateInput(
-            target: existing, span: request.span, title: draft.title, startDate: draft.startDate,
-            endDate: draft.endDate, allDay: draft.allDay, calendarId: draft.calendarId,
-            location: draft.location, notes: draft.notes, url: draft.url, availability: draft.availability,
-            alarms: draft.alarms
-        )
+        let plan = CalendarMutationPlan(operation: .update(target: existing, span: request.span), draft: draft)
         // Saving an unchanged recurring Event can detach it or split its series.
-        let saved = draft == existing ? existing : try store.updateEvent(input)
+        let saved = draft == existing ? existing : try store.apply(plan)
         let verified = try readBack(saved, expecting: draft, before: existing, action: "update")
         return writeReceipt("update", record: verified, before: existing, span: request.span)
     }
@@ -81,18 +68,16 @@ extension CalendarService {
         let resolver = OccurrenceResolver(store: store)
         let existing = try resolver.resolve(request.id)
         _ = try writableCalendar(for: existing, in: store.fetchCalendars())
-        if !request.dryRun {
-            try store.deleteEvent(existing, span: request.span)
-            do {
-                guard try store.fetchCalendars().contains(where: { $0.id == existing.calendarId }),
-                      try resolver.find(OccurrenceResolver.id(for: existing)) == nil else {
-                    throw unverifiedCalendarWrite("delete")
-                }
-            } catch {
+        try store.deleteEvent(existing, span: request.span)
+        do {
+            guard try store.fetchCalendars().contains(where: { $0.id == existing.calendarId }),
+                  try resolver.find(OccurrenceResolver.id(for: existing)) == nil else {
                 throw unverifiedCalendarWrite("delete")
             }
+        } catch {
+            throw unverifiedCalendarWrite("delete")
         }
-        return writeReceipt("delete", record: existing, before: existing, span: request.span, dryRun: request.dryRun)
+        return writeReceipt("delete", record: existing, before: existing, span: request.span)
     }
 
     private func readBack(
@@ -101,7 +86,14 @@ extension CalendarService {
     ) throws -> CalendarEventRecord {
         do {
             let persisted = try OccurrenceResolver(store: store).resolve(OccurrenceResolver.id(for: saved))
-            let requested = Set(changes(from: before, to: draft).map(\.field))
+            var requested = Set(changes(from: before, to: draft).map(\.field))
+            // A new series is checked as a typed rule below, which also covers the interval.
+            if before == nil {
+                requested.subtract(["repeat", "repeatUntil", "repeatCount"])
+                if let rule = draft.recurrence, !matches(persisted.recurrence, rule) {
+                    throw unverifiedCalendarWrite(action)
+                }
+            }
             let mismatches = changes(from: draft, to: persisted)
             guard persisted.calendarId == draft.calendarId,
                   !mismatches.contains(where: { requested.contains($0.field) }) else {
@@ -111,6 +103,14 @@ extension CalendarService {
         } catch {
             throw unverifiedCalendarWrite(action)
         }
+    }
+
+    private func matches(_ persisted: CalendarRecurrence?, _ requested: CalendarRecurrence) -> Bool {
+        guard let persisted else { return false }
+        return persisted.frequency == requested.frequency
+            && persisted.interval == requested.interval
+            && persisted.endDate.map(normalizedRepeatUntilDay) == requested.endDate.map(normalizedRepeatUntilDay)
+            && persisted.occurrenceCount == requested.occurrenceCount
     }
 
     private func destination(title: String?, source: String?, inventory: [CalendarInfo]) throws -> CalendarInfo {

@@ -26,7 +26,7 @@ public struct SQLiteChatStore: Sendable {
             .appendingPathComponent("chat.db", isDirectory: false)
     }
 
-    /// Runs all queries in one snapshot. Busy locks can replay the closure on a fresh connection.
+    /// Runs all queries in one snapshot. Setup retries busy locks before running the closure at most once.
     func withReadOnlyDatabase<T>(_ body: (SmithSQLiteConnection) throws -> T) throws -> T {
         do {
             return try SmithSQLiteDatabase.withSnapshot(at: databaseURL.path, policy: Self.readPolicy, body)

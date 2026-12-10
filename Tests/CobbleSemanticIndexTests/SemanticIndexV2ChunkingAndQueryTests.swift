@@ -299,9 +299,10 @@ extension SemanticIndexV2ChunkingAndQueryTests {
         #expect(!FileManager.default.fileExists(atPath: repoRoot.appendingPathComponent(".claude/skills/search").path))
 
         let skillText = try String(contentsOf: skillURL, encoding: .utf8)
-        for required in ["name: search", "cobble search", "cobble classify", "Semantic Index", "Scope Token"] {
+        for required in ["name: search", "cobble search", "cobble classify", "Semantic Index"] {
             #expect(skillText.contains(required), "Missing \(required) in skills/search/SKILL.md")
         }
+        #expect(!skillText.contains("Scope Token"))
         let agentsText = try String(contentsOf: repoRoot.appendingPathComponent("AGENTS.md"), encoding: .utf8)
         #expect(agentsText.contains("skills/search/"))
         for domainSkill in ["mail", "texting", "calendar", "reminders", "contacts", "photos", "transcribe"] {

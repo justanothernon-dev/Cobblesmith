@@ -27,7 +27,7 @@ struct MailShippedSkillAndDocsAcceptanceTests {
         let requiredMentions = [
             "cobble mail", "accounts", "mailboxes", "search", "threads", "drafts", "get", "read",
             "attachments save", "index sync", "--wrap-untrusted", "--account", "--all-accounts",
-            "mail:r", "--direct", "bodyDownloaded", "bodyState", "indexFreshness",
+            "--direct", "bodyDownloaded", "bodyState", "indexFreshness",
             "mail_index_not_ready", "skills/texting", "provider-native mail connector"
         ]
         for term in requiredMentions {
@@ -112,8 +112,7 @@ struct MailShippedSkillAndDocsAcceptanceTests {
         var urls: [URL] = [
             repoRoot.appendingPathComponent("skills/mail/SKILL.md"),
             repoRoot.appendingPathComponent("docs/adr/0011-split-mail-between-sqlite-reads-and-mail-app-writes.md"),
-            repoRoot.appendingPathComponent("Sources/cobble/MailCommand.swift"),
-            repoRoot.appendingPathComponent("Sources/CobbleSchemas/SchemaDescriptorsMail.swift")
+            repoRoot.appendingPathComponent("Sources/cobble/MailCommand.swift")
         ]
         for folder in ["Sources/CobbleMail", "Tests/CobbleMailTests"] {
             let dir = repoRoot.appendingPathComponent(folder, isDirectory: true)

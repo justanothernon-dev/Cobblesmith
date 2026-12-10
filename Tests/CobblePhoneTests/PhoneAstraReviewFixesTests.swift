@@ -170,8 +170,8 @@ struct PhoneAstraReviewFixesTests {
         try await verifyCancelledStageCleansUpAndInvalidIDPrecedesML(binary: binary, store: store, goodID: goodID)
     }
 
-    @Test("StagedVoicemail JSON conforms to voicemail.stage schema and skill forbids dropping filters")
-    func stageReceiptSchemaAndSkillFilterRule() async throws {
+    @Test("StagedVoicemail JSON encodes expected fields and skill forbids dropping filters")
+    func stageReceiptAndSkillFilterRule() throws {
         let staged = StagedVoicemail(
             id: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB",
             stagedPath: "/tmp/cobble-voicemail-stage-1/A1B2C3D4-E5F6-4789-ABCD-0123456789AB.amr",
@@ -179,11 +179,11 @@ struct PhoneAstraReviewFixesTests {
             fileType: "amr",
             mimeType: "audio/amr"
         )
-        let json = try #require(
-            String(bytes: try SmithRenderer.renderList(SmithPage(results: [staged])).stdout, encoding: .utf8)
-        )
-        let violations = try await JSONSchemaChecker.violations(response: json, command: ["voicemail", "stage"])
-        #expect(violations.isEmpty, Comment(rawValue: "Stage schema violations: \(violations)"))
+        let data = try SmithRenderer.renderList(SmithPage(results: [staged])).stdout
+        let root = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let first = try #require((root["results"] as? [[String: Any]])?.first)
+        #expect(first["id"] as? String == staged.id && first["fileType"] as? String == "amr")
+        #expect(first["mimeType"] as? String == "audio/amr")
 
         let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()

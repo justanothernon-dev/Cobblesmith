@@ -26,7 +26,7 @@ struct OrphanReclamationCoreTests {
 
     private static func registry(reporting pids: [Int32]) -> DomainRegistry {
         DomainRegistry(descriptors: [
-            DomainDescriptor(id: "mock_notes", inspectDiagnostics: { _, _ in
+            DomainDescriptor(id: "mock_notes", inspectDiagnostics: { _, _, _ in
                 let steps = pids.isEmpty ? [] : ["Run cobble stop-host to reclaim PID \(pids[0])."]
                 return [DomainDoctorDiagnostic(key: "mockOrphans", payload: try? JSONEncoder().encode(pids),
                                                remediations: steps)]

@@ -14,7 +14,7 @@ struct NotesExportPDF: CobbleCommand {
     @Flag(help: "Replace an existing file.") var overwrite = false
     var route: CommandRoute {
         let context = NotesWriteContext(operation: "export-pdf", targetId: id)
-        return .notesLaneWrite(context, scopeLevel: "r") { _, environment, host in
+        return .notesLaneWrite(context) { _, environment, host in
             let resolved = try notesShortcutsBridge(host, environment)
             return try await renderPage(resolved.bridge.exportPDF(
                 id: id, outputPath: WarmHostInvocation.resolvePath(out, host: resolved.host), overwrite: overwrite
@@ -26,18 +26,15 @@ struct NotesExportPDF: CobbleCommand {
 extension CommandRoute {
     /// A `cobble notes shortcuts` verb, answered inside the Permission Host as a flat singleton.
     fileprivate static func notesShortcuts(
-        scopeLevel: String, serialized: Bool,
+        serialized: Bool,
         _ body: @escaping (NotesShortcutsBridge, WarmHostInvocation) async throws -> PermissionHostOneShotResult
     ) -> CommandRoute {
         let descriptor = CobbleNotesDomain.descriptor
-        var route = CommandRoute.host { _, environment, host in
+        var route = CommandRoute.host(domain: descriptor) { _, environment, host in
             let resolved = try notesShortcutsBridge(host, environment)
             return try await body(resolved.bridge, resolved.host)
         }
-        route.scopeLevel = scopeLevel
         route.lane = { _ in serialized ? .writeLane(of: descriptor) : .concurrent }
-        route.allowsAccountScopedEnumeration = true
-        route.delegatesAccountScopeToDomain = true
         return route
     }
 }
@@ -51,7 +48,7 @@ struct NotesShortcuts: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Report the helper Shortcut and Notes actions.")
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute {
-            .notesShortcuts(scopeLevel: "r", serialized: false) { bridge, _ in
+            .notesShortcuts(serialized: false) { bridge, _ in
                 try SmithRenderer.renderSingleton(await bridge.status())
             }
         }
@@ -59,12 +56,12 @@ struct NotesShortcuts: ParsableCommand {
 
     struct Install: CobbleCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Sign and import the helper Shortcut; needs an interactive terminal and no Scope Token.")
+            abstract: "Sign and import the helper Shortcut; needs an interactive terminal.")
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute {
-            .notesShortcuts(scopeLevel: "rw", serialized: false) { bridge, host in
+            .notesShortcuts(serialized: false) { bridge, host in
                 try SmithRenderer.renderSingleton(await bridge.install(
-                    callerInteractiveTTY: host.context.callerInteractiveTTY, scopeRule: host.context.scopeRule
+                    callerInteractiveTTY: host.context.callerInteractiveTTY
                 ))
             }
         }
@@ -72,11 +69,11 @@ struct NotesShortcuts: ParsableCommand {
 
     struct Uninstall: CobbleCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Forget the helper Shortcut; needs no Scope Token.")
+            abstract: "Forget the helper Shortcut.")
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute {
-            .notesShortcuts(scopeLevel: "rw", serialized: true) { bridge, host in
-                try SmithRenderer.renderSingleton(await bridge.uninstall(scopeRule: host.context.scopeRule))
+            .notesShortcuts(serialized: true) { bridge, _ in
+                try SmithRenderer.renderSingleton(await bridge.uninstall())
             }
         }
     }

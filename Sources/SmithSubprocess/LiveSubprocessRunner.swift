@@ -44,28 +44,19 @@ public struct LiveSubprocessRunner: SubprocessRunner {
             for (key, value) in overrides { keyed[Environment.Key(stringLiteral: key)] = value }
             environment = environment.updating(keyed)
         }
-        let execution: ExecutionResult<Void, BytesOutput, BytesOutput>
+        let execution: ExecutionResult<Void, DataOutput, DataOutput>
         do {
             if let stdinData = invocation.stdinData {
-                execution = try await Subprocess.run(
-                    .path(FilePath(invocation.executablePath)),
-                    arguments: Arguments(invocation.arguments),
-                    environment: environment,
-                    input: .data(stdinData),
-                    output: .bytes(limit: Self.outputLimit),
-                    error: .bytes(limit: Self.outputLimit)
-                )
+                execution = try await launch(invocation, environment: environment, input: .data(stdinData))
             } else {
-                execution = try await Subprocess.run(
-                    .path(FilePath(invocation.executablePath)),
-                    arguments: Arguments(invocation.arguments),
-                    environment: environment,
-                    output: .bytes(limit: Self.outputLimit),
-                    error: .bytes(limit: Self.outputLimit)
-                )
+                execution = try await launch(invocation, environment: environment, input: .none)
             }
         } catch is CancellationError {
             throw CancellationError()
+        } catch let error as SubprocessError where error.code == .outputLimitExceeded {
+            throw SubprocessFailure.outputLimitExceeded(
+                executablePath: invocation.executablePath, limit: Self.outputLimit
+            )
         } catch {
             throw SubprocessFailure.launchFailed(executablePath: invocation.executablePath, message: "\(error)")
         }
@@ -73,11 +64,26 @@ public struct LiveSubprocessRunner: SubprocessRunner {
         case let .exited(code):
             return SubprocessResult(
                 exitCode: code,
-                stdout: Data(execution.standardOutput),
-                stderr: Data(execution.standardError)
+                stdout: execution.standardOutput,
+                stderr: execution.standardError
             )
         case let .signaled(signal):
             throw SubprocessFailure.signaled(executablePath: invocation.executablePath, signal: signal)
         }
+    }
+
+    private func launch<Input: InputProtocol>(
+        _ invocation: SubprocessInvocation,
+        environment: Environment,
+        input: Input
+    ) async throws -> ExecutionResult<Void, DataOutput, DataOutput> {
+        try await Subprocess.run(
+            .path(FilePath(invocation.executablePath)),
+            arguments: Arguments(invocation.arguments),
+            environment: environment,
+            input: input,
+            output: .data(limit: Self.outputLimit),
+            error: .data(limit: Self.outputLimit)
+        )
     }
 }

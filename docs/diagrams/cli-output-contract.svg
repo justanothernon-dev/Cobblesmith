@@ -109,8 +109,8 @@
   <text x="48" y="193" class="mono">Bool? vs Bool</text>
   <text x="48" y="211" class="sub">No global tree compaction</text>
   <rect x="38" y="240" width="172" height="42" class="pill" />
-  <text x="48" y="258" class="mono">cobble schema [--view]</text>
-  <text x="48" y="274" class="sub">Draft 2020-12 contract</text>
+  <text x="48" y="258" class="mono">--help &amp; Shipped Skills</text>
+  <text x="48" y="274" class="sub">Self-describing CLI surface</text>
 
   <path d="M 226 170 L 268 170" class="lane-in" marker-end="url(#arr-in)" />
 

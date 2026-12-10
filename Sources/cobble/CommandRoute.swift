@@ -26,6 +26,8 @@ protocol CobbleCommand: ParsableCommand {
 
 /// Implemented by long-running streaming subcommands such as `cobble messages watch`.
 protocol CobbleStreamingCommand: CobbleCommand {
+    var domain: DomainDescriptor? { get }
+
     func runStreaming(
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment,
@@ -63,26 +65,17 @@ struct CallerHandoff {
         -> PermissionHostOneShotResult
 }
 
-/// How one command reaches its domain: where it may run, the Scope rung and Write Lane it needs, and its body.
+/// How one command reaches its domain: where it may run, the Write Lane it needs, and its body.
 /// The body receives the host invocation inside the Permission Host and `nil` in the caller's own process.
 struct CommandRoute {
     typealias Lane = PermissionHostWireRequest.Lane
     typealias Body = (DoctorExecutionMode, any SystemEnvironment, WarmHostInvocation?) async throws
         -> PermissionHostOneShotResult
 
+    var domain: DomainDescriptor?
     var requirement: CommandPermissionRequirement = .requiresPermissionHost(.oneShot)
-    /// The rung on the domain's capability ladder; `nil` derives `r` or `rw` from the lane.
-    var scopeLevel: String?
     /// The lane this run takes, given the config that supplies its defaults.
     var lane: (SmithConfig) -> Lane = { _ in .concurrent }
-    /// The account an account-scoped domain is asked for, when the command resolves one itself.
-    var scopeAccount: String?
-    var allowsAccountScopedEnumeration = false
-    /// When true, the domain service normalizes account aliases and raw identifiers against `ScopeDomainRule`.
-    var delegatesAccountScopeToDomain = false
-    /// The command belongs to no single registered domain and intersects the caller's Scope Token with its
-    /// own domains and accounts, so the caller-side check lets it through.
-    var enforcesScopeItself = false
     /// Replaces the plain forward to the Permission Host when the caller must validate first or recover a
     /// lost receipt. Such a command renders its own failures, so the host reports them unrendered.
     var callerHandoff: ((CallerHandoff) async throws -> PermissionHostOneShotResult)?
@@ -92,20 +85,27 @@ struct CommandRoute {
     var isHostServed: Bool { requirement != .zeroPermission || callerHandoff != nil }
 
     /// Served by the Permission Host; runs in the caller's process only under `--direct`.
-    static func host(_ body: @escaping Body) -> CommandRoute {
-        CommandRoute(body: body)
+    static func host(domain: DomainDescriptor? = nil, _ body: @escaping Body) -> CommandRoute {
+        CommandRoute(domain: domain, body: body)
     }
 
     /// Runs in the caller's own process and never reaches the Permission Host.
     static func local(
+        domain: DomainDescriptor? = nil,
         _ body: @escaping (DoctorExecutionMode, any SystemEnvironment) async throws -> PermissionHostOneShotResult
     ) -> CommandRoute {
-        CommandRoute(requirement: .zeroPermission) { mode, environment, _ in try await body(mode, environment) }
+        CommandRoute(domain: domain, requirement: .zeroPermission) { mode, environment, _ in
+            try await body(mode, environment)
+        }
     }
 
     /// A domain write: a dry run stays concurrent, a real write queues on the domain's Write Lane.
     static func write(to descriptor: DomainDescriptor, dryRun: Bool, _ body: @escaping Body) -> CommandRoute {
-        CommandRoute(scopeLevel: "rw", lane: { _ in dryRun ? .concurrent : .writeLane(of: descriptor) }, body: body)
+        CommandRoute(
+            domain: descriptor,
+            lane: { _ in dryRun ? .concurrent : .writeLane(of: descriptor) },
+            body: body
+        )
     }
 
     /// Keeps the command in the caller's process when it can answer without the host's grants.
@@ -133,9 +133,11 @@ extension CobbleCommand {
 }
 
 extension CobbleStreamingCommand {
+    var domain: DomainDescriptor? { nil }
+
     /// Streams from the Permission Host; in the caller's own process it writes each line to stdout.
     var route: CommandRoute {
-        CommandRoute(requirement: .requiresPermissionHost(.streaming)) { mode, environment, _ in
+        CommandRoute(domain: domain, requirement: .requiresPermissionHost(.streaming)) { mode, environment, _ in
             let code = try runStreaming(executionMode: mode, environment: environment) { line in
                 FileHandle.standardOutput.write(Data((line + "\n").utf8))
             }

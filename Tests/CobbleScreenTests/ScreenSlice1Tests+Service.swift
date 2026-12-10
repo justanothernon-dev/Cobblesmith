@@ -7,68 +7,44 @@ import SmithVision
 import Testing
 
 extension ScreenSlice1Tests {
-    @Test("S-02 default owner and unfiltered token can see both Apple and third-party windows")
+    @Test("S-02 default access sees both Apple and third-party windows")
     func defaultAccessIncludesAppleAndThirdParty() async throws {
         let backend = Self.fixtureBackend()
         let service = ScreenService(backend: backend)
-        for scope in [Self.owner, Self.scope(accounts: nil)] {
-            let page = try await service.listWindows(
-                appFilter: nil, includeOffscreen: false, limit: 20, view: .summary,
-                config: .default, scope: scope
-            )
-            #expect(Set(page.results.map(\.windowId)) == [17, 29, 31])
-        }
+        let page = try await service.listWindows(
+            appFilter: nil, includeOffscreen: false, limit: 20, view: .summary, config: .default
+        )
+        #expect(Set(page.results.map(\.windowId)) == [17, 29, 31])
     }
 
-    @Test("S-02 still capture can publish Apple and third-party windows for owner and unfiltered token")
+    @Test("S-02 still capture publishes Apple and third-party windows")
     func defaultAccessAllowsCapture() async throws {
         let backend = Self.fixtureBackend()
         let service = ScreenService(backend: backend)
         try await Self.withDirectory { directory in
-            for (label, scope) in [("owner", Self.owner), ("token", Self.scope(accounts: nil))] {
-                for id: UInt32 in [17, 29] {
-                    let name = "\(label)-\(id).jpg"
-                    let receipt = try await Self.capture(service, id: id, in: directory, name: name, scope: scope)
-                    #expect(receipt.windowId == id)
-                    #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path))
-                }
+            for id: UInt32 in [17, 29] {
+                let name = "capture-\(id).jpg"
+                let receipt = try await Self.capture(service, id: id, in: directory, name: name)
+                #expect(receipt.windowId == id)
+                #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path))
             }
         }
-        #expect(await backend.captureRequests.count == 4)
+        #expect(await backend.captureRequests.count == 2)
     }
 
-    @Test("S-02 excluded app stays hidden even when explicitly allowed by a token")
-    func excludedAppOverridesToken() async throws {
+    @Test("S-02 excluded app stays hidden from windows list and capture")
+    func excludedAppStaysHidden() async throws {
         let backend = Self.fixtureBackend()
         let service = ScreenService(backend: backend)
         let config = CobbleScreenConfig(excludeApps: ["ORG.EXAMPLE.DEMO"])
-        let scope = Self.scope(accounts: ["org.example.demo"])
         let page = try await service.listWindows(
-            appFilter: nil, includeOffscreen: true, limit: 20, view: .summary, config: config, scope: scope
+            appFilter: nil, includeOffscreen: true, limit: 20, view: .summary, config: config
         )
-        #expect(page.results.isEmpty)
+        #expect(!page.results.contains { $0.windowId == 29 })
+        #expect(page.results.contains { $0.windowId == 17 })
         try await Self.withDirectory { directory in
             await Self.expectError("window_not_found", exit: 3) {
-                _ = try await Self.capture(service, id: 29, in: directory, config: config, scope: scope)
-            }
-        }
-        #expect(await backend.captureRequests.isEmpty)
-    }
-
-    @Test("S-03 token bundle allowlist excludes unknown bundles and other apps")
-    func tokenWithAllowlistOnlySeesNamedApps() async throws {
-        let backend = Self.fixtureBackend()
-        let service = ScreenService(backend: backend)
-        let scope = Self.scope(accounts: ["COM.APPLE.SAFARI"])
-        let page = try await service.listWindows(
-            appFilter: nil, includeOffscreen: true, limit: 20, view: .summary, config: .default, scope: scope
-        )
-        #expect(Set(page.results.map(\.windowId)) == [17])
-        try await Self.withDirectory { directory in
-            for id: UInt32 in [29, 31] {
-                await Self.expectError("window_not_found", exit: 3) {
-                    _ = try await Self.capture(service, id: id, in: directory, scope: scope)
-                }
+                _ = try await Self.capture(service, id: 29, in: directory, config: config)
             }
         }
         #expect(await backend.captureRequests.isEmpty)
@@ -91,12 +67,12 @@ extension ScreenSlice1Tests {
         let service = ScreenService(backend: Self.fixtureBackend())
         let onScreen = try await service.listWindows(
             appFilter: "Archive", includeOffscreen: false, limit: 20, view: .summary,
-            config: .default, scope: Self.owner
+            config: .default
         )
         #expect(onScreen.results.isEmpty)
         let offscreen = try await service.listWindows(
             appFilter: "Archive", includeOffscreen: true, limit: 1, view: .full,
-            config: .default, scope: Self.owner
+            config: .default
         )
         #expect(offscreen.results.count == 1)
         let id = try #require(offscreen.results.first?.windowId)
@@ -104,7 +80,7 @@ extension ScreenSlice1Tests {
         #expect(offscreen.results.first?.windowLayer == 0)
         let limited = try await service.listWindows(
             appFilter: nil, includeOffscreen: true, limit: 1, view: .summary,
-            config: .default, scope: Self.owner
+            config: .default
         )
         #expect(limited.results.count == 1)
         #expect(limited.results.first?.windowLayer == nil)
@@ -174,7 +150,7 @@ extension ScreenSlice1Tests {
         do {
             _ = try await service.listWindows(
                 appFilter: nil, includeOffscreen: false, limit: 20, view: .summary,
-                config: .default, scope: Self.owner
+                config: .default
             )
             Issue.record("Expected screen_consent_required")
         } catch let error as SmithError {
@@ -238,16 +214,10 @@ extension ScreenSlice1Tests {
         NativeErrorCase(nativeCode: -9999, code: "capture_failed", exitCode: 5, retrySafe: true)
     ]
 
-    private static let owner = ScreenScopeContext(scopeRule: nil, ownerTokenDigest: nil)
-
-    private static func scope(accounts: [String]?) -> ScreenScopeContext {
-        ScreenScopeContext(scopeRule: ScopeDomainRule(level: "r", accounts: accounts), ownerTokenDigest: nil)
-    }
-
     private static func capture(
         _ service: ScreenService, id: UInt32, in directory: URL, name: String = "fixture.jpg",
         crop: ScreenRect? = nil, extract: Bool = false, wrap: Bool = false,
-        config: CobbleScreenConfig = .default, scope: ScreenScopeContext = owner
+        config: CobbleScreenConfig = .default
     ) async throws -> ScreenCaptureReceipt {
         let options = ScreenCaptureRenderOptions(
             maxDimension: 256, crop: crop, showCursor: false, includeShadows: false, includeChildWindows: false
@@ -255,7 +225,7 @@ extension ScreenSlice1Tests {
         let page = try await service.captureWindow(
             windowId: id, outPath: directory.appendingPathComponent(name).path, format: .jpeg,
             options: options, extractDocument: extract, wrapUntrusted: wrap, overwrite: false,
-            view: .summary, config: config, scope: scope
+            view: .summary, config: config
         )
         return try #require(page.results.first)
     }

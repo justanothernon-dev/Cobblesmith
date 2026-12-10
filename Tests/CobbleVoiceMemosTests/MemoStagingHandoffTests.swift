@@ -17,7 +17,6 @@ struct MemoStagingHandoffTests {
             #expect(run.exitCode == 0, "Expected exit 0, got \(run.exitCode): \(run.stdout) \(run.stderr)")
             #expect(run.stdout.contains(#""memoId":"42""#))
             #expect(fixture.hostRequests == [["memos", "stage", "--", "42"]])
-            #expect(try await JSONSchemaChecker.violations(response: run.stdout, command: ["transcribe"]).isEmpty)
 
             let forwarded = try fixture.forwardedArguments()
             #expect(forwarded.first == "transcribe")

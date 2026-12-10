@@ -20,10 +20,6 @@ _Avoid_: Wrapper app, daemon, Write host
 An independent, per-domain serial execution queue inside the **Permission Host** that orders writes for one Apple app domain without blocking reads, watches, or writes to other Apple apps.
 _Avoid_: Global write lock, mutex, write host
 
-**Scope Token**:
-An opaque `cbl_`-prefixed credential passed in `COBBLE_SCOPE_TOKEN` whose SHA-256 digest in `~/.config/cobble/scopes.json` (`0600`) restricts an agent or session to declared domains, capability levels, and optional accounts.
-_Avoid_: API key, bearer token, session cookie
-
 **Shipped Skill**:
 An agent skill that this repository distributes with `cobble`, kept in `skills/` and installed beside the **Permission Host** so it always matches the installed binary. Opening this repository does not load it as a project skill.
 _Avoid_: Project skill, bundled skill
@@ -195,12 +191,12 @@ The opt-in loopback service inside `cobble-ml` that macOS starts on demand for e
 _Avoid_: **Permission Host**, model server, daemon, embedding server
 
 **Semantic Index**:
-The local store that `cobble` keeps of vectors, canonical keys, and metadata for meaning-based search across domains, holding no **Email** or **Message** body text. Readable results are fetched live through the **Permission Host** under the caller's **Scope Token**. `cobble search --rerank` can reorder them by a local model's `rerankScore`, which is never stored.
+The local store that `cobble` keeps of vectors, canonical keys, and metadata for meaning-based search across domains, holding no **Email** or **Message** body text. Readable results are fetched live through the **Permission Host**. `cobble search --rerank` can reorder them by a local model's `rerankScore`, which is never stored.
 _Avoid_: Vector database, search cache, body index, embeddings store
 
 **Label Score**:
 A read-only number saying how strongly one **Media Asset** matches one text label, produced by a local model for the caller to act on. It changes nothing in the **Photo Library** and grants no access by itself.
-_Avoid_: Tag, classification, keyword, **Scope Token**, confidence
+_Avoid_: Tag, classification, keyword, confidence
 
 ## Notes
 
@@ -259,7 +255,7 @@ A calculated walking, driving, or cycling itinerary between an explicit `--origi
 _Avoid_: Path, trip, route
 
 **Transit Itinerary**:
-A door-to-door public transit journey combining walking steps and scheduled transit legs (line, headsign, departure and arrival stops, times, and stop count), computed by opt-in Google Routes API v2 under `maps:paid`.
+A door-to-door public transit journey combining walking steps and scheduled transit legs (line, headsign, departure and arrival stops, times, and stop count), computed by opt-in Google Routes API v2.
 _Avoid_: Transit path, schedule
 
 **Transit Feed**:

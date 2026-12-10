@@ -149,7 +149,7 @@ public struct LiveSystemEnvironment: SystemEnvironment {
         )
     }
 
-    package static func phoneNumberMetadataReady(in bundle: Bundle) -> Bool {
+    public static func phoneNumberMetadataBundle(in bundle: Bundle = .main) -> Bundle? {
         let bundleName = "PhoneNumberKit_PhoneNumberKit.bundle"
         let roots = [
             bundle.resourceURL,
@@ -157,7 +157,6 @@ public struct LiveSystemEnvironment: SystemEnvironment {
             bundle.executableURL?.deletingLastPathComponent(),
             bundle.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent()
         ]
-        var foundValidJSON = false
         for root in roots.compactMap({ $0 }) {
             let resourceURL = root.appendingPathComponent(bundleName, isDirectory: true)
             guard let resourceBundle = Bundle(url: resourceURL),
@@ -167,10 +166,15 @@ public struct LiveSystemEnvironment: SystemEnvironment {
                   (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
                 continue
             }
-            foundValidJSON = true
-            break
+            return resourceBundle
         }
-        guard foundValidJSON else { return false }
+        return nil
+    }
+
+    package static func phoneNumberMetadataReady(in bundle: Bundle) -> Bool {
+        guard phoneNumberMetadataBundle(in: bundle) != nil else {
+            return false
+        }
         if let probe = PhoneNumberMetadataProbeRegistry.probe {
             return probe(bundle)
         }

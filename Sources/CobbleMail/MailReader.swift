@@ -31,7 +31,6 @@ public enum MailOperation: Equatable, Sendable {
 
 public struct MailReader {
     let config: SmithConfig
-    let rule: ScopeDomainRule?
     let contacts: MailContacts
     public var now: @Sendable () -> Date = Date.init
     var bodyIndex = MailBodyIndex.live()
@@ -39,12 +38,10 @@ public struct MailReader {
 
     public init(
         config: SmithConfig,
-        rule: ScopeDomainRule?,
         resolver: ContactResolver,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.config = config
-        self.rule = rule
         contacts = MailContacts(resolver: resolver)
         self.now = now
     }
@@ -58,7 +55,7 @@ public struct MailReader {
         let query = try operation.searchArguments.map { try MailSearchQuery(arguments: $0) } ?? MailSearchQuery()
         let requested = [account].compactMap { $0 } + query.accounts
         let (accounts, index) = try MailAccounts.resolve(
-            config: config, rule: rule,
+            config: config,
             selection: .init(requested: requested, all: allAccounts, listing: operation == .accounts),
             locate: locate
         )

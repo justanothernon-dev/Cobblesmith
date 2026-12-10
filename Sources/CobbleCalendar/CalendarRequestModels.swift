@@ -47,7 +47,6 @@ public struct CalendarCreateRequest: Sendable, Equatable {
     public let repeatUntil: String?
     public let repeatCount: Int?
     public let attendees: [String]
-    public let dryRun: Bool
 
     public init(
         title: String,
@@ -64,8 +63,7 @@ public struct CalendarCreateRequest: Sendable, Equatable {
         repeatFrequency: CalendarRecurrenceFrequency? = nil,
         repeatUntil: String? = nil,
         repeatCount: Int? = nil,
-        attendees: [String] = [],
-        dryRun: Bool = false
+        attendees: [String] = []
     ) {
         self.title = title
         self.start = start
@@ -82,7 +80,6 @@ public struct CalendarCreateRequest: Sendable, Equatable {
         self.repeatUntil = repeatUntil
         self.repeatCount = repeatCount
         self.attendees = attendees
-        self.dryRun = dryRun
     }
 }
 
@@ -103,7 +100,6 @@ public struct CalendarUpdateRequest: Sendable, Equatable {
     public let alarms: [String]
     public let clearAlarms: Bool
     public let attendees: [String]
-    public let dryRun: Bool
 
     public init(
         id: String,
@@ -120,8 +116,7 @@ public struct CalendarUpdateRequest: Sendable, Equatable {
         availability: CalendarAvailability? = nil,
         alarms: [String] = [],
         clearAlarms: Bool = false,
-        attendees: [String] = [],
-        dryRun: Bool = false
+        attendees: [String] = []
     ) {
         self.id = id
         self.span = span
@@ -138,7 +133,6 @@ public struct CalendarUpdateRequest: Sendable, Equatable {
         self.alarms = alarms
         self.clearAlarms = clearAlarms
         self.attendees = attendees
-        self.dryRun = dryRun
     }
 }
 
@@ -146,16 +140,14 @@ public struct CalendarUpdateRequest: Sendable, Equatable {
 public struct CalendarDeleteRequest: Sendable, Equatable {
     public let id: String
     public let span: CalendarSpan
-    public let dryRun: Bool
 
-    public init(id: String, span: CalendarSpan = .this, dryRun: Bool = false) {
+    public init(id: String, span: CalendarSpan = .this) {
         self.id = id
         self.span = span
-        self.dryRun = dryRun
     }
 }
 
-/// Single field change previewed in a Calendar write `--dry-run`.
+/// Single field change reported in a Calendar Write Receipt.
 public struct CalendarFieldChange: Codable, Sendable, Equatable {
     public let field: String
     public let before: String?
@@ -168,41 +160,49 @@ public struct CalendarFieldChange: Codable, Sendable, Equatable {
     }
 }
 
-/// Structured result returned by `create`, `update`, and `delete` (both dry-run and committed).
-public struct CalendarWriteReceipt: Codable, Sendable, Equatable {
+/// Structured result returned by `create`, `update`, and `delete`.
+/// `end` is exclusive: an all-day Event ends at the midnight after its last day.
+public struct CalendarWriteReceipt: Encodable, Sendable, Equatable {
     public let action: String
-    public let dryRun: Bool
+    public let id: String
+    public let title: String
+    /// Original scheduled start of a recurring or detached Occurrence.
+    public let occurrenceDate: String?
     public let deleted: Bool?
     public let span: String?
     public let calendar: String
     public let calendarId: String
     public let source: String
-    public let start: String?
-    public let end: String?
-    public let startWeekday: String?
-    public let endWeekday: String?
+    public let start: String
+    public let end: String
+    public let startWeekday: String
+    public let endWeekday: String
     public let event: CalendarEventDetail?
     public let changes: [CalendarFieldChange]
     public let existingAttendees: [CalendarParticipant]
 
     public init(
         action: String,
-        dryRun: Bool = false,
+        id: String,
+        title: String,
+        occurrenceDate: String? = nil,
         deleted: Bool? = nil,
         span: String? = nil,
         calendar: String,
         calendarId: String,
         source: String,
-        start: String? = nil,
-        end: String? = nil,
-        startWeekday: String? = nil,
-        endWeekday: String? = nil,
+        start: String,
+        end: String,
+        startWeekday: String,
+        endWeekday: String,
         event: CalendarEventDetail? = nil,
         changes: [CalendarFieldChange] = [],
         existingAttendees: [CalendarParticipant] = []
     ) {
         self.action = action
-        self.dryRun = dryRun
+        self.id = id
+        self.title = title
+        self.occurrenceDate = occurrenceDate
         self.deleted = deleted
         self.span = span
         self.calendar = calendar
@@ -218,43 +218,25 @@ public struct CalendarWriteReceipt: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case action, dryRun, deleted, span, calendar, calendarId, source
+        case action, id, title, occurrenceDate, deleted, span, calendar, calendarId, source
         case start, end, startWeekday, endWeekday, event, changes, existingAttendees
-    }
-
-    public init(from decoder: Decoder) throws {
-        let box = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            action: try box.decode(String.self, forKey: .action),
-            dryRun: try box.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false,
-            deleted: try box.decodeIfPresent(Bool.self, forKey: .deleted),
-            span: try box.decodeIfPresent(String.self, forKey: .span),
-            calendar: try box.decode(String.self, forKey: .calendar),
-            calendarId: try box.decode(String.self, forKey: .calendarId),
-            source: try box.decode(String.self, forKey: .source),
-            start: try box.decodeIfPresent(String.self, forKey: .start),
-            end: try box.decodeIfPresent(String.self, forKey: .end),
-            startWeekday: try box.decodeIfPresent(String.self, forKey: .startWeekday),
-            endWeekday: try box.decodeIfPresent(String.self, forKey: .endWeekday),
-            event: try box.decodeIfPresent(CalendarEventDetail.self, forKey: .event),
-            changes: try box.decodeIfPresent([CalendarFieldChange].self, forKey: .changes) ?? [],
-            existingAttendees: try box.decodeIfPresent([CalendarParticipant].self, forKey: .existingAttendees) ?? []
-        )
     }
 
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(action, forKey: .action)
-        if dryRun { try box.encode(true, forKey: .dryRun) }
+        try box.encode(id, forKey: .id)
+        try box.encode(title, forKey: .title)
+        try box.encodeIfPresent(occurrenceDate, forKey: .occurrenceDate)
         try box.encodeIfPresent(deleted, forKey: .deleted)
         try box.encodeIfPresent(span, forKey: .span)
         try box.encode(calendar, forKey: .calendar)
         try box.encode(calendarId, forKey: .calendarId)
         try box.encode(source, forKey: .source)
-        try box.encodeIfPresent(start, forKey: .start)
-        try box.encodeIfPresent(end, forKey: .end)
-        try box.encodeIfPresent(startWeekday, forKey: .startWeekday)
-        try box.encodeIfPresent(endWeekday, forKey: .endWeekday)
+        try box.encode(start, forKey: .start)
+        try box.encode(end, forKey: .end)
+        try box.encode(startWeekday, forKey: .startWeekday)
+        try box.encode(endWeekday, forKey: .endWeekday)
         try box.encodeIfPresent(event, forKey: .event)
         if !changes.isEmpty { try box.encode(changes, forKey: .changes) }
         if !existingAttendees.isEmpty { try box.encode(existingAttendees, forKey: .existingAttendees) }

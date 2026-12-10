@@ -36,19 +36,20 @@ public final class PermissionHostServer: @unchecked Sendable {
     private let streamHandler: StreamHandler?
     private let peerVerifier: any PeerCodeVerifier
     private var cache: PermissionHostConfigCache
-    private var scopeGate: PermissionHostScopeGate
     private var listener: PermissionHostListener?
     private var phase = Phase.cold
     private var idleTimer: DispatchWorkItem?
     private var generation = 0
     private var active = 0
+    private var inFlightHandshakes = 0
+    private var idlePendingAfterHandshake = false
     // A domain has an entry exactly while one of its writers is active.
     private var writeLanes: [String: DomainWriteLaneState] = [:]
     private var streams: [Int32: PermissionHostStream] = [:]
     private var stopCompletions: [UUID: StopCompletion] = [:]
     private var handshakes: [Int32: PermissionHostSocket] = [:]
 
-    public init(paths: PermissionHostPaths = .default(), configURL: URL? = nil, scopesURL: URL? = nil,
+    public init(paths: PermissionHostPaths = .default(), configURL: URL? = nil,
                 registry: DomainRegistry = .shared, buildCommit: String = SmithCore.buildCommit,
                 busyWaitMilliseconds: Int = 5000,
                 stopDrainMilliseconds: Int = 15_000,
@@ -56,7 +57,6 @@ public final class PermissionHostServer: @unchecked Sendable {
                 onDispose: @escaping @Sendable () async throws -> Void = {},
                 onConfigReload: @escaping @Sendable (SmithConfig) -> Void = { _ in },
                 hasActiveBackgroundWork: @escaping @Sendable () -> Bool = { false },
-                scopeResolver: ScopeResolver? = nil,
                 oneShotHandler: @escaping OneShotHandler, streamHandler: StreamHandler? = nil) {
         self.paths = paths
         self.buildCommit = buildCommit
@@ -71,9 +71,6 @@ public final class PermissionHostServer: @unchecked Sendable {
         self.peerVerifier = peerVerifier
         let defaultURL = paths.homeURL.map { SmithConfigLoader.defaultURL(environment: ["HOME": $0.path]) }
         cache = .init(url: configURL ?? defaultURL ?? SmithConfigLoader.defaultURL)
-        let defaultScopes = paths.homeURL.map { ScopeStore.defaultURL(environment: ["HOME": $0.path]) }
-        scopeGate = .init(url: scopesURL ?? defaultScopes ?? ScopeStore.defaultURL(), registry: registry,
-                          resolver: scopeResolver)
     }
 
     public func start() throws {
@@ -111,13 +108,21 @@ public final class PermissionHostServer: @unchecked Sendable {
     }
 
     private func readRequest(_ peer: PermissionHostSocket) {
-        guard phase != .stopped else { return }
+        guard phase == .serving || phase == .draining else {
+            peer.disconnect()
+            return
+        }
         handshakes[peer.descriptor] = peer
+        inFlightHandshakes += 1
         DispatchQueue.global().async {
             let request = try? peer.receive(PermissionHostWireRequest.self)
             self.queue.async {
                 self.handshakes[peer.descriptor] = nil
-                if let request { self.admit(request, peer: peer) }
+                self.inFlightHandshakes -= 1
+                if let request {
+                    self.receive(request, peer: peer)
+                }
+                self.finishHandshakeIdleOrDrainCheck()
             }
         }
     }
@@ -146,11 +151,11 @@ public final class PermissionHostServer: @unchecked Sendable {
         beginWork()
         do {
             try refreshConfig()
-            let scopeRule = try scopeGate.authorize(request)
-            let context = PermissionHostRequestContext(callerCwd: request.callerCwd,
-                                                       callerInteractiveTTY: request.callerInteractiveTTY,
-                                                       scopeRule: scopeRule, config: cache.config,
-                                                       scopeTokenDigest: request.scopeToken.map(ScopeToken.sha256Hex))
+            let context = PermissionHostRequestContext(
+                callerCwd: request.callerCwd,
+                callerInteractiveTTY: request.callerInteractiveTTY,
+                config: cache.config
+            )
             let work = Work(request: request, context: context, peer: peer)
             if request.kind == .streaming {
                 try startStream(work)
@@ -167,6 +172,7 @@ public final class PermissionHostServer: @unchecked Sendable {
     private func beginWork() {
         active += 1
         generation += 1
+        idlePendingAfterHandshake = false
         idleTimer?.cancel()
         idleTimer = nil
     }
@@ -255,9 +261,21 @@ public final class PermissionHostServer: @unchecked Sendable {
             }
         }
     }
+}
 
-    private func reply(_ frame: PermissionHostFrame, to peer: PermissionHostSocket,
-                       then: @escaping @Sendable () -> Void = {}) {
+private extension PermissionHostServer {
+    func finishHandshakeIdleOrDrainCheck() {
+        guard active == 0, inFlightHandshakes == 0 else { return }
+        if phase == .draining {
+            dispose()
+        } else if phase == .serving, idlePendingAfterHandshake {
+            idlePendingAfterHandshake = false
+            if hasActiveBackgroundWork() { armIdle() } else { dispose() }
+        }
+    }
+
+    func reply(_ frame: PermissionHostFrame, to peer: PermissionHostSocket,
+               then: @escaping @Sendable () -> Void = {}) {
         DispatchQueue.global().async {
             do {
                 try peer.send(frame)
@@ -269,29 +287,28 @@ public final class PermissionHostServer: @unchecked Sendable {
             then()
         }
     }
-}
-
-private extension PermissionHostServer {
-    func admit(_ request: PermissionHostWireRequest, peer: PermissionHostSocket) {
-        // Stopping the host is an owner action; every other request is scope-checked once admitted.
-        if request.kind == .stopHost, request.scopeToken != nil {
-            return reply(.failure(SmithError.scopeDenied("A Scope Token cannot stop the Permission Host.")), to: peer)
-        }
-        receive(request, peer: peer)
-    }
-
     func endWork() {
         active -= 1
         guard active == 0 else { return }
-        if phase == .draining { dispose() } else { armIdle() }
+        if phase == .draining {
+            if inFlightHandshakes == 0 { dispose() }
+        } else {
+            idlePendingAfterHandshake = false
+            armIdle()
+        }
     }
 
     func armIdle() {
         guard phase == .serving, let seconds = cache.config.resolvedHostIdleSeconds else { return }
-        if seconds <= 0, !hasActiveBackgroundWork() { return dispose() }
+        if seconds <= 0, !hasActiveBackgroundWork(), inFlightHandshakes == 0 { return dispose() }
         let token = generation
         let timer = DispatchWorkItem { [weak self] in
             guard let self, phase == .serving, active == 0, generation == token else { return }
+            if inFlightHandshakes > 0 {
+                idlePendingAfterHandshake = true
+                idleTimer = nil
+                return
+            }
             // Warm background work (such as a Replay Buffer) restarts the idle wait instead of ending the host.
             if hasActiveBackgroundWork() { armIdle() } else { dispose() }
         }
@@ -312,7 +329,9 @@ private extension PermissionHostServer {
         }
         guard phase == .serving else { return }
         phase = .draining
+        idlePendingAfterHandshake = false
         idleTimer?.cancel()
+        idleTimer = nil
         // Queued writers in every lane are refused; active writers hold `active` until they finish.
         for domain in writeLanes.keys {
             for work in writeLanes[domain]?.waiting ?? [] {
@@ -321,7 +340,7 @@ private extension PermissionHostServer {
             writeLanes[domain]?.waiting.removeAll()
         }
         for stream in streams.values { stream.cancel() }
-        if active == 0 { dispose() }
+        if active == 0, inFlightHandshakes == 0 { dispose() }
     }
 
     func dispose() {

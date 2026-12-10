@@ -7,7 +7,6 @@ import Testing
 struct TargetGraphBoundaryTests {
     private static let zeroMLRoots: Set<String> = [
         "CobbleMaps",
-        "CobbleSchemas",
         "CobbleScreen",
         "cobble",
         "CobbleVoiceMemos",
@@ -17,7 +16,6 @@ struct TargetGraphBoundaryTests {
 
     private static let requiredTargets: Set<String> = [
         "cobble",
-        "CobbleSchemas",
         "CobbleVoiceMemos",
         "CobbleSemanticIndex",
         "SmithMLContract",
@@ -45,6 +43,8 @@ struct TargetGraphBoundaryTests {
     func zeroMLOrSwiftNIOTargetsAndSymbolsInCobble() async throws {
         let targetsByName = try await Self.loadPackageTargets()
         #expect(targetsByName["CobbleTranscription"] == nil)
+        #expect(targetsByName["CobbleSchemas"] == nil)
+        #expect(targetsByName["CobbleSchemaContractTests"] == nil)
         #expect(targetsByName["CobbleMaps"]?["target_dependencies"] as? [String] == ["SmithCore"])
         #expect(targetsByName["CobbleScreen"]?["target_dependencies"] as? [String] == ["SmithCore", "SmithVision"])
         for required in Self.requiredTargets {
@@ -104,18 +104,6 @@ struct TargetGraphBoundaryTests {
             errorPayload["remediation"] as? String
         ].compactMap { $0 }.joined(separator: " ")
         #expect(combinedGuidance.contains("cobble-ml"))
-
-        let schemaRun = try await TestCLI.runIsolated(
-            isolatedCobble,
-            ["schema", "transcribe"],
-            home: isolatedHome.path,
-            environment: env
-        )
-        #expect(schemaRun.exitCode == 0)
-        let schemaJSON = try #require(
-            try JSONSerialization.jsonObject(with: Data(schemaRun.stdout.utf8)) as? [String: Any]
-        )
-        #expect((schemaJSON["$schema"] as? String)?.contains("2020-12") == true)
     }
 
     private static func loadPackageTargets() async throws -> [String: [String: Any]] {

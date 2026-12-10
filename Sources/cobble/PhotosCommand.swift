@@ -28,7 +28,7 @@ struct PhotosCLI: ParsableCommand {
     struct Libraries: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Discover Photo Library bundles.")
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobblePhotosDomain.descriptor, rendered) }
         @OptionGroup var selection: LibraryOption
 
         func rendered(
@@ -45,7 +45,7 @@ struct PhotosCLI: ParsableCommand {
         static let defaultView: OutputView = .summary
         @OptionGroup var options: CobbleOptions
         @OptionGroup var viewOptions: CobbleViewOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobblePhotosDomain.descriptor, rendered) }
         @OptionGroup var selection: LibraryOption
         @Option(help: "Search filenames, titles, captions, keywords, and places.") var text: String?
         @Option(help: "Match a keyword.") var keyword: String?
@@ -99,7 +99,7 @@ struct PhotosCLI: ParsableCommand {
         static let defaultView: OutputView = .full
         @OptionGroup var options: CobbleOptions
         @OptionGroup var viewOptions: CobbleViewOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobblePhotosDomain.descriptor, rendered) }
         @OptionGroup var selection: LibraryOption
         @Argument(help: "Media Asset UUID or Photos local identifier.") var id: String
 
@@ -121,7 +121,7 @@ struct PhotosCLI: ParsableCommand {
         static let defaultView: OutputView = .summary
         @OptionGroup var options: CobbleOptions
         @OptionGroup var viewOptions: CobbleViewOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobblePhotosDomain.descriptor, rendered) }
         @OptionGroup var selection: LibraryOption
         @Flag(help: "Count hidden assets.") var includeHidden = false
 

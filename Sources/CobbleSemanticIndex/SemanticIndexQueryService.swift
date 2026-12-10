@@ -34,9 +34,6 @@ package struct SemanticIndexQueryService: Sendable {
         since: Int64? = nil,
         before: Int64? = nil,
         limit: Int = 25,
-        scopeToken: String? = nil,
-        scopeDocument: ScopeFileDocument? = nil,
-        registry: DomainRegistry = .shared,
         now: Date = Date(),
         staleAfterHours: Int = SemanticIndexDatabase.defaultStaleAfterHours,
         reranker: SearchReranker? = nil
@@ -49,11 +46,10 @@ package struct SemanticIndexQueryService: Sendable {
                 code: "invalid_time_range", message: "--since must not be after --before.", exitCode: .usageError
             )
         }
-        let slices = try SemanticIndexScope.resolve(
+        let slices = SemanticIndexScope.resolve(
             requestedDomains: requestedDomains,
             defaultDomains: SearchDomainKind.allCases,
-            requestedAccount: requestedAccount,
-            caller: SemanticIndexCaller(scopeToken: scopeToken, scopeDocument: scopeDocument, registry: registry)
+            requestedAccount: requestedAccount
         )
         let filter = SemanticIndexScope.sqlFilter(slices)
         let spaces = try indexedVectorSpaces(filter)

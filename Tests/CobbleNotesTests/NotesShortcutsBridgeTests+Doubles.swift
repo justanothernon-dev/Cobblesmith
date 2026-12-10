@@ -107,14 +107,12 @@ final class ShortcutsTestHarness {
     }
 
     func makeBridge(
-        scopeRule: ScopeDomainRule? = nil,
         customMetadataURL: URL? = nil,
         moveRetryTimeoutMilliseconds: Int = 400
     ) -> NotesShortcutsBridge {
         let cfg = NotesServiceConfiguration(
             storeRootURL: writeHarness.rootURL,
             config: writeHarness.serviceConfig.config,
-            scopeRule: scopeRule,
             environment: writeHarness.serviceConfig.environment,
             isNotesAppRunning: writeHarness.serviceConfig.isNotesAppRunning
         )

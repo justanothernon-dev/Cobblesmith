@@ -46,7 +46,7 @@ struct MailDisplayNameAndLimitTests {
     func matchesDisplayNameAndAddressWithoutContactCard() throws {
         let env = try makeFixture()
         defer { env.fixture.cleanup() }
-        var reader = MailReader(config: env.config, rule: nil,
+        var reader = MailReader(config: env.config,
                                 resolver: ContactResolver(store: FixtureContactStore(cards: [])))
         reader.locate = { env.index }
 
@@ -76,7 +76,7 @@ struct MailDisplayNameAndLimitTests {
     func displayNameWorksWhenContactsDenied() throws {
         let env = try makeFixture()
         defer { env.fixture.cleanup() }
-        var reader = MailReader(config: env.config, rule: nil,
+        var reader = MailReader(config: env.config,
                                 resolver: ContactResolver(store: FixtureContactStore(status: .denied)))
         reader.locate = { env.index }
 
@@ -96,7 +96,7 @@ struct MailDisplayNameAndLimitTests {
             ContactCard(id: "c1", displayName: "Elena Vance", emailHandles: ["elena1@example.test"]),
             ContactCard(id: "c2", displayName: "Elena Vance", emailHandles: ["elena2@example.test"])
         ]
-        var reader = MailReader(config: env.config, rule: nil,
+        var reader = MailReader(config: env.config,
                                 resolver: ContactResolver(store: FixtureContactStore(cards: cards)))
         reader.locate = { env.index }
 
@@ -109,7 +109,7 @@ struct MailDisplayNameAndLimitTests {
     func searchSupportsLimit() throws {
         let env = try makeFixture()
         defer { env.fixture.cleanup() }
-        var reader = MailReader(config: env.config, rule: nil,
+        var reader = MailReader(config: env.config,
                                 resolver: ContactResolver(store: FixtureContactStore(cards: [])))
         reader.locate = { env.index }
 
@@ -145,12 +145,12 @@ struct MailDisplayNameAndLimitTests {
         for verb in ["search", "threads"] {
             let command = ["mail", verb, "--account", "personal"]
             let query = verb == "search" ? ["is:unread"] : []
-            let capped = try await harness.run(command + query, scopeToken: nil)
+            let capped = try await harness.run(command + query)
             #expect(capped.exitCode == 0 && capped.stderr.isEmpty)
             let cappedItems = try decodeResults(capped.stdout)
             #expect(cappedItems.count == 25)
 
-            let all = try await harness.run(command + ["--limit", "1", "--all"] + query, scopeToken: nil)
+            let all = try await harness.run(command + ["--limit", "1", "--all"] + query)
             #expect(all.exitCode == 0 && all.stderr.isEmpty)
             let allItems = try decodeResults(all.stdout)
             #expect(allItems.count == 30)
@@ -161,7 +161,7 @@ struct MailDisplayNameAndLimitTests {
                 #expect(allItems.first?["recipients"] == nil)
             }
 
-            let invalid = try await harness.run(command + ["--limit", "0", "--all"] + query, scopeToken: nil)
+            let invalid = try await harness.run(command + ["--limit", "0", "--all"] + query)
             #expect(invalid.exitCode == SmithExitCode.usageError.rawValue)
             #expect((try decodeError(invalid.stdout))["message"] is String)
         }
@@ -176,7 +176,7 @@ struct MailDisplayNameAndLimitTests {
             try FileManager.default.setAttributes([.modificationDate: newest.addingTimeInterval(-600)],
                                                   ofItemAtPath: env.index.url.path + suffix)
         }
-        var reader = MailReader(config: env.config, rule: nil,
+        var reader = MailReader(config: env.config,
                                 resolver: ContactResolver(store: FixtureContactStore(cards: [])),
                                 now: { newest.addingTimeInterval(3_600) })
         reader.locate = { env.index }

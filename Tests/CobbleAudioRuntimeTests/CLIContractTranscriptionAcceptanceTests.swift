@@ -35,20 +35,12 @@ struct CLIContractTranscriptionAcceptanceTests {
         #expect(cloudMemo["local"] as? Bool == false)
         #expect(cloudMemo["hasEmbeddedTranscript"] as? Bool == false)
         #expect(cloudMemo["uniqueId"] == nil)
-        let summaryString = String(bytes: summaryRendered.stdout, encoding: .utf8) ?? ""
-        #expect(try await JSONSchemaChecker.violations(
-            response: summaryString, command: ["memos", "list"], view: .summary
-        ).isEmpty)
 
         let fullItems = try await service.list(filter: VoiceMemoListFilter(limit: 2, view: .full))
         let fullRendered = try SmithRenderer.renderList(SmithPage(results: fullItems))
         let fullRoot = try #require(try JSONSerialization.jsonObject(with: fullRendered.stdout) as? [String: Any])
         let fullFirst = try #require((fullRoot["results"] as? [[String: Any]])?.first)
         #expect(fullFirst["uniqueId"] as? String == "UUID-MEMO-30")
-        let fullString = String(bytes: fullRendered.stdout, encoding: .utf8) ?? ""
-        #expect(try await JSONSchemaChecker.violations(
-            response: fullString, command: ["memos", "list"], view: .full
-        ).isEmpty)
 
         try await Self.assertSilentTranscriptViews(service: service)
     }
@@ -104,10 +96,6 @@ struct CLIContractTranscriptionAcceptanceTests {
         let summaryItems = try #require(summaryRoot["results"] as? [[String: Any]])
         #expect(summaryItems[0]["segments"] == nil)
         #expect((summaryItems[1]["error"] as? [String: Any])?["version"] == nil)
-        let summaryString = String(bytes: summaryRendered.stdout, encoding: .utf8) ?? ""
-        #expect(try await JSONSchemaChecker.violations(
-            response: summaryString, command: ["transcribe"], view: .summary
-        ).isEmpty)
 
         let fullBatch = try await service.transcribeBatch(
             urls: [wavURL], options: TranscriptionOptions(view: .full)
@@ -116,10 +104,6 @@ struct CLIContractTranscriptionAcceptanceTests {
         let fullRoot = try #require(try JSONSerialization.jsonObject(with: fullRendered.stdout) as? [String: Any])
         let fullFirst = try #require((fullRoot["results"] as? [[String: Any]])?.first)
         #expect((fullFirst["segments"] as? [[String: Any]])?.count == 1)
-        let fullString = String(bytes: fullRendered.stdout, encoding: .utf8) ?? ""
-        #expect(try await JSONSchemaChecker.violations(
-            response: fullString, command: ["transcribe"], view: .full
-        ).isEmpty)
 
         try Self.assertLegacyEnvelopeTypesRemoved(repoRoot: repoRoot)
     }

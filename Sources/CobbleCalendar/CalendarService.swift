@@ -11,13 +11,13 @@ public struct CalendarService: Sendable {
     private let now: @Sendable () -> Date
 
     public init(
-        store: any CalendarStore = LiveEventKitCalendarStore(),
+        store: (any CalendarStore)? = nil,
         contactResolver: ContactResolver = ContactResolver(),
         config: CobbleCalendarConfig? = nil,
         timeZone: TimeZone = .current,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
-        self.store = store
+        self.store = store ?? LiveEventKitCalendarStore(timeZone: timeZone)
         self.contactResolver = contactResolver
         self.config = config
         self.timeZone = timeZone
@@ -38,41 +38,8 @@ public struct CalendarService: Sendable {
         let start = try CalendarReadWindow.parse(startValue, in: calendar).date
         let end = try CalendarReadWindow.parse(endValue, in: calendar)
         let window = try makeWindow(start: start, end: end)
+        try validateReadSpan(from: window.start, to: window.end)
         return try list(window: window, options: options)
-    }
-
-    public func today(
-        options: CalendarReadOptions = CalendarReadOptions()
-    ) throws -> CalendarPage<CalendarEventSummary> {
-        try list(window: dayWindow(from: 0, to: 1), options: options)
-    }
-
-    public func tomorrow(
-        options: CalendarReadOptions = CalendarReadOptions()
-    ) throws -> CalendarPage<CalendarEventSummary> {
-        try list(window: dayWindow(from: 1, to: 2), options: options)
-    }
-
-    public func week(
-        options: CalendarReadOptions = CalendarReadOptions()
-    ) throws -> CalendarPage<CalendarEventSummary> {
-        try list(window: dayWindow(from: 0, to: 7), options: options)
-    }
-
-    public func next(
-        days: Int,
-        options: CalendarReadOptions = CalendarReadOptions()
-    ) throws -> CalendarPage<CalendarEventSummary> {
-        guard days >= 1 else { throw usageError("The number of days must be at least 1.") }
-        return try list(window: dayWindow(from: 0, to: days), options: options)
-    }
-
-    public func past(
-        days: Int,
-        options: CalendarReadOptions = CalendarReadOptions()
-    ) throws -> CalendarPage<CalendarEventSummary> {
-        guard days >= 1 else { throw usageError("The number of days must be at least 1.") }
-        return try list(window: dayWindow(from: -days, to: 0), options: options)
     }
 
     public func search(
@@ -90,24 +57,29 @@ public struct CalendarService: Sendable {
         let end = try endValue.map { try CalendarReadWindow.parse($0, in: calendar) }
             ?? (shift(.month, by: 6, from: instant), false)
         let window = try makeWindow(start: start, end: end)
-        let maximum = try shift(.year, by: 4, from: start)
-        guard window.end <= maximum else {
-            throw usageError("Search windows may cover at most four years.")
-        }
+        try validateReadSpan(from: window.start, to: window.end)
         return try list(window: window, options: options, query: query)
     }
 
     public func get(id: String, view: OutputView = .full) throws -> CalendarPage<CalendarEventDetail> {
         try store.authorizationStatus().requireFullAccess()
         let record = try OccurrenceResolver(store: store).resolve(id)
-        let contacts = resolveAttendees(record.attendees)
-        var warnings = contacts.warnings
-        if contacts.access != .granted, record.attendees.contains(where: { $0.email != nil }) {
-            warnings.append("Contacts access is \(contacts.access.rawValue); attendees were not matched to Contacts.")
+        var attendees = record.attendees
+        var warnings: [String] = []
+        // The summary view omits attendees, so it never needs Contacts.
+        if view != .summary {
+            let contacts = resolveAttendees(record.attendees)
+            attendees = contacts.attendees
+            warnings = contacts.warnings
+            if contacts.access != .granted, record.attendees.contains(where: { $0.email != nil }) {
+                warnings.append(
+                    "Contacts access is \(contacts.access.rawValue); attendees were not matched to Contacts."
+                )
+            }
         }
         return CalendarPage(
             outcome: SmithOutcome(warnings: warnings), extras: CalendarOutcomeExtras(),
-            results: [detail(record, attendees: contacts.attendees, view: view)]
+            results: [detail(record, attendees: attendees, view: view)]
         )
     }
 
@@ -117,17 +89,15 @@ public struct CalendarService: Sendable {
         return calendar
     }
 
-    private func dayWindow(from start: Int, to end: Int) throws -> CalendarReadWindow {
-        let today = calendar.startOfDay(for: now())
-        return try CalendarReadWindow.explicit(
-            start: calendar.startOfDay(for: shift(.day, by: start, from: today)),
-            end: calendar.startOfDay(for: shift(.day, by: end, from: today)), includesEnd: false
-        )
-    }
-
     private func makeWindow(start: Date, end: (date: Date, isLocalDay: Bool)) throws -> CalendarReadWindow {
         let bound = end.isLocalDay ? try calendar.startOfDay(for: shift(.day, by: 1, from: end.date)) : end.date
         return try CalendarReadWindow.explicit(start: start, end: bound, includesEnd: !end.isLocalDay)
+    }
+
+    private func validateReadSpan(from start: Date, to end: Date) throws {
+        guard try end <= shift(.year, by: 4, from: start) else {
+            throw usageError("Calendar reads may cover at most four years.")
+        }
     }
 
     private func shift(_ component: Calendar.Component, by value: Int, from date: Date) throws -> Date {

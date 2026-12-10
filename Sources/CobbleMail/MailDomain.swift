@@ -3,18 +3,20 @@ import SmithCore
 import SmithSQLite
 
 public enum CobbleMailDomain {
+    public static let descriptor = DomainDescriptor(
+        id: "mail", writeLane: "mail",
+        allowDirect: false, validateConfig: MailConfiguration.validate,
+        inspectDiagnostics: { mode, environment, _ in
+            let access = environment.inspectSnapshot(executionMode: mode).permissions.fullDiskAccess.rawValue
+            let diagnostic = MailDiagnostic(fullDiskAccess: access)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            return [DomainDoctorDiagnostic(key: "mail", payload: try? encoder.encode(diagnostic))]
+        }
+    )
+
     public static func register(in registry: DomainRegistry = .shared) {
-        registry.register(DomainDescriptor(
-            id: "mail", writeLane: "mail", capabilityLevels: ["r", "draft", "rw", "send"],
-            allowDirect: false, requiresScopedAccounts: true, validateConfig: MailConfiguration.validate,
-            inspectDiagnostics: { mode, environment in
-                let access = environment.inspectSnapshot(executionMode: mode).permissions.fullDiskAccess.rawValue
-                let diagnostic = MailDiagnostic(fullDiskAccess: access)
-                let encoder = JSONEncoder()
-                encoder.dateEncodingStrategy = .iso8601
-                return [DomainDoctorDiagnostic(key: "mail", payload: try? encoder.encode(diagnostic))]
-            }
-        ))
+        registry.register(descriptor)
     }
 }
 

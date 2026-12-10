@@ -15,7 +15,7 @@ extension CommandRoute {
         _ command: some CobbleCommand,
         _ read: @escaping @Sendable (MessagesReadService) async throws -> SmithPage<MessagesOutcomeExtras, Item>
     ) -> CommandRoute {
-        .host { _, _, host in
+        .host(domain: CobbleMessagesDomain.descriptor) { _, _, host in
             let page = try await Messages.service(host).coordinator.performRead(read)
             return try command.renderPage(page)
         }
@@ -31,8 +31,8 @@ extension CommandRoute {
             try WriteInvocation(action(cwd), flags: flags, config: config)
         }
         return CommandRoute(
+            domain: CobbleMessagesDomain.descriptor,
             requirement: .zeroPermission,
-            scopeLevel: "rw",
             lane: { WriteInvocation.lane(dryRun: flags.dryRun ?? $0.messages.defaultDryRun) },
             callerHandoff: { call in
                 let write: WriteInvocation

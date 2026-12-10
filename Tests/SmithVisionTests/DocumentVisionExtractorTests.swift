@@ -46,7 +46,7 @@ struct DocumentVisionExtractorTests {
         let process = ProcessInfo.processInfo
         let version = process.operatingSystemVersion
         guard process.environment["RUNNER_ENVIRONMENT"] == "github-hosted",
-              version.majorVersion == 27, version.minorVersion == 0, version.patchVersion == 1 else {
+              version.majorVersion == 27 else {
             return false
         }
         do {
@@ -55,7 +55,7 @@ struct DocumentVisionExtractorTests {
         } catch {
             let native = error as NSError
             guard native.domain == "TextRecognition.CRImageReaderError", native.code == 9 else { return false }
-            withKnownIssue("Apple document recognition returns CRImageReaderError 9 on hosted macOS 27.0.1.") {
+            withKnownIssue("Apple document recognition returns CRImageReaderError 9 on hosted macOS 27 runners.") {
                 Issue.record(error)
             }
             return true

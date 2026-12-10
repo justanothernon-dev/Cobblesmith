@@ -25,12 +25,13 @@ struct PhoneDocsSkillAcceptanceTests {
         #expect(content.hasPrefix("---\n"))
         #expect(content.contains("name: phone"))
         for term in [
-            "cobble calls", "list", "get", "calls:r", "--direct", "direct_not_allowed",
+            "cobble calls", "list", "get", "--direct", "direct_not_allowed",
             "full_disk_access_required", "calls_store_not_ready", "ambiguous_contact",
-            "cobble voicemail", "voicemail:r", "--wrap-untrusted", "voicemail_store_not_ready"
+            "cobble voicemail", "--wrap-untrusted", "voicemail_store_not_ready"
         ] {
             #expect(content.contains(term), "Expected skills/phone/SKILL.md to mention \(term)")
         }
+        #expect(!content.contains("calls:r") && !content.contains("voicemail:r"))
     }
 
     @Test("S-16: GLOSSARY, ADRs 0001/0004/0006/0012, AGENTS, README:17, cobblesmith-setup, and installer wire phone")
@@ -124,9 +125,7 @@ struct PhoneDocsSkillAcceptanceTests {
             repoRoot.appendingPathComponent("skills/phone/SKILL.md"),
             repoRoot.appendingPathComponent("docs/designs/cobble-phone.md"),
             repoRoot.appendingPathComponent("Sources/cobble/CallsCommand.swift"),
-            repoRoot.appendingPathComponent("Sources/CobbleSchemas/SchemaDescriptorsCalls.swift"),
-            repoRoot.appendingPathComponent("Sources/cobble/VoicemailCommand.swift"),
-            repoRoot.appendingPathComponent("Sources/CobbleSchemas/SchemaDescriptorsVoicemail.swift")
+            repoRoot.appendingPathComponent("Sources/cobble/VoicemailCommand.swift")
         ]
         for folder in ["Sources/CobblePhone", "Tests/CobblePhoneTests"] {
             let dir = repoRoot.appendingPathComponent(folder, isDirectory: true)

@@ -140,13 +140,9 @@ extension MTAService {
         var description = alert.description
         var truncated: Bool?
         if !full, let text = description {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.count > 240 {
-                description = SmithTextTruncation.truncate(trimmed, maxCharacters: 239).text
-                truncated = true
-            } else {
-                description = trimmed
-            }
+            let clipped = SmithTextTruncation.truncate(text, maxCharacters: 240)
+            description = clipped.text
+            truncated = clipped.truncated ? true : nil
         }
         func fenced(_ text: String) -> String {
             options.wrapUntrusted ? SmithContentFence.wrap(text, tag: "untrusted-transit-alert") : text

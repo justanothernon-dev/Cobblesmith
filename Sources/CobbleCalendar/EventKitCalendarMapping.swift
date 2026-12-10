@@ -23,7 +23,11 @@ func colorHex(_ color: CGColor?) -> String? {
     return String(format: "#%02X%02X%02X", rgb[0], rgb[1], rgb[2])
 }
 
-func eventRecord(_ event: EKEvent, includeDetails: Bool = true) throws -> CalendarEventRecord {
+func eventRecord(
+    _ event: EKEvent,
+    includeDetails: Bool = true,
+    calendar civilCalendar: Calendar = Calendar.autoupdatingCurrent
+) throws -> CalendarEventRecord {
     guard let id = event.eventIdentifier, let start = event.startDate, let end = event.endDate,
           let calendar = event.calendar, let source = calendar.source else {
         throw SmithError(
@@ -33,7 +37,8 @@ func eventRecord(_ event: EKEvent, includeDetails: Bool = true) throws -> Calend
         )
     }
     let recurring = event.hasRecurrenceRules || event.isDetached
-    let normalizedEnd = event.isAllDay ? normalizedAllDayEnd(end, start: start) : end
+    let normalizedEnd = event.isAllDay
+        ? CalendarCivilDayCodec.exclusiveEnd(fromEventKitEnd: end, start: start, calendar: civilCalendar) : end
     return CalendarEventRecord(
         eventIdentifier: id, externalIdentifier: event.calendarItemExternalIdentifier, title: event.title ?? "",
         startDate: start, endDate: normalizedEnd, occurrenceDate: recurring ? event.occurrenceDate : nil,
@@ -44,13 +49,6 @@ func eventRecord(_ event: EKEvent, includeDetails: Bool = true) throws -> Calend
         recurrence: includeDetails ? event.recurrenceRules?.first.flatMap(recurrence) : nil,
         organizer: event.organizer.map(participant), attendees: (event.attendees ?? []).map(participant)
     )
-}
-
-func normalizedAllDayEnd(_ end: Date, start: Date, calendar: Calendar = .current) -> Date {
-    if end > start, calendar.startOfDay(for: end) == end {
-        return end
-    }
-    return calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: end)) ?? end
 }
 
 private func alarm(_ alarm: EKAlarm, relativeTo start: Date) -> CalendarAlarm {

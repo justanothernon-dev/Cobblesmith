@@ -16,6 +16,7 @@ struct Watch: CobbleStreamingCommand {
     )
 
     @OptionGroup var options: CobbleOptions
+    var domain: DomainDescriptor? { CobbleMessagesDomain.descriptor }
 
     @Option(name: .customLong("chat"), help: "Only this Conversation (GUID, Handle, or Contact name). Repeatable.")
     var chat: [String] = []

@@ -8,7 +8,7 @@ import Testing
 @Suite("Calendar permission and configuration")
 struct CalendarPermissionConfigUnitTests {
     @Test("Calendar remediation is retained when the request is denied or full access must be enabled manually")
-    func calendarRemediation() throws {
+    func calendarRemediation() async throws {
         let registry = DomainRegistry(descriptors: [CobbleCalendarDomain.descriptor])
         for status in [CalendarsAccessStatus.notDetermined, .writeOnly, .denied, .restricted] {
             let environment = FixtureSystemEnvironment(
@@ -29,7 +29,7 @@ struct CalendarPermissionConfigUnitTests {
             ).evaluate(executionMode: .direct)
             #expect(!report.healthy)
             #expect(environment.requestCalendarsCallCount == 0)
-            let authorization = try AuthorizeService(
+            let authorization = try await AuthorizeService(
                 environment: environment, registry: registry
             ).authorize(executionMode: .direct)
             #expect(authorization.prompted.contains("calendars") == (status == .notDetermined))

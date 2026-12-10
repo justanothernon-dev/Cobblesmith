@@ -214,8 +214,7 @@ extension PhotosBatchEditTests {
         let smuggled = PermissionHostWireRequest(
             kind: .oneShot, lane: .serializedWrite(domain: "photos"), buildCommit: SmithCore.buildCommit,
             callerCwd: home.path,
-            callerInteractiveTTY: false, arguments: ["photos", "edit", "--jsonl", file.path] + library,
-            scopeToken: nil
+            callerInteractiveTTY: false, arguments: ["photos", "edit", "--jsonl", file.path] + library
         )
         let refused = await #expect(throws: SmithError.self) { try await client.sendOneShot(smuggled) }
         #expect(refused?.code == "usage_error", "\(String(describing: refused))")

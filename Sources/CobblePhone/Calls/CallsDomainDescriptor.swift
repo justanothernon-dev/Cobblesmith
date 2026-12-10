@@ -2,26 +2,26 @@ import Foundation
 import SmithCore
 import SmithSQLite
 
-/// Registers the read-only `calls` domain (`calls:r`, `allowDirect: false`) in `DomainRegistry`.
+/// Registers the read-only `calls` domain (`allowDirect: false`) in `DomainRegistry`.
 public enum CobbleCallsDomain {
+    public static let descriptor = DomainDescriptor(
+        id: "calls",
+        writeLane: nil,
+        allowDirect: false,
+        inspectDiagnostics: { mode, environment, _ in
+            let access = environment.fullDiskAccessState(executionMode: mode)
+            let diagnostic = CallsDoctorDiagnostic.inspect(
+                fullDiskAccess: access,
+                probeStore: environment.isLiveEnvironment
+            )
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            return [DomainDoctorDiagnostic(key: "calls", payload: try? encoder.encode(diagnostic))]
+        }
+    )
+
     public static func register(in registry: DomainRegistry = .shared) {
-        registry.register(DomainDescriptor(
-            id: "calls",
-            writeLane: nil,
-            capabilityLevels: ["r"],
-            allowDirect: false,
-            requiresScopedAccounts: false,
-            inspectDiagnostics: { mode, environment in
-                let access = environment.fullDiskAccessState(executionMode: mode)
-                let diagnostic = CallsDoctorDiagnostic.inspect(
-                    fullDiskAccess: access,
-                    probeStore: environment.isLiveEnvironment
-                )
-                let encoder = JSONEncoder()
-                encoder.dateEncodingStrategy = .iso8601
-                return [DomainDoctorDiagnostic(key: "calls", payload: try? encoder.encode(diagnostic))]
-            }
-        ))
+        registry.register(descriptor)
     }
 }
 
@@ -33,13 +33,13 @@ public extension CallsDoctorDiagnostic {
         probeStore: Bool = true,
         now: Date = Date()
     ) -> CallsDoctorDiagnostic {
-        let granted = probeStore && fullDiskAccess == .granted
-        let storePresent = granted && FileManager.default.fileExists(atPath: storeURL.path)
-        let shmPresent = storePresent && SmithSQLiteWALStore.shmPresent(at: storeURL)
-        let freshness = storePresent ? SmithSQLiteWALStore.freshness(at: storeURL) : nil
+        let store = PhoneStoreDiagnostics.inspectWALStore(
+            at: storeURL, fullDiskAccess: fullDiskAccess, probeStore: probeStore, now: now
+        )
+        let shmPresent = store.shmPresent ?? false
         var schemaSupported: Bool?
         var newestCallAt: Date?
-        if granted, shmPresent {
+        if shmPresent {
             do {
                 let newest = try SmithSQLiteWALStore.shared(for: storeURL).read(
                     at: storeURL, errors: PhoneErrors.callsWALStoreErrors
@@ -57,13 +57,13 @@ public extension CallsDoctorDiagnostic {
             }
         }
         return CallsDoctorDiagnostic(
-            fullDiskAccess: fullDiskAccess.rawValue,
-            storePresent: storePresent,
-            walMode: storePresent && SmithSQLiteWALStore.walHeaderIndicatesWALMode(at: storeURL),
+            fullDiskAccess: store.fullDiskAccess,
+            storePresent: store.storePresent,
+            walMode: store.walMode ?? false,
             shmPresent: shmPresent,
-            walBytes: storePresent ? SmithSQLiteWALStore.walByteCount(at: storeURL) : nil,
-            storeUpdatedAt: freshness?.latestModifiedAt,
-            stale: freshness?.isStale(threshold: CallsSchemaConstants.staleThresholdSeconds, now: now) ?? false,
+            walBytes: store.walBytes,
+            storeUpdatedAt: store.storeUpdatedAt,
+            stale: store.stale ?? false,
             schemaSupported: schemaSupported,
             newestCallAt: newestCallAt
         )

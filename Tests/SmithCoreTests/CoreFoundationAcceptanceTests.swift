@@ -202,6 +202,54 @@ struct CoreFoundationAcceptanceTests {
         #expect(badFlagRun.exitCode == SmithExitCode.usageError.rawValue)
     }
 
+    @Test("CLI doctor defaults to flat summary view and expands metadata under --view full")
+    func cliDoctorSummaryVersusFullView() async throws {
+        let binary = try await Self.locateCobbleExecutable(repoRoot: repoRoot)
+        let home = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("cbl-json-full-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let summaryRun = try await TestCLI.runIsolated(binary, ["doctor", "--direct"], home: home.path)
+        let summaryObj = try JSONSerialization.jsonObject(with: Data(summaryRun.stdout.utf8)) as? [String: Any]
+        #expect(summaryObj?["meta"] == nil && summaryObj?["results"] == nil)
+        #expect(summaryObj?["healthy"] is Bool)
+        #expect(summaryObj?["entitlements"] == nil && summaryObj?["bundledSkills"] == nil)
+
+        let fullRun = try await TestCLI.runIsolated(binary, ["doctor", "--direct", "--view", "full"], home: home.path)
+        let fullObj = try JSONSerialization.jsonObject(with: Data(fullRun.stdout.utf8)) as? [String: Any]
+        #expect(fullObj?["meta"] == nil && fullObj?["results"] == nil)
+        #expect(fullObj?["healthy"] is Bool)
+        #expect(fullObj?["version"] as? String == SmithCore.version)
+
+        let removedFull = try await TestCLI.runIsolated(binary, ["doctor", "--direct", "--full"], home: home.path)
+        #expect(removedFull.exitCode == SmithExitCode.usageError.rawValue)
+    }
+
+    @Test("SmithTextTruncation enforces exact maxCharacters grapheme bounds for 0, 1, 8, and 300")
+    func textTruncationEnforcesExactGraphemeBounds() {
+        #expect(SmithTextTruncation.truncate("hello", maxCharacters: 0) == ("", true))
+        #expect(SmithTextTruncation.truncate("   ", maxCharacters: 0) == ("", false))
+        #expect(SmithTextTruncation.truncate("hello", maxCharacters: 1) == ("…", true))
+        #expect(SmithTextTruncation.truncate("A", maxCharacters: 1) == ("A", false))
+
+        let emoji12 = String(repeating: "👨‍👩‍👧‍👦", count: 12)
+        let emoji8 = SmithTextTruncation.truncate(emoji12, maxCharacters: 8)
+        #expect(emoji8.truncated == true)
+        #expect(emoji8.text.count == 8)
+        #expect(emoji8.text == String(repeating: "👨‍👩‍👧‍👦", count: 7) + "…")
+
+        let longText = String(repeating: "a", count: 400)
+        let clipped300 = SmithTextTruncation.truncate(longText, maxCharacters: 300)
+        #expect(clipped300.truncated == true)
+        #expect(clipped300.text.count == 300)
+        #expect(clipped300.text.hasSuffix("…"))
+
+        let exact300 = String(repeating: "b", count: 300)
+        let kept300 = SmithTextTruncation.truncate(exact300, maxCharacters: 300)
+        #expect(kept300.truncated == false && kept300.text.count == 300)
+    }
+
     private static func locateCobbleExecutable(repoRoot: URL) async throws -> URL {
         let candidates = [
             repoRoot.appendingPathComponent(".build/debug/cobble"),

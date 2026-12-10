@@ -273,7 +273,6 @@ for skill in "$source_root"/skills/*; do
     cp -R "$skill" "$resources/skills/"
 done
 
-signing_args=(--force --sign "$sign_identity" --identifier "$bundle_id")
 keychain_args=()
 if [[ $sign_identity != - && -n ${COBBLE_KEYCHAIN_PATH:-} ]]; then
     keychain_args=(--keychain "$COBBLE_KEYCHAIN_PATH")
@@ -281,19 +280,25 @@ fi
 case "$sign_identity" in
     -)
         codesign --force --deep --sign - --identifier "$bundle_id" "$staged_app"
+        app_signing_args=(--force --sign - --identifier "$bundle_id")
+        ml_signing_args=(--force --sign - --identifier "$bundle_id")
         ;;
     'Developer ID Application'*)
-        signing_args=(--force --options runtime --timestamp --identifier "$bundle_id" --entitlements
+        app_signing_args=(--force --options runtime --timestamp --identifier "$bundle_id" --entitlements
             "$source_root/Packaging/Cobblesmith.entitlements" --sign "$sign_identity")
-        codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_app"
+        ml_signing_args=(--force --options runtime --timestamp --identifier "$bundle_id" --sign "$sign_identity")
+        codesign "${app_signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_app"
         ;;
     *)
-        codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_app"
+        app_signing_args=(--force --options runtime --identifier "$bundle_id" --entitlements
+            "$source_root/Packaging/Cobblesmith.entitlements" --sign "$sign_identity")
+        ml_signing_args=(--force --options runtime --identifier "$bundle_id" --sign "$sign_identity")
+        codesign "${app_signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_app"
         ;;
 esac
-codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_cli/cobble"
+codesign "${app_signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_cli/cobble"
 if [[ $install_ml == 1 ]]; then
-    codesign "${signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_cli/cobble-ml"
+    codesign "${ml_signing_args[@]}" ${keychain_args[@]+"${keychain_args[@]}"} "$staged_cli/cobble-ml"
 fi
 
 publish() {

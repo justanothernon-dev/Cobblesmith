@@ -60,8 +60,10 @@ public struct SmithConfig: Codable, Sendable, Equatable {
         let dynamic = try decoder.container(keyedBy: DynamicCodingKey.self)
         var extras: [String: Data] = [:]
         let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
         for key in dynamic.allKeys where !known.contains(key.stringValue) {
             if let value = try? dynamic.decode(JSONValue.self, forKey: key),
+               value != .null,
                let encoded = try? encoder.encode(value) {
                 extras[key.stringValue] = encoded
             }
@@ -148,7 +150,9 @@ public enum SmithConfigLoader {
                               exitCode: .usageError)
         }
         try SmithDurationParser.validate(decoded.hostIdleTimeout, key: "hostIdleTimeout", at: targetURL)
-        let domainIdle = try validateRegisteredDomains(data: data, url: targetURL, registry: registry)
+        let domainIdle = try validateRegisteredDomains(
+            domainConfigs: decoded.domainConfigs, url: targetURL, registry: registry
+        )
         return SmithConfig(
             direct: decoded.direct, hostIdleTimeout: decoded.hostIdleTimeout,
             writeHostIdleSeconds: decoded.writeHostIdleSeconds, domainConfigs: decoded.domainConfigs,
@@ -157,18 +161,12 @@ public enum SmithConfigLoader {
     }
 
     /// Runs each registered domain's own validation on its section and returns the first idle timeout one supplies.
-    private static func validateRegisteredDomains(data: Data, url: URL, registry: DomainRegistry) throws -> String? {
-        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
-        }
+    private static func validateRegisteredDomains(
+        domainConfigs: [String: Data], url: URL, registry: DomainRegistry
+    ) throws -> String? {
         var hostIdleTimeout: String?
         for descriptor in registry.allDescriptors() {
-            // An explicit `null` section means the same as leaving it out.
-            guard let domainObject = root[descriptor.id], !(domainObject is NSNull) else { continue }
-            let domainData = try JSONSerialization.data(
-                withJSONObject: domainObject,
-                options: [.fragmentsAllowed, .sortedKeys]
-            )
+            guard let domainData = domainConfigs[descriptor.id] else { continue }
             try descriptor.validateConfig?(domainData, url)
             hostIdleTimeout = hostIdleTimeout ?? descriptor.hostIdleTimeout?(domainData)
         }

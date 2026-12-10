@@ -38,10 +38,6 @@ extension CobblePhotosSuite {
 
             // Pre-cutover legacy envelope UTF-8 bytes measured on this 4-asset System Photo Library query: 2,036 bytes.
             #expect(summaryRendered.stdout.count * 100 <= 2_036 * 70)
-            let summaryString = String(data: summaryRendered.stdout, encoding: .utf8) ?? ""
-            #expect(try await JSONSchemaChecker.violations(
-                response: summaryString, command: ["photos", "query"], view: .summary
-            ).isEmpty)
 
             let fullRendered = try (service.query(PhotosQueryRequest(view: .full))).renderOutcomePage()
             let fullRoot = try #require(
@@ -52,10 +48,6 @@ extension CobblePhotosSuite {
             #expect(firstFull["uti"] as? String == "public.heic")
             #expect((firstFull["keywords"] as? [String])?.contains("coast") == true)
             #expect(firstFull["location"] != nil)
-            let fullString = String(data: fullRendered.stdout, encoding: .utf8) ?? ""
-            #expect(try await JSONSchemaChecker.violations(
-                response: fullString, command: ["photos", "query"], view: .full
-            ).isEmpty)
         }
 
         @Test("S-05: Photos query on non-system library emits libraryPath without isSystemLibrary")

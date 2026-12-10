@@ -125,7 +125,7 @@ public final class SemanticIndexDatabase {
         }
     }
 
-    /// As `inspectStatus`, counting distinct source records inside `scope` when the caller holds a Scope Token.
+    /// As `inspectStatus`, optionally restricting distinct source counts to `scope` when supplied.
     package static func inspectStatus(
         at url: URL,
         now: Date,

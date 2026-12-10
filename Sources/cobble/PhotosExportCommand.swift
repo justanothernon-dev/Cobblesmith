@@ -8,7 +8,7 @@ extension PhotosCLI {
             abstract: "Export Media Assets from the System Photo Library."
         )
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobblePhotosDomain.descriptor, rendered) }
         @OptionGroup var selection: LibraryOption
         @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var ids: [String]
         @Option(name: .customLong("out"), help: "Destination directory path.") var outputPath: String

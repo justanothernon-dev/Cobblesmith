@@ -41,19 +41,19 @@ struct PhoneFoundationUnitTests {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
 
-        let fresh = PhoneOutcomeExtras(syncedAt: nil, stoppedEarly: false)
+        let fresh = PhoneOutcomeExtras(storeModifiedAt: nil, stoppedEarly: false)
         let freshJSON = try #require(
             try JSONSerialization.jsonObject(with: encoder.encode(fresh)) as? [String: Any]
         )
-        #expect(freshJSON["syncedAt"] == nil)
+        #expect(freshJSON["storeModifiedAt"] == nil)
         #expect(freshJSON["stoppedEarly"] == nil)
 
         let staleDate = Date(timeIntervalSince1970: 1_796_378_400)
-        let staleStopped = PhoneOutcomeExtras(syncedAt: staleDate, stoppedEarly: true)
+        let staleStopped = PhoneOutcomeExtras(storeModifiedAt: staleDate, stoppedEarly: true)
         let staleJSON = try #require(
             try JSONSerialization.jsonObject(with: encoder.encode(staleStopped)) as? [String: Any]
         )
-        #expect(staleJSON["syncedAt"] is String)
+        #expect(staleJSON["storeModifiedAt"] is String)
         #expect(staleJSON["stoppedEarly"] as? Bool == true)
     }
 

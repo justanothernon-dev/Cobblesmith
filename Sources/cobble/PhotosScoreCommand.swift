@@ -30,7 +30,7 @@ struct PhotosScore: CobbleCommand {
 
     /// The caller drives the batches: the host exports previews and `cobble-ml` scores them.
     var route: CommandRoute {
-        var route = CommandRoute.host(rendered)
+        var route = CommandRoute.host(domain: CobblePhotosDomain.descriptor, rendered)
         route.callerHandoff = { call in
             try await score { arguments in try await call.send(arguments, .concurrent) }
         }

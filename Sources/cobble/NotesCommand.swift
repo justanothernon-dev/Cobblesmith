@@ -17,23 +17,19 @@ struct NotesCLI: ParsableCommand {
 extension NotesContentFeature: ExpressibleByArgument {}
 
 extension CommandRoute {
-    /// A passive Notes read, served only inside the Permission Host. Account scope is left to
-    /// `NotesAccountResolver`, which treats aliases and account identifiers alike.
+    /// A passive Notes read, served only inside the Permission Host.
     static func notesRead(
         _ body: @escaping (NotesService, WarmHostInvocation) async throws -> PermissionHostOneShotResult
     ) -> CommandRoute {
         let descriptor = CobbleNotesDomain.descriptor
-        var route = CommandRoute.host { _, environment, host in
+        var route = CommandRoute.host(domain: descriptor) { _, environment, host in
             guard let host else { throw SmithError.directNotAllowed(domainId: descriptor.id) }
             let service = NotesService(NotesServiceConfiguration(
-                config: host.context.config, scopeRule: host.context.scopeRule, environment: environment
+                config: host.context.config, environment: environment
             ))
             return try await body(service, host)
         }
-        route.scopeLevel = "r"
         route.lane = { _ in .concurrent }
-        route.allowsAccountScopedEnumeration = true
-        route.delegatesAccountScopeToDomain = true
         return route
     }
 }

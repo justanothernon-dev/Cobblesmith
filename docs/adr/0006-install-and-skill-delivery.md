@@ -32,3 +32,4 @@ Cobblesmith's `cobble` runs inside a `Cobblesmith.app` permission host, and macO
 - 2026-12-07: Added `skills/phone/` (CobblePhone Call History) to the Shipped Skills both install routes deliver.
 - Added `maps` (`skills/maps/SKILL.md`) to the Shipped Skills both install routes deliver.
 - 2026-12-07: Added `screen` (`skills/screen/SKILL.md`) to the Shipped Skills both install routes deliver.
+- 2026-12-09: [ADR 0018](0018-core-pruning-schema-scope-retirement-and-hardened-host.md) signs local-certificate installs the same way as Developer ID installs: `Cobblesmith.app` and `cobble` with Hardened Runtime (`--options runtime`) and `Packaging/Cobblesmith.entitlements`, and `cobble-ml` with Hardened Runtime and no personal-data entitlements.

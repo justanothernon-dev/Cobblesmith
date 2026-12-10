@@ -5,46 +5,20 @@ import Testing
 
 @Suite("CobbleMaps Slice 1 Acceptance (S-01..S-05, S-09)")
 struct MapsSlice1AcceptanceTests {
-    private static let slice1Schemas: [[String]] = [
-        ["maps", "search"],
-        ["maps", "place"],
-        ["maps", "geocode"],
-        ["maps", "reverse"],
-        ["maps", "directions"],
-        ["maps", "eta"],
-        ["maps", "snapshot"],
-        ["maps", "look-around"]
-    ]
-
-    @Test("S-01: maps:r Scope Token authorizes maps commands without Permission Host; missing maps scope exits 4")
-    func scopeTokenLadderAndZeroPermissionHost() async throws {
+    @Test("S-01: maps runs directly without Permission Host and rejects removed cobble scope")
+    func zeroPermissionHostAndRemovedScope() async throws {
         let binary = try await TestCLI.buildIfMissing()
         let tempRoot = Self.makeTempDirectory(prefix: "cbl-maps-s01")
         defer { try? FileManager.default.removeItem(at: tempRoot) }
         let home = tempRoot.appendingPathComponent("home", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
 
-        let badGrant = try await TestCLI.runIsolated(
+        let removedScope = try await TestCLI.runIsolated(
             binary, ["scope", "create", "maps-bad", "--allow", "maps:rw"], home: home.path
         )
-        #expect(badGrant.exitCode == SmithExitCode.usageError.rawValue)
+        #expect(removedScope.exitCode == SmithExitCode.usageError.rawValue)
 
-        let mapsToken = try await Self.mintScopeToken(
-            binary: binary, home: home.path, name: "maps-reader", allow: "maps:r"
-        )
-        let contactsToken = try await Self.mintScopeToken(
-            binary: binary, home: home.path, name: "contacts-only", allow: "contacts:r"
-        )
-
-        let denied = try await TestCLI.runIsolated(
-            binary, ["maps", "search", "Bryant Park"],
-            home: home.path, environment: [ScopeToken.environmentKey: contactsToken]
-        )
-        #expect(denied.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        #expect(denied.stderr.isEmpty)
-        #expect(try Self.errorCode(from: denied.stdout) == "scope_denied")
-
-        let authorized = try await TestCLI.runIsolated(
+        let directRun = try await TestCLI.runIsolated(
             binary,
             [
                 "maps", "directions",
@@ -52,11 +26,11 @@ struct MapsSlice1AcceptanceTests {
                 "--destination", "40.7580,-73.9855",
                 "--mode", "transit"
             ],
-            home: home.path, environment: [ScopeToken.environmentKey: mapsToken]
+            home: home.path
         )
-        #expect(authorized.exitCode == SmithExitCode.usageError.rawValue)
-        #expect(authorized.stderr.isEmpty)
-        #expect(try Self.errorCode(from: authorized.stdout) == "transit_steps_unavailable")
+        #expect(directRun.exitCode == SmithExitCode.usageError.rawValue)
+        #expect(directRun.stderr.isEmpty)
+        #expect(try Self.errorCode(from: directRun.stdout) == "transit_steps_unavailable")
 
         let hostSupportDir = home.appendingPathComponent("Library/Application Support/Cobblesmith", isDirectory: true)
         #expect(!FileManager.default.fileExists(atPath: hostSupportDir.path))
@@ -223,27 +197,6 @@ struct MapsSlice1AcceptanceTests {
                      "**Transit Itinerary**:", "**Transit Feed**:"] {
             #expect(glossary.contains(term), "Missing Glossary term \(term)")
         }
-
-        let binary = try await TestCLI.buildIfMissing()
-        for command in Self.slice1Schemas {
-            let emitted = try await TestProcess.run(
-                executable: binary, arguments: ["schema"] + command, standardInput: .nullDevice
-            )
-            #expect(emitted.exitCode == 0, "cobble schema \(command) failed: \(emitted.stdout)")
-            let schema = try #require(
-                try JSONSerialization.jsonObject(with: Data(emitted.stdout.utf8)) as? [String: Any]
-            )
-            #expect((schema["$schema"] as? String)?.contains("2020-12") == true)
-        }
-
-        let searchSample = #"{"results":[{"category":"cafe","cityWithContext":"New York, NY","#
-            + #""coordinate":{"lat":40.749102,"lon":-73.986411},"distanceMeters":98,"#
-            + #""id":"I7B12FA349C102E4A","name":"Sample Coffee Roasters","#
-            + #""shortAddress":"12 W 34th St, New York"}]}"#
-        let violations = try await JSONSchemaChecker.violations(
-            response: searchSample, command: ["maps", "search"], view: .summary
-        )
-        #expect(violations.isEmpty, "Schema violations: \(violations)")
     }
 }
 
@@ -253,18 +206,6 @@ private extension MapsSlice1AcceptanceTests {
             .appendingPathComponent("\(prefix)-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
-    }
-
-    static func mintScopeToken(
-        binary: URL, home: String, name: String, allow: String
-    ) async throws -> String {
-        let run = try await TestCLI.runIsolated(
-            binary, ["scope", "create", name, "--allow", allow], home: home
-        )
-        #expect(run.exitCode == 0, "scope create \(allow) failed: \(run.stdout)")
-        let json = try #require(try JSONSerialization.jsonObject(with: Data(run.stdout.utf8)) as? [String: Any])
-        let results = try #require(json["results"] as? [[String: Any]])
-        return try #require(results.first?["token"] as? String)
     }
 
     static func errorCode(from stdout: String) throws -> String {

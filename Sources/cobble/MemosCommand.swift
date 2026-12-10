@@ -1,5 +1,4 @@
 import ArgumentParser
-import CobbleSchemas
 import CobbleVoiceMemos
 import Foundation
 import SmithCore
@@ -12,7 +11,7 @@ struct Memos: ParsableCommand {
     )
 
     struct Filters: ParsableArguments {
-        static let defaultView: OutputView = SchemaDefaultViews.memosFilters
+        static let defaultView: OutputView = .summary
 
         @Option(help: "Folder name or numeric ID.")
         var folder: String?
@@ -71,7 +70,7 @@ struct Memos: ParsableCommand {
 
         @OptionGroup var filters: Filters
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -91,7 +90,7 @@ struct Memos: ParsableCommand {
 
         @OptionGroup var filters: Filters
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -106,14 +105,14 @@ struct Memos: ParsableCommand {
 
     struct Transcript: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Read an embedded Apple transcript.")
-        static let defaultView: OutputView = SchemaDefaultViews.memosTranscript
+        static let defaultView: OutputView = .full
 
         @Argument(help: "Recording ID or UUID.")
         var id: String
 
         @OptionGroup var viewOptions: CobbleViewOptions
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -136,7 +135,7 @@ struct Memos: ParsableCommand {
         var out: String
 
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,
@@ -161,7 +160,7 @@ struct Memos: ParsableCommand {
         var id: String
 
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
 
         func rendered(
             executionMode: DoctorExecutionMode,

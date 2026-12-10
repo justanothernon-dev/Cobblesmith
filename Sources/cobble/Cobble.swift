@@ -43,8 +43,6 @@ struct Cobble: CobbleCommand {
             PhotosCLI.self,
             NotesCLI.self,
             ScreenCLI.self,
-            ScopeCLI.self,
-            SchemaCommand.self,
             StopPermissionHost.self,
             ServePermissionHost.self
         ]
@@ -90,14 +88,15 @@ struct Cobble: CobbleCommand {
             guard let command = parsed as? any CobbleCommand else {
                 let flags = arguments.prefix { $0 != "--" }
                 if flags.contains("--direct") {
-                    try CommandScope.requireInProcessAllowed(arguments, insideHost: false)
+                    let descriptor = CommandRoutingPolicy.nonCommandDescriptor(arguments)
+                    try CommandRoutingPolicy.requireInProcessAllowed(descriptor: descriptor, insideHost: false)
                 }
                 // ArgumentParser's built-in help command throws a clean exit with the selected help text.
                 try parsed.run()
                 return PermissionHostOneShotResult(exitCode: 0, stdout: Data(), stderr: Data())
             }
             let environment = LiveSystemEnvironment()
-            if command is Authorize || command is ScopeSetup {
+            if command is Authorize {
                 try AuthorizeService(environment: environment).requireInteractiveTTY()
             }
             return try await dispatchFromCaller(command, arguments: arguments, environment: environment)
@@ -109,17 +108,16 @@ struct Cobble: CobbleCommand {
     private static func dispatchFromCaller(
         _ command: any CobbleCommand, arguments: [String], environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult {
-        try CommandScope.authorizeCaller(command, arguments)
         let route = command.route
         let insideHost = PermissionHostContext.current().isRunningInsidePermissionHost
         let config = route.isHostServed ? try SmithConfigLoader.load() : SmithConfig.default
-        let isDirect = try CommandScope.shouldRunDirect(command, arguments, config: config)
+        let isDirect = try CommandRoutingPolicy.shouldRunDirect(command, config: config)
         // A domain that never runs in the caller's process reaches the host even from inside the app bundle.
-        let hostOnly = CommandScope.descriptor(arguments)?.allowDirect == false
+        let hostOnly = route.domain?.allowDirect == false
         if route.isHostServed, !isDirect, !insideHost || hostOnly {
             return try await forward(route, arguments: arguments, config: config, environment: environment)
         }
-        try CommandScope.requireInProcessAllowed(arguments, insideHost: insideHost)
+        try CommandRoutingPolicy.requireInProcessAllowed(descriptor: route.domain, insideHost: insideHost)
         let executionMode: DoctorExecutionMode = insideHost && !isDirect ? .permissionHost : .direct
         return try await route.body(executionMode, environment, nil)
     }
@@ -136,7 +134,7 @@ struct Cobble: CobbleCommand {
         ) -> PermissionHostWireRequest {
             PermissionHostWireRequest(
                 kind: kind, lane: lane, buildCommit: SmithCore.buildCommit, callerCwd: cwd,
-                callerInteractiveTTY: interactive, arguments: arguments, scopeToken: ScopeToken.fromEnvironment()
+                callerInteractiveTTY: interactive, arguments: arguments
             )
         }
         if route.requirement == .requiresPermissionHost(.streaming) {
@@ -177,7 +175,7 @@ struct Cobble: CobbleCommand {
         // A command with a caller hand-off renders its own failures on the caller's side.
         let callerRendersFailures = command?.route.callerHandoff != nil
         do {
-            let route = try CommandScope.hostRoute(parsed, arguments)
+            let route = try CommandRoutingPolicy.hostRoute(parsed)
             guard route.lane(invocation.context.config) == lane else {
                 throw SmithError(code: "write_lane_mismatch", message: "Write mode differs from the requested lane.",
                                   exitCode: .permissionOrGuardBlocked, retrySafe: true)

@@ -164,19 +164,6 @@ final class MailV10FixtureBuilder: @unchecked Sendable {
         try data.write(to: url, options: .atomic)
     }
 
-    func writeScopes(_ entries: [String: (token: String, domains: [String: ScopeDomainRule])]) throws {
-        var scopes: [String: ScopeEntry] = [:]
-        for (name, value) in entries {
-            scopes[name] = ScopeEntry(
-                tokenSha256: ScopeToken.sha256Hex(value.token),
-                createdAt: "2026-12-03T16:00:00Z",
-                domains: value.domains
-            )
-        }
-        try ScopeStore(url: homeURL.appendingPathComponent(".config/cobble/scopes.json"))
-            .save(ScopeFileDocument(scopes: scopes))
-    }
-
     func mailboxDataDirectory(accountID: String, path: String) -> URL {
         let components = [accountID] + path.split(separator: "/").map { "\($0).mbox" }
         return versionURL

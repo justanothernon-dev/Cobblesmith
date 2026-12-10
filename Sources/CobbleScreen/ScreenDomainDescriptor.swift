@@ -11,7 +11,7 @@ public enum CobbleScreenDomain {
     }
 
     public static let descriptor = DomainDescriptor(
-        id: "screen", capabilityLevels: ["r"], allowDirect: false,
+        id: "screen", allowDirect: false,
         inspectPermissions: { _, environment in
             guard let granted = granted(environment) else { return [] }
             return [DomainPermissionProbe(key: permission, status: granted ? "granted" : "not_determined",

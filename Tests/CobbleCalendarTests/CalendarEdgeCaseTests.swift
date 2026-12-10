@@ -17,9 +17,12 @@ struct CalendarEdgeCaseTests {
         let inclusiveEnd = ISO8601DateFormatter().date(from: "2027-03-14T23:59:59Z") ?? Date()
         let exclusiveEnd = ISO8601DateFormatter().date(from: "2027-03-15T00:00:00Z") ?? Date()
 
-        #expect(normalizedAllDayEnd(inclusiveEnd, start: start, calendar: cal) == exclusiveEnd)
-        #expect(normalizedAllDayEnd(start, start: start, calendar: cal) == exclusiveEnd)
-        #expect(normalizedAllDayEnd(exclusiveEnd, start: start, calendar: cal) == exclusiveEnd)
+        for end in [inclusiveEnd, start, exclusiveEnd] {
+            #expect(CalendarCivilDayCodec.exclusiveEnd(fromEventKitEnd: end, start: start, calendar: cal)
+                == exclusiveEnd)
+        }
+        #expect(CalendarCivilDayCodec.exclusiveEnd(fromInclusiveLocalDate: start, calendar: cal) == exclusiveEnd)
+        #expect(CalendarCivilDayCodec.eventKitEnd(fromExclusiveEnd: exclusiveEnd) == inclusiveEnd)
     }
 
     @Test("Empty location and notes normalize to nil on create and update without tripping readback")

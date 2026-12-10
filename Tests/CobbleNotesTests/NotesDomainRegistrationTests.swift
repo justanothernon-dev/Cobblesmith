@@ -12,7 +12,7 @@ struct NotesDomainRegistrationTests {
             .deletingLastPathComponent()
     }
 
-    @Test("CobbleNotesDomain registers notes with allowDirect false, notes writeLane, and optional account scoping")
+    @Test("CobbleNotesDomain registers notes with allowDirect false and notes writeLane")
     func registersNotesDomainDescriptorContract() {
         let registry = DomainRegistry()
         CobbleNotesDomain.register(in: registry)
@@ -20,9 +20,7 @@ struct NotesDomainRegistrationTests {
         #expect(desc != nil)
         #expect(desc?.id == "notes")
         #expect(desc?.writeLane == "notes")
-        #expect(desc?.capabilityLevels == ["r", "rw"])
         #expect(desc?.allowDirect == false)
-        #expect(desc?.requiresScopedAccounts == false)
     }
 
     @Test("Doctor maps all 6 TCCGrantState values for com.apple.Notes passively without launching Notes.app")

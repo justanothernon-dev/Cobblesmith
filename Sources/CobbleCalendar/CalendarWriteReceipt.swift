@@ -4,33 +4,31 @@ import SmithCore
 extension CalendarService {
     func writeReceipt(
         _ action: String, record: CalendarEventRecord, before: CalendarEventRecord? = nil,
-        span: CalendarSpan? = nil, dryRun: Bool = false
+        span: CalendarSpan? = nil
     ) -> CalendarWriteOutput {
-        let end = inclusiveEnd(of: record)
+        let isOccurrence = record.isRecurring || record.isDetached
         var local = calendar
         local.locale = Locale(identifier: "en_US_POSIX")
         let weekdays = local.weekdaySymbols
         let receipt = CalendarWriteReceipt(
-            action: action, dryRun: dryRun, deleted: action == "delete" ? !dryRun : nil, span: span?.rawValue,
+            action: action, id: OccurrenceResolver.id(for: record), title: record.title,
+            occurrenceDate: isOccurrence ? record.canonicalOccurrenceStart.map {
+                CalendarReadWindow.timestamp($0, in: timeZone)
+            } : nil,
+            deleted: action == "delete" ? true : nil, span: span?.rawValue,
             calendar: record.calendarTitle, calendarId: record.calendarId, source: record.source,
             start: CalendarReadWindow.timestamp(record.startDate, in: timeZone),
-            end: CalendarReadWindow.timestamp(end, in: timeZone),
+            end: CalendarReadWindow.timestamp(record.endDate, in: timeZone),
             startWeekday: weekdays[calendar.component(.weekday, from: record.startDate) - 1],
-            endWeekday: weekdays[calendar.component(.weekday, from: end) - 1],
-            event: !dryRun && action != "delete" ? detail(record, attendees: record.attendees) : nil,
+            endWeekday: weekdays[calendar.component(.weekday, from: record.endDate) - 1],
+            event: action != "delete" ? detail(record, attendees: record.attendees) : nil,
             changes: action == "delete" ? [] : changes(from: before, to: record),
             existingAttendees: before?.attendees ?? []
         )
-        return CalendarWriteOutput(
-            outcome: SmithOutcome(dryRun: dryRun), extras: CalendarOutcomeExtras(), results: [receipt]
-        )
+        return CalendarWriteOutput(extras: CalendarOutcomeExtras(), results: [receipt])
     }
 
-    private func inclusiveEnd(of record: CalendarEventRecord) -> Date {
-        record.allDay ? calendar.startOfDay(for: record.endDate.addingTimeInterval(-1)) : record.endDate
-    }
-
-    private func normalizedRepeatUntilDay(_ isoString: String) -> String {
+    func normalizedRepeatUntilDay(_ isoString: String) -> String {
         guard let date = try? Date.ISO8601FormatStyle().parse(isoString) else { return isoString }
         let comps = calendar.dateComponents([.year, .month, .day], from: date)
         guard let year = comps.year, let month = comps.month, let day = comps.day else { return isoString }
@@ -42,7 +40,7 @@ extension CalendarService {
             [
                 "title": item.title, "allDay": String(item.allDay),
                 "start": CalendarReadWindow.timestamp(item.startDate, in: timeZone),
-                "end": CalendarReadWindow.timestamp(inclusiveEnd(of: item), in: timeZone),
+                "end": CalendarReadWindow.timestamp(item.endDate, in: timeZone),
                 "calendar": item.calendarTitle, "source": item.source,
                 "location": item.location, "notes": item.notes, "url": item.url,
                 "availability": item.availability?.rawValue,

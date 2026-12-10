@@ -63,7 +63,7 @@ struct DoctorAuthorizeAcceptanceTests {
     }
 
     @Test("Authorize requests Contacts in interactive TTY and returns before/after summary plus manual steps")
-    func authorizePromptsInInteractiveTTYAndListsManualSteps() throws {
+    func authorizePromptsInInteractiveTTYAndListsManualSteps() async throws {
         let initialSnapshot = SystemSnapshot(
             bundleIdentifier: "dev.cobblesmith.Cobblesmith",
             appBundlePath: "/Applications/Cobblesmith.app",
@@ -86,7 +86,7 @@ struct DoctorAuthorizeAcceptanceTests {
             contactsAfterPrompt: .granted,
             accessibilityAfterPrompt: .granted
         )
-        let report = try AuthorizeService(environment: env).authorize(executionMode: .permissionHost)
+        let report = try await AuthorizeService(environment: env).authorize(executionMode: .permissionHost)
 
         #expect(env.requestContactsCallCount == 1)
         #expect(report.prompted.contains("contacts"))
@@ -101,7 +101,7 @@ struct DoctorAuthorizeAcceptanceTests {
     }
 
     @Test("Authorize refuses immediately with exit 4 structured error in unattended non-TTY environments")
-    func authorizeRefusesInNonTTYWithoutPrompting() {
+    func authorizeRefusesInNonTTYWithoutPrompting() async {
         let snapshot = SystemSnapshot(
             bundleIdentifier: "dev.cobblesmith.Cobblesmith",
             appBundlePath: "/Applications/Cobblesmith.app",
@@ -121,7 +121,7 @@ struct DoctorAuthorizeAcceptanceTests {
         let env = FixtureSystemEnvironment(snapshot: snapshot, isInteractiveTTY: false)
 
         do {
-            _ = try AuthorizeService(environment: env).authorize(executionMode: .permissionHost)
+            _ = try await AuthorizeService(environment: env).authorize(executionMode: .permissionHost)
             Issue.record("Expected non-TTY authorize to fail with exit 4")
         } catch let error as SmithError {
             #expect(env.requestContactsCallCount == 0)

@@ -54,41 +54,52 @@ struct InstallerUnitTests {
         _ = try? await fixture.run("/usr/bin/security", ["delete-keychain", keychain])
     }
 
-    @Test("Developer ID installs sign both executables with hardened runtime, timestamp, and entitlements")
+    @Test("Developer ID installs sign app/CLI with runtime+timestamp+entitlements and cobble-ml without entitlements")
     func developerIDSigning() async throws {
         let fixture = try InstallerFixture()
         defer { try? FileManager.default.removeItem(at: fixture.home) }
         try fixture.stubPreflight()
-        try fixture.stub("cobble", "exit 0")
-        try fixture.stub("codesign", """
-            { printf '<call>\\n'; printf '%s\\n' "$@"; } >> "$HOME/signing-arguments"
-            """)
-        try FileManager.default.createDirectory(
-            at: fixture.tools.appendingPathComponent("PhoneNumberKit_PhoneNumberKit.bundle"),
-            withIntermediateDirectories: true
-        )
+        try fixture.stubSigningBinaries()
         let identity = "Developer ID Application: Example Signing"
         let result = try await fixture.install(
             ["--sign-identity", identity, "--no-link-skills"],
             extraEnvironment: ["COBBLE_PREBUILT_BIN_DIR": fixture.tools.path, "COBBLE_SIGN_IDENTITY": "-"]
         )
         #expect(result.exitCode == 0, Comment(rawValue: result.stdout))
-        let signingLog = fixture.home.appendingPathComponent("signing-arguments")
-        let calls = try String(contentsOf: signingLog, encoding: .utf8)
-            .components(separatedBy: "<call>\n").dropFirst().map { $0.split(separator: "\n") }
-        #expect(calls.count == 2)
-        #expect(calls.contains { $0.last?.hasSuffix("/Cobblesmith.app") == true })
-        #expect(calls.contains { $0.last?.hasSuffix("/current/cobble") == true })
-        for call in calls {
-            #expect(call.contains("--force"))
-            #expect(call.contains("--timestamp"))
-            #expect(call.containsOption("--options", value: "runtime"))
-            #expect(call.containsOption("--sign", value: identity))
-            #expect(call.containsOption("--entitlements", value: InstallerFixture.repoRoot
-                .appendingPathComponent("Packaging/Cobblesmith.entitlements").path))
-            #expect(call.containsOption("--keychain", value: fixture.home
-                .appendingPathComponent("test.keychain-db").path))
-        }
+        try fixture.assertSignedCalls(identity: identity, expectTimestamp: true)
+    }
+
+    @Test("Local cert installs sign app/CLI with runtime+entitlements and cobble-ml with runtime only")
+    func localCertificateSigning() async throws {
+        let fixture = try InstallerFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.home) }
+        try fixture.stubPreflight()
+        try fixture.stubSigningBinaries()
+        let keychain = fixture.home.appendingPathComponent("test.keychain-db").path
+        let identity = "Cobblesmith Local Code Signing"
+        let patchedScript = fixture.home.appendingPathComponent("install-local-cert.sh")
+        let sourceScript = try String(
+            contentsOf: InstallerFixture.repoRoot.appendingPathComponent("scripts/install-macos.sh"),
+            encoding: .utf8
+        )
+        let stubbed = sourceScript
+            .replacingOccurrences(of: "source_root=$(cd \"$(dirname \"$0\")/..\" && pwd -P)",
+                                  with: "source_root=\"\(InstallerFixture.repoRoot.path)\"")
+            .replacingOccurrences(of: "find_signing_identity ;;", with: ": ;;")
+        try Data(stubbed.utf8).write(to: patchedScript)
+        var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("COBBLE_") }
+        environment["HOME"] = fixture.home.path
+        environment["TMPDIR"] = fixture.home.path
+        environment["PATH"] = fixture.tools.path + ":/usr/bin:/bin:/usr/sbin:/sbin"
+        environment["COBBLE_KEYCHAIN_PATH"] = keychain
+        environment["COBBLE_PREBUILT_BIN_DIR"] = fixture.tools.path
+        environment["COBBLE_SKIP_LAUNCHSERVICES_SMOKE"] = "1"
+        let result = try await fixture.run(
+            "/bin/bash", [patchedScript.path, "--sign-identity", identity, "--no-link-skills"],
+            environment: environment
+        )
+        #expect(result.exitCode == 0, Comment(rawValue: result.stdout))
+        try fixture.assertSignedCalls(identity: identity, expectTimestamp: false)
     }
 
     @Test("--help succeeds without checking for macOS tools")
@@ -123,6 +134,42 @@ private struct InstallerFixture {
         let url = tools.appendingPathComponent(name)
         try Data(("#!/bin/bash\n" + body + "\n").utf8).write(to: url)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+    }
+
+    func stubSigningBinaries() throws {
+        try stub("cobble", "exit 0")
+        try stub("cobble-ml", "exit 0")
+        try stub("codesign", """
+            { printf '<call>\\n'; printf '%s\\n' "$@"; } >> "$HOME/signing-arguments"
+            """)
+        try FileManager.default.createDirectory(
+            at: tools.appendingPathComponent("PhoneNumberKit_PhoneNumberKit.bundle"),
+            withIntermediateDirectories: true
+        )
+    }
+
+    func assertSignedCalls(identity: String, expectTimestamp: Bool) throws {
+        let signingLog = home.appendingPathComponent("signing-arguments")
+        let calls = try String(contentsOf: signingLog, encoding: .utf8)
+            .components(separatedBy: "<call>\n").dropFirst().map { $0.split(separator: "\n") }
+        #expect(calls.count == 3)
+        let entitlements = Self.repoRoot.appendingPathComponent("Packaging/Cobblesmith.entitlements").path
+        let keychain = home.appendingPathComponent("test.keychain-db").path
+        let appCall = try #require(calls.first { $0.last?.hasSuffix("/Cobblesmith.app") == true })
+        let cliCall = try #require(calls.first { $0.last?.hasSuffix("/current/cobble") == true })
+        let mlCall = try #require(calls.first { $0.last?.hasSuffix("/current/cobble-ml") == true })
+        for call in [appCall, cliCall] {
+            #expect(call.contains("--force") && call.contains("--timestamp") == expectTimestamp)
+            #expect(call.containsOption("--options", value: "runtime"))
+            #expect(call.containsOption("--sign", value: identity))
+            #expect(call.containsOption("--entitlements", value: entitlements))
+            #expect(call.containsOption("--keychain", value: keychain))
+        }
+        #expect(mlCall.contains("--force") && mlCall.contains("--timestamp") == expectTimestamp)
+        #expect(mlCall.containsOption("--options", value: "runtime"))
+        #expect(mlCall.containsOption("--sign", value: identity))
+        #expect(!mlCall.contains("--entitlements"))
+        #expect(mlCall.containsOption("--keychain", value: keychain))
     }
 
     static let repoRoot = URL(fileURLWithPath: #filePath)

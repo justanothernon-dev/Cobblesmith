@@ -239,6 +239,13 @@ struct MLBridge: Sendable {
             return try await runner.run(SubprocessInvocation(
                 executablePath: executableURL.path, arguments: arguments, stdinData: stdinData, timeout: timeout
             ))
+        } catch let SubprocessFailure.outputLimitExceeded(_, limit) {
+            throw SmithError(
+                code: "ml_output_limit_exceeded",
+                message: "cobble-ml at \(executableURL.path) wrote more than \(limit) bytes of output.",
+                exitCode: .runtimeOrUncertainFailure,
+                retrySafe: false
+            )
         } catch let failure as SubprocessFailure {
             throw SmithError(
                 code: "ml_runtime_failed",
@@ -253,6 +260,7 @@ struct MLBridge: Sendable {
         case .timedOut(_, let timeout): "it ran past \(timeout)."
         case .launchFailed(_, let message): "it could not start (\(message))."
         case .signaled(_, let signal): "it stopped on signal \(signal)."
+        case .outputLimitExceeded(_, let limit): "it wrote more than \(limit) bytes of output."
         }
     }
 

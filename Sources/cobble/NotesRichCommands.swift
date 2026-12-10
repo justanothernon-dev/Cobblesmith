@@ -10,8 +10,7 @@ func notesShortcutsBridge(
     let descriptor = CobbleNotesDomain.descriptor
     guard let host else { throw SmithError.directNotAllowed(domainId: descriptor.id) }
     let bridge = NotesShortcutsBridge(
-        serviceConfiguration: .init(config: host.context.config, scopeRule: host.context.scopeRule,
-                                    environment: environment)
+        serviceConfiguration: .init(config: host.context.config, environment: environment)
     )
     return (bridge, host)
 }

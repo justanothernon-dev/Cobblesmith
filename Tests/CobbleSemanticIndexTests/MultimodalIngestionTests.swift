@@ -52,7 +52,6 @@ struct MultimodalIngestionTests {
         let page = try await queryService.search(
             query: "handwritten whiteboard sketch",
             requestedDomains: [.memos, .photos],
-            registry: Self.mediaRegistry,
             now: Date(timeIntervalSince1970: 1_796_646_100)
         )
         #expect(page.results.first?.id == "photo-vision-1")
@@ -93,13 +92,6 @@ struct MultimodalIngestionTests {
 }
 
 extension MultimodalIngestionTests {
-    fileprivate static var mediaRegistry: DomainRegistry {
-        DomainRegistry(descriptors: [
-            DomainDescriptor(id: "memos"),
-            DomainDescriptor(id: "photos")
-        ])
-    }
-
     fileprivate static func makeIngestionService(
         indexURL: URL,
         observedBatchDirs: MediaBox<[URL]>,

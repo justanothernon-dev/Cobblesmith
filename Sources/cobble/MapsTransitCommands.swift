@@ -18,7 +18,7 @@ extension MapsCLI {
 
     struct Transit: CobbleCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Plan a door-to-door Transit Itinerary with Google Routes (maps:paid).")
+            abstract: "Plan a door-to-door Transit Itinerary with Google Routes.")
         @OptionGroup var options: CobbleOptions
         @OptionGroup var detail: CobbleViewOptions
         @Option(parsing: .unconditional, help: "Starting lat,lon, place:<id>, or address.") var origin: String
@@ -31,7 +31,7 @@ extension MapsCLI {
         @Flag(help: "Include alternate itineraries when available.") var alternatives = false
 
         var route: CommandRoute {
-            var route = CommandRoute.local { _, _ in
+            CommandRoute.local(domain: CobbleMapsDomain.descriptor) { _, _ in
                 var request = GoogleRoutesService.Options(origin: origin, destination: destination)
                 request.departureDate = try departAt.map(MapsCLI.timestamp)
                 request.arrivalDate = try arriveBy.map(MapsCLI.timestamp)
@@ -40,9 +40,6 @@ extension MapsCLI {
                 request.alternatives = alternatives
                 return try await renderPage(GoogleRoutesService().transit(request))
             }
-            // Paid Google Routes calls sit one rung above the free maps:r commands.
-            route.scopeLevel = "paid"
-            return route
         }
     }
 }
@@ -61,7 +58,7 @@ extension MapsCLI.MTA {
         @Flag(help: "Download fresh static stop data before the lookup.") var refreshStops = false
 
         var route: CommandRoute {
-            .local { _, _ in
+            .local(domain: CobbleMapsDomain.descriptor) { _, _ in
                 var request = MTAService.ArrivalsOptions(stop: stop)
                 request.system = system
                 request.line = line
@@ -86,7 +83,7 @@ extension MapsCLI.MTA {
         @Flag(help: "Fence the untrusted alert header and description.") var wrapUntrusted = false
 
         var route: CommandRoute {
-            .local { _, _ in
+            .local(domain: CobbleMapsDomain.descriptor) { _, _ in
                 var request = MTAService.AlertsOptions()
                 request.system = system
                 request.lines = line

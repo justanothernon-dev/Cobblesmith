@@ -4,16 +4,6 @@ import Foundation
 import SmithCore
 import SmithMLContract
 
-extension CommandRoute {
-    /// A cross-domain search command in the caller's process. It applies the caller's Scope Token to its own
-    /// domains and accounts, so `CommandScope` lets a token holder run it.
-    static func scopedSearch(_ body: @escaping () async throws -> PermissionHostOneShotResult) -> CommandRoute {
-        var route = CommandRoute.local { _, _ in try await body() }
-        route.enforcesScopeItself = true
-        return route
-    }
-}
-
 /// `cobble search`: meaning-based search across all seven Apple domains over the zero-plaintext Semantic Index.
 struct SearchCLI: ParsableCommand {
     static let allDomainNames = SearchDomainKind.allCases.map(\.rawValue).joined(separator: ", ")
@@ -78,15 +68,14 @@ struct SearchCLI: ParsableCommand {
         }
 
         var route: CommandRoute {
-            .scopedSearch {
+            .local { _, _ in
                 let now = Date()
                 let requestedDomains = try domainOption.domains
                 let sinceEpoch = try since.map { try SearchTimeParser.epochSeconds($0, now: now) }
                 let beforeEpoch = try before.map { try SearchTimeParser.epochSeconds($0, now: now) }
-                let scopeToken = ScopeToken.fromEnvironment()
                 if !noSync {
                     try await Self.autoSyncIfStale(
-                        requestedDomains: requestedDomains, account: account, scopeToken: scopeToken, now: now
+                        requestedDomains: requestedDomains, account: account, now: now
                     )
                 }
                 let reranker = rerank ? try Self.reranker() : nil
@@ -102,7 +91,6 @@ struct SearchCLI: ParsableCommand {
                     since: sinceEpoch,
                     before: beforeEpoch,
                     limit: limit,
-                    scopeToken: scopeToken,
                     now: Date(),
                     staleAfterHours: try SearchSettings.staleAfterHours(),
                     reranker: reranker
@@ -119,16 +107,14 @@ struct SearchCLI: ParsableCommand {
         private static func autoSyncIfStale(
             requestedDomains: [SearchDomainKind]?,
             account: String?,
-            scopeToken: String?,
             now: Date
         ) async throws {
             let maxAge = try SearchSettings.autoSyncAfterMinutes()
             let indexURL = SemanticIndexDatabase.defaultURL()
-            let slices = try SemanticIndexScope.resolve(
+            let slices = SemanticIndexScope.resolve(
                 requestedDomains: requestedDomains,
                 defaultDomains: SearchDomainKind.allCases,
-                requestedAccount: account,
-                caller: SemanticIndexCaller(scopeToken: scopeToken)
+                requestedAccount: account
             )
             let nonDefaultAccount = account.map { $0.caseInsensitiveCompare("default") != .orderedSame } ?? false
             let activeSlices = nonDefaultAccount ? slices.filter { $0.domain == .mail } : slices
@@ -154,7 +140,6 @@ struct SearchCLI: ParsableCommand {
         repairIncomplete: Bool = true, allowPermissionSkip: Bool? = nil
     ) async throws -> SearchIndexStatus {
         let sources = SearchHostSources()
-        let scopeToken = ScopeToken.fromEnvironment()
         let staleAfterHours = try SearchSettings.staleAfterHours()
         let indexURL = SemanticIndexDatabase.defaultURL()
         let syncNow = Date()
@@ -170,25 +155,24 @@ struct SearchCLI: ParsableCommand {
         ).sync(
             requestedDomains: domains,
             requestedAccount: account,
-            scopeToken: scopeToken,
             rebuildFirst: rebuildFirst,
             allowPermissionSkip: allowPermissionSkip,
             now: syncNow,
             staleAfterHours: staleAfterHours
         )
         guard includeMedia else { return status }
-        let slices = try await syncMedia(domains: domains, account: account, scopeToken: scopeToken, sources: sources)
+        _ = try await syncMedia(domains: domains, account: account, sources: sources)
         return try SemanticIndexDatabase.inspectStatus(
-            at: indexURL, now: Date(), staleAfterHours: staleAfterHours, scope: scopeToken == nil ? nil : slices
+            at: indexURL, now: Date(), staleAfterHours: staleAfterHours, scope: nil
         )
     }
 
     private static func syncMedia(
-        domains: [SearchDomainKind]?, account: String?, scopeToken: String?, sources: SearchHostSources
+        domains: [SearchDomainKind]?, account: String?, sources: SearchHostSources
     ) async throws -> [SemanticIndexScopeSlice] {
-        let slices = try SemanticIndexScope.resolve(
+        let slices = SemanticIndexScope.resolve(
             requestedDomains: domains, defaultDomains: SearchDomainKind.defaultSyncDomains,
-            requestedAccount: account, caller: SemanticIndexCaller(scopeToken: scopeToken)
+            requestedAccount: account
         )
         var candidates: [SemanticMediaCandidate] = []
         for slice in slices where SearchHostSources.mediaDomains.contains(slice.domain)
@@ -228,16 +212,10 @@ struct SearchIndexCLI: ParsableCommand {
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
-            .scopedSearch {
-                let scope = try ScopeToken.fromEnvironment().map { token in
-                    try SemanticIndexScope.resolve(
-                        requestedDomains: nil, defaultDomains: SearchDomainKind.allCases,
-                        requestedAccount: nil, caller: SemanticIndexCaller(scopeToken: token)
-                    )
-                }
-                return try renderSingleton(SemanticIndexDatabase.inspectStatus(
+            .local { _, _ in
+                try renderSingleton(SemanticIndexDatabase.inspectStatus(
                     at: SemanticIndexDatabase.defaultURL(), now: Date(),
-                    staleAfterHours: try SearchSettings.staleAfterHours(), scope: scope
+                    staleAfterHours: try SearchSettings.staleAfterHours(), scope: nil
                 ))
             }
         }
@@ -254,7 +232,7 @@ struct SearchIndexCLI: ParsableCommand {
         @Flag(help: SearchIndexCLI.includeMediaHelp) var includeMedia = false
 
         var route: CommandRoute {
-            .scopedSearch {
+            .local { _, _ in
                 try renderSingleton(try await SearchCLI.sync(
                     domains: try domainOption.domains, account: account, rebuildFirst: false,
                     includeMedia: includeMedia

@@ -229,7 +229,7 @@ extension RemindersCLI {
     struct Export: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Export matching Reminders as JSON or CSV.")
         @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .host(rendered) }
+        var route: CommandRoute { .host(domain: CobbleRemindersDomain.descriptor, rendered) }
         @OptionGroup var flags: ReadFlags
         @Option(help: "Export format: json or csv.") var format: String = "json"
 

@@ -189,39 +189,31 @@ struct MailBodyIndexTests {
         }
     }
 
-    @Test("Sync indexes only granted Mail Accounts, retries pending bodies and search stays inside the grant")
-    func scopedSyncPendingRetryAndCrossAccountIsolation() throws {
+    @Test("Sync indexes configured Mail Accounts, retries pending bodies, and search isolates per account")
+    func syncPendingRetryAndCrossAccountIsolation() throws {
         let store = try ScopedStore()
         defer { store.fixture.cleanup() }
-        let workRule = ScopeDomainRule(level: "r", accounts: ["work"])
 
-        // A work-only sync indexes work Emails and leaves the personal account unindexed.
-        #expect(try store.service(workRule).run(.sync) == MailBodyIndexStatus(
+        #expect(try store.service().run(.sync) == MailBodyIndexStatus(
             present: true, storeVersion: "V10", watermarkRowId: 903, pendingCount: 1))
-        #expect(try store.search("quantumledger", account: "work", rule: workRule) == ["V10:901"])
-        #expect(try store.candidates("velvetlantern").isEmpty)
-        #expect(throws: SmithError.self) { try store.search("velvetlantern", account: "personal", rule: nil) }
-
-        // The owner's sync adds the personal account. Work-scoped candidates stay empty inside SQLite,
-        // while personal-scoped candidates return the personal Email.
-        #expect(try store.service(nil).run(.sync).pendingCount == 1)
+        #expect(try store.search("quantumledger", account: "work") == ["V10:901"])
         #expect(try store.candidates("velvetlantern").isEmpty)
         #expect(try store.candidates("velvetlantern", accountID: ScopedStore.personalID) == [902])
-        #expect(try store.search("velvetlantern", account: "work", rule: workRule).isEmpty)
-        #expect(try store.search("velvetlantern", account: "personal", rule: nil) == ["V10:902"])
-        #expect(try store.search(#""orbital telemetry""#, account: "work", rule: workRule) == ["V10:901"])
-        #expect(try store.search(#""telemetry orbital""#, account: "work", rule: workRule).isEmpty)
-        #expect(try store.search("is:read quantumledger", account: "work", rule: workRule).isEmpty)
+        #expect(try store.search("velvetlantern", account: "work").isEmpty)
+        #expect(try store.search("velvetlantern", account: "personal") == ["V10:902"])
+        #expect(try store.search(#""orbital telemetry""#, account: "work") == ["V10:901"])
+        #expect(try store.search(#""telemetry orbital""#, account: "work").isEmpty)
+        #expect(try store.search("is:read quantumledger", account: "work").isEmpty)
 
         // Mail downloads the pending body: the next sync indexes it and clears the retry.
         try store.writeLateBody(rowID: 903, body: "Late solarbeacon.")
-        #expect(try store.service(workRule).run(.sync).pendingCount == 0)
-        #expect(try store.search("solarbeacon", account: "work", rule: workRule) == ["V10:903"])
+        #expect(try store.service().run(.sync).pendingCount == 0)
+        #expect(try store.search("solarbeacon", account: "work") == ["V10:903"])
 
-        // A rebuild starts from empty and covers the caller's accounts again.
-        #expect(try store.service(nil).run(.rebuild) == MailBodyIndexStatus(
+        // A rebuild starts from empty and covers the configured accounts again.
+        #expect(try store.service().run(.rebuild) == MailBodyIndexStatus(
             present: true, storeVersion: "V10", watermarkRowId: 903, pendingCount: 0))
-        #expect(try store.search("solarbeacon", account: "work", rule: workRule) == ["V10:903"])
+        #expect(try store.search("solarbeacon", account: "work") == ["V10:903"])
     }
 }
 
@@ -261,15 +253,15 @@ private struct ScopedStore {
         }
     }
 
-    func service(_ rule: ScopeDomainRule?) -> MailBodyIndexService {
-        var service = MailBodyIndexService(config: config, rule: rule)
+    func service() -> MailBodyIndexService {
+        var service = MailBodyIndexService(config: config)
         service.bodyIndex = bodyIndex
         service.locate = { index }
         return service
     }
 
-    func search(_ text: String, account: String, rule: ScopeDomainRule?) throws -> [String] {
-        var reader = MailReader(config: config, rule: rule,
+    func search(_ text: String, account: String) throws -> [String] {
+        var reader = MailReader(config: config,
                                 resolver: ContactResolver(store: FixtureContactStore(cards: [])))
         reader.bodyIndex = bodyIndex
         reader.locate = { index }

@@ -2,23 +2,20 @@ import Contacts
 import Foundation
 import SmithCore
 import SmithIdentity
-import Synchronization
 
 /// Self-registration descriptor for Apple Contacts.
 public enum CobbleContactsDomain {
-    public static func requestAccess() throws -> ContactsAccessStatus {
+    public static func requestAccess() async throws -> ContactsAccessStatus {
         let store = CNContactStore()
-        let completion = DispatchSemaphore(value: 0)
-        let failure = Mutex<String?>(nil)
-        // Contacts invokes the completion handler on an arbitrary queue.
-        store.requestAccess(for: .contacts) { _, error in
-            failure.withLock { $0 = error?.localizedDescription }
-            completion.signal()
+        var failureMessage: String?
+        do {
+            _ = try await store.requestAccess(for: .contacts)
+        } catch {
+            failureMessage = error.localizedDescription
         }
-        withExtendedLifetime(store) { completion.wait() }
 
         let status = LiveContactStore().authorizationStatus()
-        if status == .notDetermined, let message = failure.withLock({ $0 }) {
+        if status == .notDetermined, let message = failureMessage {
             throw SmithError(
                 code: "contacts_authorization_failed",
                 message: "Could not request Contacts access: \(message)",
@@ -34,7 +31,6 @@ public enum CobbleContactsDomain {
     public static let descriptor = DomainDescriptor(
         id: "contacts",
         writeLane: "contacts",
-        capabilityLevels: ["r", "rw"],
         allowDirect: true,
         inspectPermissions: { executionMode, environment in
             let rawStatus: String
@@ -79,7 +75,7 @@ public enum CobbleContactsDomain {
             let shouldPrompt = rawStatus == ContactsAccessStatus.notDetermined.rawValue
             if shouldPrompt {
                 if environment.isLiveEnvironment {
-                    _ = try requestAccess()
+                    _ = try await requestAccess()
                 } else {
                     _ = try environment.requestContactsAccess()
                 }

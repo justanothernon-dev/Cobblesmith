@@ -9,14 +9,19 @@ public enum SmithTextTruncation {
         guard maxCharacters > 0 else {
             return ("", !trimmed.isEmpty)
         }
-        guard let hardEnd = trimmed.index(
+        guard let overflowStart = trimmed.index(
             trimmed.startIndex, offsetBy: maxCharacters, limitedBy: trimmed.endIndex
-        ), hardEnd < trimmed.endIndex else {
+        ), overflowStart < trimmed.endIndex else {
             return (trimmed, false)
         }
+        guard maxCharacters >= 2 else {
+            return ("…", true)
+        }
 
+        let limit = maxCharacters - 1
+        let hardEnd = trimmed.index(trimmed.startIndex, offsetBy: limit)
         let prefix = trimmed[..<hardEnd]
-        let minBoundaryOffset = (maxCharacters * 3) / 4
+        let minBoundaryOffset = (limit * 3) / 4
 
         var cutSlice: Substring = prefix
         if !trimmed[hardEnd].isWhitespace {

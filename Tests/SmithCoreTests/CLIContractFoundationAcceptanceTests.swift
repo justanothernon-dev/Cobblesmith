@@ -83,11 +83,11 @@ struct CLIContractFoundationAcceptanceTests {
         let emojiInput = String(repeating: "👨‍👩‍👧‍👦", count: 12)
         let emojiCut = SmithTextTruncation.truncate(emojiInput, maxCharacters: 8)
         #expect(emojiCut.truncated == true)
-        #expect(emojiCut.text == String(repeating: "👨‍👩‍👧‍👦", count: 8) + "…")
+        #expect(emojiCut.text == String(repeating: "👨‍👩‍👧‍👦", count: 7) + "…")
     }
 
     @Test("S-03 & S-12: Singletons render flat and preserve all 9 distinct macOS TCC states")
-    func singletonsPreserveAllNineTCCStates() throws {
+    func singletonsPreserveAllNineTCCStates() async throws {
         let snapshot = Self.makeNineStateSnapshot()
         let env = FixtureSystemEnvironment(snapshot: snapshot, isInteractiveTTY: true, contactsAfterPrompt: .granted)
         let emptyRegistry = DomainRegistry()
@@ -121,7 +121,7 @@ struct CLIContractFoundationAcceptanceTests {
         #expect((fullJSON["bundledSkills"] as? [String])?.count == snapshot.bundledSkills.count)
         #expect(fullJSON["bundleIdentifier"] as? String == "dev.cobblesmith.Cobblesmith")
 
-        let authReport = try AuthorizeService(environment: env, registry: emptyRegistry)
+        let authReport = try await AuthorizeService(environment: env, registry: emptyRegistry)
             .authorize(executionMode: .permissionHost)
         let authJSON = try #require(
             try JSONSerialization.jsonObject(with: SmithRenderer.renderSingleton(authReport).stdout) as? [String: Any]
@@ -140,7 +140,7 @@ struct CLIContractFoundationAcceptanceTests {
     }
 
     @Test("S-15: Default doctor (>=50%) and authorize (>=40%) meet UTF-8 byte-reduction budgets")
-    func doctorAndAuthorizeMeetByteBudgets() throws {
+    func doctorAndAuthorizeMeetByteBudgets() async throws {
         let healthyHost = SystemSnapshot(
             bundleIdentifier: "dev.cobblesmith.Cobblesmith",
             appBundlePath: "/Applications/Cobblesmith.app",
@@ -168,15 +168,15 @@ struct CLIContractFoundationAcceptanceTests {
         // Pre-cutover legacy envelope UTF-8 bytes on healthyHost: 1,092 bytes.
         #expect(doctorBytes * 100 <= 1_092 * 50, "Expected >=50% reduction, got \(doctorBytes) vs 1092")
 
-        let authReport = try AuthorizeService(environment: env, registry: emptyRegistry)
+        let authReport = try await AuthorizeService(environment: env, registry: emptyRegistry)
             .authorize(executionMode: .permissionHost)
         let authBytes = try SmithRenderer.renderSingleton(authReport).stdout.count
         // Pre-cutover legacy envelope UTF-8 bytes on healthyHost authorize: 642 bytes.
         #expect(authBytes * 100 <= 642 * 60, "Expected >=40% reduction, got \(authBytes) vs 642")
     }
 
-    @Test("S-03, S-04, S-05 & S-14: CLI singletons, scope commands, --full removal, and schema validation")
-    func cliSingletonsScopeCommandsAndSchemas() async throws {
+    @Test("S-03, S-04, S-05 & S-14: CLI singletons, --full removal, and removed scope command")
+    func cliSingletonsAndRemovedCommands() async throws {
         let binary = try await TestCLI.buildIfMissing()
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("cbl-pr1-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -188,50 +188,27 @@ struct CLIContractFoundationAcceptanceTests {
 
         let doctorSummary = try await TestCLI.runIsolated(binary, ["doctor", "--direct"], home: home.path)
         #expect(doctorSummary.exitCode == 0 && doctorSummary.stderr.isEmpty)
-        #expect(try await JSONSchemaChecker.violations(
-            response: doctorSummary.stdout, command: ["doctor"], view: .summary
-        ).isEmpty)
+        let summaryObj = try #require(
+            try JSONSerialization.jsonObject(with: Data(doctorSummary.stdout.utf8)) as? [String: Any]
+        )
+        #expect(summaryObj["healthy"] is Bool && summaryObj["meta"] == nil && summaryObj["results"] == nil)
 
         let doctorFull = try await TestCLI.runIsolated(
             binary, ["doctor", "--direct", "--view", "full"], home: home.path
         )
         #expect(doctorFull.exitCode == 0 && doctorFull.stderr.isEmpty)
-        #expect(try await JSONSchemaChecker.violations(
-            response: doctorFull.stdout, command: ["doctor"], view: .full
-        ).isEmpty)
+        let fullObj = try #require(
+            try JSONSerialization.jsonObject(with: Data(doctorFull.stdout.utf8)) as? [String: Any]
+        )
+        #expect(fullObj["version"] as? String == SmithCore.version && fullObj["results"] == nil)
 
         let stopOut = try await TestCLI.runIsolated(binary, ["stop-host"], home: home.path)
         #expect(stopOut.exitCode == 0 && stopOut.stderr.isEmpty)
-        #expect(try await JSONSchemaChecker.violations(response: stopOut.stdout, command: ["stop-host"]).isEmpty)
+        let stopObj = try #require(try JSONSerialization.jsonObject(with: Data(stopOut.stdout.utf8)) as? [String: Any])
+        #expect(stopObj["stopped"] is Bool && stopObj["results"] == nil)
 
-        try await Self.assertScopeAndSingletonSchemas(binary: binary, home: home.path)
-    }
-
-    private static func assertScopeAndSingletonSchemas(binary: URL, home: String) async throws {
-        for singleton in [["doctor"], ["authorize"], ["stop-host"]] {
-            let schemaRun = try await TestCLI.runIsolated(binary, ["schema"] + singleton, home: home)
-            #expect(schemaRun.exitCode == 0)
-            let schemaObj = try #require(
-                try JSONSerialization.jsonObject(with: Data(schemaRun.stdout.utf8)) as? [String: Any]
-            )
-            let props = schemaObj["properties"] as? [String: Any] ?? [:]
-            #expect(props["error"] == nil, "Singleton \(singleton) schema must not declare top-level error")
-            #expect(props["meta"] == nil && props["results"] == nil)
-        }
-
-        let created = try await TestCLI.runIsolated(
-            binary, ["scope", "create", "agent-alpha", "--allow", "contacts:r"], home: home
-        )
-        #expect(created.exitCode == 0 && !created.stdout.contains("\"meta\"") && !created.stdout.contains("\"commit\""))
-        #expect(try await JSONSchemaChecker.violations(response: created.stdout, command: ["scope", "create"]).isEmpty)
-
-        let listed = try await TestCLI.runIsolated(binary, ["scope", "list"], home: home)
-        #expect(listed.exitCode == 0 && listed.stdout.hasPrefix("{\"results\":[\n"))
-        #expect(try await JSONSchemaChecker.violations(response: listed.stdout, command: ["scope", "list"]).isEmpty)
-
-        let revoked = try await TestCLI.runIsolated(binary, ["scope", "revoke", "agent-alpha"], home: home)
-        #expect(revoked.exitCode == 0)
-        #expect(try await JSONSchemaChecker.violations(response: revoked.stdout, command: ["scope", "revoke"]).isEmpty)
+        let removedScope = try await TestCLI.runIsolated(binary, ["scope", "list"], home: home.path)
+        #expect(removedScope.exitCode == SmithExitCode.usageError.rawValue)
     }
 
     private static let sampleEntitlements = [

@@ -1,6 +1,6 @@
 import SmithTestSupport
 import Foundation
-import CobbleCalendar
+@testable import CobbleCalendar
 import SmithCore
 import Testing
 
@@ -8,7 +8,7 @@ import Testing
 struct CalendarWriteVerificationTests {
     @Test("A stale update, surviving delete, or failed read cannot produce a success receipt")
     func failedVerification() throws {
-        for fault in VerificationStore.Fault.allCases {
+        for fault in VerificationStore.Fault.allCases where fault != .wrongInterval {
             let store = VerificationStore(fault: fault)
             let service = CalendarService(store: store)
             #expect {
@@ -44,22 +44,61 @@ struct CalendarWriteVerificationTests {
         #expect(try service.delete(.init(id: moved.id)).results.first?.deleted == true)
     }
 
-    @Test("Sources with the same display name remain distinct in a dry-run")
+    @Test("Sources with the same display name remain distinct")
     func sameSourceTitles() throws {
         let first = CalendarInfo(id: "one", title: "Studio", source: "Account", sourceIdentifier: "one-source")
         let second = CalendarInfo(id: "two", title: "Design", source: "Account", sourceIdentifier: "two-source")
         let store = FixtureCalendarStore(calendars: [first, second], events: [VerificationStore.event(on: first)])
         let service = CalendarService(store: store)
         #expect {
-            _ = try service.update(.init(id: "event", calendar: second.title, dryRun: true))
+            _ = try service.update(.init(id: "event", calendar: second.title))
         } throws: { ($0 as? SmithError)?.code == "cross_source_move_unsupported" }
         #expect(store.mutations.isEmpty)
+    }
+
+    @Test("An RSVP is not a concurrent edit, while any other field change is")
+    func staleSnapshotIgnoresParticipants() {
+        let calendar = CalendarInfo(id: "studio", title: "Studio", source: "Local")
+        let original = VerificationStore.event(on: calendar)
+        var answered = original
+        answered.attendees = [CalendarParticipant(email: "sam@example.test", status: "accepted")]
+        answered.organizer = CalendarParticipant(email: "alex@example.test")
+        #expect(answered.isSameSnapshot(as: original))
+
+        let edits: [(inout CalendarEventRecord) -> Void] = [
+            { $0.title = "Moved" }, { $0.calendarTitle = "Renamed" }, { $0.source = "Other" },
+            { $0.endDate += 60 }, { $0.notes = "New" }
+        ]
+        for edit in edits {
+            var changed = answered
+            edit(&changed)
+            #expect(!changed.isSameSnapshot(as: original))
+        }
+        let recurring = CalendarEventRecord(
+            eventIdentifier: original.eventIdentifier, title: original.title, startDate: original.startDate,
+            endDate: original.endDate, calendarId: original.calendarId, calendarTitle: original.calendarTitle,
+            source: original.source, isRecurring: true
+        )
+        #expect(!recurring.isSameSnapshot(as: original))
+    }
+
+    @Test("Create is unverified when the persisted recurrence interval differs")
+    func recurrenceIntervalMismatch() throws {
+        let store = VerificationStore(fault: .wrongInterval)
+        let service = CalendarService(store: store)
+        #expect {
+            _ = try service.create(.init(
+                title: "Planning", start: "2027-03-14T06:00:00Z", end: "2027-03-14T07:00:00Z",
+                calendar: "Studio", repeatFrequency: .weekly
+            ))
+        } throws: { ($0 as? SmithError)?.code == "calendar_write_unverified" }
+        #expect(store.fixture.mutations.count == 1)
     }
 }
 
 private struct VerificationStore: CalendarStore {
     enum Fault: CaseIterable {
-        case staleUpdate, missingUpdate, survivingDelete, failedDeleteRead
+        case staleUpdate, missingUpdate, survivingDelete, failedDeleteRead, wrongInterval
     }
 
     let fault: Fault
@@ -95,15 +134,23 @@ private struct VerificationStore: CalendarStore {
         case .staleUpdate, .survivingDelete: return [original]
         case .missingUpdate: return []
         case .failedDeleteRead: throw SmithError(code: "calendar_read_failed", message: "Fixture read failed.")
+        case .wrongInterval:
+            return try fixture.fetchEventCandidates(eventIdentifier: eventIdentifier, occurrenceDate: occurrenceDate)
+                .map(Self.everyOtherWeek)
         }
     }
 
-    func createEvent(_ input: CalendarStoreCreateInput) throws -> CalendarEventRecord {
-        try fixture.createEvent(input)
+    private static func everyOtherWeek(_ event: CalendarEventRecord) -> CalendarEventRecord {
+        CalendarEventRecord(
+            eventIdentifier: event.eventIdentifier, externalIdentifier: event.externalIdentifier, title: event.title,
+            startDate: event.startDate, endDate: event.endDate, occurrenceDate: event.occurrenceDate,
+            calendarId: event.calendarId, calendarTitle: event.calendarTitle, source: event.source,
+            isRecurring: event.isRecurring, recurrence: CalendarRecurrence(frequency: .weekly, interval: 2)
+        )
     }
 
-    func updateEvent(_ input: CalendarStoreUpdateInput) throws -> CalendarEventRecord {
-        try fixture.updateEvent(input)
+    func apply(_ plan: CalendarMutationPlan) throws -> CalendarEventRecord {
+        try fixture.apply(plan)
     }
 
     func deleteEvent(_ target: CalendarEventRecord, span: CalendarSpan) throws {

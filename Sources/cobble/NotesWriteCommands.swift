@@ -9,11 +9,9 @@ private func coordinator(
     let descriptor = CobbleNotesDomain.descriptor
     guard let host else { throw SmithError.directNotAllowed(domainId: descriptor.id) }
     return NotesWriteCoordinator(
-        serviceConfiguration: .init(config: host.context.config, scopeRule: host.context.scopeRule,
-                                    environment: environment)
+        serviceConfiguration: .init(config: host.context.config, environment: environment)
     )
 }
-
 struct NotesWriteContext: Encodable {
     var operation: String
     var targetId: String?
@@ -49,14 +47,11 @@ extension CommandRoute {
     /// A command on the `notes` Write Lane. The caller reads input files and turns a lost
     /// receipt into an Uncertain Write.
     static func notesLaneWrite(
-        _ context: NotesWriteContext, scopeLevel: String = "rw",
+        _ context: NotesWriteContext,
         forwarded: @escaping (CallerHandoff) throws -> [String] = { $0.arguments }, body: @escaping Body
     ) -> CommandRoute {
         let descriptor = CobbleNotesDomain.descriptor
         var route = CommandRoute.write(to: descriptor, dryRun: false, body)
-        route.scopeLevel = scopeLevel
-        route.allowsAccountScopedEnumeration = true
-        route.delegatesAccountScopeToDomain = true
         route.callerHandoff = { call in
             do {
                 let arguments = try forwarded(call)

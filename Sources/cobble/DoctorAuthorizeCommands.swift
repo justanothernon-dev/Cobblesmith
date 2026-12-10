@@ -99,7 +99,7 @@ struct Authorize: CobbleCommand {
                 host?.contactResolver.invalidate()
                 CalendarCLI.warmStore(host)?.invalidate()
             }
-            report = try service.authorize(executionMode: executionMode)
+            report = try await service.authorize(executionMode: executionMode)
         }
         return try renderSingleton(report)
     }

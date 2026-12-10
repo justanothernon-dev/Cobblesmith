@@ -4,7 +4,7 @@ import SmithCore
 import SmithMLContract
 
 /// Reads the Semantic Index's source records, and single items or time slices for live results, through one
-/// `PermissionHostClient` under the caller's Scope Token. Plaintext read here is embedded and dropped.
+/// `PermissionHostClient` for the local caller. Plaintext read here is embedded and dropped.
 struct SearchHostSources: Sendable {
     static let conversationPageSize = 100
     static let mailBodyBatchSize = 100
@@ -15,12 +15,11 @@ struct SearchHostSources: Sendable {
 
     init() {
         let client = PermissionHostClient()
-        let scopeToken = ScopeToken.fromEnvironment()
         let callerCwd = FileManager.default.currentDirectoryPath
         self.init { arguments in
             try await client.sendOneShot(PermissionHostWireRequest(
                 kind: .oneShot, lane: .concurrent, buildCommit: SmithCore.buildCommit, callerCwd: callerCwd,
-                callerInteractiveTTY: false, arguments: arguments, scopeToken: scopeToken
+                callerInteractiveTTY: false, arguments: arguments
             ))
         }
     }
@@ -36,7 +35,7 @@ struct SearchHostSources: Sendable {
         let calendarsSkipped: [JSONValue]?
     }
 
-    /// Reads one ranked candidate live under the caller's Scope Token, returning only matching Turns for a
+    /// Reads one ranked candidate live through the Permission Host, returning only matching Turns for a
     /// dated Conversation slice.
     func hydrate(_ candidate: SemanticHydrationCandidate) async throws -> SemanticHydrationOutcome {
         if candidate.domain == .messages {
@@ -62,8 +61,6 @@ struct SearchHostSources: Sendable {
         }
         do {
             return try await run(arguments).results.first.map(SemanticHydrationOutcome.found) ?? .notFound
-        } catch let error as SmithError where error.code == "scope_denied" {
-            return .denied
         } catch let error as SmithError where Self.isNotFound(error) {
             return .notFound
         }
@@ -89,8 +86,6 @@ struct SearchHostSources: Sendable {
             if let error = item["error"], error != .null { return .unavailable }
             if sliced, Self.hasNoActiveMessages(in: item["turns"]?.items ?? []) { return .emptySlice }
             return .found(item)
-        } catch let error as SmithError where error.code == "scope_denied" {
-            return .denied
         } catch let error as SmithError where Self.isNotFound(error) {
             return .notFound
         }
@@ -102,12 +97,8 @@ struct SearchHostSources: Sendable {
     }
 
     private func hydrateMemo(_ candidate: SemanticHydrationCandidate) async throws -> SemanticHydrationOutcome {
-        do {
-            let memos = try await memoList.items { try await run(["memos", "list", "--all"]).results }
-            return memos[candidate.sourceID].map(SemanticHydrationOutcome.found) ?? .notFound
-        } catch let error as SmithError where error.code == "scope_denied" {
-            return .denied
-        }
+        let memos = try await memoList.items { try await run(["memos", "list", "--all"]).results }
+        return memos[candidate.sourceID].map(SemanticHydrationOutcome.found) ?? .notFound
     }
 
     private static func isNotFound(_ error: SmithError) -> Bool {

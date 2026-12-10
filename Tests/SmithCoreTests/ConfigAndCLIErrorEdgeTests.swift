@@ -83,6 +83,11 @@ struct ConfigAndCLIErrorEdgeTests {
         #expect(noDirectRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         let noDirectJSON = try JSONSerialization.jsonObject(with: Data(noDirectRun.stdout.utf8)) as? [String: Any]
         #expect((noDirectJSON?["error"] as? [String: Any])?["code"] as? String == "permission_host_missing")
+
+        let removedSchema = try await TestCLI.runIsolated(binaryURL, ["schema", "--list"], home: tempHome.path)
+        #expect(removedSchema.exitCode == SmithExitCode.usageError.rawValue)
+        #expect(removedSchema.stdout.contains("\"retrySafe\":false"))
+        #expect(removedSchema.stdout.contains("\"version\":\"\(SmithCore.version)\""))
     }
 
     private static func locateBinary(repoRoot: URL) throws -> URL {

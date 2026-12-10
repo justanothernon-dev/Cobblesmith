@@ -2,6 +2,30 @@
 
 All notable changes to Cobblesmith are documented in this file.
 
+## Unreleased — Core pruning, schema and Scope Token retirement, and hardened Permission Host
+
+### Breaking Changes
+
+- **`cobble schema` removed:** The command, the `CobbleSchemas` library target, and its contract tests are deleted; each command's Swift `Codable` output types are the only description of its JSON ([ADR 0018](docs/adr/0018-core-pruning-schema-scope-retirement-and-hardened-host.md)).
+- **Scope Tokens removed:** `cobble scope setup|create|list|revoke`, `COBBLE_SCOPE_TOKEN`, `~/.config/cobble/scopes.json`, and `scope_denied` are gone, and every local caller runs as the owner. `screen.excludeApps`, `cobble search` domain and account filters, and Mail account filtering still apply. A cross-account Reminder restore fails with `cross_account_restore_unsupported`.
+- **`--direct` fails closed by default:** `DomainDescriptor.allowDirect` defaults to `false`; only domains that opt in run in the caller's process, and `--direct` elsewhere exits `4` with `direct_not_allowed`.
+- **Calendar pruning:** `--dry-run` and the `today`, `tomorrow`, `week`, `next`, and `past` subcommands are removed (use `cobble calendar events --from … --to …`). Every **Write Receipt** carries `id`, `title`, and optional `occurrenceDate`, all-day `end` and `endWeekday` use the exclusive next midnight everywhere, and `events` and `search` reject windows longer than four calendar years.
+- **Phone freshness key renamed:** `syncedAt` on `cobble calls` and `cobble voicemail` outcomes is now `storeModifiedAt` (still omitted when the store is fresh).
+
+### Security
+
+- **Hardened Runtime on local-certificate installs:** `scripts/install-macos.sh` signs `Cobblesmith.app` and `cobble` with `--options runtime` and `Packaging/Cobblesmith.entitlements`, and `cobble-ml` with `--options runtime` and no personal-data entitlements, on local-certificate and Developer ID installs alike.
+- **Bounded Permission Host transport:** Frames over `32 MiB` are refused before allocation, the server's first read times out after `5,000 ms`, a connecting peer is never dropped by idle disposal mid-handshake, and the host starts through a bounded `NSWorkspace` launch.
+
+### Fixed
+
+- **Foreign phone numbers no longer match domestic Contact Cards:** `SmithIdentity` normalizes every phone **Handle** through `PhoneNumberKit 5.0.15` (replacing a hand-rolled North American parser) and matches a number whose country code differs from the default region's only on its exact E.164 form, so a foreign **Handle** and a domestic **Contact Card** that share their last 10 digits no longer resolve to each other in either direction.
+- **`cobble calls list --contact` no longer returns unrelated callers:** A unique **Contact Card** match filters by that card's **Handles** only, and a **Voicemail** store without `ZISREAD` opens and serves unfiltered reads.
+- **SQLite snapshot reads never run twice:** `SmithSQLiteDatabase.withSnapshot` retries a busy database only while setting up the snapshot and runs the caller's closure at most once, including when the closing commit fails.
+- **Store query failures are reported truthfully:** A failed query on a WAL-backed Apple store now returns `store_query_failed` (exit `5`, not retry-safe) instead of a "store not ready" error.
+- **Oversized subprocess output is reported truthfully:** Output past `16 MiB` on stdout or stderr raises `SubprocessFailure.outputLimitExceeded` instead of a launch failure, and `cobble` reports it from `cobble-ml` as `ml_output_limit_exceeded` (exit `5`, not retry-safe).
+- **Text truncation respects its limit:** `SmithTextTruncation` returns at most `maxCharacters` grapheme clusters, including the ellipsis.
+
 ## Unreleased — Opt-in ML runtime outside the Permission Host
 
 ### Breaking Changes

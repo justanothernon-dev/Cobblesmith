@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import Synchronization
 
 /// Declares whether a CLI command requires the signed Cobblesmith.app Permission Host.
 public enum CommandPermissionRequirement: Sendable, Equatable {
@@ -99,13 +101,46 @@ public struct PermissionHostOneShotResult: Codable, Sendable, Equatable {
 ///
 /// Subsequent requests connect over `$HOME/.local/state/cobble/permission-host.sock` via `PermissionHostClient`.
 public enum LivePermissionHostLauncher {
-    /// Runs `/usr/bin/open -n Cobblesmith.app` through `runner`, bounded by the time left before `deadline`.
-    static func spawnWarmHost(
+    package typealias AppLauncher = @Sendable (
+        URL, [String], [String: String], @escaping @Sendable ((any Error)?) -> Void
+    ) -> Void
+
+    static let liveAppLauncher: AppLauncher = { bundleURL, arguments, environment, completion in
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        configuration.activates = false
+        configuration.arguments = arguments
+        configuration.environment = environment
+        NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, error in
+            completion(error)
+        }
+    }
+
+    /// Captures an asynchronous LaunchServices open error while the caller polls the host socket.
+    final class LaunchErrorBox: Sendable {
+        private let stored = Mutex<(any Error)?>(nil)
+
+        var error: (any Error)? { stored.withLock { $0 } }
+
+        func record(_ failure: any Error) {
+            stored.withLock { slot in
+                if slot == nil { slot = failure }
+            }
+        }
+    }
+
+    /// Starts `Cobblesmith.app` via `NSWorkspace.openApplication` without waiting for AppKit check-in.
+    ///
+    /// `cobble serve-host` is a headless Unix-socket server that never runs an `NSApplication` loop,
+    /// so LaunchServices can hold `openApplication`'s completion handler until its internal timeout
+    /// even after the host is already accepting connections. Returning a `LaunchErrorBox` lets
+    /// `PermissionHostClient` connect as soon as the socket binds while still surfacing launch errors.
+    static func beginWarmHostLaunch(
         paths: PermissionHostPaths,
         deadline: ContinuousClock.Instant,
-        runner: (any SubprocessRunner)?,
+        appLauncher: AppLauncher? = nil,
         appBundleURLOverride: URL? = nil
-    ) throws {
+    ) throws -> LaunchErrorBox {
         let environment = ProcessInfo.processInfo.environment
         let home = paths.homeURL ?? SmithPaths.homeDirectoryURL(environment: environment)
         let bundle = appBundleURLOverride ?? PermissionHostContext.current(
@@ -116,34 +151,20 @@ public enum LivePermissionHostLauncher {
             let expected = bundle?.path ?? "~/Applications/Cobblesmith.app"
             throw SmithError.permissionHostMissing(expected: expected)
         }
-        guard let runner else {
-            throw SmithError(code: "permission_host_launch_failed", message: "Could not open Cobblesmith.app.",
-                             exitCode: .permissionOrGuardBlocked, retrySafe: true)
-        }
-        var arguments = ["-n", bundle.path, "--env", "HOME=\(home.path)"]
-        if let commit = environment["COBBLE_BUILD_COMMIT"] { arguments += ["--env", "COBBLE_BUILD_COMMIT=\(commit)"] }
-        let remaining = ContinuousClock.now.duration(to: deadline)
-        guard remaining > .zero else { throw SmithError.permissionHostStartTimeout }
-        let invocation = SubprocessInvocation(
-            executablePath: "/usr/bin/open",
-            arguments: arguments + ["--args", "serve-host"],
-            timeout: remaining
-        )
-        let result: SubprocessResult
-        do {
-            result = try runner.runSynchronously(invocation)
-        } catch SubprocessFailure.timedOut {
+        guard ContinuousClock.now.duration(to: deadline) > .zero else {
             throw SmithError.permissionHostStartTimeout
-        } catch {
-            throw SmithError(code: "permission_host_launch_failed", message: "Could not open Cobblesmith.app.",
-                             exitCode: .permissionOrGuardBlocked, retrySafe: true)
         }
-        guard result.exitCode == 0 else {
-            throw SmithError(code: "permission_host_launch_failed", message: "Could not open Cobblesmith.app.",
-                             exitCode: .permissionOrGuardBlocked, retrySafe: true)
-        }
-    }
 
+        var launchEnvironment: [String: String] = ["HOME": home.path]
+        if let commit = environment["COBBLE_BUILD_COMMIT"] {
+            launchEnvironment["COBBLE_BUILD_COMMIT"] = commit
+        }
+        let errorBox = LaunchErrorBox()
+        (appLauncher ?? liveAppLauncher)(bundle, ["serve-host"], launchEnvironment) { error in
+            if let error { errorBox.record(error) }
+        }
+        return errorBox
+    }
 }
 
 extension SmithError {

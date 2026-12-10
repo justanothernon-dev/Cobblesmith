@@ -85,12 +85,8 @@ public struct NotesShortcutsBridge: Sendable {
 
     public func install(
         callerInteractiveTTY: Bool,
-        scopeRule: ScopeDomainRule?,
         pollTimeoutMilliseconds: Int = 30_000
     ) async throws -> NotesShortcutsInstallReceipt {
-        guard scopeRule == nil else {
-            throw SmithError.scopeDenied("Only the owner can install the helper Shortcut; unset the Scope Token.")
-        }
         guard callerInteractiveTTY else {
             throw SmithError(
                 code: "interactive_tty_required",
@@ -133,10 +129,7 @@ public struct NotesShortcutsBridge: Sendable {
         )
     }
 
-    public func uninstall(scopeRule: ScopeDomainRule?) async throws -> NotesShortcutsUninstallReceipt {
-        guard scopeRule == nil else {
-            throw SmithError.scopeDenied("Only the owner can uninstall the helper Shortcut; unset the Scope Token.")
-        }
+    public func uninstall() async throws -> NotesShortcutsUninstallReceipt {
         let existed = manifestStore.exists()
         let manifest = try manifestStore.removeIfPresent()
         return NotesShortcutsUninstallReceipt(

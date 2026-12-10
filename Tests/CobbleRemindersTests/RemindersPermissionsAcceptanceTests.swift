@@ -81,14 +81,14 @@ struct RemindersPermissionsAcceptanceTests {
     }
 
     @Test("Authorize prompts for Reminders when not_determined and emits flat singleton JSON")
-    func authorizePromptsForRemindersAndEmitsFlatSingleton() throws {
+    func authorizePromptsForRemindersAndEmitsFlatSingleton() async throws {
         let registry = DomainRegistry(descriptors: [CobbleRemindersDomain.descriptor])
         let promptEnv = FixtureSystemEnvironment(
             snapshot: Self.makeSnapshot(reminders: .notDetermined),
             isInteractiveTTY: true,
             afterPromptValues: ["reminders": RemindersAccessStatus.granted.rawValue]
         )
-        let prompted = try AuthorizeService(
+        let prompted = try await AuthorizeService(
             environment: promptEnv, registry: registry
         ).authorize(executionMode: .permissionHost)
         #expect(promptEnv.requestRemindersCallCount == 1)
@@ -98,7 +98,7 @@ struct RemindersPermissionsAcceptanceTests {
         let deniedEnv = FixtureSystemEnvironment(
             snapshot: Self.makeSnapshot(reminders: .denied), isInteractiveTTY: true
         )
-        let notPrompted = try AuthorizeService(
+        let notPrompted = try await AuthorizeService(
             environment: deniedEnv, registry: registry
         ).authorize(executionMode: .permissionHost)
         #expect(deniedEnv.requestRemindersCallCount == 0)

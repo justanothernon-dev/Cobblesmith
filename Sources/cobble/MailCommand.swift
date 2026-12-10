@@ -36,30 +36,24 @@ extension CommandRoute {
         _ selection: MailSelection, _ operation: MailOperation, view: OutputView? = nil,
         resolving: ((WarmHostInvocation) throws -> MailOperation)? = nil
     ) -> CommandRoute {
-        var route = CommandRoute.host { _, _, host in
+        CommandRoute.host(domain: CobbleMailDomain.descriptor) { _, _, host in
             guard let host else { throw SmithError.directNotAllowed(domainId: "mail") }
-            let reader = MailReader(config: host.context.config, rule: host.context.scopeRule,
-                                    resolver: host.contactResolver)
+            let reader = MailReader(config: host.context.config, resolver: host.contactResolver)
             let result = try reader.read(try resolving?(host) ?? operation, account: selection.account,
                                          allAccounts: selection.allAccounts, view: view)
             return try result.render()
         }
-        route.scopeAccount = selection.account ?? operation.queryAccount
-        route.allowsAccountScopedEnumeration = true
-        return route
     }
 
     /// A command on the local full-body search index. It reads Mail and writes only Cobblesmith's own index;
     /// updates queue on Mail's Write Lane so two never rebuild the index at once.
     static func mailIndex(_ operation: MailBodyIndexOperation) -> CommandRoute {
-        var route = CommandRoute.host { _, _, host in
+        var route = CommandRoute.host(domain: CobbleMailDomain.descriptor) { _, _, host in
             guard let host else { throw SmithError.directNotAllowed(domainId: "mail") }
-            let service = MailBodyIndexService(config: host.context.config, rule: host.context.scopeRule)
+            let service = MailBodyIndexService(config: host.context.config)
             return try SmithRenderer.renderSingleton(service.run(operation))
         }
-        route.scopeLevel = "r"
         route.lane = { _ in operation == .status ? .concurrent : .serializedWrite(domain: "mail") }
-        route.allowsAccountScopedEnumeration = true
         return route
     }
 }

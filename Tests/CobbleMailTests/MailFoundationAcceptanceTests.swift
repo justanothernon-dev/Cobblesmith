@@ -7,10 +7,6 @@ import Testing
 struct MailFoundationAcceptanceTests {
     private static let personalID = "11111111-1111-4111-8111-111111111111"
     private static let workID = "22222222-2222-4222-8222-222222222222"
-    private static let workToken = "cbl_mail_work_only_token_001"
-    private static let bothToken = "cbl_mail_both_accounts_token_002"
-    private static let zeroAccountToken = "cbl_mail_zero_accounts_token_003"
-    private static let contactsOnlyToken = "cbl_mail_no_mail_grant_token_004"
 
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
@@ -26,54 +22,35 @@ struct MailFoundationAcceptanceTests {
         let harness = try await MailHostFixture.start(home: fixture.homeURL)
         defer { harness.stop() }
 
-        let directRun = try await harness.run(["mail", "accounts", "--direct"], scopeToken: Self.workToken)
+        let directRun = try await harness.run(["mail", "accounts", "--direct"])
         #expect(directRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         let directErr = try decodeError(directRun.stdout)
         #expect(directErr["code"] as? String == "direct_not_allowed")
 
-        let hostedRun = try await harness.run(["mail", "accounts"], scopeToken: Self.workToken)
+        let hostedRun = try await harness.run(["mail", "accounts"])
         #expect(hostedRun.exitCode == 0)
         let results = try decodeResults(hostedRun.stdout)
-        #expect(results.count == 1)
-        #expect(results.first?["account"] as? String == "work")
+        #expect(results.count == 2)
+        #expect(Set(results.compactMap { $0["account"] as? String }) == Set(["personal", "work"]))
     }
 
-    @Test("Permission Host v2 Scope Tokens enforce mail:r, zero-account fail-closed, and strict SQL account isolation")
-    func scopeTokenIsolationAndMultiAccountRules() async throws {
+    @Test("Multi-account selection enforces account_required, --all-accounts, and SQL account isolation")
+    func multiAccountSelectionAndIsolationRules() async throws {
         let fixture = try buildStandardFixture()
         defer { fixture.cleanup() }
         let harness = try await MailHostFixture.start(home: fixture.homeURL)
         defer { harness.stop() }
 
-        let zeroAcct = try await harness.run(["mail", "accounts"], scopeToken: Self.zeroAccountToken)
-        #expect(zeroAcct.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        #expect((try decodeError(zeroAcct.stdout))["code"] as? String == "scope_denied")
-
-        let noMailGrant = try await harness.run(["mail", "accounts"], scopeToken: Self.contactsOnlyToken)
-        #expect(noMailGrant.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        #expect((try decodeError(noMailGrant.stdout))["code"] as? String == "scope_denied")
-
-        let crossAccountFlag = try await harness.run(
-            ["mail", "search", "--account", "personal", "is:unread"],
-            scopeToken: Self.workToken
-        )
-        #expect(crossAccountFlag.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        #expect((try decodeError(crossAccountFlag.stdout))["code"] as? String == "scope_denied")
-
-        let crossAccountQuery = try await harness.run(
-            ["mail", "search", "account:personal is:unread"],
-            scopeToken: Self.workToken
-        )
-        #expect(crossAccountQuery.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
-        #expect((try decodeError(crossAccountQuery.stdout))["code"] as? String == "scope_denied")
-
-        let multiNoFlag = try await harness.run(["mail", "search", "is:unread"], scopeToken: Self.bothToken)
+        let multiNoFlag = try await harness.run(["mail", "search", "is:unread"])
         #expect(multiNoFlag.exitCode != 0)
         #expect((try decodeError(multiNoFlag.stdout))["code"] as? String == "account_required")
 
+        let workOnly = try await harness.run(["mail", "search", "--account", "work", "is:unread"])
+        #expect(workOnly.exitCode == 0)
+        #expect(Set(try decodeResults(workOnly.stdout).compactMap { $0["account"] as? String }) == Set(["work"]))
+
         let multiAll = try await harness.run(
-            ["mail", "search", "--all-accounts", "is:unread"],
-            scopeToken: Self.bothToken
+            ["mail", "search", "--all-accounts", "is:unread"]
         )
         #expect(multiAll.exitCode == 0)
         let accounts = Set(try decodeResults(multiAll.stdout).compactMap { $0["account"] as? String })
@@ -87,7 +64,7 @@ struct MailFoundationAcceptanceTests {
         let harness = try await MailHostFixture.start(home: fixture.homeURL)
         defer { harness.stop() }
 
-        let listRun = try await harness.run(["mail", "mailboxes"], scopeToken: Self.workToken)
+        let listRun = try await harness.run(["mail", "mailboxes", "--account", "work"])
         #expect(listRun.exitCode == 0)
         let items = try decodeResults(listRun.stdout)
         #expect(!items.isEmpty)
@@ -103,7 +80,7 @@ struct MailFoundationAcceptanceTests {
         #expect(labelBox?["totalCount"] as? Int == 1)
         #expect(labelBox?["unreadCount"] as? Int == 1)
 
-        let getRun = try await harness.run(["mail", "mailboxes", "get", "INBOX"], scopeToken: Self.workToken)
+        let getRun = try await harness.run(["mail", "mailboxes", "get", "INBOX", "--account", "work"])
         #expect(getRun.exitCode == 0)
         let fetched = try decodeResults(getRun.stdout)
         #expect(fetched.count == 1)
@@ -119,8 +96,7 @@ struct MailFoundationAcceptanceTests {
         defer { harness.stop() }
 
         let starred = try await harness.run(
-            ["mail", "search", "--account", "work", "--view", "full", "is:starred has:attachment label:Urgent"],
-            scopeToken: Self.workToken
+            ["mail", "search", "--account", "work", "--view", "full", "is:starred has:attachment label:Urgent"]
         )
         #expect(starred.exitCode == 0)
         let starredItems = try decodeResults(starred.stdout)
@@ -135,8 +111,7 @@ struct MailFoundationAcceptanceTests {
         #expect(starredItems.first?["read"] == nil)
 
         let noTrash = try await harness.run(
-            ["mail", "search", "--account", "personal", "--", "-in:trash", "after:2026-01-01"],
-            scopeToken: Self.bothToken
+            ["mail", "search", "--account", "personal", "--", "-in:trash", "after:2026-01-01"]
         )
         #expect(noTrash.exitCode == 0)
         let personalItems = try decodeResults(noTrash.stdout)
@@ -148,8 +123,7 @@ struct MailFoundationAcceptanceTests {
         #expect(missingGlobal != nil && missingGlobal?["internetMessageId"] == nil && missingGlobal?["summary"] == nil)
 
         let unsupported = try await harness.run(
-            ["mail", "search", "--account", "work", "category:promotions"],
-            scopeToken: Self.workToken
+            ["mail", "search", "--account", "work", "category:promotions"]
         )
         #expect(unsupported.exitCode == SmithExitCode.usageError.rawValue)
         let err = try decodeError(unsupported.stdout)
@@ -165,7 +139,7 @@ struct MailFoundationAcceptanceTests {
         let harness = try await MailHostFixture.start(home: fixture.homeURL)
         defer { harness.stop() }
 
-        let threadsRun = try await harness.run(["mail", "threads", "--account", "work"], scopeToken: Self.workToken)
+        let threadsRun = try await harness.run(["mail", "threads", "--account", "work"])
         #expect(threadsRun.exitCode == 0)
         let threads = try decodeResults(threadsRun.stdout)
         #expect(!threads.isEmpty && threads.allSatisfy { $0["account"] as? String == "work" })
@@ -173,8 +147,7 @@ struct MailFoundationAcceptanceTests {
         #expect(Set(root.keys) == ["results"])
 
         let draftsRun = try await harness.run(
-            ["mail", "drafts", "list", "--account", "personal"],
-            scopeToken: Self.bothToken
+            ["mail", "drafts", "list", "--account", "personal"]
         )
         #expect(draftsRun.exitCode == 0)
         let drafts = try decodeResults(draftsRun.stdout)
@@ -190,7 +163,7 @@ struct MailFoundationAcceptanceTests {
         let harness = try await MailHostFixture.start(home: fixture.homeURL)
         defer { harness.stop() }
 
-        let healthyDoctor = try await harness.run(["doctor"], scopeToken: nil)
+        let healthyDoctor = try await harness.run(["doctor"])
         #expect(healthyDoctor.exitCode == 0)
         let healthyDoctorObj = try #require(
             try JSONSerialization.jsonObject(with: Data(healthyDoctor.stdout.utf8)) as? [String: Any]
@@ -206,14 +179,14 @@ struct MailFoundationAcceptanceTests {
 
         fixture.simulateCleanMailShutdown()
 
-        let notReady = try await harness.run(["mail", "accounts"], scopeToken: Self.workToken)
+        let notReady = try await harness.run(["mail", "accounts"])
         #expect(notReady.exitCode != 0)
         let err = try decodeError(notReady.stdout)
         #expect(err["code"] as? String == "mail_index_not_ready" && err["retrySafe"] as? Bool == true)
         let text = "\(err["message"] as? String ?? "") \(err["remediation"] as? String ?? "")"
         #expect(text.contains("Mail.app"))
 
-        let coldDoctor = try await harness.run(["doctor"], scopeToken: nil)
+        let coldDoctor = try await harness.run(["doctor"])
         #expect(coldDoctor.exitCode == 0)
         let coldDoctorObj = try #require(
             try JSONSerialization.jsonObject(with: Data(coldDoctor.stdout.utf8)) as? [String: Any]
@@ -258,12 +231,6 @@ private extension MailFoundationAcceptanceTests {
         ]
         if configDirect { config["direct"] = true }
         try fixture.writeConfig(config)
-        try fixture.writeScopes([
-            "work-reader": (Self.workToken, ["mail": ScopeDomainRule(level: "r", accounts: ["work"])]),
-            "both-reader": (Self.bothToken, ["mail": ScopeDomainRule(level: "r", accounts: ["personal", "work"])]),
-            "zero-accounts": (Self.zeroAccountToken, ["mail": ScopeDomainRule(level: "r", accounts: nil)]),
-            "contacts-only": (Self.contactsOnlyToken, ["contacts": ScopeDomainRule(level: "r")])
-        ])
         return fixture
     }
 

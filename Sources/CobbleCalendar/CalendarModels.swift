@@ -228,8 +228,8 @@ public struct CalendarEventRecord: Codable, Sendable, Equatable {
     public let isRecurring: Bool
     public internal(set) var alarms: [CalendarAlarm]
     public let recurrence: CalendarRecurrence?
-    public let organizer: CalendarParticipant?
-    public let attendees: [CalendarParticipant]
+    public internal(set) var organizer: CalendarParticipant?
+    public internal(set) var attendees: [CalendarParticipant]
 
     public init(
         eventIdentifier: String,

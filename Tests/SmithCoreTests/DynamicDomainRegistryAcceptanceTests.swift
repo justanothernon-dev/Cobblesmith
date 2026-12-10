@@ -70,11 +70,52 @@ struct DynamicDomainRegistryAcceptanceTests {
         }
     }
 
+    @Test("SmithConfigLoader validates all registered domains once, skips explicit null, and keeps timeout precedence")
+    func multiDomainConfigValidationAndTimeoutPrecedence() throws {
+        let domainA = DomainDescriptor(
+            id: "alpha_domain",
+            hostIdleTimeout: { data in
+                (try? JSONDecoder().decode([String: String].self, from: data))?["idle"]
+            }
+        )
+        let domainB = DomainDescriptor(
+            id: "beta_domain",
+            validateConfig: { rawData, url in
+                let decoded = try? JSONDecoder().decode([String: Bool].self, from: rawData)
+                if decoded?["invalid"] == true {
+                    throw SmithError(
+                        code: "invalid_config",
+                        message: "beta_domain invalid in \(url.path)",
+                        exitCode: .usageError
+                    )
+                }
+            }
+        )
+        let registry = DomainRegistry(descriptors: [domainA, domainB])
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cobble-multi-cfg-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let failingURL = dir.appendingPathComponent("failing.json")
+        try Data(#"{"alpha_domain":{"idle":"5m"},"beta_domain":{"invalid":true}}"#.utf8).write(to: failingURL)
+        let err = #expect(throws: SmithError.self) {
+            _ = try SmithConfigLoader.load(from: failingURL, registry: registry)
+        }
+        #expect(err?.code == "invalid_config")
+
+        let nullSectionURL = dir.appendingPathComponent("null-section.json")
+        try Data(#"{"alpha_domain":{"idle":"5m"},"beta_domain":null,"writeHostIdleSeconds":90}"#.utf8)
+            .write(to: nullSectionURL)
+        let loaded = try SmithConfigLoader.load(from: nullSectionURL, registry: registry)
+        #expect(loaded.resolvedHostIdleSeconds == 300)
+        #expect(loaded.domainConfigs["beta_domain"] == nil)
+    }
+
     private static func makeMockNotesDescriptor() -> DomainDescriptor {
         DomainDescriptor(
             id: "mock_notes",
             writeLane: "mock_notes",
-            capabilityLevels: ["r", "rw"],
             allowDirect: false,
             inspectPermissions: { _, _ in
                 [
@@ -117,22 +158,6 @@ struct DynamicDomainRegistryAcceptanceTests {
         ]
         let presentKeys = Set(permissions?.keys.map { $0 } ?? [])
         #expect(presentKeys.isSuperset(of: requiredKeys))
-
-        let configSchemaOut = try await TestProcess.run(
-            executable: binary,
-            arguments: ["schema", "config"],
-            standardInput: .nullDevice
-        )
-        #expect(configSchemaOut.exitCode == 0)
-        #expect(configSchemaOut.stdout.contains(#""notes""#))
-
-        let doctorSchemaOut = try await TestProcess.run(
-            executable: binary,
-            arguments: ["schema", "doctor"],
-            standardInput: .nullDevice
-        )
-        #expect(doctorSchemaOut.exitCode == 0)
-        #expect(doctorSchemaOut.stdout.contains(#""notes""#))
 
         if let range = output.stdout.range(of: #""permissions":{"#) {
             let tail = output.stdout[range.upperBound...]

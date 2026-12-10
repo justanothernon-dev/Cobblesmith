@@ -39,9 +39,6 @@ struct DoctorMLReportAcceptanceTests {
         let semanticIndex = try #require(mlReport["semanticIndex"] as? [String: Any])
         #expect(semanticIndex["present"] as? Bool == false)
 
-        let violations = try await JSONSchemaChecker.violations(response: run.stdout, command: ["doctor"])
-        #expect(violations.isEmpty, "Schema violations for doctor: \(violations)")
-
         let ciYAML = try String(
             contentsOf: TestCLI.repoRoot.appendingPathComponent(".github/workflows/ci.yml"),
             encoding: .utf8

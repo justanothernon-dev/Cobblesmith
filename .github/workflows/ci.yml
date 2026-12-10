@@ -187,7 +187,8 @@ jobs:
           fi
 
       - name: Test
-        run: swift test --skip-build --disable-xctest --disable-index-store
+        timeout-minutes: 10
+        run: script -F -q /dev/null swift test --skip-build --disable-xctest --disable-index-store </dev/null
 
       - name: Report cache footprint
         if: steps.swiftpm-cache.outputs.cache-hit != 'true'

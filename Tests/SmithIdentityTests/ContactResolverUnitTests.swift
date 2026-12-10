@@ -14,7 +14,9 @@ struct ContactResolverUnitTests {
             ("US", "102-555-0101"), ("US", "202-155-0101"), ("US", "*2025550101#"),
             ("US", "555-234-5678"), ("US", "+1 (555) 234-5678"), ("ZZ", "+1 (555) 234-5678"),
             ("US", "+1-999-555-0101"), ("US", "+1-200-555-0101"), ("US", "911-555-0101"),
-            ("US", "202---555---0101"), ("US", "202\n555\n0101")
+            ("US", "202---555---0101"), ("US", "202\n555\n0101"),
+            ("US", "(415) 555-0142"), ("US", "+1 415 555 0199"), ("US", "+44 20 7946 0123"),
+            ("GB", "020 7946 0123"), ("US", "+44 7700 900123"), ("US", "770-090-0123")
         ] {
             let parsed = try? utility.parse(raw, withRegion: raw.hasPrefix("+") ? "US" : region)
             let expected = parsed.map { utility.format($0, toType: .e164) } ?? raw
@@ -275,5 +277,64 @@ struct ContactResolverUnitTests {
         #expect(decoded.emailHandles == ["alex@example.com"])
         #expect(decoded.labeledPhones.map(\.value) == ["+15550101"])
         #expect(decoded.labeledEmails.map(\.value) == ["alex@example.com"])
+    }
+}
+
+@Suite("SmithIdentity foreign phone number isolation")
+struct ForeignPhoneNumberIsolationUnitTests {
+    @Test("S-13: Only numbers in the default region's country code carry a 10-digit suffix key")
+    func foreignNumbersIndexOnlyTheirExactKey() {
+        let usNormalizer = ContactHandleNormalizer(defaultRegion: "US")
+        // Valid parsed foreign number (Ofcom drama range) and an explicit foreign prefix PhoneNumberKit rejects.
+        let parsedForeign = usNormalizer.phone("+44 20 7946 0123")
+        #expect(parsedForeign.normalized == "+442079460123")
+        #expect(parsedForeign.indexKeys == [.phone("+442079460123")])
+        #expect(parsedForeign.fallbackKey == nil)
+        let unparsedForeign = usNormalizer.phone("+44 415 555 0101")
+        #expect(unparsedForeign.indexKeys == [.phone("+44 415 555 0101")])
+        #expect(unparsedForeign.fallbackKey == nil)
+        let iddForeign = usNormalizer.phone("011 44 415 555 0101")
+        #expect(iddForeign.indexKeys == [.phone("011 44 415 555 0101")])
+        #expect(iddForeign.fallbackKey == nil)
+
+        let domestic = usNormalizer.phone("+1 (415) 555-0142")
+        #expect(domestic.normalized == "+14155550142")
+        #expect(domestic.indexKeys.contains(.phoneSuffix("4155550142")))
+        #expect(domestic.fallbackKey == .regionlessPhoneSuffix("4155550142"))
+
+        let gbNormalizer = ContactHandleNormalizer(defaultRegion: "GB")
+        #expect(gbNormalizer.phone("020 7946 0123").fallbackKey == .phoneSuffix("2079460123"))
+        #expect(gbNormalizer.phone("+1 415 555 0142").fallbackKey == nil)
+    }
+
+    @Test("S-13: A foreign Handle and a domestic Contact Card sharing 10 trailing digits never match either way")
+    func foreignSuffixCollisionsAreBlockedBothWays() throws {
+        // "+44 7700 900123" (Ofcom drama mobile range, which PhoneNumberKit leaves unparsed) and "770-090-0123"
+        // share the synthetic suffix 7700900123.
+        let domesticCard = ContactCard(id: "card-domestic", displayName: "Fixture Domestic",
+                                       phoneHandles: ["770-090-0123"])
+        let foreignCard = ContactCard(id: "card-foreign", displayName: "Fixture Foreign",
+                                      phoneHandles: ["+44 7700 900123"])
+
+        let domesticOnly = ContactResolver(store: FixtureContactStore(cards: [domesticCard]))
+        #expect(try domesticOnly.resolveHandle("+44 7700 900123").contact == nil)
+        #expect(try domesticOnly.resolveHandle("770-090-0123").contact?.id == "card-domestic")
+
+        let foreignOnly = ContactResolver(store: FixtureContactStore(cards: [foreignCard]))
+        #expect(try foreignOnly.resolveHandle("770-090-0123").contact == nil)
+        #expect(try foreignOnly.resolveHandle("(770) 090-0123").contact == nil)
+        #expect(try foreignOnly.resolveHandle("+44 7700 900123").contact?.id == "card-foreign")
+
+        let both = ContactResolver(store: FixtureContactStore(cards: [domesticCard, foreignCard]))
+        #expect(try both.resolveHandle("+44 7700 900123").contact?.id == "card-foreign")
+        #expect(try both.resolveHandle("770-090-0123").contact?.id == "card-domestic")
+    }
+
+    @Test("S-13: Explicit + phone Handles still never index or fall back to suffixes when metadata is absent")
+    func foreignNumbersFailClosedWithoutMetadata() {
+        let normalizer = ContactHandleNormalizer(defaultRegion: "US", loadUtility: { nil })
+        let foreign = normalizer.phone("+44 415 555 0101")
+        #expect(foreign.indexKeys == [.phone("+44 415 555 0101")])
+        #expect(foreign.fallbackKey == nil)
     }
 }

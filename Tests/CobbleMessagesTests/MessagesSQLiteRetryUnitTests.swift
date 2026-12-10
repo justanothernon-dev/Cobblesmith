@@ -5,7 +5,7 @@ import Testing
 @testable import CobbleMessages
 
 struct MessagesSQLiteRetryUnitTests {
-    @Test("A persistent chat.db lock retries three times and reports a query failure")
+    @Test("A persistent chat.db lock retries setup without running body and reports a query failure")
     func reportsQueryFailureAfterBusyRetries() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("messages-sqlite-retry-\(UUID())", isDirectory: true)
@@ -33,6 +33,7 @@ struct MessagesSQLiteRetryUnitTests {
             #expect(error.code == "messages_database_query_failed")
             #expect(error.exitCode == .runtimeOrUncertainFailure)
         }
-        #expect(attempts == 4)
+        // Snapshot setup retries `.busy` before acquiring the read lock and never invokes `body` while locked.
+        #expect(attempts == 0)
     }
 }
