@@ -6,6 +6,35 @@
 
 --------------------------------------------------------------------------------
 
+## Current runtime
+
+[ADR 0017](../adr/0017-xpc-model-listener-and-zero-download-apple-ml-core.md) and the [ML runtime pruning design](../redesign/cobble-ml-pruning.md) supersede the HTTP transport, module layout, and Semantic Index storage in the original design below. [ADR 0018](../adr/0018-core-pruning-schema-scope-retirement-and-hardened-host.md) governs signing and retires the JSON Schema and Scope Token contracts.
+
+### Model Listener and one-shot execution
+
+- The **Model Listener** is internal Mach XPC. A per-user LaunchAgent registers `dev.cobblesmith.model-listener` under `MachServices` with `ThrottleInterval = 0` and starts `cobble-ml serve` on demand. `serve` accepts `--idle-timeout <duration>`, and the default idle timeout is 15 minutes. The old HTTP routes, port, listener URL override, and HTTP serving flags were removed.
+- Both sides apply the same `PeerCodeVerifier` signing policy. `MLBridge` verifies the same build commit before sending work and checks the commit on replies. Warm requests carry text and bounded media bytes. Classification chunks contain at most 16 images, 12 MiB of payload, and 500 text items. Warm transcription accepts at most 100 MB per file and supports `--offline`.
+- `MLBridge` uses one-shot execution when the listener is unavailable before compute admission or reports `capability_not_built`. An admitted connection interruption gets one retry within the operation deadline. Untrusted peers, mismatched commits, and admitted compute timeouts surface as errors. Diarization, larger audio, media embeddings, and streaming photo scoring use one-shot execution.
+- `cobble ml listener install` requires certificate signing and reports `listener_signing_required` on ad-hoc builds. Signed upgrades refresh loaded jobs and rewrite unloaded plists without bootstrapping them. Ad-hoc and `--no-ml` upgrades unload the previous listener and remove its plist. The installer reports the binary and plist state on an unload or bootstrap failure.
+- `cobble doctor` and `cobble ml listener status` inspect `launchctl print` and only request XPC health when the job has a PID. A dormant job stays dormant. If the running process exits between the PID check and the health call, that call can restart it. Status and health checks leave model caches untouched.
+
+### Apple system engines and third-party model boundary
+
+- `cobble transcribe --engine apple --language <bcp47>` uses the original media asset with SpeechTranscriber. It works with installed Apple speech language assets offline. `--language` is Apple-only and is validated before any FluidAudio handoff.
+- `cobble speak --model apple` uses the default system voice or an installed voice selected by identifier or display name. The shared encoder writes compact WAV or Opus CAF, resampling unsupported Opus rates to 24 kHz. Phonon 31m remains the default. Both Phonon 31m and Kokoro v3 require `MLAudioTTS`. The `--kokoro-folded` flag was removed. Legacy `ml.kokoroFoldedGenerator` config keys are ignored.
+- `cobble classify --engine apple` uses Foundation Models on-device, including image and batch inputs. It returns `engine: "apple"` and `winner` and omits `probability`, `probabilities`, `bucket`, and `modelRevision`. `d3` remains the default and the only engine for search reranking. The engine flag belongs to `cobble`.
+- The ML targets are `SmithMLContract`, `CobbleSemanticIndex`, `CobbleMLRuntime`, and `cobble-ml`. `CobbleMLRuntime` is internal and absorbs the previous model, audio, and listener targets. `SmithMLContract` owns `AppleSpeechTranscriptionEngine`, `AudioFormatEncoder`, and their shared audio types. The HTTP server dependencies Hummingbird, MultipartKit, and SwiftNIO are gone. `cobble` and the **Permission Host** can link Apple OS frameworks while excluding third-party model weights, Core ML, Metal, FluidAudio, SwiftNIO, and copyleft `MLAudioTTS` resources.
+
+### Semantic Index Schema v4
+
+`CobbleSemanticIndex` stores contentless FTS5 postings keyed with the login Keychain alongside vectors. It replaces postings and vector rows transactionally, and applies the same domain, account, time, and vector-space filters when combining all-word matches and streamed cosine ranking. Reciprocal Rank Fusion (`k = 60`) changes ordering while JSON `score` stays cosine similarity. Sentence chunking preserves timed slices and fallbacks for oversized sentences and headers. Sync checks the Keychain before opening a writer or upgrading a v3 store. An existing v4 index can continue serving meaning-only results with a warning when its word key is unavailable. See the [search Shipped Skill](../../skills/search/SKILL.md).
+
+---
+
+## Original approved design
+
+The following design records the initial rollout and its historical acceptance criteria.
+
 ## Overview
 
 Cobblesmith (`cobble`) is an agent-first, Swift-first macOS integration layer for Apple apps and media (terminology follows [GLOSSARY.md](../../GLOSSARY.md)). Today, a single `cobble` executable links every domain module, including `CobbleTranscription` (`FluidAudio` with the `Diarizer` trait and `TSRP`, an embedded-transcript parser for Apple Voice Memos). `scripts/install-macos.sh` copies and signs that same binary inside `Cobblesmith.app` as the on-demand **Permission Host** ([ADR 0004](../adr/0004-on-demand-permission-host-and-cli-contract.md)). Shared runtime infrastructure lives in `Smith*` core modules (`SmithCore`, `SmithSQLite`, `SmithSubprocess`, and a new zero-ML `SmithMLContract`).

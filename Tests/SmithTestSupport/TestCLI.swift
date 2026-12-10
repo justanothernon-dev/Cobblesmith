@@ -5,21 +5,22 @@ package enum TestCLI {
     package static let repoRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    package static func executable() throws -> URL {
-        let candidates = [".build/debug/cobble", ".build/arm64-apple-macosx/debug/cobble"]
-        for path in candidates {
-            let url = repoRoot.appendingPathComponent(path)
-            if FileManager.default.isExecutableFile(atPath: url.path) { return url }
-        }
-        throw SmithError(code: "binary_not_found", message: "Built cobble executable not found.")
+    /// SwiftPM places the test bundle (or standalone test executable) beside the products of this build.
+    package static var productsDirectory: URL {
+        Bundle(for: TestBundleMarker.self).bundleURL.deletingLastPathComponent()
     }
 
+    package static func executable() throws -> URL {
+        let url = productsDirectory.appendingPathComponent("cobble")
+        guard FileManager.default.isExecutableFile(atPath: url.path) else {
+            throw SmithError(code: "binary_not_found", message: "Missing cobble in the active test products directory.")
+        }
+        return url
+    }
+
+    /// The package's test graph builds cobble. A missing active product is a build error.
     package static func buildIfMissing() async throws -> URL {
-        if let url = try? executable() { return url }
-        _ = try await TestProcess.run(executable: URL(fileURLWithPath: "/usr/bin/env"),
-                                      arguments: ["swift", "build", "--product", "cobble"],
-                                      workingDirectory: repoRoot, timeout: .seconds(600))
-        return try executable()
+        try executable()
     }
 
     package static func runIsolated(
@@ -41,3 +42,5 @@ package enum TestCLI {
         return try await TestProcess.run(executable: executable, arguments: arguments, environment: env)
     }
 }
+
+private final class TestBundleMarker: NSObject {}

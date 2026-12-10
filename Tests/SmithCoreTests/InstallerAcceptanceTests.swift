@@ -206,31 +206,13 @@ private enum InstallerTestHarness {
     }
 
     static func locateBuiltBinDirectory() async throws -> URL {
-        let candidates = [
-            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug"),
-            repoRoot.appendingPathComponent(".build/debug")
-        ]
-        for candidate in candidates {
-            let bin = candidate.appendingPathComponent("cobble")
-            let bundle = candidate.appendingPathComponent("PhoneNumberKit_PhoneNumberKit.bundle")
-            if FileManager.default.isExecutableFile(atPath: bin.path),
-               FileManager.default.fileExists(atPath: bundle.path) {
-                return candidate
-            }
+        let directory = try TestCLI.executable().deletingLastPathComponent()
+        guard FileManager.default.fileExists(
+            atPath: directory.appendingPathComponent("PhoneNumberKit_PhoneNumberKit.bundle").path
+        ) else {
+            throw SmithError(code: "missing_bin_dir", message: "PhoneNumberKit bundle missing beside cobble")
         }
-        _ = try await TestProcess.run(
-            executable: URL(fileURLWithPath: "/usr/bin/env"),
-            arguments: ["swift", "build", "--product", "cobble"], workingDirectory: repoRoot
-        )
-        for candidate in candidates {
-            let bin = candidate.appendingPathComponent("cobble")
-            let bundle = candidate.appendingPathComponent("PhoneNumberKit_PhoneNumberKit.bundle")
-            if FileManager.default.isExecutableFile(atPath: bin.path),
-               FileManager.default.fileExists(atPath: bundle.path) {
-                return candidate
-            }
-        }
-        throw SmithError(code: "missing_bin_dir", message: "Could not locate built cobble and PhoneNumberKit bundle")
+        return directory
     }
 
     static func runInstaller(

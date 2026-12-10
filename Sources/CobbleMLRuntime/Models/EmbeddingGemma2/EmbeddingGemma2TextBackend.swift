@@ -80,9 +80,4 @@ public struct EmbeddingGemma2TextBackend: TextEmbeddingBackend {
             windowed: plans.contains { $0.count > 1 }
         )
     }
-
-    /// The model answers in half precision, so each vector is rescaled to unit length in single precision.
-    static func l2Normalized(_ vector: [Float]) -> [Float] {
-        WindowedTextEmbedder.l2Normalized(vector)
-    }
 }

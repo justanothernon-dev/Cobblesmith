@@ -1,4 +1,4 @@
-import CobbleMLRuntime
+@testable import CobbleMLRuntime
 import CoreML
 import Foundation
 import SmithCore
@@ -7,6 +7,12 @@ import Testing
 
 @Suite("SigLIP 2 GPU Scoring and Text Tower Unload")
 struct SigLIP2ScoringUnitTests {
+    @Test func incompatibleTowerDimensionsFail() throws {
+        let failure = #expect(throws: SmithError.self) { try SigLIP2CoreMLTowerLoader.dotProduct([1], [1, 2]) }
+        #expect(failure?.code == "photo_scoring_failed")
+        #expect(try SigLIP2CoreMLTowerLoader.dotProduct([1, 2], [2, 3]) == 8)
+    }
+
     @Test("S-13: SigLIP2PhotoScorer pins .cpuAndGPU, unloads text tower before image scoring, and filters threshold")
     func siglip2PinsCPUAndGPUAndUnloadsTextTowerBeforeImageScoring() async throws {
         #expect(SigLIP2PhotoScorer.preferredComputeUnits == .cpuAndGPU)

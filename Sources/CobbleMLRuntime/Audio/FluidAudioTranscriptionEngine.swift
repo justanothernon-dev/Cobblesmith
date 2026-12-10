@@ -1,3 +1,4 @@
+import Dispatch
 import FluidAudio
 import Foundation
 import SmithCore
@@ -5,12 +6,18 @@ import SmithMLContract
 
 /// Loads Parakeet Ultra and optional Nemotron 3 on demand and reuses them for subsequent files.
 public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
+    private let parakeetCacheDirectory: URL
     private var loadedManager: AsrManager?
-    private var loadedDiarizer: OfflineDiarizer?
+    private var loadedDiarizer: StreamedDiarizer?
     private var pendingManagers: [Bool: CoalescedLoad<AsrManager>] = [:]
-    private var pendingDiarizers: [Bool: CoalescedLoad<OfflineDiarizer>] = [:]
+    private var pendingDiarizers: [Bool: CoalescedLoad<StreamedDiarizer>] = [:]
 
     public init() {
+        self.init(parakeetCacheDirectory: AsrModels.defaultCacheDirectory(for: .ultra))
+    }
+
+    init(parakeetCacheDirectory: URL) {
+        self.parakeetCacheDirectory = parakeetCacheDirectory
         // Keep CLI stderr empty while FluidAudio continues to log through Unified Logging.
         AppLogger.mirrorsToConsole = false
     }
@@ -34,20 +41,12 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
         try Task.checkCancellation()
         if configuration.diarize {
             let diarizer = try await diarizer(offline: configuration.offline)
-            try Task.checkCancellation()
-            async let asrTask = Self.runASR(manager: manager, stagedPCMURL: stagedPCMURL)
-            async let diarTask = diarizer.diarize(from: stagedPCMURL)
+            let samples = try await diarizer.samples(from: stagedPCMURL)
+            async let asrTask = Self.runASR(manager: manager, stagedPCMURL: stagedPCMURL, samples: samples)
+            async let diarTask = diarizer.diarize(samples: samples)
             let (result, diarOutput) = try await (asrTask, diarTask)
-            let words = Self.words(from: result)
-            let aligned = SpeakerAligner.align(
-                words: words,
-                probabilities10ms: diarOutput.probabilities,
-                frameCount: diarOutput.frameCount,
-                numSpeakers: diarOutput.numSpeakers,
-                duration: duration
-            )
-            return RawTranscriptionOutput(
-                text: result.text, duration: duration, words: aligned.words, segments: aligned.segments
+            return Self.diarizedOutput(
+                text: result.text, duration: duration, words: Self.words(from: result), diarization: diarOutput
             )
         }
         let result = try await Self.runASR(manager: manager, stagedPCMURL: stagedPCMURL)
@@ -58,10 +57,17 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
         )
     }
 
-    private static func runASR(manager: AsrManager, stagedPCMURL: URL) async throws -> ASRResult {
+    private static func runASR(
+        manager: AsrManager, stagedPCMURL: URL, samples: [Float]? = nil
+    ) async throws -> ASRResult {
         do {
             var decoderState = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-            let result = try await manager.transcribe(stagedPCMURL, decoderState: &decoderState)
+            let result: ASRResult
+            if let samples {
+                result = try await manager.transcribe(samples, decoderState: &decoderState)
+            } else {
+                result = try await manager.transcribe(stagedPCMURL, decoderState: &decoderState)
+            }
             try Task.checkCancellation()
             return result
         } catch {
@@ -72,6 +78,19 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
                 exitCode: .runtimeOrUncertainFailure
             )
         }
+    }
+
+    static func diarizedOutput(
+        text: String, duration: Double, words: [TranscriptWord], diarization: StreamedDiarizer.Output
+    ) -> RawTranscriptionOutput {
+        let aligned = SpeakerAligner.align(
+            words: words, probabilities10ms: diarization.probabilities, frameCount: diarization.frameCount,
+            numSpeakers: diarization.numSpeakers, duration: duration
+        )
+        return RawTranscriptionOutput(
+            text: text, duration: duration, words: aligned.words,
+            segments: words.isEmpty ? segments(text: text, duration: duration, words: []) : aligned.segments
+        )
     }
 
     private static func words(from result: ASRResult) -> [TranscriptWord] {
@@ -86,15 +105,10 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
             return loadedManager
         }
         let offline = configuration.offline
+        let cache = parakeetCacheDirectory
         let load = pendingManagers[offline] ?? {
             let created = CoalescedLoad<AsrManager> {
-                try await AudioModelLoader.shared.load(offline: offline, modelName: "Parakeet Ultra") {
-                    let models = try await AsrModels.downloadAndLoad(version: .ultra)
-                    try Task.checkCancellation()
-                    let manager = AsrManager(config: .default)
-                    try await manager.loadModels(models)
-                    return manager
-                }
+                try await Self.loadParakeet(offline: offline, from: cache)
             }
             pendingManagers[offline] = created
             return created
@@ -112,16 +126,43 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
         }
     }
 
-    private func diarizer(offline: Bool) async throws -> OfflineDiarizer {
+    private static func loadParakeet(offline: Bool, from cache: URL) async throws -> AsrManager {
+        let modelName = "Parakeet Ultra"
+        guard offline else {
+            return try await AudioModelLoader.shared.load(offline: false, modelName: modelName) {
+                let models = try await AsrModels.downloadAndLoad(to: cache, version: .ultra)
+                return try await prepareManager(with: models)
+            }
+        }
+        try Task.checkCancellation()
+        // Detect interrupted bundles before Core ML opens them.
+        guard AsrModels.modelsExist(at: cache, version: .ultra) else {
+            throw AudioModelLoader.offlineCacheError(modelName: modelName)
+        }
+        do {
+            let models = try AsrModels.loadLocal(from: cache, version: .ultra)
+            return try await prepareManager(with: models)
+        } catch {
+            try Task.checkCancellation()
+            throw AudioModelLoader.offlineCacheError(modelName: modelName)
+        }
+    }
+
+    private static func prepareManager(with models: AsrModels) async throws -> AsrManager {
+        try Task.checkCancellation()
+        let manager = AsrManager(config: .default)
+        try await manager.loadModels(models)
+        return manager
+    }
+
+    private func diarizer(offline: Bool) async throws -> StreamedDiarizer {
         try Task.checkCancellation()
         if let loadedDiarizer {
             return loadedDiarizer
         }
         let load = pendingDiarizers[offline] ?? {
-            let created = CoalescedLoad<OfflineDiarizer> {
-                try await AudioModelLoader.shared.load(offline: offline, modelName: "Nemotron 3") {
-                    try await OfflineDiarizer.load()
-                }
+            let created = CoalescedLoad<StreamedDiarizer> {
+                try await StreamedDiarizer.load(offline: offline)
             }
             pendingDiarizers[offline] = created
             return created
@@ -148,133 +189,82 @@ public actor FluidAudioTranscriptionEngine: TranscriptionEngine {
     }
 }
 
-/// Nemotron's model buffers and diarizer state are used by one inference at a time off the cooperative pool.
-private actor OfflineDiarizer {
-    private static let inferenceQueue = DispatchQueue(
-        label: "dev.cobblesmith.nemotron3-diarizer",
-        qos: .userInitiated
-    )
+/// Confines synchronous Core ML inference to one serial queue off the cooperative pool.
+actor StreamedDiarizer {
+    private let queue = DispatchSerialQueue(label: "dev.cobblesmith.nemotron3-diarizer", qos: .userInitiated)
+    private let diarizer: Nemotron3Diarizer
 
-    private let box: DiarizerBox
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
-    private final class DiarizerBox: @unchecked Sendable {
-        let diarizer: Nemotron3Diarizer
-        init(models: sending Nemotron3Models) {
-            diarizer = Nemotron3Diarizer(config: .offline, models: models)
+    init(diarizer: sending Nemotron3Diarizer) {
+        self.diarizer = diarizer
+    }
+
+    static func load(offline: Bool) async throws -> StreamedDiarizer {
+        try await AudioModelLoader.shared.load(offline: offline, modelName: "Nemotron 3") {
+            // FluidAudio deletes caches with obsolete checkpoints before its network guard runs.
+            if offline && !AudioRuntimeCapabilities.hasCurrentNemotronCache() {
+                throw AudioModelLoader.offlineCacheError(modelName: "Nemotron 3")
+            }
+            let models = try await Nemotron3Models.loadFromHuggingFace(config: .offline)
+            try Task.checkCancellation()
+            return StreamedDiarizer(diarizer: Nemotron3Diarizer(config: .offline, models: models))
         }
     }
 
-    private init(models: sending Nemotron3Models) {
-        box = DiarizerBox(models: models)
-    }
-
-    static func load() async throws -> OfflineDiarizer {
-        try Task.checkCancellation()
-        let models = try await Nemotron3Models.loadFromHuggingFace(config: .offline)
-        try Task.checkCancellation()
-        return OfflineDiarizer(models: models)
-    }
-
-    struct DiarizerOutput: Sendable {
+    struct Output: Sendable {
         let probabilities: [Float]
         let frameCount: Int
         let numSpeakers: Int
     }
 
-    private enum DiarizerPhase { case queued, resampling, inferring, done }
-
-    /// Tracks queued/resampling/inferring phases so cancellation unwinds queued or post-resample callers immediately.
-    private final class QueuedCancellation: @unchecked Sendable {
-        private let lock = NSLock()
-        private var phase: DiarizerPhase = .queued
-        private var cancelled = false
-        private var continuation: CheckedContinuation<DiarizerOutput, Error>?
-
-        func attach(_ cont: CheckedContinuation<DiarizerOutput, Error>) {
-            let earlyCancel = lock.withLock { () -> Bool in
-                if cancelled || Task.isCancelled { cancelled = true; phase = .done; return true }
-                continuation = cont
-                return false
-            }
-            if earlyCancel { cont.resume(throwing: CancellationError()) }
-        }
-
-        func beginResampling() -> Bool {
-            lock.withLock {
-                guard !cancelled else { return false }
-                phase = .resampling
-                return true
-            }
-        }
-
-        func beginInferring() -> Bool {
-            let cont = lock.withLock { () -> CheckedContinuation<DiarizerOutput, Error>? in
-                if cancelled { phase = .done; let pending = continuation; continuation = nil; return pending }
-                phase = .inferring
-                return nil
-            }
-            if let cont { cont.resume(throwing: CancellationError()); return false }
-            return !lock.withLock { cancelled }
-        }
-
-        func cancel() {
-            let cont = lock.withLock { () -> CheckedContinuation<DiarizerOutput, Error>? in
-                cancelled = true
-                guard phase == .queued || phase == .inferring else { return nil }
-                phase = .done
-                let pending = continuation
-                continuation = nil
-                return pending
-            }
-            cont?.resume(throwing: CancellationError())
-        }
-
-        func finish(_ result: Result<DiarizerOutput, Error>) {
-            let cont = lock.withLock { () -> CheckedContinuation<DiarizerOutput, Error>? in
-                phase = .done
-                let pending = continuation
-                continuation = nil
-                return pending
-            }
-            cont?.resume(with: result)
+    func samples(from url: URL) throws -> [Float] {
+        try Task.checkCancellation()
+        do {
+            let samples = try AudioConverter(sampleRate: 16_000).resampleAudioFile(url)
+            try Task.checkCancellation()
+            return samples
+        } catch {
+            try Task.checkCancellation()
+            throw Self.failure(error)
         }
     }
 
-    func diarize(from url: URL) async throws -> DiarizerOutput {
-        try Task.checkCancellation()
-        let diarizerBox = box
-        let state = QueuedCancellation()
+    func diarize(
+        samples: [Float], checkCancellation: @Sendable () throws -> Void = { try Task.checkCancellation() }
+    ) throws -> Output {
+        defer { diarizer.reset() }
         do {
-            let output: DiarizerOutput = try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { continuation in
-                    state.attach(continuation)
-                    Self.inferenceQueue.async {
-                        guard state.beginResampling() else { return }
-                        do {
-                            let samples = try AudioConverter(sampleRate: 16_000).resampleAudioFile(url)
-                            guard state.beginInferring() else { return }
-                            let (probs, frames) = try diarizerBox.diarizer.processComplete(samples)
-                            state.finish(.success(DiarizerOutput(
-                                probabilities: probs, frameCount: frames,
-                                numSpeakers: diarizerBox.diarizer.config.numSpeakers
-                            )))
-                        } catch {
-                            state.finish(.failure(error))
-                        }
-                    }
+            var probabilities: [Float] = []
+            let sliceSize = 16_000
+            for start in stride(from: 0, to: samples.count, by: sliceSize) {
+                try checkCancellation()
+                let end = min(start + sliceSize, samples.count)
+                diarizer.appendAudio(Array(samples[start..<end]))
+                for chunk in try diarizer.processBufferedAudio() {
+                    probabilities.append(contentsOf: chunk.probabilities)
                 }
-            } onCancel: {
-                state.cancel()
+            }
+            try checkCancellation()
+            for chunk in try diarizer.finishStream() {
+                probabilities.append(contentsOf: chunk.probabilities)
             }
             try Task.checkCancellation()
-            return output
+            return Output(
+                probabilities: probabilities, frameCount: diarizer.streamedFrameCount,
+                numSpeakers: diarizer.config.numSpeakers
+            )
         } catch {
             try Task.checkCancellation()
-            throw SmithError(
-                code: "diarization_failed",
-                message: "Nemotron 3 diarization failed: \(error.localizedDescription)",
-                exitCode: .runtimeOrUncertainFailure
-            )
+            throw Self.failure(error)
         }
+    }
+
+    private static func failure(_ error: any Error) -> SmithError {
+        SmithError(
+            code: "diarization_failed",
+            message: "Nemotron 3 diarization failed: \(error.localizedDescription)",
+            exitCode: .runtimeOrUncertainFailure
+        )
     }
 }

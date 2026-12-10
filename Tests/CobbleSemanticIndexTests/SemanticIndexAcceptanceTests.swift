@@ -1,3 +1,4 @@
+@testable import cobble
 import CobbleSemanticIndex
 import Darwin
 import Foundation
@@ -9,6 +10,43 @@ import Testing
 
 @Suite("Privacy-Preserving Cross-Domain Semantic Index Acceptance")
 struct SemanticIndexAcceptanceTests {
+    @Test("S-12: an offline embed through MLBridge reports a missing model without creating a cache")
+    func offlineBridgeFailsWithoutCachedWeights() async {
+        await #expect(processExitsWith: .success) {
+            let fixture = try OfflineEmbeddingHome()
+            defer { fixture.remove() }
+
+            let error = await #expect(throws: SmithError.self) {
+                _ = try await MLBridge.embedTexts(["Quarterly invoice"], offline: true)
+            }
+            try #require(error?.payload.code == "model_not_cached")
+            try #require(!FileManager.default.fileExists(atPath: fixture.cache.path))
+        }
+    }
+
+    @Test(
+        "S-12: MLBridge embeds offline using the pinned local Core ML model",
+        .enabled(if: ProcessInfo.processInfo.environment["COBBLE_LIVE_EMBEDDING_TESTS"] == "1")
+    )
+    func offlineBridgeUsesCachedWeights() async {
+        await #expect(processExitsWith: .success) {
+            let liveCache = SmithPaths.homeDirectoryURL().appendingPathComponent(OfflineEmbeddingHome.cachePath)
+            let fixture = try OfflineEmbeddingHome()
+            defer { fixture.remove() }
+            let files = FileManager.default
+            try files.createDirectory(at: fixture.cache.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try files.createSymbolicLink(at: fixture.cache, withDestinationURL: liveCache)
+            let status = try await MLBridge.verifiedStatus()
+            let cached = try #require(status.cachedModels.first { $0.hasPrefix("embeddinggemma-2-coreml-") })
+
+            let batch = try await MLBridge.embedTexts(["Quarterly invoice", "Plant delivery"], offline: true)
+
+            try #require(batch.modelID == cached)
+            try #require(batch.vectors.count == 2)
+            try #require(batch.vectors.allSatisfy { $0.count == 768 && $0.allSatisfy(\.isFinite) })
+        }
+    }
+
     @Test("S-09: zero plaintext stored on disk, 0600 backup-excluded file, and 7-domain default sync")
     func zeroPlaintextPermissionsAndDefaultSyncDomains() async throws {
         let fixture = try Self.makeFixtureDirectory()
@@ -166,6 +204,26 @@ struct SemanticIndexAcceptanceTests {
             #expect(run.exitCode != 0, "Expected \(rejectedArgs) to be rejected")
         }
     }
+}
+
+/// A Swift Testing exit test owns this process, so changing its environment cannot affect other tests.
+private struct OfflineEmbeddingHome {
+    static let cachePath = "Library/Caches/Cobblesmith/models"
+    let home: URL
+    var cache: URL { home.appendingPathComponent(Self.cachePath) }
+
+    init() throws {
+        let products = try TestCLI.executable().deletingLastPathComponent()
+        let runtime = products.appendingPathComponent(MLRuntimePaths.executableName)
+        try #require(FileManager.default.isExecutableFile(atPath: runtime.path), "cobble-ml is not built")
+        home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-offline-embed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try #require(setenv("HOME", home.path, 1) == 0)
+        try #require(setenv("PATH", "\(products.path):/usr/bin:/bin", 1) == 0)
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: home) }
 }
 
 extension SemanticIndexAcceptanceTests {

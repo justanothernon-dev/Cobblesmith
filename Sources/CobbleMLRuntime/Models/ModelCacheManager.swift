@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import os
 import SmithCore
@@ -109,29 +110,38 @@ public struct ModelCacheManager: Sendable {
 
     /// Removes every `<repo-slug>/<commit-sha>/` directory that neither this manager's models nor the pinned
     /// `ModelManifest` uses, and reports what it removed.
-    public func prune() throws -> ModelPruneReceipt {
+    public func prune() async throws -> ModelPruneReceipt {
+        let candidates = Self.subdirectories(of: cacheRoot).flatMap { repository in
+            Self.subdirectories(of: repository).filter { revision in
+                let slug = repository.lastPathComponent
+                let commit = revision.lastPathComponent
+                return !bundles.contains { $0.repoSlug == slug && $0.revision == commit }
+                    && !ModelManifest.isReferenced(repoSlug: slug, revision: commit)
+            }
+        }
+        // Lock every candidate before deleting any so contention leaves the cache intact.
+        var locks: [Int32] = []
+        defer { for lock in locks { close(lock) } }
+        for revision in candidates {
+            locks.append(try await Self.lockRevision(revision))
+        }
+        try Task.checkCancellation()
+
         var removedDirectories: [String] = []
         var freedBytes: Int64 = 0
-        for repository in Self.subdirectories(of: cacheRoot) {
-            for revision in Self.subdirectories(of: repository) {
-                let repoSlug = repository.lastPathComponent
-                let commit = revision.lastPathComponent
-                let inUse = bundles.contains { $0.repoSlug == repoSlug && $0.revision == commit }
-                    || ModelManifest.isReferenced(repoSlug: repoSlug, revision: commit)
-                guard !inUse else { continue }
-                let size = Self.allocatedSize(of: revision)
-                do {
-                    try FileManager.default.removeItem(at: revision)
-                } catch {
-                    throw SmithError(
-                        code: "model_prune_failed",
-                        message: "Could not remove \(revision.path): \(error.localizedDescription)",
-                        exitCode: .runtimeOrUncertainFailure
-                    )
-                }
-                removedDirectories.append(revision.path)
-                freedBytes += size
+        for revision in candidates where FileManager.default.fileExists(atPath: revision.path) {
+            let size = Self.allocatedSize(of: revision)
+            do {
+                try FileManager.default.removeItem(at: revision)
+            } catch {
+                throw SmithError(
+                    code: "model_prune_failed",
+                    message: "Could not remove \(revision.path): \(error.localizedDescription)",
+                    exitCode: .runtimeOrUncertainFailure
+                )
             }
+            removedDirectories.append(revision.path)
+            freedBytes += size
         }
         CobbleMLRuntime.logger("model-cache").info(
             "Pruned \(removedDirectories.count, privacy: .public) revisions, \(freedBytes, privacy: .public) bytes"

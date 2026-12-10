@@ -44,7 +44,7 @@ struct PruneML: MLCommand {
     )
 
     func rendered() async throws -> PermissionHostOneShotResult {
-        let receipt = try ModelCacheManager.live().prune()
+        let receipt = try await ModelCacheManager.live().prune()
         CobbleMLRuntime.logger("prune").info(
             "Removed \(receipt.removedDirectories.count, privacy: .public) model revision(s)"
         )

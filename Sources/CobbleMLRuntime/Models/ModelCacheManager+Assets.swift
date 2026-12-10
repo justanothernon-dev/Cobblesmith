@@ -15,8 +15,17 @@ extension ModelCacheManager {
             for asset in bundle.looseAssets {
                 try await ensure(asset, of: bundle, in: directory, offline: offline, recheck: recheck)
             }
+            // Keep duplicate source files on the cache volume until this preparation finishes all packages.
+            let staging = directory.appendingPathComponent(".shared-assets-\(UUID().uuidString)", isDirectory: true)
+            let packageAssets = bundle.mlpackages.flatMap { bundle.assets(inPackage: $0) }
+            let sharedAssets = Dictionary(grouping: packageAssets, by: \.sha256)
+                .filter { $0.value.count > 1 }
+                .mapValues { staging.appendingPathComponent($0[0].sha256) }
+            defer { try? FileManager.default.removeItem(at: staging) }
             for package in bundle.mlpackages {
-                try await ensureCompiled(package, of: bundle, in: directory, offline: offline, recheck: recheck)
+                try await ensureCompiled(
+                    package, of: bundle, in: directory, offline: offline, recheck: recheck, sharedAssets: sharedAssets
+                )
             }
             return directory
         }
@@ -39,35 +48,73 @@ extension ModelCacheManager {
         }
     }
 
-    /// Serializes downloads, Core ML compilation, and `.mlpackage` cleanup across processes via an advisory file lock
-    /// outside `cacheRoot` so `--offline` checks and failed checksum downloads leave the cache directory untouched.
     private func withRevisionLock<Output>(
         for bundle: ModelBundleDescriptor,
         _ operation: () async throws -> Output
     ) async throws -> Output {
-        let revisionKey = Data(bundle.revisionDirectory(in: cacheRoot).standardizedFileURL.path.utf8)
+        let descriptor = try await Self.lockRevision(bundle.revisionDirectory(in: cacheRoot), waitIfBusy: true)
+        defer { close(descriptor) }
+        return try await operation()
+    }
+
+    /// The same advisory lock guards prepare and prune, including bundles in subdirectories of a revision.
+    /// The lock lives outside the revision so removing the revision cannot replace a held lock's inode.
+    static func lockRevision(_ revision: URL, waitIfBusy: Bool = false) async throws -> Int32 {
+        try Task.checkCancellation()
+        let revisionKey = Data(canonicalRevisionPath(revision).utf8)
         let digest = SHA256.hash(data: revisionKey).map { String(format: "%02x", $0) }.joined()
         let lockDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("cobble-ml-locks", isDirectory: true)
-        try? FileManager.default.createDirectory(at: lockDirectory, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: lockDirectory, withIntermediateDirectories: true)
+        } catch {
+            throw cacheLocked(revision, reason: error.localizedDescription)
+        }
         let lockPath = lockDirectory.appendingPathComponent("\(digest).lock").path
-        let descriptor = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { return try await operation() }
-        defer {
-            _ = flock(descriptor, LOCK_UN)
+        let descriptor = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else { throw cacheLocked(revision, reason: String(cString: strerror(errno))) }
+        do {
+            while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+                let failure = errno
+                guard waitIfBusy, failure == EWOULDBLOCK || failure == EAGAIN else {
+                    throw cacheLocked(revision, reason: String(cString: strerror(failure)))
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return descriptor
+        } catch {
             close(descriptor)
+            throw error
         }
-        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
-            if errno != EWOULDBLOCK && errno != EAGAIN { break }
-            try await Task.sleep(for: .milliseconds(50))
+    }
+
+    private static func canonicalRevisionPath(_ revision: URL) -> String {
+        // Resolve the existing ancestor even on the first prepare, when the revision is still absent.
+        var ancestor = revision.standardizedFileURL
+        var missing: [String] = []
+        while ancestor.path != "/", !FileManager.default.fileExists(atPath: ancestor.path) {
+            missing.append(ancestor.lastPathComponent)
+            ancestor.deleteLastPathComponent()
         }
-        return try await operation()
+        return missing.reversed().reduce(ancestor.resolvingSymlinksInPath()) {
+            $0.appendingPathComponent($1, isDirectory: true)
+        }.path
+    }
+
+    private static func cacheLocked(_ revision: URL, reason: String) -> SmithError {
+        SmithError(
+            code: "model_cache_locked",
+            message: "Could not lock the model cache revision at \(revision.path): \(reason)",
+            exitCode: .runtimeOrUncertainFailure,
+            retrySafe: true
+        )
     }
 
     /// A source package still on disk marks its compiled model as not yet verified, so the package is
     /// removed only after verification passes and a failed verification can recompile without a download.
     private func ensureCompiled(
-        _ package: String, of bundle: ModelBundleDescriptor, in directory: URL, offline: Bool, recheck: Bool
+        _ package: String, of bundle: ModelBundleDescriptor, in directory: URL, offline: Bool, recheck: Bool,
+        sharedAssets: [String: URL] = [:]
     ) async throws {
         let files = FileManager.default
         let source = directory.appendingPathComponent(package, isDirectory: true)
@@ -80,7 +127,9 @@ extension ModelCacheManager {
         } else {
             guard !offline else { throw Self.notCached(bundle) }
             for asset in bundle.assets(inPackage: package) {
-                try await ensure(asset, of: bundle, in: directory, offline: false, recheck: true)
+                try await ensure(
+                    asset, of: bundle, in: directory, offline: false, recheck: true, staged: sharedAssets[asset.sha256]
+                )
             }
             try await compile(source, to: compiled, bundle: bundle)
         }
@@ -148,13 +197,22 @@ extension ModelCacheManager {
     /// Makes one file present and correct, downloading it unless `offline`.
     private func ensure(
         _ asset: ModelAssetDescriptor, of bundle: ModelBundleDescriptor, in directory: URL, offline: Bool,
-        recheck: Bool
+        recheck: Bool, staged: URL? = nil
     ) async throws {
         let destination = directory.appendingPathComponent(asset.relativePath)
         if try keepsExisting(destination, asset: asset, bundle: bundle, offline: offline, recheck: recheck) {
             return
         }
-        try await fetch(asset, of: bundle, to: destination)
+        if let staged {
+            if !FileManager.default.fileExists(atPath: staged.path) {
+                try await fetch(asset, of: bundle, to: staged)
+            }
+            try await store(asset, of: bundle, to: destination) { partial in
+                try FileManager.default.copyItem(at: staged, to: partial)
+            }
+        } else {
+            try await fetch(asset, of: bundle, to: destination)
+        }
     }
 
     /// Whether the copy on disk can stay. Offline, a missing or damaged file is an error, not a download.
@@ -175,27 +233,36 @@ extension ModelCacheManager {
     /// Downloads beside the destination, checks the SHA-256, and only then renames the file into place.
     private func fetch(_ asset: ModelAssetDescriptor, of bundle: ModelBundleDescriptor, to destination: URL)
     async throws {
-        let files = FileManager.default
         guard let url = bundle.remoteURL(for: asset) else {
             throw Self.downloadFailed(asset, of: bundle, reason: "its download URL is not valid")
         }
-        let partial = destination.deletingLastPathComponent()
-            .appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).partial")
-        defer { try? files.removeItem(at: partial) }
-        do {
-            try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try await store(asset, of: bundle, to: destination) { partial in
             if let downloader {
                 try await downloader(url).write(to: partial)
             } else {
                 try await Self.download(url, to: partial)
             }
+            let actual = try Self.checksum(of: partial)
+            guard actual == asset.sha256 else { throw Self.checksumMismatch(asset, of: bundle, actual: actual) }
+        }
+    }
+
+    private func store(
+        _ asset: ModelAssetDescriptor, of bundle: ModelBundleDescriptor, to destination: URL,
+        write: (URL) async throws -> Void
+    ) async throws {
+        let files = FileManager.default
+        let partial = destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).partial")
+        defer { try? files.removeItem(at: partial) }
+        do {
+            try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try await write(partial)
         } catch let error as SmithError {
             throw error
         } catch {
             throw Self.downloadFailed(asset, of: bundle, reason: error.localizedDescription)
         }
-        let actual = try Self.checksum(of: partial)
-        guard actual == asset.sha256 else { throw Self.checksumMismatch(asset, of: bundle, actual: actual) }
         // rename(2) replaces any earlier copy in one step.
         guard rename(partial.path, destination.path) == 0 else {
             throw Self.downloadFailed(asset, of: bundle, reason: String(cString: strerror(errno)))

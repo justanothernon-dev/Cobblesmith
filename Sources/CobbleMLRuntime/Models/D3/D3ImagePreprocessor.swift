@@ -59,16 +59,15 @@ struct D3ImagePatches: Sendable {
 /// the single frame repeated along the temporal patch axis.
 enum D3ImagePreprocessor {
     static func loadImage(at url: URL) throws -> CGImage {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-            throw SmithError(
-                code: "image_unreadable",
-                message: "Could not read an image at \(url.path).",
-                exitCode: .usageError,
-                remediation: "Pass a JPEG, PNG, HEIC, or other image file macOS can open."
-            )
+        do {
+            return try UprightImageLoader.decode(contentsOf: url)
+        } catch {
+            throw unreadable(url)
         }
-        return image
+    }
+
+    private static func unreadable(_ url: URL) -> SmithError {
+        SmithError(code: "image_unreadable", message: "Could not read an image at \(url.path).", exitCode: .usageError)
     }
 
     /// `smart_resize`: both sides multiples of `factor`, area within [minPixels, maxPixels], aspect ratio kept.
@@ -232,5 +231,24 @@ enum D3ImagePreprocessor {
             let total = weights.reduce(0, +)
             return (low..<high).enumerated().map { ($0.element, Float(total != 0 ? weights[$0.offset] / total : 0)) }
         }
+    }
+}
+
+extension UprightImageLoader {
+    static func decode(contentsOf url: URL) throws -> CGImage {
+        try decode(Data(contentsOf: url, options: .mappedIfSafe))
+    }
+
+    /// Orientations 5 through 8 swap the axes when ImageIO decodes an upright thumbnail.
+    static func orientedPixelSize(at url: URL) throws -> (width: Int, height: Int) {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0 else {
+            throw SmithError(code: "image_unreadable", message: "Could not read image dimensions.",
+                             exitCode: .usageError)
+        }
+        return (5...8).contains(properties[kCGImagePropertyOrientation] as? Int ?? 1)
+            ? (height, width) : (width, height)
     }
 }

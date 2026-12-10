@@ -30,6 +30,7 @@ struct D3BatchClassifierTests {
         #expect(items.map(\.bucket) == [
             "E1536", "E640", "E256", "E256", "E1536", "E256", "E640", "E640", "E1536", "E256"
         ])
+        #expect(backend.preparations == ["900", "400", "100", "100", "1200", "120", "500", "450", "1000", "90"])
         #expect(backend.loads == [.e256, .e640, .e1536, .p320])
         #expect(backend.runs == ["100", "120", "90", "400", "450", "1200", "1000", "100", "500", "900"])
         #expect(try D3BatchClassifier.render(items).exitCode == 0)
@@ -102,6 +103,7 @@ struct D3BatchClassifierTests {
 /// token count, and every image fits the smallest vision bucket.
 private final class StubBatchBackend: D3BatchBackend, @unchecked Sendable {
     private let lock = NSLock()
+    private var prepLog: [String] = []
     private var loadLog: [D3BucketID] = []
     private var runLog: [String] = []
     private lazy var runtime = D3DynamicBucketRuntime(maxIdleBuckets: 3) { [unowned self] bucketID in
@@ -109,21 +111,26 @@ private final class StubBatchBackend: D3BatchBackend, @unchecked Sendable {
         return StubBucket(bucketID: bucketID)
     }
 
+    var preparations: [String] { lock.withLock { prepLog } }
     var loads: [D3BucketID] { lock.withLock { loadLog } }
     var runs: [String] { lock.withLock { runLog } }
 
-    func plan(_ request: D3ClassifyRequest) async throws -> D3BucketPlan {
-        D3BucketPlan(
+    func prepare(_ request: D3ClassifyRequest) async throws -> D3PreparedRequest {
+        lock.withLock { prepLog.append(request.text) }
+        let plan = D3BucketPlan(
             vision: request.imageURL == nil ? nil : .p320,
             text: try D3BucketID.textBucket(forTokens: Int(request.text) ?? 0)
         )
+        let tokens = Array(repeating: 1, count: Int(request.text) ?? 0)
+        return D3PreparedRequest(request: request, plan: plan, tokenIDs: tokens)
     }
 
-    func classify(_ request: D3ClassifyRequest) async throws -> ClassifyResult {
+    func classify(_ prepared: D3PreparedRequest) async throws -> ClassifyResult {
+        let request = prepared.request
         lock.withLock { runLog.append(request.text) }
         if request.imageURL != nil { _ = try await runtime.bucket(.p320) }
         return try await runtime.classifyText(
-            tokenCount: Int(request.text) ?? 0, kind: request.options.kind, optionKeys: request.options.optionKeys
+            tokenCount: prepared.tokenIDs.count, kind: request.options.kind, optionKeys: request.options.optionKeys
         )
     }
 }

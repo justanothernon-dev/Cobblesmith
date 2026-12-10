@@ -82,36 +82,50 @@ public final class D3MiniClassifier: D3BatchBackend, WarmD3Classifying {
     }
 
     public func classify(_ request: D3ClassifyRequest, image: CGImage?) async throws -> ClassifyResult {
-        var images: [D3EncodedImage] = []
-        if let image {
-            images.append(try await encodeImage(image))
-        }
-        let prompt = try D3Prompt.render(
-            state: request.text, instructions: request.question, options: request.options,
-            codes: assets.codes, imageTokens: images.map(\.count)
-        )
-        let ids = try assets.tokenizer.encode(prompt)
-        return try await runtime.classify(D3BucketInput(
-            kind: request.options.kind, optionKeys: request.options.optionKeys, tokenIDs: ids, images: images
-        ))
+        let prepared = try prepare(request, dimensions: image.map { ($0.width, $0.height) })
+        return try await classify(prepared, image: image)
     }
 
-    /// The buckets `classify` will use, from the image's size and the prompt's token count alone.
-    public func plan(_ request: D3ClassifyRequest) async throws -> D3BucketPlan {
+    public func prepare(_ request: D3ClassifyRequest) async throws -> D3PreparedRequest {
+        try prepare(request, dimensions: request.imageURL.map(UprightImageLoader.orientedPixelSize(at:)))
+    }
+
+    private func prepare(
+        _ request: D3ClassifyRequest, dimensions: (width: Int, height: Int)?
+    ) throws -> D3PreparedRequest {
         var vision: D3BucketID?
         var imageTokens: [Int] = []
-        if let imageURL = request.imageURL {
-            let image = try D3ImagePreprocessor.loadImage(at: imageURL)
-            let patches = try D3ImagePreprocessor.patches(from: image, geometry: assets.vision)
-            vision = try D3BucketID.visionBucket(forPatches: patches.count)
-            imageTokens.append(patches.count / (assets.vision.mergeSize * assets.vision.mergeSize))
+        if let dimensions {
+            let geometry = assets.vision
+            let (height, width) = D3ImagePreprocessor.smartResize(
+                height: dimensions.height, width: dimensions.width, factor: geometry.patchSize * geometry.mergeSize,
+                minPixels: geometry.minPixels, maxPixels: geometry.maxPixels
+            )
+            let patches = (height / geometry.patchSize) * (width / geometry.patchSize)
+            vision = try D3BucketID.visionBucket(forPatches: patches)
+            imageTokens.append(patches / (geometry.mergeSize * geometry.mergeSize))
         }
         let prompt = try D3Prompt.render(
             state: request.text, instructions: request.question, options: request.options,
             codes: assets.codes, imageTokens: imageTokens
         )
-        let tokens = try assets.tokenizer.encode(prompt).count
-        return D3BucketPlan(vision: vision, text: try D3BucketID.textBucket(forTokens: tokens))
+        let tokenIDs = try assets.tokenizer.encode(prompt)
+        let plan = D3BucketPlan(vision: vision, text: try D3BucketID.textBucket(forTokens: tokenIDs.count))
+        return D3PreparedRequest(request: request, plan: plan, tokenIDs: tokenIDs)
+    }
+
+    public func classify(_ prepared: D3PreparedRequest) async throws -> ClassifyResult {
+        try await classify(prepared, image: prepared.request.imageURL.map(D3ImagePreprocessor.loadImage(at:)))
+    }
+
+    private func classify(_ prepared: D3PreparedRequest, image: CGImage?) async throws -> ClassifyResult {
+        let request = prepared.request
+        var images: [D3EncodedImage] = []
+        if let image { images.append(try await encodeImage(image)) }
+        return try await runtime.classify(D3BucketInput(
+            kind: request.options.kind, optionKeys: request.options.optionKeys,
+            tokenIDs: prepared.tokenIDs, images: images
+        ))
     }
 
     private func encodeImage(_ image: CGImage) async throws -> D3EncodedImage {

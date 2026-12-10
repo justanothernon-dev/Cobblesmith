@@ -109,7 +109,7 @@ public actor SigLIP2CoreMLTowerLoader: SigLIP2TowerLoader {
             let output = try await predict(model, ["pixel_values": MLFeatureValue(multiArray: array)])
             let imageEmbedding = try Self.vector(output, name: "image_embeds")
             for (label, embedding) in zip(labels, labelEmbeddings) {
-                let cosine = zip(embedding, imageEmbedding).reduce(Float(0)) { $0 + $1.0 * $1.1 }
+                let cosine = try Self.dotProduct(embedding, imageEmbedding)
                 let probability = Double(config.probability(cosine: cosine))
                 scores.append(SigLIP2RawImageScore(
                     mediaAssetId: input.mediaAssetId, label: label,
@@ -162,13 +162,19 @@ public actor SigLIP2CoreMLTowerLoader: SigLIP2TowerLoader {
         }
     }
 
-    private static func decodeImage(at path: String) throws -> CGImage {
-        let url = URL(fileURLWithPath: path) as CFURL
-        guard let source = CGImageSourceCreateWithURL(url, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+    static func decodeImage(at path: String) throws -> CGImage {
+        do {
+            return try UprightImageLoader.decode(contentsOf: URL(fileURLWithPath: path))
+        } catch {
             throw SigLIP2Failure.invalidInput("could not read the preview image at \(path)")
         }
-        return image
+    }
+
+    static func dotProduct(_ text: [Float], _ image: [Float]) throws -> Float {
+        guard !image.isEmpty, text.count == image.count else {
+            throw SigLIP2Failure.predictionFailed("the text and image towers returned incompatible embeddings")
+        }
+        return zip(text, image).reduce(0) { $0 + $1.0 * $1.1 }
     }
 
     private static func vector(_ output: MLFeatureProvider, name: String) throws -> [Float] {

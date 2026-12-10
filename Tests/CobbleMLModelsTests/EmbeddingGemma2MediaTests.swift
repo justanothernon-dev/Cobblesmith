@@ -1,11 +1,36 @@
-import CobbleMLRuntime
+@testable import CobbleMLRuntime
 import CoreML
 import Foundation
 import SmithMLContract
+import SmithTestSupport
 import Testing
 
 @Suite("EmbeddingGemma 2 GPU Audio and Vision Media Encoders")
 struct EmbeddingGemma2MediaTests {
+    @Test(arguments: [(0.25, [4_000]), (20.25, [160_000, 160_000]), (10.5, [160_000, 8_000])])
+    func streamedPCMWindows(duration: Double, counts: [Int]) async throws {
+        let directory = try AudioFixtureBuilder.makeTempDirectory(prefix: "media-windows")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("recording.wav")
+        try AudioFixtureBuilder.writeSineWAV(to: url, durationSeconds: duration, sampleRate: 16_000, channels: 1)
+        let windows = try await EmbeddingGemma2Audio.mapWindows(contentsOf: url) { $0.count }
+        #expect(windows == counts)
+    }
+
+    @Test func cancelledConsumerStopsBeforeTheNextWindow() async throws {
+        let directory = try AudioFixtureBuilder.makeTempDirectory(prefix: "media-cancel")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("stereo.wav")
+        try AudioFixtureBuilder.writeSineWAV(to: url, durationSeconds: 12)
+        let task = Task {
+            try await EmbeddingGemma2Audio.mapWindows(contentsOf: url) { samples in
+                #expect(samples.count == 160_000)
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+    }
+
     @Test("Audio and Vision encoders default to .cpuAndGPU and manifest keeps them out of default warm")
     func gpuPlacementAndOptInManifestProvenance() {
         #expect(EmbeddingGemma2Audio.defaultComputeUnits == .cpuAndGPU)

@@ -21,6 +21,7 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
     private let terminate: @Sendable () async -> Void
     private let lock = NSLock()
     private var lines: Lines
+    private var shutdownRequested = false
     private var activeDirectory: URL?
 
     private init(writer: StandardInputWriter, lines: Lines, terminate: @escaping @Sendable () async -> Void) {
@@ -41,7 +42,7 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
             try await Subprocess.run(
                 .path(FilePath(executableURL.path)), arguments: Arguments(arguments), platformOptions: options,
                 input: .inputWriter, output: .sequence, error: .currentStandardError
-            ) { execution -> Result<Value, any Error> in
+            ) { execution -> Result<(Value, ChildFailure?), any Error> in
                 let pid = execution.processIdentifier.value
                 let child = PhotosScoreStreamChild(
                     writer: execution.standardInputWriter,
@@ -63,8 +64,10 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
                 }
                 do {
                     let value = try await body(child)
-                    _ = await child.closeAndDrain()
-                    return .success(value)
+                    let remaining = await child.closeAndDrain()
+                    let expected = child.lock.withLock { child.shutdownRequested }
+                    let failure = ChildFailure(stdout: Data(remaining.joined(separator: "\n").utf8))
+                    return .success((value, expected ? nil : failure))
                 } catch {
                     await child.terminate()
                     return .failure(error)
@@ -72,7 +75,11 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
             }
         }
         do {
-            return try finished.closureResult.get()
+            let (value, unexpectedExit) = try finished.closureResult.get()
+            if let unexpectedExit, case let .exited(code) = finished.terminationStatus, code != 0 {
+                throw unexpectedExit
+            }
+            return value
         } catch let failure as ChildFailure {
             throw failure.reported(status: finished.terminationStatus)
         }
@@ -87,7 +94,12 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
     func score(_ request: PhotosScoreRequest) async throws -> [PhotoLabelScoreItem] {
         let line = try JSONEncoder().encode(request) + Data("\n".utf8)
         let wrote = (try? await writer.write(Array(line))) != nil
-        let reply = wrote ? await nextLine() : nil
+        let reply = wrote ? try await AsyncTimeout.withTimeout(
+            after: .seconds(120),
+            timeoutError: SmithError(code: "ml_runtime_timeout", message: "Timed out waiting for photo Label Scores.",
+                                     exitCode: .runtimeOrUncertainFailure),
+            onCancel: {}, operation: { await self.nextLine() }
+        ) : nil
         if let reply, let decoded = try? JSONDecoder().decode(PhotosScoreBatchReply.self, from: Data(reply.utf8)) {
             return decoded.results
         }
@@ -110,6 +122,7 @@ final class PhotosScoreStreamChild: @unchecked Sendable {
         return await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 guard (try? await Task.sleep(for: Self.completionGrace)) != nil else { return }
+                self.lock.withLock { self.shutdownRequested = true }
                 await terminate()
             }
             var rest: [String] = []

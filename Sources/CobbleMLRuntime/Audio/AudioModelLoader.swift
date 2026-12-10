@@ -2,8 +2,7 @@ import FluidAudio
 import Foundation
 import SmithCore
 
-/// Serializes model loads across engines because FluidAudio's offline flag is process-wide, while respecting
-/// caller cancellation immediately so staged temp directories can unwind without waiting for a cold download.
+/// Serializes ModelHub operations because FluidAudio's offline flag is process-wide.
 actor AudioModelLoader {
     static let shared = AudioModelLoader()
 
@@ -38,12 +37,7 @@ actor AudioModelLoader {
         // An operation that already classified its failure keeps that classification.
         if let classified = error as? SmithError { return classified }
         if isOfflineCacheMiss(error, offline: offline) {
-            return SmithError(
-                code: "offline_model_unavailable",
-                message: "\(modelName) models are missing from the local cache and network downloads are disabled.",
-                exitCode: .runtimeOrUncertainFailure,
-                remediation: "Run cobble transcribe online without --offline to populate the model cache."
-            )
+            return offlineCacheError(modelName: modelName)
         }
         return SmithError(
             code: "model_load_failed",
@@ -52,12 +46,19 @@ actor AudioModelLoader {
         )
     }
 
+    static func offlineCacheError(modelName: String) -> SmithError {
+        SmithError(
+            code: "offline_model_unavailable",
+            message: "The local \(modelName) model cache is missing, incomplete, or unreadable.",
+            exitCode: .runtimeOrUncertainFailure,
+            remediation: "Run cobble transcribe online without --offline to populate the model cache."
+        )
+    }
+
     private static func isOfflineCacheMiss(_ error: any Error, offline: Bool) -> Bool {
         switch error {
         case DownloadError.networkDisabled, DownloadError.modelMissing:
             return true
-        case AsrModelsError.modelNotFound:
-            return offline
         #if MLAudioTTS
         case PocketTTSError.downloadFailed, PocketTTSError.modelNotFound,
              KokoroAneError.downloadFailed, KokoroAneError.voicePackMissing:

@@ -14,8 +14,6 @@ public final class EmbeddingGemma2Audio: Sendable {
     public static let defaultComputeUnits: MLComputeUnits = .cpuAndGPU
     public static let sampleRate = 16_000
     public static let windowSamples = 160_000
-    /// Windows of one batch that may run at once.
-    public static let maxInFlight = 4
     static let leftPad = 160
     static let frames = 1_000
     static let hop = 160
@@ -72,26 +70,6 @@ public final class EmbeddingGemma2Audio: Sendable {
         try WindowedTextEmbedder.pooled(windows.map(\.embedding))
     }
 
-    /// Sample offsets of consecutive 10 s windows; a tail under 0.5 s after a full window is dropped.
-    static func windowStarts(sampleCount: Int) -> [Int] {
-        var starts = Array(stride(from: 0, to: sampleCount, by: windowSamples))
-        if starts.count > 1, let last = starts.last, sampleCount - last < sampleRate / 2 { starts.removeLast() }
-        return starts
-    }
-
-    /// Embeddings of consecutive 10 s windows of `samples` (16 kHz mono), in order.
-    func embed(samples: [Float]) async throws -> [Window] {
-        let starts = Self.windowStarts(sampleCount: samples.count)
-        return try await EmbeddingGemma2Media.boundedMap(starts, maxInFlight: Self.maxInFlight) { start in
-            let slice = samples[start..<min(start + Self.windowSamples, samples.count)]
-            return Window(
-                start: Double(start) / Double(Self.sampleRate),
-                duration: Double(slice.count) / Double(Self.sampleRate),
-                embedding: try await self.embed(window: slice)
-            )
-        }
-    }
-
     /// Embedding of up to 10 s of 16 kHz mono audio.
     func embed(window: ArraySlice<Float>) async throws -> [Float] {
         let count = min(window.count, Self.windowSamples)
@@ -119,20 +97,78 @@ public final class EmbeddingGemma2Audio: Sendable {
         return try await text.embed(audioTokens: tokens, count: tokenCount)
     }
 
-    /// Decodes any audio or video container AVFoundation reads to 16 kHz mono samples.
-    static func samples(contentsOf url: URL) async throws -> [Float] {
-        try await MediaAudioDecoder.withStagedPCM(from: url) { staged in
-            let file = try AVAudioFile(forReading: staged.url)
-            let format = file.processingFormat
-            guard format.sampleRate == Double(sampleRate), format.channelCount == 1,
-                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else {
-                throw EmbeddingGemma2Media.failed("\(url.lastPathComponent) did not decode to 16 kHz mono")
+    /// Convert one track to 16 kHz mono PCM as the model consumes it. A sub-half-second final
+    /// window is useful for a short recording but is discarded after any complete window.
+    static func mapWindows<Value: Sendable>(
+        contentsOf url: URL, transform: ([Float]) async throws -> Value
+    ) async throws -> [Value] {
+        try Task.checkCancellation()
+        let failure = SmithError(code: "unsupported_media", message: "Could not decode audio from \(url.path).",
+                                 exitCode: .usageError)
+        let (reader, provider) = try await openPCMTrack(url, failure: failure)
+        defer { reader.cancelReading() }
+        var window: [Float] = []
+        window.reserveCapacity(windowSamples)
+        var results: [Value] = []
+        while let samples = try await readPacket(from: provider, failure: failure) {
+            var start = 0
+            while start < samples.count {
+                let end = start + min(windowSamples - window.count, samples.count - start)
+                window.append(contentsOf: samples[start..<end].lazy.map { Float($0) / 32_768 })
+                start = end
+                if window.count == windowSamples {
+                    results.append(try await transform(window))
+                    try Task.checkCancellation()
+                    window.removeAll(keepingCapacity: true)
+                }
             }
-            try file.read(into: buffer)
-            guard let channel = buffer.floatChannelData?[0] else {
-                throw EmbeddingGemma2Media.failed("\(url.lastPathComponent) decoded to no samples")
-            }
-            return Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+        }
+        try Task.checkCancellation()
+        guard !results.isEmpty || !window.isEmpty else { throw failure }
+        if !window.isEmpty && (results.isEmpty || window.count >= sampleRate / 2) {
+            results.append(try await transform(window))
+        }
+        return results
+    }
+
+    private typealias PCMProvider = AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>
+
+    private static func readPacket(from provider: PCMProvider, failure: SmithError) async throws -> [Int16]? {
+        do {
+            try Task.checkCancellation()
+            guard let payload = try await provider.next() else { return nil }
+            // The provider can also send a zero-sample marker.
+            guard let pcm = CMReadySampleBuffer<CMReadOnlyDataBlockBuffer>(payload) else { return [] }
+            var samples = [Int16](repeating: 0, count: pcm.sampleCount)
+            guard pcm.content.count == samples.count * MemoryLayout<Int16>.size else { throw failure }
+            _ = samples.withUnsafeMutableBytes { pcm.content.copyBytes(to: $0) }
+            return samples
+        } catch {
+            try Task.checkCancellation()
+            throw failure
+        }
+    }
+
+    private static func openPCMTrack(_ url: URL, failure: SmithError) async throws -> (AVAssetReader, PCMProvider) {
+        let asset = AVURLAsset(url: url)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw SmithError(code: "file_not_found", message: "Media file not found at \(url.path).",
+                             exitCode: .notFound)
+        }
+        do {
+            guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw failure }
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
+                AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false
+            ])
+            guard reader.canAdd(output) else { throw failure }
+            let provider = reader.outputProvider(for: output)
+            try reader.start()
+            return (reader, provider)
+        } catch {
+            try Task.checkCancellation()
+            throw failure
         }
     }
 }

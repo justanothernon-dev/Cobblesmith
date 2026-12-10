@@ -1,3 +1,4 @@
+import FluidAudio
 import Foundation
 import SmithCore
 @testable import CobbleMLRuntime
@@ -7,6 +8,37 @@ import Testing
 
 @Suite("Local Transcription Unit")
 struct LocalTranscriptionUnitTests {
+    @Test(arguments: ["missing", "partial", "corrupt"])
+    func offlineParakeetRejectsMissingAndInvalidCaches(cacheState: String) async throws {
+        let root = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-parakeet-cache")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = root.appendingPathComponent(Repo.parakeetUltra.folderName, isDirectory: true)
+        if cacheState != "missing" {
+            try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false)
+            try Data("invalid vocabulary".utf8).write(to: cache.appendingPathComponent(ModelNames.ASR.vocabularyFile))
+        }
+        if cacheState == "corrupt" {
+            // These bundle markers pass the shape check. Invalid vocabulary stops Core ML from opening the bundles.
+            for name in ModelNames.ASR.requiredModelsV3() {
+                let bundle = cache.appendingPathComponent(name, isDirectory: true)
+                try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: false)
+                try Data([1]).write(to: bundle.appendingPathComponent("coremldata.bin"))
+                try Data("}".utf8).write(to: bundle.appendingPathComponent("model.mil"))
+            }
+            try #require(AsrModels.modelsExist(at: cache, version: .ultra))
+        }
+        let engine = FluidAudioTranscriptionEngine(parakeetCacheDirectory: cache)
+        let before = try FileManager.default.subpathsOfDirectory(atPath: root.path).sorted()
+        do {
+            try await engine.prepare(configuration: EngineConfiguration(offline: true))
+            Issue.record("Expected an offline cache error")
+        } catch let error as SmithError {
+            #expect(error.code == "offline_model_unavailable")
+        }
+        #expect(await !engine.isLoaded)
+        #expect(try FileManager.default.subpathsOfDirectory(atPath: root.path).sorted() == before)
+    }
+
     @Test func invalidMediaNeverPreparesEngine() async throws {
         let directory = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-invalid-media")
         defer { try? FileManager.default.removeItem(at: directory) }

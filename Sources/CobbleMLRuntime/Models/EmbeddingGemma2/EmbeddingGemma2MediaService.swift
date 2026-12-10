@@ -118,10 +118,13 @@ public final class EmbeddingGemma2MediaService: Sendable {
             var tokens = 0
             var windowed = false
             for url in urls {
-                let samples = try await EmbeddingGemma2Audio.samples(contentsOf: url)
-                let windows = try await audio.embed(samples: samples)
-                vectors.append(try EmbeddingGemma2Audio.poolWindows(windows))
-                tokens += Self.audioTokens(sampleCount: samples.count)
+                let windows = try await EmbeddingGemma2Audio.mapWindows(contentsOf: url) { samples in
+                    let frames = EmbeddingGemma2Audio.validFrames(samples: samples.count)
+                    let vector = try await audio.embed(window: samples[...])
+                    return (vector, EmbeddingGemma2Audio.tokenCount(validFrames: frames))
+                }
+                vectors.append(try WindowedTextEmbedder.pooled(windows.map(\.0)))
+                tokens += windows.reduce(0) { $0 + $1.1 + 4 }
                 windowed = windowed || windows.count > 1
             }
             return EmbeddedTextBatch(
@@ -142,15 +145,6 @@ public final class EmbeddingGemma2MediaService: Sendable {
         }
     }
 
-    /// Text-model tokens one recording costs: each window's audio tokens plus its four special tokens.
-    static func audioTokens(sampleCount: Int) -> Int {
-        EmbeddingGemma2Audio.windowStarts(sampleCount: sampleCount).reduce(0) { total, start in
-            let samples = min(EmbeddingGemma2Audio.windowSamples, sampleCount - start)
-            return total + EmbeddingGemma2Audio.tokenCount(
-                validFrames: EmbeddingGemma2Audio.validFrames(samples: samples)
-            ) + 4
-        }
-    }
 }
 
 /// Shared helpers of the media encoders.

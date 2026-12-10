@@ -1,4 +1,5 @@
 import AVFoundation
+import FluidAudio
 import Foundation
 import SmithCore
 import CobbleMLRuntime
@@ -294,5 +295,55 @@ struct LocalTranscriptionAcceptanceTests {
         let data = try SmithRenderer.renderList(SmithPage(results: [item])).stdout
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         return try #require((json?["results"] as? [[String: Any]])?.first)
+    }
+}
+
+extension LocalTranscriptionAcceptanceTests {
+    @Test func passiveAudioCacheStatusRequiresModelFilesAndDoesNotCreateRoots() throws {
+        let root = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-passive-audio-cache")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let modelCache = root.appendingPathComponent("asr", isDirectory: true)
+        let speechCache = root.appendingPathComponent("tts", isDirectory: true)
+        #expect(AudioRuntimeCapabilities.cachedModels(in: modelCache, speechModelsIn: speechCache).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+
+        let paths = [
+            "asr/parakeet-ultra/Encoder.mlmodelc/coremldata.bin",
+            "asr/nemotron-3-diarization/monolithic/v2/Nemotron3Diarizer_offline.mlmodelc/coremldata.bin",
+            "tts/pocket-tts/phonon/phonon-31m-en/arch.json",
+            "tts/kokoro-82m-coreml/ANE-v3/example/en/manifest.json"
+        ]
+        for path in paths {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try Data([1]).write(to: url)
+        }
+        let before = try FileManager.default.subpathsOfDirectory(atPath: root.path).sorted()
+        #expect(AudioRuntimeCapabilities.cachedModels(in: modelCache, speechModelsIn: speechCache).isEmpty)
+        #expect(try FileManager.default.subpathsOfDirectory(atPath: root.path).sorted() == before)
+
+        let diarizer = modelCache.appendingPathComponent(Repo.nemotron3Diarization.folderName)
+        let config = Nemotron3Config.offline
+        let bundle = diarizer.appendingPathComponent("\(config.hubSubdirectory)/\(config.modelFileName)")
+        let weights = bundle.appendingPathComponent("weights", isDirectory: true)
+        try FileManager.default.createDirectory(at: weights, withIntermediateDirectories: false)
+        try Data([1]).write(to: weights.appendingPathComponent("weight.bin"))
+        try Data([1]).write(to: bundle.appendingPathComponent("model.mil"))
+        try Data([1]).write(to: diarizer.appendingPathComponent(ModelNames.Nemotron3.silenceEmbeddingFile))
+        #expect(AudioRuntimeCapabilities.cachedModels(in: modelCache, speechModelsIn: speechCache).isEmpty)
+
+        let marker = diarizer.appendingPathComponent(ModelNames.Nemotron3.weightsVersionFile)
+        try Data(ModelNames.Nemotron3.weightsVersion.utf8).write(to: marker)
+        #expect(AudioRuntimeCapabilities.cachedModels(in: modelCache, speechModelsIn: speechCache)
+            == [Repo.nemotron3Diarization.folderName])
+    }
+
+    @Test(.enabled(if: AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .ultra), version: .ultra)))
+    func offlineParakeetLoadsARealCachedModel() async throws {
+        let engine = FluidAudioTranscriptionEngine()
+        try await engine.prepare(configuration: EngineConfiguration(offline: true))
+        #expect(await engine.isLoaded)
     }
 }

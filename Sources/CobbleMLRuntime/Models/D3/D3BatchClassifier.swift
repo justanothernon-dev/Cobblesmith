@@ -19,10 +19,22 @@ public struct D3BucketPlan: Sendable, Equatable {
     }
 }
 
+public struct D3PreparedRequest: Sendable {
+    public let request: D3ClassifyRequest
+    public let plan: D3BucketPlan
+    public let tokenIDs: [Int]
+
+    public init(request: D3ClassifyRequest, plan: D3BucketPlan, tokenIDs: [Int]) {
+        self.request = request
+        self.plan = plan
+        self.tokenIDs = tokenIDs
+    }
+}
+
 /// What a batch needs from a classifier: `D3MiniClassifier`, or a stand-in under test.
 public protocol D3BatchBackend: Sendable {
-    func plan(_ request: D3ClassifyRequest) async throws -> D3BucketPlan
-    func classify(_ request: D3ClassifyRequest) async throws -> ClassifyResult
+    func prepare(_ request: D3ClassifyRequest) async throws -> D3PreparedRequest
+    func classify(_ prepared: D3PreparedRequest) async throws -> ClassifyResult
 }
 
 /// Runs every line of one `--jsonl` batch on one classifier.
@@ -48,16 +60,16 @@ public enum D3BatchClassifier {
             var planned: [Planned] = []
             for (index, request) in runnable {
                 do {
-                    planned.append(Planned(index: index, request: request, rank: try await backend.plan(request).rank))
+                    planned.append(Planned(index: index, prepared: try await backend.prepare(request)))
                 } catch {
                     answers[index] = ClassifyBatchResultItem(id: lines[index].id, error: error)
                 }
             }
-            planned.sort { ($0.rank, $0.index) < ($1.rank, $1.index) }
+            planned.sort { ($0.prepared.plan.rank, $0.index) < ($1.prepared.plan.rank, $1.index) }
             for next in planned {
                 let id = lines[next.index].id
                 do {
-                    let result = try await backend.classify(next.request)
+                    let result = try await backend.classify(next.prepared)
                     answers[next.index] = ClassifyBatchResultItem(id: id, result: result)
                 } catch {
                     answers[next.index] = ClassifyBatchResultItem(id: id, error: error)
@@ -69,8 +81,7 @@ public enum D3BatchClassifier {
 
     private struct Planned {
         let index: Int
-        let request: D3ClassifyRequest
-        let rank: Int
+        let prepared: D3PreparedRequest
     }
 
     /// The batch as one page, which exits 5 when any line carries an error.

@@ -12,37 +12,6 @@ public enum WindowedTextEmbedder {
     public static let overlap = 64
     public static let stride = windowSize - overlap
 
-    public struct PooledResult: Sendable, Equatable {
-        public let vector: [Float]
-        public let windowCount: Int
-        public let windowed: Bool
-
-        public init(vector: [Float], windowCount: Int, windowed: Bool) {
-            self.vector = vector
-            self.windowCount = windowCount
-            self.windowed = windowed
-        }
-    }
-
-    /// `[tokens]` when the sequence fits one pass, otherwise its sliding windows.
-    public static func planWindows(tokens: [Int32]) -> [[Int32]] {
-        tokens.count <= singlePassLimit ? [tokens] : slidingWindows(tokens: tokens)
-    }
-
-    /// Embeds each planned window in order and returns the L2-normalized mean of the window vectors.
-    public static func embed(
-        tokens: [Int32],
-        embedWindow: @Sendable ([Int32]) async throws -> [Float]
-    ) async throws -> PooledResult {
-        let windows = planWindows(tokens: tokens)
-        var vectors: [[Float]] = []
-        vectors.reserveCapacity(windows.count)
-        for window in windows { vectors.append(try await embedWindow(window)) }
-        return PooledResult(
-            vector: try pooled(vectors), windowCount: windows.count, windowed: tokens.count > singlePassLimit
-        )
-    }
-
     /// Cuts `tokens` into windows of up to `windowSize` tokens starting `stride` apart, stopping at the first
     /// window that reaches the end, so every token is covered and no trailing window repeats a covered tail.
     static func slidingWindows(tokens: [Int32]) -> [[Int32]] {

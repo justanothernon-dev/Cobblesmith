@@ -134,22 +134,22 @@ public enum ModelManifest {
 
     /// EmbeddingGemma 2 Audio: 10 s windows of 16 kHz audio to tokens the text model embeds, on the GPU.
     public static let embeddingGemma2Audio = ModelBundleDescriptor(
-        id: "embeddinggemma-2-audio-coreml-c0fefd0a",
+        id: "embeddinggemma-2-audio-coreml-" + EmbeddingGemma2MediaRevisions.audioRevision.prefix(8),
         family: .embeddingsMedia,
         repository: "FluidInference/embeddinggemma-2-coreml",
         repoSlug: "embeddinggemma-2-coreml",
-        revision: "c0fefd0ab4c1140ab35fb582ddbe51b4f93205e1",
+        revision: EmbeddingGemma2MediaRevisions.audioRevision,
         mlpackages: ["EmbeddingGemma2Audio.mlpackage"],
         assets: embeddingGemma2AudioAssets
     )
 
     /// EmbeddingGemma 2 Vision: images to pooled tokens the text model embeds, on the GPU.
     public static let embeddingGemma2Vision = ModelBundleDescriptor(
-        id: "embeddinggemma-2-vision-coreml-f9d567d5",
+        id: "embeddinggemma-2-vision-coreml-" + EmbeddingGemma2MediaRevisions.visionRevision.prefix(8),
         family: .embeddingsMedia,
         repository: "FluidInference/embeddinggemma-2-coreml",
         repoSlug: "embeddinggemma-2-coreml",
-        revision: "f9d567d5f36c0a98773cdba26034b8185a353834",
+        revision: EmbeddingGemma2MediaRevisions.visionRevision,
         mlpackages: ["EmbeddingGemma2Vision.mlpackage"],
         assets: embeddingGemma2VisionAssets
     )
