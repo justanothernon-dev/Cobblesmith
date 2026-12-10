@@ -174,7 +174,7 @@ struct MapsSlice1AcceptanceTests {
         let mapsTarget = try #require(targets["CobbleMaps"], "Missing CobbleMaps target")
         let targetDeps = mapsTarget["target_dependencies"] as? [String] ?? []
         let productDeps = mapsTarget["product_dependencies"] as? [String] ?? []
-        #expect(targetDeps == ["SmithCore"])
+        #expect(targetDeps == ["SmithCore", "CGeoServices"])
         #expect(productDeps.isEmpty)
         #expect(targets["CobbleMapsTests"] != nil)
 
@@ -189,12 +189,13 @@ struct MapsSlice1AcceptanceTests {
             #expect(!source.contains("import PhoneNumberKit"))
             #expect(!source.contains("import GeoToolbox"))
             #expect(!source.contains("CLLocationManager"))
+            #expect(!source.contains("URLSession"))
         }
 
         let glossary = try String(contentsOf: TestCLI.repoRoot.appendingPathComponent("GLOSSARY.md"), encoding: .utf8)
         #expect(glossary.contains("## Maps & Transit"))
         for term in ["**Place**:", "**Place ID**:", "**Directions Result**:",
-                     "**Transit Itinerary**:", "**Transit Feed**:"] {
+                     "**Transit Itinerary**:", "**Departure Board**:", "**Transit Incident**:"] {
             #expect(glossary.contains(term), "Missing Glossary term \(term)")
         }
     }

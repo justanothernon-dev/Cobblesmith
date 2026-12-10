@@ -1,9 +1,9 @@
 ---
 name: screen
 description: >-
-  Lists open Mac windows, saves one window as a JPEG or PNG Screen Snapshot with
-  optional text, table, list, and barcode extraction, records a Window Recording
-  of up to 30 seconds, and keeps a Replay Buffer that exports a window's last 15
+  Finds on-screen and offscreen Mac windows, saves JPEG and PNG Screen Snapshots
+  with optional text, table, list, and barcode extraction, records one window for
+  up to 30 seconds, and keeps a Replay Buffer that exports a window's last 15
   seconds, all with cobble screen. Not for full-display capture, audio or
   microphone recording, or clicking and typing in apps.
 ---
@@ -14,7 +14,7 @@ Use `cobble screen <verb> --help` for flags; this file holds what the help leave
 
 ## Pick a window first
 
-- Every command targets one **Capture Target**: a `windowId` from `cobble screen windows [--app <bundle-id-or-name>]`. Window IDs change when an app reopens a window, so list again after `window_not_found`.
+- Use a `windowId` from `cobble screen windows [--app <bundle-id-or-name>]` as the **Capture Target**. Add `--include-offscreen` to find shareable windows on other Spaces or otherwise offscreen. Snapshot, recording, and replay capture work in the background without changing focus. If a minimized window is missing or appears blank, restore or unhide it and retry. Window IDs can change when an app reopens a window, so list again after `window_not_found`.
 - Relative `--out` paths resolve against the caller's working directory. An existing file needs `--overwrite`, and paths inside Apple app data are refused.
 
 ## Screen Snapshots
@@ -26,7 +26,7 @@ Use `cobble screen <verb> --help` for flags; this file holds what the help leave
 ## Window Recordings
 
 - `cobble screen record <windowId> --duration <1...30> --out clip.mp4` blocks for the duration plus up to 10 seconds of finishing, then publishes the complete file (`--format mp4|mov`, `--fps`, `--max-dimension`). Interrupting the command leaves no partial file.
-- Recordings are video-only. `--audio` exits `5` (`screen_capture_unsupported`), because macOS mixes other apps' audio into a single-window capture. The microphone is never recorded.
+- Recordings and replay are video-only.
 
 ## Replay Buffer
 
@@ -41,7 +41,7 @@ Use the buffer to catch something that happens at an unknown moment: start it, r
 ## Permission and privacy controls
 
 - Screen Recording is granted to `Cobblesmith.app` in System Settings > Privacy & Security > Screen & System Audio Recording (`cobble authorize` opens the prompt). After enabling it, run `cobble stop-host` so the next command starts a host that sees the grant. Until then commands exit `4` (`screen_consent_required`).
-- Any window is capturable by default. To hide apps from capture, list their bundle IDs under `screen.excludeApps` in `~/.config/cobble/config.json` (for example a password manager): their windows disappear from `windows` and return `window_not_found`.
+- Offscreen windows can contain sensitive information. Add password managers and other sensitive apps by bundle ID under `screen.excludeApps` in `~/.config/cobble/config.json`. Excluded windows disappear from listings and return `window_not_found` on capture, recording, and replay. Replay export checks the exclusions again.
 
 | Error | Exit | Recovery |
 | --- | --- | --- |
@@ -50,4 +50,4 @@ Use the buffer to catch something that happens at an unknown moment: start it, r
 | `screen_consent_required` | `4` | Enable Screen Recording, run `cobble stop-host`, retry. |
 | `protected_output_path`, `destination_exists` | `4` | Choose another `--out`, or pass `--overwrite`. |
 | `capture_failed`, `capture_interrupted`, `vision_extraction_failed` | `5` | Retry (`retrySafe: true`); list windows again if the window closed. |
-| `buffer_already_active`, `screen_capture_unsupported`, `insufficient_storage` | `5` | Stop the running buffer, drop `--audio`, or free disk space. |
+| `buffer_already_active`, `screen_capture_unsupported`, `insufficient_storage` | `5` | Stop the running buffer, try a different window, or free disk space. |

@@ -25,7 +25,7 @@ An agent skill that this repository distributes with `cobble`, kept in `skills/`
 _Avoid_: Project skill, bundled skill
 
 **Write Receipt**:
-The structured evidence returned for each item in a `cobble` write, reporting whether the change was proven, left as an **Uncertain Write**, previewed, or skipped.
+The structured evidence returned for each item in a cobble write, reporting the resulting record, pre-delete snapshot, previewed outcome (for write verbs that still support previews), or whether a change was left as an **Uncertain Write** or skipped.
 _Avoid_: Confirmation, ack
 
 **Uncertain Write**:
@@ -221,12 +221,16 @@ A calculated walking, driving, or cycling itinerary between an explicit `--origi
 _Avoid_: Path, trip, route
 
 **Transit Itinerary**:
-A door-to-door public transit journey combining walking steps and scheduled transit legs (line, headsign, departure and arrival stops, times, and stop count), computed by opt-in Google Routes API v2.
+A door-to-door public transit journey combining walking and transit legs (vehicle mode, line, headsign, departure and arrival stops, times, stop count, and optional fare text) returned by Apple Maps through CGeoServices.
 _Avoid_: Transit path, schedule
 
-**Transit Feed**:
-A keyless NYC MTA General Transit Feed Specification Realtime (GTFS-RT) protobuf feed (`api-endpoint.mta.info`) carrying live Subway, LIRR, or Metro-North arrivals or service alerts, resolved against cached static GTFS stop and station-complex data.
-_Avoid_: Subway API, live stream, timetable
+**Departure Board**:
+The live upcoming departures, served lines, systems, and active **Transit Incidents** for one transit station returned by Apple Maps through CGeoServices.
+_Avoid_: Timetable, arrivals feed, live stream
+
+**Transit Incident**:
+An active service disruption or advisory attached to a station's **Departure Board**, fenced with --wrap-untrusted because its text originates outside the Mac.
+_Avoid_: Alert feed, warning banner
 
 ## Screen
 
