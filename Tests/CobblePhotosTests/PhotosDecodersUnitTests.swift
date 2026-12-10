@@ -1,5 +1,5 @@
 import Foundation
-import CobblePhotos
+@testable import CobblePhotos
 import SQLite3
 import Testing
 
@@ -122,6 +122,31 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
         #expect(detail.results.first?.place?.locality == "Coastal City")
         #expect(detail.results.first?.searchLabels == nil)
         #expect((detail.outcome.warnings ?? []).count == 1)
+    }
+
+    @Test("An edited resource reports the edited role and resources never carry a local path")
+    func editedResourceRoleWithoutLocalPath() throws {
+        let uuid = "72000000-0000-0000-0000-0000000000E2"
+        let (root, library) = try fixture(band: .band261)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Stage2DecoderSupport.seedSingleAsset(in: library, band: .band261, uuid: uuid)
+        let writer = try PhotosSQLiteTestBuilder.openReadWrite(
+            path: library.appendingPathComponent("database/Photos.sqlite").path
+        )
+        defer { sqlite3_close(writer) }
+        try PhotosSQLiteTestBuilder.exec(writer, """
+            INSERT INTO ZINTERNALRESOURCE (ZASSET, ZDATASTORESUBTYPE, ZDATALENGTH, ZLOCALAVAILABILITY) VALUES
+                (1, 1, 2048, 1), (1, 2, 1024, 1);
+            """)
+        let detail = try #require(Stage2DecoderSupport.makeService(home: root)
+            .get(id: uuid, libraryPath: library.path).results.first)
+        #expect(detail.resources.map(\.role) == ["original", "edited"])
+        #expect(detail.resources.last?.byteSize == 1024)
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(detail.resources))
+        let items = try #require(encoded as? [[String: Any]])
+        #expect(items.count == 2)
+        #expect(items.allSatisfy { $0["localPath"] == nil })
+        #expect(items.last?["role"] as? String == "edited")
     }
 
     @Test("Stored face and body boxes are already display-oriented for every EXIF orientation")

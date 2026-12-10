@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import SmithCore
-import CobblePhotos
+@testable import CobblePhotos
 import Testing
 
 extension CobblePhotosSuite.PhotosStage2ExportAcceptanceTests {
@@ -9,8 +9,8 @@ extension CobblePhotosSuite.PhotosStage2ExportAcceptanceTests {
     private static let rawPairUUID = "71000000-0000-0000-0000-000000000002"
     private static let cloudUUID = "71000000-0000-0000-0000-000000000003"
 
-    @Test("Export requires Photos Read/Write consent and fails closed on non-system or unverified libraries")
-    func permissionAndSystemLibraryBridgeGuards() async throws {
+    @Test("Export requires Photos Read/Write consent and fails closed on non-system or unavailable libraries")
+    func permissionAndSystemLibraryAvailabilityGuards() async throws {
         let root = try Stage2ExportSupport.makeTempDir(prefix: "cobble-s2-exp-guard")
         defer { try? FileManager.default.removeItem(at: root) }
         let libs = try Stage2ExportSupport.makeSystemAndBackupLibraries(in: root)
@@ -40,18 +40,35 @@ extension CobblePhotosSuite.PhotosStage2ExportAcceptanceTests {
             #expect(error.exitCode == .permissionOrGuardBlocked)
         }
 
-        let badBridgeService = Stage2ExportSupport.makeService(
-            config: libs.config,
-            engine: FixturePhotosLibraryEngine(failBridgeVerification: true)
-        )
+        let unavailableEngine = FixturePhotosLibraryEngine(failSystemLibraryAvailability: true)
+        let unavailableService = Stage2ExportSupport.makeService(config: libs.config, engine: unavailableEngine)
         do {
-            _ = try await badBridgeService.export(PhotosExportRequest(
+            _ = try await unavailableService.export(PhotosExportRequest(
                 ids: [Self.editedLiveUUID], outputPath: outDir.path, libraryPath: libs.systemLib.path
             ))
             Issue.record("Expected library_identity_unverified")
         } catch let error as SmithError {
             #expect(error.code == "library_identity_unverified")
         }
+        #expect(unavailableEngine.availabilityChecks == 1)
+    }
+
+    @Test("Export of the System Photo Library checks PhotoKit availability without reading Photos.sqlite")
+    func systemLibraryExportSkipsSQLiteSampling() async throws {
+        let root = try Stage2ExportSupport.makeTempDir(prefix: "cobble-s2-exp-nosqlite")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let libs = try Stage2ExportSupport.makeSystemAndBackupLibraries(in: root)
+        try Data("not a database".utf8).write(to: libs.systemLib.appendingPathComponent("database/Photos.sqlite"))
+        let engine = Stage2ExportSupport.makeRichFixtureEngine()
+        let service = Stage2ExportSupport.makeService(config: libs.config, engine: engine)
+        for libraryPath in [nil, libs.systemLib.path] {
+            let out = try await service.export(PhotosExportRequest(
+                ids: [Self.rawPairUUID], outputPath: root.appendingPathComponent("out-\(libraryPath == nil)").path,
+                variant: .original, libraryPath: libraryPath
+            ))
+            #expect(out.results.first?.files.count == 2)
+        }
+        #expect(engine.availabilityChecks == 2)
     }
 
     @Test("Variants current, original (multi-file Live/RAW), and preview stage atomically with SHA-256 receipts")
@@ -120,7 +137,11 @@ extension CobblePhotosSuite.PhotosStage2ExportAcceptanceTests {
         let downloaded = try await service.export(PhotosExportRequest(
             ids: [Self.cloudUUID], outputPath: outDir.path, download: true
         ))
-        #expect(downloaded.results.first?.downloadedFromCloud == true)
+        let downloadedReceipt = try #require(downloaded.results.first)
+        #expect(downloadedReceipt.files.map(\.role) == ["photo"])
+        let receiptJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(downloadedReceipt))
+        let receiptKeys = try #require(receiptJSON as? [String: Any]).keys
+        #expect(Set(receiptKeys) == ["id", "variant", "files"])
 
         engine.simulatedStreamDelaySeconds = 2.0
         do {
@@ -161,7 +182,7 @@ private enum Stage2ExportSupport {
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
         let sysLib = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: pictures, name: "Photos Library.photoslibrary")
         let backupLib = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: pictures, name: "BackupCopy.photoslibrary")
-        let config = PhotosDiscoveryConfig(homeDirectory: root, spotlightLibraryPaths: [])
+        let config = PhotosDiscoveryConfig(homeDirectory: root)
         return ExportLibrariesFixture(systemLib: sysLib, backupLib: backupLib, config: config)
     }
 
@@ -172,18 +193,16 @@ private enum Stage2ExportSupport {
             isLivePhoto: true,
             resources: [
                 PhotoEngineResourceDescriptor(
-                    resourceId: "r-orig-img", role: "photo", filename: "IMG_1001.HEIC", uti: "public.heic"
+                    resourceId: "r-orig-img", role: "photo", filename: "IMG_1001.HEIC"
                 ),
                 PhotoEngineResourceDescriptor(
-                    resourceId: "r-orig-mov", role: "paired_video", filename: "IMG_1001.MOV",
-                    uti: "com.apple.quicktime-movie"
+                    resourceId: "r-orig-mov", role: "paired_video", filename: "IMG_1001.MOV"
                 ),
                 PhotoEngineResourceDescriptor(
-                    resourceId: "r-edit-img", role: "full_size_photo", filename: "IMG_E1001.JPG", uti: "public.jpeg"
+                    resourceId: "r-edit-img", role: "full_size_photo", filename: "IMG_E1001.JPG"
                 ),
                 PhotoEngineResourceDescriptor(
-                    resourceId: "r-edit-mov", role: "full_size_paired_video", filename: "IMG_E1001.MOV",
-                    uti: "com.apple.quicktime-movie"
+                    resourceId: "r-edit-mov", role: "full_size_paired_video", filename: "IMG_E1001.MOV"
                 )
             ]
         )
@@ -192,11 +211,10 @@ private enum Stage2ExportSupport {
             isRawPair: true,
             resources: [
                 PhotoEngineResourceDescriptor(
-                    resourceId: "r-raw-jpg", role: "photo", filename: "DSC_2002.JPG", uti: "public.jpeg"
+                    resourceId: "r-raw-jpg", role: "photo", filename: "DSC_2002.JPG"
                 ),
                 PhotoEngineResourceDescriptor(
-                    resourceId: "r-raw-dng", role: "raw_alternate", filename: "DSC_2002.DNG",
-                    uti: "com.adobe.raw-image"
+                    resourceId: "r-raw-dng", role: "raw_alternate", filename: "DSC_2002.DNG"
                 )
             ]
         )
@@ -204,8 +222,7 @@ private enum Stage2ExportSupport {
             id: cloudUUID,
             resources: [
                 PhotoEngineResourceDescriptor(
-                    resourceId: "r-cloud-img", role: "photo", filename: "CLOUD_3003.HEIC",
-                    uti: "public.heic", isLocallyAvailable: false
+                    resourceId: "r-cloud-img", role: "photo", filename: "CLOUD_3003.HEIC"
                 )
             ]
         )
@@ -213,7 +230,8 @@ private enum Stage2ExportSupport {
             assets: [liveAsset, rawAsset, cloudAsset],
             previewResultByID: [
                 editedLiveUUID: PhotoPreviewRenderResult(jpegData: Data([0xFF, 0xD8, 0x01, 0xFF, 0xD9]), degraded: true)
-            ]
+            ],
+            offloadedResourceIDs: ["r-cloud-img"]
         )
     }
 

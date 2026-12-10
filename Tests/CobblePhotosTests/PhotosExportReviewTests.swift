@@ -8,7 +8,7 @@ import Testing
 
 extension CobblePhotosSuite.PhotosExportReviewTests {
     private func resource(_ role: String) -> PhotoEngineResourceDescriptor {
-        PhotoEngineResourceDescriptor(resourceId: role, role: role, filename: role, uti: "public.data")
+        PhotoEngineResourceDescriptor(resourceId: role, role: role, filename: role)
     }
 
     @Test func uneditedCurrentKeepsOriginalPair() throws {
@@ -129,7 +129,7 @@ extension CobblePhotosSuite.PhotosExportReviewTests {
         let image = NSImage(cgImage: try #require(bitmap.makeImage()), size: .zero)
         return try PhotoKitPreviewExporter.result(
             image: image, info: degraded.map { [PHImageResultIsDegradedKey: $0] }, resource: "preview",
-            allowNetwork: false, downloaded: false
+            allowNetwork: false
         ).get()
     }
 
@@ -138,7 +138,7 @@ extension CobblePhotosSuite.PhotosExportReviewTests {
         let resource = "Resource preview for Media Asset LIVE"
         let info = inCloud.map { [PHImageResultIsInCloudKey: $0] }
         let result = PhotoKitPreviewExporter.result(image: nil, info: info, resource: resource,
-                                                    allowNetwork: false, downloaded: false)
+                                                    allowNetwork: false)
         guard case let .failure(error as SmithError) = result else {
             Issue.record("Expected a classified preview failure")
             return

@@ -90,7 +90,6 @@ struct PhotosExportCoordinator {
         track: (URL) -> Void
     ) async throws -> (PhotoExportReceipt, [StagedFile]) {
         var degraded: Bool?
-        var downloaded = false
         var files: [StagedFile] = []
         // Very large finite CLI values can exceed Duration's range.
         let deadline = now().advanced(by: .seconds(min(request.timeoutSeconds, Double(Int64.max))))
@@ -100,10 +99,10 @@ struct PhotosExportCoordinator {
             let remaining = now().duration(to: deadline) / .seconds(1)
             guard remaining > 0 else { throw PhotoKitExportDriver.timedOut() }
             if let resourceID = file.resourceID {
-                downloaded = try await engine.streamResource(
+                try await engine.streamResource(
                     assetID: asset.localIdentifier, resourceID: resourceID, destinationURL: temp,
                     allowNetwork: request.download, timeoutSeconds: remaining
-                ) || downloaded
+                )
             } else {
                 let preview = try await engine.renderPreviewJPEG(
                     assetID: asset.localIdentifier, allowNetwork: request.download,
@@ -111,7 +110,6 @@ struct PhotosExportCoordinator {
                 )
                 try preview.jpegData.write(to: temp)
                 degraded = preview.degraded
-                downloaded = preview.downloadedFromCloud
             }
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
             let digest = try Self.digest(of: temp)
@@ -120,7 +118,7 @@ struct PhotosExportCoordinator {
         }
         guard now() < deadline else { throw PhotoKitExportDriver.timedOut() }
         let receipt = PhotoExportReceipt(
-            id: asset.id, variant: request.variant, degraded: degraded, downloadedFromCloud: downloaded,
+            id: asset.id, variant: request.variant, degraded: degraded,
             files: files.map {
                 PhotoExportedFile(role: $0.role, path: $0.destination.path, byteCount: $0.byteCount, sha256: $0.sha256)
             }

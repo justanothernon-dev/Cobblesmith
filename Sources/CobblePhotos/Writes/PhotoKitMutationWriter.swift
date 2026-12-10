@@ -4,140 +4,53 @@ import Foundation
 import SmithCore
 import Photos
 
-struct PhotoEditPlan {
-    let request: PhotosEditRequest
-    let date: Date?
-    let coordinate: PhotoCoordinate?
-
-    var hasExtendedEdits: Bool {
-        request.caption != nil || request.clearCaption || request.rating != nil || request.clearKeywords
-            || !request.addKeywords.isEmpty || !request.removeKeywords.isEmpty
-    }
-
-    init(_ request: PhotosEditRequest) throws {
-        self.request = request
-        guard request.caption == nil || !request.clearCaption else {
-            throw PhotosErrorTranslator.usage("Use only one of --caption and --clear-caption.")
-        }
-        guard request.location == nil || !request.clearLocation else {
-            throw PhotosErrorTranslator.usage("Use only one of --location and --clear-location.")
-        }
-        if let rating = request.rating, !(0...5).contains(rating) {
-            throw PhotosErrorTranslator.usage("Supply a --rating from 0 through 5.")
-        }
-        date = try request.creationDate.map { value in
-            let parser = ISO8601DateFormatter()
-            if let date = parser.date(from: value) { return date }
-            parser.formatOptions.insert(.withFractionalSeconds)
-            guard let date = parser.date(from: value) else {
-                throw PhotosErrorTranslator.usage("Supply --date as an ISO 8601 timestamp.")
-            }
-            return date
-        }
-        coordinate = try request.location.map { value in
-            guard let coordinate = PhotoCoordinate.parse(value) else {
-                throw PhotosErrorTranslator.usage("Supply --location as latitude,longitude in degrees.")
-            }
-            return coordinate
-        }
-        guard hasExtendedEdits || request.favorite != nil || request.hidden != nil || date != nil
-                || coordinate != nil || request.clearLocation else {
-            throw PhotosErrorTranslator.usage("Specify at least one field to edit.")
-        }
-    }
-
-    func mutation(_ id: String) -> PhotoEngineAssetMutation {
-        PhotoEngineAssetMutation(id: id, favorite: request.favorite, hidden: request.hidden, creationDate: date,
-                                 location: coordinate, clearLocation: request.clearLocation, caption: request.caption,
-                                 clearCaption: request.clearCaption, rating: request.rating,
-                                 addKeywords: request.addKeywords, removeKeywords: request.removeKeywords,
-                                 clearKeywords: request.clearKeywords)
-    }
-
-    func receipt(_ asset: PhotoEngineAssetRecord) -> PhotoEditReceipt {
-        let before = asset.snapshot
-        var keywords = request.clearKeywords ? [] : before.keywords
-        keywords.removeAll { request.removeKeywords.contains($0) }
-        for keyword in request.addKeywords where !keywords.contains(keyword) { keywords.append(keyword) }
-        let after = PhotoEditableSnapshot(
-            isFavorite: request.favorite ?? before.isFavorite, isHidden: request.hidden ?? before.isHidden,
-            creationDate: date ?? before.creationDate,
-            location: request.clearLocation ? nil : coordinate ?? before.location,
-            caption: request.clearCaption || request.caption == "" ? nil : request.caption ?? before.caption,
-            rating: request.rating == 0 ? nil : request.rating ?? before.rating, keywords: keywords
-        )
-        return PhotoEditReceipt(id: asset.id, dryRun: request.dryRun, changedFields: differences(before, after),
-                                before: before, after: after)
-    }
-
-    private func differences(_ lhs: PhotoEditableSnapshot, _ rhs: PhotoEditableSnapshot) -> [String] {
-        var fields: [String] = []
-        if lhs.isFavorite != rhs.isFavorite { fields.append("favorite") }
-        if lhs.isHidden != rhs.isHidden { fields.append("hidden") }
-        if lhs.creationDate != rhs.creationDate { fields.append("creationDate") }
-        if lhs.location != rhs.location { fields.append("location") }
-        if lhs.caption != rhs.caption { fields.append("caption") }
-        if lhs.rating != rhs.rating { fields.append("rating") }
-        if Set(lhs.keywords) != Set(rhs.keywords) { fields.append("keywords") }
-        return fields
-    }
-
-    func verified(_ actual: PhotoEditableSnapshot, expected: PhotoEditableSnapshot) -> Bool {
-        differences(actual, expected).isEmpty
-    }
-}
-
 // Property preflight and extended setters adapted from swift-photos-automation (MIT).
-extension PhotoKitWriteDriver {
-    static func applyAssetEdits(
-        _ mutations: [PhotoEngineAssetMutation],
-        refetch: @Sendable ([String]) throws -> [PhotoEngineAssetRecord]
+extension LivePhotosLibraryEngine {
+    public func applyAssetEdits(
+        _ patches: [(localIdentifier: String, patch: PhotoEditPatch)]
     ) async throws -> [PhotoEngineAssetRecord] {
-        let ids = mutations.map(\.id)
-        let needsKeywords = mutations.contains {
-            $0.clearKeywords || !$0.addKeywords.isEmpty || !$0.removeKeywords.isEmpty
-        }
-        let assets = try PhotoKitAssetLookup.require(ids, prefetchMetadata: needsKeywords)
+        let ids = patches.map(\.localIdentifier)
+        let assets = try PhotoKitAssetLookup.require(ids, prefetchMetadata: patches.contains { $0.patch.clearKeywords })
         for asset in assets where !asset.canPerform(.properties) {
             throw PhotosErrorTranslator.lockedAsset(asset.localIdentifier)
         }
         try await changes {
-            for (asset, mutation) in zip(assets, mutations) {
+            for (asset, entry) in zip(assets, patches) {
+                let patch = entry.patch
                 let change = PHAssetChangeRequest(for: asset)
-                if let favorite = mutation.favorite { change.isFavorite = favorite }
-                if let hidden = mutation.hidden { change.isHidden = hidden }
-                if let date = mutation.creationDate { change.creationDate = date }
-                if let location = mutation.location {
+                if let favorite = patch.favorite { change.isFavorite = favorite }
+                if let hidden = patch.hidden { change.isHidden = hidden }
+                if let date = patch.creationDate { change.creationDate = date }
+                if let location = patch.location {
                     change.location = CLLocation(latitude: location.latitude, longitude: location.longitude)
-                } else if mutation.clearLocation {
+                } else if patch.clearLocation {
                     change.location = nil
                 }
-                applyExtended(mutation, asset: asset, change: change)
+                Self.applyExtended(patch, asset: asset, change: change)
             }
         }
-        guard let records = try? refetch(ids), records.count == ids.count else {
+        guard let records = try? fetchAssets(ids: ids), records.count == ids.count else {
             throw PhotosErrorTranslator.uncertain("the edited Media Assets")
         }
         return records
     }
 
+    private static let ratings: [PHAsset.Rating] = [.unset, .one, .two, .three, .four, .five]
+
     private static func applyExtended(
-        _ mutation: PhotoEngineAssetMutation, asset: PHAsset, change: PHAssetChangeRequest
+        _ patch: PhotoEditPatch, asset: PHAsset, change: PHAssetChangeRequest
     ) {
-        if mutation.clearCaption {
-            change.caption = "" // PhotoKit treats nil as leaving the caption unchanged.
-        } else if let caption = mutation.caption {
+        if patch.clearCaption {
+            // Live macOS 27.2.1 leaves the caption unchanged on nil despite the SDK header comment.
+            change.caption = ""
+        } else if let caption = patch.caption {
             change.caption = caption
         }
-        let ratings: [PHAsset.Rating] = [.unset, .one, .two, .three, .four, .five]
-        if let rating = mutation.rating, ratings.indices.contains(rating) { change.rating = ratings[rating] }
-        guard mutation.clearKeywords || !mutation.addKeywords.isEmpty || !mutation.removeKeywords.isEmpty else {
-            return
-        }
-        let existing = Set(asset.extendedMetadata.keywords)
-        var desired = mutation.clearKeywords ? [] : existing.subtracting(mutation.removeKeywords)
-        desired.formUnion(mutation.addKeywords)
-        for keyword in existing.subtracting(desired) { change.removeKeyword(keyword) }
-        for keyword in desired.subtracting(existing) { change.addKeyword(keyword) }
+        if let rating = patch.rating { change.rating = ratings[rating] }
+        // PhotoKit ignores redundant keyword operations. A keyword requested both ways ends up added.
+        let additions = Set(patch.addKeywords)
+        let removals = patch.clearKeywords ? asset.extendedMetadata.keywords : patch.removeKeywords
+        for keyword in removals where !additions.contains(keyword) { change.removeKeyword(keyword) }
+        for keyword in additions { change.addKeyword(keyword) }
     }
 }

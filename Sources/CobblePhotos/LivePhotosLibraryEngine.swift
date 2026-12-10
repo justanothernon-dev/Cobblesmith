@@ -1,5 +1,8 @@
+// Copyright (c) 2026 Chris Hall
+// PhotoKit change-request result handling adapted from swift-photos-automation (MIT).
 import Foundation
 import SmithCore
+import os
 import Photos
 import UniformTypeIdentifiers
 
@@ -8,23 +11,10 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
     public init() {}
 
     public func authorizationStatus() -> PhotosAccessStatus {
-        switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
-        case .authorized:
-            return .granted
-        case .limited:
-            return .limited
-        case .restricted:
-            return .restricted
-        case .notDetermined:
-            return PHPhotoLibrary.authorizationStatus(for: .addOnly) == .authorized ? .addOnly : .notDetermined
-        case .denied:
-            return PHPhotoLibrary.authorizationStatus(for: .addOnly) == .authorized ? .addOnly : .denied
-        @unknown default:
-            return .restricted
-        }
+        CobblePhotosDomain.authorizationStatus()
     }
 
-    public func verifySystemLibraryBridge(systemLibraryURL: URL, sampledSQLiteAssetIDs: [String]) throws {
+    public func verifySystemLibraryAvailable() throws {
         if let unavailError = PHPhotoLibrary.shared().unavailabilityReason {
             throw SmithError(
                 code: "library_identity_unverified",
@@ -33,22 +23,6 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
                 exitCode: .permissionOrGuardBlocked
             )
         }
-        let options = PHFetchOptions()
-        // macOS omits Touch ID–locked assets even when requested. Compare visible personal and synced assets.
-        options.includeHiddenAssets = false
-        options.includeAllBurstAssets = true
-        options.includeAssetSourceTypes = [.typeUserLibrary, .typeiTunesSynced]
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
-        let assets = PHAsset.fetchAssets(with: options)
-        let sqliteSample = Set(sampledSQLiteAssetIDs)
-        let fetched = PhotoKitAssetLookup.find(Array(sqliteSample), options: options).compactMap { $0 }
-        guard Set(fetched.map { PhotosLibraryIdentityBridge.assetUUID($0.localIdentifier) }) == sqliteSample else {
-            throw PhotosLibraryIdentityBridge.unverified
-        }
-        let sampleSize = min(25, assets.count)
-        let indices = Set(0..<sampleSize).union((assets.count - sampleSize)..<assets.count)
-        let ids = Set(indices.map { PhotosLibraryIdentityBridge.assetUUID(assets.object(at: $0).localIdentifier) })
-        try PhotosLibraryIdentityBridge.verifySQLite(in: systemLibraryURL, photoKitCount: assets.count, ids: ids)
     }
 
     public func fetchAssets(ids: [String]) throws -> [PhotoEngineAssetRecord] {
@@ -61,8 +35,8 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
         destinationURL: URL,
         allowNetwork: Bool,
         timeoutSeconds: Double
-    ) async throws -> Bool {
-        try await PhotoKitExportDriver.streamResource(
+    ) async throws {
+        try await PhotoKitResourceExporter.stream(
             assetID: assetID,
             resourceID: resourceID,
             destinationURL: destinationURL,
@@ -74,53 +48,35 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
     public func renderPreviewJPEG(
         assetID: String,
         allowNetwork: Bool,
-        timeoutSeconds: Double
-    ) async throws -> PhotoPreviewRenderResult {
-        try await renderPreviewJPEG(
-            assetID: assetID, allowNetwork: allowNetwork, timeoutSeconds: timeoutSeconds, maxDimension: nil
-        )
-    }
-
-    public func renderPreviewJPEG(
-        assetID: String,
-        allowNetwork: Bool,
         timeoutSeconds: Double,
         maxDimension: Int?
     ) async throws -> PhotoPreviewRenderResult {
-        try await PhotoKitExportDriver.renderPreviewJPEG(
+        try await PhotoKitPreviewExporter.render(
             assetID: assetID,
             allowNetwork: allowNetwork,
             timeoutSeconds: timeoutSeconds,
-            maxDimension: maxDimension
+            maxDimension: maxDimension.map { CGFloat($0) } ?? PhotoKitPreviewExporter.maxDimension
         )
     }
 
-    public func fetchAlbums() throws -> [PhotoEngineAlbumRecord] {
-        try PhotoKitWriteDriver.fetchAlbums()
-    }
-
-    public func fetchAlbumMembers(albumID: String) throws -> [String]? {
-        PhotoKitWriteDriver.fetchAlbumMembers(localIdentifier: albumID)
-    }
-
-    public func createAssets(units: [PhotoCreationUnitInput], targetAlbumID: String?) async throws -> [String] {
-        try await PhotoKitWriteDriver.createAssets(units: units, targetAlbumID: targetAlbumID)
-    }
-
-    public func applyAssetEdits(_ mutations: [PhotoEngineAssetMutation]) async throws -> [PhotoEngineAssetRecord] {
-        try await PhotoKitWriteDriver.applyAssetEdits(mutations, refetch: fetchAssets)
-    }
-
-    public func createUserAlbum(title: String) async throws -> PhotoEngineAlbumRecord {
-        try await PhotoKitWriteDriver.createUserAlbum(title: title)
-    }
-
-    public func addAssets(_ assetIDs: [String], toAlbumID albumID: String) async throws {
-        try await PhotoKitWriteDriver.addAssets(assetIDs, toAlbumID: albumID)
-    }
-
-    public func removeAssets(_ assetIDs: [String], fromAlbumID albumID: String) async throws {
-        try await PhotoKitWriteDriver.removeAssets(assetIDs, fromAlbumID: albumID)
+    /// PhotoKit runs the change block on its own queue. Publish placeholder IDs only after commit.
+    /// A block can reject preflight before staging its first change.
+    func changes<Value: Sendable>(
+        _ stage: @escaping @Sendable () throws(SmithError) -> Value
+    ) async throws -> Value {
+        let result = OSAllocatedUnfairLock(initialState: Optional<Result<Value, SmithError>>.none)
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let staged = Result(catching: stage)
+                result.withLock { $0 = staged }
+            }
+        } catch {
+            throw PhotosErrorTranslator.translate(error)
+        }
+        guard let staged = result.withLock({ $0 }) else {
+            throw PhotosErrorTranslator.uncertain("the PhotoKit transaction")
+        }
+        return try staged.get()
     }
 
     private static func mapAsset(_ asset: PHAsset) -> PhotoEngineAssetRecord {
@@ -130,14 +86,8 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
             $0.type == .adjustmentData || $0.type == .fullSizePhoto || $0.type == .fullSizeVideo
         }
 
-        let mappedResources = resources.enumerated().map { idx, res in
-            PhotoEngineResourceDescriptor(
-                resourceId: "\(idx):\(res.type.rawValue):\(res.originalFilename)",
-                role: Self.roleName(for: res),
-                filename: res.originalFilename,
-                uti: res.uniformTypeIdentifier,
-                isLocallyAvailable: true
-            )
+        let mappedResources = resources.enumerated().map { index, resource in
+            descriptor(for: resource, uuid: uuid, index: index)
         }
         var record = PhotoEngineAssetRecord(
             id: uuid,
@@ -146,7 +96,6 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
             isRawPair: resources.contains { $0.type == .photo }
                 && mappedResources.contains { $0.role == "raw_alternate" },
             canEditProperties: asset.canPerform(.properties),
-            isCloudShared: asset.sourceType.contains(.typeCloudShared),
             snapshot: snapshot(asset),
             resources: mappedResources
         )
@@ -171,13 +120,20 @@ public struct LivePhotosLibraryEngine: PhotosLibraryEngine {
         )
     }
 
+    static func descriptor(for resource: PHAssetResource, uuid: String, index: Int) -> PhotoEngineResourceDescriptor {
+        let filename = resource.filename
+            ?? "\(uuid)_\(index).\(resource.contentType.preferredFilenameExtension ?? "bin")"
+        return PhotoEngineResourceDescriptor(resourceId: "\(index):\(resource.type.rawValue):\(filename)",
+                                             role: roleName(for: resource), filename: filename)
+    }
+
     static func roleName(for resource: PHAssetResource) -> String {
         switch resource.type {
         case .photo: "photo"
         case .video: "video"
         case .pairedVideo: "paired_video"
         case .alternatePhoto:
-            UTType(resource.uniformTypeIdentifier)?.conforms(to: .rawImage) == true ? "raw_alternate" : "other"
+            resource.contentType.conforms(to: .rawImage) ? "raw_alternate" : "other"
         case .fullSizePhoto: "full_size_photo"
         case .fullSizeVideo: "full_size_video"
         case .fullSizePairedVideo: "full_size_paired_video"

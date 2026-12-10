@@ -51,6 +51,7 @@ struct PhotosResourceInventory {
     private static func role(_ subtype: Int?) -> String {
         switch subtype {
         case 1: "original"
+        case 2: "edited"
         case 8: "sharedVideo"
         case 17: "alternateOriginal"
         case 18: "pairedVideo"

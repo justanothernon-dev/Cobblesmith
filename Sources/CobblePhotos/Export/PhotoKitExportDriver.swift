@@ -1,39 +1,8 @@
 import Foundation
 import SmithCore
-import Photos
 
-/// Live PhotoKit export path behind `LivePhotosLibraryEngine`: asset lookup, error mapping and request gating.
+/// Live PhotoKit export path behind `LivePhotosLibraryEngine`: error mapping and request gating.
 enum PhotoKitExportDriver {
-    static func streamResource(
-        assetID: String,
-        resourceID: String,
-        destinationURL: URL,
-        allowNetwork: Bool,
-        timeoutSeconds: Double
-    ) async throws -> Bool {
-        try await PhotoKitResourceExporter.stream(
-            assetID: assetID,
-            resourceID: resourceID,
-            destinationURL: destinationURL,
-            allowNetwork: allowNetwork,
-            timeoutSeconds: timeoutSeconds
-        )
-    }
-
-    static func renderPreviewJPEG(
-        assetID: String,
-        allowNetwork: Bool,
-        timeoutSeconds: Double,
-        maxDimension: Int? = nil
-    ) async throws -> PhotoPreviewRenderResult {
-        try await PhotoKitPreviewExporter.render(
-            assetID: assetID,
-            allowNetwork: allowNetwork,
-            timeoutSeconds: timeoutSeconds,
-            maxDimension: maxDimension.map { CGFloat($0) } ?? PhotoKitPreviewExporter.maxDimension
-        )
-    }
-
     /// Classifies PhotoKit failures into typed export errors at the adapter boundary.
     static func classify(_ error: Error, resource: String) -> SmithError {
         if let smithError = error as? SmithError { return smithError }
@@ -117,14 +86,4 @@ final class PhotoKitRequestGate<Value: Sendable>: @unchecked Sendable {
         }
         if alreadyDone { task.cancel() }
     }
-}
-
-/// Thread-safe Boolean flag set from PhotoKit progress callbacks.
-final class PhotoKitFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var raised = false
-
-    var value: Bool { lock.withLock { raised } }
-
-    func raise() { lock.withLock { raised = true } }
 }

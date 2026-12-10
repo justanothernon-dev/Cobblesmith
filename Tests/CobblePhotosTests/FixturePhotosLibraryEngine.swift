@@ -1,11 +1,11 @@
 import Foundation
 import SmithCore
-import CobblePhotos
+@testable import CobblePhotos
 
 final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable {
     private let lock = NSLock()
     var authStatus: PhotosAccessStatus
-    var failBridgeVerification: Bool
+    var failSystemLibraryAvailability: Bool
     var assetsByID: [String: PhotoEngineAssetRecord]
     var resourceBytesByKey: [String: Data]
     var previewResultByID: [String: PhotoPreviewRenderResult]
@@ -14,24 +14,38 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
     var failPostCommitReadback = false
     var simulatedErrorByAssetID: [String: Error] = [:]
     var albumsByID: [String: PhotoEngineAlbumRecord]
+    /// Album member Media Asset IDs keyed by Album ID (the engine DTO no longer carries membership).
+    var albumMembersByID: [String: [String]]
+    /// Resource IDs whose bytes live only in iCloud; streaming them needs `allowNetwork`.
+    var offloadedResourceIDs: Set<String>
+    /// Asset IDs whose preview render needs an iCloud download.
+    var offloadedPreviewIDs: Set<String> = []
+    /// Simulates another client changing a Media Asset between the PhotoKit commit and readback.
+    var concurrentChange: (@Sendable (PhotoEditableSnapshot) -> PhotoEditableSnapshot)?
 
     private(set) var cancelledResourceRequests: [String] = []
     private(set) var cancelledPreviewRequests: [String] = []
     private(set) var createdUnitsLog: [(units: [PhotoCreationUnitInput], albumID: String?)] = []
-    private(set) var appliedMutationsLog: [[PhotoEngineAssetMutation]] = []
+    private(set) var appliedPatchesLog: [(localIdentifier: String, patch: PhotoEditPatch)] = []
+    private(set) var applyEditCommits = 0
+    private(set) var availabilityChecks = 0
     private(set) var deletedAssetIDs: [String] = []
     private var nextCreatedCounter = 1
 
     init(
         authStatus: PhotosAccessStatus = .granted,
-        failBridgeVerification: Bool = false,
+        failSystemLibraryAvailability: Bool = false,
         assets: [PhotoEngineAssetRecord] = [],
         resourceBytesByKey: [String: Data] = [:],
         previewResultByID: [String: PhotoPreviewRenderResult] = [:],
-        albums: [PhotoEngineAlbumRecord] = []
+        albums: [PhotoEngineAlbumRecord] = [],
+        albumMembers: [String: [String]] = [:],
+        offloadedResourceIDs: Set<String> = []
     ) {
         self.authStatus = authStatus
-        self.failBridgeVerification = failBridgeVerification
+        self.failSystemLibraryAvailability = failSystemLibraryAvailability
+        self.albumMembersByID = albumMembers
+        self.offloadedResourceIDs = offloadedResourceIDs
         self.assetsByID = Dictionary(uniqueKeysWithValues: assets.map { ($0.id, $0) })
         self.resourceBytesByKey = resourceBytesByKey
         self.previewResultByID = previewResultByID
@@ -42,13 +56,15 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
         lock.withLock { authStatus }
     }
 
-    func verifySystemLibraryBridge(systemLibraryURL: URL, sampledSQLiteAssetIDs: [String]) throws {
-        _ = (systemLibraryURL, sampledSQLiteAssetIDs)
-        let shouldFail = lock.withLock { failBridgeVerification }
+    func verifySystemLibraryAvailable() throws {
+        let shouldFail = lock.withLock {
+            availabilityChecks += 1
+            return failSystemLibraryAvailability
+        }
         if shouldFail {
             throw SmithError(
                 code: "library_identity_unverified",
-                message: "Could not verify PhotoKit System Photo Library identity.",
+                message: "The PhotoKit System Photo Library is unavailable.",
                 exitCode: .permissionOrGuardBlocked
             )
         }
@@ -69,7 +85,7 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
         destinationURL: URL,
         allowNetwork: Bool,
         timeoutSeconds: Double
-    ) async throws -> Bool {
+    ) async throws {
         let normalized = Self.normalizeUUID(assetID)
         if let injected = lock.withLock({ simulatedErrorByAssetID[normalized] }) {
             throw injected
@@ -78,7 +94,8 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
               let descriptor = asset.resources.first(where: { $0.resourceId == resourceID }) else {
             throw NSError(domain: "PHPhotosErrorDomain", code: 3303, userInfo: nil)
         }
-        if !descriptor.isLocallyAvailable && !allowNetwork {
+        let offloaded = lock.withLock { offloadedResourceIDs.contains(resourceID) }
+        if offloaded && !allowNetwork {
             throw SmithError(
                 code: "icloud_download_required",
                 message: "Resource \(descriptor.role) for \(normalized) is stored in iCloud.",
@@ -98,14 +115,15 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
         let key = "\(normalized):\(resourceID)"
         let payload = lock.withLock { resourceBytesByKey[key] } ?? Data("fixture-\(key)".utf8)
         try payload.write(to: destinationURL, options: .atomic)
-        return !descriptor.isLocallyAvailable && allowNetwork
     }
 
     func renderPreviewJPEG(
         assetID: String,
         allowNetwork: Bool,
-        timeoutSeconds: Double
+        timeoutSeconds: Double,
+        maxDimension: Int?
     ) async throws -> PhotoPreviewRenderResult {
+        _ = maxDimension
         let normalized = Self.normalizeUUID(assetID)
         if let injected = lock.withLock({ simulatedErrorByAssetID[normalized] }) {
             throw injected
@@ -119,14 +137,14 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
                 exitCode: .runtimeOrUncertainFailure
             )
         }
+        if lock.withLock({ offloadedPreviewIDs.contains(normalized) }) && !allowNetwork {
+            throw SmithError(
+                code: "icloud_download_required",
+                message: "Preview for \(normalized) requires iCloud download.",
+                exitCode: .permissionOrGuardBlocked
+            )
+        }
         if let configured = lock.withLock({ previewResultByID[normalized] }) {
-            if configured.downloadedFromCloud && !allowNetwork {
-                throw SmithError(
-                    code: "icloud_download_required",
-                    message: "Preview for \(normalized) requires iCloud download.",
-                    exitCode: .permissionOrGuardBlocked
-                )
-            }
             return configured
         }
         return PhotoPreviewRenderResult(jpegData: Data([0xFF, 0xD8, 0xFF, 0xD9]), degraded: false)
@@ -137,17 +155,15 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
     /// Lightweight listing, like the live engine: membership is fetched per Album.
     func fetchAlbums() throws -> [PhotoEngineAlbumRecord] {
         lock.withLock {
-            albumsByID.values.sorted { $0.id < $1.id }.map {
-                PhotoEngineAlbumRecord(id: $0.id, title: $0.title, folderPath: $0.folderPath,
-                                       isEditableUserAlbum: $0.isEditableUserAlbum)
-            }
+            albumsByID.values.sorted { $0.id < $1.id }
         }
     }
 
     func fetchAlbumMembers(albumID: String) throws -> [String]? {
         lock.withLock {
             memberFetches.append(albumID)
-            return albumsByID[albumID]?.memberAssetIds
+            guard albumsByID[albumID] != nil else { return nil }
+            return albumMembersByID[albumID] ?? []
         }
     }
 
@@ -164,15 +180,9 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
                         id: id,
                         isLivePhoto: unit.unitKind == "live_pair",
                         isRawPair: unit.unitKind == "raw_pair",
-                        snapshot: PhotoEditableSnapshot(creationDate: unit.creationDate, location: unit.location)
                     )
-                    if let targetAlbumID, var album = albumsByID[targetAlbumID] {
-                        album = PhotoEngineAlbumRecord(
-                            id: album.id, title: album.title, folderPath: album.folderPath,
-                            isEditableUserAlbum: album.isEditableUserAlbum,
-                            memberAssetIds: album.memberAssetIds + [id]
-                        )
-                        albumsByID[targetAlbumID] = album
+                    if let targetAlbumID, albumsByID[targetAlbumID] != nil {
+                        albumMembersByID[targetAlbumID, default: []].append(id)
                     }
                 }
             }
@@ -188,22 +198,27 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
         }
     }
 
-    func applyAssetEdits(_ mutations: [PhotoEngineAssetMutation]) async throws -> [PhotoEngineAssetRecord] {
+    func applyAssetEdits(
+        _ patches: [(localIdentifier: String, patch: PhotoEditPatch)]
+    ) async throws -> [PhotoEngineAssetRecord] {
         try lock.withLock {
-            for mutation in mutations {
-                if let err = simulatedErrorByAssetID[mutation.id] { throw err }
+            for entry in patches {
+                if let err = simulatedErrorByAssetID[Self.normalizeUUID(entry.localIdentifier)] { throw err }
             }
-            appliedMutationsLog.append(mutations)
+            appliedPatchesLog.append(contentsOf: patches)
+            applyEditCommits += 1
             var updated: [PhotoEngineAssetRecord] = []
-            for mutation in mutations {
-                guard let current = assetsByID[mutation.id] else { continue }
-                let snap = Self.apply(mutation: mutation, to: current.snapshot)
+            for entry in patches {
+                let id = Self.normalizeUUID(entry.localIdentifier)
+                guard let current = assetsByID[id] else { continue }
+                var snap = Self.apply(patch: entry.patch, to: current.snapshot)
+                if let concurrentChange { snap = concurrentChange(snap) }
                 let nextRecord = PhotoEngineAssetRecord(
                     id: current.id, isEdited: current.isEdited, isLivePhoto: current.isLivePhoto,
                     isRawPair: current.isRawPair, canEditProperties: current.canEditProperties,
-                    isCloudShared: current.isCloudShared, snapshot: snap, resources: current.resources
+                    snapshot: snap, resources: current.resources
                 )
-                assetsByID[mutation.id] = nextRecord
+                assetsByID[id] = nextRecord
                 updated.append(nextRecord)
             }
             if failPostCommitReadback {
@@ -230,32 +245,25 @@ final class FixturePhotosLibraryEngine: PhotosLibraryEngine, @unchecked Sendable
 
     func addAssets(_ assetIDs: [String], toAlbumID albumID: String) async throws {
         lock.withLock {
-            guard let album = albumsByID[albumID] else { return }
-            var members = album.memberAssetIds
+            guard albumsByID[albumID] != nil else { return }
+            var members = albumMembersByID[albumID] ?? []
             for id in assetIDs where !members.contains(id) { members.append(id) }
-            albumsByID[albumID] = PhotoEngineAlbumRecord(
-                id: album.id, title: album.title, folderPath: album.folderPath,
-                isEditableUserAlbum: album.isEditableUserAlbum, memberAssetIds: members
-            )
+            albumMembersByID[albumID] = members
         }
     }
 
     func removeAssets(_ assetIDs: [String], fromAlbumID albumID: String) async throws {
         lock.withLock {
-            guard let album = albumsByID[albumID] else { return }
+            guard albumsByID[albumID] != nil else { return }
             let removeSet = Set(assetIDs)
-            let members = album.memberAssetIds.filter { !removeSet.contains($0) }
-            albumsByID[albumID] = PhotoEngineAlbumRecord(
-                id: album.id, title: album.title, folderPath: album.folderPath,
-                isEditableUserAlbum: album.isEditableUserAlbum, memberAssetIds: members
-            )
+            albumMembersByID[albumID] = (albumMembersByID[albumID] ?? []).filter { !removeSet.contains($0) }
         }
     }
 }
 
 private extension FixturePhotosLibraryEngine {
     static func apply(
-        mutation: PhotoEngineAssetMutation,
+        patch mutation: PhotoEditPatch,
         to current: PhotoEditableSnapshot
     ) -> PhotoEditableSnapshot {
         let loc: PhotoCoordinate? = mutation.clearLocation ? nil : (mutation.location ?? current.location)

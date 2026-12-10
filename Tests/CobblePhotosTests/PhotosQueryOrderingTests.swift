@@ -1,16 +1,27 @@
 import Foundation
-import CobblePhotos
+@testable import CobblePhotos
 import Testing
 
 extension CobblePhotosSuite.PhotosSchemaResolverTests {
-    @Test("Previously encoded asset summaries decode with personal scope and unknown size")
-    func legacyAssetSummary() throws {
-        let json = """
-            {"id":"A","filename":"frame.jpg","mediaKind":"image","subtypes":[],"keywords":[],
-             "isFavorite":false,"isHidden":false,"isEdited":false,"isBurst":false}
-            """
-        let asset = try JSONDecoder().decode(PhotoAssetSummary.self, from: Data(json.utf8))
-        #expect(asset == PhotoAssetSummary(id: "A", filename: "frame.jpg", mediaKind: "image"))
+    @Test("Asset summaries encode personal scope and unknown size by omitting their keys")
+    func assetSummaryOmitsDefaultKeys() async throws {
+        try await withAsyncLibrary { bundle, database, _ in
+            try PhotosSQLiteTestBuilder.insertAsset(database, band: .band261, seed: .init(
+                primaryKey: 1, uuid: "ASSET-1", filename: "frame.jpg", originalFilename: "frame.jpg"
+            ))
+            try PhotosSQLiteTestBuilder.exec(
+                database, "UPDATE ZADDITIONALASSETATTRIBUTES SET ZORIGINALFILESIZE = NULL;"
+            )
+            let page = try await queryJSON(bundle, [])
+            let asset = try #require((page["results"] as? [[String: Any]])?.first)
+            #expect(asset["id"] as? String == "ASSET-1")
+            #expect(asset["filename"] as? String == "frame.jpg")
+            #expect(asset["mediaKind"] as? String == "image")
+            for absent in ["scope", "originalFileSize", "originalFilename", "subtypes", "keywords",
+                           "isFavorite", "isHidden", "isEdited", "isBurst"] {
+                #expect(asset[absent] == nil, "\(absent) should be omitted")
+            }
+        }
     }
 
     @Test("Scope signals classify independently across supported Photos models",

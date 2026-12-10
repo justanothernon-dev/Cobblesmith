@@ -6,7 +6,7 @@ extension SchemaCatalog {
 
     static var photosTargets: [SchemaTargetDescriptor] {
         let verbs = [
-            "libraries", "query", "get", "albums", "people", "duplicates",
+            "libraries", "query", "get", "albums", "people",
             "export", "import", "edit", "album.create", "album.add", "album.remove"
         ]
         return verbs.map { verb in
@@ -21,12 +21,9 @@ extension SchemaCatalog {
     }
 
     private static func photosSchema(verb: String, view: OutputView) -> JSONValue {
-        var extras: [String: JSONValue] = [
+        let extras: [String: JSONValue] = [
             "libraryPath": SchemaBuilder.string("Emitted only for an explicit non-system --library.")
         ]
-        if verb == "duplicates" {
-            extras["totalReclaimableBytes"] = SchemaBuilder.integer("Estimated bytes reclaimable across all groups.")
-        }
         return SchemaBuilder.listResponse(
             id: "photos.\(verb)",
             title: "cobble photos \(verb) Output",
@@ -57,17 +54,6 @@ extension SchemaCatalog {
             return photoAlbumSchema(view: view)
         case "people":
             return photoPersonSchema()
-        case "duplicates":
-            return SchemaBuilder.object(
-                properties: [
-                    "keeper": photoAssetSchema(view: view),
-                    "extras": SchemaBuilder.array(items: photoAssetSchema(view: view)),
-                    "matchKind": SchemaBuilder.string(enumValues: ["exact", "sha256", "perceptual"]),
-                    "bytesPerCopy": SchemaBuilder.integer(), "reclaimableBytes": SchemaBuilder.integer()
-                ],
-                required: ["keeper", "extras", "matchKind", "bytesPerCopy", "reclaimableBytes"],
-                additionalProperties: .bool(false)
-            )
         case "export":
             return photoExportReceiptSchema()
         case "import":
@@ -85,8 +71,7 @@ extension SchemaCatalog {
             "kind": SchemaBuilder.string(enumValues: ["user", "shared"]),
             "path": SchemaBuilder.string(), "assetCount": SchemaBuilder.integer(),
             "startDate": SchemaBuilder.string(), "endDate": SchemaBuilder.string(),
-            "owner": SchemaBuilder.string(), "commentCount": SchemaBuilder.integer(),
-            "likeCount": SchemaBuilder.integer()
+            "owner": SchemaBuilder.string()
         ]
         if view == .full {
             properties["folderPath"] = SchemaBuilder.string()
@@ -202,9 +187,7 @@ extension SchemaCatalog {
                 "favoriteOrder": SchemaBuilder.integer(),
                 "assetCount": SchemaBuilder.integer(), "isNamed": SchemaBuilder.boolean(),
                 "verifiedType": SchemaBuilder.string(),
-                "sampleAssetIds": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
-                "exportedCrops": SchemaBuilder.array(items: SchemaBuilder.anyObject(), defaultEmpty: true),
-                "skippedDuplicates": SchemaBuilder.integer()
+                "sampleAssetIds": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true)
             ],
             required: ["id", "displayName", "detectionKind", "assetCount", "isNamed"],
             additionalProperties: .bool(false)
@@ -224,10 +207,10 @@ extension SchemaCatalog {
             properties: [
                 "id": SchemaBuilder.string(),
                 "variant": SchemaBuilder.string(enumValues: ["current", "original", "preview"]),
-                "degraded": SchemaBuilder.boolean(), "downloadedFromCloud": SchemaBuilder.boolean(),
+                "degraded": SchemaBuilder.boolean(),
                 "files": SchemaBuilder.array(items: exportedFile)
             ],
-            required: ["id", "variant", "downloadedFromCloud", "files"],
+            required: ["id", "variant", "files"],
             additionalProperties: .bool(false)
         )
     }
@@ -235,13 +218,12 @@ extension SchemaCatalog {
     private static func photoImportReceiptSchema() -> JSONValue {
         SchemaBuilder.object(
             properties: [
-                "status": SchemaBuilder.string(enumValues: ["imported", "skipped", "previewed"]),
+                "status": SchemaBuilder.string(enumValues: ["imported", "skipped"]),
                 "unitKind": SchemaBuilder.string(),
                 "sourcePaths": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
                 "id": SchemaBuilder.string(), "albumId": SchemaBuilder.string(),
                 "duplicateOf": SchemaBuilder.string(),
-                "matchKind": SchemaBuilder.string(enumValues: ["sha256", "metadata"]),
-                "dryRun": SchemaBuilder.boolean(defaultFalse: true)
+                "matchKind": SchemaBuilder.string(enumValues: ["sha256", "metadata"])
             ],
             required: ["status", "unitKind"],
             additionalProperties: .bool(false)
@@ -261,7 +243,7 @@ extension SchemaCatalog {
         )
         return SchemaBuilder.object(
             properties: [
-                "id": SchemaBuilder.string(), "dryRun": SchemaBuilder.boolean(defaultFalse: true),
+                "id": SchemaBuilder.string(),
                 "changedFields": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
                 "before": snapshot, "after": snapshot
             ],
@@ -277,8 +259,7 @@ extension SchemaCatalog {
                 "addedIds": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
                 "alreadyPresentIds": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
                 "removedIds": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
-                "notPresentIds": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true),
-                "dryRun": SchemaBuilder.boolean(defaultFalse: true)
+                "notPresentIds": SchemaBuilder.array(items: SchemaBuilder.string(), defaultEmpty: true)
             ],
             required: ["action", "id", "title"],
             additionalProperties: .bool(false)
