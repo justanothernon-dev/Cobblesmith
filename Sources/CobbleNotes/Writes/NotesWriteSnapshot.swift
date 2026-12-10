@@ -2,12 +2,11 @@ import Foundation
 import SmithCore
 
 extension NotesServiceConfiguration {
-    func withWriteReader<T>(_ targets: NotesWriteTargets, requireWAL: Bool, checkPermissions: Bool = true,
+    func withWriteReader<T>(requireWAL: Bool, checkPermissions: Bool = true,
                             _ body: (NotesSQLiteReader) throws -> T) throws -> T {
         let locator = NotesStoreLocator(self)
         return try locator.withSnapshot(requireWAL: requireWAL, checkPermissions: checkPermissions) {
-            try body(NotesSQLiteReader(snapshot: $0, configuration: self, storeRootURL: locator.storeRootURL,
-                                       writeTargets: targets))
+            try body(NotesSQLiteReader(snapshot: $0, configuration: self, storeRootURL: locator.storeRootURL))
         }
     }
 }
@@ -25,6 +24,20 @@ extension NotesSQLiteReader {
             current = item.parentKey.flatMap { folders[$0] }
         }
         return false
+    }
+
+    /// True when the folder or any folder beneath it is shared.
+    func sharesSubtree(of folder: NotesFolderRecord) -> Bool {
+        folders.values.contains { candidate in
+            guard candidate.isShared else { return false }
+            var current: NotesFolderRecord? = candidate
+            var visited = Set<Int64>()
+            while let item = current, visited.insert(item.primaryKey).inserted {
+                if item.primaryKey == folder.primaryKey { return true }
+                current = item.parentKey.flatMap { folders[$0] }
+            }
+            return false
+        }
     }
 
     func writeFolder(_ target: String, account: String?, includeTrashFolder: Bool = false) throws -> NotesFolderRecord {
@@ -98,7 +111,7 @@ extension NotesSQLiteReader {
     }
 }
 
-struct NotesWriteContainer {
+struct NotesWriteContainer: Sendable {
     let owner: NotesAccountRecord
     let folder: NotesFolderRecord?
     let coreID: String

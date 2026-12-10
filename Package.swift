@@ -132,7 +132,7 @@ let targets: [Target] = [
     ),
     .target(
         name: "CobblePhotos",
-        dependencies: ["SmithCore", "SmithSQLite", "SmithSubprocess"]
+        dependencies: ["SmithCore", "SmithSQLite"]
     ),
     .target(
         name: "SmithVision",

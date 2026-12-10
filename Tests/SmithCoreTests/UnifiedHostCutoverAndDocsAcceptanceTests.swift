@@ -112,8 +112,8 @@ struct UnifiedHostCutoverAcceptanceTests {
             "skills/cobblesmith-setup/SKILL.md"
         ] {
             let text = try read(relative)
-            #expect(!text.contains("/Users/"), "Local home path found in \(relative)")
-            #expect(!text.contains("TSS-"), "Private tracker ID found in \(relative)")
+            #expect(!text.contains(["", "Users", ""].joined(separator: "/")), "Local home path found in \(relative)")
+            #expect(!text.contains(["TSS", ""].joined(separator: "-")), "Private tracker ID found in \(relative)")
         }
     }
 

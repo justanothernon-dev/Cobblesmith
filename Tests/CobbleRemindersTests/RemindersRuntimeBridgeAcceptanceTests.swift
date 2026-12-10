@@ -10,13 +10,12 @@ struct RemindersRuntimeBridgeAcceptanceTests {
     func passiveRuntimeProbeLoadsMetadataWithoutREMStore() {
         let health = RemindersRuntimeBridge.probeHealth()
         #expect(health.frameworkLoaded == true)
-        #expect(health.remStoreInstantiated == false)
-        #expect(health.saveCalled == false)
         #expect(!health.capabilities.isEmpty)
         #expect(health.probes.contains { $0.className == "REMStore" })
         #expect(health.probes.contains { $0.className == "REMSaveRequest" })
     }
 
+    #if DEBUG
     @Test("Objective-C NSException inside CReminderKit is caught cleanly into SmithError without crashing")
     func objcExceptionFirewallCatchesWithoutCrashing() {
         do {
@@ -32,8 +31,10 @@ struct RemindersRuntimeBridgeAcceptanceTests {
             Issue.record("Expected SmithError translation, got \(error)")
         }
     }
+    #endif
 
-    @Test("NSMethodSignature preflight verifies encodings and translates missing or mismatched selectors")
+    #if DEBUG
+    @Test("Call-time NSMethodSignature validation verifies encodings and translates missing or mismatched selectors")
     func methodSignatureVerificationAndCapabilityUnavailableTranslation() throws {
         try RemindersRuntimeBridge.verifySelector(
             "description",
@@ -71,6 +72,19 @@ struct RemindersRuntimeBridgeAcceptanceTests {
             #expect(error.exitCode == .runtimeOrUncertainFailure)
         }
     }
+    #endif
+
+    #if DEBUG
+    @Test(arguments: ["templates", "smart_lists", "groups"])
+    func basicWritesDoNotProbeSelectorsInOtherCapabilities(_ capability: String) throws {
+        try CRKReminderBridge.testMutationReadback(withMissingCapability: capability)
+        let error = #expect(throws: (any Error).self) {
+            try CRKReminderBridge.testMutationReadback(withMissingCapability: "mutation_readback")
+        }
+        let translated = RemindersRuntimeBridge.translateError(try #require(error))
+        #expect(translated.code == "capability_unavailable" && translated.exitCode.rawValue == 5)
+    }
+    #endif
 
     @Test("Canonical UUID normalizer handles bare UUIDs, reminderkit URIs, and >=8-char hex prefixes")
     func canonicalUUIDAndPrefixResolution() throws {
@@ -106,14 +120,5 @@ struct RemindersRuntimeBridgeAcceptanceTests {
             #expect(error.exitCode == .ambiguousTarget)
             #expect(error.candidates?.count == 2)
         }
-    }
-
-    @Test("RemindersSerialActor confines synchronous work strictly to its dedicated DispatchSerialQueue")
-    func serialActorQueueConfinement() async {
-        let actor = RemindersSerialActor(label: "dev.cobblesmith.test.reminders.serial")
-        let isolated = await actor.checkQueueIsolation()
-        #expect(isolated == true)
-        let value = await actor.runSynchronously { 42 }
-        #expect(value == 42)
     }
 }

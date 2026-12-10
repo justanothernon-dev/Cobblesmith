@@ -43,8 +43,6 @@ public struct RemindersRuntimeHealth: Codable, Sendable, Equatable {
     public let capabilities: [String]
     public let missingRequired: [String]
     public let missingOptional: [String]
-    public let remStoreInstantiated: Bool
-    public let saveCalled: Bool
     public let probes: [RemindersSelectorProbe]
 
     public init(
@@ -53,8 +51,6 @@ public struct RemindersRuntimeHealth: Codable, Sendable, Equatable {
         capabilities: [String] = [],
         missingRequired: [String] = [],
         missingOptional: [String] = [],
-        remStoreInstantiated: Bool = false,
-        saveCalled: Bool = false,
         probes: [RemindersSelectorProbe] = []
     ) {
         self.frameworkLoaded = frameworkLoaded
@@ -62,8 +58,6 @@ public struct RemindersRuntimeHealth: Codable, Sendable, Equatable {
         self.capabilities = capabilities
         self.missingRequired = missingRequired
         self.missingOptional = missingOptional
-        self.remStoreInstantiated = remStoreInstantiated
-        self.saveCalled = saveCalled
         self.probes = probes
     }
 
@@ -71,19 +65,14 @@ public struct RemindersRuntimeHealth: Codable, Sendable, Equatable {
         guard view == .summary else { return self }
         return Self(
             frameworkLoaded: frameworkLoaded,
-            frameworkPath: nil,
             capabilities: capabilities,
             missingRequired: missingRequired,
-            missingOptional: missingOptional,
-            remStoreInstantiated: remStoreInstantiated,
-            saveCalled: saveCalled,
-            probes: []
+            missingOptional: missingOptional
         )
     }
 
     private enum CodingKeys: String, CodingKey {
-        case frameworkLoaded, frameworkPath, capabilities, missingRequired, missingOptional
-        case remStoreInstantiated, saveCalled, probes
+        case frameworkLoaded, frameworkPath, capabilities, missingRequired, missingOptional, probes
     }
 
     public init(from decoder: Decoder) throws {
@@ -93,8 +82,6 @@ public struct RemindersRuntimeHealth: Codable, Sendable, Equatable {
         capabilities = try box.decodeIfPresent([String].self, forKey: .capabilities) ?? []
         missingRequired = try box.decodeIfPresent([String].self, forKey: .missingRequired) ?? []
         missingOptional = try box.decodeIfPresent([String].self, forKey: .missingOptional) ?? []
-        remStoreInstantiated = try box.decodeIfPresent(Bool.self, forKey: .remStoreInstantiated) ?? false
-        saveCalled = try box.decodeIfPresent(Bool.self, forKey: .saveCalled) ?? false
         probes = try box.decodeIfPresent([RemindersSelectorProbe].self, forKey: .probes) ?? []
     }
 
@@ -105,9 +92,39 @@ public struct RemindersRuntimeHealth: Codable, Sendable, Equatable {
         if !capabilities.isEmpty { try box.encode(capabilities, forKey: .capabilities) }
         if !missingRequired.isEmpty { try box.encode(missingRequired, forKey: .missingRequired) }
         if !missingOptional.isEmpty { try box.encode(missingOptional, forKey: .missingOptional) }
-        try box.encode(remStoreInstantiated, forKey: .remStoreInstantiated)
-        try box.encode(saveCalled, forKey: .saveCalled)
         if !probes.isEmpty { try box.encode(probes, forKey: .probes) }
+    }
+}
+
+/// Native Reminder priority bands shared by SQLite reads and ReminderKit readback and writes.
+enum RemindersPriority {
+    /// Maps a native priority (1-4 high, 5 medium, 6-9 low, otherwise none) to its name.
+    static func name<Value: BinaryInteger>(_ value: Value?) -> String? {
+        switch Int(value ?? 0) {
+        case 1...4: "high"
+        case 5: "medium"
+        case 6...9: "low"
+        default: nil
+        }
+    }
+
+    /// Maps a validated priority name to the native value ReminderKit stores (`none` is 0).
+    static func native(_ name: String) -> Int {
+        ["high": 1, "medium": 5, "low": 9][name.lowercased()] ?? 0
+    }
+}
+
+public extension ReminderEarlyAlertRecord {
+    /// Builds the shared signed Early Reminder shape from a native due-date delta: unit 0...4 (minute, hour, day,
+    /// week, month) and a signed count, negative before the due date, positive after it, and zero at due time.
+    static func fromDelta(unit: Int, count: Int) -> ReminderEarlyAlertRecord? {
+        let units = ["minute", "hour", "day", "week", "month"]
+        guard units.indices.contains(unit), count != .min else { return nil }
+        let name = units[unit]
+        let amount = abs(count)
+        guard amount != 0 else { return .init(unit: name, value: 0, label: "at due time") }
+        let label = "\(amount) \(name)\(amount == 1 ? "" : "s") \(count < 0 ? "before" : "after")"
+        return .init(unit: name, value: amount, label: label)
     }
 }
 

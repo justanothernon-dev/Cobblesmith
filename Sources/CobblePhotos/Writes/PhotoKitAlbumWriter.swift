@@ -5,14 +5,14 @@ import SmithCore
 import Photos
 
 // Album placeholder readback and membership diffs adapted from swift-photos-automation and Snapsift (MIT).
-extension PhotoKitWriteDriver {
-    static func fetchAlbums() throws -> [PhotoEngineAlbumRecord] {
+extension LivePhotosLibraryEngine {
+    public func fetchAlbums() throws -> [PhotoEngineAlbumRecord] {
         let collections = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
         return (0..<collections.count).map { albumRecord(collections.object(at: $0)) }
     }
 
     /// Members of the one Album with this local identifier, including hidden and burst Media Assets.
-    static func fetchAlbumMembers(localIdentifier: String) -> [String]? {
+    public func fetchAlbumMembers(albumID localIdentifier: String) -> [String]? {
         guard let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [localIdentifier],
                                                                   options: nil).firstObject else { return nil }
         let options = PHFetchOptions()
@@ -25,7 +25,7 @@ extension PhotoKitWriteDriver {
     }
 
     /// Identity, title, folder path and editability only: membership is fetched per Album.
-    private static func albumRecord(_ album: PHAssetCollection) -> PhotoEngineAlbumRecord {
+    private func albumRecord(_ album: PHAssetCollection) -> PhotoEngineAlbumRecord {
         var path: [String] = []
         var child: PHCollection = album
         while let folder = PHCollectionList.fetchCollectionListsContaining(child, options: nil).firstObject,
@@ -41,7 +41,7 @@ extension PhotoKitWriteDriver {
                                       localIdentifier: album.localIdentifier)
     }
 
-    static func collection(_ id: String, operation: PHCollectionEditOperation) throws -> PHAssetCollection {
+    func collection(_ id: String, operation: PHCollectionEditOperation) throws -> PHAssetCollection {
         guard let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject
         else { throw PhotosErrorTranslator.missing(id) }
         guard album.assetCollectionSubtype == .albumRegular, album.canPerform(operation) else {
@@ -50,7 +50,7 @@ extension PhotoKitWriteDriver {
         return album
     }
 
-    static func createUserAlbum(title: String) async throws -> PhotoEngineAlbumRecord {
+    public func createUserAlbum(title: String) async throws -> PhotoEngineAlbumRecord {
         let id = try await changes {
             PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: title)
                 .placeholderForCreatedAssetCollection.localIdentifier
@@ -60,15 +60,15 @@ extension PhotoKitWriteDriver {
         return albumRecord(album)
     }
 
-    static func addAssets(_ assetIDs: [String], toAlbumID albumID: String) async throws {
+    public func addAssets(_ assetIDs: [String], toAlbumID albumID: String) async throws {
         try await changeMembers(assetIDs, albumID: albumID, adding: true)
     }
 
-    static func removeAssets(_ assetIDs: [String], fromAlbumID albumID: String) async throws {
+    public func removeAssets(_ assetIDs: [String], fromAlbumID albumID: String) async throws {
         try await changeMembers(assetIDs, albumID: albumID, adding: false)
     }
 
-    private static func changeMembers(_ ids: [String], albumID: String, adding: Bool) async throws {
+    private func changeMembers(_ ids: [String], albumID: String, adding: Bool) async throws {
         let album = try collection(albumID, operation: adding ? .addContent : .removeContent)
         let assets = try PhotoKitAssetLookup.require(ids)
         try await changes { () throws(SmithError) in

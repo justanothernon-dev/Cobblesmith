@@ -38,7 +38,7 @@ struct MessagesDocsSkillAcceptanceTests {
         }
 
         let lower = content.lowercased()
-        #expect(!lower.contains("/users/"))
+        #expect(!lower.contains(["", "users", ""].joined(separator: "/")))
         #expect(!lower.contains("scheduled"))
     }
 

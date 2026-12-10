@@ -80,7 +80,7 @@ struct RemindersSQLiteReader {
         return snapshot
     }
 
-    private func loadObjects(_ content: Content, database: RemindersSQLiteDatabase) throws -> [RemindersSQLiteRow] {
+    private func loadObjects(_ content: Content, database: RemindersSQLiteDatabase) throws -> [SmithSQLiteRow] {
         var fields = ["Z_PK", "Z_ENT", "ZNAME", "ZCKIDENTIFIER"]
         if content == .reminders || content == .sharees {
             fields += RemindersSQLiteMetadata.objectFields
@@ -102,7 +102,7 @@ struct RemindersSQLiteReader {
     }
 
     func makeRecords(
-        _ rows: [RemindersSQLiteRow], containers: RemindersSQLiteContainers, metadata: RemindersSQLiteMetadata,
+        _ rows: [SmithSQLiteRow], containers: RemindersSQLiteContainers, metadata: RemindersSQLiteMetadata,
         included: Set<Int64>?
     ) -> [ReminderRecord] {
         if included?.isEmpty == true { return [] }
@@ -110,7 +110,7 @@ struct RemindersSQLiteReader {
         let lists = containers.listsByKey
         let memberships = containers.memberships()
         let selected = included.map { keys in rows.filter { $0.key.map(keys.contains) == true } } ?? rows
-        let byList = Dictionary(grouping: selected) { $0.integer("ZLIST") }
+        let byList = Dictionary(grouping: selected) { $0.int64("ZLIST") }
         return containers.listRows.flatMap { row -> [ReminderRecord] in
             guard let list = row.key.flatMap({ lists[$0] }) else { return [] }
             let order = row.json("ZREMINDERIDSMERGEABLEORDERING_V2_JSON", as: [String].self) ?? []
@@ -128,10 +128,10 @@ struct RemindersSQLiteReader {
     }
 
     private func candidateKeys(
-        for window: RemindersWindowEvaluator, reminders: [RemindersSQLiteRow], metadata: RemindersSQLiteMetadata
+        for window: RemindersWindowEvaluator, reminders: [SmithSQLiteRow], metadata: RemindersSQLiteMetadata
     ) -> Set<Int64> {
         let matching = Set(reminders.compactMap { row -> Int64? in
-            guard let key = row.key, let raw = row.number("ZDUEDATE") else { return nil }
+            guard let key = row.key, let raw = row.double("ZDUEDATE") else { return nil }
             let allDay = row.flag("ZALLDAY")
             let date = allDay ? dates.allDayDate(raw) : timedDueDate(raw, row: row, hasAbsoluteAlarm:
                 metadata.alarms(key, dates: dates).contains { $0.absoluteDate != nil })
@@ -143,9 +143,9 @@ struct RemindersSQLiteReader {
         return withOpenSubtasks(matching, reminders: reminders)
     }
 
-    private func withOpenSubtasks(_ parents: Set<Int64>, reminders: [RemindersSQLiteRow]) -> Set<Int64> {
+    private func withOpenSubtasks(_ parents: Set<Int64>, reminders: [SmithSQLiteRow]) -> Set<Int64> {
         let children = reminders.compactMap { row -> Int64? in
-            guard !row.flag("ZCOMPLETED"), let parent = row.integer("ZPARENTREMINDER"), parents.contains(parent)
+            guard !row.flag("ZCOMPLETED"), let parent = row.int64("ZPARENTREMINDER"), parents.contains(parent)
             else { return nil }
             return row.key
         }
@@ -153,23 +153,24 @@ struct RemindersSQLiteReader {
     }
 
     private func makeRecord(
-        _ row: RemindersSQLiteRow, list: ReminderListRecord, parents: [Int64: RemindersSQLiteRow],
+        _ row: SmithSQLiteRow, list: ReminderListRecord, parents: [Int64: SmithSQLiteRow],
         memberships: [String: ReminderSectionSummary], metadata: RemindersSQLiteMetadata
     ) -> ReminderRecord? {
         guard let uuid = row.uuid, let key = row.key else { return nil }
-        let parent = row.integer("ZPARENTREMINDER").flatMap { parents[$0] }
+        let parent = row.int64("ZPARENTREMINDER").flatMap { parents[$0] }
         let allDay = row.flag("ZALLDAY")
         let alarms = metadata.alarms(key, dates: dates)
         return ReminderRecord(
-            id: uuid, title: row.text("ZTITLE") ?? "", listId: list.id, listTitle: list.title,
+            id: uuid, title: row.string("ZTITLE") ?? "", listId: list.id, listTitle: list.title,
             account: list.account, section: memberships[uuid],
-            parentId: parent?.uuid, parentTitle: parent?.text("ZTITLE"),
-            completed: row.flag("ZCOMPLETED"), completionDate: dates.display(row.number("ZCOMPLETIONDATE")),
+            parentId: parent?.uuid, parentTitle: parent?.string("ZTITLE"),
+            completed: row.flag("ZCOMPLETED"), completionDate: dates.display(row.double("ZCOMPLETIONDATE")),
             dueDate: dueDate(row, allDay: allDay, alarms: alarms),
-            startDate: dates.display(row.number("ZSTARTDATE"), allDay: allDay), allDay: allDay,
-            priority: Self.priority(row.integer("ZPRIORITY")), flagged: row.flag("ZFLAGGED"),
-            urgent: row.flag("ZISURGENTSTATEENABLEDFORCURRENTUSER"), notes: row.text("ZNOTES"),
-            url: row.text("ZICSURL"), richLinks: metadata.links(key), tags: metadata.tags(key),
+            startDate: dates.display(row.double("ZSTARTDATE"), allDay: allDay), allDay: allDay,
+            priority: RemindersPriority.name(row.int64("ZPRIORITY")), flagged: row.flag("ZFLAGGED"),
+            urgent: row.flag("ZISURGENTSTATEENABLEDFORCURRENTUSER"),
+            notes: row.string("ZNOTES").flatMap { $0.isEmpty ? nil : $0 },
+            url: row.string("ZICSURL"), richLinks: metadata.links(key), tags: metadata.tags(key),
             earlyReminders: metadata.earlyAlerts(row),
             alarms: alarms, recurrence: metadata.recurrence(key, dates: dates),
             messagingHandles: metadata.messagingHandles(row), assignment: metadata.assignment(key),
@@ -177,8 +178,8 @@ struct RemindersSQLiteReader {
         )
     }
 
-    private func dueDate(_ row: RemindersSQLiteRow, allDay: Bool, alarms: [ReminderAlarmRecord]) -> String? {
-        guard let raw = row.number("ZDUEDATE") else { return nil }
+    private func dueDate(_ row: SmithSQLiteRow, allDay: Bool, alarms: [ReminderAlarmRecord]) -> String? {
+        guard let raw = row.double("ZDUEDATE") else { return nil }
         if allDay { return dates.display(raw, allDay: true) }
         return timedDueDate(raw, row: row, hasAbsoluteAlarm: alarms.contains { $0.absoluteDate != nil })
             .map(RemindersReadDates.timestamp)
@@ -186,25 +187,16 @@ struct RemindersSQLiteReader {
 
     // Floating timed values store wall-clock components in UTC, as observed by remctl (MIT).
     private func timedDueDate(
-        _ raw: Double, row: RemindersSQLiteRow, hasAbsoluteAlarm: @autoclosure () -> Bool
+        _ raw: Double, row: SmithSQLiteRow, hasAbsoluteAlarm: @autoclosure () -> Bool
     ) -> Date? {
         let date = RemindersReadDates.coreDataDate(raw)
-        let zone = row.text("ZTIMEZONE")
-        let display = row.number("ZDISPLAYDATEDATE")
+        let zone = row.string("ZTIMEZONE")
+        let display = row.double("ZDISPLAYDATEDATE")
         guard zone == "" || (display != nil && display != raw), let floating = dates.floatingDate(raw) else {
             return date
         }
         let matchesDisplay = display?.rounded() == floating.timeIntervalSinceReferenceDate.rounded()
         return zone == "" || (matchesDisplay && !hasAbsoluteAlarm()) ? floating : date
-    }
-
-    static func priority(_ value: Int64?) -> String? {
-        switch value ?? 0 {
-        case 1...4: "high"
-        case 5: "medium"
-        case 6...9: "low"
-        default: nil
-        }
     }
 
     static let relationshipColumns = ["ZREMINDER"] + (1...9).map { "ZREMINDER\($0)" }
@@ -217,8 +209,8 @@ struct RemindersSQLiteReader {
     ]
 }
 
-extension Array where Element == RemindersSQLiteRow {
-    func indexedByKey() -> [Int64: RemindersSQLiteRow] {
+extension Array where Element == SmithSQLiteRow {
+    func indexedByKey() -> [Int64: SmithSQLiteRow] {
         Dictionary(uniqueKeysWithValues: compactMap { row in row.key.map { ($0, row) } })
     }
 }

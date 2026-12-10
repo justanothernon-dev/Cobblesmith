@@ -27,8 +27,8 @@ static id CNSBRun(NSInteger *status, NSError **error, id (^operation)(CNSBApp *)
     @try {
         CNSBApp *app = (CNSBApp *)[SBApplication applicationWithBundleIdentifier:@"com.apple.Notes"];
         app.sendMode = kAENeverInteract | kAEDoNotPromptForUserConsent | kAEWaitReply;
-        app.timeout = 240;
-        delegate.deadline = NSProcessInfo.processInfo.systemUptime + 4.0;
+        app.timeout = 480;
+        delegate.deadline = NSProcessInfo.processInfo.systemUptime + 8.0;
         app.delegate = delegate;
         @try {
             if (app) result = operation(app);
@@ -64,7 +64,7 @@ static NSString *CNSBInsertedID(CNSBApp *app, id object) {
         delegate.failure = [NSError errorWithDomain:NSOSStatusErrorDomain code:errAETimeout userInfo:nil];
         return nil;
     }
-    app.timeout = MIN(240, remainingTicks);
+    app.timeout = MIN(480, remainingTicks);
     return [object id];
 }
 

@@ -4,7 +4,7 @@ import Foundation
 import SmithCore
 
 /// Reads the Note but drives Notes through the helper Shortcut, so it takes the `notes` Write Lane at the
-/// read rung and launches Notes itself instead of sending a write-rung warm-up request.
+/// read rung.
 struct NotesExportPDF: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "export-pdf", abstract: "Export a Note as a PDF.")
     @OptionGroup var options: CobbleOptions
@@ -14,11 +14,11 @@ struct NotesExportPDF: CobbleCommand {
     @Flag(help: "Replace an existing file.") var overwrite = false
     var route: CommandRoute {
         let context = NotesWriteContext(operation: "export-pdf", targetId: id)
-        return .notesLaneWrite(context, dryRun: false, warmsUp: false) { _, environment, host in
-            let resolved = try notesShortcutsBridge(host, environment, launchesNotes: true)
-            return try await renderPage(resolved.bridge.exportPDF(.init(
+        return .notesLaneWrite(context) { _, environment, host in
+            let resolved = try notesShortcutsBridge(host, environment)
+            return try await renderPage(resolved.bridge.exportPDF(
                 id: id, outputPath: WarmHostInvocation.resolvePath(out, host: resolved.host), overwrite: overwrite
-            )))
+            ))
         }
     }
 }

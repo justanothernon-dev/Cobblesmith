@@ -1,8 +1,8 @@
-import CobbleNotes
+@testable import CobbleNotes
 import Foundation
 import SmithCore
 import SmithTestSupport
-import Synchronization
+import os
 import Testing
 
 extension NotesWriteCoordinatorUnitTests {
@@ -26,10 +26,10 @@ extension NotesWriteCoordinatorUnitTests {
 final class WriteTestHarness {
     let rootURL: URL
     var store: SyntheticNotesSQLiteStore?
-    let launcher: MockNotesAppLauncher
     let bridge: MockNotesBridge
     let serviceConfig: NotesServiceConfiguration
     let coordinator: NotesWriteCoordinator
+    private let runningFlag = OSAllocatedUnfairLock(initialState: true)
 
     init(cleanQuitBeforeStart: Bool = false) throws {
         let shortId = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)
@@ -39,11 +39,10 @@ final class WriteTestHarness {
 
         let seeded = try Self.seedWriteStore(in: rootURL)
         let cfg = try Self.makeNotesConfig(in: rootURL)
-        let runningFlag = Mutex(!cleanQuitBeforeStart)
+        let runningFlag = self.runningFlag
+        runningFlag.withLock { $0 = !cleanQuitBeforeStart }
 
-        let mockLauncher = MockNotesAppLauncher()
-        let mockBridge = MockNotesBridge(rootURL: rootURL)
-        self.launcher = mockLauncher
+        let mockBridge = MockNotesBridge()
         self.bridge = mockBridge
 
         if cleanQuitBeforeStart {
@@ -65,20 +64,28 @@ final class WriteTestHarness {
         coordinator = NotesWriteCoordinator(
             serviceConfiguration: serviceConfig,
             bridge: mockBridge,
-            launcher: mockLauncher,
             readbackTimeoutMilliseconds: 80
         )
 
         if cleanQuitBeforeStart {
-            let targetRoot = rootURL
-            mockLauncher.onEnsureReady = { [weak self] in
-                runningFlag.withLock { $0 = true }
-                if let reopened = try? SyntheticNotesSQLiteStore.reopenExistingWAL(rootURL: targetRoot) {
-                    self?.store = reopened
-                    mockBridge.activeStore = reopened
-                }
+            mockBridge.onDispatch = { [weak self] in
+                guard let self, store == nil else { return }
+                try reopenStore()
             }
         }
+    }
+
+    func closeStore() {
+        store?.closeCleanlyCheckpointingWAL()
+        store = nil
+        runningFlag.withLock { $0 = false }
+    }
+
+    func reopenStore() throws {
+        let reopened = try SyntheticNotesSQLiteStore.reopenExistingWAL(rootURL: rootURL)
+        store = reopened
+        bridge.activeStore = reopened
+        runningFlag.withLock { $0 = true }
     }
 
     private static func makeGrantedEnv() -> FixtureSystemEnvironment {
@@ -143,9 +150,6 @@ final class WriteTestHarness {
         )
         try store.bindInsert(
             insertFolder, bindings: [13, NotesWriteCoordinatorUnitTests.dupPersonalFolderUUID, 0, "SharedName", 2]
-        )
-        try store.bindInsert(
-            insertFolder, bindings: [14, NotesWriteCoordinatorUnitTests.smokeFolderUUID, 0, "cobble-ci-smoke-orphan", 2]
         )
         try seedWriteNotes(in: store)
         return store

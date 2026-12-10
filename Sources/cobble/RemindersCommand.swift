@@ -16,7 +16,7 @@ struct RemindersCLI: ParsableCommand {
             ListCreate.self, ListUpdate.self, ListDelete.self, ListPin.self, ListUnpin.self,
             SectionCreate.self, SectionRename.self, SectionDelete.self, SectionReorder.self,
             GroupCreate.self, GroupUpdate.self, GroupReorder.self, GroupDelete.self,
-            SmartListCLI.self, TemplateCLI.self, Restore.self, ReapSmoke.self
+            SmartListCLI.self, TemplateCLI.self, Restore.self
         ]
     )
 }
@@ -31,12 +31,12 @@ extension CommandRoute {
         }
     }
 
-    /// A Reminders write: a dry run stays concurrent, a real write queues on the Reminders Write Lane.
+    /// A Reminders write, queued on the Reminders Write Lane.
     static func remindersWrite(
-        _ command: some CobbleCommand, dryRun: Bool,
+        _ command: some CobbleCommand,
         _ execute: @escaping (RemindersWriteService, WarmHostInvocation?) async throws -> RemindersWritePage
     ) -> CommandRoute {
-        .write(to: CobbleRemindersDomain.descriptor, dryRun: dryRun) { _, _, host in
+        .write(to: CobbleRemindersDomain.descriptor, dryRun: false) { _, _, host in
             try command.renderPage(await execute(RemindersCLI.writeService(host), host))
         }
     }

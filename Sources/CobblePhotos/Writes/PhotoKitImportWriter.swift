@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Chris Hall
-import CoreLocation
 import Foundation
 import SmithCore
 import Photos
 
 // Placeholder capture and paired resource creation adapted from swift-photos-automation (MIT).
-extension PhotoKitWriteDriver {
-    static func createAssets(units: [PhotoCreationUnitInput], targetAlbumID: String?) async throws -> [String] {
+extension LivePhotosLibraryEngine {
+    public func createAssets(units: [PhotoCreationUnitInput], targetAlbumID: String?) async throws -> [String] {
         let album = try targetAlbumID.map { try collection($0, operation: .addContent) }
         let captures = try units.map(ImportCapture.init)
         let ids = try await changes { () throws(SmithError) -> [String] in
@@ -43,10 +42,6 @@ private struct ImportCapture {
 
     func stage() -> PHObjectPlaceholder? {
         let request = PHAssetCreationRequest.forAsset()
-        if let date = unit.creationDate { request.creationDate = date }
-        if let coord = unit.location {
-            request.location = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
-        }
         for (resource, type) in zip(unit.resources, types) {
             let options = PHAssetResourceCreationOptions()
             options.originalFilename = resource.originalFilename

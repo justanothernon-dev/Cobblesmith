@@ -14,7 +14,7 @@ extension CobblePhotosSuite.PhotosRichReadReviewTests {
         )
         defer { sqlite3_close(database) }
         try body(library, database, PhotosService(
-            discoveryConfig: .init(homeDirectory: root, spotlightLibraryPaths: [])
+            discoveryConfig: .init(homeDirectory: root)
         ))
     }
 

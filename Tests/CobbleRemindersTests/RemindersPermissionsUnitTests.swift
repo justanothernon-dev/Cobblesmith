@@ -58,3 +58,19 @@ struct RemindersPermissionsUnitTests {
         } throws: { ($0 as? SmithError)?.code == "invalid_config" }
     }
 }
+
+extension RemindersPermissionsUnitTests {
+    @Test(arguments: [RemindersAccessStatus.notDetermined, .writeOnly, .restricted, .denied])
+    func writesAndDeletedRequireFullRemindersAccess(access: RemindersAccessStatus) async {
+        let store = FakeRemindersStore()
+        await reminderError("reminders_permission_required", .permissionOrGuardBlocked) {
+            _ = try await writeService(store, access: access).create(.init(title: "Permission check"))
+        }
+        #expect(store.mutations.isEmpty && store.operations.isEmpty)
+        let reads = RemindersReadService(permissions: { (.granted, access) }, deleted: {
+            Issue.record("Permission denial must precede the Recently Deleted closure")
+            return []
+        })
+        await reminderError("reminders_permission_required", .permissionOrGuardBlocked) { _ = try reads.deleted() }
+    }
+}

@@ -1,202 +1,206 @@
-import SmithTestSupport
-import CReminderKit
+@testable import CobbleReminders
 import Foundation
 import SmithCore
-import SmithIdentity
-import CobbleReminders
 import Testing
 
-@Suite("Reminders Private Writes, Uncertain Write, Clone-Delete, and Smart Lists Acceptance")
 struct RemindersPrivateWritesAcceptanceTests {
-    private static let fixedNow = ISO8601DateFormatter().date(from: "2026-12-01T14:20:00Z") ?? Date()
-    private static let utc = TimeZone(secondsFromGMT: 0) ?? .current
+    private typealias Store = FakeRemindersStore
 
-    @Test("Three-stage create returns Uncertain Write (exit 5, retrySafe: false) when Phase 2 fails after Phase 1")
-    func phase2FailureReturnsUncertainWriteWithZeroDuplicates() async throws {
-        let publicStore = FakePublicRemindersStore()
-        let privateStore = FakePrivateRemindersStore()
-        privateStore.failMutationError = SmithError(
-            code: "reminderkit_save_failed",
-            message: "Simulated REMSaveRequest commit failure",
-            exitCode: .runtimeOrUncertainFailure
+    @Test(arguments: [false, true])
+    func compoundCreateUsesOneMutationAndReturnsOneVerifiedReadback(allDay: Bool) async throws {
+        let store = Store()
+        let imageURL = try Self.fixturePNG()
+        defer { try? FileManager.default.removeItem(at: imageURL) }
+        let due = allDay ? "2026-12-04" : "2026-12-04T15:00:00Z"
+        let start = allDay ? "2026-12-03" : "2026-12-03T10:00:00Z"
+        let child = ReminderSubtaskDraft(title: "Print labels", due: "2026-12-04")
+        let links = ["https://intranet.local/doc", "http://localhost:3000", "obsidian://open?vault=x"]
+        let request = Self.compoundRequest(imageURL: imageURL, due: due, start: start, child: child, links: links)
+
+        let saved = ReminderRecord(
+            id: Store.created, title: "Prep supplies", listId: Store.studio, listTitle: "Studio Ops", account: "iCloud",
+            section: .init(id: "SEC-1", title: "Morning", listId: Store.studio),
+            dueDate: due, startDate: start, allDay: allDay, priority: "high", flagged: true, urgent: true,
+            notes: "Bring paper", richLinks: links, tags: ["ops"],
+            subtasks: [.init(id: Store.child, title: child.title)],
+            openSubtaskCount: 1, earlyReminders: [.init(unit: "hour", value: 1, label: "1 hour before")],
+            alarms: [
+                .init(kind: "absolute", absoluteDate: "2026-12-04T14:00:00Z"),
+                .init(kind: "relative", relativeOffsetSeconds: -900),
+                .init(kind: "location", locationTitle: "Depot", latitude: 40.75, longitude: -73.98,
+                      radiusMeters: 125.5, proximity: "arriving")
+            ],
+            recurrence: .init(frequency: "weekly", count: request.recurrenceCount, endDate: request.recurrenceUntil),
+            messagingHandles: ["+14155550199"],
+            attachments: [.init(kind: "image", uti: "public.png", width: 1, height: 1)]
         )
-        let service = Self.makeService(publicStore: publicStore, privateStore: privateStore)
-
-        let output = try await service.create(ReminderCreateRequest(
-            title: "Compound task", list: "Studio Ops", notes: "Human note only",
-            due: "2026-12-04", flagged: true, urls: ["https://example.com/brief"], tags: ["launch"]
-        ))
-
-        #expect(publicStore.createdCount == 1)
-        #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
-        let receipt = output.results.first
-        #expect(receipt?.status == "uncertain" && receipt?.retrySafe == false)
-        #expect(receipt?.id?.count == 36)
-        #expect(receipt?.committedFields.contains("title") == true && receipt?.failedFields?.isEmpty == false)
-        #expect(receipt?.nextCommand?.contains("reminders update") == true)
-
-        let json = try #require(String(data: try SmithRenderer.renderList(output).stdout, encoding: .utf8))
-        #expect(json.contains("\"retrySafe\":false"))
+        store.readback = saved
+        let output = try await writeService(store).create(request)
+        let receipt = try #require(output.results.first)
+        #expect(output.results.count == 1 && receipt.status == "verified" && receipt.id == Store.created)
+        #expect(receipt.listTitle == "Studio Ops" && receipt.account == "iCloud" && receipt.reminder == saved)
+        #expect(store.mutations.count == 1)
+        let spec = try #require(store.mutations.first)
+        #expect(spec.reminderId == nil && spec.listId == Store.studio && spec.title == saved.title)
+        #expect(spec.notes == "Bring paper" && spec.priority == "high")
+        #expect(spec.due?.formatted == due && spec.start?.formatted == start && spec.due?.isAllDay == allDay)
+        #expect(spec.replaceDateAlarms == saved.alarms.map { Array($0.prefix(2)) })
+        #expect(spec.replaceLocationAlarm == saved.alarms?.last)
+        #expect(spec.recurrence == saved.recurrence && spec.earlyReminder == "1h")
+        #expect(spec.flagged == true && spec.urgent == true && spec.addTags == ["ops"] && spec.sectionId == "SEC-1")
+        #expect(spec.messagingPhones == ["+14155550199"] && spec.addURLs == links)
+        #expect(spec.images.map(\.uti) == ["public.png"] && spec.images.map(\.width) == [1])
+        #expect(spec.subtasks == [child] && spec.childDueComponents.first.flatMap { $0 }?.day == 4)
+        let native = spec.crk
+        #expect(native.images?.count == 1 && native.subtasksToCreate?.count == 1)
+        #expect(native.targetSectionUUID == "SEC-1" && native.earlyReminderToken == "1h")
     }
 
-    @Test("URL validator accepts public web and safe app links without mutating notes, blocking file/js/private IPs")
-    func richURLValidationAndCleanNotesInvariant() async throws {
-        #expect(try ReminderURLValidator.validate("https://example.com/doc") == "https://example.com/doc")
-        #expect(try ReminderURLValidator.validate("obsidian://open?vault=Notes") == "obsidian://open?vault=Notes")
-        #expect(try ReminderURLValidator.validate("applenotes://note/123") == "applenotes://note/123")
-        let msgLink = "message://%3Cabc@example.com%3E"
-        #expect(try ReminderURLValidator.validate(msgLink) == msgLink)
-
-        let blocked = [
-            "file:///etc/passwd", "javascript:alert(1)", "data:text/html,hi",
-            "http://localhost:8080/admin", "http://127.0.0.1/secret", "http://192.168.1.10/router"
-        ]
-        for bad in blocked {
-            do {
-                _ = try ReminderURLValidator.validate(bad)
-                Issue.record("Expected blocked URL '\(bad)' to fail validation")
-            } catch let error as SmithError {
-                #expect(error.exitCode == .usageError)
-            }
-        }
-
-        let service = Self.makeService(
-            publicStore: FakePublicRemindersStore(), privateStore: FakePrivateRemindersStore()
-        )
-        let created = try await service.create(ReminderCreateRequest(
-            title: "Link card task", list: "Studio Ops", notes: "Keep clean",
-            urls: ["obsidian://open?vault=Studio"], tags: ["ops"]
-        ))
-        #expect(created.resolvedExitCode == .success)
-        #expect(created.results.first?.reminder?.notes == "Keep clean")
-        #expect(created.results.first?.reminder?.richLinks == ["obsidian://open?vault=Studio"])
-    }
-
-    @Test("1-level Subtask guard, urgent capability gating, Early Reminder due requirement, and Contact Resolution")
-    func subtaskDepthGuardUrgentGatingEarlyReminderAndMessagingContact() async throws {
-        let publicStore = FakePublicRemindersStore()
-        let privateStore = FakePrivateRemindersStore()
-        privateStore.missingUrgentCapability = true
-        let contacts = FixtureContactStore(cards: [
-            ContactCard(
-                id: "C-1", displayName: "Jordan Lee",
-                phoneHandles: ["+14155550199"], emailHandles: ["jordan@example.com"]
+    @Test(arguments: [Store.task, Store.parent, Store.child])
+    func sameAccountMoveKeepsIDsInOneMutation(id: String) async throws {
+        let store = Store()
+        let open = ReminderSubtaskSummary(id: Store.child, title: "Child step")
+        let done = ReminderSubtaskSummary(id: Store.twin, title: "Checked", completed: true)
+        let children = id == Store.parent ? [open, done] : []
+        if id == Store.parent {
+            store.items[id] = .init(id: id, title: "Parent task", listId: Store.studio, listTitle: "Studio Ops",
+                                    subtasks: children, openSubtaskCount: 1)
+            store.items[done.id] = .init(
+                id: done.id, title: done.title, listId: Store.studio, listTitle: "Studio Ops",
+                parentId: id, completed: true
             )
+        }
+        let before = try #require(store.items[id])
+        let section = id == Store.parent ? "Morning" : nil
+        let destination = FakeRemindersStore.errands
+        store.readback = .init(
+            id: id, title: "Moved", listId: destination, listTitle: "Errands", account: "iCloud",
+            section: section.map { .init(id: "SEC-1", title: $0, listId: destination) }, subtasks: children
+        )
+        let result = try await writeService(store).move(.init(
+            targetId: id, toList: "Errands", toAccount: "ICLOUD", toSection: section
+        ))
+        let record = try #require(result.results.first?.reminder)
+        #expect(record.id == id && record.listId == destination && record.parentId == nil)
+        #expect(record.subtasks ?? [] == before.subtasks ?? [])
+        if id == Store.child { #expect(before.parentId == Store.parent) }
+        #expect(record.section?.id == (section == nil ? nil : "SEC-1"))
+        #expect(store.mutations.count == 1)
+        let spec = try #require(store.mutations.first)
+        #expect(spec.reminderId == id && spec.listId == Store.studio && spec.reparentToListId == destination)
+        #expect(spec.sectionId == record.section?.id)
+    }
+
+    @Test(arguments: [false, true])
+    func sharedMoveHonorsAccountCapability(supported: Bool) async throws {
+        let store = Store(supportsMoveAcrossSharedLists: supported)
+        let service = writeService(store)
+        let request = ReminderMoveRequest(targetId: Store.task, toList: "Shared Crew")
+        if supported {
+            let moved = try await service.move(request)
+            #expect(moved.results.first?.id == Store.task && moved.results.first?.listId == Store.shared)
+            #expect(store.mutations.map(\.reparentToListId) == [Store.shared])
+        } else {
+            await reminderError("shared_list_move_unsupported", .usageError) { _ = try await service.move(request) }
+            #expect(store.mutations.isEmpty)
+        }
+    }
+
+    @Test func crossAccountMoveFailsBeforeCommit() async {
+        let store = Store(supportsMoveAcrossSharedLists: true)
+        await reminderError("cross_account_move_unsupported", .usageError) {
+            _ = try await writeService(store).move(.init(targetId: Store.task, toList: "Local Scratch"))
+        }
+        #expect(store.mutations.isEmpty)
+    }
+
+    @Test func emptyChildListStillRequiresForceWhenDeletingGroupAndLists() async throws {
+        let store = Store()
+        store.items.removeAll()
+        let service = writeService(store)
+        await reminderError("force_required", .permissionOrGuardBlocked) {
+            _ = try await service.deleteGroup(target: "Work", deleteLists: true)
+        }
+        #expect(store.operations.isEmpty)
+        let deleted = try await service.deleteGroup(target: "Work", deleteLists: true, force: true)
+        #expect(deleted.results.first?.id == "GRP-1" && deleted.results.first?.deleted == true)
+        #expect(store.operations == ["delete-group:GRP-1:true"])
+        #expect(store.storedLists.contains { $0.id == Store.errands } == false)
+    }
+
+    @Test func groupCRUDReturnsVerifiedOrderAndCanKeepTheChildLists() async throws {
+        let store = Store()
+        let service = writeService(store)
+        let created = try await service.createGroup(title: "Release prep", account: "ICLOUD", lists: [
+            "Studio Ops", "Errands"
         ])
-        let service = Self.makeService(
-            publicStore: publicStore, privateStore: privateStore, resolver: ContactResolver(store: contacts)
+        #expect(created.results.first?.orderedIds == [Store.studio, Store.errands])
+        let changed = try await service.updateGroup(
+            target: "Release prep", newTitle: "Operations", orderedLists: ["Errands", "Studio Ops"]
         )
+        #expect(changed.results.first?.title == "Operations")
+        #expect(changed.results.first?.orderedIds == [Store.errands, Store.studio])
+        let deleted = try await service.deleteGroup(target: "Operations")
+        #expect(deleted.results.first?.id == "GRP-NEW" && deleted.results.first?.deleted == true)
+        #expect(store.operations.filter { $0.contains("group") } == [
+            "create-group", "update-group:GRP-NEW", "delete-group:GRP-NEW:false"
+        ])
+        #expect(store.storedLists.count == 4 && store.storedGroups.map(\.id) == ["GRP-1"])
+    }
 
-        await #expect(throws: SmithError.self) {
-            _ = try await service.create(ReminderCreateRequest(
-                title: "Grandchild subtask", list: "Studio Ops", parentId: "BBBBBBBB-0000-4000-8000-000000000021"
-            ))
-        }
-        #expect(publicStore.createdCount == 0)
+    @Test func smartListAndTemplateWritesStillWork() async throws {
+        let store = Store()
+        let service = writeService(store)
+        let smart = try await service.createSmartList(title: "Radar", filter: .init(flagged: true))
+        #expect(smart.results.first?.id == "SL-NEW")
+        let filter = store.storedSmartListFilterData
+        let renamed = try await service.updateSmartList(target: "SL-1", newTitle: "Renamed Radar")
+        #expect(renamed.results.first?.title == "Renamed Radar" && store.lastUpdatedSmartListFilterData == nil)
+        #expect(store.storedSmartListFilterData == filter)
+        _ = try await service.setSmartListPinned(target: "SL-1", pinned: true)
+        _ = try await service.deleteSmartList(target: "SL-1")
+        let template = try await service.createTemplate(title: "Release", fromList: "Studio Ops", account: "ICLOUD")
+        #expect(template.results.first?.id == "TPL-NEW")
+        let applied = try await service.applyTemplate(target: "Release Checklist", newListTitle: "Next Release")
+        #expect(applied.results.first?.id == "LIST-FROM-TPL" && applied.results.first?.title == "Next Release")
+        _ = try await service.deleteTemplate(target: "TPL-1")
+        #expect(store.operations.suffix(1) == ["delete-template:TPL-1"])
+        #expect(store.operations.contains("pin-smart-list:SL-1:true"))
+        #expect(store.operations.contains("delete-smart-list:SL-1"))
+    }
 
-        let nonUrgent = try await service.update(ReminderUpdateRequest(
-            targetId: "AAAAAAAA-0000-4000-8000-000000000010", flagged: true, messagingContact: "Jordan Lee"
+    private static func compoundRequest(
+        imageURL: URL, due: String, start: String, child: ReminderSubtaskDraft, links: [String]
+    ) -> ReminderCreateRequest {
+        var request = ReminderCreateRequest(title: "Prep supplies")
+        request.list = "Studio Ops"
+        request.notes = "Bring paper"
+        request.due = due
+        request.start = start
+        request.priority = "high"
+        request.alarms = ["2026-12-04T14:00:00Z", "-15m"]
+        request.location = .init(title: "Depot", latitude: 40.75, longitude: -73.98, radiusMeters: 125.5)
+        request.recurrence = "weekly"
+        request.recurrenceCount = due.hasSuffix("Z") ? 4 : nil
+        request.recurrenceUntil = due.hasSuffix("Z") ? nil : "2027-01-01"
+        request.earlyReminder = "1h"
+        request.flagged = true
+        request.urgent = true
+        request.tags = ["ops"]
+        request.section = "Morning"
+        request.messagingContact = "+14155550199"
+        request.urls = links
+        request.imagePaths = [imageURL.path]
+        request.subtasks = [child]
+        return request
+    }
+
+    private static func fixturePNG() throws -> URL {
+        let image = try #require(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uoAAAAASUVORK5CYII="
         ))
-        #expect(nonUrgent.resolvedExitCode == .success && privateStore.lastPlan?.messagingPhones == ["+14155550199"])
-
-        do {
-            _ = try await service.update(
-                ReminderUpdateRequest(targetId: "AAAAAAAA-0000-4000-8000-000000000010", urgent: true)
-            )
-            Issue.record("Expected --urgent to fail preflight when urgent capability is absent")
-        } catch let error as SmithError {
-            #expect(error.code == "capability_unavailable")
-        }
-
-        await #expect(throws: SmithError.self) {
-            _ = try await service.create(
-                ReminderCreateRequest(title: "Early without due", list: "Studio Ops", earlyReminder: "1d")
-            )
-        }
-    }
-
-    @Test("Cross-list move guards, automatic unshared subtask clone_delete, and Smart List filter preservation")
-    func crossListMoveCloneDeleteAndSmartListFilterPreservation() async throws {
-        let publicStore = FakePublicRemindersStore()
-        let privateStore = FakePrivateRemindersStore()
-        let service = Self.makeService(publicStore: publicStore, privateStore: privateStore)
-
-        do {
-            _ = try await service.move(
-                ReminderMoveRequest(targetId: "AAAAAAAA-0000-4000-8000-000000000010", toList: "Local Scratch")
-            )
-            Issue.record("Expected cross_account_move_unsupported")
-        } catch let error as SmithError {
-            #expect(error.code == "cross_account_move_unsupported")
-        }
-
-        await #expect(throws: SmithError.self) {
-            _ = try await service.move(ReminderMoveRequest(
-                targetId: "AAAAAAAA-0000-4000-8000-000000000010", toList: "Shared Crew", allowCopy: false
-            ))
-        }
-
-        let cloned = try await service.move(
-            ReminderMoveRequest(targetId: "AAAAAAAA-0000-4000-8000-000000000020", toList: "Errands")
-        )
-        #expect(cloned.resolvedExitCode == .success && cloned.results.first?.moveMethod == "clone_delete")
-        #expect(cloned.results.first?.previousId == "AAAAAAAA-0000-4000-8000-000000000020")
-        #expect(cloned.results.first?.id == "DDDDDDDD-0000-4000-8000-000000000099")
-
-        publicStore.items["AAAAAAAA-0000-4000-8000-000000000020"] = ReminderRecord(
-            id: "AAAAAAAA-0000-4000-8000-000000000020", title: "Parent 2",
-            listId: "11111111-1111-4111-8111-111111111111", listTitle: "Studio Ops", account: "iCloud",
-            subtasks: [ReminderSubtaskSummary(id: "BBBBBBBB-0000-4000-8000-000000000021", title: "Child")],
-            openSubtaskCount: 1
-        )
-        publicStore.failDeleteId = "AAAAAAAA-0000-4000-8000-000000000020"
-        let uncertain = try await service.move(
-            ReminderMoveRequest(targetId: "AAAAAAAA-0000-4000-8000-000000000020", toList: "Errands")
-        )
-        #expect(uncertain.resolvedExitCode == .runtimeOrUncertainFailure && uncertain.results.first?.retrySafe == false)
-        #expect(uncertain.results.first?.previousId == "AAAAAAAA-0000-4000-8000-000000000020")
-        #expect(uncertain.results.first?.id == "DDDDDDDD-0000-4000-8000-000000000099")
-
-        #expect(throws: SmithError.self) {
-            _ = try SmartListFilterCodec.encode(ReminderSmartListFilterInput(includeLists: ["A", "B"]))
-        }
-        #expect(throws: SmithError.self) {
-            _ = try SmartListFilterCodec.encode(ReminderSmartListFilterInput(excludeLists: ["Archive"]))
-        }
-        let renamedSL = try await service.updateSmartList(target: "SL-1", newTitle: "Renamed Radar", filter: nil)
-        #expect(renamedSL.resolvedExitCode == .success && privateStore.lastUpdatedSmartListFilterData == nil)
-    }
-
-    @Test("Restoring a deleted Reminder into a different account fails with cross_account_restore_unsupported")
-    func crossAccountDeletedReminderRestoreFails() async throws {
-        let publicStore = FakePublicRemindersStore()
-        let privateStore = SplitIdentityPrivateStore()
-        let deletedId = "99999999-9999-4999-8999-999999999999"
-        privateStore.trash = [
-            DeletedReminderRecord(id: deletedId, title: "Archived iCloud Task", listTitle: "Studio Ops",
-                                  account: "iCloud")
-        ]
-        let service = RemindersWriteService(
-            publicStore: publicStore, privateStore: privateStore, geocoder: FakeGeocoder(),
-            timeZone: Self.utc, now: { Self.fixedNow }
-        )
-        do {
-            _ = try await service.restore(id: deletedId, toList: "Local Scratch", account: "On My Mac")
-            Issue.record("Expected cross_account_restore_unsupported")
-        } catch let error as SmithError {
-            #expect(error.code == "cross_account_restore_unsupported")
-            #expect(error.exitCode == .usageError)
-        }
-    }
-
-    private static func makeService(
-        publicStore: FakePublicRemindersStore,
-        privateStore: FakePrivateRemindersStore,
-        resolver: ContactResolver? = nil
-    ) -> RemindersWriteService {
-        RemindersWriteService(
-            publicStore: publicStore, privateStore: privateStore, geocoder: FakeGeocoder(),
-            contactResolver: resolver, timeZone: utc, now: { fixedNow }
-        )
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        try image.write(to: url)
+        return url
     }
 }

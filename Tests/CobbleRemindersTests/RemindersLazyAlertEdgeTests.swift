@@ -1,110 +1,54 @@
-import CReminderKit
+@testable import CobbleReminders
 import Foundation
-import CobbleReminders
+import SQLite3
+import SmithCore
 import Testing
 
-@Suite("Persisted Early Reminders on fresh ReminderKit records")
 struct RemindersLazyAlertEdgeTests {
-    @Test func fetchesPersistedDayOffsetOnlyWhenUnfetched() throws {
-        _ = RemindersRuntimeBridge.probeHealth()
-        let store = AlertStoreFixture()
-        let cold = AlertReminderFixture()
-        let warm = AlertReminderFixture()
-        warm.storage.hasUnfetchedDueDateDeltaAlerts = false
-        warm.storage.fetchedDueDateDeltaAlerts = [DayAlertFixture()]
-        store.loaded = warm
+    @Test func signedDeltasHaveIdenticalJSONOnSQLiteReadsAndWriteReceipts() async throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        try seedSignedDeltas(fixture)
+        let output = try RemindersReadService(
+            storesDirectory: fixture.storesDir, timeZone: .gmt, permissions: { (.granted, .denied) }
+        ).get(id: "AAAAAAAA-0000-4000-8000-000000000003")
+        let read = try #require(output.results.first)
 
-        let deltas = try CRKReminderBridge.earlyReminderDeltas(for: cold, in: store)
-        #expect(deltas == [["unit": 2, "count": -1]])
-        #expect(store.fetchedIDs == [cold.remObjectID] && store.includedAlerts)
-        #expect(try CRKReminderBridge.earlyReminderDeltas(for: warm, in: store) == deltas)
-        #expect(store.fetchedIDs.count == 1)
+        let native = makeNativeReminder()
+        native.setValue([["unit": 1, "count": -1], ["unit": 0, "count": 15], ["unit": 0, "count": 0]],
+                        forKey: "earlyReminderDeltas")
+        native.setValue(DateComponents(
+            timeZone: TimeZone(secondsFromGMT: -18_000), year: 2026, month: 12, day: 1, hour: 9, minute: 45
+        ) as NSDateComponents, forKey: "dueDateComponents")
+        let store = FakeRemindersStore()
+        store.readback = native.record(listTitle: "Studio Ops", account: "iCloud", parentTitle: nil)
+        let write = try await writeService(store).update(.init(
+            targetId: FakeRemindersStore.task, newTitle: "Fixture task"
+        ))
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let expected = [
+            ReminderEarlyAlertRecord(unit: "hour", value: 1, label: "1 hour before"),
+            .init(unit: "minute", value: 15, label: "15 minutes after"),
+            .init(unit: "minute", value: 0, label: "at due time")
+        ]
+        let receipt = try #require(write.results.first)
+        #expect(try encoder.encode(read.earlyReminders) == encoder.encode(expected))
+        #expect(try encoder.encode(receipt.reminder?.earlyReminders) == encoder.encode(expected))
+        #expect(read.dueDate == "2026-12-01T14:45:00Z" && receipt.due == read.dueDate)
     }
 
-    @Test func privateCreateUsesTheObjectIDOnTheSavedPublicRecord() async throws {
-        let identity = SavedReminderFixture()
-        let native = try CRKReminderBridge.nativeUUID(ofSavedEventKitReminder: identity)
-        #expect(native == identity.backingObject.remObjectID.uuid.uuidString)
-        #expect(throws: (any Error).self) {
-            try CRKReminderBridge.nativeUUID(ofSavedEventKitReminder: NSObject())
-        }
-        let privateStore = SplitIdentityPrivateStore()
-        privateStore.failIdentityReadback = true
-        let publicStore = UnverifiedUpdatePublicStore(base: FakePublicRemindersStore(), createdNativeId: native)
-        let service = RemindersWriteService(publicStore: publicStore, privateStore: privateStore)
-        let output = try await service.create(.init(title: "Created", list: "Errands", flagged: false))
-        #expect(output.results.first?.status == "verified" && output.results.first?.id == native)
-        #expect(privateStore.lastPlan?.reminderId == native)
+    private func seedSignedDeltas(_ fixture: RemindersSQLiteFixtureBuilder.FixturePaths) throws {
+        let url = fixture.storesDir.appendingPathComponent("Data-account1.sqlite")
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        try #require(sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
+        RemindersSQLiteFixtureBuilder.exec(try #require(database), """
+            UPDATE ZREMCDREMINDER SET ZDUEDATEDELTAALERTSDATA = CAST(
+              '{"dueDateDeltaAlerts":[{"dueDateDeltaUnit":1,"dueDateDeltaCount":-1},
+              {"dueDateDeltaUnit":0,"dueDateDeltaCount":15},{"dueDateDeltaUnit":0,"dueDateDeltaCount":0}]}' AS BLOB)
+            WHERE Z_PK = 103
+            """)
     }
-
-    @Test func verifiedCreateWithoutBackingRetainsPublicEvidence() async throws {
-        let privateStore = SplitIdentityPrivateStore()
-        let publicStore = UnverifiedUpdatePublicStore(base: FakePublicRemindersStore(), missingBacking: true)
-        let service = RemindersWriteService(publicStore: publicStore, privateStore: privateStore)
-        let output = try await service.create(.init(title: "Created", list: "Errands", flagged: true))
-        let receipt = try #require(output.results.first)
-        #expect(receipt.status == "uncertain" && receipt.retrySafe == false && receipt.id == nil)
-        #expect(receipt.committedFields.contains("title") && receipt.failedFields == ["flagged"])
-        #expect(receipt.nextCommand == "cobble reminders lists" && privateStore.lastPlan == nil)
-    }
-
-    @Test func unreadableOrStillUnfetchedAlertsCannotVerifyAnEmptySet() {
-        _ = RemindersRuntimeBridge.probeHealth()
-        let store = AlertStoreFixture()
-        let cold = AlertReminderFixture()
-        #expect(throws: (any Error).self) { try CRKReminderBridge.earlyReminderDeltas(for: cold, in: store) }
-        store.loaded = cold
-        #expect(throws: (any Error).self) { try CRKReminderBridge.earlyReminderDeltas(for: cold, in: store) }
-    }
-}
-
-private final class AlertReminderFixture: NSObject {
-    @objc let remObjectID: NSString = "fixture-reminder"
-    @objc let storage = AlertStorageFixture()
-    @objc let dueDateDeltaAlertContext = AlertContextFixture()
-}
-
-private final class AlertStorageFixture: NSObject {
-    @objc var hasUnfetchedDueDateDeltaAlerts = true
-    @objc var fetchedDueDateDeltaAlerts: [DayAlertFixture]?
-}
-
-private final class AlertContextFixture: NSObject {
-    @objc let dueDateDeltaAlerts: [DayAlertFixture]? = nil
-    @objc let fetchedCurrentDueDateDeltaAlert: DayAlertFixture? = nil
-}
-
-private final class DayAlertFixture: NSObject {
-    @objc let dueDateDelta = DayIntervalFixture()
-}
-
-private final class DayIntervalFixture: NSObject {
-    @objc let unit = 2
-    @objc let count = -1
-}
-
-private final class AlertStoreFixture: NSObject {
-    var loaded: AlertReminderFixture?
-    var fetchedIDs: [NSString] = []
-    var includedAlerts = false
-
-    @objc(fetchReminderWithObjectID:fetchOptions:error:)
-    func fetch(_ id: NSString, options: NSObject) throws -> AlertReminderFixture {
-        fetchedIDs.append(id)
-        includedAlerts = options.value(forKey: "includeDueDateDeltaAlerts") as? Bool == true
-        guard let loaded else { throw NSError(domain: "Fixture", code: 1) }
-        return loaded
-    }
-}
-
-private final class SavedReminderFixture: NSObject {
-    @objc let backingObject = SavedReminderBacking()
-}
-
-private final class SavedReminderBacking: NSObject {
-    @objc let remObjectID = SavedReminderObjectID()
-}
-
-private final class SavedReminderObjectID: NSObject {
-    @objc let uuid = NSUUID()
 }

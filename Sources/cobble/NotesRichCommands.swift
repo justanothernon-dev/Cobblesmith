@@ -3,19 +3,14 @@ import CobbleNotes
 import Foundation
 import SmithCore
 
-extension NotesChecklistStateChange: ExpressibleByArgument {}
-
-/// The helper Shortcut bridge for one request. `launchesNotes` is for commands that skip the caller's
-/// separate warm-up request.
+/// The helper Shortcut bridge for one request.
 func notesShortcutsBridge(
-    _ host: WarmHostInvocation?, _ environment: any SystemEnvironment, launchesNotes: Bool = false
+    _ host: WarmHostInvocation?, _ environment: any SystemEnvironment
 ) throws -> (bridge: NotesShortcutsBridge, host: WarmHostInvocation) {
     let descriptor = CobbleNotesDomain.descriptor
     guard let host else { throw SmithError.directNotAllowed(domainId: descriptor.id) }
     let bridge = NotesShortcutsBridge(
-        serviceConfiguration: .init(config: host.context.config, environment: environment),
-        launcher: LiveNotesAppLauncher(launchIfNeeded: launchesNotes),
-        executor: host.service(NotesSerialExecutor.self, of: descriptor) ?? NotesSerialExecutor()
+        serviceConfiguration: .init(config: host.context.config, environment: environment)
     )
     return (bridge, host)
 }
@@ -23,11 +18,11 @@ func notesShortcutsBridge(
 extension CommandRoute {
     /// A change made through the opt-in helper Shortcut, serialized on the `notes` Write Lane.
     static func notesRich(
-        _ context: NotesWriteContext, dryRun: Bool,
+        _ context: NotesWriteContext,
         forwarded: @escaping (CallerHandoff) throws -> [String] = { $0.arguments },
         execute: @escaping (NotesShortcutsBridge, WarmHostInvocation) async throws -> PermissionHostOneShotResult
     ) -> CommandRoute {
-        notesLaneWrite(context, dryRun: dryRun, forwarded: forwarded) { _, environment, host in
+        notesLaneWrite(context, forwarded: forwarded) { _, environment, host in
             let resolved = try notesShortcutsBridge(host, environment)
             return try await execute(resolved.bridge, resolved.host)
         }
@@ -63,18 +58,17 @@ struct NotesAppend: CobbleCommand {
     @Option(help: "Append under this Note Section heading.") var section: String?
     @Flag(help: "Insert at the start instead of the end.") var prepend = false
     @Option(help: "Expected Note revision.") var ifRevision: String?
-    @Flag(help: "Preview this write.") var dryRun = false
 
     func validate() throws {
         guard (text == nil) != (file == nil) else { throw ValidationError("Pass exactly one of --text or --file.") }
     }
 
     var route: CommandRoute {
-        .notesRich(.init(operation: "append", targetId: id), dryRun: dryRun, forwarded: forwarded) { bridge, _ in
-            try await renderPage(bridge.append(.init(
+        .notesRich(.init(operation: "append", targetId: id), forwarded: forwarded) { bridge, _ in
+            try await renderPage(bridge.append(
                 id: id, text: requireInline(text), markdown: markdown, section: section, prepend: prepend,
-                ifRevision: ifRevision, dryRun: dryRun
-            )))
+                ifRevision: ifRevision
+            ))
         }
     }
 
@@ -85,7 +79,6 @@ struct NotesAppend: CobbleCommand {
         if let section { fixed.append("--section=" + section) }
         if prepend { fixed.append("--prepend") }
         if let ifRevision { fixed.append("--if-revision=" + ifRevision) }
-        if dryRun { fixed.append("--dry-run") }
         return try forwardingFile(file, as: "--text", after: fixed, call)
     }
 }
@@ -94,13 +87,11 @@ struct NotesAppend: CobbleCommand {
 struct NotesPinOptions: ParsableArguments {
     @Argument(help: "Note identifier.") var id: String
     @Option(help: "Expected Note revision.") var ifRevision: String?
-    @Flag(help: "Preview this write.") var dryRun = false
 
     func route(pinned: Bool) -> CommandRoute {
-        let request = NotesPinRequest(id: id, pinned: pinned, ifRevision: ifRevision, dryRun: dryRun)
         let context = NotesWriteContext(operation: pinned ? "pin" : "unpin", targetId: id)
-        return .notesRich(context, dryRun: dryRun) { bridge, _ in
-            try await SmithRenderer.renderList(bridge.setPinned(request))
+        return .notesRich(context) { bridge, _ in
+            try await SmithRenderer.renderList(bridge.setPinned(id: id, pinned: pinned, ifRevision: ifRevision))
         }
     }
 }
@@ -130,7 +121,6 @@ struct NotesAttach: CobbleCommand {
     @Option(help: .hidden) var fileName: String?
     @Option(help: .hidden) var fileBase64: String?
     @Option(help: "Expected Note revision.") var ifRevision: String?
-    @Flag(help: "Preview this write.") var dryRun = false
 
     func validate() throws {
         let hasInline = fileName != nil && fileBase64 != nil
@@ -140,16 +130,16 @@ struct NotesAttach: CobbleCommand {
     }
 
     var route: CommandRoute {
-        .notesRich(.init(operation: "attach", targetId: id), dryRun: dryRun, forwarded: forwarded) { bridge, _ in
+        .notesRich(.init(operation: "attach", targetId: id), forwarded: forwarded) { bridge, _ in
             guard file == nil, let fileName, let fileBase64, let data = Data(base64Encoded: fileBase64) else {
                 throw SmithError(
                     code: "invalid_attachment_source", message: "The caller must read attachment files.",
                     exitCode: .usageError
                 )
             }
-            return try await renderPage(bridge.attach(.init(
-                id: id, fileName: fileName, fileData: data, ifRevision: ifRevision, dryRun: dryRun
-            )))
+            return try await renderPage(bridge.attach(
+                id: id, fileData: data, filename: fileName, ifRevision: ifRevision
+            ))
         }
     }
 
@@ -163,14 +153,13 @@ struct NotesAttach: CobbleCommand {
         args.append("--file-name=" + URL(fileURLWithPath: path).lastPathComponent)
         args.append("--file-base64=" + data.base64EncodedString())
         if let ifRevision { args.append("--if-revision=" + ifRevision) }
-        if dryRun { args.append("--dry-run") }
         return args
     }
 
     private static func readCallerRegularFile(at path: String) throws -> Data {
         do {
             return try SmithPathSafety.readRegularFileNoFollow(
-                at: path, maxBytes: Int64(NotesAttachRequest.maxInlineBytes)
+                at: path, maxBytes: Int64(NotesShortcutsBridge.maxInlineAttachmentBytes)
             )
         } catch .symlink, .notRegularFile {
             throw SmithError(code: "invalid_attachment_file",
@@ -194,27 +183,24 @@ struct NotesAttach: CobbleCommand {
 
 struct NotesChecklist: CobbleCommand {
     static let configuration = CommandConfiguration(
-        commandName: "checklist", abstract: "Add Checklist Items to a Note, or change one item's state.")
+        commandName: "checklist", abstract: "Add Checklist Items to a Note.")
     @OptionGroup var options: CobbleOptions
     @OptionGroup var viewOptions: CobbleViewOptions
     @Argument(help: "Note identifier.") var id: String
     @Option(help: "Checklist Item text to add; repeat for several.") var add: [String] = []
-    @Option(help: "Checklist Item identifier or text to change.") var item: String?
-    @Option(help: "New state for --item: check, uncheck, or toggle.") var state: NotesChecklistStateChange?
     @Option(help: "Expected Note revision.") var ifRevision: String?
-    @Flag(help: "Preview this write.") var dryRun = false
 
     func validate() throws {
-        guard add.isEmpty == (item != nil), (item == nil) == (state == nil) else {
-            throw ValidationError("Pass --add one or more times, or --item together with --state.")
+        guard !add.isEmpty else {
+            throw ValidationError("Pass --add one or more times.")
         }
     }
 
     var route: CommandRoute {
-        .notesRich(.init(operation: "checklist", targetId: id), dryRun: dryRun) { bridge, _ in
-            try await renderPage(bridge.checklist(.init(
-                id: id, addItems: add, itemTarget: item, state: state, ifRevision: ifRevision, dryRun: dryRun
-            )))
+        .notesRich(.init(operation: "checklist", targetId: id)) { bridge, _ in
+            try await renderPage(bridge.checklist(
+                id: id, addItems: add, ifRevision: ifRevision
+            ))
         }
     }
 }
@@ -232,7 +218,6 @@ struct NotesTable: ParsableCommand {
         @Option(help: "Read CSV rows from a UTF-8 file.") var csvFile: String?
         @Option(help: "Line of text placed above the table.") var name: String?
         @Option(help: "Expected Note revision.") var ifRevision: String?
-        @Flag(help: "Preview this write.") var dryRun = false
 
         func validate() throws {
             guard (csv == nil) != (csvFile == nil) else {
@@ -242,10 +227,10 @@ struct NotesTable: ParsableCommand {
 
         var route: CommandRoute {
             let context = NotesWriteContext(operation: "table.create", targetId: id)
-            return .notesRich(context, dryRun: dryRun, forwarded: forwarded) { bridge, _ in
-                try await renderPage(bridge.createTable(.init(
-                    id: id, csv: requireInline(csv), name: name, ifRevision: ifRevision, dryRun: dryRun
-                )))
+            return .notesRich(context, forwarded: forwarded) { bridge, _ in
+                try await renderPage(bridge.createTable(
+                    id: id, csv: requireInline(csv), name: name, ifRevision: ifRevision
+                ))
             }
         }
 
@@ -254,7 +239,6 @@ struct NotesTable: ParsableCommand {
             if let view = viewOptions.view { fixed.append("--view=" + view.rawValue) }
             if let name { fixed.append("--name=" + name) }
             if let ifRevision { fixed.append("--if-revision=" + ifRevision) }
-            if dryRun { fixed.append("--dry-run") }
             return try forwardingFile(csvFile, as: "--csv", after: fixed, call)
         }
     }
@@ -265,19 +249,17 @@ struct NotesTagOptions: ParsableArguments {
     @Argument(help: "Note identifier.") var id: String
     @Option(help: "Note Tag, with or without #; repeat for several.") var tag: [String] = []
     @Option(help: "Expected Note revision.") var ifRevision: String?
-    @Flag(help: "Preview this write.") var dryRun = false
 
     func validate() throws {
         guard !tag.isEmpty else { throw ValidationError("Pass --tag at least once.") }
     }
 
     func route(adding: Bool) -> CommandRoute {
-        let request = NotesTagMutationRequest(
-            id: id, tags: tag, adding: adding, ifRevision: ifRevision, dryRun: dryRun
-        )
         let context = NotesWriteContext(operation: adding ? "tag.add" : "tag.remove", targetId: id)
-        return .notesRich(context, dryRun: dryRun) { bridge, _ in
-            try await SmithRenderer.renderList(bridge.mutateTags(request))
+        return .notesRich(context) { bridge, _ in
+            try await SmithRenderer.renderList(
+                bridge.mutateTags(id: id, tags: tag, adding: adding, ifRevision: ifRevision)
+            )
         }
     }
 }
@@ -315,12 +297,11 @@ struct NotesLink: ParsableCommand {
         @Option(help: "Identifier of the Note to link to.") var target: String
         @Option(help: "Link text; the linked Note's title when omitted.") var label: String?
         @Option(help: "Expected Note revision.") var ifRevision: String?
-        @Flag(help: "Preview this write.") var dryRun = false
         var route: CommandRoute {
-            .notesRich(.init(operation: "link.add", targetId: id), dryRun: dryRun) { bridge, _ in
-                try await renderPage(bridge.addLink(.init(
-                    id: id, targetNoteId: target, label: label, ifRevision: ifRevision, dryRun: dryRun
-                )))
+            .notesRich(.init(operation: "link.add", targetId: id)) { bridge, _ in
+                try await renderPage(bridge.addLink(
+                    id: id, targetNoteId: target, label: label, ifRevision: ifRevision
+                ))
             }
         }
     }

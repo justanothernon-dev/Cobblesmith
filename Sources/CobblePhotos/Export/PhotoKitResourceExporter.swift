@@ -13,13 +13,13 @@ enum PhotoKitResourceExporter {
         destinationURL: URL,
         allowNetwork: Bool,
         timeoutSeconds: Double
-    ) async throws -> Bool {
+    ) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(timeoutSeconds))
         let asset = try PhotoKitAssetLookup.require([assetID])[0]
         let resources = PHAssetResource.assetResources(for: asset)
-        // Must match the descriptor IDs built in `LivePhotosLibraryEngine.mapAsset`.
+        let id = PhotosLibraryIdentityBridge.assetUUID(asset.localIdentifier)
         guard let resource = resources.enumerated().first(where: { index, res in
-            "\(index):\(res.type.rawValue):\(res.originalFilename)" == resourceID
+            LivePhotosLibraryEngine.descriptor(for: res, uuid: id, index: index).resourceId == resourceID
         })?.element else {
             throw SmithError(
                 code: "not_found",
@@ -29,14 +29,11 @@ enum PhotoKitResourceExporter {
         }
         try Task.checkCancellation()
         guard ContinuousClock.now < deadline else { throw PhotoKitExportDriver.timedOut() }
-        let id = PhotosLibraryIdentityBridge.assetUUID(assetID)
         let coverage = "Resource \(LivePhotosLibraryEngine.roleName(for: resource)) for Media Asset \(id)"
         let sink = try ResourceFileSink(url: destinationURL)
-        let downloading = PhotoKitFlag()
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = allowNetwork
-        options.progressHandler = { _ in downloading.raise() }
-        let gate = PhotoKitRequestGate<Bool>()
+        let gate = PhotoKitRequestGate<Void>()
         let manager = PHAssetResourceManager.default()
         let requestID = manager.requestData(for: resource, options: options) { data in
             sink.append(data)
@@ -45,10 +42,10 @@ enum PhotoKitResourceExporter {
             if let failure = error ?? writeError {
                 gate.finish(.failure(PhotoKitExportDriver.classify(failure, resource: coverage)))
             } else {
-                gate.finish(.success(downloading.value))
+                gate.finish(.success(()))
             }
         }
-        return try await gate.value(deadline: deadline) {
+        try await gate.value(deadline: deadline) {
             PHAssetResourceManager.default().cancelDataRequest(requestID)
             _ = sink.close()
         }

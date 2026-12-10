@@ -285,7 +285,7 @@ private enum Stage1Support {
 
     static func makeService(home: URL) -> PhotosService {
         PhotosService(
-            discoveryConfig: PhotosDiscoveryConfig(homeDirectory: home, spotlightLibraryPaths: [])
+            discoveryConfig: PhotosDiscoveryConfig(homeDirectory: home)
         )
     }
 
@@ -294,5 +294,53 @@ private enum Stage1Support {
             .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
+    }
+}
+
+extension CobblePhotosSuite.PhotosStage1AcceptanceTests {
+    @Test("albums keeps the Shared Album owner in summary view and participant contacts in full view")
+    func sharedAlbumOwnerAndParticipantsByView() async throws {
+        let root = try Stage1Support.makeTempDir(prefix: "cobble-photos-shared-view")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: root, name: "Shared.photoslibrary")
+        try Stage2DecoderSupport.seedPlacesAndSharedAlbums(in: bundle, band: .band261)
+        var name = PersonNameComponents()
+        name.givenName = "Fixture"
+        name.familyName = "Owner"
+        let archive = try NSKeyedArchiver.archivedData(
+            withRootObject: name as NSPersonNameComponents, requiringSecureCoding: true
+        )
+        let hex = archive.map { String(format: "%02x", $0) }.joined()
+        let handle = try PhotosSQLiteTestBuilder.openReadWrite(
+            path: bundle.appendingPathComponent("database/Photos.sqlite").path
+        )
+        try PhotosSQLiteTestBuilder.exec(handle, """
+            UPDATE ZSHAREPARTICIPANT SET ZNAMECOMPONENTS = X'\(hex)', ZPHONENUMBER = '+15550100';
+            """)
+        sqlite3_close(handle)
+
+        func sharedAlbum(_ view: String) async throws -> [String: Any] {
+            let run = try await PhotosCLITestHelper.run(
+                ["photos", "albums", "--library", bundle.path, "--view", view, "--direct"]
+            )
+            #expect(run.exitCode == 0, "\(run.stdout) \(run.stderr)")
+            let albums = try #require(PhotosCLITestHelper.parseJSON(run.stdout)["results"] as? [[String: Any]])
+            return try #require(albums.first { $0["kind"] as? String == "shared" })
+        }
+
+        let summary = try await sharedAlbum("summary")
+        #expect(summary["owner"] as? String == "Fixture Owner")
+        #expect(summary["participants"] == nil)
+        #expect(summary["commentCount"] == nil && summary["likeCount"] == nil)
+
+        let full = try await sharedAlbum("full")
+        #expect(full["owner"] as? String == "Fixture Owner")
+        #expect(full["commentCount"] == nil && full["likeCount"] == nil)
+        let participant = try #require((full["participants"] as? [[String: Any]])?.first)
+        #expect(participant["name"] as? String == "Fixture Owner")
+        #expect(participant["email"] as? String == "owner@example.test")
+        #expect(participant["phone"] as? String == "+15550100")
+        #expect(participant["role"] as? String == "owner")
+        #expect(participant["isCurrentUser"] as? Bool == true)
     }
 }

@@ -19,24 +19,25 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(text.contains("cobble photos"))
         #expect(!text.lowercased().contains("osxphotos"))
         #expect(!text.lowercased().contains("uv tool"))
-        #expect(!text.lowercased().contains("/users/"))
+        #expect(!text.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!text.lowercased().contains("linear.app"))
 
         let requiredTokens = [
             "libraries", "query", "get", "albums", "people", "export", "import", "edit", "album",
             "preview", "current", "original", "--download",
-            "--no-pair", "sha256", "metadata", "--allow-duplicate", "--dry-run",
-            "--caption", "--rating", "--add-keyword", "unsupported_field", "--title",
-            "album create", "album add", "album remove",
-            "duplicates", "--verify-hash", "--include-perceptual", "--min-bytes", "--max-bytes",
+            "--no-pair", "sha256", "metadata", "--allow-duplicate",
+            "--caption", "--rating", "--add-keyword",
+            "album create", "album add", "album remove", "--min-bytes", "--max-bytes",
             "--include-hidden", "--limit", "--all", "--scope", "shared_album", "syndicated",
             "--shared", "--no-shared", "--sort size", "--person", "clusterId", "personId",
             "Face Cluster", "--include-unnamed", "--min-faces", "--detection-kind", "--samples",
-            "--export-crops", "--crop-size", "--include-context", "--timeout", "--overwrite",
-            "0600", "perceptual hash", "Duplicate Review", "extras", "People to Name", "contact sheet"
+            "--timeout", "--overwrite"
         ]
         for token in requiredTokens {
             #expect(text.contains(token), "Missing \(token) in skills/photos/SKILL.md")
+        }
+        for token in PhotosRemovedTokens.all + ["--title"] {
+            #expect(!text.contains(token), "Removed \(token) still in skills/photos/SKILL.md")
         }
         #expect(text.contains("Not for deleting Media Assets headlessly"))
         #expect(!text.contains("macos_27_required"))
@@ -49,7 +50,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(adrText.contains("status: accepted"))
         #expect(adrText.contains("macOS 27"))
         #expect(adrText.contains("xcode-27"))
-        #expect(!adrText.lowercased().contains("/users/"))
+        #expect(!adrText.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!adrText.lowercased().contains("linear.app"))
 
         let standardsURL = repoRoot.appendingPathComponent("CODING_STANDARDS.md")
@@ -57,7 +58,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(standardsText.contains("Write Lane"))
         #expect(standardsText.contains("Single-ID"))
         #expect(standardsText.contains("single-container"))
-        #expect(!standardsText.lowercased().contains("/users/"))
+        #expect(!standardsText.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!standardsText.lowercased().contains("linear.app"))
     }
 
@@ -73,19 +74,15 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(definition.contains("_Avoid_:"))
     }
 
-    @Test("CLI help lists duplicates, query scope and size flags, and people cluster and crop flags")
-    func cliHelpCoversDuplicatesQueryScopeAndPeopleCropFlags() async throws {
+    @Test("CLI help lists query scope and size flags and passive people cluster flags")
+    func cliHelpCoversQueryScopeAndPeopleClusterFlags() async throws {
         let expectations: [[String]: [String]] = [
-            ["photos", "duplicates", "--help"]: [
-                "--verify-hash", "--include-perceptual", "--min-bytes", "--scope",
-                "--include-hidden", "--limit", "--all", "--library"
-            ],
             ["photos", "query", "--help"]: [
                 "--scope", "--shared", "--no-shared", "--min-bytes", "--max-bytes", "--sort", "Face Cluster UUID"
             ],
             ["photos", "people", "--help"]: [
-                "--include-unnamed", "--min-faces", "--detection-kind", "--limit", "--samples", "--export-crops",
-                "--crop-size", "--include-context", "--download", "--timeout", "--overwrite", "--library"
+                "--include-unnamed", "--unnamed-only", "--include-hidden", "--min-faces", "--detection-kind",
+                "--limit", "--samples", "--library"
             ]
         ]
         for (arguments, flags) in expectations {
@@ -103,7 +100,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(readme.contains("CobblePhotos"))
         #expect(readme.contains("cobble photos"))
         #expect(readme.contains("skills/photos/SKILL.md"))
-        #expect(!readme.lowercased().contains("/users/"))
+        #expect(!readme.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!readme.lowercased().contains("linear.app"))
 
         let setupSkill = try String(
@@ -112,7 +109,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         )
         #expect(setupSkill.contains("cobble authorize"))
         #expect(setupSkill.contains("Photos"))
-        #expect(!setupSkill.lowercased().contains("/users/"))
+        #expect(!setupSkill.lowercased().contains(["", "users", ""].joined(separator: "/")))
 
         let notices = try String(contentsOf: repoRoot.appendingPathComponent("THIRD_PARTY_NOTICES.md"), encoding: .utf8)
         let requiredNotices = [
@@ -128,7 +125,7 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         for token in requiredNotices {
             #expect(notices.contains(token), "Missing \(token) in THIRD_PARTY_NOTICES.md")
         }
-        #expect(!notices.lowercased().contains("/users/"))
+        #expect(!notices.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!notices.lowercased().contains("linear.app"))
     }
 

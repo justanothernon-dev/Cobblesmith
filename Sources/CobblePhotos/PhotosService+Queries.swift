@@ -52,7 +52,7 @@ extension PhotosService {
         try read(libraryPath: libraryPath, command: "photos get") { catalog, _ in
             try catalog.captureDetail(uuid: PhotosLibraryIdentityBridge.assetUUID(id), view: view)
         } finish: { captured, library in
-            captured.page(library: library, view: view)
+            try captured.page(library: library, view: view)
         }
     }
 }
@@ -119,12 +119,6 @@ enum PhotoQuerySnapshot {
     }
 }
 
-private func searchIndexWarning(_ error: Error) -> String {
-    (error as? SmithError)?.code == "photos_search_index_missing"
-        ? "Photo Library search index is missing."
-        : "Photo Library search index could not be read."
-}
-
 private extension PhotosCatalog {
     func captureDetail(uuid: String, view: OutputView) throws -> PhotoDetailSnapshot {
         let full = view == .full
@@ -136,7 +130,7 @@ private extension PhotosCatalog {
         let assets = try store.rows(sql, [uuid]) { row in
             guard let key = row.integer("Z_PK") else { throw PhotosSchemaResolver.unsupported("Missing asset key.") }
             let albums = try albums(includeHidden: true, containing: key)
-            let members = try row.string("ZAVALANCHEUUID").map { burst in
+            let members = try (full ? row.string("ZAVALANCHEUUID") : nil).map { burst in
                 try store.rows("""
                     SELECT upper(ZUUID) AS uuid FROM ZASSET a WHERE ZAVALANCHEUUID = ? AND ZTRASHEDSTATE = 0
                     ORDER BY \(PhotosModelConstants.sort)
@@ -149,8 +143,8 @@ private extension PhotosCatalog {
                 ? try PhotosSharedAlbumReader(store: store, schema: schema).comments(assetKey: key)
                 : nil
             return try PhotoDetailSnapshot(
-                asset: PhotoAssetDetail(row: row, albumPaths: albums.map(\.album.path), burstMembers: members),
-                placeArchive: row.blob("placeArchive"), modelVersion: schema.modelVersion, persons: persons,
+                row: row, albumPaths: albums.map(\.album.path), burstMembers: members,
+                modelVersion: schema.modelVersion, persons: persons,
                 sharedComments: comments,
                 resources: full ? inventory.resources(assetKey: key) : [],
                 exif: full ? inventory.exif(assetKey: key) : nil
@@ -165,22 +159,25 @@ private extension PhotosCatalog {
 }
 
 private struct PhotoDetailSnapshot {
-    let asset: PhotoAssetDetail
-    let placeArchive: Data?
+    let row: PhotoSQLRow
+    let albumPaths: [String]
+    let burstMembers: [String]
     let modelVersion: Int
     let persons: [PhotoDetectedPerson]
     let sharedComments: PhotoSharedCommentsSnapshot?
     let resources: [PhotoResourceItem]
     let exif: PhotoEXIFInfo?
 
-    func page(library: URL, view: OutputView) -> PhotoPage<PhotoAssetDetail> {
+    func page(library: URL, view: OutputView) throws -> PhotoPage<PhotoAssetDetail> {
+        let asset = try PhotoAssetSummary(row: row)
         let full = view == .full
         let labels: PhotoSearchLabels?
         var warnings: [String] = []
         if full {
             do {
                 labels = try PhotosSearchIndexReader(library: library, modelVersion: modelVersion)
-                    .labels(for: [asset.id])[asset.id] ?? PhotoSearchLabels()
+                    .labels(for: [asset.id])[asset.id]
+                    ?? PhotoSearchLabels(labels: [], richLabels: [], landmarks: [], detectedText: [], documentTypes: [])
             } catch {
                 labels = nil
                 warnings.append(searchIndexWarning(error))
@@ -191,16 +188,16 @@ private struct PhotoDetailSnapshot {
         let detail = PhotoAssetDetail(
             id: asset.id, filename: asset.filename, originalFilename: asset.originalFilename,
             mediaKind: asset.mediaKind, uti: asset.uti, subtypes: asset.subtypes, creationDate: asset.creationDate,
-            modificationDate: asset.modificationDate, addedDate: asset.addedDate, timezoneName: asset.timezoneName,
-            timezoneOffsetSeconds: asset.timezoneOffsetSeconds, width: asset.width, height: asset.height,
-            orientation: asset.orientation, duration: asset.duration, title: asset.title, caption: asset.caption,
-            keywords: asset.keywords, rating: asset.rating, isFavorite: asset.isFavorite, isHidden: asset.isHidden,
-            isEdited: asset.isEdited, location: asset.location,
-            place: full ? PhotosReversePlaceUnarchiver.decode(placeArchive) : nil,
-            albums: asset.albums, persons: full ? persons : [], searchLabels: full ? labels : nil,
-            sharedComments: full ? (sharedComments?.decoded() ?? []) : [],
-            resources: full ? resources : [], exif: full ? exif : nil, burstId: asset.burstId,
-            isBurstPick: asset.isBurstPick, burstMemberIds: full ? asset.burstMemberIds : [], view: view
+            modificationDate: row.date("ZMODIFICATIONDATE"), addedDate: row.date("ZADDEDDATE"),
+            timezoneName: row.string("ZTIMEZONENAME"), timezoneOffsetSeconds: row.integer("ZTIMEZONEOFFSET"),
+            width: asset.width, height: asset.height, orientation: row.integer("ZORIENTATION"),
+            duration: asset.duration, title: asset.title, caption: asset.caption, keywords: asset.keywords,
+            rating: asset.rating,
+            isFavorite: asset.isFavorite, isHidden: asset.isHidden, isEdited: asset.isEdited, location: asset.location,
+            place: PhotosReversePlaceUnarchiver.decode(row.blob("placeArchive")),
+            albums: albumPaths, persons: persons, searchLabels: labels, sharedComments: sharedComments?.decoded() ?? [],
+            resources: resources, exif: exif, burstId: row.string("ZAVALANCHEUUID"),
+            isBurstPick: asset.isBurst && row.integer("isPick") == 1, burstMemberIds: burstMembers, view: view
         )
         return PhotoPage(items: [detail], total: 1, warnings: warnings)
     }

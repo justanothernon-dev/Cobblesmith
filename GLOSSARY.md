@@ -99,7 +99,7 @@ A named human or pet recognized across **Media Assets** in a **Photo Library**, 
 _Avoid_: Contact, face, tag
 
 **Face Cluster**:
-An unnamed group of recurring face or pet detections in a **Photo Library**, addressable by its cluster UUID for filtering and crop export, distinct from a named **Person**.
+An unnamed group of recurring face or pet detections in a **Photo Library**, addressable by its cluster UUID for filtering, distinct from a named **Person**.
 _Avoid_: Unnamed person, face group, unknown face
 
 ## Reminders

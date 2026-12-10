@@ -57,10 +57,9 @@ extension CobblePhotosSuite.PhotosExportUnitTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let asset = PhotoEngineAssetRecord(id: Self.assetUUID, resources: [
             PhotoEngineResourceDescriptor(
-                resourceId: "r1", role: "photo", filename: "IMG_0001.JPG", uti: "public.jpeg"
+                resourceId: "r1", role: "photo", filename: "IMG_0001.JPG"
             ),
-            PhotoEngineResourceDescriptor(resourceId: "r2", role: "raw_alternate", filename: "IMG_0001.DNG",
-                                          uti: "com.adobe.raw-image")
+            PhotoEngineResourceDescriptor(resourceId: "r2", role: "raw_alternate", filename: "IMG_0001.DNG")
         ])
         let engine = FixturePhotosLibraryEngine(assets: [asset])
         let service = try Self.makeService(root: root, engine: engine)
@@ -88,7 +87,7 @@ extension CobblePhotosSuite.PhotosExportUnitTests {
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
         _ = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: pictures, name: "Photos Library.photoslibrary")
         return PhotosService(
-            discoveryConfig: PhotosDiscoveryConfig(homeDirectory: root, spotlightLibraryPaths: []),
+            discoveryConfig: PhotosDiscoveryConfig(homeDirectory: root),
             libraryEngine: engine
         )
     }

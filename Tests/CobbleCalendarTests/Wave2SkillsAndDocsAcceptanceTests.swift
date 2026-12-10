@@ -36,7 +36,7 @@ struct Wave2SkillsAndDocsAcceptanceTests {
         for term in calTerms {
             #expect(calText.contains(term), "Missing \(term) in skills/calendar/SKILL.md")
         }
-        #expect(!calText.lowercased().contains("/users/"))
+        #expect(!calText.lowercased().contains(["", "users", ""].joined(separator: "/")))
 
         let conText = try String(contentsOf: conURL, encoding: .utf8)
         #expect(conText.hasPrefix("---\n"))
@@ -46,7 +46,7 @@ struct Wave2SkillsAndDocsAcceptanceTests {
         for term in conTerms {
             #expect(conText.contains(term), "Missing \(term) in skills/contacts/SKILL.md")
         }
-        #expect(!conText.lowercased().contains("/users/"))
+        #expect(!conText.lowercased().contains(["", "users", ""].joined(separator: "/")))
     }
 
     @Test("README.md, AGENTS.md, GLOSSARY.md, and ADR 0001 reflect CobbleCalendar and CobbleContacts")

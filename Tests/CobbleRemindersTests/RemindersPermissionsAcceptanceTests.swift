@@ -38,9 +38,7 @@ struct RemindersPermissionsAcceptanceTests {
                 frameworkLoaded: true,
                 frameworkPath: "/System/Library/PrivateFrameworks/ReminderKit.framework/ReminderKit",
                 capabilities: ["sections", "subtasks", "hashtags"],
-                missingOptional: ["urgent_alarms"],
-                remStoreInstantiated: false,
-                saveCalled: false
+                missingOptional: ["urgent_alarms"]
             )
             let registry = DomainRegistry(descriptors: [
                 CobbleRemindersDomain.makeDescriptor(healthProvider: { health })
@@ -53,8 +51,10 @@ struct RemindersPermissionsAcceptanceTests {
             #expect(report.healthy == false)
             #expect(report.permissions.reminders == status)
             #expect(report.remindersRuntimeHealth?.frameworkLoaded == true)
-            #expect(report.remindersRuntimeHealth?.remStoreInstantiated == false)
-            #expect(report.remindersRuntimeHealth?.saveCalled == false)
+            let encoded = try JSONEncoder().encode(report)
+            let root = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+            let runtime = try #require(root["remindersRuntimeHealth"] as? [String: Any])
+            #expect(runtime["remStoreInstantiated"] == nil && runtime["saveCalled"] == nil)
             #expect(report.remediations.contains { $0.localizedCaseInsensitiveContains("reminders") })
         }
 

@@ -1,50 +1,63 @@
 import Foundation
 import SmithCore
 
-/// Coordinates opt-in UUID-pinned macOS 27 Shortcuts rich operations inside `NotesSerialExecutor` with
-/// pre-/post-write `SmithSQLite` WAL readback and native-object preservation verification.
+/// Coordinates opt-in UUID-pinned macOS 27 Shortcuts rich operations with pre-/post-write `SmithSQLite`
+/// readback and native-object preservation verification. Shortcuts launches `Notes.app` itself when it is closed.
 public struct NotesShortcutsBridge: Sendable {
     public static let defaultShortcutDeadlineMilliseconds = 20_000
     public static let defaultReadbackTimeoutMilliseconds = 2_000
-    public static let requiredWriteLaneWaitMilliseconds = 30_000
+    /// Worst case in one lane: Shortcut, create readback, move retries, final move Apple Event, move readback.
+    public static let requiredWriteLaneWaitMilliseconds = 40_000
+    public static let maxInlineAttachmentBytes = 25 * 1024 * 1024
 
     public let serviceConfiguration: NotesServiceConfiguration
-    public let scriptingBridge: any NotesBridgeControlling
-    public let launcher: any NotesAppLaunching
+    let scriptingBridge: any NotesBridgeSending
     public let controller: any NotesShortcutsControlling
     public let manifestStore: NotesShortcutsManifestStore
     public let probe: NotesAppIntentsProbe
-    public let executor: NotesSerialExecutor
-    public let clock: any NotesClock
     public let temporaryDirectoryURL: URL
     public let shortcutDeadlineMilliseconds: Int
     public let readbackTimeoutMilliseconds: Int
+    let moveRetryTimeoutMilliseconds: Int
 
     public init(
         serviceConfiguration: NotesServiceConfiguration,
-        scriptingBridge: any NotesBridgeControlling = LiveNotesBridgeController(),
-        launcher: any NotesAppLaunching = LiveNotesAppLauncher(),
         controller: any NotesShortcutsControlling = LiveNotesShortcutsController(),
         manifestStore: NotesShortcutsManifestStore = NotesShortcutsManifestStore(),
         probe: NotesAppIntentsProbe = NotesAppIntentsProbe(),
-        executor: NotesSerialExecutor = NotesSerialExecutor(),
-        clock: any NotesClock = LiveNotesClock(),
         temporaryDirectoryURL: URL? = nil,
         shortcutDeadlineMilliseconds: Int = Self.defaultShortcutDeadlineMilliseconds,
         readbackTimeoutMilliseconds: Int = Self.defaultReadbackTimeoutMilliseconds
     ) {
+        self.init(
+            serviceConfiguration: serviceConfiguration, scriptingBridge: LiveNotesBridgeSender(),
+            controller: controller, manifestStore: manifestStore, probe: probe,
+            temporaryDirectoryURL: temporaryDirectoryURL, shortcutDeadlineMilliseconds: shortcutDeadlineMilliseconds,
+            readbackTimeoutMilliseconds: readbackTimeoutMilliseconds
+        )
+    }
+
+    init(
+        serviceConfiguration: NotesServiceConfiguration,
+        scriptingBridge: any NotesBridgeSending = LiveNotesBridgeSender(),
+        controller: any NotesShortcutsControlling = LiveNotesShortcutsController(),
+        manifestStore: NotesShortcutsManifestStore = NotesShortcutsManifestStore(),
+        probe: NotesAppIntentsProbe = NotesAppIntentsProbe(),
+        temporaryDirectoryURL: URL? = nil,
+        shortcutDeadlineMilliseconds: Int = Self.defaultShortcutDeadlineMilliseconds,
+        readbackTimeoutMilliseconds: Int = Self.defaultReadbackTimeoutMilliseconds,
+        moveRetryTimeoutMilliseconds: Int = 4_000
+    ) {
         self.serviceConfiguration = serviceConfiguration
         self.scriptingBridge = scriptingBridge
-        self.launcher = launcher
         self.controller = controller
         self.manifestStore = manifestStore
         self.probe = probe
-        self.executor = executor
-        self.clock = clock
         self.temporaryDirectoryURL = temporaryDirectoryURL ?? SmithPaths.homeDirectoryURL()
             .appendingPathComponent(".local/state/cobble/tmp", isDirectory: true)
         self.shortcutDeadlineMilliseconds = shortcutDeadlineMilliseconds
         self.readbackTimeoutMilliseconds = readbackTimeoutMilliseconds
+        self.moveRetryTimeoutMilliseconds = moveRetryTimeoutMilliseconds
     }
 
     public typealias WritePage = SmithPage<EmptyOutcomeExtras, NotesWriteReceipt>
@@ -129,15 +142,15 @@ public struct NotesShortcutsBridge: Sendable {
     /// Waits for a newly imported Shortcut confirmed by the person in Shortcuts. Never falls back to an
     /// already-existing Shortcut on timeout.
     private func importedShortcutUUID(excluding known: Set<String>, timeoutMilliseconds: Int) async throws -> String {
-        let deadline = clock.nowMilliseconds() + timeoutMilliseconds
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .milliseconds(timeoutMilliseconds))
         while true {
             if let installed = try? await controller.listInstalledShortcuts() {
                 let named = installed.filter { $0.name == NotesShortcutsManifest.shortcutName }
                 if let added = named.first(where: { !known.contains($0.uuid.uppercased()) }) { return added.uuid }
             }
-            let remaining = deadline - clock.nowMilliseconds()
-            if remaining <= 0 { break }
-            try await clock.sleep(milliseconds: min(250, remaining))
+            if clock.now >= deadline { break }
+            try await Task.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(250))), clock: clock)
         }
         throw SmithError(
             code: "notes_shortcut_import_timeout",

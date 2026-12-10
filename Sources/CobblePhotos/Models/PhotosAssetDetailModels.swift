@@ -11,26 +11,6 @@ public struct PhotoBoundingBox: Codable, Sendable, Equatable {
     public let pixelY: Int?
     public let pixelWidth: Int?
     public let pixelHeight: Int?
-
-    public init(
-        originX: Double,
-        originY: Double,
-        width: Double,
-        height: Double,
-        pixelX: Int? = nil,
-        pixelY: Int? = nil,
-        pixelWidth: Int? = nil,
-        pixelHeight: Int? = nil
-    ) {
-        self.originX = originX
-        self.originY = originY
-        self.width = width
-        self.height = height
-        self.pixelX = pixelX
-        self.pixelY = pixelY
-        self.pixelWidth = pixelWidth
-        self.pixelHeight = pixelHeight
-    }
 }
 
 /// Recognized subject classification from `ZPERSON` / `ZDETECTEDFACE`.
@@ -40,35 +20,6 @@ public enum PhotoPersonDetectionKind: String, Codable, Sendable, Equatable, Case
     case cat
     case pet
     case unknown
-}
-
-/// Exported padded face crop written by `cobble photos people --export-crops`.
-public struct PhotoExportedFaceCrop: Codable, Sendable, Equatable {
-    public let assetId: String
-    public let cropPath: String
-    public let contextPath: String?
-    public let faceBox: PhotoBoundingBox?
-    public let captureDate: Date?
-    public let degraded: Bool
-    public let downloadedFromCloud: Bool
-
-    public init(
-        assetId: String,
-        cropPath: String,
-        contextPath: String? = nil,
-        faceBox: PhotoBoundingBox? = nil,
-        captureDate: Date? = nil,
-        degraded: Bool = false,
-        downloadedFromCloud: Bool = false
-    ) {
-        self.assetId = assetId
-        self.cropPath = cropPath
-        self.contextPath = contextPath
-        self.faceBox = faceBox
-        self.captureDate = captureDate
-        self.degraded = degraded
-        self.downloadedFromCloud = downloadedFromCloud
-    }
 }
 
 /// Named Person or unnamed Face Cluster returned by `cobble photos people`.
@@ -83,45 +34,6 @@ public struct PhotoPersonInfo: Sendable, Equatable, Identifiable {
     public let isNamed: Bool
     public let verifiedType: String?
     public let sampleAssetIds: [String]?
-    public let exportedCrops: [PhotoExportedFaceCrop]?
-    public let skippedDuplicates: Int?
-
-    public init(
-        id: String,
-        displayName: String,
-        fullName: String? = nil,
-        detectionKind: PhotoPersonDetectionKind = .human,
-        isFavorite: Bool = false,
-        favoriteOrder: Int? = nil,
-        assetCount: Int,
-        isNamed: Bool = true,
-        verifiedType: String? = nil,
-        sampleAssetIds: [String]? = nil,
-        exportedCrops: [PhotoExportedFaceCrop]? = nil,
-        skippedDuplicates: Int? = nil
-    ) {
-        self.id = id
-        self.displayName = displayName
-        self.fullName = fullName
-        self.detectionKind = detectionKind
-        self.isFavorite = isFavorite
-        self.favoriteOrder = favoriteOrder
-        self.assetCount = assetCount
-        self.isNamed = isNamed
-        self.verifiedType = verifiedType
-        self.sampleAssetIds = sampleAssetIds
-        self.exportedCrops = exportedCrops
-        self.skippedDuplicates = skippedDuplicates
-    }
-
-    func withCrops(_ crops: [PhotoExportedFaceCrop], skippedDuplicates: Int) -> Self {
-        Self(
-            id: id, displayName: displayName, fullName: fullName, detectionKind: detectionKind,
-            isFavorite: isFavorite, favoriteOrder: favoriteOrder, assetCount: assetCount, isNamed: isNamed,
-            verifiedType: verifiedType, sampleAssetIds: crops.map(\.assetId),
-            exportedCrops: crops, skippedDuplicates: skippedDuplicates
-        )
-    }
 }
 
 /// Face or pet body detection on a Media Asset in `cobble photos get <id>`.
@@ -132,22 +44,6 @@ public struct PhotoDetectedPerson: Codable, Sendable, Equatable {
     public let faceBox: PhotoBoundingBox?
     public let bodyBox: PhotoBoundingBox?
     public let clusterId: String?
-
-    public init(
-        personId: String? = nil,
-        displayName: String? = nil,
-        detectionKind: PhotoPersonDetectionKind = .human,
-        faceBox: PhotoBoundingBox? = nil,
-        bodyBox: PhotoBoundingBox? = nil,
-        clusterId: String? = nil
-    ) {
-        self.personId = personId
-        self.displayName = displayName
-        self.detectionKind = detectionKind
-        self.faceBox = faceBox
-        self.bodyBox = bodyBox
-        self.clusterId = clusterId
-    }
 }
 
 /// Locally decoded reverse-geocoded place hierarchy from `ZREVERSELOCATIONDATA`.
@@ -162,44 +58,12 @@ public struct PhotoPlaceInfo: Sendable, Equatable {
     public let country: String?
     public let isoCountryCode: String?
     public let isHome: Bool
-
-    public init(
-        name: String? = nil,
-        addressString: String? = nil,
-        subLocality: String? = nil,
-        locality: String? = nil,
-        subAdministrativeArea: String? = nil,
-        administrativeArea: String? = nil,
-        postalCode: String? = nil,
-        country: String? = nil,
-        isoCountryCode: String? = nil,
-        isHome: Bool = false
-    ) {
-        self.name = name
-        self.addressString = addressString
-        self.subLocality = subLocality
-        self.locality = locality
-        self.subAdministrativeArea = subAdministrativeArea
-        self.administrativeArea = administrativeArea
-        self.postalCode = postalCode
-        self.country = country
-        self.isoCountryCode = isoCountryCode
-        self.isHome = isHome
-    }
 }
 
 /// Search-index scene, landmark, document-type, and Live Text OCR labels from `psi.sqlite` or `leo.sqlite`.
 public struct PhotoSearchLabels: Sendable, Equatable {
     public let labels: [String], richLabels: [String], landmarks: [String]
     public let detectedText: [String], documentTypes: [String]
-
-    public init(
-        labels: [String] = [], richLabels: [String] = [], landmarks: [String] = [],
-        detectedText: [String] = [], documentTypes: [String] = []
-    ) {
-        self.labels = labels; self.richLabels = richLabels; self.landmarks = landmarks
-        self.detectedText = detectedText; self.documentTypes = documentTypes
-    }
 }
 
 /// Participant in an iCloud Shared Album (`ZSHARE` / `ZSHAREPARTICIPANT`).
@@ -209,20 +73,6 @@ public struct PhotoShareParticipant: Sendable, Equatable {
     public let phone: String?
     public let role: String
     public let isCurrentUser: Bool
-
-    public init(
-        name: String? = nil,
-        email: String? = nil,
-        phone: String? = nil,
-        role: String,
-        isCurrentUser: Bool = false
-    ) {
-        self.name = name
-        self.email = email
-        self.phone = phone
-        self.role = role
-        self.isCurrentUser = isCurrentUser
-    }
 }
 
 /// Like or comment entry on an iCloud Shared Album Media Asset (`ZCLOUDSHAREDCOMMENT`).
@@ -233,22 +83,6 @@ public struct PhotoSharedComment: Sendable, Equatable, Identifiable {
     public let author: String?
     public let isMine: Bool
     public let createdAt: Date?
-
-    public init(
-        id: String,
-        isLike: Bool,
-        text: String? = nil,
-        author: String? = nil,
-        isMine: Bool = false,
-        createdAt: Date? = nil
-    ) {
-        self.id = id
-        self.isLike = isLike
-        self.text = text
-        self.author = author
-        self.isMine = isMine
-        self.createdAt = createdAt
-    }
 }
 
 /// Local vs. cloud availability of an underlying Media Asset resource.
@@ -259,26 +93,11 @@ public enum PhotoResourceAvailability: String, Codable, Sendable, Equatable {
 }
 
 /// Single underlying file/stream belonging to a Media Asset (`ZINTERNALRESOURCE` / bundle inspection).
-public struct PhotoResourceItem: Codable, Sendable, Equatable {
+public struct PhotoResourceItem: Encodable, Sendable, Equatable {
     public let role: String
     public let uti: String?
     public let byteSize: Int64?
     public let availability: PhotoResourceAvailability
-    public let localPath: String?
-
-    public init(
-        role: String,
-        uti: String? = nil,
-        byteSize: Int64? = nil,
-        availability: PhotoResourceAvailability,
-        localPath: String? = nil
-    ) {
-        self.role = role
-        self.uti = uti
-        self.byteSize = byteSize
-        self.availability = availability
-        self.localPath = localPath
-    }
 }
 
 /// Full Media Asset record returned by `cobble photos get <id>`.
@@ -317,76 +136,154 @@ public struct PhotoAssetDetail: Sendable, Equatable, Identifiable {
     public let isBurstPick: Bool
     public let burstMemberIds: [String]
     public let view: OutputView
+}
 
-    public init(
-        id: String,
-        filename: String,
-        originalFilename: String? = nil,
-        mediaKind: String,
-        uti: String? = nil,
-        subtypes: [String] = [],
-        creationDate: Date? = nil,
-        modificationDate: Date? = nil,
-        addedDate: Date? = nil,
-        timezoneName: String? = nil,
-        timezoneOffsetSeconds: Int? = nil,
-        width: Int? = nil,
-        height: Int? = nil,
-        orientation: Int? = nil,
-        duration: Double? = nil,
-        title: String? = nil,
-        caption: String? = nil,
-        keywords: [String] = [],
-        rating: Int? = nil,
-        isFavorite: Bool = false,
-        isHidden: Bool = false,
-        isEdited: Bool = false,
-        location: PhotoCoordinate? = nil,
-        place: PhotoPlaceInfo? = nil,
-        albums: [String] = [],
-        persons: [PhotoDetectedPerson] = [],
-        searchLabels: PhotoSearchLabels? = nil,
-        sharedComments: [PhotoSharedComment] = [],
-        resources: [PhotoResourceItem] = [],
-        exif: PhotoEXIFInfo? = nil,
-        burstId: String? = nil,
-        isBurstPick: Bool = false,
-        burstMemberIds: [String] = [],
-        view: OutputView = .full
-    ) {
-        self.id = id
-        self.filename = filename
-        self.originalFilename = originalFilename
-        self.mediaKind = mediaKind
-        self.uti = uti
-        self.subtypes = subtypes
-        self.creationDate = creationDate
-        self.modificationDate = modificationDate
-        self.addedDate = addedDate
-        self.timezoneName = timezoneName
-        self.timezoneOffsetSeconds = timezoneOffsetSeconds
-        self.width = width
-        self.height = height
-        self.orientation = orientation
-        self.duration = duration
-        self.title = title
-        self.caption = caption
-        self.keywords = keywords
-        self.rating = rating
-        self.isFavorite = isFavorite
-        self.isHidden = isHidden
-        self.isEdited = isEdited
-        self.location = location
-        self.place = place
-        self.albums = albums
-        self.persons = persons
-        self.searchLabels = searchLabels
-        self.sharedComments = sharedComments
-        self.resources = resources
-        self.exif = exif
-        self.burstId = burstId
-        self.isBurstPick = isBurstPick
-        self.burstMemberIds = burstMemberIds
-        self.view = view
+func nonEmpty(_ value: String?) -> String? {
+    guard let value, !value.isEmpty else { return nil }
+    return value
+}
+
+extension PhotoPersonInfo: Encodable {
+    private enum CodingKeys: String, CodingKey {
+        case id, displayName, fullName, detectionKind, isFavorite, favoriteOrder
+        case assetCount, isNamed, verifiedType, sampleAssetIds
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(id, forKey: .id)
+        try box.encode(displayName, forKey: .displayName)
+        try box.encodeIfPresent(nonEmpty(fullName), forKey: .fullName)
+        try box.encode(detectionKind, forKey: .detectionKind)
+        if isFavorite { try box.encode(true, forKey: .isFavorite) }
+        try box.encodeIfPresent(favoriteOrder, forKey: .favoriteOrder)
+        try box.encode(assetCount, forKey: .assetCount)
+        try box.encode(isNamed, forKey: .isNamed)
+        try box.encodeIfPresent(nonEmpty(verifiedType), forKey: .verifiedType)
+        if let sampleAssetIds, !sampleAssetIds.isEmpty { try box.encode(sampleAssetIds, forKey: .sampleAssetIds) }
+    }
+}
+
+extension PhotoPlaceInfo: Encodable {
+    private enum CodingKeys: String, CodingKey {
+        case name, addressString, subLocality, locality, subAdministrativeArea
+        case administrativeArea, postalCode, country, isoCountryCode, isHome
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(nonEmpty(name), forKey: .name)
+        try box.encodeIfPresent(nonEmpty(addressString), forKey: .addressString)
+        try box.encodeIfPresent(nonEmpty(subLocality), forKey: .subLocality)
+        try box.encodeIfPresent(nonEmpty(locality), forKey: .locality)
+        try box.encodeIfPresent(nonEmpty(subAdministrativeArea), forKey: .subAdministrativeArea)
+        try box.encodeIfPresent(nonEmpty(administrativeArea), forKey: .administrativeArea)
+        try box.encodeIfPresent(nonEmpty(postalCode), forKey: .postalCode)
+        try box.encodeIfPresent(nonEmpty(country), forKey: .country)
+        try box.encodeIfPresent(nonEmpty(isoCountryCode), forKey: .isoCountryCode)
+        if isHome { try box.encode(true, forKey: .isHome) }
+    }
+}
+
+extension PhotoSearchLabels: Encodable {
+    private enum CodingKeys: String, CodingKey {
+        case labels, richLabels, landmarks, detectedText, documentTypes
+    }
+
+    public var isEmpty: Bool {
+        labels.isEmpty && richLabels.isEmpty && landmarks.isEmpty
+            && detectedText.isEmpty && documentTypes.isEmpty
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        if !labels.isEmpty { try box.encode(labels, forKey: .labels) }
+        if !richLabels.isEmpty { try box.encode(richLabels, forKey: .richLabels) }
+        if !landmarks.isEmpty { try box.encode(landmarks, forKey: .landmarks) }
+        if !detectedText.isEmpty { try box.encode(detectedText, forKey: .detectedText) }
+        if !documentTypes.isEmpty { try box.encode(documentTypes, forKey: .documentTypes) }
+    }
+}
+
+extension PhotoShareParticipant: Encodable {
+    private enum CodingKeys: String, CodingKey { case name, email, phone, role, isCurrentUser }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(nonEmpty(name), forKey: .name)
+        try box.encodeIfPresent(nonEmpty(email), forKey: .email)
+        try box.encodeIfPresent(nonEmpty(phone), forKey: .phone)
+        try box.encode(role, forKey: .role)
+        if isCurrentUser { try box.encode(true, forKey: .isCurrentUser) }
+    }
+}
+
+extension PhotoSharedComment: Encodable {
+    private enum CodingKeys: String, CodingKey { case id, isLike, text, author, isMine, createdAt }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(id, forKey: .id)
+        try box.encode(isLike, forKey: .isLike)
+        try box.encodeIfPresent(nonEmpty(text), forKey: .text)
+        try box.encodeIfPresent(nonEmpty(author), forKey: .author)
+        if isMine { try box.encode(true, forKey: .isMine) }
+        try box.encodeIfPresent(createdAt, forKey: .createdAt)
+    }
+}
+
+extension PhotoAssetDetail: Encodable {
+    private enum CodingKeys: String, CodingKey {
+        case id, filename, originalFilename, mediaKind, uti, subtypes, creationDate, modificationDate
+        case addedDate, timezoneName, timezoneOffsetSeconds, width, height, orientation, duration
+        case title, caption, keywords, rating, isFavorite, isHidden, isEdited, location, place
+        case albums, persons, searchLabels, sharedComments, resources, exif
+        case burstId, isBurstPick, burstMemberIds
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(id, forKey: .id)
+        try box.encode(filename, forKey: .filename)
+        if let originalFilename = nonEmpty(originalFilename), originalFilename != filename {
+            try box.encode(originalFilename, forKey: .originalFilename)
+        }
+        try box.encode(mediaKind, forKey: .mediaKind)
+        if !subtypes.isEmpty { try box.encode(subtypes, forKey: .subtypes) }
+        try box.encodeIfPresent(creationDate, forKey: .creationDate)
+        try box.encodeIfPresent(modificationDate, forKey: .modificationDate)
+        try box.encodeIfPresent(addedDate, forKey: .addedDate)
+        try box.encodeIfPresent(nonEmpty(timezoneName), forKey: .timezoneName)
+        try box.encodeIfPresent(timezoneOffsetSeconds, forKey: .timezoneOffsetSeconds)
+        try box.encodeIfPresent(width, forKey: .width)
+        try box.encodeIfPresent(height, forKey: .height)
+        try box.encodeIfPresent(orientation, forKey: .orientation)
+        try box.encodeIfPresent(duration, forKey: .duration)
+        try box.encodeIfPresent(nonEmpty(title), forKey: .title)
+        try box.encodeIfPresent(nonEmpty(caption), forKey: .caption)
+        if isFavorite { try box.encode(true, forKey: .isFavorite) }
+        if isEdited { try box.encode(true, forKey: .isEdited) }
+        if !albums.isEmpty { try box.encode(albums, forKey: .albums) }
+        if let burstId = nonEmpty(burstId) {
+            try box.encode(burstId, forKey: .burstId)
+            try box.encode(isBurstPick, forKey: .isBurstPick)
+        }
+        guard view == .full else { return }
+        try encodeFullFields(into: &box)
+    }
+
+    private func encodeFullFields(into box: inout KeyedEncodingContainer<CodingKeys>) throws {
+        try box.encodeIfPresent(nonEmpty(uti), forKey: .uti)
+        if !keywords.isEmpty { try box.encode(keywords, forKey: .keywords) }
+        try box.encodeIfPresent(rating, forKey: .rating)
+        if isHidden { try box.encode(true, forKey: .isHidden) }
+        try box.encodeIfPresent(location, forKey: .location)
+        try box.encodeIfPresent(place, forKey: .place)
+        if !persons.isEmpty { try box.encode(persons, forKey: .persons) }
+        if let searchLabels, !searchLabels.isEmpty { try box.encode(searchLabels, forKey: .searchLabels) }
+        if !sharedComments.isEmpty { try box.encode(sharedComments, forKey: .sharedComments) }
+        if !resources.isEmpty { try box.encode(resources, forKey: .resources) }
+        try box.encodeIfPresent(exif, forKey: .exif)
+        if !burstMemberIds.isEmpty { try box.encode(burstMemberIds, forKey: .burstMemberIds) }
     }
 }

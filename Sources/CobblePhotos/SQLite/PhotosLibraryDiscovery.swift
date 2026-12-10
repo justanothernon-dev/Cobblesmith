@@ -3,13 +3,10 @@
 import Darwin
 import Foundation
 import SmithCore
-import SmithSubprocess
 
 /// Preference, bookmark, and default-bundle discovery follow osxphotos (MIT) and SnapSift (MIT).
 struct PhotosLibraryDiscovery {
     let config: PhotosDiscoveryConfig
-    /// Runs the Spotlight search; the live runner unless a caller supplies its own.
-    var subprocessRunner: any SubprocessRunner = LiveSubprocessRunner()
 
     var systemLibrary: URL? {
         for url in [config.photolibrarydGroupPlistURL, config.photolibrarydContainerPlistURL] {
@@ -34,7 +31,7 @@ struct PhotosLibraryDiscovery {
                         relativeTo: nil, bookmarkDataIsStale: &stale)
     }
 
-    func discover(searchRoots: [String], library: URL? = nil) throws -> [PhotoLibraryInfo] {
+    func discover(library: URL? = nil) -> [PhotoLibraryInfo] {
         let system = systemLibrary
         var sources: [String: Set<String>] = [:]
         func add(_ url: URL?, from source: String) {
@@ -48,23 +45,6 @@ struct PhotosLibraryDiscovery {
         for url in (try? FileManager.default.contentsOfDirectory(at: pictures, includingPropertiesForKeys: nil)) ?? [] {
             add(url, from: "pictures")
         }
-        for root in searchRoots {
-            let rootURL = URL(fileURLWithPath: root)
-            if rootURL.pathExtension.lowercased() == "photoslibrary" {
-                add(rootURL, from: "searchRoot")
-                continue
-            }
-            let entries = FileManager.default.enumerator(at: rootURL, includingPropertiesForKeys: nil,
-                                                         options: [.skipsHiddenFiles, .skipsPackageDescendants])
-            while let url = entries?.nextObject() as? URL {
-                if url.pathExtension.lowercased() == "photoslibrary" {
-                    entries?.skipDescendants()
-                    add(url, from: "searchRoot")
-                }
-            }
-        }
-        let spotlight = try config.spotlightLibraryPaths ?? (sources.isEmpty ? spotlightPaths() : [])
-        for path in spotlight { add(URL(fileURLWithPath: path), from: "spotlight") }
         return sources.keys.sorted().map { path in
             let url = URL(fileURLWithPath: path)
             // Preserve inaccessible candidates so opening the database can report Full Disk Access accurately.
@@ -82,32 +62,5 @@ struct PhotosLibraryDiscovery {
             return nil
         }
         return plist[key]
-    }
-
-    private func spotlightPaths() throws -> [String] {
-        let invocation = SubprocessInvocation(
-            executablePath: "/usr/bin/mdfind",
-            arguments: ["-0", "kMDItemFSName == '*.photoslibrary'cd"],
-            timeout: .seconds(5)
-        )
-        let runner = subprocessRunner
-        let result: SubprocessResult
-        do {
-            result = try DispatchQueue(label: "cobble.photos.spotlight").sync {
-                try runner.runSynchronously(invocation)
-            }
-        } catch SubprocessFailure.timedOut {
-            throw SmithError(code: "spotlight_unavailable", message: "Spotlight search timed out.",
-                             exitCode: .runtimeOrUncertainFailure)
-        } catch {
-            throw SmithError(code: "spotlight_unavailable", message: "Spotlight could not search for Photo Libraries.",
-                             exitCode: .runtimeOrUncertainFailure)
-        }
-        guard result.exitCode == 0 else {
-            throw SmithError(code: "spotlight_unavailable", message: "Spotlight could not search for Photo Libraries.",
-                             exitCode: .runtimeOrUncertainFailure)
-        }
-        return result.stdout.split(separator: 0, omittingEmptySubsequences: true)
-            .compactMap { String(bytes: $0, encoding: .utf8) }
     }
 }

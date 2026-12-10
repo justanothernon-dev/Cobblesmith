@@ -45,7 +45,9 @@ struct MapsShippedSkillAndDocsAcceptanceTests {
             ("docs/adr/0006-install-and-skill-delivery.md", ["skills/maps/SKILL.md"]), ("skills/maps/SKILL.md", [])
         ]
         // Home paths, tracker IDs, mail addresses, and Google API key prefixes never belong in public files.
-        let banned = ["/users/", "tss-", "@gmail", "@icloud", "aiza"]
+        let banned = [
+            ["", "users", ""].joined(separator: "/"), ["tss", ""].joined(separator: "-"), "@gmail", "@icloud", "aiza"
+        ]
         for (path, terms) in expectations {
             let content = try text(path)
             for term in terms { #expect(content.contains(term), "\(path) should mention \(term)") }

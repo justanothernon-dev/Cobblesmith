@@ -21,7 +21,7 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         let mutualExclusion = try await TestProcess.run(
             executable: cobble,
             arguments: [
-                "photos", "album", "add", "Review", "72000000-0000-0000-0000-000000000001", "--stdin", "--dry-run"
+                "photos", "album", "add", "Review", "72000000-0000-0000-0000-000000000001", "--stdin"
             ],
             standardInput: .nullDevice
         )
@@ -34,7 +34,7 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         try Data(#"{"error":{"code":"upstream_failed","message":"boom"}}"#.utf8).write(to: errorEnvelopeFile)
         let errorEnvelopeRun = try await TestProcess.run(
             executable: cobble,
-            arguments: ["photos", "album", "add", "Review", "--ids-from", errorEnvelopeFile.path, "--dry-run"],
+            arguments: ["photos", "album", "add", "Review", "--ids-from", errorEnvelopeFile.path],
             standardInput: .nullDevice
         )
         #expect(errorEnvelopeRun.exitCode == SmithExitCode.usageError.rawValue)
@@ -43,7 +43,7 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         try Data("\n  \n".utf8).write(to: emptyFile)
         let emptyRun = try await TestProcess.run(
             executable: cobble,
-            arguments: ["photos", "album", "add", "Review", "--ids-from", emptyFile.path, "--dry-run"],
+            arguments: ["photos", "album", "add", "Review", "--ids-from", emptyFile.path],
             standardInput: .nullDevice
         )
         #expect(emptyRun.exitCode == SmithExitCode.usageError.rawValue)
@@ -53,7 +53,7 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         try Data(overCapLines.utf8).write(to: overCapFile)
         let overCapRun = try await TestProcess.run(
             executable: cobble,
-            arguments: ["photos", "album", "add", "Review", "--ids-from", overCapFile.path, "--dry-run"],
+            arguments: ["photos", "album", "add", "Review", "--ids-from", overCapFile.path],
             standardInput: .nullDevice
         )
         #expect(overCapRun.exitCode == SmithExitCode.usageError.rawValue)
@@ -75,7 +75,7 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         try Data(#"{"id":"72000000-0000-0000-0000-000000000001","favorite":true}"#.utf8).write(to: validFile)
         let flagConflict = try await TestProcess.run(
             executable: cobble,
-            arguments: ["photos", "edit", "--jsonl", validFile.path, "--caption", "nope", "--dry-run"],
+            arguments: ["photos", "edit", "--jsonl", validFile.path, "--caption", "nope"],
             standardInput: .nullDevice
         )
         #expect(flagConflict.exitCode == SmithExitCode.usageError.rawValue)
@@ -84,7 +84,7 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         try Data(#"{"id":"72000000-0000-0000-0000-000000000001","bogusKey":1}"#.utf8).write(to: unknownKeyFile)
         let unknownKeyRun = try await TestProcess.run(
             executable: cobble,
-            arguments: ["photos", "edit", "--jsonl", unknownKeyFile.path, "--dry-run"],
+            arguments: ["photos", "edit", "--jsonl", unknownKeyFile.path],
             standardInput: .nullDevice
         )
         #expect(unknownKeyRun.exitCode == SmithExitCode.usageError.rawValue)
@@ -95,7 +95,7 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         try Data(conflictJSON.utf8).write(to: conflictingKeysFile)
         let conflictRun = try await TestProcess.run(
             executable: cobble,
-            arguments: ["photos", "edit", "--jsonl", conflictingKeysFile.path, "--dry-run"],
+            arguments: ["photos", "edit", "--jsonl", conflictingKeysFile.path],
             standardInput: .nullDevice
         )
         #expect(conflictRun.exitCode == SmithExitCode.usageError.rawValue)
@@ -108,7 +108,7 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         try Data(dupes.utf8).write(to: duplicateIDsFile)
         let dupesRun = try await TestProcess.run(
             executable: cobble,
-            arguments: ["photos", "edit", "--jsonl", duplicateIDsFile.path, "--dry-run"],
+            arguments: ["photos", "edit", "--jsonl", duplicateIDsFile.path],
             standardInput: .nullDevice
         )
         #expect(dupesRun.exitCode == SmithExitCode.usageError.rawValue)

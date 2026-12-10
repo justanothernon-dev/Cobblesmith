@@ -1,40 +1,36 @@
 import Foundation
 
 extension NotesWriteCoordinator {
-    public func createFolder(_ request: NotesFolderCreateRequest) async throws -> Page {
-        try await perform(.init(folder: request.parent), dryRun: request.dryRun) { reader in
-            let parent = try reader.container(account: request.account, folder: request.parent,
-                                              defaultAccount: defaultAccount)
-            try reader.checkName(request.name, account: parent.owner.primaryKey, parent: parent.folder?.primaryKey)
-            let path = [parent.folder?.path, request.name].compactMap { $0 }.joined(separator: "/")
-            let preview = NotesWriteReceipt(id: "", account: parent.owner.label, folderId: parent.folder?.identifier,
-                                            folderPath: path, name: request.name, action: "folder.create",
-                                            engine: "dryRun")
-            return NotesPreparedWrite(mutation: .createFolder(parent, request.name), preview: preview)
+    public func createFolder(name: String, parent: String?, account: String?) async throws -> Page {
+        try await perform { reader in
+            let container = try reader.container(account: account, folder: parent, defaultAccount: defaultAccount)
+            try reader.checkName(name, account: container.owner.primaryKey, parent: container.folder?.primaryKey)
+            let path = [container.folder?.path, name].compactMap { $0 }.joined(separator: "/")
+            let preview = NotesWriteReceipt(id: "", account: container.owner.label,
+                                            folderId: container.folder?.identifier, folderPath: path, name: name,
+                                            action: "folder.create", engine: "scriptingBridge")
+            return NotesPreparedWrite(mutation: .createFolder(container, name), preview: preview)
         }
     }
 
-    public func renameFolder(_ request: NotesFolderRenameRequest) async throws -> Page {
-        try await perform(.init(folder: request.folder), dryRun: request.dryRun) { reader in
-            let folder = try reader.regularFolder(request.folder, account: request.account)
-            try reader.checkName(request.name, account: folder.accountKey, parent: folder.parentKey,
-                                 except: folder.primaryKey)
+    public func renameFolder(target: String, name: String, account: String?) async throws -> Page {
+        try await perform { reader in
+            let folder = try reader.regularFolder(target, account: account)
+            guard !folder.isShared else { throw NotesErrors.folderShared }
+            try reader.checkName(name, account: folder.accountKey, parent: folder.parentKey, except: folder.primaryKey)
             var receipt = reader.folderReceipt(folder, action: "folder.rename")
-            receipt.name = request.name
-            receipt.folderPath = [folder.parentKey.flatMap { reader.folders[$0]?.path }, request.name]
+            receipt.name = name
+            receipt.folderPath = [folder.parentKey.flatMap { reader.folders[$0]?.path }, name]
                 .compactMap { $0 }.joined(separator: "/")
-            return NotesPreparedWrite(mutation: .renameFolder(reader.coreID(folder), request.name), preview: receipt)
+            return NotesPreparedWrite(mutation: .renameFolder(reader.coreID(folder), name), preview: receipt)
         }
     }
 
-    public func trashFolder(_ request: NotesFolderTrashRequest) async throws -> Page {
-        try await trashFolder(request, requiringSmokePrefix: false)
-    }
-
-    func trashFolder(_ request: NotesFolderTrashRequest, requiringSmokePrefix: Bool) async throws -> Page {
-        try await perform(.init(folder: request.folder), dryRun: request.dryRun) { reader in
-            let folder = try reader.regularFolder(request.folder, account: request.account)
-            if requiringSmokePrefix { try NotesSmokeReaper.validateSmokeName(folder.name) }
+    public func trashFolder(target: String, account: String?) async throws -> Page {
+        try await perform { reader in
+            let folder = try reader.regularFolder(target, account: account)
+            // Trashing a folder also trashes every folder beneath it.
+            guard !reader.sharesSubtree(of: folder) else { throw NotesErrors.folderShared }
             try reader.checkNoProtectedNotes(in: folder)
             var receipt = reader.folderReceipt(folder, action: "folder.trash")
             receipt.trashed = true

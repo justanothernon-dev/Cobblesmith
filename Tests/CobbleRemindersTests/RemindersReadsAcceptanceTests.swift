@@ -8,65 +8,41 @@ struct RemindersReadsAcceptanceTests {
     private static let fixedNow = ISO8601DateFormatter().date(from: "2026-12-01T14:20:00Z") ?? Date()
     private static let utc = TimeZone(secondsFromGMT: 0) ?? .current
 
-    @Test("2x2 Permission Matrix part 1: FDA-only SQLite reads succeed passively without touching EventKit or REMStore")
-    func permissionMatrixFDAOnlyPassiveSQLiteReads() throws {
+    @Test func sqliteReadsNeedOnlyFullDiskAccess() throws {
         let fixture = try RemindersSQLiteFixtureBuilder.build()
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
-
-        let fallback = CountingFallbackReader()
-        let deleted = CountingDeletedReader()
-        let fdaOnly = RemindersReadService(
-            storesDirectory: fixture.storesDir,
-            timeZone: Self.utc,
-            now: { Self.fixedNow },
-            permissions: { (.granted, .denied) },
-            fallbackReader: fallback,
-            deletedReader: deleted
+        let service = RemindersReadService(
+            storesDirectory: fixture.storesDir, permissions: { (.granted, .denied) },
+            deleted: { Issue.record("Recently Deleted must not run without Reminders access"); return [] }
         )
-        let listsOut = try fdaOnly.lists()
-        #expect(listsOut.resolvedExitCode == .success)
-        #expect(listsOut.extras.fidelity == nil && listsOut.outcome.warnings == nil)
-        #expect(fallback.callCount == 0 && deleted.callCount == 0)
-        #expect(throws: SmithError.self) { _ = try fdaOnly.deleted() }
+        #expect(try service.lists().resolvedExitCode == .success)
+        #expect(throws: SmithError.self) { _ = try service.deleted() }
     }
 
-    @Test("2x2 Permission Matrix part 2: EventKit limited fallback without FDA and fail-closed SQLite-only reads")
-    func permissionMatrixEventKitFallbackAndFailClosed() throws {
-        let missingDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let fallback = CountingFallbackReader()
-        let deleted = CountingDeletedReader()
-        let ekOnly = RemindersReadService(
-            storesDirectory: missingDir,
-            timeZone: Self.utc,
-            now: { Self.fixedNow },
-            permissions: { (.denied, .granted) },
-            fallbackReader: fallback,
-            deletedReader: deleted
-        )
-        let degraded = try ekOnly.today()
-        #expect(degraded.resolvedExitCode == .success)
-        #expect(degraded.extras.fidelity == .eventKitLimited && degraded.outcome.warnings?.isEmpty == false)
-        #expect(fallback.callCount > 0)
-        #expect(try ekOnly.deleted().results.count == 1)
-
-        for action in [
-            { _ = try ekOnly.groups() }, { _ = try ekOnly.sections(list: "Studio Ops") },
-            { _ = try ekOnly.tags() }, { _ = try ekOnly.smartLists() },
-            { _ = try ekOnly.templates() }, { _ = try ekOnly.sharees(list: "Studio Ops") }
-        ] {
-            #expect(throws: SmithError.self) { try action() }
-        }
-
-        let neither = RemindersReadService(
-            storesDirectory: missingDir, timeZone: Self.utc, now: { Self.fixedNow },
-            permissions: { (.denied, .notDetermined) }, fallbackReader: fallback, deletedReader: deleted
-        )
-        do {
-            _ = try neither.today()
-            Issue.record("Expected exit 4 when both FDA and Reminders access are absent")
-        } catch let error as SmithError {
-            #expect(error.exitCode == .permissionOrGuardBlocked)
-            #expect(error.remediation?.contains("cobble authorize") == true)
+    @Test(arguments: [RemindersAccessStatus.granted, .notDetermined])
+    func everySQLiteReadFailsClosedWithoutFullDiskAccess(access: RemindersAccessStatus) throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        let service = RemindersReadService(storesDirectory: fixture.storesDir, permissions: { (.denied, access) })
+        let calls: [(String, () throws -> Void)] = [
+            ("today", { _ = try service.today() }), ("tomorrow", { _ = try service.tomorrow() }),
+            ("week", { _ = try service.week() }), ("upcoming", { _ = try service.upcoming(days: 30) }),
+            ("overdue", { _ = try service.overdue() }), ("now", { _ = try service.nowWindow() }),
+            ("due", { _ = try service.due(from: "2026-12-01", to: "2026-12-02") }),
+            ("list", { _ = try service.list() }),
+            ("get", { _ = try service.get(id: FakeRemindersStore.task) }),
+            ("search", { _ = try service.search(query: "fixture") }), ("lists", { _ = try service.lists() }),
+            ("groups", { _ = try service.groups() }), ("sections", { _ = try service.sections(list: "Studio Ops") }),
+            ("export", { _ = try service.export() }),
+            ("tags", { _ = try service.tags() }), ("smart-lists", { _ = try service.smartLists() }),
+            ("templates", { _ = try service.templates() }), ("sharees", { _ = try service.sharees(list: "Studio Ops") })
+        ]
+        for (command, call) in calls {
+            #expect(throws: SmithError.self, Comment(rawValue: command), performing: call).map { error in
+                #expect(error.code == "full_disk_access_required" && error.exitCode == .permissionOrGuardBlocked)
+                #expect(error.remediation?.contains("Full Disk Access") == true)
+                #expect(error.remediation?.contains("System Settings") == true)
+            }
         }
     }
 
@@ -187,28 +163,5 @@ struct RemindersReadsAcceptanceTests {
         RemindersReadService(
             storesDirectory: fixture.storesDir, timeZone: utc, now: { fixedNow }, permissions: { (.granted, .granted) }
         )
-    }
-}
-
-final class CountingFallbackReader: RemindersEventKitFallbackReading, @unchecked Sendable {
-    var callCount = 0
-    func fetchLists() throws -> [ReminderListRecord] {
-        callCount += 1
-        return [ReminderListRecord(id: "11111111-1111-4111-8111-111111111111", title: "Studio Ops")]
-    }
-    func fetchReminders(includeCompleted: Bool) throws -> [ReminderRecord] {
-        callCount += 1
-        return [ReminderRecord(
-            id: "AAAAAAAA-0000-4000-8000-000000000003", title: "Send draft before 3pm",
-            listId: "11111111-1111-4111-8111-111111111111", listTitle: "Studio Ops", dueDate: "2026-12-01T14:45:00Z"
-        )]
-    }
-}
-
-final class CountingDeletedReader: RemindersDeletedReading, @unchecked Sendable {
-    var callCount = 0
-    func fetchDeletedReminders() throws -> [DeletedReminderRecord] {
-        callCount += 1
-        return [DeletedReminderRecord(id: "99999999-9999-4999-8999-999999999999", title: "Trashed item")]
     }
 }

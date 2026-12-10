@@ -1,22 +1,10 @@
 import Foundation
 import SmithCore
 
-extension PhotoAssetDetail {
-    init(row: PhotoSQLRow, albumPaths: [String], burstMembers: [String]) throws {
-        let asset = try PhotoAssetSummary(row: row)
-        self.init(
-            id: asset.id, filename: asset.filename, originalFilename: asset.originalFilename,
-            mediaKind: asset.mediaKind, uti: asset.uti, subtypes: asset.subtypes, creationDate: asset.creationDate,
-            modificationDate: row.date("ZMODIFICATIONDATE"), addedDate: row.date("ZADDEDDATE"),
-            timezoneName: row.string("ZTIMEZONENAME"), timezoneOffsetSeconds: row.integer("ZTIMEZONEOFFSET"),
-            width: asset.width, height: asset.height, orientation: row.integer("ZORIENTATION"),
-            duration: asset.duration, title: asset.title, caption: asset.caption, keywords: asset.keywords,
-            rating: asset.rating,
-            isFavorite: asset.isFavorite, isHidden: asset.isHidden, isEdited: asset.isEdited, location: asset.location,
-            albums: albumPaths, burstId: row.string("ZAVALANCHEUUID"),
-            isBurstPick: asset.isBurst && row.integer("isPick") == 1, burstMemberIds: burstMembers
-        )
-    }
+func searchIndexWarning(_ error: Error) -> String {
+    (error as? SmithError)?.code == "photos_search_index_missing"
+        ? "Photo Library search index is missing."
+        : "Photo Library search index could not be read."
 }
 
 /// Batch metadata snapshot (`Albums`, named `Persons`, reverse-geocoded places, and `psi`/`leo` search labels
@@ -48,9 +36,7 @@ struct PhotoBatchEnrichment {
                 .labels(for: page.items.map(\.id))
         } catch {
             labelsByID = [:]
-            let msg = (error as? SmithError)?.code == "photos_search_index_missing"
-                ? "Photo Library search index is missing."
-                : "Photo Library search index could not be read."
+            let msg = searchIndexWarning(error)
             if !warnings.contains(msg) { warnings.append(msg) }
         }
         let enriched = page.items.map { item -> PhotoAssetSummary in

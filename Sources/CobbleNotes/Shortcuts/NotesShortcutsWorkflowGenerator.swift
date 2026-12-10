@@ -2,19 +2,18 @@ import CryptoKit
 import Foundation
 import SmithCore
 
-/// Deterministic pure-Swift workflow plist generator for `Cobblesmith Notes Bridge` (`workflowVersion: 1`).
+/// Deterministic pure-Swift workflow plist generator for `Cobblesmith Notes Bridge` (`workflowVersion: 2`).
 ///
 /// The workflow reads one JSON request file, singles out the target **Note** by exact title plus one body line,
-/// runs the matching public Notes action, and outputs a status marker.
+/// runs the matching public Notes action, and outputs a status marker (a PDF export outputs the PDF itself).
 public enum NotesShortcutsWorkflowGenerator {
     typealias Node = [String: Any]
 
-    static let okStatus = "COBBLE_NOTES_BRIDGE_V1_OK"
-    static let refusedMarker = "_REFUSED"
+    static let okStatus = "COBBLE_NOTES_BRIDGE_V2_OK"
+    static let refusedStatus = "COBBLE_NOTES_BRIDGE_V2_REFUSED"
     /// Every request carries all of these as strings, so the workflow never prompts for a missing value.
     static let requestKeys = ["action", "title", "scopeText", "text", "section", "prepend", "change", "tag"]
 
-    private static let refusedStatus = "COBBLE_NOTES_BRIDGE_V1_REFUSED"
     private static let defaultFolder = "applenotes:folder/DefaultFolder-CloudKit"
     private static var notesIntent: Node {
         ["BundleIdentifier": "com.apple.Notes", "TeamIdentifier": "0000000000", "Name": "Notes"]
@@ -24,7 +23,7 @@ public enum NotesShortcutsWorkflowGenerator {
         let actions = requestActions() + createMarkdownBranch() + selectTarget()
             + appendBranch("md", action: "append-markdown", markdown: true)
             + appendBranch("txt", action: "append-text", markdown: false)
-            + appendHTMLBranch() + pinBranch() + attachAndChecklistBranches() + tagBranches() + pdfBranch()
+            + pinBranch() + attachAndChecklistBranches() + tagBranches() + pdfBranch()
             + ["exact-body", "exact-name", "one"].map { end("target-" + $0) }
             + done("refused", status: refusedStatus)
         let workflow: Node = [
@@ -61,7 +60,7 @@ public enum NotesShortcutsWorkflowGenerator {
         let input = token(["Type": "ExtensionInput"])
         var actions = [
             action("is.workflow.actions.comment", "about", [
-                "WFCommentActionText": "Cobblesmith Notes Bridge v1. Background-only Apple Notes helper that "
+                "WFCommentActionText": "Cobblesmith Notes Bridge v2. Background-only Apple Notes helper that "
                     + "Cobblesmith.app runs by UUID inside its serialized Notes Write Lane and verifies afterwards."
             ]),
             action("is.workflow.actions.getitemfromlist", "request-file",
@@ -148,16 +147,6 @@ public enum NotesShortcutsWorkflowGenerator {
         return opening + pair(prefix + "-section", section: true) + [otherwise(hasSection)]
             + pair(prefix + "-plain", section: false) + [end(hasSection)]
             + done("op-append-" + prefix) + [end("op-append-" + prefix)]
-    }
-
-    /// Native tables and Note Links arrive as HTML; the rich text must stay inside a text token to survive.
-    private static func appendHTMLBranch() -> [Node] {
-        [
-            condition("op-append-html", output("action"), "append-html"),
-            action("is.workflow.actions.getrichtextfromhtml", "html-rich", ["WFHTML": output("text")]),
-            append("html-appended", source: textToken(output("html-rich")), markdown: false, prepend: false,
-                   section: false)
-        ] + done("op-append-html") + [end("op-append-html")]
     }
 
     private static func pinBranch() -> [Node] {
@@ -295,7 +284,7 @@ extension NotesShortcutsWorkflowGenerator {
 
     /// A name-based (version 5 layout) identifier, so the same label always yields the same action UUID.
     private static func uid(_ label: String) -> String {
-        var bytes = Array(Insecure.SHA1.hash(data: Data(("cobblesmith/notes-bridge/v1/" + label).utf8)).prefix(16))
+        var bytes = Array(Insecure.SHA1.hash(data: Data(("cobblesmith/notes-bridge/v2/" + label).utf8)).prefix(16))
         bytes[6] = (bytes[6] & 0x0F) | 0x50
         bytes[8] = (bytes[8] & 0x3F) | 0x80
         let hex = bytes.map { String(format: "%02X", $0) }.joined()

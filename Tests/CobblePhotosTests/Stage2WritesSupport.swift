@@ -15,7 +15,7 @@ enum Stage2WritesSupport {
         let pictures = root.appendingPathComponent("Pictures", isDirectory: true)
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
         let sysLib = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: pictures, name: "Photos Library.photoslibrary")
-        let config = PhotosDiscoveryConfig(homeDirectory: root, spotlightLibraryPaths: [])
+        let config = PhotosDiscoveryConfig(homeDirectory: root)
         return (sysLib, config)
     }
 
@@ -98,16 +98,13 @@ enum Stage2WritesSupport {
         engine: FixturePhotosLibraryEngine,
         assetID: String
     ) async throws {
-        let preview = try await service.editAssets(PhotosEditRequest(
-            ids: [assetID], favorite: true, caption: "Evening Pier", rating: 5, addKeywords: ["pier"], dryRun: true
+        let committed = try await service.editAssets(ids: [assetID], patch: PhotoEditPatch(
+            favorite: true, location: "40.7,-74.0", caption: "Evening Pier", rating: 5, addKeywords: ["pier"]
         ))
-        #expect(preview.outcome.dryRun == true && engine.appliedMutationsLog.isEmpty)
-        #expect(preview.results.first?.after.caption == "Evening Pier")
-
-        let committed = try await service.editAssets(PhotosEditRequest(
-            ids: [assetID], favorite: true, location: "40.7,-74.0", caption: "Evening Pier",
-            rating: 5, addKeywords: ["pier"]
-        ))
+        #expect(engine.appliedPatchesLog.count == 1)
+        #expect(committed.results.first?.before == .empty)
+        #expect(Set(committed.results.first?.changedFields ?? []) ==
+            ["favorite", "location", "caption", "rating", "keywords"])
         #expect(committed.results.first?.after.isFavorite == true)
         #expect(committed.results.first?.after.caption == "Evening Pier")
         #expect(committed.results.first?.after.rating == 5)
@@ -115,9 +112,10 @@ enum Stage2WritesSupport {
 
         engine.failPostCommitReadback = true
         do {
-            _ = try await service.editAssets(PhotosEditRequest(ids: [assetID], hidden: true))
+            _ = try await service.editAssets(ids: [assetID], patch: PhotoEditPatch(hidden: true))
             Issue.record("Expected uncertain_write when post-commit readback fails")
         } catch let error as SmithError {
+            #expect(error.code == "uncertain_write")
             #expect(error.exitCode == .runtimeOrUncertainFailure)
             #expect(error.retrySafe == false)
         }

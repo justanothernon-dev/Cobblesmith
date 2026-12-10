@@ -17,9 +17,7 @@ struct CLIContractRemindersAcceptanceTests {
             storesDirectory: fixture.storesDir,
             timeZone: Self.utc,
             now: { Self.fixedNow },
-            permissions: { (.granted, .granted) },
-            fallbackReader: CountingFallbackReader(),
-            deletedReader: CountingDeletedReader()
+            permissions: { (.granted, .denied) }
         )
 
         let summaryRendered = try (service.today(options: RemindersReadOptions(view: .summary))).renderOutcomePage()
@@ -51,39 +49,20 @@ struct CLIContractRemindersAcceptanceTests {
         #expect(fullItem["richLinks"] as? [String] == ["https://example.com/spec"])
     }
 
-    @Test("S-06 & S-07: eventkit_limited read exits 0 with fidelity/warnings; batch partial write exits 5")
-    func eventKitFallbackExitsZeroAndBatchPartialWriteExitsFive() async throws {
-        let missingDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let ekOnly = RemindersReadService(
-            storesDirectory: missingDir,
-            timeZone: Self.utc,
-            now: { Self.fixedNow },
-            permissions: { (.denied, .granted) },
-            fallbackReader: CountingFallbackReader(),
-            deletedReader: CountingDeletedReader()
-        )
-        let degradedRendered = try (ekOnly.today()).renderOutcomePage()
-        #expect(degradedRendered.exitCode == 0)
-        let degradedRoot = try #require(
-            try JSONSerialization.jsonObject(with: degradedRendered.stdout) as? [String: Any]
-        )
-        #expect(degradedRoot["fidelity"] as? String == "eventkit_limited")
-        #expect((degradedRoot["warnings"] as? [String])?.isEmpty == false)
-        #expect(degradedRoot["partial"] == nil)
-
-        let writeService = RemindersWriteService(
-            publicStore: FakePublicRemindersStore(),
-            geocoder: FakeGeocoder(),
-            timeZone: Self.utc,
-            now: { Self.fixedNow }
-        )
+    @Test func partialCompletionBatchRendersExitFiveAndThePerTargetResults() async throws {
+        let store = FakeRemindersStore()
+        let writeService = writeService(store)
         let batchRendered = try (await writeService.setCompleted(
-                targets: ["AAAAAAAA-0000-4000-8000-000000000010", "FFFFFFFF-0000-4000-8000-999999999999"],
+                targets: [FakeRemindersStore.task, FakeRemindersStore.missing],
                 completed: true
             )).renderOutcomePage()
         #expect(batchRendered.exitCode == SmithExitCode.runtimeOrUncertainFailure.rawValue)
         let batchRoot = try #require(try JSONSerialization.jsonObject(with: batchRendered.stdout) as? [String: Any])
-        #expect(batchRoot["results"] != nil && batchRoot["error"] == nil && batchRoot["partial"] == nil)
+        let results = try #require(batchRoot["results"] as? [[String: Any]])
+        #expect(results.compactMap { $0["status"] as? String } == ["verified", "failed"])
+        #expect((results.last?["error"] as? [String: Any])?["code"] as? String == "reminder_not_found")
+        #expect(batchRoot["error"] == nil && batchRoot["partial"] == nil)
+        #expect(store.mutations.map(\.completed) == [true])
     }
 
     @Test("Doctor summary omits Reminders ObjC probes and empty diagnostic arrays")

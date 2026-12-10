@@ -46,8 +46,8 @@ extension CobblePhotosSuite {
             #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
         }
 
-        @Test("S-13: Label Score JSON pipes into album add --dry-run without changing the Photo Library")
-        func labelScoresPipeIntoAlbumAddDryRun() async throws {
+        @Test("S-13: Label Score JSON selects IDs that a committed album add places in the review Album")
+        func labelScoresPipeIntoAlbumAdd() async throws {
             let root = try Stage2WritesSupport.makeTempDir(prefix: "cobble-score-pipe")
             defer { try? FileManager.default.removeItem(at: root) }
             let (_, config) = try Stage2WritesSupport.makeSystemLibrary(in: root)
@@ -76,16 +76,55 @@ extension CobblePhotosSuite {
             #expect(picked == ["RECEIPT-1", "RECEIPT-2"])
             #expect(String(bytes: stdout, encoding: .utf8)?.contains("degraded") == false)
 
-            let receipt = try await service.addAlbumMembers(album: "Receipts Review", assetIDs: picked, dryRun: true)
+            let receipt = try await service.addAlbumMembers(album: "Receipts Review", assetIDs: picked)
             #expect(receipt.results.first?.addedIds == picked)
-            #expect(try engine.fetchAlbumMembers(albumID: "REVIEW") == [])
-            #expect(engine.appliedMutationsLog.isEmpty)
+            #expect(try engine.fetchAlbumMembers(albumID: "REVIEW") == picked)
+            #expect(engine.appliedPatchesLog.isEmpty)
+        }
+
+        @Test("S-13: the preview export reply decodes as canonical Export Receipts")
+        func previewExportReplyDecodesAsCanonicalReceipts() throws {
+            let receipts = [
+                PhotoExportReceipt(id: "ASSET-1", variant: .preview, files: [
+                    PhotoExportedFile(role: "preview", path: "/tmp/score/ASSET-1.jpg", byteCount: 4, sha256: "aa")
+                ]),
+                PhotoExportReceipt(id: "ASSET-2", variant: .preview, degraded: true, files: [
+                    PhotoExportedFile(role: "preview", path: "/tmp/score/ASSET-2.jpg", byteCount: 4, sha256: "bb")
+                ])
+            ]
+            let stdout = try SmithRenderer.renderList(SmithPage(results: receipts)).stdout
+            let envelope = try #require(try JSONSerialization.jsonObject(with: stdout) as? [String: Any])
+            let items = try #require(envelope["results"] as? [[String: Any]])
+            #expect(items.map { Set($0.keys) } == [["id", "variant", "files"], ["id", "variant", "degraded", "files"]])
+            #expect(try JSONDecoder().decode(ExportPage.self, from: stdout).results == receipts)
+        }
+
+        @Test("S-13: a failed preview export stops scoring before the next batch")
+        func exportFailureAbortsScoring() async throws {
+            let root = try Stage2WritesSupport.makeTempDir(prefix: "cobble-score-export-failure")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let recorder = BatchRecorder()
+            let ids = (1...70).map { "ASSET-\($0)" }
+            let error = await #expect(throws: SmithError.self) {
+                _ = try await PhotosScoreBatchRunner(temporaryRoot: root).run(ids: ids) { batch, directory in
+                    try recorder.record(batch, directory)
+                    throw SmithError(code: "photos_permission_required", message: "Photos access is required.",
+                                     exitCode: .permissionOrGuardBlocked)
+                } as [String]
+            }
+            #expect(error?.code == "photos_permission_required")
+            #expect(recorder.sizes == [32])
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
         }
     }
 }
 
 private struct ScorePage: Decodable {
     let results: [PhotoLabelScoreItem]
+}
+
+private struct ExportPage: Decodable {
+    let results: [PhotoExportReceipt]
 }
 
 /// Records what each batch saw while it ran.

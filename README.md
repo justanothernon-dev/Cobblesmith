@@ -11,9 +11,9 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 - The opt-in `cobble-ml` runtime also serves `cobble search` (zero-plaintext meaning search across all seven Apple domains), `cobble speak` (text-to-speech, built only with the `MLAudioTTS` trait), `cobble photos score` (SigLIP 2 **Label Scores**), `cobble classify` (Decision 3.0 mini), and `cobble ml` (model warming, pruning, and the on-demand **Model Listener**). See the [search Shipped Skill](skills/search/SKILL.md) and [Speak, score, and classify with local models](#speak-score-and-classify-with-local-models).
 - `CobbleCalendar` provides Apple Calendar inventory, agenda and search reads, and Event writes through `cobble calendar`. See the [calendar Shipped Skill](skills/calendar/SKILL.md).
 - `CobbleContacts` provides Apple Contacts search, duplicate detection, and previewable card writes through `cobble contacts`. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
-- `CobbleReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and previewable two-phase `EventKit` + `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
+- `CobbleReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and single-save `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
 - `CobbleNotes` (with `CNotesScriptingBridge`) provides passive Apple Notes reads, search, and attachment export, guarded writes owned by Notes.app, and opt-in Shortcuts rich operations through `cobble notes`. See the [notes Shipped Skill](skills/notes/SKILL.md) and [ADR 0014](docs/adr/0014-split-notes-between-sqlite-reads-and-public-notes-writes.md).
-- `CobblePhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, duplicate audits, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, deduplicated face crop exports, duplicate-checked imports, metadata edits, and user Album curation through `cobble photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
+- `CobblePhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, duplicate-checked imports, metadata edits, and user Album curation through `cobble photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - `CobbleMaps` provides Apple Maps place search, geocoding, walking, driving, and cycling directions, travel-time estimates, and headless map and street-level image export, plus keyless live NYC Subway, LIRR, and Metro-North arrivals and service alerts and opt-in Google Routes **Transit Itineraries**, through `cobble maps`. Every command runs in the caller's process with no macOS privacy grant and no Permission Host; `cobble maps transit` reads `GOOGLE_ROUTES_API_KEY` from the calling environment. See the [maps Shipped Skill](skills/maps/SKILL.md) and [ADR 0015](docs/adr/0015-outbound-network-and-env-keys-for-maps.md).
 - `CobbleMail` provides strictly passive read-only Apple Mail Account, Mailbox, Email, Email Thread, Draft, and cached attachment reads over WAL-aware `SmithSQLite`, `.emlx`/`.partial.emlx` MIME decoding with `--wrap-untrusted`, a Keychain-keyed contentless FTS5 local full-body search index, and mandatory Permission Host routing (`--direct` refused) through `cobble mail`. See the [mail Shipped Skill](skills/mail/SKILL.md) and [ADR 0011](docs/adr/0011-split-mail-between-sqlite-reads-and-mail-app-writes.md).
 - `CobblePhone` provides strictly passive read-only macOS Call History reads (cellular, FaceTime Audio, and FaceTime Video) over WAL-aware `SmithSQLite`, with passive Contact Resolution and mandatory Permission Host routing (`--direct` refused), through `cobble calls`, plus read-only Voicemail reads, bounded resumable search, Apple Embedded Transcripts, byte-copy audio export, and `cobble transcribe --voicemail` through `cobble voicemail`. See the [phone Shipped Skill](skills/phone/SKILL.md).
@@ -60,7 +60,7 @@ The installer signs `Cobblesmith.app` with a persistent local certificate named 
 
 Then run `cobble authorize` in an interactive terminal. It requests Contacts access, Calendars and Reminders Full Access, and Photos Read/Write access when macOS has yet to record a decision. It requests Accessibility access when needed and lists remaining System Settings steps.
 
-Run `cobble doctor` to check the install, privacy grants, Mail store readiness, and Reminders runtime selector health without prompting. Calendar commands and Reminders writes need Full Access. For a `write_only` or `denied` grant, follow the reported remediation. For an `add_only` or `denied` Photos grant, enable Full Access in System Settings > Privacy & Security > Photos. Mail, Notes, Photos, and Reminders SQLite reads use Full Disk Access, as do Messages and Voice Memos reads. Reminders falls back to EventKit when Full Disk Access is absent.
+Run `cobble doctor` to check the install, privacy grants, Mail store readiness, and Reminders runtime selector health without prompting. Calendar commands and Reminders writes need Full Access. For a `write_only` or `denied` grant, follow the reported remediation. For an `add_only` or `denied` Photos grant, enable Full Access in System Settings > Privacy & Security > Photos. Mail, Notes, Photos, and Reminders SQLite reads use Full Disk Access, as do Messages and Voice Memos reads. Reminders writes and `reminders deleted` need Reminders Full Access instead.
 
 Compare the reported `version` with the checkout and the reported `commit` with `git rev-parse --short=12 HEAD`.
 
@@ -101,11 +101,11 @@ cobble notes accounts
 cobble notes list --limit 10
 cobble notes search "venue" --has checklists
 cobble notes get <note-id> --wrap-untrusted
-cobble notes create --title "Load-in plan" --body "Doors at 7" --dry-run
+cobble notes create --title "Load-in plan" --body "Doors at 7"
 cobble notes shortcuts status
 ```
 
-Reads need Full Disk Access for `Cobblesmith.app`, never launch Notes.app, and refuse the body of a Locked Note. Basic writes also need Automation access to Notes. Markdown, pinning, attachments, checklists, tables, tags, Note Links, and PDF export need the helper Shortcut, which you install yourself with `cobble notes shortcuts install`. See the [notes Shipped Skill](skills/notes/SKILL.md).
+Reads need Full Disk Access for `Cobblesmith.app`, never launch Notes.app, and refuse the body of a Locked Note. Basic writes also need Automation access to Notes. Markdown, pinning, attachments, checklists, tables, tags, Note Links, and PDF export need the v2 helper Shortcut, which you install yourself with `cobble notes shortcuts install`. See the [notes Shipped Skill](skills/notes/SKILL.md).
 
 ## Read Call History
 
@@ -153,10 +153,10 @@ cobble search index rebuild
 cobble reminders today
 cobble reminders now
 cobble reminders lists
-cobble reminders create --title "Review stage plot" --list "Projects" --due tomorrow --tag ops --url "https://example.com/plot" --dry-run
+cobble reminders create --title "Review stage plot" --list "Projects" --due tomorrow --tag ops --url "https://example.com/plot"
 ```
 
-Reads return canonical 36-character uppercase UUIDs. Summary responses clip `notes` to 500 characters and report `openSubtaskCount` when available. Use `--view full` for full notes and inline `subtasks`. Pass `--dry-run` on `create`, `update`, `move`, or container commands to inspect resolved containers and `changes` before saving.
+Reads return canonical 36-character uppercase UUIDs. Summary responses clip `notes` to 500 characters and report `openSubtaskCount` when available. Use `--view full` for full notes and inline `subtasks`. Reminders writes apply immediately and return the verified record and its `changes`.
 
 ## Read Calendar and Contacts
 
@@ -176,22 +176,16 @@ cobble photos libraries
 cobble photos query --text "harbor" --favorite --limit 10
 cobble photos query --scope personal --min-bytes 1000000 --sort size --limit 10
 cobble photos get <asset-id>
-cobble photos duplicates --verify-hash --limit 10
 cobble photos export <asset-id> --variant preview --out ./previews
-cobble photos import ./incoming --album "Review" --dry-run
 ```
 
-Reads need Full Disk Access. Use `libraries --search-root` to discover Photo Libraries and `libraries --library <path>` to inspect a specific bundle. `query`, `get`, `albums`, `people`, and `duplicates` also accept `--library`. `export`, `import`, `edit`, `album`, and `people --export-crops` need Photos Read/Write access and Full Disk Access to verify the System Photo Library. There is no `delete`; gather candidates in a user Album and delete them in Apple Photos. See `cobble photos --help` for subcommands.
+Reads need Full Disk Access. `libraries` checks the System Photo Library, `~/Pictures`, and any explicit `--library <path>`. Use `--library <path>` with `query`, `get`, `albums`, or `people` to read an external or backup Photo Library. `export`, `import`, `edit`, and `album` need Photos Read/Write access and an available System Photo Library. Import duplicate checks also need Full Disk Access. Gather deletion candidates in a user Album and let the owner review and delete them in Apple Photos. See `cobble photos --help` for subcommands.
 
 `query` includes all asset scopes by default. Use `--scope` for one scope, `--shared` for Shared Album and syndicated assets, or `--no-shared` for personal assets. `--min-bytes` and `--max-bytes` are inclusive and skip assets of unknown size. `--sort size` lists the largest originals first. Pass the top-level `nextCursor` to `--cursor` with the same options for the next page.
 
-`duplicates` groups visible personal Media Assets by matching original size, dimensions, media kind, and video duration. `--verify-hash` confirms byte equality by hashing local originals, and `--include-perceptual` adds uncovered near-duplicate groups Apple Photos records without double-counting exact matches. The byte total covers every matching group, including those beyond `--limit` (`--all` returns them).
-
 `cobble photos people` lists named Persons by default. Add `--include-unnamed` (both named and unnamed) or `--unnamed-only` (Face Clusters only) with `--min-faces 3 --samples 2` to list recurring unnamed Face Clusters with representative Media Asset IDs, then pass a cluster UUID to `query --person <uuid>`. Face detections in `get <id>` include `clusterId` when Photos has grouped the face.
 
-Add `--export-crops ./crops` to save deduplicated face crops from the verified System Photo Library. Offline, it skips degraded local thumbnails and reports any sample shortfall in top-level `warnings`. `--download` allows iCloud downloads, `--timeout` sets the per-preview limit, and `--include-context` saves the full preview beside each crop.
-
-Pipe results from search, query, scoring, or photo classification to `cobble photos album add "Review" --stdin --dry-run` to preview membership changes for an existing user Album. After reviewing the Media Assets in Photos, preview per-asset metadata changes with `cobble photos edit --jsonl edits.jsonl --dry-run`. See the [photos Shipped Skill](skills/photos/SKILL.md#review-model-results-in-an-album).
+Inspect results from search, query, scoring, or photo classification and save the selected IDs. When asked to write, add the reviewed set to an existing user Album with `cobble photos album add "Review" --ids-from reviewed-ids.txt`. Save `get` output for each target before bulk `edit --jsonl`. See the [photos Shipped Skill](skills/photos/SKILL.md#review-model-results-in-an-album).
 
 ## Transcribe audio and video
 

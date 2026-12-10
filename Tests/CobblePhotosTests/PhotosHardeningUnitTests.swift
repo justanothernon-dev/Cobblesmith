@@ -26,7 +26,7 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
         let bad = library.deletingLastPathComponent().appendingPathComponent("Archive.photoslibrary/database")
         try FileManager.default.createDirectory(at: bad, withIntermediateDirectories: true)
         try Data("corrupt".utf8).write(to: bad.appendingPathComponent("Photos.sqlite"))
-        let results = try PhotosLibraryDiscovery(config: config).discover(searchRoots: [])
+        let results = PhotosLibraryDiscovery(config: config).discover()
         #expect(results.count == 2)
         #expect(results.first { $0.isSystemLibrary }?.modelVersion != nil)
         #expect(results.first { !$0.isSystemLibrary }?.modelVersion == nil)
@@ -34,7 +34,7 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
 
     private func asset(_ id: String, _ filename: String) -> PhotoEngineAssetRecord {
         PhotoEngineAssetRecord(id: id, resources: [
-            PhotoEngineResourceDescriptor(resourceId: "photo", role: "photo", filename: filename, uti: "public.jpeg")
+            PhotoEngineResourceDescriptor(resourceId: "photo", role: "photo", filename: filename)
         ])
     }
 
@@ -168,11 +168,8 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
         try host.start()
         do {
             for arguments in cases {
-                for dryRun in [false, true] {
-                    let args = ["photos"] + arguments + (dryRun ? ["--dry-run"] : [])
-                    let lane = try await Self.cli(args, environment: environment)
-                    #expect(lane == (dryRun ? "concurrent" : PermissionHostWireRequest.Lane.serializedWrite.rawValue))
-                }
+                let lane = try await Self.cli(["photos"] + arguments, environment: environment)
+                #expect(lane == PermissionHostWireRequest.Lane.serializedWrite.rawValue)
             }
         } catch {
             await host.stop()
@@ -190,16 +187,26 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
 
 extension CobblePhotosSuite.PhotosHardeningUnitTests {
     @Test func knownFalseJSON() throws {
-        func encoded<T>(_ item: T) throws -> [String: Any] where T: Codable & Equatable & Sendable {
+        func encoded<T>(_ item: T) throws -> [String: Any] where T: Encodable & Sendable {
             let page = SmithPage(results: [item])
             let data = try SmithRenderer.renderList(page).stdout
             let envelope = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
             return try #require((envelope["results"] as? [[String: Any]])?.first)
         }
         let local = PhotoExportReceipt(id: "ASSET", variant: .original, files: [])
-        #expect(try encoded(local)["downloadedFromCloud"] as? Bool == false)
-        #expect(try encoded(PhotoEXIFInfo(cameraModel: "Camera", flashFired: false))["flashFired"] as? Bool == false)
-        #expect(try encoded(PhotoEXIFInfo(cameraModel: "Camera"))["flashFired"] == nil)
+        #expect(try Set(encoded(local).keys) == ["id", "variant", "files"])
+        #expect(try encoded(Self.exif(flashFired: false))["flashFired"] as? Bool == false)
+        #expect(try encoded(Self.exif(flashFired: nil))["flashFired"] == nil)
+    }
+
+    private static func exif(flashFired: Bool?) -> PhotoEXIFInfo {
+        PhotoEXIFInfo(
+            cameraMake: nil, cameraModel: "Camera", lensModel: nil, iso: nil, aperture: nil, shutterSpeed: nil,
+            focalLength: nil, focalLength35mm: nil, flashFired: flashFired, codec: nil, fps: nil, bitrate: nil,
+            exposureBias: nil, meteringMode: nil, whiteBalance: nil, digitalZoomRatio: nil, orientation: nil,
+            creationDate: nil, timezoneOffsetSeconds: nil, timezoneName: nil, location: nil, duration: nil,
+            sampleRate: nil, trackFormat: nil
+        )
     }
 
     @Test func identicalIncomingFiles() async throws {
@@ -222,7 +229,7 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
 extension CobblePhotosSuite.PhotosHardeningUnitTests {
     @Test func cancellationReachesPhotoKitGate() async throws {
         let gate = PhotoKitRequestGate<Bool>()
-        let cancelled = PhotoKitFlag()
+        let cancelled = CancellationFlag()
         let task = Task { try await gate.value(deadline: .now + .seconds(5)) { cancelled.raise() } }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
@@ -254,15 +261,18 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
         }
     }
 
-    @Test func corruptSystemDatabaseBlocksWrite() async throws {
+    /// Album writes run with zero SQLite queries, so a corrupt Photos.sqlite cannot block them.
+    @Test func corruptSystemDatabaseDoesNotBlockAlbumWrite() async throws {
         let root = try Stage2WritesSupport.makeTempDir(prefix: "invalid-system")
         defer { try? FileManager.default.removeItem(at: root) }
         let (library, config) = try Stage2WritesSupport.makeSystemLibrary(in: root)
         try Data("invalid".utf8).write(to: library.appendingPathComponent("database/Photos.sqlite"))
         let engine = FixturePhotosLibraryEngine()
         let service = Stage2WritesSupport.makeService(config: config, engine: engine)
-        await #expect(throws: SmithError.self) { try await service.createAlbum(title: "Example") }
-        #expect(try engine.fetchAlbums().isEmpty)
+        let created = try await service.createAlbum(title: "Example")
+        #expect(created.results.first?.title == "Example")
+        #expect(try engine.fetchAlbums().map(\.title) == ["Example"])
+        #expect(engine.availabilityChecks == 1)
     }
 }
 
@@ -332,4 +342,14 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
         try SyntheticMediaGenerator.writeStillImage(to: raw, type: .tiff, exifTimestamp: nil, cameraModel: "Camera A")
         #expect(try await !paired())
     }
+}
+
+/// Records that a PhotoKit request's cancel handler ran.
+private final class CancellationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raised = false
+
+    var value: Bool { lock.withLock { raised } }
+
+    func raise() { lock.withLock { raised = true } }
 }

@@ -66,40 +66,25 @@ extension CobblePhotosSuite {
             #expect(nonSysRoot["libraryPath"] is String && nonSysRoot["isSystemLibrary"] == nil)
         }
 
-        @Test("Photos detail, people, and album write receipts omit false flags, empty arrays, and empty strings")
-        func photosModelsOmitFalseAndEmptySentinels() throws {
-            func firstResult<T: Encodable & Sendable>(_ items: [T]) throws -> [String: Any] {
-                let data = try SmithRenderer.renderList(SmithPage(extras: PhotosOutcomeExtras(), results: items)).stdout
-                let root = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-                return try #require((root["results"] as? [[String: Any]])?.first)
-            }
-
-            let detailSummary = try firstResult([PhotoAssetDetail(
-                id: "ASSET-1", filename: "IMG_0001.JPG", mediaKind: "image", uti: "public.jpeg",
-                keywords: ["beach"], rating: 4, location: PhotoCoordinate(latitude: 37.7, longitude: -122.4),
-                view: .summary
-            )])
-            #expect(detailSummary["uti"] == nil && detailSummary["keywords"] == nil && detailSummary["rating"] == nil)
-            #expect(detailSummary["location"] == nil && detailSummary["isFavorite"] == nil)
-            #expect(detailSummary["isHidden"] == nil && detailSummary["isEdited"] == nil)
-            #expect(detailSummary["albums"] == nil && detailSummary["persons"] == nil)
-            #expect(detailSummary["resources"] == nil)
-
-            let emptyDetail = try firstResult([PhotoAssetDetail(
-                id: "ASSET-EMPTY", filename: "IMG_0099.HEIC", originalFilename: "",
-                mediaKind: "image", timezoneName: "", title: "", caption: "", view: .summary
-            )])
-            #expect(emptyDetail["originalFilename"] == nil && emptyDetail["title"] == nil)
-            #expect(emptyDetail["caption"] == nil && emptyDetail["timezoneName"] == nil)
-
-            let personObj = try firstResult([PhotoPersonInfo(
-                id: "P-1", displayName: "Unknown", fullName: "", detectionKind: .dog, assetCount: 3, isNamed: false
-            )])
-            #expect(personObj["isFavorite"] == nil && personObj["fullName"] == nil)
-            #expect(personObj["isNamed"] as? Bool == false)
-
-            let albumObj = try firstResult([PhotoAlbumWriteReceipt(action: "create", id: "ALB-1", title: "Summer")])
-            #expect(albumObj["dryRun"] == nil && albumObj["addedIds"] == nil && albumObj["removedIds"] == nil)
+        @Test("S-05: removed Photos subcommands and flags are rejected as usage errors", arguments: [
+            ["photos", "duplicates"],
+            ["photos", "people", "--export-crops", "/tmp/crops"],
+            ["photos", "libraries", "--search-root", "/tmp"],
+            ["photos", "import", "frame.jpg", "--dry-run"],
+            ["photos", "edit", "72000000-0000-0000-0000-000000000001", "--favorite", "--dry-run"],
+            ["photos", "edit", "72000000-0000-0000-0000-000000000001", "--title", "Legacy"],
+            ["photos", "album", "create", "Review", "--dry-run"],
+            ["photos", "album", "add", "Review", "72000000-0000-0000-0000-000000000001", "--dry-run"],
+            ["photos", "album", "remove", "Review", "72000000-0000-0000-0000-000000000001", "--dry-run"]
+        ])
+        func removedSubcommandsAndFlagsAreUsageErrors(arguments: [String]) async throws {
+            let cobble = try await TestCLI.buildIfMissing()
+            let run = try await TestProcess.run(executable: cobble, arguments: arguments, standardInput: .nullDevice)
+            #expect(run.exitCode == SmithExitCode.usageError.rawValue, "\(run.stdout)\(run.stderr)")
+            let removed = try #require(arguments.first {
+                ["duplicates", "--export-crops", "--search-root", "--dry-run", "--title"].contains($0)
+            })
+            #expect(run.stdout.contains(removed) || run.stderr.contains(removed), "\(run.stdout)\(run.stderr)")
         }
 
         private static func seedAssets(in bundle: URL) throws {
