@@ -257,7 +257,7 @@ extension SemanticIndexReadbackAndSyncTests {
             let probe = CalendarSource(warningRead: warningRead)
             let now = Date(timeIntervalSince1970: Double(Self.stamp))
             let plan = try await SearchHostSources(send: probe.send).planSlice(
-                in: .calendar, account: nil, indexURL: url, rebuildFirst: false, now: now
+                in: .calendar, indexURL: url, rebuildFirst: false, now: now
             )
             let streamed = CalendarStreamedIDs()
             try await plan.streamPages { documents in await streamed.append(documents.map(\.sourceID)) }
