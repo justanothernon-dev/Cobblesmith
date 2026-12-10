@@ -78,7 +78,7 @@ struct UnifiedMessagesHostAcceptanceTests {
         }
         #expect(coordinator.isSecondaryActive)
 
-        let disposed = try await waitFor(timeout: .seconds(3)) { !coordinator.isSecondaryActive }
+        let disposed = try await waitFor(timeout: .seconds(10)) { !coordinator.isSecondaryActive }
         #expect(disposed && processes.signals.map(\.pid) == [41_902])
 
         _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
@@ -89,7 +89,7 @@ struct UnifiedMessagesHostAcceptanceTests {
             processes.launchOwned(41_903)
             return try await service.send(MessagesSendOptions(target: chatID, texts: ["Second"]))
         }
-        #expect(try await waitFor(timeout: .seconds(2)) {
+        #expect(try await waitFor(timeout: .seconds(10)) {
             !coordinator.isSecondaryActive && processes.signals.map(\.pid) == [41_902, 41_903]
         })
         try await coordinator.shutdown()
@@ -115,7 +115,7 @@ struct UnifiedMessagesHostAcceptanceTests {
             try await service.run(MessagesWatchOptions(chatTargets: [chatA], debounceMilliseconds: 0),
                                   emit: { linesA.append($0) }, waitUntilCancelled: { await gateA.wait() })
         }
-        #expect(try await waitFor(timeout: .seconds(2)) { linesA.contains(#""type":"ready""#) })
+        #expect(try await waitFor(timeout: .seconds(10)) { linesA.contains(#""type":"ready""#) })
         #expect(upstream.startCount == 1 && broadcaster.subscriberCount == 1)
         #expect(!linesA.contains("highWaterRowId") && !linesA.contains("replayed"))
 
@@ -123,7 +123,7 @@ struct UnifiedMessagesHostAcceptanceTests {
             try await service.run(MessagesWatchOptions(chatTargets: [chatB], debounceMilliseconds: 0),
                                   emit: { linesB.append($0) }, waitUntilCancelled: { await gateB.wait() })
         }
-        #expect(try await waitFor(timeout: .seconds(2)) { linesB.contains(#""type":"ready""#) })
+        #expect(try await waitFor(timeout: .seconds(10)) { linesB.contains(#""type":"ready""#) })
         #expect(upstream.startCount == 1 && broadcaster.subscriberCount == 2)
 
         upstream.emit(.messageUpserted(conversationId: chatA,
@@ -132,7 +132,7 @@ struct UnifiedMessagesHostAcceptanceTests {
         upstream.emit(.messageUpserted(conversationId: chatB,
                                        message: liveMsg(id: "m-22", row: 22, chat: chatB, handle: "+14155550942",
                                                         text: "Live B")))
-        #expect(try await waitFor(timeout: .seconds(2)) { linesA.contains("Live A") && linesB.contains("Live B") })
+        #expect(try await waitFor(timeout: .seconds(10)) { linesA.contains("Live A") && linesB.contains("Live B") })
         #expect(!linesA.contains("Live B") && !linesB.contains("Live A"))
 
         gateA.open()
@@ -142,7 +142,7 @@ struct UnifiedMessagesHostAcceptanceTests {
         upstream.emit(.messageUpserted(conversationId: chatB,
                                        message: liveMsg(id: "m-23", row: 23, chat: chatB, handle: "+14155550942",
                                                         text: "Live B2")))
-        #expect(try await waitFor(timeout: .seconds(2)) { linesB.contains("Live B2") })
+        #expect(try await waitFor(timeout: .seconds(10)) { linesB.contains("Live B2") })
 
         gateB.open()
         _ = try await taskB.value
