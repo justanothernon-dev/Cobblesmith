@@ -283,6 +283,14 @@ extension ModelListenerXPCClient {
         }
     )
 
+    package static func validateOpenDescriptor(_ descriptor: Int32, fallbackURL: URL) throws {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let resolvedURL: URL = fcntl(descriptor, F_GETPATH, &buffer) == 0
+            ? URL(fileURLWithPath: String(cString: buffer))
+            : fallbackURL
+        try SmithPathSafety.validateDestinationURL(resolvedURL, context: .init(policy: inputPathPolicy))
+    }
+
     private static func readImage(at url: URL) throws -> Data {
         try SmithPathSafety.validateDestinationURL(url, context: .init(policy: inputPathPolicy))
         let limit = ModelListenerXPC.maxClassifyBatchBytes
@@ -292,6 +300,7 @@ extension ModelListenerXPCClient {
         guard descriptor >= 0 else { throw unreadable }
         let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? file.close() }
+        try validateOpenDescriptor(descriptor, fallbackURL: url)
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw unreadable }
         guard info.st_size <= limit else { throw tooLarge }

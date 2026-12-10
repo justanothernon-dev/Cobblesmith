@@ -246,11 +246,13 @@ private actor IndexWriter {
 
     /// Records which key the keyed tokens are built with, after any v3 recreation or full rebuild.
     func stampLexicalKey() throws {
+        try Task.checkCancellation()
         guard let lexicalKey else { return }
         try database.setMeta(SemanticIndexDatabase.lexicalKeyCheckMeta, lexicalKey.check)
     }
 
     func resetSlices(_ slices: [SemanticIndexScopeSlice], fullReset: Bool) throws {
+        try Task.checkCancellation()
         if fullReset {
             try database.rebuild()
         } else {
@@ -297,7 +299,10 @@ private actor IndexWriter {
         try database.setMeta(watermark, stamp)
     }
 
-    func markSynced(_ stamp: String) throws { try database.setMeta("synced_at", stamp) }
+    func markSynced(_ stamp: String) throws {
+        try Task.checkCancellation()
+        try database.setMeta("synced_at", stamp)
+    }
     func checkpoint() throws { try database.checkpointWAL() }
 }
 

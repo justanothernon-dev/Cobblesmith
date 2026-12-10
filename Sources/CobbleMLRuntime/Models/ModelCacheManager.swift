@@ -183,7 +183,7 @@ public struct ModelCacheManager: Sendable {
               let entries = try? FileManager.default.contentsOfDirectory(atPath: url.path) else {
             return false
         }
-        return !entries.isEmpty
+        return entries.contains { !$0.hasPrefix(".") }
     }
 
     /// Passive offline pre-check before touching locks or disk: an offline miss fails immediately without

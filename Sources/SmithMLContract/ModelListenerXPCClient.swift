@@ -141,11 +141,11 @@ package struct ModelListenerXPCClient: Sendable {
         }
 
         func invalidFailure() -> any Error {
-            computeDeadline == nil && !admitRetried ? Fallback() : ModelListenerXPCClient.unreachable
+            computeDeadline == nil ? Fallback() : ModelListenerXPCClient.unreachable
         }
 
         func admitTimeoutFailure() -> any Error {
-            computeDeadline != nil || admitRetried ? ModelListenerXPCClient.unreachable : Fallback()
+            computeDeadline == nil ? Fallback() : ModelListenerXPCClient.unreachable
         }
     }
 

@@ -319,8 +319,8 @@ private extension MLBridge {
         contract: ClassifyOptions<Input>, resolve: (String) -> String
     ) async throws -> PermissionHostOneShotResult {
         let rawLines = (input.flatMap { String(data: $0, encoding: .utf8) } ?? "")
-            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-            .map(String.init)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.hasSuffix("\r") ? String($0.dropLast()) : String($0) }
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let pendingIndices = lines.indices.filter { completed[$0] == nil }
         guard rawLines.count == lines.count, !pendingIndices.isEmpty else {

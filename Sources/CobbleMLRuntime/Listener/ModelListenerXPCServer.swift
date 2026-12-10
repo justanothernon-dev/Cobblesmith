@@ -73,7 +73,8 @@ package final class ModelListenerXPCServer: Sendable {
             } else if xpc_get_type(message) == XPC_TYPE_DICTIONARY,
                       let reply = xpc_dictionary_create_reply(message),
                       activity.tryBegin() {
-                peer.run { await self.respond(to: message, with: reply, on: connection) }
+                let scheduled = peer.run { await self.respond(to: message, with: reply, on: connection) }
+                if !scheduled { activity.end(countsAsWork: false) }
             }
         }
         xpc_connection_activate(connection)
@@ -254,14 +255,16 @@ private final class ListenerPeer: Sendable {
 
     init(_ connection: xpc_connection_t) { self.connection = connection }
 
-    func run(_ work: @escaping @Sendable () async -> Void) {
+    @discardableResult
+    func run(_ work: @escaping @Sendable () async -> Void) -> Bool {
         tasks.withLock { tasks in
-            guard tasks != nil else { return }
+            guard tasks != nil else { return false }
             let id = UUID()
             tasks?[id] = Task {
                 await work()
                 _ = self.tasks.withLock { $0?.removeValue(forKey: id) }
             }
+            return true
         }
     }
 

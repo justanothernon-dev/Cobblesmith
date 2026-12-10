@@ -123,6 +123,7 @@ private struct ListenerTranscriptionEngine: FileTranscriptionEngine {
         guard descriptor >= 0 else { throw ModelListenerXPCClient.Fallback() }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? handle.close() }
+        try ModelListenerXPCClient.validateOpenDescriptor(descriptor, fallbackURL: url)
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               info.st_size <= ModelListenerXPC.maxAudioBytes else { throw ModelListenerXPCClient.Fallback() }
