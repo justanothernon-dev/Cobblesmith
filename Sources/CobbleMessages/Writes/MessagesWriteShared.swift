@@ -57,8 +57,6 @@ enum MessagesWriteShared {
         ) {
             return resolved
         }
-        let conversations = try await readEngine.listConversations()
-        if conversations.contains(where: { $0.id == query }) { return query }
         throw targetNotFound()
     }
 
@@ -74,7 +72,9 @@ enum MessagesWriteShared {
             return nil
         }
         let chats = try await readEngine.conversations(matchingHandles: Set(handles))
-        let matches = filterSingleChats(chats, handles: Set(handles))
+        let matches = MessagesTargetMatching.singleConversations(
+            chats, handles: Set(handles), normalize: contactResolver.normalizeHandle
+        )
         guard let match = matches.first else { throw targetNotFound() }
         guard matches.count == 1 else {
             throw ambiguous(matches.sorted { $0.id < $1.id }.map {
@@ -83,18 +83,6 @@ enum MessagesWriteShared {
             })
         }
         return match.id
-    }
-
-    private static func filterSingleChats(
-        _ chats: [EngineConversationSnapshot],
-        handles: Set<String>
-    ) -> [EngineConversationSnapshot] {
-        let keys = Set(handles.flatMap(HandleKeys.keys))
-        return chats.filter { chat in
-            let peers = chat.participants.filter { !$0.isSelf }
-            guard chat.type == "single", peers.count == 1, let peer = peers.first else { return false }
-            return !keys.isDisjoint(with: HandleKeys.keys(peer.handle))
-        }
     }
 
     /// Unified post-write unread badge cleanup shared across `send`, `new`, `reply`, and `react`.

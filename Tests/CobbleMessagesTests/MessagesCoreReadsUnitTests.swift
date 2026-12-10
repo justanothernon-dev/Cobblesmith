@@ -73,19 +73,9 @@ struct MessagesCoreReadsUnitTests {
         #expect(error?.exitCode == .usageError)
     }
 
-    @Test("Automated Handles: short codes, NANP toll-free, RBM, urn:biz; ordinary numbers and email are not")
-    func automatedHandleClassification() {
-        for handle in ["54321", "123456", "+18005550199", "8885550123", "alerts@rbm.goog", "urn:biz:example-shop"] {
-            #expect(MessagesFormatting.isAutomatedHandle(handle), "\(handle)")
-        }
-        for handle in ["+14155550101", "1234", "1234567", "+18015550100", "friend@example.com"] {
-            #expect(!MessagesFormatting.isAutomatedHandle(handle), "\(handle)")
-        }
-    }
-
     @Test("Tapback keys map to emoji and custom emoji pass verbatim")
     func reactionEmoji() {
-        #expect(MessagesFormatting.emoji(forReactionKey: "emphasize", isEmoji: false) == "‼️")
+        #expect(MessagesFormatting.emoji(forReactionKey: "emphasize", isEmoji: false) == "emphasize")
         #expect(MessagesFormatting.emoji(forReactionKey: "🎉", isEmoji: true) == "🎉")
     }
 
@@ -97,17 +87,6 @@ struct MessagesCoreReadsUnitTests {
         #expect(!cursor.precedes(MessagesCursor(timestampMs: 1_700_000_000_000, rowId: 7)))
         let error = #expect(throws: SmithError.self) { _ = try MessagesCursor(token: "not-a-cursor") }
         #expect(error?.exitCode == .usageError)
-    }
-
-    @Test("skip-reaction-only never hides a marked-unread Conversation")
-    func skipReactionOnlyKeepsMarkedUnread() async throws {
-        let marked = Self.conversation("chat-marked", minutesAgo: 5, isMarkedUnread: true, reactionOnly: true)
-        let reacted = Self.conversation("chat-reacted", minutesAgo: 10, reactionOnly: true)
-        let engine = FixtureMessagesReadEngine(conversations: [marked, reacted])
-        let output = try await Self.service(engine).unread(MessagesReadOptions(skipReactionOnly: true))
-        #expect(output.results.map(\.id) == ["chat-marked"])
-        #expect(output.results[0].markedUnread == true)
-        #expect(output.results[0].reactionOnly == nil)
     }
 
     @Test("A Reaction action after the other party's Message does not make self the last speaker")
@@ -123,13 +102,12 @@ struct MessagesCoreReadsUnitTests {
         #expect(output.results[0].turns.count == 1)
     }
 
-    @Test("Conversation with no Messages inside the context window emits empty turns and windowEmpty")
-    func windowEmptyWhenContextHasNoMessages() async throws {
+    @Test("Conversation with no Messages inside the requested window emits empty Turns")
+    func emptyTurnsWithNoMessagesInRange() async throws {
         let chat = Self.conversation("chat-quiet", minutesAgo: 60)
         let old = [Self.message("old", in: chat.id, minutesAgo: 60 * 24 * 3, fromMe: false)]
         let engine = FixtureMessagesReadEngine(conversations: [chat], messagesByConversation: [chat.id: old])
-        let output = try await Self.service(engine).recent(MessagesReadOptions(contextSince: "1d"))
-        #expect(output.results[0].windowEmpty == true)
+        let output = try await Self.service(engine).recent(MessagesReadOptions(since: "1d"))
         #expect(output.results[0].turns.isEmpty)
     }
 
@@ -153,8 +131,7 @@ struct MessagesCoreReadsUnitTests {
     private static func conversation(
         _ id: String,
         minutesAgo: Double,
-        isMarkedUnread: Bool = false,
-        reactionOnly: Bool = false
+        isMarkedUnread: Bool = false
     ) -> EngineConversationSnapshot {
         EngineConversationSnapshot(
             id: id,
@@ -163,7 +140,6 @@ struct MessagesCoreReadsUnitTests {
             isUnread: true,
             unreadCount: 1,
             isMarkedUnread: isMarkedUnread,
-            lastActivityIsReactionOnly: reactionOnly,
             participants: [
                 EngineParticipantSnapshot(handle: "+14155550111"),
                 EngineParticipantSnapshot(handle: selfHandle, isSelf: true)

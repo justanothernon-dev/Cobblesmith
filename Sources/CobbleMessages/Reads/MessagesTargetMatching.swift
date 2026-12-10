@@ -76,6 +76,17 @@ enum MessagesTargetMatching {
         query.split(separator: ";", maxSplits: 2, omittingEmptySubsequences: false).count == 3
     }
 
+    static func singleConversations(
+        _ chats: [EngineConversationSnapshot], handles: Set<String>, normalize: (String) -> String
+    ) -> [EngineConversationSnapshot] {
+        let keys = Set(handles.map(normalize))
+        return chats.filter { chat in
+            let peers = Set(chat.participants.filter { !$0.isSelf }.map { normalize($0.handle) })
+            guard chat.type == "single", peers.count == 1, let peer = peers.first else { return false }
+            return keys.contains(peer)
+        }
+    }
+
     /// A Contact Card candidate is retryable: its one-to-one Conversation id, else its first Handle.
     private static func cardCandidate(
         _ card: ContactCard,
@@ -83,13 +94,9 @@ enum MessagesTargetMatching {
         contactResolver: ContactResolver
     ) async throws -> SmithCandidate {
         let handles = (card.phoneHandles + card.emailHandles).map(contactResolver.normalizeHandle)
-        let keys = Set(handles.flatMap(HandleKeys.keys))
         let chats = handles.isEmpty ? [] : try await engine.conversations(matchingHandles: Set(handles))
-        let oneToOne = chats.filter { chat in
-            let peers = chat.participants.filter { !$0.isSelf }
-            guard chat.type == "single", peers.count == 1, let peer = peers.first else { return false }
-            return !keys.isDisjoint(with: HandleKeys.keys(peer.handle))
-        }.min { $0.id < $1.id }
+        let matches = singleConversations(chats, handles: Set(handles), normalize: contactResolver.normalizeHandle)
+        let oneToOne = matches.min { $0.id < $1.id }
         return SmithCandidate(
             id: oneToOne?.id ?? handles.first ?? card.id, displayName: card.displayName, handles: handles
         )
@@ -110,7 +117,9 @@ extension LiveBeeperMessagesEngine {
     }
 
     public func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot] {
-        let ids = Set(try chatStore.conversationGuids(matchingHandles: handles))
+        let ids = Set(try chatStore.conversationGuids(
+            matchingHandles: handles, normalize: contactResolver.normalizeHandle
+        ))
         return ids.isEmpty ? [] : try await listConversations(matchingIDs: ids)
     }
 }

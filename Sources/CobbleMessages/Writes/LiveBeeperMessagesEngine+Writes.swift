@@ -157,67 +157,36 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
         )
     }
 
+    private var reads: LiveBeeperMessagesEngine {
+        LiveBeeperMessagesEngine(chatStore: store, contactResolver: contactResolver)
+    }
+
     public func listConversations() async throws -> [EngineConversationSnapshot] {
-        do {
-            let platform = try session.api()
-            var result: [EngineConversationSnapshot] = []
-            var pagination: PlatformSDK.PaginationArg?
-            while true {
-                let page = try await platform.getThreads(folderName: "normal", pagination: pagination)
-                result += page.items.map(LiveBeeperMessagesEngine.snapshot(thread:))
-                guard page.hasMore, let cursor = page.oldestCursor else { return result }
-                pagination = .init(cursor: cursor, direction: .before)
-            }
-        } catch {
-            throw store.mapDatabaseError(error)
-        }
+        try await reads.listConversations()
     }
 
     public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
-        guard !ids.isEmpty else { return [] }
-        do {
-            let platform = try session.api()
-            var snapshots: [EngineConversationSnapshot] = []
-            for id in ids.sorted() {
-                if let thread = try await platform.getThread(threadID: id) {
-                    snapshots.append(LiveBeeperMessagesEngine.snapshot(thread: thread))
-                }
-            }
-            return snapshots
-        } catch {
-            throw store.mapDatabaseError(error)
-        }
+        try await reads.listConversations(matchingIDs: ids)
     }
 
-    public func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] {
-        do {
-            return try await session.api().getMessages(threadID: conversationId, pagination: nil).items.map {
-                LiveBeeperMessagesEngine.snapshot(message: $0, threadId: conversationId)
-            }
-        } catch {
-            throw store.mapDatabaseError(error)
-        }
+    public func listMessages(
+        conversationId: String, request: MessageHistoryRequest
+    ) async throws -> [EngineMessageSnapshot] {
+        try await reads.listMessages(conversationId: conversationId, request: request)
     }
 
-    public func resolveAttachmentPath(attachmentId: String, srcURL: String?) throws -> AttachmentPathResolution {
-        try LiveBeeperMessagesEngine(chatStore: store).resolveAttachmentPath(attachmentId: attachmentId, srcURL: srcURL)
+    public func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {
+        try await reads.fastSearch(request)
     }
-}
 
-extension LiveBeeperMessagesWriteEngine {
     public func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
-        do {
-            let thread = try await session.api().getThread(threadID: identifier)
-            return thread.map(LiveBeeperMessagesEngine.snapshot(thread:))
-        } catch {
-            throw store.mapDatabaseError(error)
-        }
+        try await reads.lookupConversation(identifier)
     }
 
     public func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot] {
-        let ids = Set(try store.conversationGuids(matchingHandles: handles))
-        return ids.isEmpty ? [] : try await listConversations(matchingIDs: ids)
+        try await reads.conversations(matchingHandles: handles)
     }
+
     public func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
         let platform = try session.api()
         guard let sent = try await platform.getMessage(threadID: conversationId, messageID: messageId) else {

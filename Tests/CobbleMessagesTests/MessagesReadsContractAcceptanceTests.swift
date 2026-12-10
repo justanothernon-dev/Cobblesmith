@@ -46,13 +46,12 @@ struct MessagesReadsContractAcceptanceTests {
         let item = ConversationReadItem(
             id: "iMessage;-;+14155550101",
             type: "single",
-            windowEmpty: true,
             participants: [MessageParticipant(handle: "+14155550101", name: "Alex Rivera")],
             turns: []
         )
         let page = SmithPage(
             outcome: SmithOutcome(nextCursor: "opaque-token", warnings: ["One conversation could not be decoded."]),
-            extras: MessagesOutcomeExtras(automatedHidden: 2, contactsAccess: "granted"),
+            extras: MessagesOutcomeExtras(reactionsOmitted: true, contactsAccess: "granted"),
             results: [item]
         )
         let encoded = try SmithRenderer.renderList(page).stdout
@@ -60,11 +59,11 @@ struct MessagesReadsContractAcceptanceTests {
         let first = (root?["results"] as? [[String: Any]])?.first
 
         #expect(root?["nextCursor"] as? String == "opaque-token")
-        #expect(root?["automatedHidden"] as? Int == 2)
+        #expect(root?["reactionsOmitted"] as? Bool == true)
         #expect(root?["warnings"] as? [String] == ["One conversation could not be decoded."])
         #expect(root?["contactsAccess"] == nil)
         #expect((first?["turns"] as? [Any])?.isEmpty == true)
-        #expect(first?["windowEmpty"] as? Bool == true)
+        #expect(first?["olderCursor"] == nil)
 
         let preview = SmithErrorMessagePreview(
             id: "msg-99",
@@ -116,18 +115,12 @@ struct MessagesReadsContractAcceptanceTests {
         }
     }
 
-    @Test("Synthetic read-only SQLiteChatStore enforces query_only and resolves PNG tilde paths vs iCloud loading")
-    func sqliteChatStoreReadOnlyAndPNGFallback() throws {
+    @Test("Synthetic read-only SQLiteChatStore enforces query_only")
+    func sqliteChatStoreReadOnly() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("cobble-sqlite-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let fakeHome = tempDir.appendingPathComponent("home", isDirectory: true)
-        let attachDir = fakeHome.appendingPathComponent("Library/Messages/Attachments/00", isDirectory: true)
-        try FileManager.default.createDirectory(at: attachDir, withIntermediateDirectories: true)
-        let localPNG = attachDir.appendingPathComponent("sample.png")
-        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: localPNG)
 
         let dbURL = tempDir.appendingPathComponent("synthetic-chat.db")
         try Self.createSyntheticAttachmentDB(at: dbURL)
@@ -138,20 +131,6 @@ struct MessagesReadsContractAcceptanceTests {
             try store.withReadOnlyDatabase { try $0.execute("CREATE TABLE cobble_write_probe (value INTEGER)") }
         }
         #expect(refused?.code == "messages_database_read_only_violation")
-
-        let downloaded = try store.resolveAttachmentLocalPath(
-            attachmentGuid: "att-local-png",
-            homeDirectoryURL: fakeHome
-        )
-        #expect(downloaded.path == localPNG.path)
-        #expect(downloaded.loading == false)
-
-        let missing = try store.resolveAttachmentLocalPath(
-            attachmentGuid: "att-icloud-png",
-            homeDirectoryURL: fakeHome
-        )
-        #expect(missing.path == nil)
-        #expect(missing.loading == true)
     }
 
     @Test("cobble messages CLI exposes unread, recent, owe with --direct and omits legacy aliases/flags")

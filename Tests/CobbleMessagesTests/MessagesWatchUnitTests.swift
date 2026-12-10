@@ -75,7 +75,7 @@ struct MessagesWatchUnitTests {
         }
         let types = frames.compactMap { $0["type"] as? String }
         #expect(types == ["warning", "ready", "message.deleted", "reaction.upserted"])
-        #expect((frames.last?["reaction"] as? [String: Any])?["emoji"] as? String == "👍")
+        #expect((frames.last?["reaction"] as? [String: Any])?["emoji"] as? String == "like")
     }
 
     @Test("--events accepts comma-separated and repeated values and rejects unknown types with exit 2")

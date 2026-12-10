@@ -29,9 +29,8 @@ struct MessagesExtendedReadsAcceptanceTests {
         #expect(allFromMe)
 
         let emptyWin = try await service.thread(
-            MessagesThreadOptions(target: "iMessage;-;+14155550702", contextSince: "1h")
+            MessagesThreadOptions(target: "iMessage;-;+14155550702", since: "1h")
         )
-        #expect(emptyWin.results[0].windowEmpty == true)
         #expect(emptyWin.results[0].turns.isEmpty == true)
 
         do {
@@ -92,7 +91,7 @@ struct MessagesExtendedReadsAcceptanceTests {
         let guids = try sqlStore.conversationGuids(matchingHandles: ["+14155550801"])
         #expect(guids.count == 30)
 
-        let service = ExtendedReadsFixtures.makeWhoService(sqlStore: sqlStore, contactsStatus: .granted)
+        let service = ExtendedReadsFixtures.makeWhoService(contactsStatus: .granted)
         let found = try await service.who(query: "Casey Morgan")
         #expect(found.resolvedExitCode == .success)
         #expect(found.results.count == 30)
@@ -106,7 +105,7 @@ struct MessagesExtendedReadsAcceptanceTests {
             #expect((error.candidates?.count ?? 0) >= 2)
         }
 
-        let deniedService = ExtendedReadsFixtures.makeWhoService(sqlStore: sqlStore, contactsStatus: .denied)
+        let deniedService = ExtendedReadsFixtures.makeWhoService(contactsStatus: .denied)
         do {
             _ = try await deniedService.who(query: "Casey Morgan")
             Issue.record("Expected exit 4 when Contacts access is denied")
@@ -221,16 +220,13 @@ private enum ExtendedReadsFixtures {
         )
         let engine = FixtureMessagesReadEngine(
             conversations: convs,
-            messagesByConversation: [chat1: [hitA, hitB], chat2: [hitC]],
-            attachmentResolutions: ["a1": AttachmentPathResolution(path: "/tmp/inv.png", loading: false)]
+            messagesByConversation: [chat1: [hitA, hitB], chat2: [hitC]]
         )
-        let store = FixtureMessagesExtendedReadStore(indexedMessages: [hitA, hitB, hitC])
         let resolver = ContactResolver(store: FixtureContactStore(status: contactsStatus, cards: sampleContacts()))
-        return MessagesReadService(engine: engine, indexStore: store, contactResolver: resolver, now: { now })
+        return MessagesReadService(engine: engine, contactResolver: resolver, now: { now })
     }
 
     static func makeWhoService(
-        sqlStore: SQLiteChatStore,
         contactsStatus: ContactsAccessStatus
     ) -> MessagesReadService {
         let convs: [EngineConversationSnapshot] = (1...30).map { (idx: Int) -> EngineConversationSnapshot in
@@ -246,7 +242,7 @@ private enum ExtendedReadsFixtures {
         }
         let engine = FixtureMessagesReadEngine(conversations: convs)
         let resolver = ContactResolver(store: FixtureContactStore(status: contactsStatus, cards: sampleContacts()))
-        return MessagesReadService(engine: engine, indexStore: sqlStore, contactResolver: resolver)
+        return MessagesReadService(engine: engine, contactResolver: resolver)
     }
 
     static func createSyntheticFullHistoryDB(at url: URL, chatCount: Int) throws {

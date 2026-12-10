@@ -90,29 +90,19 @@ final class WatchStopFlag: @unchecked Sendable {
 
 enum WatchFrameMapper {
     static func messageItem(
-        _ message: EngineMessageSnapshot, readEngine: any MessagesReadEngine, names: [String: String]
+        _ message: EngineMessageSnapshot, names: [String: String]
     ) -> MessageItem {
-        MessageItem(
+        let renderer = MessagesReadRendering(names: names, view: .full)
+        return MessageItem(
             id: message.id, timestamp: MessagesFormatting.timestampString(message.timestamp),
-            from: MessageParticipant(handle: message.senderHandle, name: names[message.senderHandle],
-                                     isSelf: message.isFromMe),
+            from: renderer.participant(message.senderHandle, isSelf: message.isFromMe),
             text: message.text,
-            attachments: message.attachments.map { attachmentItem($0, readEngine: readEngine) },
+            attachments: message.attachments.map(renderer.makeAttachment),
             reactions: MessagesReadRendering.groupReactions(message.reactions, names: names),
+            links: message.links, buttons: message.buttons,
             threadRootId: message.linkedMessageId,
             editedAt: message.editedTimestamp.map(MessagesFormatting.timestampString),
             isDeleted: message.isDeleted
-        )
-    }
-
-    static func attachmentItem(
-        _ attachment: EngineAttachmentSnapshot, readEngine: any MessagesReadEngine
-    ) -> MessageAttachmentItem {
-        let resolved = try? readEngine.resolveAttachmentPath(attachmentId: attachment.id, srcURL: attachment.srcURL)
-        return MessageAttachmentItem(
-            id: attachment.id, type: attachment.type, path: resolved?.path, mime: attachment.mimeType,
-            fileName: attachment.fileName, fileSize: attachment.fileSize, voiceNote: attachment.isVoiceNote,
-            loading: resolved?.path == nil && (resolved?.loading ?? false || attachment.isLoading)
         )
     }
 

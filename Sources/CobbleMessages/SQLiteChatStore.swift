@@ -80,31 +80,4 @@ public struct SQLiteChatStore: Sendable {
             try connection.isQueryOnly
         }
     }
-
-    /// Looks up `attachment.filename` by `guid`, expands a leading `~/` against `homeDirectoryURL`,
-    /// and reports `loading: true` when the file is not on disk (for example, still in iCloud).
-    public func resolveAttachmentLocalPath(
-        attachmentGuid: String,
-        homeDirectoryURL: URL = SmithPaths.homeDirectoryURL()
-    ) throws -> AttachmentPathResolution {
-        let storedName: String?? = try withReadOnlyDatabase { connection in
-            try connection.query(
-                "SELECT filename FROM attachment WHERE guid = ? LIMIT 1",
-                bindings: [.text(attachmentGuid)]
-            ) { $0.string(at: 0) }.first
-        }
-        guard let storedName else {
-            return AttachmentPathResolution(path: nil, loading: false)
-        }
-        guard let storedName, !storedName.isEmpty else {
-            return AttachmentPathResolution(path: nil, loading: true)
-        }
-        let expandedPath = storedName.hasPrefix("~/")
-            ? homeDirectoryURL.appendingPathComponent(String(storedName.dropFirst(2))).path
-            : storedName
-        guard FileManager.default.fileExists(atPath: expandedPath) else {
-            return AttachmentPathResolution(path: nil, loading: true)
-        }
-        return AttachmentPathResolution(path: expandedPath, loading: false)
-    }
 }

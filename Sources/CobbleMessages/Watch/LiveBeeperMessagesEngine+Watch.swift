@@ -234,6 +234,8 @@ extension LiveBeeperMessagesWatchEngine {
             text: mapped.text,
             attachments: mapped.attachments,
             reactions: mapped.reactions,
+            links: mapped.links,
+            buttons: mapped.buttons,
             linkedMessageId: mapped.linkedMessageId,
             isDeleted: mapped.isDeleted,
             isAction: mapped.isAction

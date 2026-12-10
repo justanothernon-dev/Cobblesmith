@@ -57,11 +57,11 @@ public struct MessagesWarmService: Sendable {
 
     public init(contactResolver: ContactResolver = ContactResolver()) {
         let store = SQLiteChatStore()
-        let reads = LiveBeeperMessagesEngine(chatStore: store, extendedHistory: true)
+        let reads = LiveBeeperMessagesEngine(chatStore: store, contactResolver: contactResolver)
         let writes = LiveBeeperMessagesWriteEngine(chatStore: store, contactResolver: contactResolver)
         let watch = MessagesWatchBroadcaster(upstream: LiveBeeperMessagesWatchEngine(chatStore: store))
         coordinator = MessagesHostCoordinator(
-            readEngine: reads, indexStore: store, writeEngine: writes, writeReadEngine: writes,
+            readEngine: reads, writeEngine: writes, writeReadEngine: writes,
             watchBroadcaster: watch, contactResolver: contactResolver
         )
         watchService = MessagesWatchService(watchEngine: watch, readEngine: reads,

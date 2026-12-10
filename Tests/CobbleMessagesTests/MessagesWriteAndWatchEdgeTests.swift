@@ -143,8 +143,6 @@ struct MessagesWriteAndWatchEdgeTests {
         let store = SQLiteChatStore(databaseURL: dbURL)
         let meta = try store.chatMetadata(guids: ["c-manual", "c-rxn-only", "c-rxn-plus-text"])
         #expect(meta["c-manual"]?.isMarkedUnread == true)
-        #expect(meta["c-rxn-only"]?.isReactionOnly == true)
-        #expect(meta["c-rxn-plus-text"]?.isReactionOnly == false)
         let state1 = try store.messageMutationState(conversationId: "c-manual", messageGuid: "m1")
         #expect(state1.present && state1.dateEdited == 123 && state1.dateRetracted == 0)
         let state5 = try store.messageMutationState(conversationId: "c-rxn-plus-text", messageGuid: "m5")
@@ -212,7 +210,7 @@ extension MessagesWriteAndWatchEdgeTests {
         #expect(batch.results[1].retrySafe == true && batch.results[1].warning == "accessibility_permission_required")
     }
 
-    @Test func sipGuardsDryRunMessageValidationStickerEmojiWhoErrorAndContextPrecedence() async throws {
+    @Test func sipGuardsDryRunMessageValidationStickerEmojiWhoError() async throws {
         let chatID = "iMessage;-;peer@example.invalid"
         let stickerErr = #expect(throws: SmithError.self) {
             _ = try MessagesAdvancedWriteService.reactionKey("sticker")
@@ -240,11 +238,6 @@ extension MessagesWriteAndWatchEdgeTests {
         let whoOut = try await whoSvc.who(query: "peer@example.invalid")
         #expect(whoOut.results.first?.error == err && whoOut.resolvedExitCode == .success)
 
-        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        let window = try MessagesReadService.ReadWindow(
-            options: MessagesReadOptions(since: "5d", contextSince: "1h"), now: now
-        )
-        #expect(window.lower == now.addingTimeInterval(-3600))
     }
 
     @Test func cliRejectsStickerReactionAccountOnEditAndHidesThreadAlias() async throws {

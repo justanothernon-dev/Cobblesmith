@@ -101,3 +101,51 @@ struct MessagesOweLastSpeakerTests {
         )
     }
 }
+
+extension MessagesOweLastSpeakerTests {
+    @Test(arguments: [true, false])
+    func messageSummaryRetractionUsesAllOriginalPartIndices(_ fullyRetracted: Bool) throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("parts-\(UUID()).db")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var database: OpaquePointer?
+        try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
+        defer { sqlite3_close(database) }
+
+        let summary = try PropertyListSerialization.data(
+            fromPropertyList: ["otr": ["0": ["lo": 0, "le": 1], "1": ["lo": 1, "le": 1]],
+                               "rp": fullyRetracted ? [0, 1] : [1]],
+            format: .binary, options: 0
+        )
+        let hex = summary.map { String(format: "%02x", $0) }.joined()
+        let sql = """
+            CREATE TABLE chat (guid TEXT);
+            CREATE TABLE message (guid TEXT, date INTEGER, is_from_me INTEGER, is_read INTEGER DEFAULT 1,
+                item_type INTEGER DEFAULT 0, is_finished INTEGER DEFAULT 1, is_system_message INTEGER DEFAULT 0,
+                date_edited INTEGER DEFAULT 0, date_retracted INTEGER DEFAULT 0, message_summary_info BLOB);
+            CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER, message_date INTEGER);
+            INSERT INTO chat VALUES ('peer');
+            INSERT INTO message (guid, date, is_from_me, date_edited, message_summary_info) VALUES
+                ('incoming', 10, 0, 0, NULL), ('outgoing', 20, 1, 30, X'\(hex)');
+            INSERT INTO chat_message_join VALUES (1, 1, 10), (1, 2, 20);
+            """
+        try #require(sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK)
+        let metadata = try SQLiteChatStore(databaseURL: url).chatMetadata(guids: ["peer"])
+        #expect(metadata["peer"]?.lastSpeakerIsSelf == !fullyRetracted)
+    }
+
+    @Test("Time-bounded owe ignores typed SMS Reaction actions and fully retracted outgoing Messages")
+    func boundedOweIgnoresActionsAndRetractions() async throws {
+        let chat = Self.conversation("SMS;-;+15550100111", lastSpeakerIsSelf: nil)
+        let now = Self.fixedNow
+        let messages = [
+            Self.message("question", in: chat.id, fromMe: false),
+            EngineMessageSnapshot(id: "retracted", rowId: 2, threadId: chat.id, timestamp: now,
+                                  senderHandle: "self@example.invalid", isFromMe: true, isDeleted: true),
+            EngineMessageSnapshot(id: "reaction", rowId: 3, threadId: chat.id, timestamp: now,
+                                  senderHandle: "self@example.invalid", isFromMe: true, isAction: true)
+        ]
+        let engine = FixtureMessagesReadEngine(conversations: [chat], messagesByConversation: [chat.id: messages])
+        let page = try await Self.service(engine).owe(.init(before: MessagesFormatting.timestampString(now)))
+        #expect(page.results.map(\.id) == [chat.id])
+    }
+}

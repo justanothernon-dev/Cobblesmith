@@ -292,7 +292,7 @@ private actor WatchSession {
         var upserted = frame(type, conversationId)
         (upserted.rowId, upserted.replayed) = (rowId > 0 ? rowId : nil, replayed ? .flag(true) : nil)
         let named = names(for: [message.senderHandle] + message.reactions.map(\.participantHandle))
-        upserted.message = .item(WatchFrameMapper.messageItem(message, readEngine: service.readEngine, names: named))
+        upserted.message = .item(WatchFrameMapper.messageItem(message, names: named))
         write(upserted)
     }
 

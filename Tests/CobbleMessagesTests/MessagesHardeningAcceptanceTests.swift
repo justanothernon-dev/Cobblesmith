@@ -17,8 +17,8 @@ struct MessagesHardeningAcceptanceTests {
             .deletingLastPathComponent()
     }
 
-    @Test("unread hides automated threads including (smsft) by default, keeps markedUnread, reports automatedHidden")
-    func unreadDefaultHumanFilterAndIncludeAutomated() async throws {
+    @Test("unread includes service senders and keeps marked-unread Conversations")
+    func unreadIncludesServiceSenders() async throws {
         let conversations = [
             Self.unreadChat(id: "iMessage;-;+14155550101", handle: "+14155550101", rowId: 10, minutesAgo: 1),
             Self.unreadChat(id: "SMS;-;898287(smsft)", handle: "898287(smsft)", rowId: 9, minutesAgo: 2),
@@ -31,19 +31,12 @@ struct MessagesHardeningAcceptanceTests {
 
         let defaultOut = try await service.unread(MessagesReadOptions())
         #expect(defaultOut.resolvedExitCode == .success)
-        #expect(defaultOut.results.map(\.id) == ["iMessage;-;+14155550101", "SMS;-;777888"])
-        #expect(defaultOut.extras.automatedHidden == 4)
-
-        let includedOut = try await service.unread(MessagesReadOptions(includeAutomated: true))
-        #expect(includedOut.results.count == 6)
-        #expect(includedOut.extras.automatedHidden == nil)
-
-        let zeroHiddenOut = try await Self.readService(conversations: [conversations[0]]).unread(MessagesReadOptions())
-        #expect(zeroHiddenOut.extras.automatedHidden == nil)
+        #expect(defaultOut.results.map(\.id) == conversations.map(\.id))
+        #expect(defaultOut.results.last?.markedUnread == true)
     }
 
-    @Test("owe hides automated threads including (smsft), keeps markedUnread, and reports non-zero automatedHidden")
-    func oweHidesAutomatedKeepsMarkedUnreadAndReportsAutomatedHidden() async throws {
+    @Test("owe includes service senders with unanswered Messages")
+    func oweIncludesServiceSenders() async throws {
         let now = Self.fixedNow
         let human = Self.unreadChat(id: "iMessage;-;+14155550101", handle: "+14155550101", rowId: 10, minutesAgo: 1)
         let smsft = Self.unreadChat(id: "SMS;-;898287(smsft)", handle: "898287(smsft)", rowId: 9, minutesAgo: 2)
@@ -60,30 +53,7 @@ struct MessagesHardeningAcceptanceTests {
         )
 
         let oweDefault = try await service.owe(MessagesReadOptions())
-        #expect(oweDefault.results.map(\.id) == [human.id, markedAuto.id])
-        #expect(oweDefault.extras.automatedHidden == 1)
-
-        let oweAll = try await service.owe(MessagesReadOptions(includeAutomated: true))
-        #expect(oweAll.results.count == 3)
-        #expect(oweAll.extras.automatedHidden == nil)
-    }
-
-    @Test("recent keeps automated threads by default and hides them with noAutomated")
-    func recentDefaultIncludesAutomatedAndSupportsNoAutomated() async throws {
-        let conversations = [
-            Self.unreadChat(id: "iMessage;-;+14155550101", handle: "+14155550101", rowId: 10, minutesAgo: 1),
-            Self.unreadChat(id: "SMS;-;898287(smsft)", handle: "898287(smsft)", rowId: 9, minutesAgo: 2),
-            Self.unreadChat(id: "SMS;-;54321", handle: "54321", rowId: 8, minutesAgo: 3)
-        ]
-        let service = Self.readService(conversations: conversations)
-
-        let defaultOut = try await service.recent(MessagesReadOptions())
-        #expect(defaultOut.results.count == 3)
-        #expect(defaultOut.extras.automatedHidden == nil)
-
-        let humanOnlyOut = try await service.recent(MessagesReadOptions(noAutomated: true))
-        #expect(humanOnlyOut.results.map(\.id) == ["iMessage;-;+14155550101"])
-        #expect(humanOnlyOut.extras.automatedHidden == 2)
+        #expect(oweDefault.results.map(\.id) == [human.id, smsft.id, markedAuto.id])
     }
 
     @Test("Batch verbs time out a stalled target as failed and continue to remaining targets")
@@ -116,9 +86,9 @@ struct MessagesHardeningAcceptanceTests {
     func cliExposesHardeningFlags() async throws {
         let binaryURL = try await Self.locateCobbleExecutable(repoRoot: repoRoot)
         let checks: [([String], [String])] = [
-            (["messages", "unread", "--help"], ["--include-automated"]),
-            (["messages", "owe", "--help"], ["--include-automated"]),
-            (["messages", "recent", "--help"], ["--no-automated"]),
+            (["messages", "unread", "--help"], ["--max-turn-messages"]),
+            (["messages", "owe", "--help"], ["--max-turn-messages"]),
+            (["messages", "recent", "--help"], ["--max-turn-messages"]),
             (["stop-host", "--help"], ["--force", "--restart-messages"])
         ]
         for (args, expected) in checks {
@@ -135,7 +105,7 @@ struct MessagesHardeningAcceptanceTests {
         for token in ["permission-host.sock", "stop-host", "COBBLE_SKIP_LAUNCHSERVICES_SMOKE"] {
             #expect(installer.contains(token), "Missing \(token) in scripts/install-macos.sh")
         }
-        let tokens = ["--include-automated", "--no-automated", "--force", "--restart-messages"]
+        let tokens = ["--force", "--restart-messages"]
         for relative in ["skills/texting/SKILL.md", "README.md"] {
             let text = try String(contentsOf: repoRoot.appendingPathComponent(relative), encoding: .utf8)
             for token in tokens { #expect(text.contains(token), "Missing \(token) in \(relative)") }

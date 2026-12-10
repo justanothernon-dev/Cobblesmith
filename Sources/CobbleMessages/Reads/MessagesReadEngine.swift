@@ -58,6 +58,8 @@ public struct EngineMessageSnapshot: Sendable, Equatable {
     public let text: String?
     public let attachments: [EngineAttachmentSnapshot]
     public let reactions: [EngineReactionSnapshot]
+    public let links: [MessageLinkItem]
+    public let buttons: [MessageButtonItem]
     public let linkedMessageId: String?
     public let isDeleted: Bool
     public let isAction: Bool
@@ -96,6 +98,8 @@ public struct EngineMessageSnapshot: Sendable, Equatable {
         text: String? = nil,
         attachments: [EngineAttachmentSnapshot] = [],
         reactions: [EngineReactionSnapshot] = [],
+        links: [MessageLinkItem] = [],
+        buttons: [MessageButtonItem] = [],
         linkedMessageId: String? = nil,
         isDeleted: Bool = false,
         isAction: Bool = false,
@@ -111,6 +115,8 @@ public struct EngineMessageSnapshot: Sendable, Equatable {
         self.text = text
         self.attachments = attachments
         self.reactions = reactions
+        self.links = links
+        self.buttons = buttons
         self.linkedMessageId = linkedMessageId
         self.isDeleted = isDeleted
         self.isAction = isAction
@@ -139,7 +145,6 @@ public struct EngineConversationSnapshot: Sendable, Equatable {
     public let isUnread: Bool
     public let unreadCount: Int
     public let isMarkedUnread: Bool
-    public let lastActivityIsReactionOnly: Bool
     public let participants: [EngineParticipantSnapshot]
     public let loadError: ConversationInlineError?
     /// Whether `chat.db` says the user sent the newest visible non-reaction Message; `nil` when unknown.
@@ -154,7 +159,6 @@ public struct EngineConversationSnapshot: Sendable, Equatable {
         isUnread: Bool = false,
         unreadCount: Int = 0,
         isMarkedUnread: Bool = false,
-        lastActivityIsReactionOnly: Bool = false,
         participants: [EngineParticipantSnapshot] = [],
         loadError: ConversationInlineError? = nil,
         lastSpeakerIsSelf: Bool? = nil
@@ -167,29 +171,11 @@ public struct EngineConversationSnapshot: Sendable, Equatable {
         self.isUnread = isUnread
         self.unreadCount = unreadCount
         self.isMarkedUnread = isMarkedUnread
-        self.lastActivityIsReactionOnly = lastActivityIsReactionOnly
         self.participants = participants
         self.loadError = loadError
         self.lastSpeakerIsSelf = lastSpeakerIsSelf
     }
 
-    func withActivityTimestamp(_ activityDate: Date?) -> EngineConversationSnapshot {
-        guard let activityDate, activityDate > (timestamp ?? .distantPast) else { return self }
-        var copy = self
-        copy.timestamp = activityDate
-        return copy
-    }
-}
-
-/// Outcome of resolving a local filesystem path for an attachment.
-public struct AttachmentPathResolution: Sendable, Equatable {
-    public let path: String?
-    public let loading: Bool
-
-    public init(path: String? = nil, loading: Bool = false) {
-        self.path = path
-        self.loading = loading
-    }
 }
 
 /// Internal-style seam (public for SwiftPM test targets) isolating Messages reads from Beeper internals.
@@ -197,20 +183,17 @@ public protocol MessagesReadEngine: Sendable {
     func listConversations() async throws -> [EngineConversationSnapshot]
     func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot]
     func listConversationsWithWarnings() async throws -> ConversationListingResult
+    func conversationPage(
+        after position: ConversationPagePosition?, startingAt upper: Date?, includeUndated: Bool
+    ) async throws -> ConversationListingResult
     /// Activity times of Messages changed within `[since, before]`, keyed by Conversation ID and storage GUID.
     func historyChanges(since: Date, before: Date?) async throws -> [String: [String: Date]]
     func listMessages(conversationId: String, request: MessageHistoryRequest) async throws -> [EngineMessageSnapshot]
-    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult?
+    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult
     func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot?
     func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot]
     /// IDs of Conversations whose title equals `title` (case and surrounding whitespace ignored), before loading.
     func conversationIDs(matchingTitle title: String) async throws -> Set<String>
-    func storageGuid(for message: EngineMessageSnapshot) -> String
-    func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot]
-    func resolveAttachmentPath(
-        attachmentId: String,
-        srcURL: String?
-    ) throws -> AttachmentPathResolution
 }
 
 extension MessagesReadEngine {
@@ -218,17 +201,19 @@ extension MessagesReadEngine {
         .init(conversations: try await listConversations(), warnings: [])
     }
 
-    public func listMessages(conversationId: String, request: MessageHistoryRequest) async throws
-        -> [EngineMessageSnapshot] {
-        try await listMessages(conversationId: conversationId)
+    public func conversationPage(
+        after position: ConversationPagePosition?, startingAt upper: Date?, includeUndated: Bool
+    ) async throws -> ConversationListingResult {
+        let listing = try await listConversationsWithWarnings()
+        return .init(conversations: listing.conversations.filter { conversation in
+            if let timestamp = conversation.timestamp { return upper.map { timestamp <= $0 } ?? true }
+            return includeUndated
+        }, warnings: listing.warnings)
     }
 
     public func historyChanges(since: Date, before: Date? = nil) async throws -> [String: [String: Date]] { [:] }
 
-    public func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult? { nil }
-
     public func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
-        guard identifier.contains(";") else { return nil }
         return try await listConversations(matchingIDs: [identifier]).first
     }
 
@@ -243,8 +228,138 @@ extension MessagesReadEngine {
     public func conversationIDs(matchingTitle title: String) async throws -> Set<String> {
         Set(try await listConversations().filter { MessagesTargetMatching.isTitledGroup($0, title) }.map(\.id))
     }
+}
 
-    public func storageGuid(for message: EngineMessageSnapshot) -> String {
-        message.id
+public struct ConversationListingResult: Sendable {
+    public let conversations: [EngineConversationSnapshot]
+    public let warnings: [String]
+    public let continuation: ConversationPagePosition?
+
+    public init(
+        conversations: [EngineConversationSnapshot], warnings: [String],
+        continuation: ConversationPagePosition? = nil
+    ) {
+        self.conversations = conversations
+        self.warnings = warnings
+        self.continuation = continuation
+    }
+}
+
+public enum ConversationPagePosition: Sendable, Equatable {
+    case dated(beforeRawDate: Int64)
+    case undated(beforeRowID: Int64?)
+}
+
+enum HistoryChangeMode: Sendable {
+    case off
+    case lookUp
+    case known([String: Date])
+
+    var isEnabled: Bool {
+        if case .off = self { false } else { true }
+    }
+}
+
+public struct MessageHistoryRequest: Sendable {
+    public var minTimestamp: Date?
+    public var maxTimestamp: Date?
+    public var cursor: MessagesCursor?
+    public var minTurnCount: Int?
+    public var maxTurnMessages: Int?
+    var requiresLastSpeaker = false
+    public var minLineCount: Int?
+    public var senderFilter: MessageSenderFilter?
+    var historyChanges: HistoryChangeMode = .off
+}
+
+public struct FastSearchHit: Sendable {
+    public let conversation: EngineConversationSnapshot
+    public let message: EngineMessageSnapshot
+
+    public init(conversation: EngineConversationSnapshot, message: EngineMessageSnapshot) {
+        self.conversation = conversation
+        self.message = message
+    }
+}
+
+public struct FastSearchResult: Sendable {
+    public let hits: [FastSearchHit]
+    public let warnings: [String]
+
+    public init(hits: [FastSearchHit], warnings: [String]) {
+        self.hits = hits
+        self.warnings = warnings
+    }
+}
+
+public struct FastSearchRequest: Sendable {
+    public let selection: SearchSelection
+    public let target: EngineConversationSnapshot?
+    public let limit: Int
+}
+
+public struct MessageReadWindow: Sendable {
+    public let since: Date?
+    public let before: Date?
+    public let cursor: MessagesCursor?
+
+    init(since: String?, before: String?, cursor: String?, now: Date) throws {
+        self.since = try since.map { try MessagesTimeParser.parse($0, now: now) }
+        self.before = try before.map { try MessagesTimeParser.parse($0, now: now) }
+        self.cursor = try cursor.map(MessagesCursor.init(token:))
+    }
+
+    var effectiveUpperBound: Date? {
+        let cursorDate = cursor.map { Date(timeIntervalSince1970: Double($0.timestampMs) / 1000) }
+        switch (before, cursorDate) {
+        case let (lhs?, rhs?): return min(lhs, rhs)
+        case let (lhs?, nil): return lhs
+        case let (nil, rhs?): return rhs
+        case (nil, nil): return nil
+        }
+    }
+
+    var conversationUpperBound: Date? {
+        guard let cursor else { return before }
+        let tieEnd = Date(timeIntervalSince1970: (Double(cursor.timestampMs) + 1) / 1000)
+        return before.map { min($0, tieEnd) } ?? tieEnd
+    }
+
+    public func contains(_ message: EngineMessageSnapshot) -> Bool {
+        guard message.isActive(from: since, to: before, includeChanges: since != nil) else { return false }
+        return cursor?.precedes(MessagesCursor(message: message)) ?? true
+    }
+}
+
+public struct MessageSenderFilter: Sendable {
+    public let fromMe: Bool?
+    private let keys: Set<String>?
+    private let normalize: @Sendable (String) -> String
+
+    init(
+        fromMe: Bool? = nil, handles: Set<String>? = nil,
+        normalize: @escaping @Sendable (String) -> String = { $0 }
+    ) {
+        self.fromMe = fromMe
+        self.normalize = normalize
+        keys = handles.map { Set($0.map(normalize)) }
+    }
+
+    public func includes(_ message: EngineMessageSnapshot) -> Bool {
+        if let fromMe, message.isFromMe != fromMe { return false }
+        return keys.map { $0.contains(normalize(message.senderHandle)) } ?? true
+    }
+}
+
+public struct SearchSelection: Sendable {
+    public let query: String
+    public let window: MessageReadWindow
+    public let sender: MessageSenderFilter
+    public let mediaOnly: Bool
+
+    public func includes(_ message: EngineMessageSnapshot) -> Bool {
+        !message.isAction && message.isActive(from: window.since, to: window.before, includeChanges: false)
+            && (window.cursor?.precedes(MessagesCursor(message: message)) ?? true) && sender.includes(message)
+            && (!mediaOnly || !message.attachments.isEmpty || message.decodeError != nil)
     }
 }

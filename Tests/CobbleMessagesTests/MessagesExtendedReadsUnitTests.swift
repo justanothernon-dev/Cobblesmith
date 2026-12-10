@@ -3,48 +3,9 @@ import Foundation
 import SmithCore
 import SmithIdentity
 @testable import CobbleMessages
-import SQLite3
 import Testing
 
 struct MessagesExtendedReadsUnitTests {
-    @Test func sqliteFiltersMixedCocoaUnitsAndSortsByRowID() throws {
-        try withDatabase { store in
-            let since = Date(timeIntervalSinceReferenceDate: 800_000_000)
-            let before = since.addingTimeInterval(1)
-            let rows = try store.indexedMessageGuids(matching: IndexedSearchFilter(since: since, before: before))
-            #expect(rows == ["self", "email", "precise", "phone"])
-            let incomingMedia = try store.indexedMessageGuids(matching: IndexedSearchFilter(
-                conversationGuid: "chat-alpha", senderHandles: ["(202) 555-0101"], fromMe: false, mediaOnly: true
-            ))
-            #expect(incomingMedia == ["phone"])
-        }
-    }
-
-    @Test func sqliteIncludesAnExactFractionalDateBoundary() throws {
-        try withDatabase { store in
-            let date = Date(timeIntervalSinceReferenceDate: 800_000_000.123)
-            let rows = try store.indexedMessageGuids(matching: IndexedSearchFilter(since: date, before: date))
-            #expect(rows == ["precise"])
-        }
-    }
-
-    @Test func sqliteHandlesAreCaseInsensitiveForEmailAndDeduplicateJoinedRows() throws {
-        try withDatabase { store in
-            let conversations = try store.conversationGuids(matchingHandles: ["mixed@example.test", "2025550101"])
-            #expect(conversations == ["chat-beta", "chat-alpha"])
-            let fromEmail = try store.indexedMessageGuids(matching: IndexedSearchFilter(
-                senderHandles: ["MIXED@example.test"]
-            ))
-            #expect(fromEmail == ["email"])
-            let fromMe = try store.indexedMessageGuids(matching: IndexedSearchFilter(fromMe: true))
-            #expect(fromMe == ["self"])
-            let noSenders = try store.indexedMessageGuids(matching: IndexedSearchFilter(senderHandles: []))
-            #expect(noSenders == [])
-            let noFilter = try store.indexedMessageGuids(matching: IndexedSearchFilter())
-            #expect(noFilter == nil)
-        }
-    }
-
     @Test func threadLinesBeforeFromAndCursorPaginateTimestampTies() async throws {
         let service = makeService()
         let first = try await service.thread(MessagesThreadOptions(
@@ -58,11 +19,11 @@ struct MessagesExtendedReadsUnitTests {
         #expect(second.results.flatMap(\.turns).flatMap(\.messages).map(\.id) == ["same-earlier"])
     }
 
-    @Test func threadContextDefaultsKeepCompleteTurnsAndAllReachesOlderMessages() async throws {
+    @Test func threadDefaultsKeepCompleteAllAgeTurns() async throws {
         let service = makeService()
         let recent = try await service.thread(MessagesThreadOptions(target: "chat-alpha"))
         #expect(recent.results.first?.turns.map { $0.messages.map(\.id) } == [
-            ["same-earlier", "same-later"], ["latest"]
+            ["archived", "same-earlier", "same-later"], ["latest"]
         ])
         let all = try await service.thread(MessagesThreadOptions(target: "chat-alpha", all: true))
         #expect(all.results.first?.turns.first?.messages.first?.id == "archived")
@@ -92,8 +53,8 @@ struct MessagesExtendedReadsUnitTests {
         let hit = try #require(result.results.first)
         #expect(result.results.count == 1)
         #expect(hit.message.from?.handle == Self.handle)
-        #expect(hit.message.reactions == [MessageReactionGroup(count: 1, emoji: "👍", senders: [Self.handle])])
-        #expect(hit.message.attachments?.first?.path == "/tmp/sample-receipt.pdf")
+        #expect(hit.message.reactions == [MessageReactionGroup(count: 1, emoji: "like", senders: [Self.handle])])
+        #expect(hit.message.attachments?.first?.id == "file")
         #expect(hit.participants?.map(\.id) == [Self.handle])
     }
 
@@ -167,10 +128,11 @@ private extension MessagesExtendedReadsUnitTests {
     }
 
     func message(
-        _ id: String, row: Int64, age: TimeInterval, media: Bool = false, selfSent: Bool = false
+        _ id: String, row: Int64, age: TimeInterval, media: Bool = false, selfSent: Bool = false,
+        threadID: String = "chat-alpha"
     ) -> EngineMessageSnapshot {
         EngineMessageSnapshot(
-            id: id, rowId: row, threadId: "chat-alpha", timestamp: Self.stamp.addingTimeInterval(-age),
+            id: id, rowId: row, threadId: threadID, timestamp: Self.stamp.addingTimeInterval(-age),
             senderHandle: selfSent ? "self@example.test" : Self.handle, isFromMe: selfSent, text: "Receipt",
             attachments: media ? [
                 EngineAttachmentSnapshot(id: "file", type: "file", srcURL: "file:///tmp/sample-receipt.pdf")
@@ -179,32 +141,74 @@ private extension MessagesExtendedReadsUnitTests {
         )
     }
 
-    func withDatabase(_ read: (SQLiteChatStore) throws -> Void) throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cobble-metadata-\(UUID()).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
-        try createDatabase(at: url)
-        try read(SQLiteChatStore(databaseURL: url))
+}
+
+extension MessagesExtendedReadsUnitTests {
+    @Test("Native search follows empty pages until lookahead can attach to readable Conversations")
+    func searchSkipsEmptyPagesAndCountsOnlyAttachedHits() async throws {
+        let engine = LiveBeeperMessagesEngine()
+        let referenceDate: Int64 = 800_000_000_000_000_000
+        let window = try MessageReadWindow(since: nil, before: nil, cursor: nil, now: Self.stamp)
+        let request = FastSearchRequest(
+            selection: SearchSelection(query: "receipt", window: window, sender: .init(), mediaOnly: false),
+            target: nil, limit: 1
+        )
+        var cursors: [String?] = []
+        let result = try await engine.collectSearchHits(request, loadPage: { cursor in
+            cursors.append(cursor)
+            switch cursors.count {
+            case 1:
+                return ([], "\(referenceDate),5")
+            case 2:
+                return ([message("missing-chat", row: 4, age: 0, threadID: "missing"),
+                         message("valid-newest", row: 2, age: 1)], "\(referenceDate),2")
+            default:
+                return ([message("valid-older", row: 1, age: 2)], "\(referenceDate),1")
+            }
+        }, loadConversation: { id in
+            id == "missing" ? nil : EngineConversationSnapshot(id: id)
+        })
+        #expect(cursors == [nil, "\(referenceDate),5", "\(referenceDate),2"])
+        #expect(result.hits.map(\.message.id) == ["valid-newest", "valid-older"])
+        #expect(result.warnings.count == 1)
     }
 
-    func createDatabase(at url: URL) throws {
-        var database: OpaquePointer?
-        defer { sqlite3_close(database) }
-        try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
-        let schema = """
-            CREATE TABLE handle (id TEXT);
-            CREATE TABLE chat (guid TEXT);
-            CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
-            CREATE TABLE message (guid TEXT, handle_id INTEGER, is_from_me INTEGER, date INTEGER,
-                cache_has_attachments INTEGER);
-            CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
-            INSERT INTO handle VALUES ('+1 (202) 555-0101'), ('MiXeD@EXAMPLE.TEST');
-            INSERT INTO chat VALUES ('chat-alpha'), ('chat-beta');
-            INSERT INTO chat_handle_join VALUES (1, 1), (1, 2), (2, 2);
-            INSERT INTO message VALUES ('phone', 1, 0, 800000000, 1),
-                ('email', 2, 0, 800000001000000000, 0), ('self', NULL, 1, 800000001, 0),
-                ('old', 1, 0, 799999999999999000, 0), ('precise', 1, 0, 800000000123000000, 0);
-            INSERT INTO chat_message_join VALUES (1, 1), (1, 2), (2, 2), (1, 3), (1, 4), (1, 5);
-            """
-        try #require(sqlite3_exec(database, schema, nil, nil, nil) == SQLITE_OK)
+    @Test("Scoped search keeps exact target senders within a group and projects cards only in full view")
+    func scopedSearchIsolatesSenderAndProjectsRichCards() async throws {
+        let target = "+12025550101"
+        let other = "+12025550102"
+        let chat = EngineConversationSnapshot(
+            id: "iMessage;+;group", type: "group", participants: [.init(handle: target), .init(handle: other)]
+        )
+        let link = MessageLinkItem(url: "https://example.invalid/card", title: "Menu")
+        let button = MessageButtonItem(label: "View", url: "https://example.invalid/menu")
+        let messages = [
+            EngineMessageSnapshot(
+                id: "card", rowId: 1, threadId: chat.id, timestamp: Self.stamp,
+                senderHandle: "(202) 555-0101", isFromMe: false, text: "Receipt", links: [link], buttons: [button]
+            ),
+            EngineMessageSnapshot(
+                id: "other", rowId: 2, threadId: chat.id, timestamp: Self.stamp,
+                senderHandle: other, isFromMe: false, text: "Receipt"
+            )
+        ]
+        let service = MessagesReadService(
+            engine: FixtureMessagesReadEngine(conversations: [chat], messagesByConversation: [chat.id: messages]),
+            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
+        )
+        let full = try await service.search(.init(query: "receipt", inTarget: target, from: "target", view: .full))
+        #expect(full.results.map(\.message.id) == ["card"])
+        #expect(full.results.first?.message.links == [link] && full.results.first?.message.buttons == [button])
+        let summary = try await service.search(.init(query: "receipt", inTarget: target, from: "target"))
+        #expect(summary.results.first?.message.links == nil && summary.results.first?.message.buttons == nil)
+
+        let buttonOnly = EngineMessageSnapshot(
+            id: "button-only", rowId: 3, threadId: chat.id, timestamp: Self.stamp,
+            senderHandle: other, isFromMe: false, buttons: [button]
+        )
+        let remapped = LiveBeeperMessagesEngine().withRealRowId(buttonOnly, rowId: 4)
+        #expect(remapped.rowId == 4 && remapped.buttons == [button])
+        let watch = WatchFrameMapper.messageItem(remapped, names: [:])
+        #expect(watch.text == nil && watch.buttons == [button])
     }
 }

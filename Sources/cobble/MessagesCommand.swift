@@ -71,6 +71,7 @@ private struct ThreadRead: CobbleCommand {
     )
     @OptionGroup var arguments: MessagesThread
     var options: CobbleOptions { arguments.options }
+    func validate() throws { try arguments.validate() }
     var route: CommandRoute { .messagesRead(self, read) }
     var read: @Sendable (MessagesReadService) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         arguments.read
@@ -84,8 +85,12 @@ struct MessagesWindowOptions: ParsableArguments {
     @Option(help: "Maximum Conversations per page.")
     var limit: Int?
 
-    @Option(help: "How far back Turns reach (for example 5d, 12h, yesterday, 2026-11-01). Default: 5d.")
-    var contextSince: String?
+    @Option(help: "Maximum Messages in the latest Turns (1...100, default: 50).")
+    var maxTurnMessages: Int?
+
+    func validate() throws {
+        try MessagesPreviewOptions.validate(maxTurnMessages)
+    }
 
     @Option(help: "Opaque nextCursor value from the previous page.")
     var cursor: String?
@@ -123,24 +128,15 @@ struct MessagesUnread: CobbleCommand {
     }
     @OptionGroup var window: MessagesWindowOptions
 
-    @Flag(help: "Include every unread Conversation, not only the latest 15 or those active within 5 days.")
-    var all = false
-
-    @Flag(help: "Hide Conversations whose only new activity is a Reaction (marked-unread ones always stay).")
-    var skipReactionOnly = false
-
-    @Flag(help: "Include automated senders.") var includeAutomated = false
+    func validate() throws { try window.validate() }
 
     static let verb = MessagesReadVerb.unread
 
     var readOptions: MessagesReadOptions {
         MessagesReadOptions(
             noGroups: window.noGroups,
-            skipReactionOnly: skipReactionOnly,
-            all: all,
-            includeAutomated: includeAutomated,
             limit: window.limit,
-            contextSince: window.contextSince,
+            maxTurnMessages: window.maxTurnMessages,
             cursor: window.cursor,
             view: viewOptions.view ?? Self.defaultView
         )
@@ -162,24 +158,23 @@ struct MessagesRecent: CobbleCommand {
     }
     @OptionGroup var window: MessagesWindowOptions
 
+    func validate() throws { try window.validate() }
+
     @Option(help: "Only Conversations and Turns at or after this time (20m, 12h, 3d, 2w, YYYY-MM-DD, ISO-8601).")
     var since: String?
 
     @Option(help: "Only Conversations and Turns at or before this time.")
     var before: String?
 
-    @Flag(help: "Hide automated senders.") var noAutomated = false
-
     static let verb = MessagesReadVerb.recent
 
     var readOptions: MessagesReadOptions {
         MessagesReadOptions(
             noGroups: window.noGroups,
-            noAutomated: noAutomated,
             limit: window.limit,
+            maxTurnMessages: window.maxTurnMessages,
             since: since,
             before: before,
-            contextSince: window.contextSince,
             cursor: window.cursor,
             view: viewOptions.view ?? Self.defaultView
         )
@@ -201,19 +196,25 @@ struct MessagesOwe: CobbleCommand {
     }
     @OptionGroup var window: MessagesWindowOptions
 
-    @Flag(help: "Keep short codes, toll-free numbers, and business senders.")
-    var includeAutomated = false
+    func validate() throws { try window.validate() }
 
     static let verb = MessagesReadVerb.owe
 
     var readOptions: MessagesReadOptions {
         MessagesReadOptions(
             noGroups: window.noGroups,
-            includeAutomated: includeAutomated,
             limit: window.limit,
-            contextSince: window.contextSince,
+            maxTurnMessages: window.maxTurnMessages,
             cursor: window.cursor,
             view: viewOptions.view ?? Self.defaultView
         )
+    }
+}
+
+enum MessagesPreviewOptions {
+    static func validate(_ limit: Int?) throws {
+        if let limit, !(1...100).contains(limit) {
+            throw ValidationError("--max-turn-messages must be between 1 and 100.")
+        }
     }
 }

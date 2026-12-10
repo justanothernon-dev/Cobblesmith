@@ -100,3 +100,14 @@ public extension MessagesWatchEngine {
         try await hydrateMessage(conversationId: conversationId, messageGuid: messageGuid).map { [$0] } ?? []
     }
 }
+
+/// One Reaction as emitted by `messages watch` frames: the emoji and who sent it.
+public struct MessageReactionItem: Codable, Sendable, Equatable {
+    public let emoji: String
+    public let sender: MessageParticipant
+
+    public init(emoji: String, sender: MessageParticipant) {
+        self.emoji = emoji
+        self.sender = sender
+    }
+}

@@ -1,74 +1,69 @@
 import Foundation
 import SmithSQLite
 
-struct IndexedSearchRow: Sendable, Equatable {
-    let messageGuid: String
-    let conversationGuid: String
-    let rowId: Int64
-}
-
-struct IndexedSearchBatch: Sendable, Equatable {
-    let rows: [IndexedSearchRow]
-    /// True when the raw SQL query reached its row limit (before multi-chat deduplication).
-    let hitLimit: Bool
-}
-
-extension SQLiteChatStore: MessagesExtendedReadStore {
-    public func conversationGuids(matchingHandles handles: Set<String>) throws -> [String] {
-        guard !handles.isEmpty else { return [] }
+extension SQLiteChatStore {
+    public func conversationGuids(
+        matchingHandles handles: Set<String>, normalize: @escaping @Sendable (String) -> String = { $0 }
+    ) throws -> [String] {
+        let keys = Set(handles.flatMap { MessagesHandle.keys(normalize($0)) })
+        guard !keys.isEmpty else { return [] }
         return try withReadOnlyDatabase { connection in
             let sql = """
                 SELECT DISTINCT chat.guid
                 FROM handle
                 JOIN chat_handle_join ON chat_handle_join.handle_id = handle.ROWID
                 JOIN chat ON chat.ROWID = chat_handle_join.chat_id
-                WHERE cobble_matches_handle(handle.id)
-                ORDER BY chat.ROWID DESC
+                WHERE
                 """
-            return try Self.guids(connection, sql: sql, handles: handles)
-        }
-    }
-
-    public func indexedConversationGuids(matching filter: IndexedSearchFilter) throws -> Set<String>? {
-        Set(try indexedSearchRows(matching: filter).rows.map(\.conversationGuid))
-    }
-
-    public func indexedMessageGuids(matching filter: IndexedSearchFilter) throws -> [String]? {
-        guard filter.hasMetadata else { return nil }
-        guard filter.senderHandles?.isEmpty != true else { return [] }
-        let guids = try withReadOnlyDatabase { connection in
-            let legacy = try Self.hasLegacySecondDates(connection)
-            let query = MessageMetadataQuery(filter, selecting: .messageGuids, useLegacyNormalization: legacy)
-            return try Self.guids(connection, sql: query.sql, bindings: query.bindings, handles: filter.senderHandles)
-        }
-        var seen = Set<String>()
-        return guids.filter { seen.insert($0).inserted }
-    }
-
-    /// Returns `(messageGuid, conversationGuid, rowId)` ordered newest-first using index-friendly predicates.
-    func indexedSearchRows(matching filter: IndexedSearchFilter, limit: Int? = nil) throws -> IndexedSearchBatch {
-        guard filter.senderHandles?.isEmpty != true else { return IndexedSearchBatch(rows: [], hitLimit: false) }
-        return try withReadOnlyDatabase { connection in
-            let legacy = try Self.hasLegacySecondDates(connection)
-            let query = MessageMetadataQuery(
-                filter, selecting: .searchRows(limit: limit), useLegacyNormalization: legacy
-            )
-            return try Self.withHandleMatcher(connection, handles: filter.senderHandles) {
-                var rows: [IndexedSearchRow] = []
-                var rawRowCount = 0
-                var seen = Set<String>()
-                try connection.forEachRow(query.sql, bindings: query.bindings) { row in
-                    rawRowCount += 1
-                    guard let messageGuid = row.string(at: 0),
-                          let conversationGuid = row.string(at: 1),
-                          let rowId = row.int64(at: 2),
-                          seen.insert(messageGuid).inserted else { return }
-                    rows.append(IndexedSearchRow(
-                        messageGuid: messageGuid, conversationGuid: conversationGuid, rowId: rowId
-                    ))
+            let ordered = keys.sorted()
+            let placeholders = ordered.map { _ in "?" }.joined(separator: ", ")
+            let bindings = ordered.map(SmithSQLiteValue.text)
+            let exact = try Self.guids(connection, sql: sql + " handle.id IN (\(placeholders))", bindings: bindings)
+            // Search alternate storage spellings too, so they cannot hide an ambiguous target.
+            let aliases = try connection.withDeterministicStringPredicate(
+                named: "cobble_matches_handle",
+                match: { !keys.isDisjoint(with: MessagesHandle.keys(normalize($0))) },
+                {
+                    let fallback = sql + " handle.id NOT IN (\(placeholders)) AND cobble_matches_handle(handle.id)"
+                    return try Self.guids(connection, sql: fallback, bindings: bindings)
                 }
-                let hitLimit = limit.map { rawRowCount >= $0 } ?? false
-                return IndexedSearchBatch(rows: rows, hitLimit: hitLimit)
+            )
+            return Set(exact + aliases).sorted()
+        }
+    }
+
+    /// Mirrors the pinned Beeper backward history query, before its mapper skips action/scheduled rows.
+    func oldestJoinDateBefore(conversationID: String, beforeRawDate: Int64?, limit: Int) throws -> Int64? {
+        try withReadOnlyDatabase { connection in
+            let bound = beforeRawDate == nil ? "" : "AND j.message_date < ?"
+            let sql = """
+                SELECT MIN(message_date) FROM (
+                    SELECT j.message_date FROM chat_message_join j
+                    JOIN message m ON m.ROWID = j.message_id
+                    WHERE j.chat_id = (SELECT ROWID FROM chat WHERE guid = ?) \(bound)
+                    ORDER BY j.message_date DESC, j.message_id DESC LIMIT ?
+                )
+                """
+            let bindings = [.text(conversationID)] + (beforeRawDate.map { [.integer($0)] } ?? [])
+                + [SmithSQLiteValue.integer(Int64(limit))]
+            return try connection.query(sql, bindings: bindings) { $0.int64(at: 0) }.first ?? nil
+        }
+    }
+
+    func undatedConversationIDs(beforeRowID: Int64?, limit: Int) throws -> [(id: String, rowID: Int64)] {
+        try withReadOnlyDatabase { connection in
+            let hideDeleted = try connection.tables().contains("chat_recoverable_message_join")
+                ? "AND NOT EXISTS (SELECT 1 FROM chat_recoverable_message_join WHERE chat_id = c.ROWID)" : ""
+            let bound = beforeRowID == nil ? "" : "AND c.ROWID < ?"
+            let sql = """
+                SELECT c.guid, c.ROWID FROM chat c
+                WHERE (SELECT MAX(j.message_date) FROM chat_message_join j WHERE j.chat_id = c.ROWID) IS NULL
+                \(hideDeleted) \(bound)
+                ORDER BY c.ROWID DESC LIMIT ?
+                """
+            let bindings = (beforeRowID.map { [SmithSQLiteValue.integer($0)] } ?? []) + [.integer(Int64(limit))]
+            return try connection.query(sql, bindings: bindings) { row in
+                (row.string(at: 0) ?? "", row.int64(at: 1) ?? 0)
             }
         }
     }
@@ -84,6 +79,28 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
                 ORDER BY message.ROWID DESC
                 """
             return try Self.guids(connection, sql: sql, bindings: [.text(conversationID), .integer(rawDate)])
+        }
+    }
+
+    func messageDates(guids: [String], conversationID: String) throws -> [String: Date] {
+        try withReadOnlyDatabase { connection in
+            var dates: [String: Date] = [:]
+            for offset in stride(from: 0, to: guids.count, by: 400) {
+                let batch = guids[offset..<min(offset + 400, guids.count)]
+                let placeholders = batch.map { _ in "?" }.joined(separator: ", ")
+                let sql = """
+                    SELECT m.guid, j.message_date FROM message m
+                    JOIN chat_message_join j ON j.message_id = m.ROWID
+                    WHERE j.chat_id = (SELECT ROWID FROM chat WHERE guid = ?) AND m.guid IN (\(placeholders))
+                    """
+                let bindings = [SmithSQLiteValue.text(conversationID)] + batch.map(SmithSQLiteValue.text)
+                try connection.forEachRow(sql, bindings: bindings) { row in
+                    if let guid = row.string(at: 0), let date = row.int64(at: 1) {
+                        dates[guid] = MessagesFormatting.cocoaDate(date)
+                    }
+                }
+            }
+            return dates
         }
     }
 
@@ -164,128 +181,9 @@ extension SQLiteChatStore: MessagesExtendedReadStore {
         return clauses.joined(separator: " AND ")
     }
 
-    /// Instant O(1) index probe on `message_idx_date` to see if legacy Cocoa-second rows exist.
-    private static func hasLegacySecondDates(_ connection: SmithSQLiteConnection) throws -> Bool {
-        let threshold = MessagesFormatting.cocoaSecondsThreshold
-        let sql = "SELECT 1 FROM message WHERE date BETWEEN ? AND ? AND date != 0 LIMIT 1"
-        let rows = try connection.query(sql, bindings: [.integer(-threshold), .integer(threshold)]) { _ in true }
-        return rows.first ?? false
-    }
-
     private static func guids(
-        _ connection: SmithSQLiteConnection,
-        sql: String,
-        bindings: [SmithSQLiteValue] = [],
-        handles: Set<String>? = nil
+        _ connection: SmithSQLiteConnection, sql: String, bindings: [SmithSQLiteValue]
     ) throws -> [String] {
-        try withHandleMatcher(connection, handles: handles) {
-            var guids: [String] = []
-            try connection.forEachRow(sql, bindings: bindings) { row in
-                if let guid = row.string(at: 0) {
-                    guids.append(guid)
-                }
-            }
-            return guids
-        }
-    }
-
-    private static func withHandleMatcher<Result>(
-        _ connection: SmithSQLiteConnection,
-        handles: Set<String>?,
-        _ body: () throws -> Result
-    ) throws -> Result {
-        guard let handles else { return try body() }
-        let keys = Set(handles.flatMap(MessagesHandle.keys))
-        return try connection.withDeterministicStringPredicate(
-            named: "cobble_matches_handle",
-            match: { raw in MessagesHandle.keys(raw).contains(where: keys.contains) },
-            body
-        )
-    }
-}
-
-private struct MessageMetadataQuery {
-    enum Selection {
-        case messageGuids
-        case searchRows(limit: Int?)
-    }
-
-    private static let legacyDate = SQLiteChatStore.normalizedDateSQL("message")
-
-    let sql: String
-    let bindings: [SmithSQLiteValue]
-
-    init(_ filter: IndexedSearchFilter, selecting: Selection, useLegacyNormalization: Bool) {
-        var conditions = ["message.guid IS NOT NULL"]
-        var bindings: [SmithSQLiteValue] = []
-        Self.appendCoreConditions(filter, into: &conditions, bindings: &bindings)
-        Self.appendDateConditions(filter, legacy: useLegacyNormalization, into: &conditions, bindings: &bindings)
-        self.bindings = bindings
-        let orderColumn = useLegacyNormalization ? Self.legacyDate : "message.date"
-        let columns: String
-        let limitClause: String
-        switch selecting {
-        case .messageGuids:
-            columns = "message.guid"
-            limitClause = ""
-        case .searchRows(let limit):
-            columns = "message.guid, chat.guid, message.ROWID"
-            limitClause = limit.map { " LIMIT \($0)" } ?? ""
-        }
-        sql = """
-            SELECT \(columns)
-            FROM message
-            JOIN chat_message_join ON chat_message_join.message_id = message.ROWID
-            JOIN chat ON chat.ROWID = chat_message_join.chat_id
-            WHERE \(conditions.joined(separator: " AND "))
-            ORDER BY \(orderColumn) DESC, message.ROWID DESC\(limitClause)
-            """
-    }
-
-    private static func appendCoreConditions(
-        _ filter: IndexedSearchFilter, into conditions: inout [String], bindings: inout [SmithSQLiteValue]
-    ) {
-        if let guid = filter.conversationGuid {
-            conditions.append("chat.guid = ?")
-            bindings.append(.text(guid))
-        }
-        if filter.senderHandles != nil {
-            conditions.append("message.handle_id IN (SELECT ROWID FROM handle WHERE cobble_matches_handle(id))")
-        }
-        if let fromMe = filter.fromMe {
-            conditions.append("message.is_from_me = ?")
-            bindings.append(.integer(fromMe ? 1 : 0))
-        }
-        if filter.mediaOnly {
-            conditions.append("message.cache_has_attachments = 1")
-        }
-    }
-
-    private static func appendDateConditions(
-        _ filter: IndexedSearchFilter, legacy: Bool, into conditions: inout [String],
-        bindings: inout [SmithSQLiteValue]
-    ) {
-        if let since = filter.since {
-            if legacy {
-                conditions.append("\(legacyDate) / 1000000000.0 >= ?")
-                bindings.append(.real(since.timeIntervalSinceReferenceDate))
-            } else {
-                conditions.append("message.date >= ?")
-                bindings.append(.integer(cocoaNanoseconds(since, rounding: .down)))
-            }
-        }
-        if let before = filter.before {
-            if legacy {
-                conditions.append("\(legacyDate) / 1000000000.0 <= ?")
-                bindings.append(.real(before.timeIntervalSinceReferenceDate))
-            } else {
-                conditions.append("message.date <= ?")
-                bindings.append(.integer(cocoaNanoseconds(before, rounding: .up)))
-            }
-        }
-    }
-
-    private static func cocoaNanoseconds(_ date: Date, rounding: FloatingPointRoundingRule) -> Int64 {
-        MessagesFormatting.cocoaNanoseconds(date, rounding: rounding)
+        try connection.query(sql, bindings: bindings) { $0.string(at: 0) }.compactMap { $0 }
     }
 }

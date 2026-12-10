@@ -99,8 +99,6 @@ private struct IndexedReadFixture: MessagesReadEngine {
     }
 
     func listConversations() async throws -> [EngineConversationSnapshot] { throw POSIXError(.ENOTSUP) }
-    func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] { [] }
-    func resolveAttachmentPath(attachmentId: String, srcURL: String?) throws -> AttachmentPathResolution { .init() }
 
     func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
         identifier == id ? .init(id: id) : nil
@@ -114,7 +112,7 @@ private struct IndexedReadFixture: MessagesReadEngine {
         conversationId == id && request.minTurnCount == 2 ? [message] : []
     }
 
-    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult? {
+    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {
         let matches = request.selection.query == "needle" && request.limit == 3
         return .init(hits: matches ? [.init(conversation: .init(id: id), message: message)] : [], warnings: [])
     }

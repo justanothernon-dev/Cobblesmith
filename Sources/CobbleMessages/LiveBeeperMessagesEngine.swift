@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import SmithCore
+import SmithIdentity
 import IMessage
 import PlatformSDK
 
@@ -74,19 +75,16 @@ final class BeeperPlatformSession: @unchecked Sendable {
 public struct LiveBeeperMessagesEngine: MessagesReadEngine {
     let stateDirectory: URL
     let chatStore: SQLiteChatStore
-    let homeDirectoryURL: URL
-    let extendedHistory: Bool
+    let contactResolver: ContactResolver
 
     public init(
         stateDirectory: URL = Self.defaultStateDirectory(),
         chatStore: SQLiteChatStore = SQLiteChatStore(),
-        homeDirectoryURL: URL = SmithPaths.homeDirectoryURL(),
-        extendedHistory: Bool = false
+        contactResolver: ContactResolver = ContactResolver()
     ) {
         self.stateDirectory = stateDirectory
         self.chatStore = chatStore
-        self.homeDirectoryURL = homeDirectoryURL
-        self.extendedHistory = extendedHistory
+        self.contactResolver = contactResolver
     }
 
     public static func defaultStateDirectory(
@@ -101,105 +99,16 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
     }
 
     public func listConversationsWithWarnings() async throws -> ConversationListingResult {
-        let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
         var snapshots: [EngineConversationSnapshot] = []
-        var seen = Set<String>()
         var warnings: [String] = []
-        var pagination: PlatformSDK.PaginationArg?
-        while true {
-            do {
-                let page = try await api.getThreads(folderName: "normal", pagination: pagination)
-                for thread in page.items where seen.insert(thread.id).inserted {
-                    snapshots.append(Self.snapshot(thread: thread))
-                }
-                guard page.hasMore, let cursor = page.oldestCursor else { break }
-                if let rawDate = Int64(cursor) {
-                    do {
-                        let tied = try chatStore.conversationGuids(atLatestRawDate: rawDate)
-                        let missing = Set(tied).subtracting(seen)
-                        if !missing.isEmpty {
-                            let recovered = try await listConversations(matchingIDs: missing)
-                            for item in recovered where seen.insert(item.id).inserted { snapshots.append(item) }
-                        }
-                    } catch {
-                        warnings.append("Boundary tie recovery failed: \(error.localizedDescription)")
-                    }
-                }
-                pagination = PlatformSDK.PaginationArg(cursor: cursor, direction: .before)
-            } catch {
-                if snapshots.isEmpty { throw chatStore.mapDatabaseError(error) }
-                warnings.append("Conversation pagination stopped early: \(error.localizedDescription)")
-                break
-            }
-        }
-        let enriched = enrichConversations(snapshots, warnings: &warnings)
-        return ConversationListingResult(conversations: enriched, warnings: warnings)
-    }
-
-    public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
-        guard !ids.isEmpty else { return [] }
-        let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
-        var snapshots: [EngineConversationSnapshot] = []
-        for id in ids.sorted() {
-            do {
-                if let thread = try await api.getThread(threadID: id) {
-                    snapshots.append(Self.snapshot(thread: thread))
-                }
-            } catch {
-                let inline = ConversationInlineError(code: "messages_load_failed", message: error.localizedDescription)
-                snapshots.append(EngineConversationSnapshot(id: id, loadError: inline))
-            }
-        }
-        var metadataWarnings: [String] = []
-        let enriched = enrichConversations(snapshots, warnings: &metadataWarnings)
-        if let firstWarning = metadataWarnings.first {
-            return enriched.map { snap in
-                guard snap.loadError == nil else { return snap }
-                let inline = ConversationInlineError(code: "messages_metadata_failed", message: firstWarning)
-                return EngineConversationSnapshot(
-                    id: snap.id, rowId: snap.rowId, type: snap.type, title: snap.title, timestamp: snap.timestamp,
-                    isUnread: snap.isUnread, unreadCount: snap.unreadCount, isMarkedUnread: snap.isMarkedUnread,
-                    lastActivityIsReactionOnly: snap.lastActivityIsReactionOnly, participants: snap.participants,
-                    loadError: inline
-                )
-            }
-        }
-        return enriched
-    }
-
-    public func storageGuid(for message: EngineMessageSnapshot) -> String {
-        messageGUID(fromID: message.id)
-    }
-    public func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] {
-        if extendedHistory {
-            return try await fetchBoundedMessages(
-                conversationId: conversationId,
-                request: MessageHistoryRequest()
-            )
-        }
-        return try await fetchBoundedMessages(
-            conversationId: conversationId,
-            request: MessageHistoryRequest(minTurnCount: MessagesReadService.defaultTurnCount)
-        )
-    }
-
-    public func resolveAttachmentPath(
-        attachmentId: String,
-        srcURL: String?
-    ) throws -> AttachmentPathResolution {
-        if let srcURL, let url = URL(string: srcURL), url.isFileURL {
-            let path = URL(fileURLWithPath: url.path).standardizedFileURL.path
-            let onDisk = FileManager.default.fileExists(atPath: path)
-            return AttachmentPathResolution(path: onDisk ? path : nil, loading: !onDisk)
-        }
-        // Beeper serves PNGs and plugin payloads through internal asset URLs; never surface those.
-        let result = try chatStore.resolveAttachmentLocalPath(
-            attachmentGuid: attachmentId,
-            homeDirectoryURL: homeDirectoryURL
-        )
-        guard let path = result.path else { return result }
-        return AttachmentPathResolution(path: URL(fileURLWithPath: path).standardizedFileURL.path,
-                                        loading: result.loading)
+        var continuation: ConversationPagePosition?
+        repeat {
+            let page = try await conversationPage(after: continuation, startingAt: nil, includeUndated: true)
+            snapshots += page.conversations
+            warnings += page.warnings
+            continuation = page.continuation
+        } while continuation != nil
+        return ConversationListingResult(conversations: snapshots, warnings: warnings)
     }
 
     /// Releases the shared Beeper session; call once when the process finishes its reads.
@@ -235,7 +144,6 @@ extension LiveBeeperMessagesEngine {
                 isUnread: snap.isUnread || meta.isUnread,
                 unreadCount: snap.unreadCount,
                 isMarkedUnread: meta.isMarkedUnread,
-                lastActivityIsReactionOnly: meta.isReactionOnly,
                 participants: snap.participants,
                 loadError: snap.loadError,
                 lastSpeakerIsSelf: meta.lastSpeakerIsSelf
@@ -249,27 +157,24 @@ extension LiveBeeperMessagesEngine {
         return messages.map { msg in
             let bare = messageGUID(fromID: msg.id)
             guard let realRowId = rowIds[bare] else { return msg }
-            return EngineMessageSnapshot(
-                id: msg.id,
-                rowId: realRowId,
-                threadId: msg.threadId,
-                timestamp: msg.timestamp,
-                editedTimestamp: msg.editedTimestamp,
-                senderHandle: msg.senderHandle,
-                isFromMe: msg.isFromMe,
-                text: msg.text,
-                attachments: msg.attachments,
-                reactions: msg.reactions,
-                linkedMessageId: msg.linkedMessageId,
-                isDeleted: msg.isDeleted,
-                isAction: msg.isAction,
-                decodeError: msg.decodeError
-            )
+            return withRealRowId(msg, rowId: realRowId)
         }
     }
 
+    func withRealRowId(
+        _ msg: EngineMessageSnapshot, rowId: Int64, threadId: String? = nil
+    ) -> EngineMessageSnapshot {
+        EngineMessageSnapshot(
+            id: msg.id, rowId: rowId, threadId: threadId ?? msg.threadId, timestamp: msg.timestamp,
+            editedTimestamp: msg.editedTimestamp, senderHandle: msg.senderHandle, isFromMe: msg.isFromMe,
+            text: msg.text, attachments: msg.attachments, reactions: msg.reactions,
+            links: msg.links, buttons: msg.buttons,
+            linkedMessageId: msg.linkedMessageId, isDeleted: msg.isDeleted, isAction: msg.isAction,
+            decodeError: msg.decodeError
+        )
+    }
+
     static func snapshot(thread: PlatformSDK.Thread) -> EngineConversationSnapshot {
-        let latest = thread.messages.items.max { $0.timestamp < $1.timestamp }
         return EngineConversationSnapshot(
             id: thread.id,
             rowId: stableRowId(thread.id),
@@ -279,7 +184,6 @@ extension LiveBeeperMessagesEngine {
             isUnread: thread.isUnread,
             unreadCount: thread.unreadCount ?? 0,
             isMarkedUnread: false,
-            lastActivityIsReactionOnly: latest.map(isReaction) ?? false,
             participants: thread.participants.items.map {
                 EngineParticipantSnapshot(handle: $0.user.id, isSelf: $0.user.isSelf ?? false)
             }
@@ -307,6 +211,12 @@ extension LiveBeeperMessagesEngine {
                     isEmoji: $0.emoji ?? false
                 )
             },
+            links: (message.links ?? []).map { MessageLinkItem(url: $0.url, title: $0.title) },
+            buttons: (message.buttons ?? []).compactMap { button in
+                guard let url = URL(string: button.linkURL), let scheme = url.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https", url.host != nil else { return nil }
+                return MessageButtonItem(label: button.label, url: button.linkURL)
+            },
             linkedMessageId: message.linkedMessageID,
             isDeleted: message.isDeleted ?? false,
             isAction: (message.isAction ?? false) || message.action != nil
@@ -326,15 +236,6 @@ extension LiveBeeperMessagesEngine {
         )
     }
 
-    private static func isReaction(_ message: PlatformSDK.Message) -> Bool {
-        switch message.action {
-        case .messageReactionCreated, .messageReactionDeleted:
-            return true
-        default:
-            return false
-        }
-    }
-
     private static func date(milliseconds: Int64) -> Date {
         Date(timeIntervalSince1970: Double(milliseconds) / 1000)
     }
@@ -346,5 +247,79 @@ extension LiveBeeperMessagesEngine {
             hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3
         }
         return Int64(bitPattern: hash & UInt64(Int64.max))
+    }
+}
+
+// MARK: - Conversation pages and targeted lookup
+
+extension LiveBeeperMessagesEngine {
+    public func conversationPage(
+        after position: ConversationPagePosition?, startingAt upper: Date?, includeUndated: Bool
+    ) async throws -> ConversationListingResult {
+        do {
+            let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
+            if case .undated(let rowID) = position {
+                return try await undatedPage(api, beforeRowID: rowID)
+            }
+            let rawCursor: Int64?
+            if case .dated(let rawDate) = position {
+                rawCursor = rawDate
+            } else {
+                rawCursor = upper.map {
+                    let raw = MessagesFormatting.cocoaNanoseconds($0, rounding: .up)
+                    return raw == Int64.max ? raw : raw + 1
+                }
+            }
+            return try await datedPage(api, beforeRawDate: rawCursor, includeUndated: includeUndated)
+        } catch {
+            throw chatStore.mapDatabaseError(error)
+        }
+    }
+
+    private func datedPage(
+        _ api: PlatformAPI, beforeRawDate: Int64?, includeUndated: Bool
+    ) async throws -> ConversationListingResult {
+        let page = try await api.getThreads(
+            folderName: "normal", pagination: beforeRawDate.map { .init(cursor: String($0), direction: .before) }
+        )
+        var dated = page.items.filter { $0.timestamp != nil }.map(Self.snapshot(thread:))
+        var warnings: [String] = []
+        var continuation: ConversationPagePosition? = includeUndated ? .undated(beforeRowID: nil) : nil
+        if page.hasMore, let rawDate = page.oldestCursor.flatMap(Int64.init) {
+            let lower = rawDate / 1_000_000 * 1_000_000
+            let ids = try chatStore.conversationGuids(atLatestRawDate: rawDate, through: lower)
+            dated += await fetchThreads(api: api, matchingIDs: Set(ids).subtracting(dated.map(\.id)))
+            if beforeRawDate.map({ lower < $0 }) ?? true {
+                continuation = .dated(beforeRawDate: lower)
+            } else {
+                warnings.append("Conversation pagination stopped at a non-advancing cursor.")
+            }
+        }
+        return .init(conversations: enrichConversations(dated, warnings: &warnings), warnings: warnings,
+                     continuation: continuation)
+    }
+
+    private func undatedPage(_ api: PlatformAPI, beforeRowID: Int64?) async throws -> ConversationListingResult {
+        let limit = 25
+        let rows = try chatStore.undatedConversationIDs(beforeRowID: beforeRowID, limit: limit)
+        let snapshots = await fetchThreads(api: api, matchingIDs: Set(rows.map(\.id)))
+        var warnings: [String] = []
+        return .init(conversations: enrichConversations(snapshots, warnings: &warnings), warnings: warnings,
+                     continuation: rows.count == limit ? .undated(beforeRowID: rows.last?.rowID) : nil)
+    }
+
+    public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
+        guard !ids.isEmpty else { return [] }
+        let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
+        let snapshots = await fetchThreads(api: api, matchingIDs: ids)
+        var warnings: [String] = []
+        return enrichConversations(snapshots, warnings: &warnings)
+    }
+
+    public func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
+        let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
+        guard try await !api.lookupExistingThreadGUIDs(guids: [identifier]).isEmpty else { return nil }
+        let snapshots = await fetchThreads(api: api, matchingIDs: [identifier])
+        return snapshots.first
     }
 }

@@ -52,7 +52,7 @@ struct MessagesWatchAcceptanceTests {
             #expect(types.contains(expected.rawValue))
         }
         let reactionFrame = frames.first { ($0["type"] as? String) == "reaction.upserted" }
-        #expect((reactionFrame?["reaction"] as? [String: Any])?["emoji"] as? String == "❤️")
+        #expect((reactionFrame?["reaction"] as? [String: Any])?["emoji"] as? String == "heart")
         let hasReset = frames.contains {
             ($0["type"] as? String) == "warning" && ($0["code"] as? String) == "rowid_reset"
         }

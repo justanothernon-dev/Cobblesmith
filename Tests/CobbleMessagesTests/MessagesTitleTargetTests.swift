@@ -194,8 +194,8 @@ struct MessagesTitleTargetTests {
         var database: OpaquePointer?
         try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
         let created = sqlite3_exec(database, """
-        CREATE TABLE chat (guid TEXT, display_name TEXT);
-        INSERT INTO chat VALUES ('g-1', 'Book Club'), ('g-2', ' book club'), ('g-3', ''), ('g-4', NULL);
+        CREATE TABLE chat (guid TEXT, display_name TEXT, style INTEGER);
+        INSERT INTO chat VALUES ('g-1', 'Book Club', 43), ('g-2', ' book club', 43), ('g-3', '', 43), ('g-4', NULL, 43);
         """, nil, nil, nil)
         sqlite3_close(database)
         try #require(created == SQLITE_OK)
@@ -211,10 +211,11 @@ private struct TitleIndexEngine: MessagesReadEngine {
 
     func conversationIDs(matchingTitle title: String) async throws -> Set<String> { titleIDs }
     func listConversations() async throws -> [EngineConversationSnapshot] { try await base.listConversations() }
-    func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] {
-        try await base.listMessages(conversationId: conversationId)
+    func listMessages(conversationId: String, request: MessageHistoryRequest) async throws -> [EngineMessageSnapshot] {
+        try await base.listMessages(conversationId: conversationId, request: request)
     }
-    func resolveAttachmentPath(attachmentId: String, srcURL: String?) throws -> AttachmentPathResolution {
-        try base.resolveAttachmentPath(attachmentId: attachmentId, srcURL: srcURL)
+
+    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {
+        try await base.fastSearch(request)
     }
 }

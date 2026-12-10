@@ -226,12 +226,12 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
     private var timer: Task<Void, Never>?
 
     init(
-        readEngine: any MessagesReadEngine, indexStore: (any MessagesExtendedReadStore)? = nil,
+        readEngine: any MessagesReadEngine,
         writeEngine: any MessagesWriteEngine, writeReadEngine: (any MessagesReadEngine)? = nil,
         watchBroadcaster: MessagesWatchBroadcaster, contactResolver: ContactResolver,
         probe: MessagesSecondaryProbe = .live, config: SmithConfig = .default
     ) {
-        reads = MessagesReadService(engine: readEngine, indexStore: indexStore, contactResolver: contactResolver)
+        reads = MessagesReadService(engine: readEngine, contactResolver: contactResolver)
         self.writeEngine = writeEngine
         self.writeReadEngine = writeReadEngine ?? readEngine
         self.watchBroadcaster = watchBroadcaster

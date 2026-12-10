@@ -86,9 +86,11 @@ struct MessagesSharedSQLiteAcceptanceTests {
             releaseDone.signal()
         }
 
-        let resolved = try store.resolveAttachmentLocalPath(attachmentGuid: "att-2")
+        let resolved = try store.withReadOnlyDatabase { connection in
+            try connection.query("SELECT filename FROM attachment WHERE guid = 'att-2'") { $0.string(at: 0) }
+        }
         releaseDone.wait()
-        #expect(resolved.path == "/bin/ls" && resolved.loading == false)
+        #expect(resolved == ["/bin/ls"])
     }
 
     private func swiftFiles(in directory: URL) throws -> [URL] {
