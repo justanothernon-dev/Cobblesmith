@@ -1,7 +1,6 @@
 import ArgumentParser
 import CobbleCalendar
 import CobbleContacts
-import CobbleMail
 import CobbleMaps
 import CobbleMessages
 import CobbleNotes
@@ -28,7 +27,6 @@ struct Cobble: CobbleCommand {
             Authorize.self,
             CallsCLI.self,
             VoicemailCLI.self,
-            MailCLI.self,
             MapsCLI.self,
             Messages.self,
             Transcribe.self,
@@ -70,7 +68,6 @@ struct Cobble: CobbleCommand {
         CobbleCallsDomain.register(in: registry)
         CobbleVoicemailDomain.register(in: registry)
         VoicemailCLI.Stage.registerStreamHandler(in: registry)
-        CobbleMailDomain.register(in: registry)
         CobbleMapsDomain.register(in: registry)
         CobbleNotesDomain.register(in: registry)
         CobbleScreenDomain.register(in: registry)
@@ -109,6 +106,7 @@ struct Cobble: CobbleCommand {
         _ command: any CobbleCommand, arguments: [String], environment: any SystemEnvironment
     ) async throws -> PermissionHostOneShotResult {
         let route = command.route
+        try route.preflight?()
         let insideHost = PermissionHostContext.current().isRunningInsidePermissionHost
         let config = route.isHostServed ? try SmithConfigLoader.load() : SmithConfig.default
         let isDirect = try CommandRoutingPolicy.shouldRunDirect(command, config: config)

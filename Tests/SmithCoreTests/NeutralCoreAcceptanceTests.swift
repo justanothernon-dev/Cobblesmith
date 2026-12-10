@@ -23,7 +23,7 @@ struct NeutralCoreAcceptanceTests {
             .filter { $0.pathExtension == "swift" }
         #expect(!files.isEmpty)
         let declaration = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(\w+)/
-        let domains = ["Messages", "Calendar", "Contacts", "Photos", "Reminders", "Mail", "Memos"]
+        let domains = ["Messages", "Calendar", "Contacts", "Photos", "Reminders", "Memos"]
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             let name = file.lastPathComponent
@@ -41,7 +41,7 @@ struct NeutralCoreAcceptanceTests {
     @Test("SmithConfig, the descriptor contract and the wire protocol name no domain")
     func configDescriptorAndWireNameNoDomain() throws {
         let config = try source("SmithConfig.swift").lowercased()
-        for word in ["messages", "calendar", "reminders", "contacts", "photos", "mail"] {
+        for word in ["messages", "calendar", "reminders", "contacts", "photos"] {
             #expect(!config.contains(word), "SmithConfig.swift still names \(word)")
         }
         #expect(try source("SmithConfig.swift").split(separator: "\n", omittingEmptySubsequences: false).count < 300)

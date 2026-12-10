@@ -2,15 +2,15 @@ import Foundation
 import SmithCore
 import SmithIdentity
 
-/// Stateless passive NDJSON event watcher for `cobble messages watch`: nothing is stored on disk and no
-/// read or unread state is touched, so a consumer resumes with `--after-rowid` from its own last `rowId`.
+/// Stateless, live-only, passive NDJSON event watcher for `cobble messages watch`: nothing is stored on disk,
+/// no read or unread state is touched, and nothing from before `ready` is replayed.
 public struct MessagesWatchService: Sendable {
     fileprivate let watchEngine: any MessagesWatchEngine
     fileprivate let readEngine: any MessagesReadEngine
     fileprivate let contactResolver: ContactResolver
     fileprivate let now: @Sendable () -> Date
 
-    public init(
+    init(
         watchEngine: any MessagesWatchEngine,
         readEngine: any MessagesReadEngine,
         contactResolver: ContactResolver = ContactResolver(),
@@ -22,6 +22,8 @@ public struct MessagesWatchService: Sendable {
         self.now = now
     }
 
+    /// Resolves `--chat` first, subscribes, emits `ready`, then streams until `waitUntilCancelled` returns
+    /// (exit 0), the watcher dies, or this subscriber's inbox overflows (both exit 5 after their warning line).
     public func run(
         _ options: MessagesWatchOptions = MessagesWatchOptions(),
         emit: @escaping @Sendable (String) -> Void,
@@ -30,334 +32,267 @@ public struct MessagesWatchService: Sendable {
         guard options.debounceMilliseconds >= 0 else {
             throw SmithError(code: "usage_error", message: "--debounce-ms must be 0 or more.", exitCode: .usageError)
         }
-        let (events, inbox) = AsyncStream.makeStream(of: WatchInboxItem.self)
-        let (fatalStream, fatalContinuation) = AsyncStream.makeStream(of: String.self)
-        let stop = try await startWatchStream(inbox: inbox, fatalContinuation: fatalContinuation)
-        let stopFlag = WatchStopFlag()
-        let stopTask = stopFlag.watch(waitUntilCancelled: waitUntilCancelled, fatalStream: fatalStream)
-        do {
-            let chats = try await chatFilter(options.chatTargets)
-            let session = WatchSession(service: self, options: options, chatFilter: chats, emit: emit)
-            let completed = try await session.replayAndAnnounceReady { stopFlag.isStopped || Task.isCancelled }
-            let pump: Task<Void, Never>? = completed ? Task {
-                for await item in events { await session.receive(item) }
-                await session.flushPending()
-            } : nil
-            let failed = await withTaskCancellationHandler { await stopTask.value } onCancel: { stopTask.cancel() }
-            fatalContinuation.finish(); await stop(); inbox.finish()
-            if let pump {
-                await pump.value
-            } else {
-                for await item in events {
-                    if case let .warning(code, message) = item { await session.emitWarning(code, message) }
-                }
-            }
-            return failed ? .runtimeOrUncertainFailure : .success
-        } catch {
-            stopTask.cancel(); fatalContinuation.finish(); inbox.finish(); await stop()
-            throw error
+        let filter = WatchFilter(eventTypes: options.eventTypes, chats: try await chatFilter(options.chatTargets))
+        let renderer = WatchFrameRenderer(contactResolver: contactResolver, now: now)
+        let (failure, failed) = AsyncStream.makeStream(of: Void.self)
+        let inbox = WatchInbox(
+            overflowItem: { .overflow(renderer.warning(WatchInbox.overflowCode, WatchInbox.overflowMessage) ?? "") },
+            onOverflow: { failed.yield(); failed.finish() }
+        )
+        let warn: @Sendable (String, String) -> Void = { code, message in
+            if let line = renderer.warning(code, message) { inbox.push(.line(line)) }
         }
-    }
-
-    private func startWatchStream(
-        inbox: AsyncStream<WatchInboxItem>.Continuation,
-        fatalContinuation: AsyncStream<String>.Continuation
-    ) async throws -> @Sendable () async -> Void {
-        return try await watchEngine.startWatching(
-            onEvent: { inbox.yield(.event($0)) },
-            onWarning: { code, message in inbox.yield(.warning(code: code, message: message)) },
+        let stop = try await watchEngine.startWatching(
+            onEvent: { event in
+                guard filter.admits(event) else { return }
+                if let line = renderer.line(for: event) {
+                    inbox.push(.line(line))
+                } else {
+                    inbox.push(.conversation(event))
+                }
+            },
+            onWarning: warn,
             onFatalError: { message in
-                inbox.yield(.warning(code: "watcher_died", message: message))
-                fatalContinuation.yield(message)
-                fatalContinuation.finish()
+                warn("watcher_died", message)
+                failed.yield(); failed.finish()
             }
         )
+        let engine = watchEngine
+        let session = WatchSession(options: options, filter: filter, renderer: renderer, emit: emit) {
+            try await engine.conversationSnapshot(conversationId: $0)
+        }
+        await session.announceReady()
+        let pump = Task {
+            while case let batch = await inbox.next(), !batch.isEmpty {
+                for item in batch { await session.receive(item) }
+            }
+            await session.drain()
+        }
+        let endTask = Task { await Self.waitForEnd(waitUntilCancelled, failure: failure) }
+        let didFail = await withTaskCancellationHandler { await endTask.value } onCancel: { endTask.cancel() }
+        failed.finish()
+        await stop()
+        inbox.finish()
+        await pump.value
+        return didFail ? .runtimeOrUncertainFailure : .success
     }
 
-    /// Resolves `--chat` targets (Conversation GUID, Handle, or Contact name) to Conversation IDs.
+    /// `true` when the watcher died or the inbox overflowed, `false` when the caller ended the watch.
+    private static func waitForEnd(
+        _ waitUntilCancelled: @escaping @Sendable () async -> Void,
+        failure: AsyncStream<Void>
+    ) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await waitUntilCancelled(); return false }
+            group.addTask { for await _ in failure { return true }; return false }
+            let result = await group.next() ?? false
+            group.cancelAll()
+            return result
+        }
+    }
+
+    /// Resolves every `--chat` target (Conversation ID, group title, Handle, or Contact name) before subscribing.
+    /// Unlike single-target commands, a target may match several Conversations; all of them are watched.
     private func chatFilter(_ targets: [String]) async throws -> Set<String>? {
         guard !targets.isEmpty else { return nil }
-        let conversations = try await readEngine.listConversations()
-        let handles = conversations.flatMap { $0.participants.filter { !$0.isSelf }.map(\.handle) }
-        var normalized: [String: String] = [:]
-        for resolution in try contactResolver.resolveHandles(handles) {
-            normalized[resolution.rawHandle] = resolution.normalizedHandle
-        }
         var ids = Set<String>()
         for raw in targets {
             let target = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if conversations.contains(where: { $0.id == target }) {
-                ids.insert(target)
-                continue
-            }
-            let wanted = Set(try contactResolver.resolveHandles(try targetHandles(target)).map(\.normalizedHandle))
-            let matches = conversations.filter { conversation in
-                conversation.participants.contains { !$0.isSelf && wanted.contains(normalized[$0.handle] ?? "") }
-            }
-            let direct = matches.filter { $0.type != "group" }
+            let matches = try await chatMatches(target)
             guard !matches.isEmpty else {
                 let message = "No Conversation matched --chat \"\(target)\"."
                 throw SmithError(code: "conversation_not_found", message: message, exitCode: .notFound)
             }
-            ids.formUnion((direct.isEmpty ? matches : direct).map(\.id))
+            ids.formUnion(matches)
         }
         return ids
     }
 
-    private func targetHandles(_ target: String) throws -> [String] {
-        guard !target.contains(";") else { return [] }
-        if target.contains("@") || target.rangeOfCharacter(from: .letters) == nil {
-            return [target]
+    private func chatMatches(_ target: String) async throws -> Set<String> {
+        guard !target.isEmpty else { return [] }
+        if MessagesTargetMatching.isConversationID(target) {
+            return try await readEngine.lookupConversation(target).map { [$0.id] } ?? []
         }
-        let card = try contactResolver.resolveByName(target)
-        return card.phoneHandles + card.emailHandles
+        let isHandle = HandleKeys.looksLikeHandle(target)
+        let titled = isHandle ? [] : try await readEngine.conversationIDs(matchingTitle: target)
+        let handles: [String]
+        if isHandle {
+            handles = [target]
+        } else {
+            do {
+                let card = try contactResolver.resolveByName(target)
+                handles = card.phoneHandles + card.emailHandles
+            } catch let error as SmithError where error.exitCode == .notFound && !titled.isEmpty {
+                handles = []
+            }
+        }
+        let wanted = Set(handles.map(contactResolver.normalizeHandle))
+        guard !wanted.isEmpty else { return titled }
+        let matches = try await readEngine.conversations(matchingHandles: wanted).filter { conversation in
+            conversation.participants.contains {
+                !$0.isSelf && wanted.contains(contactResolver.normalizeHandle($0.handle))
+            }
+        }
+        let direct = matches.filter { $0.type != "group" }
+        return titled.union((direct.isEmpty ? matches : direct).map(\.id))
     }
 }
 
 /// Owns one run's in-memory state and serializes every emitted line.
 private actor WatchSession {
-    private let service: MessagesWatchService
     private let options: MessagesWatchOptions
-    private let chatFilter: Set<String>?
+    private let filter: WatchFilter
+    private let renderer: WatchFrameRenderer
     private let emit: @Sendable (String) -> Void
-    private var replayedIds = Set<String>()
-    private var replayedRowIds = Set<Int64>()
-    private var pending: [WatchFrame] = []
+    private let snapshot: @Sendable (String) async throws -> EngineConversationSnapshot?
     private var members: [String: [MessageParticipant]] = [:]
+    /// Debounced `conversation.updated` frames waiting out their window, keyed by Conversation ID.
+    private var pending: [String: WatchFrame] = [:]
+    /// Bumped when a window opens, emits, or is cancelled, so a flush that slept or awaited participants emits
+    /// only if its window is still the current one.
+    private var generations: [String: UInt64] = [:]
+    private var deleted = Set<String>()
+    private var flushTasks: [String: Task<Void, Never>] = [:]
 
     init(
-        service: MessagesWatchService,
         options: MessagesWatchOptions,
-        chatFilter: Set<String>?,
-        emit: @escaping @Sendable (String) -> Void
+        filter: WatchFilter,
+        renderer: WatchFrameRenderer,
+        emit: @escaping @Sendable (String) -> Void,
+        snapshot: @escaping @Sendable (String) async throws -> EngineConversationSnapshot?
     ) {
-        self.service = service
         self.options = options
-        self.chatFilter = chatFilter
+        self.filter = filter
+        self.renderer = renderer
         self.emit = emit
+        self.snapshot = snapshot
     }
 
-    func emitWarning(_ code: String, _ message: String) {
-        warn(code, message)
-    }
-
-    /// Replays rows after `--after-rowid` in ascending `ROWID` order, then emits `ready`.
-    /// Never advances `ready.highWaterRowId` past a row whose replay hydration failed.
-    func replayAndAnnounceReady(shouldStop: @Sendable () -> Bool = { false }) async throws -> Bool {
-        if shouldStop() { return false }
-        let currentMax = try service.watchEngine.currentMaxMessageRowId()
-        var highWater = currentMax
-        if let afterRowId = options.afterRowId, afterRowId > currentMax {
-            warn("rowid_reset", "--after-rowid \(afterRowId) is past the newest Messages ROWID \(currentMax): the "
-                + "database was restored or reset, so nothing was replayed. Resume from highWaterRowId.")
-        } else if let afterRowId = options.afterRowId {
-            let rows = try service.watchEngine.rowsAfter(rowId: afterRowId, conversationGuids: chatFilter)
-            var checkpoint = afterRowId
-            var firstFailureRowId: Int64?
-            for row in rows where !replayedRowIds.contains(row.rowId) {
-                if shouldStop() { return false }
-                let succeeded = await replay(row)
-                if succeeded, firstFailureRowId == nil {
-                    checkpoint = max(checkpoint, row.rowId)
-                } else if !succeeded, firstFailureRowId == nil {
-                    firstFailureRowId = row.rowId
-                }
-            }
-            highWater = firstFailureRowId == nil ? max(currentMax, checkpoint) : checkpoint
-            if let unjoined = try service.watchEngine.unjoinedMinimumRowId(after: afterRowId) {
-                highWater = min(highWater, unjoined - 1)
-            }
-        }
-        if shouldStop() { return false }
-        let access = service.contactResolver.authorizationStatus()
+    /// `ready` is always the first line.
+    func announceReady() {
+        let access = renderer.contactResolver.authorizationStatus()
+        var ready = frame(.ready)
+        ready.contactsAccess = access.rawValue
+        write(ready)
         if access != .granted {
             warn("contacts_degraded", "Contacts access is \(access.rawValue): participants carry Handles without "
                 + "names and --chat cannot match Contact names. Run cobble authorize to grant it.")
         }
-        var ready = frame(.ready)
-        (ready.highWaterRowId, ready.contactsAccess) = (highWater, access.rawValue)
-        ready.replayed = .count(replayedRowIds.count)
-        write(ready)
-        return true
-    }
-
-    private func replay(_ row: ReplayRowSnapshot) async -> Bool {
-        guard wants(.messageUpserted) || wants(.messageDeleted) else { return true }
-        let (engine, chat, guid) = (service.watchEngine, row.conversationId, row.messageGuid)
-        let hydratedParts: [EngineMessageSnapshot]
-        do {
-            hydratedParts = try await engine.hydrateMultipartMessages(conversationId: chat, messageGuid: guid)
-        } catch {
-            warn("replay_unreadable", "Message \(row.messageGuid) (ROWID \(row.rowId)) could not be read for replay.")
-            return false
-        }
-        guard !hydratedParts.isEmpty else {
-            warn("replay_unreadable", "Message \(row.messageGuid) (ROWID \(row.rowId)) could not be read for replay.")
-            return false
-        }
-        replayedIds.insert(row.messageGuid)
-        replayedRowIds.insert(row.rowId)
-        for part in hydratedParts {
-            replayedIds.insert(part.id)
-            if part.isDeleted || (part.isAction && part.text == "{{sender}} unsent a message") {
-                if wants(.messageDeleted) {
-                    var deleted = frame(.messageDeleted, row.conversationId)
-                    (deleted.messageId, deleted.rowId, deleted.replayed) = (part.id, row.rowId, .flag(true))
-                    write(deleted)
-                }
-            } else if wants(.messageUpserted) {
-                await emitMessage(.messageUpserted, in: row.conversationId, part, rowId: row.rowId, replayed: true)
-            }
-        }
-        return true
     }
 
     func receive(_ item: WatchInboxItem) async {
         switch item {
-        case let .event(event): await handle(event)
-        case let .warning(code, message): emitWarning(code, message)
+        case let .line(line): emit(line)
+        case let .conversation(event): await handle(event)
+        case let .overflow(line):
+            cancelPendingUpdates()
+            if !line.isEmpty { emit(line) }
         }
     }
 
-    func handle(_ event: EngineWatchEvent) async {
+    private func cancelPendingUpdates() {
+        for conversationId in Set(flushTasks.keys).union(pending.keys) {
+            generations[conversationId] = (generations[conversationId] ?? 0) &+ 1
+            flushTasks.removeValue(forKey: conversationId)?.cancel()
+            pending.removeValue(forKey: conversationId)
+        }
+    }
+
+    private func handle(_ event: EngineWatchEvent) async {
         switch event {
-        case let .messageUpserted(conversationId, message):
-            // Deduplicate by exact part ID so a live multipart sibling is never suppressed by another replayed part.
-            guard !replayedIds.contains(message.id) else { return }
-            await emitMessage(.messageUpserted, in: conversationId, message, rowId: message.rowId)
-        case let .messageUpdated(conversationId, message):
-            await emitMessage(.messageUpdated, in: conversationId, message, rowId: message.rowId)
-        case let .messageDeleted(conversationId, messageId):
-            emitPlain(.messageDeleted, in: conversationId, messageId: messageId)
-        case let .reactionUpserted(conversationId, messageId, reaction):
-            await emitReaction(.reactionUpserted, in: conversationId, messageId: messageId, reaction)
-        case let .reactionDeleted(conversationId, messageId, reaction):
-            await emitReaction(.reactionDeleted, in: conversationId, messageId: messageId, reaction)
         case let .conversationUpdated(conversationId, unread, muted, pinned, title):
             members[conversationId] = nil
             var patch = frame(.conversationUpdated, conversationId)
             (patch.unread, patch.muted, patch.pinned, patch.title) = (
                 unread, muted, pinned, MessagesReadRendering.nonEmptyTitle(title)
             )
-            await debounce(patch)
+            await debounce(patch, conversationId)
         case let .conversationDeleted(conversationId):
-            await flush(conversationId)
+            await settle(conversationId)
+            generations[conversationId] = (generations[conversationId] ?? 0) &+ 1
+            deleted.insert(conversationId)
             members[conversationId] = nil
-            emitPlain(.conversationDeleted, in: conversationId)
+            if filter.wants(.conversationDeleted) { write(frame(.conversationDeleted, conversationId)) }
+        default:
+            return
         }
     }
 
-    /// Emits every `conversation.updated` patch still waiting out its debounce window.
-    func flushPending() async {
-        for conversationId in pending.compactMap(\.conversationId) {
-            await flush(conversationId)
+    /// At shutdown, settles every open window so no flush outlives the run.
+    func drain() async {
+        for conversationId in Set(flushTasks.keys).union(pending.keys).sorted() {
+            await settle(conversationId)
+        }
+    }
+
+    /// Ends a Conversation's window now: stops its sleeping flush, waits out a flush already past its sleep,
+    /// then emits whatever is still pending, so nothing for it can emit after this returns.
+    private func settle(_ conversationId: String) async {
+        if let task = flushTasks.removeValue(forKey: conversationId) {
+            task.cancel()
+            await task.value
+        }
+        if pending[conversationId] != nil, let generation = generations[conversationId] {
+            await flush(conversationId, generation)
         }
     }
 
     /// Only `conversation.updated` patches wait: repeats for one Conversation inside the window merge into one
     /// frame sent when the window (opened by the first patch) closes. Messages and reactions never wait.
-    private func debounce(_ patch: WatchFrame) async {
-        guard let conversationId = patch.conversationId, passes(patch.type, conversationId) else { return }
-        if let index = pending.firstIndex(where: { $0.conversationId == conversationId }) {
-            pending[index].unread = patch.unread ?? pending[index].unread
-            pending[index].muted = patch.muted ?? pending[index].muted
-            pending[index].pinned = patch.pinned ?? pending[index].pinned
-            pending[index].title = patch.title ?? pending[index].title
+    private func debounce(_ patch: WatchFrame, _ conversationId: String) async {
+        guard filter.wants(.conversationUpdated) else { return }
+        deleted.remove(conversationId)
+        if var merged = pending[conversationId] {
+            merged.unread = patch.unread ?? merged.unread
+            merged.muted = patch.muted ?? merged.muted
+            merged.pinned = patch.pinned ?? merged.pinned
+            merged.title = patch.title ?? merged.title
+            pending[conversationId] = merged
             return
         }
-        pending.append(patch)
+        let generation = (generations[conversationId] ?? 0) &+ 1
+        generations[conversationId] = generation
+        pending[conversationId] = patch
         let window = options.debounceMilliseconds
-        guard window > 0 else { return await flush(conversationId) }
-        Task {
+        guard window > 0 else { return await flush(conversationId, generation) }
+        flushTasks[conversationId] = Task {
             try? await Task.sleep(for: .milliseconds(window))
-            await self.flush(conversationId)
+            guard !Task.isCancelled else { return }
+            await self.flush(conversationId, generation)
         }
     }
 
-    private func flush(_ conversationId: String) async {
-        guard let index = pending.firstIndex(where: { $0.conversationId == conversationId }) else { return }
-        var updated = pending.remove(at: index)
-        updated.participants = await participants(conversationId)
-        write(updated)
-    }
-
-    private func emitMessage(
-        _ type: WatchEventType,
-        in conversationId: String,
-        _ message: EngineMessageSnapshot,
-        rowId: Int64,
-        replayed: Bool = false
-    ) async {
-        guard passes(type, conversationId) else { return }
-        var upserted = frame(type, conversationId)
-        (upserted.rowId, upserted.replayed) = (rowId > 0 ? rowId : nil, replayed ? .flag(true) : nil)
-        let named = names(for: [message.senderHandle] + message.reactions.map(\.participantHandle))
-        upserted.message = .item(WatchFrameMapper.messageItem(message, readEngine: service.readEngine, names: named))
-        write(upserted)
-    }
-
-    private func emitPlain(_ type: WatchEventType, in conversationId: String, messageId: String? = nil) {
-        guard passes(type, conversationId) else { return }
-        var plain = frame(type, conversationId)
-        plain.messageId = messageId
-        write(plain)
-    }
-
-    private func emitReaction(
-        _ type: WatchEventType,
-        in conversationId: String,
-        messageId: String,
-        _ reaction: EngineReactionSnapshot
-    ) async {
-        guard passes(type, conversationId) else { return }
-        var reacted = frame(type, conversationId)
-        reacted.messageId = messageId
-        reacted.reaction = WatchFrameMapper.reactionItem(reaction, names: names(for: [reaction.participantHandle]))
-        write(reacted)
+    /// Emits the window's patch only if, after the participants lookup, the window is still current and the
+    /// Conversation was not deleted meanwhile.
+    private func flush(_ conversationId: String, _ generation: UInt64) async {
+        guard generations[conversationId] == generation, pending[conversationId] != nil else { return }
+        let everyone = await participants(conversationId)
+        guard generations[conversationId] == generation, !deleted.contains(conversationId),
+              var update = pending.removeValue(forKey: conversationId) else { return }
+        generations[conversationId] = generation &+ 1
+        flushTasks[conversationId] = nil
+        update.participants = everyone
+        write(update)
     }
 
     /// Conversation members are cached until the Conversation changes; names are resolved on every event so
     /// a Contacts edit shows up on the next line.
-    private func participants(
-        _ conversationId: String,
-        including extra: [MessageParticipant] = []
-    ) async -> [MessageParticipant] {
+    private func participants(_ conversationId: String) async -> [MessageParticipant] {
         if members[conversationId] == nil {
-            let seen = try? await service.watchEngine.conversationSnapshot(conversationId: conversationId)?.participants
+            let seen = try? await snapshot(conversationId)?.participants
             members[conversationId] = seen?.map { MessageParticipant(handle: $0.handle, isSelf: $0.isSelf) }
         }
-        let everyone = SmithDeduplication.deduplicate((members[conversationId] ?? []) + extra)
-        let named = names(for: everyone.map(\.handle))
+        let everyone = SmithDeduplication.deduplicate(members[conversationId] ?? [])
+        let named = renderer.names(for: everyone.map(\.handle))
         return everyone.map { MessageParticipant(handle: $0.handle, name: named[$0.handle], isSelf: $0.isSelf == true) }
     }
 
-    /// Names are resolved on every event so a Contacts edit shows up on the next line.
-    private func names(for handles: [String]) -> [String: String] {
-        let resolved = (try? service.contactResolver.resolveHandles(handles)) ?? []
-        var names: [String: String] = [:]
-        for resolution in resolved {
-            names[resolution.rawHandle] = resolution.contact?.displayName
-        }
-        return names
-    }
-
     private func warn(_ code: String, _ message: String) {
-        var warning = frame(.warning)
-        (warning.code, warning.message) = (code, .text(message))
-        write(warning)
+        if let line = renderer.warning(code, message) { emit(line) }
     }
 
     private func frame(_ type: WatchEventType, _ conversationId: String? = nil) -> WatchFrame {
-        let stamp = MessagesFormatting.timestampString(service.now())
-        return WatchFrame(type: type, timestamp: stamp, conversationId: conversationId)
-    }
-
-    private func wants(_ type: WatchEventType) -> Bool {
-        type == .ready || type == .warning || options.eventTypes?.contains(type) ?? true
-    }
-
-    private func passes(_ type: WatchEventType, _ conversationId: String) -> Bool {
-        wants(type) && chatFilter?.contains(conversationId) ?? true
+        renderer.frame(type, conversationId)
     }
 
     private func write(_ frame: WatchFrame) {

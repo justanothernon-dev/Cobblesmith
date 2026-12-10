@@ -4,12 +4,12 @@ import SmithCore
 import SmithVision
 
 public struct ScreenService: Sendable {
-    let backend: any ScreenCaptureBackend
+    let backend: any ScreenBackend
     private let visionExtractor: any DocumentVisionExtractor
     let homeDirectoryURL: URL
 
     public init(
-        backend: any ScreenCaptureBackend = LiveScreenCaptureBackend(),
+        backend: any ScreenBackend = LiveScreenBackend(),
         visionExtractor: any DocumentVisionExtractor = LiveDocumentVisionExtractor(),
         homeDirectoryURL: URL = SmithPaths.homeDirectoryURL()
     ) {
@@ -24,8 +24,8 @@ public struct ScreenService: Sendable {
     ) async throws -> SmithPage<EmptyOutcomeExtras, ScreenWindowInfo> {
         try ScreenOptionValidation.validateLimit(limit)
         guard backend.preflightAccess() else { throw ScreenErrorTranslator.consentRequired }
-        let snapshot = try await backend.shareableContent(onScreenOnly: !includeOffscreen)
-        let windows = ScreenAccessPolicy.filterWindows(snapshot.windows, config: config)
+        let listed = try await backend.listWindows(onScreenOnly: !includeOffscreen)
+        let windows = ScreenAccessPolicy.filterWindows(listed, config: config)
         let matches = windows.lazy.filter { window in
             guard includeOffscreen || window.onScreen else { return false }
             guard let appFilter else { return true }
@@ -38,17 +38,13 @@ public struct ScreenService: Sendable {
     // swiftlint:disable:next function_parameter_count
     public func captureWindow(
         windowId: UInt32, outPath: String, format: ScreenImageFormat, options: ScreenCaptureRenderOptions,
-        extractDocument: Bool, wrapUntrusted: Bool, overwrite: Bool, view: OutputView,
+        extractDocument: Bool, wrapUntrusted: Bool, overwrite: Bool,
         config: CobbleScreenConfig
     ) async throws -> SmithPage<EmptyOutcomeExtras, ScreenCaptureReceipt> {
         try ScreenOptionValidation.validateCapture(windowId: windowId, out: outPath, format: format, options: options,
                                                    extract: extractDocument, wrap: wrapUntrusted)
-        guard backend.preflightAccess() else { throw ScreenErrorTranslator.consentRequired }
-        let target = try await backend.target(windowId)
+        let target = try await ScreenAccessPolicy.permittedTarget(windowId: windowId, backend: backend, config: config)
         let window = target.info
-        guard ScreenAccessPolicy.isWindowPermitted(bundleId: window.bundleId, config: config) else {
-            throw ScreenErrorTranslator.windowNotFound
-        }
         if let crop = options.crop,
            crop.x + crop.width > window.frame.width || crop.y + crop.height > window.frame.height {
             throw ScreenOptionValidation.usage("--crop extends beyond the window.")
@@ -63,7 +59,6 @@ public struct ScreenService: Sendable {
         return SmithPage(results: [ScreenCaptureReceipt(
             path: url.path, format: format, widthPx: image.width, heightPx: image.height, bytes: data.count,
             windowId: windowId, appName: window.appName, bundleId: window.bundleId,
-            displayId: view == .full ? window.displayId : nil,
             extractedDocument: document.map(ScreenDocumentFields.init)
         )])
     }
@@ -85,7 +80,7 @@ private extension ScreenWindowInfo {
     func projected(_ view: OutputView) -> Self {
         guard view == .summary else { return self }
         return Self(windowId: windowId, appName: appName, bundleId: bundleId, pid: pid, title: title,
-                    frame: frame, onScreen: onScreen, displayId: displayId, windowLayer: nil, active: nil)
+                    frame: frame, onScreen: onScreen, windowLayer: nil, active: nil)
     }
 }
 

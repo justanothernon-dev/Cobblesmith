@@ -39,9 +39,11 @@ struct TargetGraphBoundaryTests {
     func zeroMLOrSwiftNIOTargetsAndSymbolsInCobble() async throws {
         let targetsByName = try await Self.loadPackageTargets()
         #expect(targetsByName["CobbleTranscription"] == nil)
+        #expect(targetsByName["CobbleMail"] == nil)
         #expect(targetsByName["CobbleSchemas"] == nil)
         #expect(targetsByName["CobbleSchemaContractTests"] == nil)
-        #expect(targetsByName["CobbleMaps"]?["target_dependencies"] as? [String] == ["SmithCore"])
+        let mapsDependencies = targetsByName["CobbleMaps"]?["target_dependencies"] as? [String]
+        #expect(mapsDependencies == ["SmithCore", "CGeoServices"])
         #expect(targetsByName["CobbleScreen"]?["target_dependencies"] as? [String] == ["SmithCore", "SmithVision"])
         for required in Self.requiredTargets {
             #expect(targetsByName[required] != nil, "Missing expected target \(required)")

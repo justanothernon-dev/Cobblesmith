@@ -8,10 +8,7 @@ extension SearchHostSources {
 
     /// Streams Conversations from the Permission Host's read-only `chat.db` scan, skipping self-chats and the
     /// Conversations listed in `ml.searchExcludeConversations`, and removes any of them already indexed.
-    func planMessages(
-        account: String? = nil, indexURL: URL, rebuildFirst: Bool, now: Date
-    ) async throws -> SemanticSlicePlan {
-        let commitsCursor = account == nil || account?.caseInsensitiveCompare("default") == .orderedSame
+    func planMessages(indexURL: URL, rebuildFirst: Bool, now: Date) async throws -> SemanticSlicePlan {
         let storedCursor = rebuildFirst ? nil : try SemanticIndexDatabase.readMetaValue("cursor:messages", at: indexURL)
         let nextCursor = Self.isoString(epochSeconds: Int64(now.addingTimeInterval(-60).timeIntervalSince1970))
         let cursorDate = storedCursor.flatMap(Self.parseDate)
@@ -56,7 +53,7 @@ extension SearchHostSources {
             },
             activeSourceIDs: activeClosure,
             replaceWindowStart: replacementStart,
-            commitMetadata: { commitsCursor ? ["cursor:messages": nextCursor] : [:] },
+            commitMetadata: { ["cursor:messages": nextCursor] },
             removeSourceIDs: { excludedIDs.snapshot() },
             emptyWindowSourceIDs: { emptiedIDs.snapshot() }
         )

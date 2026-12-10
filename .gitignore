@@ -65,6 +65,7 @@ fastlane/test_output
 .DS_Store
 .codex/config.toml
 DerivedData/
+.scratch/
 .swiftpm/
 
 # Local Xcode agent skills (generated locally via `xcrun agent skills export`; excluded under Xcode SLA)

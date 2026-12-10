@@ -51,13 +51,6 @@ private final class WALTestDatabase {
 
 @Suite("SmithSQLiteWALStore Fail-Closed WAL and Freshness Tests")
 struct SmithSQLiteWALStoreTests {
-    private var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
-
     private static let testErrors = SmithSQLiteWALStoreErrors(
         fullDiskAccessRequired: { state in
             SmithError(
@@ -183,8 +176,8 @@ struct SmithSQLiteWALStoreTests {
         }
     }
 
-    @Test("S-03: Exhausted reader permits return busy error and CobbleMail delegates to SmithSQLiteWALStore")
-    func permitExhaustionAndCobbleMailMigration() throws {
+    @Test("S-03: Exhausted reader permits return busy error")
+    func permitExhaustionAndRecovery() throws {
         let fixture = try WALTestDatabase()
         let singlePermitStore = SmithSQLiteWALStore(maxConcurrentReaders: 1)
         let grantedEnv = makeEnvironment(fullDiskAccess: .granted)
@@ -211,13 +204,6 @@ struct SmithSQLiteWALStoreTests {
             try connection.query("SELECT COUNT(*) FROM records") { $0.int(at: 0) ?? 0 }.first ?? 0
         }
         #expect(afterRelease == 2)
-
-        let mailIndexSource = try String(
-            contentsOf: repoRoot.appendingPathComponent("Sources/CobbleMail/MailIndex.swift"),
-            encoding: .utf8
-        )
-        #expect(mailIndexSource.contains("SmithSQLiteWALStore"))
-        #expect(!mailIndexSource.contains("DispatchSemaphore(value: 4)"))
     }
 
     @Test("S-14: A failing query surfaces store_query_failed (exit 5, not retry-safe) instead of store not ready")

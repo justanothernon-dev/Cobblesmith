@@ -31,17 +31,38 @@ package enum ScreenOptionValidation {
         guard windowId > 0 else { throw usage("Provide a positive window ID.") }
         guard (256...4096).contains(options.maxDimension) else { throw usage("--max-dimension must be 256...4096.") }
         guard !wrap || extract else { throw usage("--wrap-untrusted requires --extract-document.") }
+        try validateOutputPath(out, expectedType: format.uniformType, formatName: format.rawValue)
+        if let crop = options.crop { try validateCrop(crop) }
+    }
+
+    /// Requires a file path whose extension, when the system knows it, names the requested format.
+    static func validateOutputPath(_ out: String, expectedType: UTType, formatName: String) throws {
         guard !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !out.hasSuffix("/") else {
             throw usage("--out requires a file path.")
         }
         let suffix = (out as NSString).pathExtension.lowercased()
-        if !suffix.isEmpty, let type = UTType(filenameExtension: suffix), type.isDeclared, type != format.uniformType {
-            throw usage("--format must match the output file extension.")
+        if !suffix.isEmpty, let type = UTType(filenameExtension: suffix), type.isDeclared, type != expectedType {
+            throw usage("--out extension must match the \(formatName) format.")
         }
-        if let crop = options.crop { try validateCrop(crop) }
     }
 
     package static func validateLimit(_ limit: Int) throws {
         guard (1...200).contains(limit) else { throw usage("--limit must be 1...200.") }
+    }
+}
+
+package enum ScreenCaptureGeometry {
+    /// Pixel size for a source measured in points: native density, scaled down to fit `maxDimension`.
+    /// `evenAlign` rounds each side down to the even number video encoders require.
+    package static func outputSize(
+        sourceSize: CGSize, pixelScale: Double, maxDimension: Int, evenAlign: Bool
+    ) -> (width: Int, height: Int) {
+        let longest = max(sourceSize.width, sourceSize.height, 1)
+        let scale = min(max(pixelScale, 1), Double(maxDimension) / longest)
+        func pixels(_ points: Double) -> Int {
+            let scaled = points * scale
+            return evenAlign ? max(2, Int(floor(scaled)) & ~1) : max(1, Int(scaled.rounded()))
+        }
+        return (pixels(sourceSize.width), pixels(sourceSize.height))
     }
 }

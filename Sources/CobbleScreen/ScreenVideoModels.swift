@@ -6,23 +6,25 @@ public enum ScreenVideoFormat: String, Codable, Sendable, Equatable, CaseIterabl
     case mp4, mov
 }
 
+extension ScreenVideoFormat {
+    var uniformType: UTType { self == .mov ? .quickTimeMovie : .mpeg4Movie }
+}
+
 public struct ScreenRecordOptions: Sendable, Equatable {
     public let durationSeconds: Double              // 1...30
     public let format: ScreenVideoFormat
     public let fps: Int                             // 1...60, default 30
     public let maxDimension: Int                    // 256...3840, default 1920
-    public let audio: Bool                          // owner-only; mic always false
     public let showCursor: Bool
     public let includeShadows: Bool
     public let includeChildWindows: Bool
 
-    package init(durationSeconds: Double, format: ScreenVideoFormat, fps: Int, maxDimension: Int, audio: Bool,
+    package init(durationSeconds: Double, format: ScreenVideoFormat, fps: Int, maxDimension: Int,
                  showCursor: Bool, includeShadows: Bool, includeChildWindows: Bool) {
         self.durationSeconds = durationSeconds
         self.format = format
         self.fps = fps
         self.maxDimension = maxDimension
-        self.audio = audio
         self.showCursor = showCursor
         self.includeShadows = includeShadows
         self.includeChildWindows = includeChildWindows
@@ -32,17 +34,15 @@ public struct ScreenRecordOptions: Sendable, Equatable {
 public struct ScreenBufferStartOptions: Sendable, Equatable {
     public let fps: Int
     public let maxDimension: Int
-    public let audio: Bool
     public let lifetimeSeconds: Int                 // 15...1800, default 300
     public let showCursor: Bool
     public let includeShadows: Bool
     public let includeChildWindows: Bool
 
-    package init(fps: Int, maxDimension: Int, audio: Bool, lifetimeSeconds: Int, showCursor: Bool,
+    package init(fps: Int, maxDimension: Int, lifetimeSeconds: Int, showCursor: Bool,
                  includeShadows: Bool, includeChildWindows: Bool) {
         self.fps = fps
         self.maxDimension = maxDimension
-        self.audio = audio
         self.lifetimeSeconds = lifetimeSeconds
         self.showCursor = showCursor
         self.includeShadows = includeShadows
@@ -52,7 +52,6 @@ public struct ScreenBufferStartOptions: Sendable, Equatable {
 
 public struct ScreenRecordingMetrics: Sendable, Equatable {
     public let durationSeconds: Double
-    public let bytes: Int
 }
 
 public struct ScreenRecordingReceipt: Codable, Sendable, Equatable {
@@ -60,7 +59,6 @@ public struct ScreenRecordingReceipt: Codable, Sendable, Equatable {
     public let format: ScreenVideoFormat
     public let durationSeconds: Double
     public let bytes: Int
-    public let audio: Bool?                         // omitted when false
     public let windowId: UInt32
     public let appName: String
     public let bundleId: String?
@@ -72,7 +70,6 @@ public struct ScreenBufferStatus: Codable, Sendable, Equatable {
     public let windowId: UInt32?
     public let appName: String?
     public let bundleId: String?
-    public let audio: Bool?
     public let maxClipSeconds: Int?                 // 15 when active
     public let startedAt: Date?
     public let expiresAt: Date?
@@ -97,7 +94,8 @@ package extension ScreenRecordOptions {
             throw ScreenOptionValidation.usage("--duration must be 1...30 seconds.")
         }
         try ScreenVideoValidation.stream(windowId: windowId, fps: fps, maxDimension: maxDimension)
-        try ScreenVideoValidation.output(out, format: format)
+        try ScreenOptionValidation.validateOutputPath(out, expectedType: format.uniformType,
+                                                      formatName: format.rawValue)
     }
 }
 
@@ -121,21 +119,12 @@ package enum ScreenVideoValidation {
         }
     }
 
-    static func output(_ out: String, format: ScreenVideoFormat) throws {
-        guard !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !out.hasSuffix("/") else {
-            throw ScreenOptionValidation.usage("--out requires a file path.")
-        }
-        let expected: UTType = format == .mov ? .quickTimeMovie : .mpeg4Movie
-        let suffix = (out as NSString).pathExtension.lowercased()
-        if !suffix.isEmpty, let type = UTType(filenameExtension: suffix), type.isDeclared, type != expected {
-            throw ScreenOptionValidation.usage("--out must end in .\(format.rawValue) to match the video format.")
-        }
-    }
-
     package static func export(seconds: Double, out: String) throws {
         guard (1...Double(maxClipSeconds)).contains(seconds) else {
             throw ScreenOptionValidation.usage("--seconds must be 1...\(maxClipSeconds).")
         }
-        try output(out, format: .mp4)
+        let format = ScreenVideoFormat.mp4
+        try ScreenOptionValidation.validateOutputPath(out, expectedType: format.uniformType,
+                                                      formatName: format.rawValue)
     }
 }

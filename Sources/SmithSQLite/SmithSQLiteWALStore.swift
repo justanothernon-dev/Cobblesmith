@@ -36,7 +36,7 @@ public struct SmithSQLiteWALStoreErrors: Sendable {
     }
 }
 
-/// Fail-closed read-only WAL snapshot store shared across Mail, Call History, and Voicemail.
+/// Fail-closed read-only WAL snapshot store shared by Call History and Voicemail.
 public final class SmithSQLiteWALStore: Sendable {
     public static let defaultReaderPermits = 4
     private static let sharedLock = NSLock()

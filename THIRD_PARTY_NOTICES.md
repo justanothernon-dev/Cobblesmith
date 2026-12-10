@@ -929,36 +929,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Adapted Reference Patterns (CobbleMail)
+## Adapted Reference Patterns (CobbleSemanticIndex)
 
-`CobbleMail` adapts strictly read-only SQLite, `.emlx`/MIME, HTML-to-text, and Keychain-keyed contentless FTS5 patterns from these upstream repositories, pinned at the commit reviewed, without linking either as a SwiftPM package dependency:
-
-- **mattt/Envelope** (`https://github.com/mattt/Envelope`, `fcc00e795966b7bec1fc45a3d0e93da927b2ffc6`) — MIT License. Store discovery, read-only WAL access, connection admission, and `.emlx` / MIME parsing.
-- **mp-consulting/apple-mail-mcp** (`https://github.com/mp-consulting/apple-mail-mcp`, `82df0e3d7a407a2863b587b43782b922ca73f328`) — MIT License. Mailbox URL interpretation, localized Mailbox role detection, label membership, Email metadata joins, local attachment layout, offline HTML-to-text conversion, and the Keychain-keyed contentless FTS5 full-body search index (`SipHash-2-4` word, bigram, and prefix token scheme).
-
-### mattt/Envelope License
-
-```text
-Copyright 2026 Mattt (https://mat.tt)
-
-Permission is hereby granted, free of charge, to any person obtaining a
-copy of this software and associated documentation files (the "Software"),
-to deal in the Software without restriction, including without limitation
-the rights to use, copy, modify, merge, publish, distribute, sublicense,
-and/or sell copies of the Software, and to permit persons to whom the
-Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
-OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
-THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
+- **mp-consulting/apple-mail-mcp** (`https://github.com/mp-consulting/apple-mail-mcp`, `82df0e3d7a407a2863b587b43782b922ca73f328`) — MIT License. Keychain-keyed contentless FTS5 indexing with SipHash-2-4 tokens.
 
 ### mp-consulting/apple-mail-mcp License
 

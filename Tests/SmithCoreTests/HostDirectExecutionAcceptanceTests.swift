@@ -51,7 +51,6 @@ struct HostDirectExecutionAcceptanceTests {
         #expect(removedScope.stdout.contains(#""code":"usage_error""#))
 
         let hostOnlyInvocations: [[String]] = [
-            ["mail", "accounts", "--direct"],
             ["notes", "list", "--direct"],
             ["calls", "list", "--direct"],
             ["voicemail", "list", "--direct"],
@@ -85,10 +84,10 @@ struct HostDirectExecutionAcceptanceTests {
 
         let readOK = try await client.sendOneShot(PermissionHostWireRequest(
             kind: .oneShot, lane: .concurrent, buildCommit: "direct-v2",
-            callerCwd: dir.path, callerInteractiveTTY: false, arguments: ["mail", "accounts"]
+            callerCwd: dir.path, callerInteractiveTTY: false, arguments: ["notes", "list"]
         ))
         #expect(readOK.exitCode == 0)
-        #expect(String(data: readOK.stdout, encoding: .utf8) == "mail:accounts")
+        #expect(String(data: readOK.stdout, encoding: .utf8) == "notes:list")
 
         let writeOK = try await client.sendOneShot(PermissionHostWireRequest(
             kind: .oneShot, lane: .serializedWrite(domain: "notes"), buildCommit: "direct-v2",
@@ -96,5 +95,41 @@ struct HostDirectExecutionAcceptanceTests {
         ))
         #expect(writeOK.exitCode == 0)
         #expect(String(data: writeOK.stdout, encoding: .utf8) == "notes:create")
+    }
+
+    @Test("S-01: Messages CLI routes refuse --direct with exit 4 while SIP-on usage refusals still exit 2 pre-host")
+    func messagesDomainRequiresHost() async throws {
+        let binary = try await TestCLI.buildIfMissing()
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cbl-msg-direct-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let directInvocations: [[String]] = [
+            ["messages", "recent", "--direct"],
+            ["messages", "unread", "--direct"],
+            ["messages", "watch", "--direct"],
+            ["messages", "send", "+14155550101", "--text", "hi", "--direct"],
+            ["messages", "index-scan", "--direct"]
+        ]
+        for args in directInvocations {
+            let output = try await TestCLI.runIsolated(binary, args, home: home.path)
+            #expect(
+                output.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue,
+                "Expected exit 4 for \(args.joined(separator: " ")), got \(output.exitCode): \(output.stdout)"
+            )
+            #expect(
+                output.stdout.contains(#""code":"direct_not_allowed""#),
+                "Expected direct_not_allowed for \(args.joined(separator: " ")): \(output.stdout)"
+            )
+        }
+
+        let sipRefusal = try await TestCLI.runIsolated(
+            binary, ["messages", "new", "+14155550101", "--title", "Group", "--text", "hi", "--direct"], home: home.path
+        )
+        #expect(
+            sipRefusal.exitCode == SmithExitCode.usageError.rawValue,
+            "Expected pre-host SIP usage_error exit 2, got \(sipRefusal.exitCode): \(sipRefusal.stdout)"
+        )
     }
 }

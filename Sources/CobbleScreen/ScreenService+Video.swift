@@ -1,67 +1,24 @@
 import Darwin
 import Foundation
-@preconcurrency import ScreenCaptureKit
 import SmithCore
 
 extension ScreenService {
-    // The recording route supplies all the caller's capture and publication options.
-    // swiftlint:disable:next function_parameter_count
     public func recordWindow(
         windowId: UInt32, outPath: String, options: ScreenRecordOptions, overwrite: Bool,
-        config: CobbleScreenConfig, videoBackend: any ScreenVideoBackend
+        config: CobbleScreenConfig
     ) async throws -> ScreenRecordingReceipt {
         try options.validate(windowId: windowId, out: outPath)
-        try ScreenVideoGate.requireVideoOnly(audio: options.audio)
-        let target = try await ScreenVideoGate.permittedTarget(windowId, backend: backend, config: config)
+        let target = try await ScreenAccessPolicy.permittedTarget(windowId: windowId, backend: backend, config: config)
         let published = try await ScreenVideoPublisher.publish(
             outPath: outPath, format: options.format, overwrite: overwrite, homeDirectoryURL: homeDirectoryURL
         ) { temp in
-            if let liveWindow = target.nativeWindow, let liveVideo = videoBackend as? LiveScreenVideoBackend {
-                return try await liveVideo.recordWindow(nativeWindow: liveWindow, options: options, tempURL: temp)
-            }
-            return try await videoBackend.recordWindow(windowId: windowId, options: options, tempURL: temp)
+            try await target.record(options, temp)
         }
         return ScreenRecordingReceipt(
             path: published.url.path, format: options.format, durationSeconds: published.durationSeconds,
-            bytes: published.bytes, audio: nil, windowId: windowId, appName: target.info.appName,
+            bytes: published.bytes, windowId: windowId, appName: target.info.appName,
             bundleId: target.info.bundleId, sessionId: nil
         )
-    }
-}
-
-/// The access checks a Window Recording and a Replay Buffer share before any stream opens.
-enum ScreenVideoGate {
-    struct AuthorizedTarget: @unchecked Sendable {
-        let info: ScreenWindowInfo
-        let nativeWindow: SCWindow?
-    }
-
-    /// A live check found that single-window capture also records other apps' audio, so both paths are video-only.
-    static func requireVideoOnly(audio: Bool) throws {
-        guard audio else { return }
-        throw SmithError(
-            code: "screen_capture_unsupported",
-            message: "Audio capture is unavailable because macOS mixes other apps' audio into a window capture.",
-            exitCode: .runtimeOrUncertainFailure, remediation: "Run the command again without --audio."
-        )
-    }
-
-    static func permittedTarget(
-        _ windowId: UInt32, backend: any ScreenCaptureBackend, config: CobbleScreenConfig
-    ) async throws -> AuthorizedTarget {
-        guard backend.preflightAccess() else { throw ScreenErrorTranslator.consentRequired }
-        let target: AuthorizedTarget
-        if let live = backend as? LiveScreenCaptureBackend {
-            let resolved = try await live.nativeWindow(windowId)
-            target = AuthorizedTarget(info: resolved.info, nativeWindow: resolved.window)
-        } else {
-            let info = try await backend.target(windowId).info
-            target = AuthorizedTarget(info: info, nativeWindow: nil)
-        }
-        guard ScreenAccessPolicy.isWindowPermitted(bundleId: target.info.bundleId, config: config) else {
-            throw ScreenErrorTranslator.windowNotFound
-        }
-        return target
     }
 }
 

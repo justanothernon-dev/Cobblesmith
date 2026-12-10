@@ -221,7 +221,7 @@ struct CLIContractFoundationAcceptanceTests {
     ]
 
     private static let sampleSkills = [
-        "calendar", "cobblesmith-setup", "contacts", "mail",
+        "calendar", "cobblesmith-setup", "contacts",
         "photos", "reminders", "texting", "transcribe"
     ]
 

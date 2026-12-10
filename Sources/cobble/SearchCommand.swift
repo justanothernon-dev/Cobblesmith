@@ -4,20 +4,20 @@ import Foundation
 import SmithCore
 import SmithMLContract
 
-/// `cobble search`: meaning-based search across all seven Apple domains over the zero-plaintext Semantic Index.
+/// `cobble search`: meaning-based search across all five Apple domains over the zero-plaintext Semantic Index.
 struct SearchCLI: ParsableCommand {
     static let allDomainNames = SearchDomainKind.allCases.map(\.rawValue).joined(separator: ", ")
 
     static let configuration = CommandConfiguration(
         commandName: "search",
-        abstract: "Search Emails, Conversations, Voice Memos, Media Assets, Events, Reminders, and Contact Cards.",
+        abstract: "Search Conversations, Voice Memos, Media Assets, Events, and Reminders.",
         discussion: "Run cobble search index sync first. Example: cobble search \"dentist receipt\" --since 90d",
         subcommands: [Query.self, SearchIndexCLI.self],
         defaultSubcommand: Query.self
     )
 
     struct DomainOption: ParsableArguments {
-        @Option(help: "Comma-separated domains: mail, messages, memos, photos, calendar, reminders, contacts.")
+        @Option(help: "Comma-separated domains: messages, memos, photos, calendar, reminders.")
         var domain: String?
 
         /// `nil` when `--domain` was left out, so each command applies its own default.
@@ -44,7 +44,6 @@ struct SearchCLI: ParsableCommand {
         @OptionGroup var options: CobbleOptions
         @OptionGroup var domainOption: DomainOption
         @Option(help: "Maximum results to return.") var limit = 25
-        @Option(help: "Only this account, such as a Mail Account alias.") var account: String?
         @Option(help: "Include slices at or after this time (30d, 12h, 2w, YYYY-MM-DD, or ISO-8601).")
         var since: String?
         @Option(help: "Include slices at or before this time (30d, 12h, 2w, YYYY-MM-DD, or ISO-8601).")
@@ -75,9 +74,7 @@ struct SearchCLI: ParsableCommand {
                 let beforeEpoch = try before.map { try SearchTimeParser.epochSeconds($0, now: now) }
                 var syncWarning: String?
                 if !noSync {
-                    syncWarning = try await Self.autoSyncIfStale(
-                        requestedDomains: requestedDomains, account: account, now: now
-                    )
+                    syncWarning = try await Self.autoSyncIfStale(requestedDomains: requestedDomains, now: now)
                 }
                 let reranker = rerank ? try Self.reranker() : nil
                 let sources = SearchHostSources()
@@ -89,7 +86,6 @@ struct SearchCLI: ParsableCommand {
                 let page = try await service.search(
                     query: query,
                     requestedDomains: requestedDomains,
-                    requestedAccount: account,
                     since: sinceEpoch,
                     before: beforeEpoch,
                     limit: limit,
@@ -112,32 +108,26 @@ struct SearchCLI: ParsableCommand {
         /// Catches up a stale index first. Sync failures stay silent as before, except a locked or replaced
         /// exact-word key, which returns a warning while the search continues on the existing index.
         private static func autoSyncIfStale(
-            requestedDomains: [SearchDomainKind]?,
-            account: String?,
-            now: Date
+            requestedDomains: [SearchDomainKind]?, now: Date
         ) async throws -> String? {
             let maxAge = try SearchSettings.autoSyncAfterMinutes()
             let indexURL = SemanticIndexDatabase.defaultURL()
             let slices = SemanticIndexScope.resolve(
-                requestedDomains: requestedDomains,
-                defaultDomains: SearchDomainKind.allCases,
-                requestedAccount: account
+                requestedDomains: requestedDomains, defaultDomains: SearchDomainKind.allCases
             )
-            let nonDefaultAccount = account.map { $0.caseInsensitiveCompare("default") != .orderedSame } ?? false
-            let activeSlices = nonDefaultAccount ? slices.filter { $0.domain == .mail } : slices
             let targetDomains: [SearchDomainKind]
             if requestedDomains == nil {
                 let initialized = Set(try SemanticIndexDatabase.syncedDomains(at: indexURL))
-                targetDomains = activeSlices.map(\.domain).filter(initialized.contains)
+                targetDomains = slices.map(\.domain).filter(initialized.contains)
             } else {
-                targetDomains = activeSlices.map(\.domain)
+                targetDomains = slices.map(\.domain)
             }
             guard !targetDomains.isEmpty, try SemanticIndexDatabase.needsAutoSync(
-                domains: targetDomains, account: account, at: indexURL, now: now, maxAgeMinutes: maxAge
+                domains: targetDomains, at: indexURL, now: now, maxAgeMinutes: maxAge
             ) else { return nil }
             do {
                 _ = try await SearchCLI.sync(
-                    domains: requestedDomains ?? targetDomains, account: account, rebuildFirst: false,
+                    domains: requestedDomains ?? targetDomains, rebuildFirst: false,
                     includeMedia: false, repairIncomplete: false, allowPermissionSkip: requestedDomains == nil
                 )
             } catch let error as SmithError where error.code.hasPrefix("search_index_key_") {
@@ -155,7 +145,7 @@ struct SearchCLI: ParsableCommand {
     }
 
     static func sync(
-        domains: [SearchDomainKind]?, account: String?, rebuildFirst: Bool, includeMedia: Bool,
+        domains: [SearchDomainKind]?, rebuildFirst: Bool, includeMedia: Bool,
         repairIncomplete: Bool = true, allowPermissionSkip: Bool? = nil
     ) async throws -> SearchIndexStatus {
         let sources = SearchHostSources()
@@ -164,9 +154,9 @@ struct SearchCLI: ParsableCommand {
         let syncNow = Date()
         let status = try await SemanticIndexSyncService(
             databaseURL: indexURL,
-            planSlice: { domain, sliceAccount in
+            planSlice: { domain in
                 try await sources.planSlice(
-                    in: domain, account: sliceAccount, indexURL: indexURL, rebuildFirst: rebuildFirst,
+                    in: domain, indexURL: indexURL, rebuildFirst: rebuildFirst,
                     repairIncomplete: repairIncomplete, now: syncNow
                 )
             },
@@ -174,29 +164,26 @@ struct SearchCLI: ParsableCommand {
             lexicalKey: lexicalKeyProvider(indexURL: indexURL)
         ).sync(
             requestedDomains: domains,
-            requestedAccount: account,
             rebuildFirst: rebuildFirst,
             allowPermissionSkip: allowPermissionSkip,
             now: syncNow,
             staleAfterHours: staleAfterHours
         )
         guard includeMedia else { return status }
-        _ = try await syncMedia(domains: domains, account: account, sources: sources)
+        _ = try await syncMedia(domains: domains, sources: sources)
         return try SemanticIndexDatabase.inspectStatus(
             at: indexURL, now: Date(), staleAfterHours: staleAfterHours, scope: nil
         )
     }
 
     private static func syncMedia(
-        domains: [SearchDomainKind]?, account: String?, sources: SearchHostSources
+        domains: [SearchDomainKind]?, sources: SearchHostSources
     ) async throws -> [SemanticIndexScopeSlice] {
         let slices = SemanticIndexScope.resolve(
-            requestedDomains: domains, defaultDomains: SearchDomainKind.defaultSyncDomains,
-            requestedAccount: account
+            requestedDomains: domains, defaultDomains: SearchDomainKind.defaultSyncDomains
         )
         var candidates: [SemanticMediaCandidate] = []
-        for slice in slices where SearchHostSources.mediaDomains.contains(slice.domain)
-            && slice.accounts.map({ $0.contains(SemanticMediaCandidate.defaultAccountScope) }) ?? true {
+        for slice in slices where SearchHostSources.mediaDomains.contains(slice.domain) {
             candidates += try await sources.mediaCandidates(in: slice.domain)
         }
         guard !candidates.isEmpty else { return slices }
@@ -243,19 +230,17 @@ struct SearchIndexCLI: ParsableCommand {
 
     struct Sync: CobbleCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Index new and changed items and retry incomplete text across all seven permitted domains "
+            abstract: "Index new and changed items and retry incomplete text across all five permitted domains "
                 + "unless --domain says otherwise."
         )
         @OptionGroup var options: CobbleOptions
         @OptionGroup var domainOption: SearchCLI.DomainOption
-        @Option(help: "Only this account, such as a Mail Account alias.") var account: String?
         @Flag(help: SearchIndexCLI.includeMediaHelp) var includeMedia = false
 
         var route: CommandRoute {
             .local { _, _ in
                 try renderSingleton(try await SearchCLI.sync(
-                    domains: try domainOption.domains, account: account, rebuildFirst: false,
-                    includeMedia: includeMedia
+                    domains: try domainOption.domains, rebuildFirst: false, includeMedia: includeMedia
                 ))
             }
         }
@@ -272,7 +257,7 @@ struct SearchIndexCLI: ParsableCommand {
         var route: CommandRoute {
             .local { _, _ in
                 try renderSingleton(try await SearchCLI.sync(
-                    domains: try domainOption.domains, account: nil, rebuildFirst: true, includeMedia: includeMedia
+                    domains: try domainOption.domains, rebuildFirst: true, includeMedia: includeMedia
                 ))
             }
         }

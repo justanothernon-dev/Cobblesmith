@@ -2,8 +2,8 @@ import Foundation
 import SmithCore
 import SmithSQLite
 
-/// Strictly read-only access to Messages database snapshots
-/// for PNG attachment path fallback, indexed pre-filtering, and fast unread/latest-message checks.
+/// Strictly read-only access to Messages database snapshots for metadata, row IDs,
+/// freshness/unread checks, and reaction/write verification.
 public struct SQLiteChatStore: Sendable {
     private static let readPolicy = SmithSQLitePolicy(
         busyTimeoutMilliseconds: 250,
@@ -11,7 +11,7 @@ public struct SQLiteChatStore: Sendable {
         retryBackoffMilliseconds: 40
     )
 
-    public let databaseURL: URL
+    let databaseURL: URL
 
     public init(databaseURL: URL = Self.defaultDatabaseURL()) {
         self.databaseURL = databaseURL
@@ -26,74 +26,79 @@ public struct SQLiteChatStore: Sendable {
             .appendingPathComponent("chat.db", isDirectory: false)
     }
 
+    /// `?, ?, ?` for an `IN (...)` list of `count` bindings.
+    static func placeholders(count: Int) -> String {
+        Array(repeating: "?", count: count).joined(separator: ", ")
+    }
+
+    static func clampedInt64(_ value: Int) -> Int64 {
+        Int64(clamping: value)
+    }
+
+    /// Whether the Conversation stores any legacy second-resolution `message_date`, found by a range seek on the
+    /// date index (modern stores hold none, so this touches no rows).
+    static func hasLegacySecondDates(_ connection: SmithSQLiteConnection, chatRowId: Int64) throws -> Bool {
+        let sql = """
+        SELECT 1 FROM chat_message_join j WHERE j.message_date > ? AND j.message_date < ? AND +j.chat_id = ? LIMIT 1
+        """
+        let ceiling = legacySecondsCeiling
+        return try !connection.query(sql, bindings: [.integer(-ceiling), .integer(ceiling), .integer(chatRowId)]) {
+            $0.int64(at: 0)
+        }.isEmpty
+    }
+
     /// Runs all queries in one snapshot. Setup retries busy locks before running the closure at most once.
     func withReadOnlyDatabase<T>(_ body: (SmithSQLiteConnection) throws -> T) throws -> T {
         do {
             return try SmithSQLiteDatabase.withSnapshot(at: databaseURL.path, policy: Self.readPolicy, body)
         } catch let error as SmithSQLiteError {
-            switch error {
-            case .permissionDenied, .notFound, .unavailable, .notReadOnly:
-                throw SmithError(
-                    code: "messages_database_unavailable",
-                    message: "Unable to open the Messages database read-only.",
-                    exitCode: .permissionOrGuardBlocked,
-                    missingPermission: "full_disk_access",
-                    remediation: "Grant Full Disk Access to Cobblesmith, then run cobble doctor."
-                )
-            case let .queryFailed(_, message), let .busy(_, message), let .readOnlyViolation(_, message):
-                throw SmithError(
-                    code: "messages_database_query_failed",
-                    message: "Messages database query failed: \(message)",
-                    exitCode: .runtimeOrUncertainFailure
-                )
-            }
+            throw mapDatabaseError(error)
         }
     }
 
-    public func isQueryOnlyEnabled() throws -> Bool {
+    /// The one owner of Messages database error classification, for snapshot failures and for Beeper errors
+    /// raised while it reads `chat.db`. Only a permission denial claims Full Disk Access; a missing, unopenable
+    /// or writable database and any write attempt are runtime failures, so no raw SQLite error escapes.
+    func mapDatabaseError(_ error: any Error) -> any Error {
+        switch error {
+        case let smithError as SmithError:
+            return smithError
+        case SmithSQLiteError.permissionDenied:
+            return SmithError(
+                code: "messages_database_unavailable", message: "Unable to open the Messages database read-only.",
+                exitCode: .permissionOrGuardBlocked, missingPermission: "full_disk_access",
+                remediation: "Grant Full Disk Access to Cobblesmith, then run cobble doctor."
+            )
+        case SmithSQLiteError.notFound, SmithSQLiteError.unavailable:
+            return SmithError(code: "messages_database_unavailable", message: "The Messages database is unavailable.",
+                              exitCode: .runtimeOrUncertainFailure)
+        case SmithSQLiteError.notReadOnly:
+            return SmithError(code: "messages_database_read_only_violation",
+                              message: "The Messages database could not be opened read-only.",
+                              exitCode: .runtimeOrUncertainFailure)
+        case SmithSQLiteError.readOnlyViolation:
+            return SmithError(code: "messages_database_read_only_violation",
+                              message: "A write against the Messages database was refused.",
+                              exitCode: .runtimeOrUncertainFailure, retrySafe: false,
+                              hint: "Cobblesmith refuses any write against Apple Messages chat.db.")
+        case let SmithSQLiteError.queryFailed(_, message), let SmithSQLiteError.busy(_, message):
+            return SmithError(code: "messages_database_query_failed",
+                              message: "Messages database query failed: \(message)",
+                              exitCode: .runtimeOrUncertainFailure)
+        default:
+            // A Beeper error: report the database's own failure when `chat.db` itself cannot be opened.
+            do {
+                _ = try isQueryOnlyEnabled()
+            } catch let probeError {
+                return probeError
+            }
+            return error
+        }
+    }
+
+    func isQueryOnlyEnabled() throws -> Bool {
         try withReadOnlyDatabase { connection in
             try connection.isQueryOnly
         }
-    }
-
-    public func attemptWriteProbeForTesting() throws {
-        try withReadOnlyDatabase { connection in
-            do {
-                try connection.execute("CREATE TABLE cobble_write_probe (value INTEGER)")
-            } catch SmithSQLiteError.readOnlyViolation(_, let message) {
-                throw SmithError(
-                    code: "messages_database_read_only",
-                    message: "The Messages database is read-only: \(message)",
-                    exitCode: .permissionOrGuardBlocked
-                )
-            }
-        }
-    }
-
-    /// Looks up `attachment.filename` by `guid`, expands a leading `~/` against `homeDirectoryURL`,
-    /// and reports `loading: true` when the file is not on disk (for example, still in iCloud).
-    public func resolveAttachmentLocalPath(
-        attachmentGuid: String,
-        homeDirectoryURL: URL = SmithPaths.homeDirectoryURL()
-    ) throws -> AttachmentPathResolution {
-        let storedName: String?? = try withReadOnlyDatabase { connection in
-            try connection.query(
-                "SELECT filename FROM attachment WHERE guid = ? LIMIT 1",
-                bindings: [.text(attachmentGuid)]
-            ) { $0.string(at: 0) }.first
-        }
-        guard let storedName else {
-            return AttachmentPathResolution(path: nil, loading: false)
-        }
-        guard let storedName, !storedName.isEmpty else {
-            return AttachmentPathResolution(path: nil, loading: true)
-        }
-        let expandedPath = storedName.hasPrefix("~/")
-            ? homeDirectoryURL.appendingPathComponent(String(storedName.dropFirst(2))).path
-            : storedName
-        guard FileManager.default.fileExists(atPath: expandedPath) else {
-            return AttachmentPathResolution(path: nil, loading: true)
-        }
-        return AttachmentPathResolution(path: expandedPath, loading: false)
     }
 }

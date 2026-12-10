@@ -14,17 +14,15 @@ package struct SemanticIndexScopeSlice: Sendable, Equatable {
     }
 }
 
-/// Resolves requested domains and optional account filter and renders the SQL filter every Semantic Index read binds.
+/// Resolves requested domains and renders the SQL filter every Semantic Index read binds.
 package enum SemanticIndexScope {
     package static func resolve(
         requestedDomains: [SearchDomainKind]?,
-        defaultDomains: [SearchDomainKind],
-        requestedAccount: String?
+        defaultDomains: [SearchDomainKind]
     ) -> [SemanticIndexScopeSlice] {
         var seen: Set<SearchDomainKind> = []
         let domains = (requestedDomains ?? defaultDomains).filter { seen.insert($0).inserted }
-        let requested = requestedAccount.map { [$0] }
-        return domains.map { SemanticIndexScopeSlice(domain: $0, accounts: requested) }
+        return domains.map { SemanticIndexScopeSlice(domain: $0) }
     }
 
     /// `(i.domain IN (...) OR (i.domain IN (?) AND i.account_scope IN (...)))` over `index_items AS i`.

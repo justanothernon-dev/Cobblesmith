@@ -120,7 +120,7 @@ struct SearchRerankTests {
             .appendingPathComponent("cbl-rerank-\(UUID().uuidString.prefix(8))/semantic-index.sqlite")
         _ = try await SemanticIndexSyncService(
             databaseURL: indexURL,
-            fetchDocuments: { domain, _ in
+            fetchDocuments: { domain in
                 guard domain == .memos else { return [] }
                 return ["memo-a", "memo-b"].map {
                     SemanticSourceDocument(

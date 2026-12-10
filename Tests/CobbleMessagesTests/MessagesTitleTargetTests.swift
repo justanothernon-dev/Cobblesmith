@@ -3,7 +3,6 @@ import SmithCore
 import SmithIdentity
 @testable import CobbleMessages
 import SmithTestSupport
-import SQLite3
 import Testing
 
 /// A group Conversation's real title is a target on reads and writes; any clash stops with exit 10.
@@ -146,10 +145,10 @@ struct MessagesTitleTargetTests {
             let service = MessagesWriteService(
                 writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [Self.averyGroup]),
                 contactResolver: ContactResolver(store: FixtureContactStore(status: status, cards: cards)),
-                runtime: FixtureSecondaryMessagesRuntime()
+                isScreenLocked: { false }
             )
             let error = await #expect(throws: SmithError.self) {
-                _ = try await service.send(.init(target: "Avery Stone", texts: ["Invented hello"], dryRun: false))
+                _ = try await service.send(.init(target: "Avery Stone", texts: ["Invented hello"]))
             }
             #expect(error?.exitCode == exit)
             #expect(engine.sendCalls.isEmpty)
@@ -165,18 +164,18 @@ struct MessagesTitleTargetTests {
         #expect(error?.code == "contacts_permission_required")
     }
 
-    @Test("send --dry-run to a group title previews that group and dispatches nothing")
-    func sendDryRunToTitle() async throws {
+    @Test("send to a group title sends to that group")
+    func sendToTitle() async throws {
         let engine = FixtureMessagesWriteEngine()
         let service = MessagesWriteService(
             writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [Self.bookClub]),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: FixtureSecondaryMessagesRuntime()
+            isScreenLocked: { false }
         )
-        let output = try await service.send(.init(target: "Book Club", texts: ["Invented hello"], dryRun: true))
-        #expect(output.results.map(\.status) == ["dry_run"])
+        let output = try await service.send(.init(target: "Book Club", texts: ["Invented hello"]))
+        #expect(output.results.map(\.status) == ["verified"])
         #expect(output.results.first?.conversationId == Self.bookClub.id)
-        #expect(engine.sendCalls.isEmpty)
+        #expect(engine.sendCalls.map(\.conversationId) == [Self.bookClub.id])
     }
 
     @Test("Title matching folds case beyond ASCII")
@@ -189,17 +188,12 @@ struct MessagesTitleTargetTests {
 
     @Test("titledConversations returns only Conversations with a non-empty display name")
     func titledConversationsSQL() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tt-\(UUID().uuidString.prefix(8)).db")
-        defer { try? FileManager.default.removeItem(at: url) }
-        var database: OpaquePointer?
-        try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
-        let created = sqlite3_exec(database, """
-        CREATE TABLE chat (guid TEXT, display_name TEXT);
-        INSERT INTO chat VALUES ('g-1', 'Book Club'), ('g-2', ' book club'), ('g-3', ''), ('g-4', NULL);
-        """, nil, nil, nil)
-        sqlite3_close(database)
-        try #require(created == SQLITE_OK)
-        let rows = try SQLiteChatStore(databaseURL: url).titledConversations()
+        let database = try FixtureSQLiteChatDB("""
+        CREATE TABLE chat (guid TEXT, display_name TEXT, style INTEGER);
+        INSERT INTO chat VALUES ('g-1', 'Book Club', 43), ('g-2', ' book club', 43), ('g-3', '', 43), ('g-4', NULL, 43);
+        """)
+        defer { database.remove() }
+        let rows = try database.store.titledConversations()
         #expect(rows.map(\.guid).sorted() == ["g-1", "g-2"])
     }
 }
@@ -211,10 +205,11 @@ private struct TitleIndexEngine: MessagesReadEngine {
 
     func conversationIDs(matchingTitle title: String) async throws -> Set<String> { titleIDs }
     func listConversations() async throws -> [EngineConversationSnapshot] { try await base.listConversations() }
-    func listMessages(conversationId: String) async throws -> [EngineMessageSnapshot] {
-        try await base.listMessages(conversationId: conversationId)
+    func listMessages(conversationId: String, request: MessageHistoryRequest) async throws -> [EngineMessageSnapshot] {
+        try await base.listMessages(conversationId: conversationId, request: request)
     }
-    func resolveAttachmentPath(attachmentId: String, srcURL: String?) throws -> AttachmentPathResolution {
-        try base.resolveAttachmentPath(attachmentId: attachmentId, srcURL: srcURL)
+
+    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {
+        try await base.fastSearch(request)
     }
 }

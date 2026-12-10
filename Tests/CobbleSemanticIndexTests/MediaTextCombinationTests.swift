@@ -18,7 +18,7 @@ struct MediaTextCombinationTests {
 
         let textSync = SemanticIndexSyncService(
             databaseURL: indexURL,
-            fetchDocuments: { _, _ in
+            fetchDocuments: { _ in
                 [SemanticSourceDocument(domain: .memos, sourceID: "memo-1", updatedAt: 1, text: "standup notes")]
             },
             embedTexts: { texts in

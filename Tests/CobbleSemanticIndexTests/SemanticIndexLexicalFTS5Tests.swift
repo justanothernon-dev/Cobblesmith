@@ -231,7 +231,7 @@ struct SemanticIndexLexicalFTS5Tests {
             _ = try SemanticIndexDatabase(url: url)
             let scoped = SemanticIndexVectorScan(
                 slices: [
-                    SemanticIndexScopeSlice(domain: .mail, accounts: ["work"]),
+                    SemanticIndexScopeSlice(domain: .memos, accounts: ["work"]),
                     SemanticIndexScopeSlice(domain: .calendar)
                 ],
                 space: "space", since: 10, before: 20
@@ -266,13 +266,13 @@ struct SemanticIndexLexicalFTS5Tests {
         let slices = [
             slice("messages:default:chat#s-1", .messages, "chat", 0.9, false),
             slice("messages:default:chat#s-2", .messages, "chat", 0.8, true),
-            slice("mail:default:m1", .mail, "m1", 0.7, false),
-            slice("mail:default:m1#1", .mail, "m1", 0.6, true),
+            slice("memos:default:m1", .memos, "m1", 0.7, false),
+            slice("memos:default:m1#1", .memos, "m1", 0.6, true),
             slice("calendar:default:e1", .calendar, "e1", 0.5, false)
         ]
         let fused = SemanticRankFusion.fuse(slices)
         #expect(fused.map(\.itemKey) == [
-            "messages:default:chat#s-2", "mail:default:m1#1", "messages:default:chat#s-1", "calendar:default:e1"
+            "messages:default:chat#s-2", "memos:default:m1#1", "messages:default:chat#s-1", "calendar:default:e1"
         ])
         #expect(fused.map(\.score) == [0.8, 0.6, 0.9, 0.5])
 
@@ -280,7 +280,7 @@ struct SemanticIndexLexicalFTS5Tests {
             SemanticRankedSlice(candidate: $0.candidate, lexicalMatch: false)
         })
         #expect(denseOnly.map(\.itemKey) == [
-            "messages:default:chat#s-1", "messages:default:chat#s-2", "mail:default:m1", "calendar:default:e1"
+            "messages:default:chat#s-1", "messages:default:chat#s-2", "memos:default:m1", "calendar:default:e1"
         ])
     }
 }
@@ -342,7 +342,7 @@ extension SemanticIndexLexicalFTS5Tests {
         let lexicalKey: SemanticLexicalKey.Provider? = provider ?? key.map { key in { @Sendable _ in key } }
         return SemanticIndexSyncService(
             databaseURL: url,
-            fetchDocuments: { domain, _ in documents.filter { $0.domain == domain } },
+            fetchDocuments: { domain in documents.filter { $0.domain == domain } },
             embedTexts: embed,
             lexicalKey: lexicalKey
         )

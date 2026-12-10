@@ -12,7 +12,7 @@ struct MapsCLI: ParsableCommand {
         commandName: "maps", abstract: "Find places, plan routes, and export Apple Maps imagery.",
         subcommands: [
             Search.self, Place.self, Geocode.self, Reverse.self, Directions.self,
-            ETA.self, Snapshot.self, LookAround.self, MTA.self, Transit.self
+            ETA.self, Snapshot.self, LookAround.self, Departures.self, Transit.self
         ]
     )
 

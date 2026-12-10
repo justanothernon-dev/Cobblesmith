@@ -11,14 +11,6 @@ extension ContactsLabeledValue {
         case label, value
     }
 
-    public init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            label: try fields.decodeIfPresent(String.self, forKey: .label),
-            value: try fields.decode(String.self, forKey: .value)
-        )
-    }
-
     public func encode(to encoder: Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encodeIfPresent(nonEmpty(label), forKey: .label)
@@ -29,15 +21,6 @@ extension ContactsLabeledValue {
 extension ContactsLabeledPhone {
     private enum CodingKeys: String, CodingKey {
         case label, value, normalized
-    }
-
-    public init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            label: try fields.decodeIfPresent(String.self, forKey: .label),
-            value: try fields.decodeIfPresent(String.self, forKey: .value) ?? "",
-            normalized: try fields.decode(String.self, forKey: .normalized)
-        )
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -52,21 +35,6 @@ extension ContactsPostalAddress {
     private enum CodingKeys: String, CodingKey {
         case label, street, city, state, postalCode
         case country, isoCountryCode, subLocality, subAdministrativeArea
-    }
-
-    public init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            label: try fields.decodeIfPresent(String.self, forKey: .label),
-            street: try fields.decodeIfPresent(String.self, forKey: .street) ?? "",
-            city: try fields.decodeIfPresent(String.self, forKey: .city) ?? "",
-            state: try fields.decodeIfPresent(String.self, forKey: .state) ?? "",
-            postalCode: try fields.decodeIfPresent(String.self, forKey: .postalCode) ?? "",
-            country: try fields.decodeIfPresent(String.self, forKey: .country) ?? "",
-            isoCountryCode: try fields.decodeIfPresent(String.self, forKey: .isoCountryCode),
-            subLocality: try fields.decodeIfPresent(String.self, forKey: .subLocality),
-            subAdministrativeArea: try fields.decodeIfPresent(String.self, forKey: .subAdministrativeArea)
-        )
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -88,16 +56,6 @@ extension ContactsSocialProfile {
         case label, service, username, url
     }
 
-    public init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            label: try fields.decodeIfPresent(String.self, forKey: .label),
-            service: try fields.decodeIfPresent(String.self, forKey: .service) ?? "",
-            username: try fields.decodeIfPresent(String.self, forKey: .username) ?? "",
-            url: try fields.decodeIfPresent(String.self, forKey: .url)
-        )
-    }
-
     public func encode(to encoder: Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encodeIfPresent(nonEmpty(label), forKey: .label)
@@ -111,20 +69,6 @@ extension ContactsCompactCard {
     private enum CodingKeys: String, CodingKey {
         case id, displayName, givenName, familyName, nickname
         case organizationName, phones, emails
-    }
-
-    public init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            id: try fields.decode(String.self, forKey: .id),
-            displayName: try fields.decode(String.self, forKey: .displayName),
-            givenName: try fields.decodeIfPresent(String.self, forKey: .givenName) ?? "",
-            familyName: try fields.decodeIfPresent(String.self, forKey: .familyName) ?? "",
-            nickname: try fields.decodeIfPresent(String.self, forKey: .nickname) ?? "",
-            organizationName: try fields.decodeIfPresent(String.self, forKey: .organizationName) ?? "",
-            phones: try fields.decodeIfPresent([ContactsLabeledPhone].self, forKey: .phones) ?? [],
-            emails: try fields.decodeIfPresent([ContactsLabeledValue].self, forKey: .emails) ?? []
-        )
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -147,33 +91,6 @@ extension ContactsFullCard {
         case emails, addresses, urls, birthday, socialProfiles
         case relations, groups, note, namePrefix, nameSuffix
         case previousFamilyName
-    }
-
-    public init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            id: try fields.decode(String.self, forKey: .id),
-            displayName: try fields.decode(String.self, forKey: .displayName),
-            givenName: try fields.decodeIfPresent(String.self, forKey: .givenName) ?? "",
-            familyName: try fields.decodeIfPresent(String.self, forKey: .familyName) ?? "",
-            middleName: try fields.decodeIfPresent(String.self, forKey: .middleName) ?? "",
-            nickname: try fields.decodeIfPresent(String.self, forKey: .nickname) ?? "",
-            organizationName: try fields.decodeIfPresent(String.self, forKey: .organizationName) ?? "",
-            departmentName: try fields.decodeIfPresent(String.self, forKey: .departmentName) ?? "",
-            jobTitle: try fields.decodeIfPresent(String.self, forKey: .jobTitle) ?? "",
-            phones: try fields.decodeIfPresent([ContactsLabeledPhone].self, forKey: .phones) ?? [],
-            emails: try fields.decodeIfPresent([ContactsLabeledValue].self, forKey: .emails) ?? [],
-            addresses: try fields.decodeIfPresent([ContactsPostalAddress].self, forKey: .addresses) ?? [],
-            urls: try fields.decodeIfPresent([ContactsLabeledValue].self, forKey: .urls) ?? [],
-            birthday: try fields.decodeIfPresent(String.self, forKey: .birthday),
-            socialProfiles: try fields.decodeIfPresent([ContactsSocialProfile].self, forKey: .socialProfiles) ?? [],
-            relations: try fields.decodeIfPresent([ContactsLabeledValue].self, forKey: .relations) ?? [],
-            groups: try fields.decodeIfPresent([String].self, forKey: .groups) ?? [],
-            note: try fields.decodeIfPresent(String.self, forKey: .note),
-            namePrefix: try fields.decodeIfPresent(String.self, forKey: .namePrefix),
-            nameSuffix: try fields.decodeIfPresent(String.self, forKey: .nameSuffix),
-            previousFamilyName: try fields.decodeIfPresent(String.self, forKey: .previousFamilyName)
-        )
     }
 
     public func encode(to encoder: Encoder) throws {

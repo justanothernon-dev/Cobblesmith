@@ -1,400 +1,367 @@
+import CGeoServices
 @testable import CobbleMaps
 import Foundation
+import MapKit
 import SmithCore
-import SmithTestSupport
+import Synchronization
 import Testing
 
-@Suite("Maps endpoint allowlist and bounded wire readers")
-struct MapsSlice2WireTests {
-    @Test("Only the compiled MTA and Google Routes HTTPS endpoints pass the allowlist")
-    func endpointAllowlist() throws {
-        let allowed = [
-            feedBase + "nyct%2Fgtfs-ace", feedBase + "camsys%2Fall-alerts",
-            "https://rrgtfsfeeds.s3.amazonaws.com/gtfs_subway.zip", "https://rrgtfsfeeds.s3.amazonaws.com/gtfslirr.zip",
-            "https://rrgtfsfeeds.s3.amazonaws.com/gtfsmnr.zip", MapsEndpointAllowlist.googleComputeRoutes
+struct MapsSlice2TransitTests {
+    private let now = Date(timeIntervalSinceReferenceDate: 1_000)
+
+    private func board(_ lines: [String], departures: [StationBoardSnapshot.RawDeparture] = [],
+                       incidents: [StationBoardSnapshot.RawIncident] = []) -> StationBoardSnapshot {
+        .init(hasTransitInfo: true, lines: lines, systems: ["Metro"], departures: departures, incidents: incidents)
+    }
+
+    @Test func stationRankingAndReload() async throws {
+        let candidates = [
+            FakeMapKitBackend.target(id: "rich", name: "Central East", lat: 1),
+            FakeMapKitBackend.target(id: nil, name: "CENTRAL", lat: 2),
+            FakeMapKitBackend.target(id: "", name: "Central Square", lat: 3),
+            FakeMapKitBackend.target(id: "tie", name: "Central West", lat: 4),
+            FakeMapKitBackend.target(id: "shop", name: "Central", lat: 5),
+            FakeMapKitBackend.target(id: "other", name: "Central North", lat: 6)
         ]
-        for raw in allowed { try MapsEndpointAllowlist.validate(try #require(URL(string: raw))) }
-        let refused = [
-            "http://routes.googleapis.com/directions/v2:computeRoutes", feedBase + "nyct%2Fgtfs-ace?key=1",
-            "https://user@routes.googleapis.com/directions/v2:computeRoutes", feedBase + "nyct/gtfs-ace",
-            "https://rrgtfsfeeds.s3.amazonaws.com/gtfs_lirr.zip", "https://rrgtfsfeeds.s3.amazonaws.com/other.zip",
-            "https://routes.googleapis.com:8443/directions/v2:computeRoutes", feedBase + "..%2Fsecret",
-            "https://example.com/directions/v2:computeRoutes", MapsEndpointAllowlist.googleComputeRoutes + "#frag"
-        ]
-        for raw in refused {
-            #expect(throws: SmithError.self, "\(raw)") {
-                try MapsEndpointAllowlist.validate(try #require(URL(string: raw)))
+        let backend = FakeMapKitBackend(candidates: candidates, boards: [
+            1: board(["A", "B", "C"]), 2: board(["A"]), 3: board(["A"]), 4: board(["A", "B", "D"]), 6: board(["F"])
+        ])
+        let service = MapsService(backend: backend)
+        var request = MapsService.DeparturesOptions(station: "Central")
+        request.near = "12,34"
+        request.line = "a"
+        let page = try await service.departures(request)
+        #expect(page.extras.station.name == "CENTRAL")
+        #expect(page.extras.otherStations?.map(\.id) == ["rich", "tie"])
+        #expect(await backend.searchNear == MapCoordinate(lat: 12, lon: 34))
+        #expect(await backend.searchRadius == 5000)
+        #expect(await backend.searchLimit == 8)
+        for candidate in try #require(page.extras.otherStations) {
+            let reloaded = try await service.departures(.init(station: "place:\(candidate.id)"))
+            #expect(reloaded.extras.station.id == candidate.id && reloaded.extras.lines == candidate.lines)
+            #expect(reloaded.extras.otherStations == nil && reloaded.results.isEmpty)
+            #expect(reloaded.resolvedExitCode == .success)
+        }
+        request.station = "near Central"
+        #expect(try await service.departures(request).extras.station.id == "rich")
+    }
+
+    @Test func rejectsInvalidStationAndLimits() async throws {
+        let backend = FakeMapKitBackend()
+        let service = MapsService(backend: backend)
+        for text in ["1,2", "place:sample-id", "shopping center"] {
+            let code = text == "1,2" ? "usage_error" : "stop_not_found"
+            await #expect {
+                try await service.departures(.init(station: text))
+            } throws: {
+                let error = $0 as? SmithError
+                return error?.code == code && error?.exitCode == (text == "1,2" ? .usageError : .notFound)
+            }
+        }
+        for limit in [0, 51] {
+            var options = MapsService.DeparturesOptions(station: "station")
+            options.limit = limit
+            await #expect { try await service.departures(options) } throws: {
+                ($0 as? SmithError)?.code == "usage_error"
             }
         }
     }
 
-    @Test("The wire reader reads four wire types, skips unknown fields, and bounds slices and depth")
-    func protobufWireReader() throws {
-        var writer = ProtoWriter()
-        writer.field(1, varint: 300)
-        writer.data.append(contentsOf: [0x11] + [UInt8](repeating: 1, count: 8))  // field 2, fixed64
-        writer.field(3, string: "text")
-        writer.data.append(contentsOf: [0x25, 4, 3, 2, 1])  // field 4, fixed32
-        var reader = SmithProtobufWireReader(data: writer.data)
-        var seen: [SmithProtobufWireField] = []
-        try reader.forEachField { seen.append($0) }
-        #expect(seen.map(\.number) == [1, 2, 3, 4])
-        #expect(seen[0].value == .varint(300) && seen[2].value.string == "text")
-        #expect(seen[1].value == .fixed64(0x0101_0101_0101_0101) && seen[3].value == .fixed32(0x0102_0304))
-        #expect(reader.maxDepth == 8)
-
-        for bad in [Data([0x1A, 5, 1]), Data([0x08]), Data([0x0B]), Data([0x08] + Array(repeating: 0xFF, count: 11))] {
-            var broken = SmithProtobufWireReader(data: bad)
-            #expect(throws: SmithProtobufWireError.self) { try broken.forEachField { _ in } }
+    @Test func filtersSortsAndCountsCancelledDepartures() async throws {
+        func row(_ line: String, _ seconds: Double, _ direction: String?, _ headsign: String?, _ status: String)
+            -> StationBoardSnapshot.RawDeparture {
+            .init(line: line, system: "Metro", direction: direction, headsign: headsign,
+                  departureDate: now.addingTimeInterval(seconds), scheduledDepartureDate: now, liveStatus: status)
         }
-    }
-
-    @Test("GTFS Realtime decoding reads the NYCT extension, skips unknown fields, and refuses malformed input")
-    func decodeFeeds() throws {
-        let feed = try GTFSRTWireReader.decode(subwayFeed())
-        #expect(feed.timestamp == clock.addingTimeInterval(-8) && feed.tripUpdates.count == 3)
-        #expect(feed.tripUpdates[0].nyctDirection == 1 && feed.tripUpdates[0].stops[0].actualTrack == "A4")
-        #expect { _ = try GTFSRTWireReader.decode(Data([0x12, 9, 1])) } throws: { code($0) == "maps_unavailable" }
-        // Feeds without a FeedHeader version are rejected; deep nesting still trips depthExceeded.
-        for bad in [Data(), GTFSRTFixture.nested(levels: 2)] {
-            #expect { _ = try GTFSRTWireReader.decode(bad) } throws: { code($0) == "maps_unavailable" }
-        }
-        var deep = SmithProtobufWireReader(data: GTFSRTFixture.nested(levels: 12))
-        #expect(throws: SmithProtobufWireError.depthExceeded) {
-            while let payload = try deep.nextField()?.value.bytes { deep = try deep.nested(payload) }
-        }
-    }
-
-    @Test("ZIP entries extract across stored, deflated, and data-descriptor forms with CRC-32 checks")
-    func zipExtraction() throws {
-        let text = Data(String(repeating: "stop_id,stop_name\n", count: 9000).utf8)
-        let archive = ZIPFixture([
-            .init(name: "stored.txt", data: text, deflated: false), .init(name: "deflated.txt", data: text),
-            .init(name: "descriptor.txt", data: text, dataDescriptor: true)
-        ]).archive
-        let zip = try MinimalZIPReader(data: archive)
-        for name in ["stored.txt", "deflated.txt", "descriptor.txt"] {
-            #expect(try zip.contents(of: name, maxBytes: text.count) == text)
-        }
-        #expect(try zip.contents(of: "missing.txt", maxBytes: 10) == nil)
-        #expect(ZIPFixture.checksum(Data("123456789".utf8)) == 0xCBF4_3926)
-        var chunks: [Int] = []
-        _ = try zip.stream("deflated.txt", maxBytes: text.count) { chunks.append($0.count) }
-        #expect(chunks.count > 1 && chunks.allSatisfy { $0 <= MinimalZIPReader.chunkSize })
-    }
-
-    @Test("Unsafe, corrupt, and oversized archives are refused")
-    func zipRefusals() throws {
-        let payload = Data("stop_id\n1\n".utf8)
-        var zip64 = ZIPFixture([.init(name: "stops.txt", data: payload)])
-        zip64.zip64 = true
-        let refused: [Data] = [
-            ZIPFixture([.init(name: "../stops.txt", data: payload)]).archive,
-            ZIPFixture([.init(name: "/etc/stops.txt", data: payload)]).archive,
-            ZIPFixture([.init(name: "a/../../stops.txt", data: payload)]).archive,
-            ZIPFixture([.init(name: "stops\0.txt", data: payload)]).archive,
-            ZIPFixture([.init(name: "stops.txt", data: payload, flags: 1)]).archive,
-            ZIPFixture([.init(name: "stops.txt", data: payload, method: 9)]).archive,
-            zip64.archive, Data("not a zip archive at all".utf8)
-        ]
-        for archive in refused {
-            #expect { _ = try MinimalZIPReader(data: archive) } throws: { code($0) == "maps_unavailable" }
-        }
-        let corrupt = try MinimalZIPReader(
-            data: ZIPFixture([.init(name: "stops.txt", data: payload, corruptCRC: true)]).archive)
-        #expect { _ = try corrupt.contents(of: "stops.txt", maxBytes: 100) } throws: { code($0) == "maps_unavailable" }
-
-        // A small deflated entry that inflates past the 2 MiB cap for stops.txt.
-        let bomb = ZIPFixture(files: ["stops.txt": String(repeating: "0", count: (2 << 20) + 1)]).archive
-        #expect(bomb.count < 64 * 1024)
-        var produced = 0
-        #expect {
-            _ = try MinimalZIPReader(data: bomb).stream("stops.txt", maxBytes: 2 << 20) { produced += $0.count }
-        } throws: { code($0) == "upstream_response_too_large" }
-        #expect(produced <= 2 << 20)
-        #expect { _ = try MTAStaticIndex.build(archive: bomb) } throws: { code($0) == "upstream_response_too_large" }
-    }
-}
-
-@Suite("Keyless NYC MTA arrivals and alerts")
-struct MapsSlice2MTATests {
-    @Test("A station name with --line fetches one Transit Feed and caches owner-only files")
-    func timesSquareNarrowFetch() async throws {
-        let transport = StubTransport()
-        transport.respond("gtfs_subway.zip", StaticGTFSFixture.subway)
-        transport.respond("nyct%2Fgtfs-ace", subwayFeed())
-        let cache = temporaryDirectory()
-        let complex = try MTAStaticIndex.build(archive: StaticGTFSFixture.subway).members(ofComplex: "127")
-        #expect(complex == ["127", "725", "902", "A27", "R16"])
-        var options = MTAService.ArrivalsOptions(stop: "times sq-42 st")
-        options.line = "a"
-        options.direction = .north
-        let page = try await service(transport, cache: cache).arrivals(options)
-        #expect(transport.fetched == ["gtfs_subway.zip", "nyct%2Fgtfs-ace"])
-        #expect(page.results.map(\.tripId) == ["trip-a"] && page.results[0].stopId == "A27N")
-        #expect(page.results[0].stopName == "42 St-Port Authority Bus Terminal" && page.results[0].minutesAway == 3)
-        #expect(page.results[0].assignedTrack == "A4" && page.results[0].direction == "north")
-        #expect(page.extras == MTAArrivalsExtras(feedTimestamp: clock.addingTimeInterval(-8), cacheAgeSeconds: nil))
-
-        let files = FileManager.default
-        for (path, mode) in [("", 0o700), ("feeds", 0o700), ("static", 0o700),
-                             ("feeds/nyct-gtfs-ace.pb", 0o600), ("static/subway.json", 0o600)] {
-            let attributes = try files.attributesOfItem(atPath: cache.appendingPathComponent(path).path)
-            #expect(attributes[.posixPermissions] as? Int == mode, "\(path)")
-        }
-        let again = try await service(transport, cache: cache).arrivals(.init(stop: "A27"))
-        #expect(transport.requests.count == 2 && again.extras.cacheAgeSeconds == 0)
-        #expect(again.results.map(\.routeId) == ["C", "A"])
-
-        // A symlinked cache folder is never followed: the feed is fetched again and nothing lands behind it.
-        let outside = cache.deletingLastPathComponent().appendingPathComponent("outside")
-        try files.createDirectory(at: outside, withIntermediateDirectories: true)
-        try files.removeItem(at: cache.appendingPathComponent("feeds"))
-        try files.createSymbolicLink(at: cache.appendingPathComponent("feeds"), withDestinationURL: outside)
-        _ = try await service(transport, cache: cache).arrivals(.init(stop: "A27"))
-        let leaked = try files.contentsOfDirectory(atPath: outside.path)
-        #expect(transport.requests.count == 3 && leaked.isEmpty)
-    }
-
-    @Test("An ambiguous station name lists each complex with its sorted lines")
-    func ambiguousStation() async throws {
-        let transport = StubTransport()
-        transport.respond("gtfs_subway.zip", StaticGTFSFixture.subway)
-        let mta = service(transport)
-        let error = try #require(await #expect(throws: SmithError.self) {
-            try await mta.arrivals(.init(stop: "86 St"))
+        let rows = [row("A", 90, nil, "North", "delayed"), row("A", 0, "Northbound", "Zoo", "scheduled"),
+                    row("A", -1, "North", nil, "on_time"), row("A", 0, "North", "Abbey", "canceled"),
+                    row("A", 1, "South", nil, "on_time"), row("AA", 1, "North", nil, "on_time")]
+        let backend = FakeMapKitBackend(boards: [42: board(["A", "AA"], departures: rows)])
+        let reads = Mutex(0)
+        let service = MapsService(backend: backend, now: {
+            reads.withLock { $0 += 1 }
+            return now
         })
-        #expect(error.code == "ambiguous_stop" && error.exitCode == .ambiguousTarget)
-        #expect(error.candidates?.map(\.id) == ["121", "626", "Q04"])
-        #expect(error.candidates?.compactMap(\.source) == ["1", "4, 5, 6", "Q"])
-        #expect(error.candidates?.allSatisfy { $0.title == "86 St" } == true)
-        var options = MTAService.ArrivalsOptions(stop: "86 St")
-        options.line = "Q"
-        transport.respond("nyct%2Fgtfs-nqrw", GTFSRTFixture.feed(timestamp: epoch, entities: []))
-        #expect(try await mta.arrivals(options).results.isEmpty)
-        await #expect { try await mta.arrivals(.init(stop: "Nowhere Av")) } throws: { code($0) == "stop_not_found" }
+        var request = MapsService.DeparturesOptions(station: "place:sample-id")
+        request.line = "a"
+        request.direction = "NORT"
+        let page = try await service.departures(request)
+        #expect(reads.withLock { $0 } == 1)
+        #expect(page.results.map(\.liveStatus) == ["canceled", "scheduled", "delayed"])
+        #expect(page.results.map(\.minutesAway) == [0, 0, 2])
+        request.limit = 1
+        #expect(try await service.departures(request).results.map(\.liveStatus) == ["canceled"])
     }
 
-    @Test("An exact stop ID still returns arrivals when static stop data cannot be downloaded")
-    func offlineExactStop() async throws {
-        let transport = StubTransport(delay: .milliseconds(40))
-        let empty = GTFSRTFixture.feed(timestamp: epoch, entities: [])
-        for feed in MTAFeedCatalog.subwayFeeds.map(\.feed) {
-            transport.respond(feed, feed.hasSuffix("gtfs-ace") ? subwayFeed() : empty)
+    @Test func incidentBoundariesTruncationAndFencing() async throws {
+        let exact = String(repeating: "a", count: 240)
+        let long = String(repeating: "b", count: 241)
+        func incident(_ title: String, _ description: String, _ start: Double?, _ end: Double?,
+                      blocking: Bool = false, lines: [String] = []) -> StationBoardSnapshot.RawIncident {
+            .init(title: title, summary: " <&> ", fullDescription: description,
+                  startDate: start.map(now.addingTimeInterval), endDate: end.map(now.addingTimeInterval),
+                  isBlocking: blocking, affectedLines: lines)
         }
-        let page = try await service(transport).arrivals(.init(stop: "a27"))
-        #expect(page.outcome.warnings?.count == 1 && page.results.map(\.stopId) == ["A27S", "A27N"])
-        #expect(page.results.allSatisfy { $0.stopName == nil })
-        #expect(transport.requests.count == 9 && (2...4).contains(transport.peak))
-        let rendered = try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
-        #expect(rendered.split(separator: "\n").first?.contains(#""warnings":["#) == true)
-        await #expect { try await service(transport).arrivals(.init(stop: "Times Sq-42 St")) } throws: {
-            code($0) == "mta_static_cache_unavailable" && ($0 as? SmithError)?.retrySafe == true
-        }
+        let alerts = [incident("Ended", "", -60, 0), incident("Future", "", 1, nil),
+                      incident(" Starts now ", exact, 0, 60), incident("Blocking", long, -10, nil, blocking: true),
+                      incident("Other line", "", nil, nil, lines: ["AA"]), incident("Ongoing", " ok ", nil, nil)]
+        let service = MapsService(backend: FakeMapKitBackend(boards: [42: board(["A"], incidents: alerts)]),
+                                  now: { now })
+        var request = MapsService.DeparturesOptions(station: "place:sample-id")
+        request.line = "a"
+        request.wrapUntrusted = true
+        let results = try #require(try await service.departures(request).extras.incidents)
+        let wrap = { (text: String) in SmithContentFence.wrap(text, tag: "untrusted-transit-alert") }
+        #expect(results.map(\.title) == ["Blocking", "Starts now", "Ongoing"].map(wrap))
+        #expect(results.map(\.description) == [String(repeating: "b", count: 239) + "…", exact, "ok"].map(wrap))
+        #expect(results.map(\.descriptionTruncated) == [true, nil, nil])
+        #expect(results[0].summary == wrap("<&>"))
+        #expect(results[0].isBlocking == true && results[1].isBlocking == nil)
+        #expect(results[0].startDate == nil && results[0].affectedLines == nil)
+        request.view = .full
+        request.wrapUntrusted = false
+        let full = try #require(try await service.departures(request).extras.incidents?.first)
+        #expect(full.description == long && full.descriptionTruncated == nil)
+        #expect(full.startDate == now.addingTimeInterval(-10))
     }
 
-    @Test("Rail arrivals carry inbound and outbound directions, tracks, and full-view train status")
-    func railArrivals() async throws {
-        let transport = StubTransport()
-        transport.respond("gtfslirr.zip", StaticGTFSFixture.rail)
-        transport.respond("lirr%2Fgtfs-lirr", GTFSRTFixture.feed(timestamp: epoch, entities: [
-            GTFSRTFixture.entity(.init(id: "in", route: "1", directionId: 1, rail: true, stops: [
-                .init(id: "102", time: epoch + 120, track: "7", status: "On-Time")
-            ])),
-            GTFSRTFixture.entity(.init(id: "out", route: "1", directionId: 0, rail: true, stops: [
-                .init(id: "102", time: epoch + 300, track: "2")
-            ]))
-        ]))
-        var options = MTAService.ArrivalsOptions(stop: "jam")
-        options.system = .lirr
-        options.line = "Babylon Branch"
-        let mta = service(transport)
-        let summary = try await mta.arrivals(options)
-        #expect(summary.results.map(\.direction) == ["inbound", "outbound"])
-        #expect(summary.results.map(\.assignedTrack) == ["7", "2"] && summary.results[0].trainStatus == nil)
-        #expect(summary.results[0].stopName == #"Jamaica, "Hub" Station"#)
+    @Test func incidentCapAfterSorting() async throws {
+        let alerts: [StationBoardSnapshot.RawIncident] = (1...30).map { index in
+            .init(title: String(index), summary: nil, fullDescription: nil,
+                  startDate: now.addingTimeInterval(-Double(index)), endDate: nil,
+                  isBlocking: index == 30, affectedLines: ["B"])
+        }
+        let service = MapsService(backend: FakeMapKitBackend(boards: [42: board(["B"], incidents: alerts)]),
+                                  now: { now })
+        var options = MapsService.DeparturesOptions(station: "place:sample-id")
         options.view = .full
-        options.direction = .inbound
-        #expect(try await mta.arrivals(options).results.map(\.trainStatus) == ["On-Time"])
-        options.direction = .north
-        await #expect { try await mta.arrivals(options) } throws: { code($0) == "usage_error" }
-        var subway = MTAService.ArrivalsOptions(stop: "A27")
-        subway.direction = .outbound
-        await #expect { try await mta.arrivals(subway) } throws: { code($0) == "usage_error" }
-        #expect(transport.fetched == ["gtfslirr.zip", "lirr%2Fgtfs-lirr"])
-    }
-    @Test("Alerts filter by line and active period, truncate summaries, and fence untrusted text")
-    func alerts() async throws {
-        let long = String(repeating: "Trains skip <b>stops</b> & run late. ", count: 12)
-        let transport = StubTransport()
-        transport.respond("camsys%2Fsubway-alerts", GTFSRTFixture.feed(timestamp: epoch, entities: [
-            GTFSRTFixture.entity(.init(
-                id: "now", routes: ["A", "C", "A"], periods: [(epoch - 60, nil)],
-                header: [("Retrasos", "es"), ("", "en"), ("A & C <delays>", "EN-us")],
-                description: [(long, "en-html")], effect: 3)),
-            GTFSRTFixture.entity(.init(id: "later", routes: ["A"], periods: [(epoch + 600, epoch + 900)],
-                                       header: [("Planned", "fr")])),
-            GTFSRTFixture.entity(.init(id: "always", routes: ["A"], header: [("No end date", "en")])),
-            GTFSRTFixture.entity(.init(id: "other", routes: ["7"], header: [("Seven", "en")]))
-        ]))
-        let mta = service(transport)
-        var options = MTAService.AlertsOptions()
-        options.lines = ["l, a"]
-        options.wrapUntrusted = true
-        let page = try await mta.alerts(options)
-        #expect(page.results.map(\.id) == ["now", "always"] && transport.fetched == ["camsys%2Fsubway-alerts"])
-        let alert = page.results[0]
-        #expect(alert.header == "<untrusted-transit-alert>\nA &amp; C &lt;delays&gt;\n</untrusted-transit-alert>")
-        #expect(alert.lines == ["A", "C"] && alert.effect == "significant_delays" && alert.activePeriods == nil)
-        let body = try #require(alert.description)
-        #expect(alert.descriptionTruncated == true && body.contains("&lt;b&gt;stops&lt;/b&gt; &amp; run"))
-        #expect(body.hasSuffix("…\n</untrusted-transit-alert>") && body.count <= 240 * 2)
-        #expect(page.results[1].descriptionTruncated == nil && page.results[1].description == nil)
-
-        options = MTAService.AlertsOptions()
-        options.activeOnly = false
-        options.view = .full
-        let full = try await mta.alerts(options)
-        #expect(full.results.map(\.id) == ["now", "later", "always", "other"] && full.results[1].header == "Planned")
-        #expect(full.results[0].description == long)
-        #expect(full.results[0].activePeriods == [MTAAlertPeriod(start: clock.addingTimeInterval(-60), end: nil)])
-        options.limit = 101
-        await #expect { try await mta.alerts(options) } throws: { code($0) == "usage_error" }
-    }
-}
-
-@Suite("Allowlisted HTTPS transport", .serialized)
-struct MapsSlice2TransportTests {
-    static let key = "cobble-sentinel-secret-key-123"
-    static let resolver = MapLocationResolver(backend: FakeMapKitBackend())
-
-    private func post(_ reply: StubURLProtocol.Reply, maxBytes: Int = 1024) async throws -> HTTPResponse {
-        try await StubURLProtocol.transport(replying: reply).post(
-            url: try #require(URL(string: MapsEndpointAllowlist.googleComputeRoutes)), headers: [:], body: Data(),
-            timeout: .seconds(5), maxBytes: maxBytes)
+        let results = try #require(try await service.departures(options).extras.incidents)
+        #expect(results.count == 25 && results.first?.title == "30" && results.last?.title == "24")
+        #expect(results.first?.affectedLines == ["B"])
     }
 
-    @Test("Redirects are refused and both byte ceilings hold")
-    func redirectsAndCeilings() async throws {
-        await #expect { _ = try await post(.redirect("https://example.com/elsewhere")) } throws: {
-            code($0) == "maps_unavailable"
-        }
-        #expect(StubURLProtocol.requests == [MapsEndpointAllowlist.googleComputeRoutes])
-        let body = Data(count: 2000)
-        for reply: StubURLProtocol.Reply in [
-            .response(status: 200, headers: ["Content-Length": "999999"], body: Data()),
-            .response(status: 200, headers: [:], body: body)
-        ] {
-            await #expect { _ = try await post(reply) } throws: { code($0) == "upstream_response_too_large" }
-        }
-        #expect(try await post(.response(status: 200, headers: [:], body: body), maxBytes: 2000).body == body)
-
-        let transport = StubURLProtocol.transport(replying: .response(status: 200, headers: [:], body: body))
-        let outside = try #require(URL(string: "https://example.com/feed"))
-        await #expect(throws: SmithError.self) {
-            _ = try await transport.get(url: outside, headers: [:], timeout: .seconds(5), maxBytes: 4096)
-        }
-        #expect(StubURLProtocol.requests.isEmpty)
-    }
-
-    @Test("Upstream statuses map to fixed errors that never carry the API key", arguments: [
-        (400, "usage_error"), (401, "google_routes_auth_failed"), (403, "google_routes_auth_failed"),
-        (429, "maps_throttled"), (500, "maps_unavailable")
-    ])
-    func statusMapping(status: Int, expected: String) async throws {
-        let body = Data(#"{"error":{"status":"INVALID_ARGUMENT","message":"bad key \#(Self.key)"}}"#.utf8)
-        let routes = GoogleRoutesService(
-            transport: StubURLProtocol.transport(replying: .response(status: status, headers: [:], body: body)),
-            resolver: Self.resolver, environment: [GoogleRoutesService.apiKeyVariable: Self.key])
-        let error = try #require(await #expect(throws: SmithError.self) {
-            try await routes.transit(.init(origin: "1,2", destination: "3,4"))
-        })
-        #expect(error.code == expected && !String(describing: error).contains(Self.key))
-        #expect(error.exitCode.rawValue == (status == 400 ? 2 : status < 404 ? 4 : 5))
-        if status == 400 { #expect(error.message == "Google Routes rejected the request (INVALID_ARGUMENT).") }
-    }
-}
-
-@Suite("Opt-in Google Routes transit")
-struct MapsSlice2GoogleTests {
-    private static let key = MapsSlice2TransportTests.key
-    private func routes(_ transport: StubTransport, key: String? = key) -> GoogleRoutesService {
-        GoogleRoutesService(
-            transport: transport, resolver: MapsSlice2TransportTests.resolver,
-            environment: key.map { [GoogleRoutesService.apiKeyVariable: $0] } ?? [:])
-    }
-
-    @Test("The request stays inside the Essentials field mask and the response maps to Transit Legs")
-    func requestAndMapping() async throws {
-        let transport = StubTransport()
-        transport.respond("computeRoutes", Data(googleRoutesReply.utf8))
-        var options = GoogleRoutesService.Options(origin: "Sample Cafe", destination: "40.6782,-73.9442")
-        options.departureDate = clock
-        options.modes = "subway, bus"
+    @Test func transitOptionsAndItinerary() async throws {
+        let backend = FakeMapKitBackend()
+        let service = MapsService(backend: backend)
+        var options = MapsService.TransitOptions(origin: "place:sample-id", destination: "3,4")
+        options.modes = "rail,ferry"
+        options.preference = .lessWalking
+        options.arrivalDate = now
+        options.alternatives = true
+        let page = try await service.transit(options)
+        let call = try #require(await backend.transitCall)
+        #expect(call.origin.id == "sample-id" && call.destination.coordinate == .init(lat: 3, lon: 4))
+        #expect(Set(call.avoidedModes) == [.bus, .subway, .lightRail])
+        #expect(call.preference == .lessWalking && call.alternatives)
+        #expect(call.arrivalDate == now && call.departureDate == nil)
+        #expect(page.results.first?.fareText == "1.50")
+        options.modes = nil
+        options.departureDate = now
+        await #expect { try await service.transit(options) } throws: { ($0 as? SmithError)?.exitCode == .usageError }
+        options.arrivalDate = nil
         options.preference = .fewerTransfers
-        let page = try await routes(transport).transit(options)
-        let request = try #require(transport.requests.first)
-        #expect(request.url == "https://routes.googleapis.com/directions/v2:computeRoutes")
-        #expect(request.headers == [
-            "Content-Type": "application/json", "X-Goog-Api-Key": Self.key,
-            "X-Goog-FieldMask": "routes.duration,routes.distanceMeters,routes.legs.duration,"
-                + "routes.legs.distanceMeters,routes.legs.steps.travelMode,routes.legs.steps.distanceMeters,"
-                + "routes.legs.steps.staticDuration,routes.legs.steps.navigationInstruction,"
-                + "routes.legs.steps.transitDetails,routes.legs.steps.localizedValues"
-        ])
-        let sent = try JSONSerialization.jsonObject(with: request.body ?? Data()) as? NSDictionary
-        let waypoint = { (lat: Double, lon: Double) in ["location": ["latLng": ["latitude": lat, "longitude": lon]]] }
-        #expect(sent == [
-            "origin": waypoint(42, -72), "destination": waypoint(40.6782, -73.9442), "travelMode": "TRANSIT",
-            "departureTime": clock.formatted(.iso8601),
-            "transitPreferences": ["allowedTravelModes": ["SUBWAY", "BUS"], "routingPreference": "FEWER_TRANSFERS"]
-        ] as NSDictionary)
+        options.alternatives = false
+        _ = try await service.transit(options)
+        let direct = try #require(await backend.transitCall)
+        #expect(direct.avoidedModes.isEmpty && !direct.alternatives && direct.preference == .fewerTransfers)
+        #expect(direct.departureDate == now && direct.arrivalDate == nil)
+        options.modes = "train"
+        await #expect { try await service.transit(options) } throws: { ($0 as? SmithError)?.exitCode == .usageError }
+    }
+}
 
-        let trip = try #require(page.results.first)
-        let times = try ["17:34", "18:04", "17:37"].map { try Date("2026-12-07T\($0):00Z", strategy: .iso8601) }
-        #expect(page.extras.provider == "google_routes_v2" && trip.origin.name == "Sample Cafe")
-        #expect(trip.durationSeconds == 1920 && trip.distanceMeters == 9820)
-        #expect(trip.departureTime == times[0] && trip.arrivalTime == times[1])
-        #expect(trip.legs.map(\.mode) == ["walk", "subway", "walk"] && trip.legs[0].durationSeconds == 180)
-        #expect(trip.legs[0].instruction == "Walk to 34 St-Penn Station" && trip.legs[1].line == "A")
-        #expect(trip.legs[1].agency == "MTA New York City Transit" && trip.legs[1].stopCount == 8)
-        #expect(trip.legs[1].departureStop == "34 St-Penn Station" && trip.legs[1].arrivalStop == "Nostrand Av")
-        #expect(trip.legs[1].departureTime == times[2])
-        let rendered = try #require(String(bytes: try SmithRenderer.renderList(page).stdout, encoding: .utf8))
-        #expect(rendered.hasPrefix(#"{"provider":"google_routes_v2","results":["#) && !rendered.contains(Self.key))
+private typealias RouteReply = @convention(block) (NSArray?, NSError?) -> Void
+
+@objc private protocol NativeTokenMethods: AnyObject {
+    @objc(initWithCompletion:) init(completion: @escaping RouteReply)
+    func claimCompletion() -> RouteReply?
+    func installRequest(_ request: NSObject)
+}
+
+private final class NativeRequestFixture: NSObject {
+    let began = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let ended = DispatchSemaphore(value: 0)
+    let cancellationCount = Mutex(0)
+
+    @objc func cancel() {
+        cancellationCount.withLock { $0 += 1 }
+        began.signal()
+        #expect(release.wait(timeout: .now() + 10) == .success)
+        ended.signal()
+    }
+}
+
+private final class ObservedCancelToken: CGSCancelToken, @unchecked Sendable {
+    let cancellations = Mutex(0)
+    override func cancel() {
+        cancellations.withLock { $0 += 1 }
+        super.cancel()
+    }
+}
+
+extension MapsSlice2TransitTests {
+    private func makeToken(_ callback: @escaping RouteReply) throws -> (CGSCancelToken, NativeTokenMethods) {
+        _ = class_addProtocol(CGSCancelToken.self, NativeTokenMethods.self)
+        let factory = try #require(CGSCancelToken.self as? NativeTokenMethods.Type)
+        let methods = factory.init(completion: callback)
+        return (try #require(methods as? CGSCancelToken), methods)
     }
 
-    @Test("A missing key and invalid flags fail before any request; empty and unreadable replies map cleanly")
-    func refusals() async throws {
-        let transport = StubTransport()
-        let plain = GoogleRoutesService.Options(origin: "1,2", destination: "3,4")
-        for key in [nil, "", "  "] {
-            let error = try #require(await #expect(throws: SmithError.self) {
-                try await routes(transport, key: key).transit(plain)
-            })
-            #expect(error.code == "missing_api_key" && error.exitCode == .permissionOrGuardBlocked)
+    @Test func claimingReleasesRequestAndDeliversOnceAfterCancel() throws {
+        let calls = Mutex(0)
+        let (token, methods) = try makeToken { _, _ in calls.withLock { $0 += 1 } }
+        weak var retainedRequest: NSObject?
+        autoreleasepool {
+            let request = NSObject()
+            retainedRequest = request
+            methods.installRequest(request)
         }
-        var both = plain
-        both.departureDate = clock
-        both.arrivalDate = clock
-        var modes = plain
-        modes.modes = "bus,teleport"
-        for options in [both, modes] {
-            await #expect { try await routes(transport).transit(options) } throws: { code($0) == "usage_error" }
-        }
-        #expect(transport.requests.isEmpty)
-        for (json, expected) in [(#"{"routes":[]}"#, "route_not_found"), ("{}", "route_not_found"),
-                                 ("<html>", "maps_unavailable")] {
-            transport.respond("computeRoutes", Data(json.utf8))
-            await #expect { try await routes(transport).transit(plain) } throws: { code($0) == expected }
+        #expect(retainedRequest != nil)
+        let deliver = try #require(methods.claimCompletion())
+        #expect(retainedRequest == nil)
+        token.cancel()
+        #expect(methods.claimCompletion() == nil)
+        deliver(nil, nil)
+        #expect(calls.withLock { $0 } == 1)
+    }
+
+    private func waitAsync(
+        _ semaphore: DispatchSemaphore, seconds: TimeInterval = 10
+    ) async -> DispatchTimeoutResult {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: semaphore.wait(timeout: .now() + seconds))
+            }
         }
     }
 
-    @Test("Live Google Routes round-trip", .enabled(
-        if: ProcessInfo.processInfo.environment["COBBLE_RUN_LIVE_MAPS_TRANSIT_SMOKE"] == "1"))
-    func liveSmoke() async throws {
-        let page = try await GoogleRoutesService().transit(
-            .init(origin: "40.7484,-73.9857", destination: "40.6782,-73.9442"))
-        #expect(page.extras.provider == "google_routes_v2" && page.results.first?.legs.isEmpty == false)
+    @Test(arguments: [false, true])
+    func nativeCancellationSuppressesReplyAndDispatchesOnce(cancelBeforeInstall: Bool) async throws {
+        let request = NativeRequestFixture()
+        let (token, methods) = try makeToken { _, _ in Issue.record("Delivered after cancellation") }
+        if cancelBeforeInstall { token.cancel() }
+        methods.installRequest(request)
+        token.cancel()
+        token.cancel()
+        #expect(methods.claimCompletion() == nil)
+        #expect(await waitAsync(request.began) == .success)
+        request.release.signal()
+        #expect(await waitAsync(request.ended) == .success)
+        #expect(request.cancellationCount.withLock { $0 } == 1)
+    }
+
+    @Test func cancellationClearsCapturedCompletionWithoutBlocking() async throws {
+        final class BlockingMarker: NSObject, @unchecked Sendable {
+            let began: DispatchSemaphore
+            let release: DispatchSemaphore
+            let finished: DispatchSemaphore
+            init(began: DispatchSemaphore, release: DispatchSemaphore, finished: DispatchSemaphore) {
+                self.began = began
+                self.release = release
+                self.finished = finished
+            }
+            deinit {
+                began.signal()
+                _ = release.wait(timeout: .now() + 10)
+                finished.signal()
+            }
+        }
+        let began = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        weak var captured: BlockingMarker?
+        let token: CGSCancelToken = try autoreleasepool {
+            let marker = BlockingMarker(began: began, release: release, finished: finished)
+            captured = marker
+            return try makeToken { _, _ in withExtendedLifetime(marker) {} }.0
+        }
+        #expect(captured != nil)
+        token.cancel()
+        #expect(await waitAsync(began) == .success)
+        release.signal()
+        #expect(await waitAsync(finished) == .success)
+        #expect(captured == nil)
+    }
+
+    @Test func invalidNativeRequestCompletesSynchronously() {
+        let errors = Mutex<[Int]>([])
+        let token = CGSBridge.requestTransit(
+            from: nil, originLocation: nil, to: nil, destinationLocation: nil, timepointKind: .none,
+            timepointDate: nil, prioritization: .default, avoidedModes: [], maxRouteCount: 1
+        ) { routes, error in
+            #expect(routes == nil)
+            errors.withLock { $0.append((error as NSError?)?.code ?? 0) }
+        }
+        token.cancel()
+        #expect(errors.withLock { $0.count == 1 && $0.first != 0 })
+    }
+
+    @Test func adapterIgnoresSecondCompletionAndPropagatesImmediateFailure() async throws {
+        let value: Int = try await CGeoServicesTransitAdapter.run { reply in
+            reply(.success(42))
+            reply(.failure(MapKitErrorTranslator.routeMissing))
+            return CGSCancelToken()
+        }
+        #expect(value == 42)
+        await #expect {
+            let _: Int = try await CGeoServicesTransitAdapter.run { reply in
+                reply(.failure(MapKitErrorTranslator.routeMissing))
+                return CGSCancelToken()
+            }
+        } throws: { ($0 as? SmithError)?.code == "route_not_found" }
+    }
+
+    @Test func timeoutCancelsInstalledTokenAndDiscardsLateReply() async throws {
+        typealias Reply = @Sendable (Result<Int, any Error>) -> Void
+        let token = ObservedCancelToken()
+        let callback = Mutex<Reply?>(nil)
+        await #expect {
+            let _: Int = try await CGeoServicesTransitAdapter.run(timeout: .milliseconds(300)) { reply in
+                callback.withLock { $0 = reply }
+                return token
+            }
+        } throws: { ($0 as? SmithError)?.code == "maps_timeout" && ($0 as? SmithError)?.retrySafe == true }
+        #expect(token.cancellations.withLock { $0 } == 1)
+        let late = try #require(callback.withLock { $0 })
+        late(.success(1))
+    }
+
+    @Test(arguments: [false, true])
+    func taskCancellationRacingTokenInstallation(cancelBeforeInstall: Bool) async {
+        let token = ObservedCancelToken()
+        let (ready, signal) = AsyncStream<Void>.makeStream()
+        let releaseSubmission = DispatchSemaphore(value: 0)
+        let task = Task<Int, any Error> {
+            defer { signal.finish() }
+            return try await CGeoServicesTransitAdapter.run { _ in
+                if cancelBeforeInstall {
+                    signal.finish()
+                    #expect(releaseSubmission.wait(timeout: .now() + 10) == .success)
+                } else {
+                    // The next main-actor turn begins only after submit returned and installed the token.
+                    Task { @MainActor in signal.finish() }
+                }
+                return token
+            }
+        }
+        for await _ in ready {}
+        task.cancel()
+        releaseSubmission.signal()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        // Installation runs synchronously in the submitting main-actor turn.
+        await MainActor.run {}
+        #expect(token.cancellations.withLock { $0 } == 1)
+    }
+
+    @Test func alreadyCancelledTaskSkipsSubmission() async {
+        let task = Task<Int, any Error> {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await CGeoServicesTransitAdapter.run { _ in
+                Issue.record("Submitted after cancellation")
+                return CGSCancelToken()
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
     }
 }

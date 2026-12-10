@@ -30,7 +30,6 @@ package struct SemanticIndexQueryService: Sendable {
     package func search(
         query: String,
         requestedDomains: [SearchDomainKind]? = nil,
-        requestedAccount: String? = nil,
         since: Int64? = nil,
         before: Int64? = nil,
         limit: Int = 25,
@@ -47,8 +46,8 @@ package struct SemanticIndexQueryService: Sendable {
             )
         }
         let slices = SemanticIndexScope.resolve(
-            requestedDomains: requestedDomains, defaultDomains: SearchDomainKind.allCases,
-            requestedAccount: requestedAccount
+            requestedDomains: requestedDomains,
+            defaultDomains: SearchDomainKind.allCases
         )
         let filter = SemanticIndexScope.sqlFilter(slices)
         guard try !indexedVectorSpaces(filter).isEmpty else { throw Self.notReady }
@@ -63,7 +62,7 @@ package struct SemanticIndexQueryService: Sendable {
         }
         let activeSpace = SemanticVectorSpace.id(modelRevision: batch.modelID)
         let scan = SemanticIndexVectorScan(
-            slices: requestedDomains == nil && requestedAccount == nil ? nil : slices,
+            slices: requestedDomains == nil ? nil : slices,
             space: activeSpace, since: since, before: before
         )
         let snapshot = try rankedCandidates(scan, filter: filter, query: query, queryVector: queryVector)
@@ -81,8 +80,10 @@ package struct SemanticIndexQueryService: Sendable {
 
     private static let notReady = SmithError(
         code: "search_index_not_ready",
-        message: "The Semantic Index holds nothing for the domains and accounts this search may read.",
-        exitCode: .runtimeOrUncertainFailure, remediation: "Run cobble search index sync.", retrySafe: true
+        message: "The Semantic Index holds nothing for the domains this search may read.",
+        exitCode: .runtimeOrUncertainFailure,
+        remediation: "Run cobble search index sync.",
+        retrySafe: true
     )
 
     private func topResults(

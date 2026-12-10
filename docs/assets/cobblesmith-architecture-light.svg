@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 690" width="1280" height="690" role="img" aria-labelledby="title desc">
 <title id="title">Cobblesmith Architecture Overview</title>
-<desc id="desc">Native Swift 6 architecture connecting seven macOS Apple apps through Cobblesmith.app Permission Host v2 and SmithCore into the cobble CLI and Shipped Skills.</desc>
+<desc id="desc">Native Swift 6 architecture connecting six macOS Apple apps through Cobblesmith.app Permission Host v2 and SmithCore into the cobble CLI and Shipped Skills.</desc>
 <defs>
   <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.15" fill="#E4DDD3" /></pattern>
   <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="118%"><feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#000000" flood-opacity="0.05" /></filter>
@@ -11,12 +11,12 @@
 <g transform="translate(43.0,28.0) scale(0.8333)" fill="none" stroke="#2E7D5B" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7c2.8-1.2 6.2.4 6.2 4.8 0 4.3-2.5 8.2-4.6 8.2-1 0-1.3-.6-1.6-.6s-.6.6-1.6.6c-2.1 0-4.6-3.9-4.6-8.2C5.8 7.4 9.2 5.8 12 7z"/><path d="M12 6.8c.2-1.8 1.4-3.3 3-3.8"/></g>
 <text x="80" y="45" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" font-weight="700" letter-spacing="-0.4" fill="#2A2538">Cobblesmith</text>
 <text x="230" y="45" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#5E5870">Native Swift 6 Mac Access for AI Agents &amp; Terminals</text>
-<text x="36" y="70" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#7D768E">One signed Permission Host, zero-dependency SmithCore, and one 6-letter CLI (cobble) across seven native Apple apps.</text>
+<text x="36" y="70" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#7D768E">One signed Permission Host, zero-dependency SmithCore, and one 6-letter CLI (cobble) across six native Apple apps.</text>
 <rect x="972" y="24" width="272" height="34" rx="17" fill="#FFFFFF" stroke="#DDD5C9" stroke-width="1.2" />
 <circle cx="990" cy="41" r="4.5" fill="#2E7D5B" />
 <text x="1003" y="45" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="600" fill="#2A2538">macOS 27 · 100% local · SIP on</text>
 <line x1="36" y1="86" x2="1244" y2="86" stroke="#DDD5C9" stroke-width="1" />
-<text x="36" y="112" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" letter-spacing="1.1" fill="#7D768E">1 · ON YOUR MAC (7 APPLE DOMAINS)</text>
+<text x="36" y="112" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" letter-spacing="1.1" fill="#7D768E">1 · ON YOUR MAC (6 APPLE DOMAINS)</text>
 <text x="338" y="112" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" letter-spacing="1.1" fill="#7D768E">2 · INSIDE COBBLESMITH (HOST · MODULES · ENGINE)</text>
 <text x="932" y="112" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" letter-spacing="1.1" fill="#7D768E">3 · VERIFIED OUTPUT (CLI &amp; SKILLS)</text>
 <rect x="36" y="128" width="258" height="61" rx="12" fill="#FFFFFF" stroke="#DDD5C9" stroke-width="1.2" filter="url(#cardShadow)" />
@@ -25,35 +25,30 @@
 <text x="94" y="155" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">Messages</text>
 <text x="94" y="174" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.2" fill="#5E5870">SQLite WAL + safe warm send</text>
 <rect x="36" y="199" width="258" height="61" rx="12" fill="#FFFFFF" stroke="#DDD5C9" stroke-width="1.2" filter="url(#cardShadow)" />
-<rect x="47" y="211" width="37" height="37" rx="9" fill="#E7F1F5" stroke="#286983" stroke-opacity="0.32" stroke-width="1" />
-<g transform="translate(56.5,220.5) scale(0.7500)" fill="none" stroke="#286983" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><path d="M3.5 6l8.5 6.5L20.5 6"/></g>
-<text x="94" y="226" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">Mail</text>
-<text x="94" y="245" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.2" fill="#5E5870">Envelope Index + .emlx + MIME</text>
+<rect x="47" y="211" width="37" height="37" rx="9" fill="#EFEAF7" stroke="#6B5694" stroke-opacity="0.32" stroke-width="1" />
+<g transform="translate(56.5,220.5) scale(0.7500)" fill="none" stroke="#6B5694" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M16 2.5v4M8 2.5v4M3 10h18"/><circle cx="8.5" cy="14.5" r="1" fill="#6B5694" stroke="none"/><circle cx="12" cy="14.5" r="1" fill="#6B5694" stroke="none"/><circle cx="15.5" cy="14.5" r="1" fill="#6B5694" stroke="none"/></g>
+<text x="94" y="226" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">Calendar</text>
+<text x="94" y="245" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.2" fill="#5E5870">EventKit + Occurrences</text>
 <rect x="36" y="270" width="258" height="61" rx="12" fill="#FFFFFF" stroke="#DDD5C9" stroke-width="1.2" filter="url(#cardShadow)" />
 <rect x="47" y="282" width="37" height="37" rx="9" fill="#EFEAF7" stroke="#6B5694" stroke-opacity="0.32" stroke-width="1" />
-<g transform="translate(56.5,291.5) scale(0.7500)" fill="none" stroke="#6B5694" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M16 2.5v4M8 2.5v4M3 10h18"/><circle cx="8.5" cy="14.5" r="1" fill="#6B5694" stroke="none"/><circle cx="12" cy="14.5" r="1" fill="#6B5694" stroke="none"/><circle cx="15.5" cy="14.5" r="1" fill="#6B5694" stroke="none"/></g>
-<text x="94" y="297" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">Calendar</text>
-<text x="94" y="316" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.2" fill="#5E5870">EventKit + Occurrences</text>
+<g transform="translate(56.5,291.5) scale(0.7500)" fill="none" stroke="#6B5694" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.2l2.3 2.3 4.8-5"/></g>
+<text x="94" y="297" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">Reminders</text>
+<text x="94" y="316" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.2" fill="#5E5870">SQLite + ReminderKit</text>
 <rect x="36" y="341" width="258" height="61" rx="12" fill="#FFFFFF" stroke="#DDD5C9" stroke-width="1.2" filter="url(#cardShadow)" />
-<rect x="47" y="353" width="37" height="37" rx="9" fill="#EFEAF7" stroke="#6B5694" stroke-opacity="0.32" stroke-width="1" />
-<g transform="translate(56.5,362.5) scale(0.7500)" fill="none" stroke="#6B5694" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.2l2.3 2.3 4.8-5"/></g>
-<text x="94" y="368" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">Reminders</text>
-<text x="94" y="387" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.2" fill="#5E5870">SQLite + ReminderKit</text>
+<rect x="47" y="353" width="37" height="37" rx="9" fill="#FBF2E1" stroke="#B87822" stroke-opacity="0.32" stroke-width="1" />
+<g transform="translate(56.5,362.5) scale(0.7500)" fill="none" stroke="#B87822" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.6"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></g>
+<text x="94" y="368" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">Contacts</text>
+<text x="94" y="387" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.2" fill="#5E5870">CNContactStore + Handles</text>
 <rect x="36" y="412" width="258" height="61" rx="12" fill="#FFFFFF" stroke="#DDD5C9" stroke-width="1.2" filter="url(#cardShadow)" />
 <rect x="47" y="424" width="37" height="37" rx="9" fill="#FBF2E1" stroke="#B87822" stroke-opacity="0.32" stroke-width="1" />
-<g transform="translate(56.5,433.5) scale(0.7500)" fill="none" stroke="#B87822" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.6"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></g>
-<text x="94" y="439" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">Contacts</text>
-<text x="94" y="458" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.2" fill="#5E5870">CNContactStore + Handles</text>
+<g transform="translate(56.5,433.5) scale(0.7500)" fill="none" stroke="#B87822" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.2" r="1.5"/><path d="M21 15.5l-4.5-4.5-6 6-2.5-2.5L3 19"/></g>
+<text x="94" y="439" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">Photos</text>
+<text x="94" y="458" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.2" fill="#5E5870">Photos.sqlite + PhotoKit</text>
 <rect x="36" y="483" width="258" height="61" rx="12" fill="#FFFFFF" stroke="#DDD5C9" stroke-width="1.2" filter="url(#cardShadow)" />
-<rect x="47" y="495" width="37" height="37" rx="9" fill="#FBF2E1" stroke="#B87822" stroke-opacity="0.32" stroke-width="1" />
-<g transform="translate(56.5,504.5) scale(0.7500)" fill="none" stroke="#B87822" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.2" r="1.5"/><path d="M21 15.5l-4.5-4.5-6 6-2.5-2.5L3 19"/></g>
-<text x="94" y="510" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">Photos</text>
-<text x="94" y="529" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.2" fill="#5E5870">Photos.sqlite + PhotoKit</text>
-<rect x="36" y="554" width="258" height="61" rx="12" fill="#FFFFFF" stroke="#DDD5C9" stroke-width="1.2" filter="url(#cardShadow)" />
-<rect x="47" y="566" width="37" height="37" rx="9" fill="#E4F4EB" stroke="#2E7D5B" stroke-opacity="0.32" stroke-width="1" />
-<g transform="translate(56.5,575.5) scale(0.7500)" fill="none" stroke="#2E7D5B" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v0M8 8.5v7M12 5v14M16 8.5v7M20 12v0"/></g>
-<text x="94" y="581" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">Voice Memos</text>
-<text x="94" y="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.2" fill="#5E5870">Local audio + on-device ASR</text>
+<rect x="47" y="495" width="37" height="37" rx="9" fill="#E4F4EB" stroke="#2E7D5B" stroke-opacity="0.32" stroke-width="1" />
+<g transform="translate(56.5,504.5) scale(0.7500)" fill="none" stroke="#2E7D5B" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v0M8 8.5v7M12 5v14M16 8.5v7M20 12v0"/></g>
+<text x="94" y="510" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">Voice Memos</text>
+<text x="94" y="529" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.2" fill="#5E5870">Local audio + on-device ASR</text>
 <rect x="338" y="128" width="548" height="160" rx="14" fill="#FBF4F3" stroke="#E4B8BE" stroke-width="1.4" filter="url(#cardShadow)" />
 <rect x="354" y="142" width="89" height="21" rx="10.5" fill="#F8E8EC" /><text x="398.5" y="156.1" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, monospace" font-size="10.5" font-weight="600" fill="#B4637A">SIGNED HOST</text>
 <g transform="translate(451.0,143.5) scale(0.7500)" fill="none" stroke="#B4637A" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5l7.5 3v6c0 4.8-3.2 8.7-7.5 10-4.3-1.3-7.5-5.2-7.5-10v-6l7.5-3z"/><path d="M9.2 12.2l2 2 3.8-4"/></g>
@@ -78,12 +73,10 @@
 <text x="354" y="355" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="12" fill="#5E5870">Each domain stays isolated so callers only link the Apple frameworks they actually use.</text>
 <rect x="354" y="368" width="125" height="28" rx="8" fill="#FFFFFF" stroke="#B9CDE2" stroke-width="1.1" />
 <text x="416.5" y="386" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.2" font-weight="600" fill="#286983">CobbleMessages</text>
-<rect x="487" y="368" width="96" height="28" rx="8" fill="#FFFFFF" stroke="#B9CDE2" stroke-width="1.1" />
-<text x="535.0" y="386" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.2" font-weight="600" fill="#286983">CobbleMail</text>
-<rect x="591" y="368" width="125" height="28" rx="8" fill="#FFFFFF" stroke="#B9CDE2" stroke-width="1.1" />
-<text x="653.5" y="386" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.2" font-weight="600" fill="#286983">CobbleCalendar</text>
-<rect x="724" y="368" width="133" height="28" rx="8" fill="#FFFFFF" stroke="#B9CDE2" stroke-width="1.1" />
-<text x="790.5" y="386" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.2" font-weight="600" fill="#286983">CobbleReminders</text>
+<rect x="487" y="368" width="125" height="28" rx="8" fill="#FFFFFF" stroke="#B9CDE2" stroke-width="1.1" />
+<text x="549.5" y="386" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.2" font-weight="600" fill="#286983">CobbleCalendar</text>
+<rect x="620" y="368" width="133" height="28" rx="8" fill="#FFFFFF" stroke="#B9CDE2" stroke-width="1.1" />
+<text x="686.5" y="386" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.2" font-weight="600" fill="#286983">CobbleReminders</text>
 <rect x="354" y="403" width="125" height="28" rx="8" fill="#FFFFFF" stroke="#B9CDE2" stroke-width="1.1" />
 <text x="416.5" y="421" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.2" font-weight="600" fill="#286983">CobbleContacts</text>
 <rect x="487" y="403" width="110" height="28" rx="8" fill="#FFFFFF" stroke="#B9CDE2" stroke-width="1.1" />
@@ -115,7 +108,7 @@
 <rect x="948" y="142" width="70" height="21" rx="10.5" fill="#E7F1F5" /><text x="983.0" y="156.1" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, monospace" font-size="10.5" font-weight="600" fill="#286983">FAST CLI</text>
 <g transform="translate(1025.0,143.5) scale(0.7083)" fill="none" stroke="#286983" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 17l6-5-6-5"/><path d="M12.5 17h7"/></g>
 <text x="1047" y="157" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="14" font-weight="700" fill="#2A2538">cobble CLI &amp; JSON</text>
-<text x="948" y="186" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.8" fill="#5E5870">• 6-letter verb: cobble mail, messages, doctor</text>
+<text x="948" y="186" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.8" fill="#5E5870">• Commands include cobble messages and doctor</text>
 <text x="948" y="207" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.8" fill="#5E5870">• Compact {meta, results} JSON by default</text>
 <text x="948" y="228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.8" fill="#5E5870">• --view summary | full output budgets</text>
 <text x="948" y="249" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, sans-serif" font-size="11.8" fill="#5E5870">• Never spawns OS popups on passive reads</text>

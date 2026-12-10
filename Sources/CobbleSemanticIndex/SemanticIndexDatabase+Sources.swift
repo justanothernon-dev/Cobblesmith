@@ -3,11 +3,23 @@ import SmithMLContract
 import SmithSQLite
 
 extension SemanticIndexDatabase {
+    /// Deletes retired `mail` and `contacts` rows and their `synced_at` keys in one transaction. Vectors cascade
+    /// through the foreign key, and a schema-v4 delete trigger clears lexical postings in the same statement. The
+    /// explicit deny-list leaves rows of domains this build does not know (such as a future `notes`) untouched.
+    func pruneRetiredDomains() throws {
+        try transaction {
+            try run("DELETE FROM index_items WHERE domain IN ('mail', 'contacts')")
+            try run(
+                "DELETE FROM index_meta WHERE key IN ('synced_at:mail', 'synced_at:contacts') "
+                    + "OR key GLOB 'synced_at:mail:*' OR key GLOB 'synced_at:contacts:*'"
+            )
+        }
+    }
+
     /// Passive lookup of `source_id -> MAX(updated_at)` for records that already have text vectors in the active
-    /// vector space. Explicit Mail and Voice Memos sync retries unchanged records with incomplete text.
+    /// vector space. Explicit Voice Memos and Photos sync retries unchanged records with incomplete text.
     public static func readIndexedTextTimestamps(
         domain: SearchDomainKind,
-        account: String? = nil,
         at url: URL = defaultURL(),
         includingIncomplete: Bool = false
     ) throws -> [String: Int64] {
@@ -26,7 +38,7 @@ extension SemanticIndexDatabase {
                 ) { $0.string(at: 0) }.first ?? nil
                 guard let space, !space.isEmpty else { return [:] }
                 let slice = SemanticIndexScope.sqlFilter([
-                    SemanticIndexScopeSlice(domain: domain, accounts: account.map { [$0] })
+                    SemanticIndexScopeSlice(domain: domain)
                 ])
                 var result: [String: Int64] = [:]
                 _ = try connection.query(

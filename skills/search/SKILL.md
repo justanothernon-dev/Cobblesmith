@@ -1,11 +1,10 @@
 ---
 name: search
 description: >-
-  Searches across Apple Mail Emails, Messages Conversations, Voice Memos, Photos
-  Media Assets, Calendar Events, Reminders, and Contacts Contact Cards by
-  meaning and exact words with cobble search, manages the zero-plaintext
-  Semantic Index (cobble search index), and classifies text or images on-device
-  with cobble classify.
+  Searches across Messages Conversations, Voice Memos, Photos Media Assets,
+  Calendar Events, and Reminders by meaning and exact words with cobble search,
+  manages the zero-plaintext Semantic Index (cobble search index), and
+  classifies text or images on-device with cobble classify.
   Use when a lookup spans multiple Apple apps, searches by meaning,
   or runs structured yes/no, choice, or rubric classification
   on-device. Not for exact single-domain operator searches or writing to Apple
@@ -19,16 +18,16 @@ Use `cobble search --help`, `cobble search index --help`, and `cobble classify -
 ## Cross-domain search (`cobble search`)
 
 - **Initialize once, then search directly.** An uninitialized **Semantic Index** returns `search_index_not_ready` (`retrySafe: true`) rather than starting a multi-minute initial backfill unasked: run `cobble search index sync` once first. After initialization, `cobble search` automatically runs a fast incremental delta sync across already-synced domains whenever a searched domain is older than `ml.searchAutoSyncAfterMinutes` (default `15` minutes in `~/.config/cobble/config.json`). Pass `--no-sync` to query the existing index without syncing.
-- **Retry incomplete text on demand.** Run `cobble search index sync --domain mail,memos` to retry incomplete bodies or transcripts for unchanged records. Automatic catch-up uses the existing index entries for those records.
+- **Retry incomplete text on demand.** Run `cobble search index sync --domain memos` to retry incomplete Voice Memo transcripts for unchanged records; automatic catch-up reuses existing index entries for those Memos. Photos reads refresh labels on each sync.
 - **Include exact words in the query.** Schema v4 ranks by meaning and boosts slices containing all query words via Keychain-keyed contentless FTS5. JSON `score` is still cosine similarity. If the exact-word key is unavailable, v4 search warns and ranks by meaning alone. For `search_index_key_locked`, unlock the login Keychain and retry sync. For `search_index_key_mismatch` or a v3 upgrade, run `cobble search index rebuild` with the Keychain unlocked. Add `--include-media` when rebuilding audio and image coverage.
-- **All seven domains by default.** `cobble search` and `cobble search index sync` cover `mail`, `messages`, `memos`, `photos`, `calendar`, `reminders`, and `contacts` (narrow with `--domain <csv>` and `--account <alias>`). During a default sync with no `--domain`, domains lacking macOS privacy permission or configuration are skipped with a warning in `warning`; an explicit `--domain` fails closed with the permission error.
+- **All five domains by default.** `cobble search` and `cobble search index sync` cover `messages`, `memos`, `photos`, `calendar`, and `reminders` (narrow with `--domain <csv>`). During a default sync with no `--domain`, domains lacking macOS privacy permission or configuration are skipped with a warning in `warning`; an explicit `--domain` fails closed with the permission error.
 - **Excluded Conversations.** Self-chats are never indexed. Agent threads and other numbers the owner uses go in `ml.searchExcludeConversations` in `~/.config/cobble/config.json` (a Conversation ID, or the Handle of a one-to-one Conversation); the next sync removes them from the index.
-- **How records are sliced and read back live.** The **Semantic Index** (`~/.local/state/cobble/semantic-index.sqlite`, `0600`, excluded from backups) holds zero **Email**, **Message**, transcript, or caption text. Every result is hydrated live through the `Cobblesmith.app` **Permission Host**, and deleted items are removed automatically when readback reports them gone:
+- **How records are sliced and read back live.** The **Semantic Index** (`~/.local/state/cobble/semantic-index.sqlite`, `0600`, excluded from backups) holds zero **Message**, transcript, or caption text. Every result is hydrated live through the `Cobblesmith.app` **Permission Host**, and deleted items are removed automatically when readback reports them gone:
   - `messages`: backfills full **Conversation** history in 3-hour / ~900-character **Turn** slices (`cursor:messages` keeps later syncs incremental). A match carries `spanStart` and `spanEnd` and hydrates the matching **Turns** from that time window rather than only the newest lines.
-  - `mail`: slices downloaded local `.emlx` **Email** bodies and deduplicates multiple slices per **Email** at the best-ranked slice.
   - `memos`: indexes Apple's embedded transcript when available, otherwise transcribes unindexed local recordings in memory with Parakeet Ultra (`--inline`, leaving no transcript cache file on disk).
   - `photos`: indexes title, caption, keywords, named **Persons**, **Albums**, places, and Apple Photos' scene, document-type, and Live Text OCR categories (`--include-media` on `index sync` or `rebuild` adds GPU pixel and raw-audio vectors for uncaptioned media).
-  - `calendar`, `reminders`, `contacts`: index **Events** (5 years back to 2 years ahead), **Reminders** (open and completed, with notes, tags, and **Subtasks**), and **Contact Cards** (display names, nicknames, organizations, and **Handles**).
+  - `calendar`, `reminders`: index **Events** (5 years back to 2 years ahead) and **Reminders** (open and completed, with notes, tags, and **Subtasks**).
+- **Contact Cards are not indexed.** Look up people by name, **Handle**, or organization with `cobble contacts find` (see the [contacts skill](../contacts/SKILL.md)).
 
 ```bash
 cobble search index sync

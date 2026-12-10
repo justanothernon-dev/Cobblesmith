@@ -2,15 +2,15 @@ import SmithTestSupport
 import Foundation
 import SmithCore
 import SmithIdentity
-import CobbleMessages
+@testable import CobbleMessages
 import Testing
 
 @Suite("Messages Unread, Recent, and Owe Behavior Acceptance")
 struct MessagesCoreReadsAcceptanceTests {
     private static let fixedNow = ISO8601DateFormatter().date(from: "2026-11-29T12:00:00Z") ?? Date()
 
-    @Test("unread returns longer of 15 or 5d active, honors reactionOnly and markedUnread, and groups 2 turns")
-    func unreadWindowReactionOnlyMarkedUnreadAndTurnGrouping() async throws {
+    @Test("unread defaults to 15, includes older Conversations and preserves marked-unread Turns")
+    func unreadPagingMarkedUnreadAndTurnGrouping() async throws {
         let now = Self.fixedNow
         let contactStore = FixtureContactStore(status: .granted, cards: [
             ContactCard(id: "c-1", displayName: "Alex Rivera", phoneHandles: ["+14155550101"])
@@ -23,31 +23,25 @@ struct MessagesCoreReadsAcceptanceTests {
 
         let defaultOut = try await service.unread(MessagesReadOptions(view: .full))
         #expect(defaultOut.resolvedExitCode == .success)
-        #expect(defaultOut.results.count == 18)
+        #expect(defaultOut.results.count == 15)
         let alex = defaultOut.results[0].participants?.first(where: { $0.handle == "+14155550101" })
         #expect(alex?.name == "Alex Rivera")
         #expect(defaultOut.results[0].turns.count == 2)
         #expect(defaultOut.results[0].turns[0].messages.count == 2)
-        #expect(defaultOut.results[0].reactionOnly == true)
         #expect(defaultOut.results[1].markedUnread == true)
-
-        let skipReactOut = try await service.unread(MessagesReadOptions(skipReactionOnly: true))
-        let skipIDs = Set(skipReactOut.results.map(\.id))
-        #expect(!skipIDs.contains("iMessage;-;+14155550101"))
-        #expect(skipIDs.contains("iMessage;-;+14155550102"))
 
         let noGroupsOut = try await service.unread(MessagesReadOptions(noGroups: true))
         #expect(!noGroupsOut.results.contains(where: { $0.type == "group" }))
 
-        let allOut = try await service.unread(MessagesReadOptions(all: true))
-        #expect(allOut.results.count == 20)
+        let cursor = try #require(defaultOut.outcome.nextCursor)
+        let allOut = try await service.unread(MessagesReadOptions(cursor: cursor))
+        #expect(allOut.results.count == 5)
         let oldChat = allOut.results.first(where: { $0.id == "iMessage;-;+14155550201" })
-        #expect(oldChat?.windowEmpty == true)
-        #expect(oldChat?.turns.isEmpty == true)
+        #expect(oldChat?.turns.isEmpty == false)
     }
 
-    @Test("recent honors time windows and owe excludes reactions as last speaker and automated senders")
-    func recentTimeWindowsAndOweSpeakerAutomatedRules() async throws {
+    @Test("recent honors time windows and owe ignores Reaction actions when determining the last speaker")
+    func recentTimeWindowsAndOweSpeakerRules() async throws {
         let now = Self.fixedNow
         let humanChat = "iMessage;-;+14155550301"
         let service = MessagesReadService(
@@ -58,31 +52,30 @@ struct MessagesCoreReadsAcceptanceTests {
 
         let recentWindow = try await service.recent(MessagesReadOptions(since: "20m"))
         #expect(recentWindow.results.count == 4)
-        let allAutomated = recentWindow.results.allSatisfy { $0.automated == true }
-        #expect(allAutomated)
-
-        let oweDefault = try await service.owe(MessagesReadOptions())
-        #expect(oweDefault.results.map(\.id) == [humanChat])
-        #expect(oweDefault.extras.automatedHidden == 4)
-
-        let oweAll = try await service.owe(MessagesReadOptions(includeAutomated: true))
-        #expect(oweAll.results.count == 5)
+        let owed = try await service.owe()
+        #expect(owed.results.count == 5)
+        let human = try #require(owed.results.first { $0.id == humanChat })
+        #expect(human.latestMessageId == human.turns.last?.messages.last?.id)
+        #expect(human.latestMessageId != nil)
     }
 
-    @Test("Reactions map tapback keys to Unicode emoji and attachments resolve local path or loading: true")
+    @Test("Reactions preserve classic keys and custom emoji and attachments resolve local path or loading: true")
     func unicodeReactionsAndAttachmentsContract() async throws {
         let now = Self.fixedNow
+        let png = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: png) }
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: png)
         let service = MessagesReadService(
-            engine: MessagesReadsTestFixtures.makeRichMediaFixture(now: now),
+            engine: MessagesReadsTestFixtures.makeRichMediaFixture(now: now, png: png),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
             now: { now }
         )
         let output = try await service.recent(MessagesReadOptions(view: .full))
         let rendered = try #require(output.results.first?.turns.first?.messages.first)
 
-        #expect(rendered.reactions?.map(\.emoji) == ["❤️", "👍", "👎", "😂", "‼️", "❓", "🔥"])
+        #expect(rendered.reactions?.map(\.emoji) == ["heart", "like", "dislike", "laugh", "emphasize", "question", "🔥"])
         #expect(rendered.attachments?.count == 2)
-        #expect(rendered.attachments?[0].path == "/tmp/example-photo.png")
+        #expect(rendered.attachments?[0].path == png.path)
         #expect(rendered.attachments?[0].loading == nil)
         #expect(rendered.attachments?[1].path == nil)
         #expect(rendered.attachments?[1].loading == true)
@@ -167,7 +160,6 @@ private enum MessagesReadsTestFixtures {
                 isUnread: true,
                 unreadCount: 1,
                 isMarkedUnread: index == 2,
-                lastActivityIsReactionOnly: index == 1 || index == 2,
                 participants: [
                     EngineParticipantSnapshot(handle: handle),
                     EngineParticipantSnapshot(handle: "+14155550199", isSelf: true)
@@ -256,7 +248,6 @@ private enum MessagesReadsTestFixtures {
             let stamp = now.addingTimeInterval(seed.delta)
             conversations.append(EngineConversationSnapshot(
                 id: seed.id, rowId: seed.rowId, timestamp: stamp,
-                lastActivityIsReactionOnly: seed.hasReaction,
                 participants: [
                     EngineParticipantSnapshot(handle: seed.handle),
                     EngineParticipantSnapshot(handle: "+14155550199", isSelf: true)
@@ -276,16 +267,16 @@ private enum MessagesReadsTestFixtures {
         return FixtureMessagesReadEngine(conversations: conversations, messagesByConversation: messagesByChat)
     }
 
-    static func makeRichMediaFixture(now: Date) -> FixtureMessagesReadEngine {
+    static func makeRichMediaFixture(now: Date, png: URL) -> FixtureMessagesReadEngine {
         let chatID = "iMessage;-;+14155550401"
         let msg = EngineMessageSnapshot(
             id: "msg-rich", rowId: 500, threadId: chatID, timestamp: now,
             senderHandle: "+14155550401", isFromMe: false, text: "Check these",
             attachments: [
-                EngineAttachmentSnapshot(id: "att-png", type: "img", srcURL: "asset://imessage/png",
+                EngineAttachmentSnapshot(id: "att-png", type: "img", srcURL: png.absoluteString,
                                          mimeType: "image/png"),
                 EngineAttachmentSnapshot(id: "att-icloud", type: "img", srcURL: "asset://imessage/cloud",
-                                         mimeType: "image/heic")
+                                         mimeType: "image/heic", isLoading: true)
             ],
             reactions: [
                 EngineReactionSnapshot(reactionKey: "heart", participantHandle: "+14155550199"),
@@ -306,11 +297,7 @@ private enum MessagesReadsTestFixtures {
         )
         return FixtureMessagesReadEngine(
             conversations: [conv],
-            messagesByConversation: [chatID: [msg]],
-            attachmentResolutions: [
-                "att-png": AttachmentPathResolution(path: "/tmp/example-photo.png", loading: false),
-                "att-icloud": AttachmentPathResolution(path: nil, loading: true)
-            ]
+            messagesByConversation: [chatID: [msg]]
         )
     }
 
@@ -359,5 +346,38 @@ private enum MessagesReadsTestFixtures {
                 ? [brokenChat: ConversationInlineError(code: "decode_failed", message: "Corrupted")]
                 : [:]
         )
+    }
+}
+
+extension MessagesCoreReadsAcceptanceTests {
+    @Test("A one-Message Turn preview preserves latestMessageId and resumes at the omitted Turn")
+    func latestMessageIdAndContinuationForOneMessagePreview() async throws {
+        let chat = "iMessage;-;peer@example.invalid"
+        let now = Self.fixedNow
+        let earlier = EngineMessageSnapshot(
+            id: "question", rowId: 1, threadId: chat, timestamp: now,
+            senderHandle: "peer@example.invalid", isFromMe: false, text: "Question"
+        )
+        let latest = EngineMessageSnapshot(
+            id: "answer", rowId: 2, threadId: chat, timestamp: now,
+            senderHandle: "self@example.invalid", isFromMe: true, text: "Answer"
+        )
+        let service = MessagesReadService(
+            engine: FixtureMessagesReadEngine(
+                conversations: [.init(id: chat, rowId: 1, timestamp: now)],
+                messagesByConversation: [chat: [latest, earlier]]
+            ),
+            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
+        )
+        let recent = try await service.recent(.init(maxTurnMessages: 1))
+        let item = try #require(recent.results.first)
+        #expect(item.latestMessageId == "answer" && item.turns.last?.messages.last?.id == "answer")
+        #expect(item.truncated == true)
+        let cursor = try #require(item.olderCursor)
+        let thread = try await service.thread(.init(target: chat, maxTurnMessages: 1))
+        #expect(thread.outcome.nextCursor == cursor)
+        let older = try await service.thread(.init(target: chat, maxTurnMessages: 1, cursor: cursor))
+        #expect(older.results.first?.latestMessageId == "question")
+        #expect(older.outcome.nextCursor == nil)
     }
 }

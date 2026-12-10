@@ -25,15 +25,15 @@ An agent skill that this repository distributes with `cobble`, kept in `skills/`
 _Avoid_: Project skill, bundled skill
 
 **Write Receipt**:
-The structured evidence returned for each item in a `cobble` write, reporting whether the change was proven, left as an **Uncertain Write**, previewed, or skipped.
+The structured evidence returned for each item in a cobble write, reporting the resulting record, pre-delete snapshot, previewed outcome (for write verbs that still support previews), or whether a change was left as an **Uncertain Write** or skipped.
 _Avoid_: Confirmation, ack
 
 **Uncertain Write**:
-A write that reached an Apple app or system store whose final state could not be proven cleanly (such as an unverified readback, a partially applied write, a reply attached to the wrong **Thread Root**, or an **Email** left in Outbox or filed under the wrong **Mail Account**), which must be inspected before retrying.
+A write that reached an Apple app or system store whose final state could not be proven cleanly (such as an unverified readback, a partially applied write, or a reply attached to the wrong **Thread Root**), which must be inspected before retrying.
 _Avoid_: Failed send, retryable error
 
 **Handle**:
-A raw phone number or email address used to address a person in Apple Messages, Apple Mail, Phone, or FaceTime before **Contact Resolution**.
+A raw phone number or email address used to address a person in Apple Messages, Phone, or FaceTime before **Contact Resolution**.
 _Avoid_: Address, raw sender
 
 ## Messages
@@ -132,40 +132,6 @@ _Avoid_: Checklist item (for a Reminders Subtask; see Notes Checklist Item), ste
 An advance-notice offset anchored to a **Reminder**'s due date in Apple Reminders, distinct from standalone time or location alarms.
 _Avoid_: Pre-alarm, snooze, lead time
 
-## Mail
-
-**Mail Account**:
-An account configured in Apple Mail (such as iCloud, Google, Exchange, or IMAP) that owns **Mailboxes** and sends **Emails** under its own identity.
-_Avoid_: Profile, provider, inbox, Calendar Source
-
-**Mailbox**:
-A named container of **Emails** inside a **Mail Account** or stored locally on the Mac, including Inbox, Drafts, Sent, Archive, Trash, Outbox, and server-synced label containers.
-_Avoid_: Folder, label, list, Album
-
-**Email**:
-A single sent or received item in a **Mailbox**, carrying headers, an optional locally downloaded body, and optional attachments.
-_Avoid_: Message, mail, item, row
-
-**Email Thread**:
-A group of **Emails** linked into one conversation by Apple Mail, which may span multiple **Mailboxes**.
-_Avoid_: Conversation, Thread Root, chain
-
-**Draft**:
-An unsent **Email** stored in a **Mail Account**'s Drafts **Mailbox** that leaves the Mac only when explicitly sent.
-_Avoid_: Preview, unsent message, pending send
-
-**Message-ID**:
-The globally unique RFC header value that identifies one **Email** across servers and **Mailboxes**, used to link replies and verify sent **Emails**.
-_Avoid_: Message id, GUID, row ID
-
-**Sender**:
-The **Handle** an **Email** is sent from.
-_Avoid_: From address, raw sender, author
-
-**Recipient**:
-A **Handle** an **Email** is addressed to in its To, Cc, or Bcc fields.
-_Avoid_: Address, participant, contact
-
 ## Phone
 
 **Call**:
@@ -177,7 +143,7 @@ A carrier voicemail or FaceTime audio or video message synced to the Mac (`ZSTOR
 _Avoid_: Voice message, visual voicemail, voice memo
 
 **Voicemail Mailbox**:
-The Phone app bucket holding a **Voicemail** (`inbox`, `blocked`, or `deleted`), distinct from an Apple Mail **Mailbox**.
+The Phone app bucket holding a **Voicemail** (`inbox`, `blocked`, or `deleted`).
 _Avoid_: Folder, voicemail box
 
 **Embedded Transcript**:
@@ -191,7 +157,7 @@ The opt-in Mach XPC service in `cobble-ml` that macOS starts on demand for warm 
 _Avoid_: **Permission Host**, model server, daemon, embedding server
 
 **Semantic Index**:
-The local store of vectors and keyed word matches for meaning and exact-word search across Apple apps, with zero plaintext source content. Search fetches readable results live through the **Permission Host**.
+The local store of vectors, canonical keys, and keyed word matches for meaning and exact-word search across five Apple domains (`messages`, `memos`, `photos`, `calendar`, and `reminders`), with zero plaintext source content. Readable results are fetched live through the **Permission Host**. `cobble search --rerank` can reorder them by a local model's `rerankScore`, which is never stored.
 _Avoid_: Vector database, search cache, body index, embeddings store
 
 **Label Score**:
@@ -202,11 +168,11 @@ _Avoid_: Tag, classification, keyword, confidence
 
 **Notes Account**:
 A backing Apple Notes store (such as iCloud or local "On My Mac") that owns **Notes Folders** and **Notes**, addressed by its stable identifier or an optional configured alias.
-_Avoid_: Mail Account, Calendar Source, profile
+_Avoid_: Calendar Source, profile
 
 **Notes Folder**:
 A named container inside a **Notes Account** that owns **Notes**, including system folders such as the default Notes folder and Recently Deleted.
-_Avoid_: Mailbox, Album, Reminder List, directory
+_Avoid_: Album, Reminder List, directory
 
 **Smart Folder**:
 A saved tag or filter query in Apple Notes that surfaces matching **Notes** without owning them.
@@ -238,7 +204,7 @@ _Avoid_: Subtask, Reminder, todo
 
 **Note Attachment**:
 A table, media file, scanned document, or drawing embedded in a **Note**.
-_Avoid_: Media Asset, file, Email attachment
+_Avoid_: Media Asset, file
 
 ## Maps & Transit
 
@@ -255,12 +221,16 @@ A calculated walking, driving, or cycling itinerary between an explicit `--origi
 _Avoid_: Path, trip, route
 
 **Transit Itinerary**:
-A door-to-door public transit journey combining walking steps and scheduled transit legs (line, headsign, departure and arrival stops, times, and stop count), computed by opt-in Google Routes API v2.
+A door-to-door public transit journey combining walking and transit legs (vehicle mode, line, headsign, departure and arrival stops, times, stop count, and optional fare text) returned by Apple Maps through CGeoServices.
 _Avoid_: Transit path, schedule
 
-**Transit Feed**:
-A keyless NYC MTA General Transit Feed Specification Realtime (GTFS-RT) protobuf feed (`api-endpoint.mta.info`) carrying live Subway, LIRR, or Metro-North arrivals or service alerts, resolved against cached static GTFS stop and station-complex data.
-_Avoid_: Subway API, live stream, timetable
+**Departure Board**:
+The live upcoming departures, served lines, systems, and active **Transit Incidents** for one transit station returned by Apple Maps through CGeoServices.
+_Avoid_: Timetable, arrivals feed, live stream
+
+**Transit Incident**:
+An active service disruption or advisory attached to a station's **Departure Board**, fenced with --wrap-untrusted because its text originates outside the Mac.
+_Avoid_: Alert feed, warning banner
 
 ## Screen
 

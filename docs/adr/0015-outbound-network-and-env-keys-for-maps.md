@@ -1,8 +1,10 @@
 ---
-status: accepted
+status: superseded
 ---
 
 # Allow `cobble maps` a fixed outbound HTTPS allowlist and a caller-environment API key
+
+**Superseded by [ADR 0019](0019-native-maps-transit-and-domain-pruning.md).**
 
 Until `CobbleMaps`, no `cobble` domain opened an outbound network connection of its own or needed a third-party API key. `cobble maps` needs both: live NYC MTA arrivals and service alerts come from keyless **Transit Feeds** and static GTFS archives, and door-to-door **Transit Itineraries** come from the paid Google Routes API v2, because Apple `MapKit` computes transit travel time but no transit steps on macOS. Every `cobble maps` command runs in the caller's own process (`CommandRoute.local`), needs no macOS privacy grant, and never reaches the **Permission Host**.
 
@@ -35,3 +37,4 @@ Until `CobbleMaps`, no `cobble` domain opened an outbound network connection of 
 ## Changelog
 
 - 2026-12-07: Accepted with `cobble maps mta arrivals`, `cobble maps mta alerts`, and `cobble maps transit`.
+- 2026-12-09. Retired MTA feeds, Google Routes, and `GOOGLE_ROUTES_API_KEY` when `cobble maps` adopted keyless Apple Maps departures and transit itineraries through `CGeoServices`.

@@ -47,7 +47,7 @@ struct SemanticIndexAcceptanceTests {
         }
     }
 
-    @Test("S-09: zero plaintext stored on disk, 0600 backup-excluded file, and 7-domain default sync")
+    @Test("S-09: zero plaintext stored on disk, 0600 backup-excluded file, and 5-domain default sync")
     func zeroPlaintextPermissionsAndDefaultSyncDomains() async throws {
         let fixture = try Self.makeFixtureDirectory()
         defer { try? FileManager.default.removeItem(at: fixture.dir) }
@@ -79,8 +79,8 @@ struct SemanticIndexAcceptanceTests {
         }
     }
 
-    @Test("S-09: Requested domain and account filters bind SQL predicates and isolate results")
-    func domainAndAccountFiltersEnforceSQLPredicates() async throws {
+    @Test("S-09: Requested domain filters bind SQL predicates and isolate results")
+    func domainFiltersEnforceSQLPredicates() async throws {
         let fixture = try Self.makeFixtureDirectory()
         defer { try? FileManager.default.removeItem(at: fixture.dir) }
 
@@ -96,13 +96,12 @@ struct SemanticIndexAcceptanceTests {
         )
 
         let page = try await queryService.search(
-            query: "quarterly invoice alpha",
-            requestedDomains: [.mail],
-            requestedAccount: "work",
+            query: "quarterly invoice",
+            requestedDomains: [.calendar],
             now: fixture.syncTime
         )
-        #expect(page.results.map(\.domain) == ["mail"])
-        #expect(page.results.map(\.id) == ["msg-101"])
+        #expect(page.results.map(\.domain) == ["calendar"])
+        #expect(page.results.map(\.id) == ["event-505"])
         #expect(page.outcome.warnings == nil)
         #expect(observedQueries.snapshot().contains { $0.0.contains("index_lexical_fts") })
 
@@ -112,8 +111,7 @@ struct SemanticIndexAcceptanceTests {
             if case let .text(str) = value { return str }
             return nil
         }
-        #expect(boundStrings.contains("mail"))
-        #expect(boundStrings.contains("work"))
+        #expect(boundStrings.contains("calendar"))
         #expect(!boundStrings.contains("messages"))
         #expect(!boundStrings.contains("memos"))
     }
@@ -153,19 +151,19 @@ struct SemanticIndexAcceptanceTests {
         let deletingQuery = Self.makeQueryService(
             indexURL: fixture.indexURL,
             modelID: "embeddinggemma-2-coreml-rev1",
-            deletedIDs: ["msg-101"],
+            deletedIDs: ["event-505"],
             observedQueries: LockedBox([])
         )
         let hydratedPage = try await deletingQuery.search(
             query: "invoice",
-            requestedDomains: [.mail, .messages],
+            requestedDomains: [.calendar, .messages],
             now: staleTime
         )
-        #expect(!hydratedPage.results.map(\.id).contains("msg-101"))
+        #expect(!hydratedPage.results.map(\.id).contains("event-505"))
         #expect(hydratedPage.outcome.warnings?.isEmpty == false)
 
         let database = try SemanticIndexDatabase(url: fixture.indexURL)
-        #expect(try database.itemCount(domain: .mail) == 0)
+        #expect(try database.itemCount(domain: .calendar) == 0)
         let staleStatus = try SemanticIndexDatabase.inspectStatus(at: fixture.indexURL, now: staleTime)
         #expect(staleStatus.stale)
         #expect(staleStatus.warning != nil)
@@ -180,7 +178,7 @@ struct SemanticIndexAcceptanceTests {
             path: "/tmp/semantic-index.sqlite",
             vectorSpaceId: SemanticVectorSpace.id(modelRevision: "embeddinggemma-2-coreml-rev1"),
             syncedAt: "2026-12-07T12:00:00Z",
-            domainCounts: ["mail": 2, "messages": 1],
+            domainCounts: ["calendar": 2, "messages": 1],
             totalVectors: 3,
             stale: false
         )
@@ -190,8 +188,6 @@ struct SemanticIndexAcceptanceTests {
         #expect(statusObj["results"] == nil && statusObj["meta"] == nil)
 
         for rejectedArgs in [
-            ["mail", "search", "--semantic", "invoice"],
-            ["mail", "search", "--vector", "invoice"],
             ["messages", "search", "--semantic", "dinner"],
             ["photos", "query", "--semantic"],
             ["photos", "query", "--vector"]
@@ -202,6 +198,20 @@ struct SemanticIndexAcceptanceTests {
                 standardInput: .nullDevice
             )
             #expect(run.exitCode != 0, "Expected \(rejectedArgs) to be rejected")
+        }
+
+        for retiredArgs in [
+            ["search", "invoice", "--domain", "mail", "--limit", "5"],
+            ["search", "invoice", "--domain", "messages,contacts", "--no-sync"],
+            ["search", "invoice", "--account", "foo", "--domain", "messages"],
+            ["search", "index", "sync", "--domain", "calendar", "--account", "foo"]
+        ] {
+            let run = try await TestProcess.run(
+                executable: cobbleBinary,
+                arguments: retiredArgs,
+                standardInput: .nullDevice
+            )
+            #expect(run.exitCode == 2, "Expected usage exit 2 for \(retiredArgs)")
         }
     }
 }
@@ -228,13 +238,11 @@ private struct OfflineEmbeddingHome {
 
 extension SemanticIndexAcceptanceTests {
     fileprivate static let canaryMarkers = [
-        "CANARY-MAIL-ALPHA-8472910-SECRET-RECEIPT",
         "CANARY-MSG-BRAVO-5920184-PRIVATE-TURN",
         "CANARY-MEMO-CHARLIE-3104829-VOICE-TRANSCRIPT",
         "CANARY-PHOTO-DELTA-7619203-SCENE-CAPTION",
         "CANARY-CALENDAR-ECHO-9102834-AGENDA-NOTES",
-        "CANARY-REMINDER-FOXTROT-4510928-TASK-NOTES",
-        "CANARY-CONTACT-GOLF-6728190-CARD-NOTES"
+        "CANARY-REMINDER-FOXTROT-4510928-TASK-NOTES"
     ]
 
     fileprivate struct FixturePaths {
@@ -282,7 +290,7 @@ extension SemanticIndexAcceptanceTests {
     ) -> SemanticIndexSyncService {
         SemanticIndexSyncService(
             databaseURL: indexURL,
-            fetchDocuments: { domain, _ in
+            fetchDocuments: { domain in
                 syncedDomains.withValue { $0.append(domain) }
                 return Self.fixtureDocuments(for: domain)
             },
@@ -304,40 +312,30 @@ extension SemanticIndexAcceptanceTests {
 
     private static func fixtureDocuments(for domain: SearchDomainKind) -> [SemanticSourceDocument] {
         switch domain {
-        case .mail:
-            return [SemanticSourceDocument(
-                domain: .mail, accountScope: "work", sourceID: "msg-101",
-                updatedAt: 1_796_640_000, title: "Quarterly Invoice", text: Self.canaryMarkers[0]
-            )]
         case .messages:
             return [SemanticSourceDocument(
                 domain: .messages, sourceID: "chat-202",
-                updatedAt: 1_796_640_100, title: "Alex Rivera", text: Self.canaryMarkers[1]
+                updatedAt: 1_796_640_100, title: "Alex Rivera", text: Self.canaryMarkers[0]
             )]
         case .memos:
             return [SemanticSourceDocument(
                 domain: .memos, sourceID: "memo-303",
-                updatedAt: 1_796_640_200, title: "Sprint Recap", text: Self.canaryMarkers[2]
+                updatedAt: 1_796_640_200, title: "Sprint Recap", text: Self.canaryMarkers[1]
             )]
         case .photos:
             return [SemanticSourceDocument(
                 domain: .photos, sourceID: "asset-404",
-                updatedAt: 1_796_640_300, title: "Receipt Photo", text: Self.canaryMarkers[3]
+                updatedAt: 1_796_640_300, title: "Receipt Photo", text: Self.canaryMarkers[2]
             )]
         case .calendar:
             return [SemanticSourceDocument(
                 domain: .calendar, sourceID: "event-505",
-                updatedAt: 1_796_640_400, title: "Roof Inspection", text: Self.canaryMarkers[4]
+                updatedAt: 1_796_640_400, title: "Quarterly Invoice", text: Self.canaryMarkers[3]
             )]
         case .reminders:
             return [SemanticSourceDocument(
                 domain: .reminders, sourceID: "rem-606",
-                updatedAt: 1_796_640_500, title: "Buy Adapter", text: Self.canaryMarkers[5]
-            )]
-        case .contacts:
-            return [SemanticSourceDocument(
-                domain: .contacts, sourceID: "card-707",
-                updatedAt: 1_796_640_600, title: "Jordan Chen", text: Self.canaryMarkers[6]
+                updatedAt: 1_796_640_500, title: "Buy Adapter", text: Self.canaryMarkers[4]
             )]
         }
     }

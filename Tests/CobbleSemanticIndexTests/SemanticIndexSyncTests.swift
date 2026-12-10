@@ -15,7 +15,7 @@ struct SemanticIndexSyncTests {
         let source = Recorder(memos: (1...140).map { "memo-\($0)" })
         let service = SemanticIndexSyncService(
             databaseURL: indexURL,
-            fetchDocuments: { _, _ in source.documents() },
+            fetchDocuments: { _ in source.documents() },
             embedTexts: { texts in
                 source.recordBatch(texts.count)
                 return EmbeddedTextBatch(
@@ -54,7 +54,7 @@ struct SemanticIndexSyncTests {
         func service(model: String, text: String) -> SemanticIndexSyncService {
             SemanticIndexSyncService(
                 databaseURL: indexURL,
-                fetchDocuments: { _, _ in
+                fetchDocuments: { _ in
                     [SemanticSourceDocument(domain: .memos, sourceID: "memo-1", updatedAt: 1, text: text)]
                 },
                 embedTexts: { texts in
@@ -88,13 +88,13 @@ extension SemanticIndexSyncTests {
             }
             let seeded = Date(timeIntervalSince1970: 1_000)
             _ = try await SemanticIndexSyncService(
-                databaseURL: url, fetchDocuments: { _, _ in [event("old")] }, embedTexts: Self.embed
+                databaseURL: url, fetchDocuments: { _ in [event("old")] }, embedTexts: Self.embed
             ).sync(requestedDomains: [.calendar], now: seeded)
 
             let gate = Gate()
             let failing = SemanticIndexSyncService(
                 databaseURL: url,
-                planSlice: { _, _ in
+                planSlice: { _ in
                     SemanticSlicePlan(
                         streamPages: { consume in
                             try await consume([event("first")])
@@ -130,7 +130,7 @@ extension SemanticIndexSyncTests {
             let produced = Recorder(memos: [])
             let service = SemanticIndexSyncService(
                 databaseURL: url,
-                planSlice: { _, _ in
+                planSlice: { _ in
                     SemanticSlicePlan(streamPages: { consume in
                         for index in 0..<10_000 {
                             produced.recordBatch(index)
@@ -158,7 +158,7 @@ extension SemanticIndexSyncTests {
             }
             let initial = SemanticIndexSyncService(
                 databaseURL: url,
-                planSlice: { _, _ in
+                planSlice: { _ in
                     SemanticSlicePlan(
                         streamPages: { try await $0([event("old")]) },
                         activeSourceIDs: { ["old"] }
@@ -172,7 +172,7 @@ extension SemanticIndexSyncTests {
             let embedStarted = Gate()
             let service = SemanticIndexSyncService(
                 databaseURL: url,
-                planSlice: { _, _ in
+                planSlice: { _ in
                     SemanticSlicePlan(
                         streamPages: { consume in
                             try await consume([event("fresh")])
