@@ -1,6 +1,7 @@
 import ApplicationServices
 import Foundation
 import SmithCore
+import SmithIdentity
 import IMessage
 import PlatformSDK
 
@@ -9,44 +10,13 @@ extension BeeperPlatformSession {
     final class WriteSession: @unchecked Sendable {
         private let lock = NSLock()
         private var reports: [String] = []
-        private var primaryMode: Bool
-        private var usedPrimary = false
-        var primary: Bool { lock.withLock { primaryMode } }
-
-        init(primary: Bool) { primaryMode = primary }
 
         func api() throws -> PlatformAPI {
             try BeeperPlatformSession.shared.api(stateDirectory: LiveBeeperMessagesEngine.defaultStateDirectory())
         }
 
-        func select(primary: Bool, runtime: LiveSecondaryMessagesRuntime) throws {
-            // Beeper 0.26.6 retains its primary controller while the app runs. Changing only its mode flag
-            // would send the next secondary operation to the user's primary window.
-            if !primary && lock.withLock({ usedPrimary }) && runtime.hasRunningPrimaryMessages {
-                throw SmithError(code: "primary_controller_in_use",
-                                 message: "Beeper may still hold the primary Messages controller.",
-                                 exitCode: .permissionOrGuardBlocked, retrySafe: true,
-                                 hint: "Run cobble stop-host before the next secondary write.")
-            }
-            lock.withLock {
-                primaryMode = primary
-                if !primary { usedPrimary = false }
-            }
-            applyMode()
-        }
-
-        func applyMode() {
-            let useSecondary = !primary
-            if IMessageHost.useSecondaryMessagesInstance != useSecondary {
-                IMessageHost.useSecondaryMessagesInstance = useSecondary
-            }
-        }
-
         func beginReports() {
-            lock.withLock {
-                usedPrimary = usedPrimary || primaryMode
-                reports.removeAll()
-            }
+            lock.withLock { reports.removeAll() }
             BeeperPlatformSession.shared.setWriteObserver { [weak self] message in
                 self?.lock.withLock { self?.reports.append(message) }
             }
@@ -67,16 +37,13 @@ extension BeeperPlatformSession {
 }
 
 public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesReadEngine, Sendable {
-    let session: BeeperPlatformSession.WriteSession
+    let session = BeeperPlatformSession.WriteSession()
     let store: SQLiteChatStore
-    let runtime: LiveSecondaryMessagesRuntime
+    let contactResolver: ContactResolver
 
-    public init(primaryInstance: Bool = false, chatStore: SQLiteChatStore = SQLiteChatStore(),
-                runtime: LiveSecondaryMessagesRuntime = LiveSecondaryMessagesRuntime()) {
-        let primary = primaryInstance || ProcessInfo.processInfo.environment["COBBLE_MESSAGES_PRIMARY_INSTANCE"] == "1"
-        session = .init(primary: primary)
+    public init(chatStore: SQLiteChatStore = SQLiteChatStore(), contactResolver: ContactResolver = ContactResolver()) {
         store = chatStore
-        self.runtime = runtime
+        self.contactResolver = contactResolver
     }
 
     /// Verifies pre-dispatch Accessibility and read-only `chat.db` access before any UI dispatch begins.
@@ -93,19 +60,6 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
             )
         }
         _ = try store.isQueryOnlyEnabled()
-    }
-
-    /// Maps pre-dispatch Beeper DB-open errors (such as missing Full Disk Access) to exit-4 permission errors.
-    func mapDatabaseError(_ error: any Error) -> any Error {
-        if let smithError = error as? SmithError { return smithError }
-        do {
-            _ = try store.isQueryOnlyEnabled()
-            return error
-        } catch let permissionError as SmithError where permissionError.exitCode == .permissionOrGuardBlocked {
-            return permissionError
-        } catch {
-            return error
-        }
     }
 
     public func sendMessage(conversationId: String, text: String?, filePath: String?, quotedMessageId: String?)
@@ -176,19 +130,14 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
     func readback(
         _ messages: [PlatformSDK.Message], expecting expectation: SentMessageExpectation, platform: PlatformAPI
     ) async throws -> (message: PlatformSDK.Message?, mismatch: String?) {
-        try await expectation.readback(in: messages, runtime: runtime) {
+        try await expectation.readback(in: messages) {
             try await platform.getMessage(threadID: expectation.conversation, messageID: $0)
         }
     }
 
     func beginOperation() -> @Sendable () -> Void {
         session.beginReports()
-        session.applyMode()
-        let finish = session.primary ? nil : runtime.trackSecondaryLaunches()
-        return {
-            finish?()
-            BeeperPlatformSession.shared.setWriteObserver(nil)
-        }
+        return { BeeperPlatformSession.shared.setWriteObserver(nil) }
     }
 
     public func isConversationUnread(conversationId: String) async throws -> Bool {
@@ -203,11 +152,9 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
 
     public func matchingConversations(normalizedHandles: Set<String>) async throws
         -> [ParticipantConversationSnapshot] {
-        try store.matchingConversations(normalizedHandles: normalizedHandles)
-    }
-
-    public func dispose() async throws {
-        if !session.primary { try runtime.terminateCurrentHostSecondaries() }
+        try store.matchingConversations(
+            normalizedHandles: normalizedHandles, normalize: contactResolver.normalizeHandle
+        )
     }
 
     public func listConversations() async throws -> [EngineConversationSnapshot] {
@@ -222,7 +169,7 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
                 pagination = .init(cursor: cursor, direction: .before)
             }
         } catch {
-            throw mapDatabaseError(error)
+            throw store.mapDatabaseError(error)
         }
     }
 
@@ -238,7 +185,7 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
             }
             return snapshots
         } catch {
-            throw mapDatabaseError(error)
+            throw store.mapDatabaseError(error)
         }
     }
 
@@ -248,7 +195,7 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, MessagesR
                 LiveBeeperMessagesEngine.snapshot(message: $0, threadId: conversationId)
             }
         } catch {
-            throw mapDatabaseError(error)
+            throw store.mapDatabaseError(error)
         }
     }
 
@@ -263,7 +210,7 @@ extension LiveBeeperMessagesWriteEngine {
             let thread = try await session.api().getThread(threadID: identifier)
             return thread.map(LiveBeeperMessagesEngine.snapshot(thread:))
         } catch {
-            throw mapDatabaseError(error)
+            throw store.mapDatabaseError(error)
         }
     }
 
@@ -326,7 +273,7 @@ struct SentMessageExpectation {
     }
 
     func readback(
-        in messages: [PlatformSDK.Message], runtime: any SecondaryMessagesRuntime,
+        in messages: [PlatformSDK.Message],
         fetch: (String) async throws -> PlatformSDK.Message?
     ) async throws -> (message: PlatformSDK.Message?, mismatch: String?) {
         if let sent = messages.first(where: { mismatch($0) == nil }) { return (sent, nil) }
@@ -334,7 +281,7 @@ struct SentMessageExpectation {
         else { return (messages.first, messages.first.flatMap(mismatch)) }
         let deadline = ContinuousClock.now + .seconds(4)
         for _ in 0..<20 where ContinuousClock.now < deadline {
-            try await runtime.sleep(milliseconds: 200)
+            try await Task.sleep(for: .milliseconds(200))
             if let updated = try await fetch(pending.id), updated.id == pending.id {
                 pending = updated
                 if updated.sendStatus?.status != .pending || contentMismatch(updated) != nil {

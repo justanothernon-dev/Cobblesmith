@@ -64,11 +64,9 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
             await IMessageHost.stopEventWatching()
             throw error
         }
-        BeeperPlatformSession.shared.setWatcherActive(true)
         return {
             BeeperPlatformSession.shared.setErrorObserver(nil)
-            BeeperPlatformSession.shared.setWatcherActive(false)
-            await IMessageHost.stopEventWatching()
+            if IMessageHost.isEventWatching { await IMessageHost.stopEventWatching() }
         }
     }
 

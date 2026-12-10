@@ -146,7 +146,7 @@ struct MessagesTitleTargetTests {
             let service = MessagesWriteService(
                 writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [Self.averyGroup]),
                 contactResolver: ContactResolver(store: FixtureContactStore(status: status, cards: cards)),
-                runtime: FixtureSecondaryMessagesRuntime()
+                isScreenLocked: { false }
             )
             let error = await #expect(throws: SmithError.self) {
                 _ = try await service.send(.init(target: "Avery Stone", texts: ["Invented hello"], dryRun: false))
@@ -171,7 +171,7 @@ struct MessagesTitleTargetTests {
         let service = MessagesWriteService(
             writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [Self.bookClub]),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: FixtureSecondaryMessagesRuntime()
+            isScreenLocked: { false }
         )
         let output = try await service.send(.init(target: "Book Club", texts: ["Invented hello"], dryRun: true))
         #expect(output.results.map(\.status) == ["dry_run"])

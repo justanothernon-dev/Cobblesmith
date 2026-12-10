@@ -24,8 +24,8 @@ enum MessagesWriteShared {
     ) throws -> [String] {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { throw targetNotFound() }
-        if MessagesHandle.looksLikeHandle(value) {
-            return [SQLiteChatStore.normalizedHandle(value)]
+        if HandleKeys.looksLikeHandle(value) {
+            return [contactResolver.normalizeHandle(value)]
         }
         let card: ContactCard
         do {
@@ -33,7 +33,7 @@ enum MessagesWriteShared {
         } catch let error as SmithError where error.exitCode == .ambiguousTarget {
             throw ambiguous(error.candidates ?? [])
         }
-        let handles = Set((card.phoneHandles + card.emailHandles).map(SQLiteChatStore.normalizedHandle)).sorted()
+        let handles = Set((card.phoneHandles + card.emailHandles).map(contactResolver.normalizeHandle)).sorted()
         guard !handles.isEmpty else { throw targetNotFound() }
         return handles
     }
@@ -89,11 +89,11 @@ enum MessagesWriteShared {
         _ chats: [EngineConversationSnapshot],
         handles: Set<String>
     ) -> [EngineConversationSnapshot] {
-        let keys = Set(handles.flatMap(MessagesHandle.keys))
+        let keys = Set(handles.flatMap(HandleKeys.keys))
         return chats.filter { chat in
             let peers = chat.participants.filter { !$0.isSelf }
             guard chat.type == "single", peers.count == 1, let peer = peers.first else { return false }
-            return !keys.isDisjoint(with: MessagesHandle.keys(peer.handle))
+            return !keys.isDisjoint(with: HandleKeys.keys(peer.handle))
         }
     }
 
@@ -103,12 +103,12 @@ enum MessagesWriteShared {
         enabled: Bool?,
         autoMarkRead: Bool,
         writeEngine: any MessagesWriteEngine,
-        runtime: any SecondaryMessagesRuntime
+        isScreenLocked: @Sendable () -> Bool
     ) async -> (marked: Bool, warning: String?) {
         guard enabled ?? autoMarkRead else { return (false, nil) }
         do {
             guard try await writeEngine.isConversationUnread(conversationId: target) else { return (false, nil) }
-            if runtime.isScreenLocked() { throw screenLockedError() }
+            if isScreenLocked() { throw screenLockedError() }
             try await writeEngine.sendReadReceipt(conversationId: target)
             if try await writeEngine.isConversationUnread(conversationId: target) {
                 return (false, "Conversation remains unread after cleanup.")

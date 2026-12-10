@@ -1,5 +1,4 @@
 import ArgumentParser
-import Dispatch
 import Foundation
 import SmithCore
 import CobbleMessages
@@ -216,46 +215,5 @@ struct MessagesOwe: CobbleCommand {
             cursor: window.cursor,
             view: viewOptions.view ?? Self.defaultView
         )
-    }
-}
-
-/// Runs async Messages reads from the synchronous command path and waits for the result.
-enum MessagesAsyncBridge {
-    private final class ResultBox<Value: Sendable>: @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: Result<Value, any Error>?
-
-        func set(_ result: Result<Value, any Error>) {
-            lock.withLock { stored = result }
-        }
-
-        func get() -> Result<Value, any Error>? {
-            lock.withLock { stored }
-        }
-    }
-
-    static func run<Value: Sendable>(_ operation: @escaping @Sendable () async throws -> Value) throws -> Value {
-        let box = ResultBox<Value>()
-        let done = DispatchSemaphore(value: 0)
-        Task.detached {
-            do {
-                box.set(.success(try await operation()))
-            } catch {
-                box.set(.failure(error))
-            }
-            done.signal()
-        }
-        // Beeper hops to the main actor (for example during dispose), so keep the main run loop serviced.
-        if Foundation.Thread.isMainThread {
-            while done.wait(timeout: .now()) == .timedOut {
-                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
-            }
-        } else {
-            done.wait()
-        }
-        guard let result = box.get() else {
-            throw SmithError(code: "internal_error", message: "Messages read finished without a result.")
-        }
-        return try result.get()
     }
 }

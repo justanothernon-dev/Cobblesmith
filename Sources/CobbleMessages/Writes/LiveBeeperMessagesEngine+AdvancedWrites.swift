@@ -11,7 +11,7 @@ extension LiveBeeperMessagesWriteEngine {
             platform = try session.api()
             message = try await platform.getMessage(threadID: conversationId, messageID: messageId)
         } catch {
-            throw mapDatabaseError(error)
+            throw store.mapDatabaseError(error)
         }
         guard let message else { return nil }
         if let actual = message.threadID, !SentMessageExpectation.sameConversation(actual, conversationId) {
@@ -104,7 +104,7 @@ extension LiveBeeperMessagesWriteEngine {
             let platform = try session.api()
             target = try await platform.getMessage(threadID: conversationId, messageID: messageId)
         } catch {
-            throw mapDatabaseError(error)
+            throw store.mapDatabaseError(error)
         }
         if target?.isErrored == true {
             throw SmithError(
@@ -179,7 +179,7 @@ extension LiveBeeperMessagesWriteEngine {
                 throw SmithError(code: failureCode, message: message,
                                   exitCode: .runtimeOrUncertainFailure, retrySafe: false)
             }
-            try await runtime.sleep(milliseconds: 100)
+            try await Task.sleep(for: .milliseconds(100))
         }
     }
 }

@@ -10,7 +10,6 @@ public struct MessagesReplyOptions: Sendable, Equatable {
     public let dryRun: Bool?
     public let markRead: Bool?
     public let expectLatest: String?
-    public let primaryInstance: Bool
 
     public init(
         target: String,
@@ -19,8 +18,7 @@ public struct MessagesReplyOptions: Sendable, Equatable {
         filePath: String? = nil,
         dryRun: Bool? = nil,
         markRead: Bool? = nil,
-        expectLatest: String? = nil,
-        primaryInstance: Bool = false
+        expectLatest: String? = nil
     ) {
         self.target = target
         self.messageId = messageId
@@ -29,7 +27,6 @@ public struct MessagesReplyOptions: Sendable, Equatable {
         self.dryRun = dryRun
         self.markRead = markRead
         self.expectLatest = expectLatest
-        self.primaryInstance = primaryInstance
     }
 }
 
@@ -41,7 +38,6 @@ public struct MessagesReactionOptions: Sendable, Equatable {
     public let isSticker: Bool
     public let dryRun: Bool?
     public let markRead: Bool?
-    public let primaryInstance: Bool
 
     public init(
         target: String,
@@ -49,8 +45,7 @@ public struct MessagesReactionOptions: Sendable, Equatable {
         reaction: String,
         isSticker: Bool = false,
         dryRun: Bool? = nil,
-        markRead: Bool? = nil,
-        primaryInstance: Bool = false
+        markRead: Bool? = nil
     ) {
         self.target = target
         self.messageId = messageId
@@ -58,7 +53,6 @@ public struct MessagesReactionOptions: Sendable, Equatable {
         self.isSticker = isSticker
         self.dryRun = dryRun
         self.markRead = markRead
-        self.primaryInstance = primaryInstance
     }
 }
 
@@ -70,7 +64,6 @@ public struct MessagesEditOptions: Sendable, Equatable {
     public let richFormat: Bool
     public let effect: String?
     public let dryRun: Bool?
-    public let primaryInstance: Bool
 
     public init(
         target: String,
@@ -78,8 +71,7 @@ public struct MessagesEditOptions: Sendable, Equatable {
         text: String,
         richFormat: Bool = false,
         effect: String? = nil,
-        dryRun: Bool? = nil,
-        primaryInstance: Bool = false
+        dryRun: Bool? = nil
     ) {
         self.target = target
         self.messageId = messageId
@@ -87,7 +79,6 @@ public struct MessagesEditOptions: Sendable, Equatable {
         self.richFormat = richFormat
         self.effect = effect
         self.dryRun = dryRun
-        self.primaryInstance = primaryInstance
     }
 }
 
@@ -97,20 +88,17 @@ public struct MessagesUndoSendOptions: Sendable, Equatable {
     public let messageId: String
     public let deleteForMe: Bool
     public let dryRun: Bool?
-    public let primaryInstance: Bool
 
     public init(
         target: String,
         messageId: String,
         deleteForMe: Bool = false,
-        dryRun: Bool? = nil,
-        primaryInstance: Bool = false
+        dryRun: Bool? = nil
     ) {
         self.target = target
         self.messageId = messageId
         self.deleteForMe = deleteForMe
         self.dryRun = dryRun
-        self.primaryInstance = primaryInstance
     }
 }
 
@@ -118,12 +106,10 @@ public struct MessagesUndoSendOptions: Sendable, Equatable {
 public struct MessagesBatchTargetOptions: Sendable, Equatable {
     public let targets: [String]
     public let dryRun: Bool?
-    public let primaryInstance: Bool
 
-    public init(targets: [String], dryRun: Bool? = nil, primaryInstance: Bool = false) {
+    public init(targets: [String], dryRun: Bool? = nil) {
         self.targets = targets
         self.dryRun = dryRun
-        self.primaryInstance = primaryInstance
     }
 }
 
@@ -131,11 +117,9 @@ public struct MessagesBatchTargetOptions: Sendable, Equatable {
 public struct MessagesNotifyAnywayOptions: Sendable, Equatable {
     public let target: String
     public let dryRun: Bool?
-    public let primaryInstance: Bool
 
-    public init(target: String, dryRun: Bool? = nil, primaryInstance: Bool = false) {
+    public init(target: String, dryRun: Bool? = nil) {
         self.target = target
         self.dryRun = dryRun
-        self.primaryInstance = primaryInstance
     }
 }

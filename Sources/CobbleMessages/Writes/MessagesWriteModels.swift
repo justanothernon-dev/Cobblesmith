@@ -53,8 +53,8 @@ public struct WriteReceiptItem: Codable, Sendable, Equatable {
     private static func parkedWindowHint(_ detail: String?) -> String? {
         guard detail?.localizedCaseInsensitiveContains("Timed out verifying parked Messages AX main window") == true
         else { return nil }
-        return "Messages could not park its window. Leave full-screen Spaces, run cobble stop-host " +
-            "--restart-messages, or use --primary-instance."
+        return "Messages could not park its window. Leave full-screen Spaces, then run cobble stop-host " +
+            "--restart-messages."
     }
 }
 
@@ -66,7 +66,6 @@ public struct MessagesSendOptions: Sendable, Equatable {
     public let dryRun: Bool?
     public let markRead: Bool?
     public let expectLatest: String?
-    public let primaryInstance: Bool
 
     public init(
         target: String,
@@ -74,8 +73,7 @@ public struct MessagesSendOptions: Sendable, Equatable {
         filePath: String? = nil,
         dryRun: Bool? = nil,
         markRead: Bool? = nil,
-        expectLatest: String? = nil,
-        primaryInstance: Bool = false
+        expectLatest: String? = nil
     ) {
         self.target = target
         self.texts = texts
@@ -83,7 +81,6 @@ public struct MessagesSendOptions: Sendable, Equatable {
         self.dryRun = dryRun
         self.markRead = markRead
         self.expectLatest = expectLatest
-        self.primaryInstance = primaryInstance
     }
 }
 
@@ -95,7 +92,6 @@ public struct MessagesNewOptions: Sendable, Equatable {
     public let name: String?
     public let dryRun: Bool?
     public let markRead: Bool?
-    public let primaryInstance: Bool
 
     public init(
         recipients: [String],
@@ -103,8 +99,7 @@ public struct MessagesNewOptions: Sendable, Equatable {
         title: String? = nil,
         name: String? = nil,
         dryRun: Bool? = nil,
-        markRead: Bool? = nil,
-        primaryInstance: Bool = false
+        markRead: Bool? = nil
     ) {
         self.recipients = recipients
         self.text = text
@@ -112,7 +107,6 @@ public struct MessagesNewOptions: Sendable, Equatable {
         self.name = name
         self.dryRun = dryRun
         self.markRead = markRead
-        self.primaryInstance = primaryInstance
     }
 }
 

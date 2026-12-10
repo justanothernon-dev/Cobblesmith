@@ -1,6 +1,6 @@
 import Foundation
 import SmithCore
-import CobbleMessages
+@testable import CobbleMessages
 import SmithTestSupport
 import SQLite3
 import Testing
@@ -97,24 +97,20 @@ struct MessagesReadsContractAcceptanceTests {
         let registry = DomainRegistry(descriptors: [CobbleMessagesDomain.descriptor])
         let cfgURL = tempDir.appendingPathComponent("config.json")
         let cfgJSON = """
-        {"messages":{"autoMarkRead":false,"defaultDryRun":true,"writeHostIdleTimeout":"30m"}}
+        {"messages":{"autoMarkRead":false,"secondaryIdleTimeout":"30m"}}
         """
         try Data(cfgJSON.utf8).write(to: cfgURL)
         let loaded = try SmithConfigLoader.load(from: cfgURL, registry: registry)
         #expect(loaded.messages.autoMarkRead == false)
-        #expect(loaded.messages.defaultDryRun == true)
-        #expect(loaded.resolvedWriteHostIdleSeconds == 1800)
+        #expect(loaded.messages.resolvedSecondaryIdleSeconds == 1800)
 
         let neverURL = tempDir.appendingPathComponent("never.json")
-        try Data(#"{"messages":{"writeHostIdleTimeout":"never"}}"#.utf8).write(to: neverURL)
-        #expect(try SmithConfigLoader.load(from: neverURL, registry: registry).resolvedWriteHostIdleSeconds == nil)
-
-        let overridden = loaded.applyingOverrides(autoMarkRead: true, defaultDryRun: false)
-        #expect(overridden.messages.autoMarkRead == true)
-        #expect(overridden.messages.defaultDryRun == false)
+        try Data(#"{"messages":{"secondaryIdleTimeout":"never"}}"#.utf8).write(to: neverURL)
+        let never = try SmithConfigLoader.load(from: neverURL, registry: registry)
+        #expect(never.messages.resolvedSecondaryIdleSeconds == nil)
 
         let badDurationURL = tempDir.appendingPathComponent("bad.json")
-        try Data(#"{"messages":{"writeHostIdleTimeout":"forever-ish"}}"#.utf8).write(to: badDurationURL)
+        try Data(#"{"messages":{"secondaryIdleTimeout":"forever-ish"}}"#.utf8).write(to: badDurationURL)
         #expect(throws: SmithError.self) {
             _ = try SmithConfigLoader.load(from: badDurationURL, registry: registry)
         }
@@ -138,9 +134,10 @@ struct MessagesReadsContractAcceptanceTests {
 
         let store = SQLiteChatStore(databaseURL: dbURL)
         #expect(try store.isQueryOnlyEnabled() == true)
-        #expect(throws: SmithError.self) {
-            try store.attemptWriteProbeForTesting()
+        let refused = #expect(throws: SmithError.self) {
+            try store.withReadOnlyDatabase { try $0.execute("CREATE TABLE cobble_write_probe (value INTEGER)") }
         }
+        #expect(refused?.code == "messages_database_read_only_violation")
 
         let downloaded = try store.resolveAttachmentLocalPath(
             attachmentGuid: "att-local-png",

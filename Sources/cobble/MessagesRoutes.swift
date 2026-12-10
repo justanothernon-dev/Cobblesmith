@@ -23,6 +23,7 @@ extension CommandRoute {
 
     /// A Messages write. It stays zero-permission so targets and flags are validated in the caller's process
     /// before anything touches the Permission Host; the hand-off then forwards it and recovers a lost receipt.
+    /// Messages runs only inside the host, so the body never runs in the caller's own process.
     static func messagesWrite(
         _ command: some CobbleCommand, _ flags: MessagesWriteFlags,
         _ action: @escaping (_ callerCwd: String) throws -> WriteAction
@@ -33,7 +34,7 @@ extension CommandRoute {
         return CommandRoute(
             domain: CobbleMessagesDomain.descriptor,
             requirement: .zeroPermission,
-            lane: { WriteInvocation.lane(dryRun: flags.dryRun ?? $0.messages.defaultDryRun) },
+            lane: { _ in WriteInvocation.lane(dryRun: flags.dryRun ?? false) },
             callerHandoff: { call in
                 let write: WriteInvocation
                 do {
@@ -41,14 +42,13 @@ extension CommandRoute {
                 } catch {
                     return WriteInvocation.errorResult(for: error)
                 }
-                return try await write.forward(call, explicitPrimary: flags.primaryInstance)
+                return try await write.forward(call)
             },
+            preflight: { _ = try action(FileManager.default.currentDirectoryPath) },
             body: { _, _, host in
-                if let host {
-                    let write = try invocation(host.context.config, host.context.callerCwd)
-                    return try await write.perform(on: Messages.service(host))
-                }
-                return await WriteInvocation.runDirect { try invocation(SmithConfigLoader.load(), $0) }
+                guard let host else { throw SmithError.directNotAllowed(domainId: CobbleMessagesDomain.descriptor.id) }
+                let write = try invocation(host.context.config, host.context.callerCwd)
+                return try await write.perform(on: Messages.service(host))
             }
         )
     }
@@ -60,21 +60,16 @@ extension WriteInvocation {
     }
 
     func perform(on service: MessagesWarmService) async throws -> PermissionHostOneShotResult {
-        try await service.coordinator.performWrite(primaryInstance: primary, dryRun: dryRun) { writes, advanced in
+        try await service.coordinator.performWrite(dryRun: dryRun) { writes, advanced in
             try await execute(writes, advanced: advanced)
         }
     }
 
     /// Forwards a locally validated write and turns a lost or malformed receipt into an Uncertain Write.
-    func forward(_ call: CallerHandoff, explicitPrimary: Bool) async throws -> PermissionHostOneShotResult {
-        // The long-lived host does not inherit environment overrides from subsequent callers.
-        var forwarded = call.arguments
-        if primary && !explicitPrimary {
-            forwarded.insert("--primary-instance", at: forwarded.firstIndex(of: "--") ?? forwarded.endIndex)
-        }
+    func forward(_ call: CallerHandoff) async throws -> PermissionHostOneShotResult {
         let lane = Self.lane(dryRun: dryRun)
         do {
-            return try await call.send(forwarded, lane)
+            return try await call.send(call.arguments, lane)
         } catch let error as SmithError where error.code == "uncertain_write" {
             guard !dryRun else { throw error }
             return try postDispatchDisconnectResult(error.message)
@@ -83,36 +78,5 @@ extension WriteInvocation {
         } catch {
             return Self.errorResult(for: error)
         }
-    }
-
-    /// A `--direct` write in the caller's own process: its own hidden-instance runtime, then cleanup of any
-    /// secondary instance it started, with a stderr warning when that cleanup fails.
-    static func runDirect(
-        _ invocation: (_ callerCwd: String) throws -> WriteInvocation
-    ) async -> PermissionHostOneShotResult {
-        let write: WriteInvocation
-        do {
-            write = try invocation(FileManager.default.currentDirectoryPath)
-        } catch {
-            return errorResult(for: error)
-        }
-        let runtime = LiveSecondaryMessagesRuntime(paths: .directProcessDefault())
-        let service = MessagesWarmService(runtime: runtime)
-        let result: PermissionHostOneShotResult
-        do {
-            result = try await write.perform(on: service)
-        } catch {
-            result = errorResult(for: error)
-        }
-        guard let warning = await service.coordinator.finalizeDirectWrite(
-            dryRun: write.dryRun,
-            remainingSecondaryPIDs: { runtime.remainingSecondaryPIDs() },
-            shutdownEngine: { await LiveBeeperMessagesEngine.shutdown() }
-        ) else {
-            return result
-        }
-        return PermissionHostOneShotResult(
-            exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr + Data(warning.utf8)
-        )
     }
 }

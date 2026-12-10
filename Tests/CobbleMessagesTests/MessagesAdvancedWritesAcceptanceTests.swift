@@ -220,7 +220,7 @@ private enum AdvancedWriteFixtures {
             writeEngine: engine,
             readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: FixtureSecondaryMessagesRuntime()
+            isScreenLocked: { false }
         )
         return Harness(service: service, engine: engine)
     }
@@ -249,7 +249,7 @@ private enum AdvancedWriteFixtures {
             writeEngine: engine,
             readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: FixtureSecondaryMessagesRuntime()
+            isScreenLocked: { false }
         )
         return Harness(service: service, engine: engine)
     }

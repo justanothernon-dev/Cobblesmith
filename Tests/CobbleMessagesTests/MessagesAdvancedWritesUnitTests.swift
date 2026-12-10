@@ -13,7 +13,7 @@ struct MessagesAdvancedWritesUnitTests {
 
     private func fixture(
         base: FixtureMessagesWriteEngine = .init(), unread: [Bool] = [],
-        failures: [String: SmithError] = [:], locked: Bool = false, preview: Bool = false
+        failures: [String: SmithError] = [:], locked: Bool = false
     ) -> (MessagesAdvancedWriteService, FixtureMessagesAdvancedWriteEngine) {
         let engine = FixtureMessagesAdvancedWriteEngine(
             base: base, messages: [.init(id: "child", rowId: 1, threadId: target, timestamp: Date(),
@@ -30,8 +30,7 @@ struct MessagesAdvancedWritesUnitTests {
         let service = MessagesAdvancedWriteService(
             writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: chats),
             contactResolver: .init(store: FixtureContactStore()),
-            runtime: FixtureSecondaryMessagesRuntime(screenLocked: locked),
-            config: .init(messages: .init(defaultDryRun: preview))
+            isScreenLocked: { locked }
         )
         return (service, engine)
     }
@@ -48,8 +47,10 @@ struct MessagesAdvancedWritesUnitTests {
     }
 
     @Test func replyPreviewResolvesHandleAndRoot() async throws {
-        let (service, engine) = fixture(locked: true, preview: true)
-        let result = try await service.reply(.init(target: "FIXTURE@example.invalid", messageId: "child", text: "test"))
+        let (service, engine) = fixture(locked: true)
+        let result = try await service.reply(
+            .init(target: "FIXTURE@example.invalid", messageId: "child", text: "test", dryRun: true)
+        )
         #expect(result.outcome.dryRun == true)
         #expect(result.results.first?.threadRootId == "root")
         #expect(result.results.first?.status == "dry_run")

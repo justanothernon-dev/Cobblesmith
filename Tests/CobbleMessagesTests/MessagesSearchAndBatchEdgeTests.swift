@@ -117,7 +117,7 @@ struct MessagesSearchAndBatchEdgeTests {
         let svc = MessagesWriteService(
             writeEngine: SecondItemRuntimeErrorWriteEngine(),
             readEngine: FixtureMessagesReadEngine(conversations: [.init(id: chatID)]),
-            runtime: FixtureSecondaryMessagesRuntime()
+            isScreenLocked: { false }
         )
         let out = try await svc.send(.init(target: chatID, texts: ["First", "Second", "Third"]))
         #expect(out.resolvedExitCode == .runtimeOrUncertainFailure)

@@ -61,7 +61,6 @@ public protocol MessagesWriteEngine: Sendable {
     func notifyAnyway(conversationId: String) async throws
     func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool
     func markAsUnreadIfNeeded(conversationId: String) async throws
-    func dispose() async throws
 }
 
 public extension MessagesWriteEngine {

@@ -19,7 +19,7 @@ struct MessagesWriteAndWatchEdgeTests {
             ]
         )
         let unconfirmedService = MessagesWriteService(
-            writeEngine: noChange, readEngine: FixtureMessagesReadEngine(), runtime: FixtureSecondaryMessagesRuntime()
+            writeEngine: noChange, readEngine: FixtureMessagesReadEngine(), isScreenLocked: { false }
         )
         let unconfirmed = try await unconfirmedService.createConversation(
             .init(recipients: ["recipient@example.invalid"], text: "Hello")
@@ -38,7 +38,7 @@ struct MessagesWriteAndWatchEdgeTests {
         )
         let confirmedService = MessagesWriteService(
             writeEngine: confirmedEngine, readEngine: FixtureMessagesReadEngine(),
-            runtime: FixtureSecondaryMessagesRuntime()
+            isScreenLocked: { false }
         )
         let confirmed = try await confirmedService.createConversation(
             .init(recipients: ["recipient@example.invalid"], text: "Hello")
@@ -65,7 +65,9 @@ struct MessagesWriteAndWatchEdgeTests {
             INSERT INTO chat_message_join VALUES (1, 1, 100), (1, 2, 200);
             """)
         let store = SQLiteChatStore(databaseURL: dbURL)
-        let snapshots = try store.matchingConversations(normalizedHandles: ["peer@example.invalid"])
+        let snapshots = try store.matchingConversations(
+            normalizedHandles: ["peer@example.invalid"], normalize: { $0.lowercased() }
+        )
         #expect(snapshots == [.init(conversationId: "iMessage;-;peer@example.invalid", latestMessageId: "out-1")])
     }
 
@@ -201,24 +203,13 @@ extension MessagesWriteAndWatchEdgeTests {
         let writeSvc = MessagesWriteService(
             writeEngine: permEngine,
             readEngine: FixtureMessagesReadEngine(conversations: [.init(id: chatID)]),
-            runtime: FixtureSecondaryMessagesRuntime()
+            isScreenLocked: { false }
         )
         let batch = try await writeSvc.send(.init(target: chatID, texts: ["One", "Two"]))
         #expect(batch.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(batch.results.map(\.status) == ["verified", "not_sent"])
         #expect(batch.results[0].sentMessageId == "sent-first")
         #expect(batch.results[1].retrySafe == true && batch.results[1].warning == "accessibility_permission_required")
-
-        // Primary-instance state file records primaryInstance == true and nil parentASN.
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("wh-primary-\(UUID().uuidString.prefix(8))")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let paths = SecondaryMessagesPaths(socketURL: dir.appendingPathComponent("s"),
-                                   stateURL: dir.appendingPathComponent("state.json"))
-        try paths.recoverState(runtime: FixtureSecondaryMessagesRuntime(), primaryInstance: true)
-        let saved = try JSONDecoder().decode(SecondaryMessagesStateRecord.self, from: Data(contentsOf: paths.stateURL))
-        #expect(saved.primaryInstance == true && saved.hostApplicationSerialNumber == nil)
     }
 
     @Test func sipGuardsDryRunMessageValidationStickerEmojiWhoErrorAndContextPrecedence() async throws {
@@ -232,7 +223,7 @@ extension MessagesWriteAndWatchEdgeTests {
         let engine = FixtureMessagesAdvancedWriteEngine(messages: [])
         let readEngine = FixtureMessagesReadEngine(conversations: [.init(id: chatID)])
         let adv = MessagesAdvancedWriteService(
-            writeEngine: engine, readEngine: readEngine, runtime: FixtureSecondaryMessagesRuntime()
+            writeEngine: engine, readEngine: readEngine, isScreenLocked: { false }
         )
         let missing = await #expect(throws: SmithError.self) {
             _ = try await adv.react(.init(target: chatID, messageId: "nope", reaction: "heart", dryRun: true))

@@ -45,7 +45,7 @@ extension MessagesAdvancedWriteService {
     }
 
     func requireUnlocked() throws {
-        if runtime.isScreenLocked() { throw MessagesWriteShared.screenLockedError() }
+        if isScreenLocked() { throw MessagesWriteShared.screenLockedError() }
     }
 
     /// Run before each Messages action: a target abandoned by its batch timeout must not start another one.
@@ -55,7 +55,7 @@ extension MessagesAdvancedWriteService {
     }
 
     func metadata(_ verb: String, dryRun: Bool?) -> MessagesWriteMeta {
-        .init(command: "messages \(verb)", dryRun: dryRun ?? config.messages.defaultDryRun)
+        .init(command: "messages \(verb)", dryRun: dryRun ?? false)
     }
 
     func conversation(_ raw: String) async throws -> String {
@@ -67,7 +67,7 @@ extension MessagesAdvancedWriteService {
     func cleanup(_ target: String, enabled: Bool?) async -> (marked: Bool, warning: String?) {
         await MessagesWriteShared.clearUnreadIfNeeded(
             target: target, enabled: enabled, autoMarkRead: config.messages.autoMarkRead,
-            writeEngine: writeEngine, runtime: runtime
+            writeEngine: writeEngine, isScreenLocked: isScreenLocked
         )
     }
 

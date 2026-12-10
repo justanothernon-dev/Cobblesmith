@@ -16,7 +16,7 @@ struct MessagesWriteHostAcceptanceTests {
 
         let chatID = "iMessage;-;+14155550911"
         let fixture = WriteTestHelpers.makeSendFixture(chatID: chatID)
-        let (service, writeEngine, runtime) = (fixture.service, fixture.writeEngine, fixture.runtime)
+        let (service, writeEngine, screen) = (fixture.service, fixture.writeEngine, fixture.screen)
 
         do {
             _ = try await service.send(MessagesSendOptions(target: chatID, texts: ["Hi"]))
@@ -28,7 +28,7 @@ struct MessagesWriteHostAcceptanceTests {
             #expect(writeEngine.sendCalls.isEmpty)
         }
 
-        runtime.screenLocked = false
+        screen.locked = false
         let dryOut = try await service.send(
             MessagesSendOptions(target: chatID, texts: ["Caption"], filePath: tempFile.path, dryRun: true)
         )
@@ -75,7 +75,7 @@ struct MessagesWriteHostAcceptanceTests {
             writeEngine: writeEngine,
             readEngine: FixtureMessagesReadEngine(),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted, cards: contacts)),
-            runtime: FixtureSecondaryMessagesRuntime()
+            isScreenLocked: { false }
         )
 
         do {
@@ -128,7 +128,16 @@ private enum WriteTestHelpers {
     struct SendFixture {
         let service: MessagesWriteService
         let writeEngine: FixtureMessagesWriteEngine
-        let runtime: FixtureSecondaryMessagesRuntime
+        let screen: ScreenLockSwitch
+    }
+
+    final class ScreenLockSwitch: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = true
+        var locked: Bool {
+            get { lock.withLock { value } }
+            set { lock.withLock { value = newValue } }
+        }
     }
 
     static func makeSendFixture(chatID: String) -> SendFixture {
@@ -138,7 +147,7 @@ private enum WriteTestHelpers {
                 participants: [EngineParticipantSnapshot(handle: "+14155550911")]
             )
         ])
-        let runtime = FixtureSecondaryMessagesRuntime(screenLocked: true)
+        let screen = ScreenLockSwitch()
         let unseen = SmithErrorMessagePreview(
             id: "m-new", timestamp: "2026-11-29T12:00:00Z", sender: "+14155550911", text: "Wait"
         )
@@ -155,8 +164,8 @@ private enum WriteTestHelpers {
             writeEngine: writeEngine,
             readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: runtime
+            isScreenLocked: { screen.locked }
         )
-        return SendFixture(service: service, writeEngine: writeEngine, runtime: runtime)
+        return SendFixture(service: service, writeEngine: writeEngine, screen: screen)
     }
 }

@@ -8,8 +8,6 @@ struct MessagesWriteFlags: ParsableArguments {
     var dryRun: Bool?
     @Flag(inversion: .prefixedNo, help: "Clear unread state after a verified write.")
     var markRead: Bool?
-    @Flag(help: "Use the primary Messages instance.")
-    var primaryInstance = false
 }
 
 struct Send: CobbleCommand {
@@ -82,15 +80,12 @@ enum WriteAction: Sendable {
 
 struct WriteInvocation: Sendable {
     let action: WriteAction
-    let primary: Bool
     let dryRun: Bool
     let markRead: Bool
 
     init(_ action: WriteAction, flags: MessagesWriteFlags, config: SmithConfig) {
         self.action = action
-        let envPrimary = ProcessInfo.processInfo.environment["COBBLE_MESSAGES_PRIMARY_INSTANCE"] == "1"
-        primary = flags.primaryInstance || config.messages.primaryInstance || envPrimary
-        dryRun = flags.dryRun ?? config.messages.defaultDryRun
+        dryRun = flags.dryRun ?? false
         markRead = flags.markRead ?? config.messages.autoMarkRead
     }
 
@@ -150,10 +145,10 @@ struct WriteInvocation: Sendable {
         switch action {
         case let .send(target, texts, file, anchor):
             output = try await service.send(.init(target: target, texts: texts, filePath: file, dryRun: dryRun,
-                                                  markRead: markRead, expectLatest: anchor, primaryInstance: primary))
+                                                  markRead: markRead, expectLatest: anchor))
         case let .new(recipients, text):
             output = try await service.createConversation(.init(recipients: recipients, text: text, dryRun: dryRun,
-                                                                markRead: markRead, primaryInstance: primary))
+                                                                markRead: markRead))
         case let .reply(target, message, text, file, anchor):
             output = try await advanced.reply(.init(target: target, messageId: message, text: text, filePath: file,
                                                     dryRun: dryRun, markRead: markRead, expectLatest: anchor))

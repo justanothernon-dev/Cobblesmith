@@ -13,7 +13,6 @@ final class BeeperPlatformSession: @unchecked Sendable {
     private let lock = NSLock()
     private var platformAPI: PlatformAPI?
     private var bootstrapped = false
-    private var watcherActive = false
     private var errorObserver: (@Sendable (String) -> Void)?
 
     private var writeObserver: (@Sendable (String) -> Void)?
@@ -26,10 +25,6 @@ final class BeeperPlatformSession: @unchecked Sendable {
         lock.withLock { errorObserver = observer }
     }
 
-    func setWatcherActive(_ active: Bool) {
-        lock.withLock { watcherActive = active }
-    }
-
     func api(stateDirectory: URL) throws -> PlatformAPI {
         lock.lock()
         defer { lock.unlock() }
@@ -38,11 +33,12 @@ final class BeeperPlatformSession: @unchecked Sendable {
         }
         if !bootstrapped {
             try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
-            // Options bootstrap configures hashing off, so thread IDs and Handles stay raw.
+            // Options bootstrap configures hashing off, so thread IDs and Handles stay raw. Every UI write
+            // runs on Beeper's hidden secondary Messages instance, never the user's own window.
             IMessageHost.bootstrapWithOptions(
                 dataDirPath: stateDirectory.path,
                 verbose: false,
-                useSecondaryInstance: false
+                useSecondaryInstance: true
             )
             bootstrapped = true
         }
@@ -66,12 +62,8 @@ final class BeeperPlatformSession: @unchecked Sendable {
     /// Stops any active watcher without calling `PlatformAPI.dispose()`, which unconditionally removes
     /// `$TMPDIR/platform-imessage` and could race with another Beeper process's temporary attachments.
     func shutdown() async {
-        let shouldStop = lock.withLock { () -> Bool in
-            errorObserver = nil
-            defer { watcherActive = false }
-            return watcherActive
-        }
-        if shouldStop {
+        lock.withLock { errorObserver = nil }
+        if IMessageHost.isEventWatching {
             await IMessageHost.stopEventWatching()
         }
     }
@@ -135,25 +127,13 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
                 }
                 pagination = PlatformSDK.PaginationArg(cursor: cursor, direction: .before)
             } catch {
-                if snapshots.isEmpty { throw mapReadDatabaseError(error) }
+                if snapshots.isEmpty { throw chatStore.mapDatabaseError(error) }
                 warnings.append("Conversation pagination stopped early: \(error.localizedDescription)")
                 break
             }
         }
         let enriched = enrichConversations(snapshots, warnings: &warnings)
         return ConversationListingResult(conversations: enriched, warnings: warnings)
-    }
-
-    private func mapReadDatabaseError(_ error: any Error) -> any Error {
-        if let smithError = error as? SmithError { return smithError }
-        do {
-            _ = try chatStore.isQueryOnlyEnabled()
-            return error
-        } catch let permission as SmithError where permission.exitCode == .permissionOrGuardBlocked {
-            return permission
-        } catch {
-            return error
-        }
     }
 
     public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {

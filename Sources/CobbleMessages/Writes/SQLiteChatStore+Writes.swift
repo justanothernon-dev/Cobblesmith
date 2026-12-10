@@ -1,7 +1,6 @@
 import Foundation
 import IMessage
 import SmithCore
-import SmithIdentity
 import SmithSQLite
 
 extension SQLiteChatStore {
@@ -98,7 +97,10 @@ extension SQLiteChatStore {
             + "THEN \(alias).date * 1000000000 ELSE \(alias).date END)"
     }
 
-    public func matchingConversations(normalizedHandles: Set<String>) throws -> [ParticipantConversationSnapshot] {
+    /// Conversations whose participant Handles, normalized by `normalize`, equal `normalizedHandles` exactly.
+    public func matchingConversations(
+        normalizedHandles: Set<String>, normalize: (String) -> String
+    ) throws -> [ParticipantConversationSnapshot] {
         guard !normalizedHandles.isEmpty else { return [] }
         let sql = """
         SELECT c.guid, h.id FROM chat_handle_join j JOIN chat c ON c.ROWID = j.chat_id
@@ -115,7 +117,7 @@ extension SQLiteChatStore {
             """
             let pairs = try connection.query(sql) { ($0.string(at: 0) ?? "", $0.string(at: 1) ?? "") }
             let handles = Set(pairs.map { $0.1 })
-            let lookup = Dictionary(uniqueKeysWithValues: handles.map { ($0, Self.normalizedHandle($0)) })
+            let lookup = Dictionary(uniqueKeysWithValues: handles.map { ($0, normalize($0)) })
             var participants: [String: Set<String>] = [:]
             for (chat, handle) in pairs {
                 participants[chat, default: []].insert(lookup[handle] ?? handle)
@@ -126,13 +128,5 @@ extension SQLiteChatStore {
                 return .init(conversationId: chat, latestMessageId: latest)
             }
         }
-    }
-
-    /// Canonical Handles can be compared directly. Only local or formatted numbers need phone metadata.
-    static func normalizedHandle(_ raw: String) -> String {
-        let handle = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if handle.contains("@") { return handle.lowercased() }
-        if handle.hasPrefix("+"), handle.dropFirst().allSatisfy(\.isNumber) { return handle }
-        return SmithIdentity.canParseSamplePhoneNumber(handle) ?? handle
     }
 }

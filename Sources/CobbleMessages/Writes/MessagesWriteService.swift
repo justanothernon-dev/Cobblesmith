@@ -6,20 +6,20 @@ public struct MessagesWriteService: Sendable {
     private let writeEngine: any MessagesWriteEngine
     private let readEngine: any MessagesReadEngine
     private let contactResolver: ContactResolver
-    private let runtime: any SecondaryMessagesRuntime
+    private let isScreenLocked: @Sendable () -> Bool
     private let config: SmithConfig
 
     public init(
         writeEngine: any MessagesWriteEngine,
         readEngine: any MessagesReadEngine,
         contactResolver: ContactResolver = ContactResolver(),
-        runtime: any SecondaryMessagesRuntime,
+        isScreenLocked: @escaping @Sendable () -> Bool = MessagesHostCoordinator.isScreenLocked,
         config: SmithConfig = .default
     ) {
         self.writeEngine = writeEngine
         self.readEngine = readEngine
         self.contactResolver = contactResolver
-        self.runtime = runtime
+        self.isScreenLocked = isScreenLocked
         self.config = config
     }
 
@@ -54,7 +54,7 @@ public struct MessagesWriteService: Sendable {
         let target = try await MessagesWriteShared.resolveConversationTarget(
             options.target, readEngine: readEngine, contactResolver: contactResolver
         )
-        let dryRun = options.dryRun ?? config.messages.defaultDryRun
+        let dryRun = options.dryRun ?? false
         let meta = MessagesWriteMeta(command: "messages send", dryRun: dryRun)
         if dryRun {
             return .init(meta: meta, results: items.map {
@@ -72,7 +72,7 @@ public struct MessagesWriteService: Sendable {
         }
         var receipts: [WriteReceiptItem] = []
         for (index, item) in items.enumerated() {
-            if runtime.isScreenLocked() {
+            if isScreenLocked() {
                 if receipts.isEmpty { throw MessagesWriteShared.screenLockedError() }
                 receipts += items.dropFirst(index).map {
                     .init(conversationId: target, status: "not_sent", retrySafe: true, warning: "screen_locked",
@@ -130,7 +130,7 @@ public struct MessagesWriteService: Sendable {
         case let .verified(messageId, _):
             let cleanup = await MessagesWriteShared.clearUnreadIfNeeded(
                 target: target, enabled: markRead, autoMarkRead: config.messages.autoMarkRead,
-                writeEngine: writeEngine, runtime: runtime
+                writeEngine: writeEngine, isScreenLocked: isScreenLocked
             )
             return .init(conversationId: target, status: "verified", sentMessageId: messageId,
                          markedRead: cleanup.marked, warning: cleanup.warning, itemKind: item.kind)
@@ -142,7 +142,7 @@ public struct MessagesWriteService: Sendable {
     }
 
     private func requireUnlocked() throws {
-        if runtime.isScreenLocked() { throw MessagesWriteShared.screenLockedError() }
+        if isScreenLocked() { throw MessagesWriteShared.screenLockedError() }
     }
 }
 
@@ -170,7 +170,7 @@ extension MessagesWriteService {
             }
             if !handles.contains(handle) { handles.append(handle) }
         }
-        let dryRun = options.dryRun ?? config.messages.defaultDryRun
+        let dryRun = options.dryRun ?? false
         let meta = MessagesWriteMeta(command: "messages new", dryRun: dryRun)
         if dryRun {
             let hint = "Would send to \(handles.joined(separator: ", "))."
@@ -228,7 +228,7 @@ extension MessagesWriteService {
         }
         let cleanup = await MessagesWriteShared.clearUnreadIfNeeded(
             target: match.conversationId, enabled: options.markRead, autoMarkRead: config.messages.autoMarkRead,
-            writeEngine: writeEngine, runtime: runtime
+            writeEngine: writeEngine, isScreenLocked: isScreenLocked
         )
         let receipt = WriteReceiptItem(conversationId: match.conversationId, status: "verified",
                                        sentMessageId: sentId,
@@ -253,7 +253,7 @@ extension MessagesWriteService {
     ) async throws -> ParticipantConversationSnapshot? {
         let beforeByChat = Dictionary(uniqueKeysWithValues: before.map { ($0.conversationId, $0.latestMessageId) })
         for attempt in 0..<12 {
-            if attempt > 0 { try await runtime.sleep(milliseconds: 250) }
+            if attempt > 0 { try await Task.sleep(for: .milliseconds(250)) }
             let after = try await writeEngine.matchingConversations(normalizedHandles: handles)
             let changed = after.filter { snapshot in
                 if let expectedConversationId, snapshot.conversationId != expectedConversationId { return false }

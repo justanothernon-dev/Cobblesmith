@@ -98,7 +98,7 @@ struct MessagesHardeningAcceptanceTests {
             writeEngine: FixtureMessagesAdvancedWriteEngine(stalledTargets: [chat1]),
             readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: FixtureSecondaryMessagesRuntime(),
+            isScreenLocked: { false },
             batchTargetTimeout: .milliseconds(120)
         )
 

@@ -8,7 +8,7 @@ public struct MessagesAdvancedWriteService: Sendable {
     let writeEngine: any MessagesWriteEngine
     let readEngine: any MessagesReadEngine
     let contactResolver: ContactResolver
-    let runtime: any SecondaryMessagesRuntime
+    let isScreenLocked: @Sendable () -> Bool
     let batchTargetTimeout: Duration
     let config: SmithConfig
 
@@ -16,14 +16,14 @@ public struct MessagesAdvancedWriteService: Sendable {
         writeEngine: any MessagesWriteEngine,
         readEngine: any MessagesReadEngine,
         contactResolver: ContactResolver = ContactResolver(),
-        runtime: any SecondaryMessagesRuntime,
+        isScreenLocked: @escaping @Sendable () -> Bool = MessagesHostCoordinator.isScreenLocked,
         config: SmithConfig = .default,
         batchTargetTimeout: Duration = .seconds(15)
     ) {
         self.writeEngine = writeEngine
         self.readEngine = readEngine
         self.contactResolver = contactResolver
-        self.runtime = runtime
+        self.isScreenLocked = isScreenLocked
         self.config = config
         self.batchTargetTimeout = batchTargetTimeout
     }

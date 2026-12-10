@@ -1,4 +1,4 @@
-import CobbleMessages
+@testable import CobbleMessages
 import Foundation
 import SmithCore
 import SQLite3
@@ -45,8 +45,8 @@ struct MessagesSharedSQLiteAcceptanceTests {
             Issue.record("Expected missing chat.db to throw messages_database_unavailable")
         } catch let error as SmithError {
             #expect(error.code == "messages_database_unavailable")
-            #expect(error.missingPermission == "full_disk_access")
-            #expect(error.exitCode == .permissionOrGuardBlocked)
+            #expect(error.missingPermission == nil)
+            #expect(error.exitCode == .runtimeOrUncertainFailure)
         }
 
         let dbURL = FileManager.default.temporaryDirectory
@@ -70,12 +70,10 @@ struct MessagesSharedSQLiteAcceptanceTests {
 
         let store = SQLiteChatStore(databaseURL: dbURL)
         #expect(try store.isQueryOnlyEnabled() == true)
-        do {
-            try store.attemptWriteProbeForTesting()
-            Issue.record("Expected write probe to fail with messages_database_read_only")
-        } catch let error as SmithError {
-            #expect(error.code == "messages_database_read_only")
+        let refused = #expect(throws: SmithError.self) {
+            try store.withReadOnlyDatabase { try $0.execute("CREATE TABLE cobble_write_probe (value INTEGER)") }
         }
+        #expect(refused?.code == "messages_database_read_only_violation" && refused?.retrySafe == false)
 
         let lockSQL = "BEGIN EXCLUSIVE; INSERT INTO attachment(guid, filename) VALUES ('att-2', '/bin/ls');"
         sqlite3_exec(writer, lockSQL, nil, nil, nil)

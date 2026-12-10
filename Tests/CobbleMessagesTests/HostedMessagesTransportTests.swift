@@ -20,7 +20,7 @@ struct HostedMessagesTransportTests {
 
         let binary = try TestCLI.executable()
         let arguments = ["messages", "send", "fixture@example.invalid", "--text", "First", "--text", "Second"]
-        let overrides = ["HOME": home.path, "COBBLE_MESSAGES_PRIMARY_INSTANCE": "1"]
+        let overrides = ["HOME": home.path]
         let env = ProcessInfo.processInfo.environment.merging(overrides) { _, value in value }
         let (request, result) = try await TestProcess.withSlot { () async throws
             -> (PermissionHostWireRequest, TestProcessOutput) in
@@ -38,7 +38,7 @@ struct HostedMessagesTransportTests {
             return (request, try await output.value)
         }
         #expect(request.kind == .oneShot && request.lane == .serializedWrite(domain: "messages"))
-        #expect(request.arguments.contains("--primary-instance"))
+        #expect(request.arguments == arguments)
         #expect(URL(fileURLWithPath: request.callerCwd).resolvingSymlinksInPath().path
                 == home.resolvingSymlinksInPath().path)
         #expect(result.exitCode == 5)

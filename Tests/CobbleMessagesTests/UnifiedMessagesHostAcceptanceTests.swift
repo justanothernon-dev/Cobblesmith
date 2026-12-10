@@ -2,15 +2,15 @@ import SmithTestSupport
 import Foundation
 import SmithCore
 import SmithIdentity
-import CobbleMessages
+@testable import CobbleMessages
 import Testing
 
 @Suite("Unified Messages Host Acceptance")
 struct UnifiedMessagesHostAcceptanceTests {
-    @Test("Reads and dry-runs stay passive while writes lazily launch secondary and run alongside concurrent reads")
+    @Test("Reads and dry-runs stay passive while writes track the secondary and run alongside concurrent reads")
     func passiveReadsLazySecondaryLaunchAndConcurrentReads() async throws {
         let chatID = "iMessage;-;+14155550931"
-        let secondary = FixtureSecondaryController()
+        let processes = try SimulatedMessagesProcesses()
         let contacts = FixtureContactStore(status: .granted, cards: [
             ContactCard(id: "c-1", displayName: "Riley Sample", phoneHandles: ["+14155550931"])
         ])
@@ -25,17 +25,18 @@ struct UnifiedMessagesHostAcceptanceTests {
         let watch = MessagesWatchBroadcaster(upstream: CountingWatchEngine())
         let coordinator = MessagesHostCoordinator(
             readEngine: readEngine, writeEngine: writeEngine, watchBroadcaster: watch,
-            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime(), secondaryController: secondary
+            contactResolver: resolver, probe: processes.makeProbe()
         )
 
         _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
-        _ = try await coordinator.performWrite(primaryInstance: false, dryRun: true) { service in
+        _ = try await coordinator.performWrite(dryRun: true) { service, _ in
             try await service.send(MessagesSendOptions(target: chatID, texts: ["Preview"], dryRun: true))
         }
-        #expect(secondary.launchCount == 0 && !coordinator.isSecondaryActive)
+        #expect(!coordinator.isSecondaryActive)
 
-        async let slowWrite = coordinator.performWrite(primaryInstance: false, dryRun: false) { service in
-            try await service.send(MessagesSendOptions(target: chatID, texts: ["Hello"]))
+        async let slowWrite = coordinator.performWrite(dryRun: false) { service, _ in
+            processes.launchOwned(41_901)
+            return try await service.send(MessagesSendOptions(target: chatID, texts: ["Hello"]))
         }
         await writeEngine.waitUntilSendStarts()
         async let concurrentRead = coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
@@ -45,15 +46,16 @@ struct UnifiedMessagesHostAcceptanceTests {
         writeEngine.releaseSend()
         let writeOut = try await slowWrite
         #expect(readOut.resolvedExitCode == .success && writeOut.resolvedExitCode == .success)
-        #expect(secondary.launchCount == 1 && coordinator.isSecondaryActive)
+        #expect(coordinator.isSecondaryActive)
         #expect(contacts.enumerateCallCount <= 1)
         try await coordinator.shutdown()
+        #expect(!coordinator.isSecondaryActive && processes.signals.map(\.pid) == [41_901])
     }
 
-    @Test("secondaryIdleTimeout tears down secondary while keeping caches warm, and relaunches on next write")
+    @Test("secondaryIdleTimeout releases the secondary while keeping caches warm, and tracks the next launch")
     func secondaryIdleTimeoutTeardownRelaunchAndLiveConfigUpdate() async throws {
         let chatID = "iMessage;-;+14155550932"
-        let secondary = FixtureSecondaryController()
+        let processes = try SimulatedMessagesProcesses()
         let contacts = FixtureContactStore(status: .granted, cards: [
             ContactCard(id: "c-2", displayName: "Quinn Sample", phoneHandles: ["+14155550932"])
         ])
@@ -68,72 +70,31 @@ struct UnifiedMessagesHostAcceptanceTests {
         let coordinator = MessagesHostCoordinator(
             readEngine: readEngine, writeEngine: SlowFixtureWriteEngine(delayMilliseconds: 10),
             watchBroadcaster: MessagesWatchBroadcaster(upstream: CountingWatchEngine()),
-            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime(),
-            secondaryController: secondary, config: config
+            contactResolver: resolver, probe: processes.makeProbe(), config: config
         )
 
         _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
         let scansBefore = contacts.enumerateCallCount
-        _ = try await coordinator.performWrite(primaryInstance: false, dryRun: false) { service in
-            try await service.send(MessagesSendOptions(target: chatID, texts: ["First"]))
+        _ = try await coordinator.performWrite(dryRun: false) { service, _ in
+            processes.launchOwned(41_902)
+            return try await service.send(MessagesSendOptions(target: chatID, texts: ["First"]))
         }
-        #expect(secondary.launchCount == 1 && coordinator.isSecondaryActive)
+        #expect(coordinator.isSecondaryActive)
 
-        let disposed = try await waitFor(timeout: .seconds(3)) { secondary.disposeCount == 1 }
-        #expect(disposed && !coordinator.isSecondaryActive)
+        let disposed = try await waitFor(timeout: .seconds(3)) { !coordinator.isSecondaryActive }
+        #expect(disposed && processes.signals.map(\.pid) == [41_902])
 
         _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
         #expect(contacts.enumerateCallCount == scansBefore)
 
-        await coordinator.updateConfig(SmithConfig(messages: CobbleMessagesConfig(secondaryIdleTimeout: "0s")))
-        _ = try await coordinator.performWrite(primaryInstance: false, dryRun: false) { service in
-            try await service.send(MessagesSendOptions(target: chatID, texts: ["Second"]))
+        coordinator.configDidReload(SmithConfig(messages: CobbleMessagesConfig(secondaryIdleTimeout: "0s")))
+        _ = try await coordinator.performWrite(dryRun: false) { service, _ in
+            processes.launchOwned(41_903)
+            return try await service.send(MessagesSendOptions(target: chatID, texts: ["Second"]))
         }
-        #expect(secondary.launchCount == 2)
         #expect(try await waitFor(timeout: .seconds(2)) {
-            secondary.disposeCount == 2 && !coordinator.isSecondaryActive
+            !coordinator.isSecondaryActive && processes.signals.map(\.pid) == [41_902, 41_903]
         })
-        try await coordinator.shutdown()
-    }
-
-    @Test("Switching primaryInstance flips in-place inside serialized write lane without dropping warm caches")
-    func inPlacePrimaryInstanceSwitchingPreservesWarmCaches() async throws {
-        let chatID = "iMessage;-;+14155550933"
-        let secondary = FixtureSecondaryController()
-        let contacts = FixtureContactStore(status: .granted, cards: [
-            ContactCard(id: "c-3", displayName: "Avery Sample", phoneHandles: ["+14155550933"])
-        ])
-        let resolver = ContactResolver(store: contacts)
-        let readEngine = FixtureMessagesReadEngine(conversations: [
-            EngineConversationSnapshot(
-                id: chatID, rowId: 1, timestamp: Date(),
-                participants: [EngineParticipantSnapshot(handle: "+14155550933")]
-            )
-        ])
-        let coordinator = MessagesHostCoordinator(
-            readEngine: readEngine, writeEngine: SlowFixtureWriteEngine(delayMilliseconds: 10),
-            watchBroadcaster: MessagesWatchBroadcaster(upstream: CountingWatchEngine()),
-            contactResolver: resolver, runtime: FixtureSecondaryMessagesRuntime(), secondaryController: secondary
-        )
-
-        _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
-        let scansBefore = contacts.enumerateCallCount
-
-        _ = try await coordinator.performWrite(primaryInstance: false, dryRun: false) { service in
-            try await service.send(MessagesSendOptions(target: chatID, texts: ["Secondary"]))
-        }
-        #expect(secondary.launchCount == 1 && secondary.useSecondaryInstance)
-
-        _ = try await coordinator.performWrite(primaryInstance: true, dryRun: false) { service in
-            try await service.send(MessagesSendOptions(target: chatID, texts: ["Primary"]))
-        }
-        #expect(secondary.disposeCount == 1 && !secondary.useSecondaryInstance && coordinator.currentPrimaryInstance)
-
-        _ = try await coordinator.performWrite(primaryInstance: false, dryRun: false) { service in
-            try await service.send(MessagesSendOptions(target: chatID, texts: ["Back"]))
-        }
-        #expect(secondary.launchCount == 2 && secondary.useSecondaryInstance && !coordinator.currentPrimaryInstance)
-        #expect(contacts.enumerateCallCount == scansBefore)
         try await coordinator.shutdown()
     }
 
@@ -244,46 +205,6 @@ private func waitFor(timeout: Duration, condition: @Sendable () -> Bool) async t
         try await Task.sleep(for: .milliseconds(25))
     }
     return condition()
-}
-
-private final class FixtureSecondaryController: MessagesSecondaryController, @unchecked Sendable {
-    private let lock = NSLock()
-    private var active = false
-    private var secondaryMode = true
-    private var launches = 0
-    private var disposes = 0
-
-    var isActive: Bool { lock.withLock { active } }
-    var useSecondaryInstance: Bool { lock.withLock { secondaryMode } }
-    var launchCount: Int { lock.withLock { launches } }
-    var disposeCount: Int { lock.withLock { disposes } }
-
-    func ensureReady(primaryInstance: Bool) async throws {
-        lock.withLock {
-            if primaryInstance {
-                if active {
-                    active = false
-                    disposes += 1
-                }
-                secondaryMode = false
-            } else {
-                secondaryMode = true
-                if !active {
-                    active = true
-                    launches += 1
-                }
-            }
-        }
-    }
-
-    func disposeSecondary() async throws {
-        lock.withLock {
-            if active {
-                active = false
-                disposes += 1
-            }
-        }
-    }
 }
 
 private final class SlowFixtureWriteEngine: MessagesWriteEngine, @unchecked Sendable {

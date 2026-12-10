@@ -3,7 +3,7 @@ import Foundation
 @testable import CobbleMessages
 import Testing
 
-@Suite("Messages delivery and host recovery")
+@Suite("Messages delivery readback")
 struct MessagesHardeningUnitTests {
     private let chat = "any;-;alex@example.invalid"
 
@@ -14,7 +14,7 @@ struct MessagesHardeningUnitTests {
             .init(id: "sent", timestamp: 1, senderID: "self", text: "Hello",
                   sendStatus: .init(status: .pending, reason: "", ts: 1), linkedMessageID: link,
                   threadID: "SMS;-;Alex@example.invalid")
-        ], runtime: FixtureSecondaryMessagesRuntime()) { id in
+        ]) { id in
             #expect(id == "sent")
             return .init(id: id, timestamp: 1, senderID: "self", text: "Hello", linkedMessageID: link,
                          threadID: "iMessage;-;alex@example.invalid")
@@ -32,7 +32,7 @@ struct MessagesHardeningUnitTests {
                 .init(id: "sent", timestamp: 1, senderID: "self", text: "Hello",
                       sendStatus: .init(status: .pending, reason: "", ts: 1),
                       threadID: reason == "conversation" ? "SMS;+;alex@example.invalid" : chat)
-            ], runtime: FixtureSecondaryMessagesRuntime()) { _ in
+            ]) { _ in
                 #expect(reason == "pending")
                 return nil
             }
@@ -52,32 +52,6 @@ struct MessagesHardeningUnitTests {
         let hint = try #require(receipt.hint)
         #expect(hint.contains("full-screen Spaces"))
         #expect(hint.contains("cobble stop-host --restart-messages"))
-        #expect(hint.contains("--primary-instance"))
-    }
-
-    private func temporaryHome() throws -> URL {
-        let home = URL(fileURLWithPath: "/tmp/gwh-\(UUID().uuidString.prefix(8))")
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        return home
-    }
-
-    @Test func recoveryChecksEveryRecordedIdentity() throws {
-        let home = try temporaryHome()
-        defer { try? FileManager.default.removeItem(at: home) }
-        let paths = SecondaryMessagesPaths(socketURL: home.appendingPathComponent("socket"),
-                                   stateURL: home.appendingPathComponent("state"))
-        let recorded = (101...104).map {
-            SecondaryMessagesProcessIdentity(pid: $0, startTimeEpochSeconds: 10, isSecondaryMessagesInstance: true)
-        }
-        let runtime = FixtureSecondaryMessagesRuntime(processes: [
-            recorded[0], recorded[1],
-            .init(pid: 103, startTimeEpochSeconds: 10.1, isSecondaryMessagesInstance: true),
-            .init(pid: 104, startTimeEpochSeconds: 10, isSecondaryMessagesInstance: false),
-            .init(pid: 105, startTimeEpochSeconds: 10, isSecondaryMessagesInstance: true)
-        ])
-        try paths.record(secondaries: recorded, at: Date())
-        try paths.recoverState(runtime: runtime)
-        #expect(runtime.terminatedPIDs == [101, 102])
-        #expect(try paths.readState()?.ownedProcesses.isEmpty == true)
+        #expect(!hint.contains("--primary-instance"))
     }
 }

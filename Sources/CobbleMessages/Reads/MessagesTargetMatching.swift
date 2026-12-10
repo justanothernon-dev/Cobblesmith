@@ -30,7 +30,7 @@ enum MessagesTargetMatching {
         contactResolver: ContactResolver
     ) async throws -> EngineConversationSnapshot? {
         let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty, !isConversationID(query), !MessagesHandle.looksLikeHandle(query) else { return nil }
+        guard !query.isEmpty, !isConversationID(query), !HandleKeys.looksLikeHandle(query) else { return nil }
         let ids = try await engine.conversationIDs(matchingTitle: query)
         guard !ids.isEmpty else { return nil }
         let snapshots = try await engine.listConversations(matchingIDs: ids)
@@ -59,7 +59,7 @@ enum MessagesTargetMatching {
         }
         candidates += unloaded.map { SmithCandidate(id: $0, displayName: query, handles: []) }
         for card in cards {
-            candidates.append(try await cardCandidate(card, engine: engine))
+            candidates.append(try await cardCandidate(card, engine: engine, contactResolver: contactResolver))
         }
         throw SmithError(
             code: "ambiguous_target",
@@ -79,15 +79,16 @@ enum MessagesTargetMatching {
     /// A Contact Card candidate is retryable: its one-to-one Conversation id, else its first Handle.
     private static func cardCandidate(
         _ card: ContactCard,
-        engine: any MessagesReadEngine
+        engine: any MessagesReadEngine,
+        contactResolver: ContactResolver
     ) async throws -> SmithCandidate {
-        let handles = (card.phoneHandles + card.emailHandles).map(SQLiteChatStore.normalizedHandle)
-        let keys = Set(handles.flatMap(MessagesHandle.keys))
+        let handles = (card.phoneHandles + card.emailHandles).map(contactResolver.normalizeHandle)
+        let keys = Set(handles.flatMap(HandleKeys.keys))
         let chats = handles.isEmpty ? [] : try await engine.conversations(matchingHandles: Set(handles))
         let oneToOne = chats.filter { chat in
             let peers = chat.participants.filter { !$0.isSelf }
             guard chat.type == "single", peers.count == 1, let peer = peers.first else { return false }
-            return !keys.isDisjoint(with: MessagesHandle.keys(peer.handle))
+            return !keys.isDisjoint(with: HandleKeys.keys(peer.handle))
         }.min { $0.id < $1.id }
         return SmithCandidate(
             id: oneToOne?.id ?? handles.first ?? card.id, displayName: card.displayName, handles: handles

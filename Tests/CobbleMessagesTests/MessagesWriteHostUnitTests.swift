@@ -4,36 +4,12 @@ import SmithCore
 import SQLite3
 import Testing
 
-@Suite("Messages Writes and Ownership Recovery")
+@Suite("Messages Writes")
 struct MessagesWriteHostUnitTests {
-    private func temporaryPaths() throws -> SecondaryMessagesPaths {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("wh-\(UUID().uuidString.prefix(8))")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return SecondaryMessagesPaths(socketURL: directory.appendingPathComponent("s"),
-                              stateURL: directory.appendingPathComponent("state"))
-    }
-
-    @Test(arguments: [false, true])
-    func protectsPrimaryAndRecycledPID(recycled: Bool) throws {
-        let paths = try temporaryPaths()
-        defer { try? FileManager.default.removeItem(at: paths.socketURL.deletingLastPathComponent()) }
-        let stale = SecondaryMessagesProcessIdentity(pid: 3100, startTimeEpochSeconds: 20,
-                                                 isSecondaryMessagesInstance: true)
-        let runtime = FixtureSecondaryMessagesRuntime(processes: [
-            SecondaryMessagesProcessIdentity(pid: 3100, startTimeEpochSeconds: recycled ? 23 : 20,
-                                     isSecondaryMessagesInstance: recycled)
-        ])
-        try JSONEncoder().encode(SecondaryMessagesStateRecord(hostPid: 1, secondaryMessages: stale, updatedAt: "old"))
-            .write(to: paths.stateURL)
-        try paths.recoverState(runtime: runtime)
-        #expect(runtime.terminatedPIDs.isEmpty)
-    }
-
     @Test func unconfirmedCreationIsUnsafeToRetry() async throws {
         let service = MessagesWriteService(writeEngine: FixtureMessagesWriteEngine(),
                                           readEngine: FixtureMessagesReadEngine(),
-                                          runtime: FixtureSecondaryMessagesRuntime())
+                                          isScreenLocked: { false })
         let output = try await service.createConversation(.init(recipients: ["test@example.invalid"], text: "Hello"))
         #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(output.results.first?.retrySafe == false)
@@ -45,10 +21,10 @@ struct MessagesWriteHostUnitTests {
         let engine = FixtureMessagesWriteEngine(unreadByConversation: [target: true])
         let service = MessagesWriteService(
             writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [.init(id: target)]),
-            runtime: FixtureSecondaryMessagesRuntime(),
-            config: .init(messages: .init(autoMarkRead: false, defaultDryRun: true))
+            isScreenLocked: { false },
+            config: .init(messages: .init(autoMarkRead: false))
         )
-        #expect(try await service.send(.init(target: target, texts: ["Preview"])).outcome.dryRun == true)
+        #expect(try await service.send(.init(target: target, texts: ["Preview"], dryRun: true)).outcome.dryRun == true)
         #expect(engine.sendCalls.isEmpty)
         let sent = try await service.send(.init(target: target, texts: ["First"], dryRun: false))
         #expect(sent.resolvedExitCode == .success && engine.readReceiptCalls.isEmpty)
@@ -64,7 +40,7 @@ struct MessagesWriteHostUnitTests {
                                      [.init(conversationId: chat, latestMessageId: "new")]]
         )
         let service = MessagesWriteService(writeEngine: engine, readEngine: FixtureMessagesReadEngine(),
-                                          runtime: FixtureSecondaryMessagesRuntime())
+                                          isScreenLocked: { false })
         let result = try await service.createConversation(.init(recipients: ["user@example.invalid"], text: "Hello"))
         let receipt = try #require(result.results.first)
         #expect(result.resolvedExitCode == .success && receipt.status == "verified")
@@ -73,10 +49,10 @@ struct MessagesWriteHostUnitTests {
     }
 
     @Test func readOnlyChatQueriesScopeAnchorUnreadAndParticipantSet() throws {
-        let paths = try temporaryPaths()
-        defer { try? FileManager.default.removeItem(at: paths.socketURL.deletingLastPathComponent()) }
+        let databaseURL = FileManager.default.temporaryDirectory.appendingPathComponent("wh-\(UUID().uuidString).db")
+        defer { try? FileManager.default.removeItem(at: databaseURL) }
         var database: OpaquePointer?
-        #expect(sqlite3_open(paths.stateURL.path, &database) == SQLITE_OK)
+        #expect(sqlite3_open(databaseURL.path, &database) == SQLITE_OK)
         defer { sqlite3_close(database) }
         let schema = """
         CREATE TABLE chat (guid TEXT);
@@ -95,14 +71,14 @@ struct MessagesWriteHostUnitTests {
         INSERT INTO chat_message_join VALUES (1,1,100), (1,2,200), (1,3,300), (2,4,400);
         """
         try #require(sqlite3_exec(database, schema, nil, nil, nil) == SQLITE_OK)
-        let store = SQLiteChatStore(databaseURL: paths.stateURL)
+        let store = SQLiteChatStore(databaseURL: databaseURL)
         #expect(try store.isConversationUnread(conversationId: "group"))
         #expect(try !store.isConversationUnread(conversationId: "single"))
         let incoming = try store.newestIncomingMessages(conversationId: "group", afterMessageId: "anchor")
         #expect(incoming.map(\.id) == ["incoming"])
         #expect(incoming.first?.sender == "second@example.invalid")
         let handles: Set<String> = ["first@example.invalid", "second@example.invalid"]
-        let groups = try store.matchingConversations(normalizedHandles: handles)
+        let groups = try store.matchingConversations(normalizedHandles: handles, normalize: { $0.lowercased() })
         #expect(groups == [.init(conversationId: "group", latestMessageId: "outgoing")])
     }
 }

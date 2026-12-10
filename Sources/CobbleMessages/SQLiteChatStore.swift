@@ -31,42 +31,53 @@ public struct SQLiteChatStore: Sendable {
         do {
             return try SmithSQLiteDatabase.withSnapshot(at: databaseURL.path, policy: Self.readPolicy, body)
         } catch let error as SmithSQLiteError {
-            switch error {
-            case .permissionDenied, .notFound, .unavailable, .notReadOnly:
-                throw SmithError(
-                    code: "messages_database_unavailable",
-                    message: "Unable to open the Messages database read-only.",
-                    exitCode: .permissionOrGuardBlocked,
-                    missingPermission: "full_disk_access",
-                    remediation: "Grant Full Disk Access to Cobblesmith, then run cobble doctor."
-                )
-            case let .queryFailed(_, message), let .busy(_, message), let .readOnlyViolation(_, message):
-                throw SmithError(
-                    code: "messages_database_query_failed",
-                    message: "Messages database query failed: \(message)",
-                    exitCode: .runtimeOrUncertainFailure
-                )
+            throw mapDatabaseError(error)
+        }
+    }
+
+    /// The one owner of Messages database error classification, for snapshot failures and for Beeper errors
+    /// raised while it reads `chat.db`. Only a permission denial claims Full Disk Access; a missing, unopenable
+    /// or writable database and any write attempt are runtime failures, so no raw SQLite error escapes.
+    func mapDatabaseError(_ error: any Error) -> any Error {
+        switch error {
+        case let smithError as SmithError:
+            return smithError
+        case SmithSQLiteError.permissionDenied:
+            return SmithError(
+                code: "messages_database_unavailable", message: "Unable to open the Messages database read-only.",
+                exitCode: .permissionOrGuardBlocked, missingPermission: "full_disk_access",
+                remediation: "Grant Full Disk Access to Cobblesmith, then run cobble doctor."
+            )
+        case SmithSQLiteError.notFound, SmithSQLiteError.unavailable:
+            return SmithError(code: "messages_database_unavailable", message: "The Messages database is unavailable.",
+                              exitCode: .runtimeOrUncertainFailure)
+        case SmithSQLiteError.notReadOnly:
+            return SmithError(code: "messages_database_read_only_violation",
+                              message: "The Messages database could not be opened read-only.",
+                              exitCode: .runtimeOrUncertainFailure)
+        case SmithSQLiteError.readOnlyViolation:
+            return SmithError(code: "messages_database_read_only_violation",
+                              message: "A write against the Messages database was refused.",
+                              exitCode: .runtimeOrUncertainFailure, retrySafe: false,
+                              hint: "Cobblesmith refuses any write against Apple Messages chat.db.")
+        case let SmithSQLiteError.queryFailed(_, message), let SmithSQLiteError.busy(_, message):
+            return SmithError(code: "messages_database_query_failed",
+                              message: "Messages database query failed: \(message)",
+                              exitCode: .runtimeOrUncertainFailure)
+        default:
+            // A Beeper error: report the database's own failure when `chat.db` itself cannot be opened.
+            do {
+                _ = try isQueryOnlyEnabled()
+            } catch {
+                return error
             }
+            return error
         }
     }
 
     public func isQueryOnlyEnabled() throws -> Bool {
         try withReadOnlyDatabase { connection in
             try connection.isQueryOnly
-        }
-    }
-
-    public func attemptWriteProbeForTesting() throws {
-        try withReadOnlyDatabase { connection in
-            do {
-                try connection.execute("CREATE TABLE cobble_write_probe (value INTEGER)")
-            } catch SmithSQLiteError.readOnlyViolation(_, let message) {
-                throw SmithError(
-                    code: "messages_database_read_only",
-                    message: "The Messages database is read-only: \(message)",
-                    exitCode: .permissionOrGuardBlocked
-                )
-            }
         }
     }
 

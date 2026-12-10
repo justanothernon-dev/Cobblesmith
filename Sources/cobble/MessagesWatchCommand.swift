@@ -58,14 +58,13 @@ struct Watch: CobbleStreamingCommand {
         executionMode: DoctorExecutionMode,
         environment: any SystemEnvironment,
         emit: @escaping @Sendable (String) -> Void
-    ) throws -> Int32 {
+    ) async throws -> Int32 {
         let watchOptions = try watchOptions()
         let interrupt = WatchInterrupt()
         defer { interrupt.restore() }
-        let exitCode = try MessagesAsyncBridge.run {
-            try await MessagesWarmService().watchService.run(watchOptions, emit: emit) { await interrupt.wait() }
-        }
-        return exitCode.rawValue
+        return try await MessagesWarmService().watchService.run(watchOptions, emit: emit) {
+            await interrupt.wait()
+        }.rawValue
     }
 }
 

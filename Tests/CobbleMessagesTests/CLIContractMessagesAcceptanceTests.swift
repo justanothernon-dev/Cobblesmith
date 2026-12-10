@@ -88,7 +88,7 @@ struct CLIContractMessagesAcceptanceTests {
             writeEngine: FixtureMessagesAdvancedWriteEngine(),
             readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            runtime: FixtureSecondaryMessagesRuntime()
+            isScreenLocked: { false }
         )
         let batchPage = try await advService.markRead(
             MessagesBatchTargetOptions(targets: [chatID, "iMessage;-;+14155559999"])

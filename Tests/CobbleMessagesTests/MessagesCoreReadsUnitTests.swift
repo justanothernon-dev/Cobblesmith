@@ -26,14 +26,14 @@ struct MessagesCoreReadsUnitTests {
         #expect(SmithDurationParser.idleTimeoutSeconds("never")?.seconds == nil)
         #expect(SmithDurationParser.idleTimeoutSeconds("10x") == nil)
         #expect(SmithDurationParser.idleTimeoutSeconds("m") == nil)
-        #expect(SmithConfig(writeHostIdleSeconds: 42).resolvedWriteHostIdleSeconds == 42)
+        #expect(SmithConfig(writeHostIdleSeconds: 42).resolvedHostIdleSeconds == 42)
     }
 
     @Test("Invalid idle timeout in config fails load with invalid_config usage error")
     func invalidIdleTimeoutFailsLoad() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("cobble-unit-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
-        try Data(#"{"messages":{"writeHostIdleTimeout":"5 minutes"}}"#.utf8).write(to: url)
+        try Data(#"{"messages":{"secondaryIdleTimeout":"5 minutes"}}"#.utf8).write(to: url)
         let registry = DomainRegistry(descriptors: [CobbleMessagesDomain.descriptor])
         let error = #expect(throws: SmithError.self) { _ = try SmithConfigLoader.load(from: url, registry: registry) }
         #expect(error?.code == "invalid_config")
