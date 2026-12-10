@@ -89,8 +89,8 @@ public struct SQLiteChatStore: Sendable {
             // A Beeper error: report the database's own failure when `chat.db` itself cannot be opened.
             do {
                 _ = try isQueryOnlyEnabled()
-            } catch {
-                return error
+            } catch let probeError {
+                return probeError
             }
             return error
         }

@@ -21,7 +21,7 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 
 Both install routes deliver the Shipped Skills `calendar`, `contacts`, `mail`, `maps`, `photos`, `phone`, `notes`, `reminders`, `screen`, `search`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
 
-`cobble messages unread` returns up to 15 Conversations by default, including manually marked-unread Conversations. The latest two Turns can reach any age unless you supply time bounds. Use `--max-turn-messages` to set the preview size from 1 to 100 Messages (default 50). When a preview is truncated, pass its `olderCursor` to `cobble messages thread <id> --cursor` to continue.
+`cobble messages unread` returns up to 15 Conversations by default, including manually marked-unread Conversations. The latest two Turns can reach any age (use `--since`/`--before` on `recent`, `owe`, `thread`, or `search` to bound by time). Use `--max-turn-messages` to set the preview size from 1 to 100 Messages (default 50). When a preview is truncated, pass its `olderCursor` to `cobble messages thread <id> --cursor` to continue.
 
 `mark-read`, `mark-unread`, `mute` and `unmute` run one target at a time and stop at the first outcome they cannot prove. `cobble messages load-attachment <target> --message <id>` downloads an offloaded attachment. Use `cobble stop-host` to stop the warm Permission Host early (`cobble stop-host --force` for a wedged host and its secondary Messages instances). Add `--restart-messages` to quit and reopen primary Messages.app.
 

@@ -140,7 +140,7 @@ struct MessagesCursor: Equatable, Sendable {
             code: "usage_error",
             message: "Invalid --cursor value.",
             exitCode: .usageError,
-            hint: "Pass the meta.nextCursor value from the previous page unchanged."
+            hint: "Pass the nextCursor value from the previous page unchanged."
         )
     }
 

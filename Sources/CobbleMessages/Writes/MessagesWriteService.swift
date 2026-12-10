@@ -319,21 +319,36 @@ extension MessagesWriteService {
         try requireUnlocked()
         do {
             try await writeEngine.loadAttachment(conversationId: target, messageId: message.id)
+        } catch where MessagesWriteShared.isPreDispatch(error) {
+            throw error
+        } catch {
+            receipt = receipt.uncertain(warning: "load_attachment_unconfirmed",
+                                        hint: MessagesWriteShared.describeError(error))
+            return .receipts([receipt], partialFailure: true)
+        }
+        return await awaitLoadedAttachments(target: target, messageId: message.id, expected: expected, receipt: receipt)
+    }
+
+    private func awaitLoadedAttachments(
+        target: String, messageId: String, expected: Set<String>, receipt: WriteReceiptItem
+    ) async -> MessagesWritePage {
+        do {
             for attempt in 0..<10 {
                 if attempt > 0 { try await Task.sleep(for: .milliseconds(200)) }
-                let reread = try await writeEngine.lookupMessage(conversationId: target, messageId: message.id)
+                let reread = try await writeEngine.lookupMessage(conversationId: target, messageId: messageId)
                 let attachments = reread?.attachments ?? []
                 if reread != nil, let ready = MessagesWriteShared.readyAttachments(attachments, expected: expected) {
                     return .receipts([receipt.loaded(ready, downloaded: true)])
                 }
             }
-            receipt = receipt.uncertain(warning: "load_attachment_unconfirmed",
-                                        hint: "The attachment did not become a readable file in time.")
-        } catch where !MessagesWriteShared.isPreDispatch(error) {
-            receipt = receipt.uncertain(warning: "load_attachment_unconfirmed",
-                                        hint: MessagesWriteShared.describeError(error))
+            return .receipts([receipt.uncertain(warning: "load_attachment_unconfirmed",
+                                                hint: "The attachment did not become a readable file in time.")],
+                             partialFailure: true)
+        } catch {
+            return .receipts([receipt.uncertain(warning: "load_attachment_unconfirmed",
+                                                hint: MessagesWriteShared.describeError(error))],
+                             partialFailure: true)
         }
-        return .receipts([receipt], partialFailure: true)
     }
 }
 

@@ -331,6 +331,7 @@ extension LiveBeeperMessagesEngine {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
         guard try await !api.lookupExistingThreadGUIDs(guids: [identifier]).isEmpty else { return nil }
         let snapshots = await fetchThreads(api: api, matchingIDs: [identifier])
-        return snapshots.first
+        var warnings: [String] = []
+        return enrichConversations(snapshots, warnings: &warnings).first
     }
 }

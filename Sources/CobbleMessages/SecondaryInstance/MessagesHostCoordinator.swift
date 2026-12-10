@@ -171,8 +171,12 @@ struct MessagesSecondaryTracker: Sendable {
         if let lease { return Self.isOwnedRegularInode(lease, path, uid: probe.currentUID) }
         let descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else { return false }
-        var result: Int32 = Self.isOwnedRegularInode(descriptor, path, uid: probe.currentUID) ? 0 : -1
-        if result == 0 { repeat { result = flock(descriptor, LOCK_EX | LOCK_NB) } while result != 0 && errno == EINTR }
+        guard Self.isOwnedRegularInode(descriptor, path, uid: probe.currentUID) else {
+            close(descriptor)
+            return false
+        }
+        var result: Int32
+        repeat { result = flock(descriptor, LOCK_EX | LOCK_NB) } while result != 0 && errno == EINTR
         if result == 0 {
             lease = descriptor
             return true

@@ -28,6 +28,7 @@ extension MessagesWatchOptions {
 enum WatchInboxItem: Sendable {
     case line(String)
     case conversation(EngineWatchEvent)
+    case overflow(String)
 }
 
 /// The `--chat` and `--events` choices, applied before an event enters a subscriber's inbox.

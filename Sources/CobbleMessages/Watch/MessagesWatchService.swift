@@ -36,7 +36,7 @@ public struct MessagesWatchService: Sendable {
         let renderer = WatchFrameRenderer(contactResolver: contactResolver, now: now)
         let (failure, failed) = AsyncStream.makeStream(of: Void.self)
         let inbox = WatchInbox(
-            overflowItem: { .line(renderer.warning(WatchInbox.overflowCode, WatchInbox.overflowMessage) ?? "") },
+            overflowItem: { .overflow(renderer.warning(WatchInbox.overflowCode, WatchInbox.overflowMessage) ?? "") },
             onOverflow: { failed.yield(); failed.finish() }
         )
         let warn: @Sendable (String, String) -> Void = { code, message in
@@ -184,6 +184,17 @@ private actor WatchSession {
         switch item {
         case let .line(line): emit(line)
         case let .conversation(event): await handle(event)
+        case let .overflow(line):
+            cancelPendingUpdates()
+            if !line.isEmpty { emit(line) }
+        }
+    }
+
+    private func cancelPendingUpdates() {
+        for conversationId in Set(flushTasks.keys).union(pending.keys) {
+            generations[conversationId] = (generations[conversationId] ?? 0) &+ 1
+            flushTasks.removeValue(forKey: conversationId)?.cancel()
+            pending.removeValue(forKey: conversationId)
         }
     }
 
