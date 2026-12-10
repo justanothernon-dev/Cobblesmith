@@ -111,6 +111,8 @@ extension MessagesReadService {
         let changes: [String: [String: Date]]
         var pending: [String: EngineConversationSnapshot] = [:]
         var seen = Set<String>()
+        var failedSeeds = Set<String>()
+        var emitted = Set<String>()
         var position: ConversationPagePosition?
         var finished = false
 
@@ -142,13 +144,22 @@ extension MessagesReadService {
                 finished || frontier.map { MessagesCursor(conversation: chat).timestampMs
                     >= MessagesFormatting.milliseconds($0) } ?? true
             }
-            for chat in ready { pending.removeValue(forKey: chat.id) }
+            for chat in ready {
+                pending.removeValue(forKey: chat.id)
+                emitted.insert(chat.id)
+            }
             let stalled = position != nil && !progressed ? ["Conversation pagination cursor did not advance."] : []
             return .init(conversations: newestFirst(Array(ready), options: options), warnings: page.warnings + stalled)
         }
 
         private mutating func insert(_ chat: EngineConversationSnapshot) {
-            guard seen.insert(chat.id).inserted else { return }
+            if !seen.insert(chat.id).inserted {
+                guard chat.loadError == nil, !emitted.contains(chat.id), failedSeeds.remove(chat.id) != nil else {
+                    return
+                }
+            } else if chat.loadError != nil {
+                failedSeeds.insert(chat.id)
+            }
             if kind == .unread && !(chat.isUnread || chat.isMarkedUnread) { return }
             let change = changes[chat.id]?.values.max()
             let original = chat.timestamp.flatMap { date in

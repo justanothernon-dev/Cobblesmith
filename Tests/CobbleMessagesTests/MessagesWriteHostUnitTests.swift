@@ -88,6 +88,6 @@ struct MessagesWriteHostUnitTests {
         #expect(incoming.first?.sender == "second@example.invalid")
         let handles: Set<String> = ["first@example.invalid", "second@example.invalid"]
         let groups = try store.matchingConversations(normalizedHandles: handles, normalize: { $0.lowercased() })
-        #expect(groups == [.init(conversationId: "group", latestMessageId: "outgoing")])
+        #expect(groups == [.init(conversationId: "group", latestMessageId: "outgoing", isDirect: false)])
     }
 }

@@ -95,6 +95,8 @@ final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, Sendable {
         }
         let (platform, finish) = try beginWrite()
         defer { finish() }
+        let preDispatchRowId: Int64? = filePath == nil
+            ? nil : (try? store.latestOutgoingRowId(conversationId: conversationId))
         let result: PlatformSDK.MessageSendResult
         do {
             result = try await platform.sendMessage(threadID: conversationId, text: text, filePath: filePath,
@@ -111,20 +113,47 @@ final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, Sendable {
                                                  link: quotedMessageId)
         let readback: (message: PlatformSDK.Message?, mismatch: String?)
         do {
-            readback = try await expectation.readback(in: messages) {
-                try await platform.getMessage(threadID: conversationId, messageID: $0)
-            }
+            readback = try await expectation.readback(
+                in: messages,
+                conversationsForMessage: { messageId in
+                    Set(try self.store.conversationGuids(containingMessageGuid: messageGUID(fromID: messageId)))
+                },
+                fetch: { try await platform.getMessage(threadID: conversationId, messageID: $0) }
+            )
         } catch {
             return .uncertain(messageId: messages.first?.id, warning: "send_unconfirmed", detail: detail(error))
         }
         let reports = session.takeReports()
         if let sent = readback.message, readback.mismatch == nil {
+            if filePath != nil, let mismatch = fileSendAmbiguity(
+                conversationId: conversationId, sent: sent, afterRowId: preDispatchRowId, expectation: expectation
+            ) {
+                return .uncertain(messageId: sent.id, warning: "send_unconfirmed", detail: mismatch)
+            }
             return .verified(messageId: sent.id, linkedMessageId: sent.linkedMessageID)
         }
         let wrongRoot = quotedMessageId != nil && readback.message.map { $0.linkedMessageID != quotedMessageId } == true
         return .uncertain(messageId: readback.message?.id,
                           warning: wrongRoot ? "reply_thread_mismatch" : "send_unconfirmed",
                           detail: readback.mismatch ?? reports ?? "Check the Conversation.")
+    }
+
+    private func fileSendAmbiguity(
+        conversationId: String, sent: PlatformSDK.Message, afterRowId: Int64?, expectation: SentMessageExpectation
+    ) -> String? {
+        guard let afterRowId else { return nil }
+        do {
+            let candidates = try store.outgoingFileCandidates(conversationId: conversationId, afterRowId: afterRowId)
+            let matchingGuids = Set(candidates.filter {
+                expectation.matchesFileMetadata(fileName: $0.fileName, fileSize: $0.totalBytes, mimeType: $0.mimeType)
+            }.map(\.guid))
+            if matchingGuids.count > 1 {
+                return "Several sent Messages match this file; identification is ambiguous."
+            }
+            return nil
+        } catch {
+            return detail(error)
+        }
     }
 
     func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome {
@@ -170,8 +199,9 @@ final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, Sendable {
         guard let sent = try await platform.getMessage(threadID: conversationId, messageID: messageId) else {
             return false
         }
+        let joined = Set(try store.conversationGuids(containingMessageGuid: messageGUID(fromID: sent.id)))
         return SentMessageExpectation(conversation: conversationId, text: expectedText, file: nil, link: nil)
-            .mismatch(sent) == nil
+            .mismatch(sent, verifiedConversations: joined) == nil
     }
 
     /// Runs one UI action; a report Beeper raised during it means the action did not complete cleanly.
@@ -211,23 +241,28 @@ struct SentMessageExpectation {
         let right = rhs.components(separatedBy: ";")
         let services = ["any", "iMessage", "SMS"]
         guard left.count == 3, right.count == 3, services.contains(left[0]), services.contains(right[0]),
+              left[0] == right[0] || left[0] == "any" || right[0] == "any",
               !left[2].isEmpty, !right[2].isEmpty, left[1] == right[1] else { return false }
         if left[1] == "+" { return left[2] == right[2] }
         return left[1] == "-" && HandleKeys.keys(left[2]).first == HandleKeys.keys(right[2]).first
     }
 
-    func mismatch(_ message: PlatformSDK.Message) -> String? {
-        if let reason = contentMismatch(message) { return reason }
+    func mismatch(_ message: PlatformSDK.Message, verifiedConversations: Set<String>? = nil) -> String? {
+        if let reason = contentMismatch(message, verifiedConversations: verifiedConversations) { return reason }
         return message.sendStatus?.status == .pending ? "Delivery is pending." : nil
     }
 
-    private func contentMismatch(_ message: PlatformSDK.Message) -> String? {
+    private func contentMismatch(_ message: PlatformSDK.Message, verifiedConversations: Set<String>?) -> String? {
         if message.isSender != true { return "Readback sender is not self." }
         if message.isErrored == true || [.failPermanent, .failRetriable].contains(message.sendStatus?.status) {
             return "Readback reported a delivery failure."
         }
-        if let actual = message.threadID, !Self.sameConversation(actual, conversation) {
-            return "Readback conversation differs from the requested conversation."
+        if let actual = message.threadID {
+            if !Self.sameConversation(actual, conversation) {
+                return "Readback conversation differs from the requested conversation."
+            }
+        } else if verifiedConversations?.contains(where: { Self.sameConversation($0, conversation) }) != true {
+            return "Readback conversation could not be verified."
         }
         if let text, message.text?.trimmingCharacters(in: .whitespacesAndNewlines)
             != text.trimmingCharacters(in: .whitespacesAndNewlines) { return "Readback text differs." }
@@ -240,39 +275,74 @@ struct SentMessageExpectation {
     /// and a pending Message that turns failed is rejected. Two Messages matching one file send are ambiguous.
     func readback(
         in messages: [PlatformSDK.Message],
+        conversationsForMessage: ((String) throws -> Set<String>)? = nil,
         fetch: (String) async throws -> PlatformSDK.Message?
     ) async throws -> (message: PlatformSDK.Message?, mismatch: String?) {
-        let settled = messages.filter { mismatch($0) == nil }
+        func verified(_ message: PlatformSDK.Message) throws -> Set<String>? {
+            message.threadID == nil ? try conversationsForMessage?(message.id) : nil
+        }
+        let settled = try messages.filter { try mismatch($0, verifiedConversations: verified($0)) == nil }
         if file != nil, settled.count > 1 {
             return (settled.first, "Several sent Messages match this file; identification is ambiguous.")
         }
         if let sent = settled.first { return (sent, nil) }
-        guard var pending = messages.first(where: { $0.sendStatus?.status == .pending && contentMismatch($0) == nil })
-        else { return (messages.first, messages.first.flatMap(mismatch)) }
+        var pendingMatch: PlatformSDK.Message?
+        for candidate in messages where candidate.sendStatus?.status == .pending {
+            if try contentMismatch(candidate, verifiedConversations: verified(candidate)) == nil {
+                pendingMatch = candidate
+                break
+            }
+        }
+        guard var pending = pendingMatch else {
+            let first = messages.first
+            return (first, try first.flatMap { try mismatch($0, verifiedConversations: verified($0)) })
+        }
         let deadline = ContinuousClock.now + .seconds(4)
         while ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(200))
             if let updated = try await fetch(pending.id), updated.id == pending.id {
                 pending = updated
-                if updated.sendStatus?.status != .pending || contentMismatch(updated) != nil {
-                    return (updated, mismatch(updated))
+                let joined = try verified(updated)
+                if updated.sendStatus?.status != .pending
+                    || contentMismatch(updated, verifiedConversations: joined) != nil {
+                    return (updated, mismatch(updated, verifiedConversations: joined))
                 }
             }
         }
-        return (pending, mismatch(pending))
+        return (pending, try mismatch(pending, verifiedConversations: verified(pending)))
+    }
+
+    func matchesFileMetadata(fileName: String?, fileSize: Int64?, mimeType: String?) -> Bool {
+        guard let file else { return false }
+        let mediaType: String? = if mimeType?.hasPrefix("image/") == true {
+            "img"
+        } else if mimeType?.hasPrefix("video/") == true {
+            "video"
+        } else {
+            nil
+        }
+        return matchesAttachmentFields(fileName: fileName, fileSize: fileSize, typeRaw: mediaType, expected: file)
     }
 
     private func matchesAttachment(_ message: PlatformSDK.Message, _ expectedFile: FileExpectation) -> Bool {
         (message.attachments ?? []).contains { attachment in
-            let nameMatch = attachment.fileName?.lowercased() == expectedFile.name
-            let sizeMatch = expectedFile.size != nil && attachment.fileSize == expectedFile.size
-            let stemMatch = attachment.fileName.map {
-                URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent.lowercased() == expectedFile.stem
-            } ?? false
-            let exactNameAndSize = nameMatch && (sizeMatch || expectedFile.transcodedType != nil)
-            let transcodedMedia = expectedFile.transcodedType == attachment.type.rawValue && stemMatch
-            return exactNameAndSize || transcodedMedia
+            matchesAttachmentFields(fileName: attachment.fileName, fileSize: attachment.fileSize,
+                                    typeRaw: attachment.type.rawValue, expected: expectedFile)
         }
+    }
+
+    private func matchesAttachmentFields(
+        fileName: String?, fileSize: Int64?, typeRaw: String?, expected expectedFile: FileExpectation
+    ) -> Bool {
+        let baseName = fileName.map { URL(fileURLWithPath: $0).lastPathComponent }
+        let nameMatch = baseName?.lowercased() == expectedFile.name
+        let sizeMatch = expectedFile.size != nil && fileSize == expectedFile.size
+        let stemMatch = baseName.map {
+            URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent.lowercased() == expectedFile.stem
+        } ?? false
+        let exactNameAndSize = nameMatch && (sizeMatch || expectedFile.transcodedType != nil)
+        let transcodedMedia = expectedFile.transcodedType != nil && expectedFile.transcodedType == typeRaw && stemMatch
+        return exactNameAndSize || transcodedMedia
     }
 
     private struct FileExpectation {

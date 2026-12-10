@@ -19,10 +19,12 @@ enum EngineCreateThreadOutcome: Sendable, Equatable {
 struct ParticipantConversationSnapshot: Sendable, Equatable {
     let conversationId: String
     let latestMessageId: String?
+    let isDirect: Bool
 
-    init(conversationId: String, latestMessageId: String? = nil) {
+    init(conversationId: String, latestMessageId: String? = nil, isDirect: Bool = true) {
         self.conversationId = conversationId
         self.latestMessageId = latestMessageId
+        self.isDirect = isDirect
     }
 }
 

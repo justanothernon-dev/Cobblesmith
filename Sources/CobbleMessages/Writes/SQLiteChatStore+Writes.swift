@@ -151,12 +151,14 @@ extension SQLiteChatStore {
             let wanted = handleRows.filter { normalizedHandles.contains($0.normalized) }.map(\.rowId)
             guard !wanted.isEmpty else { return [] }
             let names = Dictionary(handleRows.map { ($0.rowId, $0.normalized) }) { first, _ in first }
+            let hasStyle = try connection.columns(in: "chat").contains("style")
             let candidateSQL = """
-            SELECT DISTINCT c.ROWID, c.guid FROM chat_handle_join j JOIN chat c ON c.ROWID = j.chat_id
+            SELECT DISTINCT c.ROWID, c.guid, \(hasStyle ? "c.style" : "NULL") FROM chat_handle_join j
+            JOIN chat c ON c.ROWID = j.chat_id
             WHERE j.handle_id IN (\(Self.placeholders(count: wanted.count)))
             """
             let candidates = try connection.query(candidateSQL, bindings: wanted.map(SmithSQLiteValue.integer)) {
-                (rowId: $0.int64(at: 0) ?? 0, guid: $0.string(at: 1) ?? "")
+                (rowId: $0.int64(at: 0) ?? 0, guid: $0.string(at: 1) ?? "", style: $0.int64(at: 2))
             }
             return try candidates.sorted { $0.guid < $1.guid }.compactMap { chat in
                 let members = try connection.query(
@@ -164,7 +166,49 @@ extension SQLiteChatStore {
                 ) { $0.int64(at: 0).flatMap { names[$0] } }
                 guard Set(members.compactMap { $0 }) == normalizedHandles else { return nil }
                 let latest = try Self.latestOutgoing(connection, chat.rowId)
-                return .init(conversationId: chat.guid, latestMessageId: latest)
+                let isDirect = chat.style.map { $0 == 45 } ?? chat.guid.contains(";-;")
+                return .init(conversationId: chat.guid, latestMessageId: latest, isDirect: isDirect)
+            }
+        }
+    }
+
+    /// Highest `message.ROWID` of any outgoing row in `conversationId` (`0` when absent).
+    func latestOutgoingRowId(conversationId: String) throws -> Int64 {
+        let sql = """
+        SELECT MAX(m.ROWID) FROM chat c JOIN chat_message_join j ON j.chat_id = c.ROWID
+        JOIN message m ON m.ROWID = j.message_id WHERE c.guid = ? AND m.is_from_me = 1
+        """
+        return try withReadOnlyDatabase { connection in
+            try connection.query(sql, bindings: [.text(conversationId)]) { $0.int64(at: 0) ?? 0 }.first ?? 0
+        }
+    }
+
+    /// Outgoing file attachment rows written in `conversationId` after `afterRowId`, for competing-send detection.
+    struct OutgoingFileCandidate: Sendable {
+        let guid: String
+        let fileName: String?
+        let totalBytes: Int64?
+        let mimeType: String?
+    }
+
+    func outgoingFileCandidates(
+        conversationId: String, afterRowId: Int64
+    ) throws -> [OutgoingFileCandidate] {
+        let sql = """
+        SELECT m.guid, COALESCE(a.transfer_name, a.filename), a.total_bytes, a.mime_type
+        FROM chat c JOIN chat_message_join j ON j.chat_id = c.ROWID
+        JOIN message m ON m.ROWID = j.message_id
+        JOIN message_attachment_join maj ON maj.message_id = m.ROWID
+        JOIN attachment a ON a.ROWID = maj.attachment_id
+        WHERE c.guid = ? AND m.is_from_me = 1 AND m.ROWID > ?
+        ORDER BY m.ROWID ASC
+        """
+        return try withReadOnlyDatabase { connection in
+            try connection.query(sql, bindings: [.text(conversationId), .integer(afterRowId)]) { row in
+                OutgoingFileCandidate(
+                    guid: row.string(at: 0) ?? "", fileName: row.string(at: 1),
+                    totalBytes: row.int64(at: 2), mimeType: row.string(at: 3)
+                )
             }
         }
     }

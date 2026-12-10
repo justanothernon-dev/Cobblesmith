@@ -251,10 +251,12 @@ extension LiveBeeperMessagesWatchEngine {
                 return EngineReactionSnapshot(reactionKey: key, participantHandle: handle)
             }
         }
-        // Handles are ASCII, so a trailing non-ASCII run is a custom emoji reaction.
+        // Handles are ASCII, so a single trailing emoji cluster after a valid Handle is a custom emoji reaction.
         let emoji = String(identifier.reversed().prefix { !$0.isASCII }.reversed())
         let handle = String(identifier.dropLast(emoji.count))
-        guard !emoji.isEmpty, !handle.isEmpty else { return nil }
+        guard HandleKeys.looksLikeHandle(handle), emoji.count == 1,
+              emoji.unicodeScalars.contains(where: { $0.properties.isEmoji && !$0.isASCII })
+        else { return nil }
         return EngineReactionSnapshot(reactionKey: emoji, participantHandle: handle, isEmoji: true)
     }
 

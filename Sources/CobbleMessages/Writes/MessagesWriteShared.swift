@@ -53,6 +53,15 @@ enum MessagesWriteShared {
             throw targetNotFound()
         }
         let chats = try await readEngine.conversations(matchingHandles: Set(handles))
+        if let failed = chats.first(where: { $0.loadError != nil }), let error = failed.loadError {
+            throw SmithError(
+                code: error.code,
+                message: "Could not resolve target because candidate Conversation \(failed.id) failed to load: "
+                    + error.message,
+                exitCode: .runtimeOrUncertainFailure,
+                retrySafe: true
+            )
+        }
         let matches = MessagesTargetMatching.singleConversations(
             chats, handles: Set(handles), normalize: contactResolver.normalizeHandle
         )
@@ -92,9 +101,10 @@ enum MessagesWriteShared {
         return localized
     }
 
-    /// A real file on disk (`file://` or a hex `asset://` path), never a virtual plugin asset.
+    /// A real file (`file://`, hex `asset://`, or iCloud-offloaded with no local URL yet), never a virtual plugin.
     static func isDownloadable(_ attachment: EngineAttachmentSnapshot) -> Bool {
         guard attachment.fileName?.lowercased().hasSuffix(".pluginpayloadattachment") != true else { return false }
+        guard let srcURL = attachment.srcURL, !srcURL.isEmpty else { return true }
         return localPath(attachment) != nil
     }
 

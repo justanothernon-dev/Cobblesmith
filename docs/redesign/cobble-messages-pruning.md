@@ -661,7 +661,3 @@ Each scenario names its first green slice, exact checkable result, and unique sc
    - **Self-only **Conversation** write & watch checks (strictly to owner's own Handle):** run `send`, `reply`, `react <self> --message <id> --reaction laugh` and `react <self> --message <id> --reaction 😂` (confirming distinct `"laugh"` and `"😂"` keys and zero false **Uncertain Write** on retry), `edit`, `undo-send`, `mark-read`, `watch` (confirming zero `.read`-only `message.updated` duplicates), `load-attachment <self> --message <id>` on both an already-local attachment (`downloaded: false`, zero UI) and — if an eligible offloaded self-only attachment exists — a genuinely offloaded attachment (verifying the exact same `attachmentID`s become readable regular files on disk + observing before/after read state; record the gate as pending if no offloaded self-only fixture exists), `--direct` returning `direct_not_allowed` (`exit 4`), and `cobble stop-host` leaving `orphanedMessagesPids: []` in `cobble doctor --view full`.
    - Capture any visual `Messages.app` verification via `cobble screen capture --window <window-id> --output <out.png>` and inspect the exported image directly.
    - Restore the exact backed-up installation tree, external symlinks, app bundle, and listener state cleanly if testing pre-merge.
-
----
-
-*Drafted with EGM*

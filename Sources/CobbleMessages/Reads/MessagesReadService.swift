@@ -4,13 +4,13 @@ import SmithIdentity
 
 /// Options controlling `unread`, `recent`, and `owe` Conversation read queries.
 public struct MessagesReadOptions: Sendable, Equatable {
-    public let noGroups: Bool
-    public let limit: Int?
-    public let maxTurnMessages: Int?
-    public let since: String?
-    public let before: String?
-    public let cursor: String?
-    public let view: OutputView
+    public var noGroups: Bool
+    public var limit: Int?
+    public var maxTurnMessages: Int?
+    public var since: String?
+    public var before: String?
+    public var cursor: String?
+    public var view: OutputView
 
     public init(
         noGroups: Bool = false,
@@ -32,7 +32,7 @@ public struct MessagesReadOptions: Sendable, Equatable {
 }
 
 /// Passive Conversation, history, and native search reads.
-public struct MessagesReadService: Sendable {
+public final class MessagesReadService: Sendable {
     static let defaultTurnCount = 2
 
     let engine: any MessagesReadEngine

@@ -100,18 +100,26 @@ struct MessagesReadRendering {
         )
     }
 
-    /// Groups identical Reactions by emoji (first seen first) with each sender's resolved name or Handle.
+    private struct ReactionGroupKey: Hashable {
+        let isEmoji: Bool
+        let emoji: String
+    }
+
+    /// Groups identical Reactions by emoji and sticker/emoji kind (first seen first) with each sender's name or Handle.
     static func groupReactions(
         _ reactions: [EngineReactionSnapshot], names: [String: String]
     ) -> [MessageReactionGroup] {
-        var order: [String] = []
-        var senders: [String: [String]] = [:]
+        var order: [ReactionGroupKey] = []
+        var senders: [ReactionGroupKey: [String]] = [:]
         for reaction in reactions {
             let emoji = MessagesFormatting.emoji(forReactionKey: reaction.reactionKey, isEmoji: reaction.isEmoji)
-            if senders[emoji] == nil { order.append(emoji) }
-            senders[emoji, default: []].append(names[reaction.participantHandle] ?? reaction.participantHandle)
+            let key = ReactionGroupKey(isEmoji: reaction.isEmoji, emoji: emoji)
+            if senders[key] == nil { order.append(key) }
+            senders[key, default: []].append(names[reaction.participantHandle] ?? reaction.participantHandle)
         }
-        return order.map { MessageReactionGroup(count: senders[$0]?.count ?? 0, emoji: $0, senders: senders[$0] ?? []) }
+        return order.map { key in
+            MessageReactionGroup(count: senders[key]?.count ?? 0, emoji: key.emoji, senders: senders[key] ?? [])
+        }
     }
 
     func makeAttachment(_ attachment: EngineAttachmentSnapshot) -> MessageAttachmentItem {

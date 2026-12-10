@@ -43,7 +43,9 @@ struct MessagesHardeningUnitTests {
 
     @Test func groupAndDirectAliases() {
         #expect(SentMessageExpectation.sameConversation("SMS;+;chat123", "any;+;chat123"))
-        #expect(SentMessageExpectation.sameConversation("SMS;-;4155550199", "iMessage;-;+14155550199"))
+        #expect(SentMessageExpectation.sameConversation("SMS;-;4155550199", "any;-;+14155550199"))
+        #expect(SentMessageExpectation.sameConversation("iMessage;-;+14155550199", "any;-;4155550199"))
+        #expect(!SentMessageExpectation.sameConversation("SMS;-;4155550199", "iMessage;-;+14155550199"))
         #expect(!SentMessageExpectation.sameConversation("SMS;+;chat123", "any;+;chat321"))
         #expect(!SentMessageExpectation.sameConversation("RCS;-;chat123", "any;-;chat123"))
     }

@@ -37,10 +37,15 @@ extension LiveBeeperMessagesEngine {
             request: request,
             initialBoundary: initialBoundary,
             loadPage: { cursor, hasLookahead in
-                let page = try await api.getMessages(
-                    threadID: conversationId,
-                    pagination: cursor.map { .init(cursor: String($0), direction: .before) }
-                )
+                let page: PlatformSDK.Paginated<PlatformSDK.Message>
+                do {
+                    page = try await api.getMessages(
+                        threadID: conversationId,
+                        pagination: cursor.map { .init(cursor: String($0), direction: .before) }
+                    )
+                } catch {
+                    throw chatStore.mapDatabaseError(error)
+                }
                 var boundary = page.items.compactMap { $0.cursor.flatMap(Int64.init) }.min()
                 if page.hasMore && boundary == nil {
                     // The pinned Beeper SDK reads 20 raw rows per backward page before mapping.
@@ -250,11 +255,16 @@ extension LiveBeeperMessagesEngine {
         return try await collectSearchHits(
             request,
             loadPage: { cursor in
-                let page = try await api.searchMessages(
-                    typed: request.selection.query, threadID: request.target?.id,
-                    mediaOnly: request.selection.mediaOnly, sender: sender,
-                    pagination: cursor.map { .init(cursor: $0, direction: .before) }, limit: batchSize
-                )
+                let page: PlatformSDK.PaginatedWithCursors<PlatformSDK.Message>
+                do {
+                    page = try await api.searchMessages(
+                        typed: request.selection.query, threadID: request.target?.id,
+                        mediaOnly: request.selection.mediaOnly, sender: sender,
+                        pagination: cursor.map { .init(cursor: $0, direction: .before) }, limit: batchSize
+                    )
+                } catch {
+                    throw chatStore.mapDatabaseError(error)
+                }
                 let messages = try enrichMessages(page.items.map {
                     let snap = Self.snapshot(message: $0, threadId: $0.threadID ?? "", useRawDate: true)
                     return request.target.map { withRealRowId(snap, rowId: snap.rowId, threadId: $0.id) } ?? snap

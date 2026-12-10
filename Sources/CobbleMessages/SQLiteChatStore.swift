@@ -2,8 +2,8 @@ import Foundation
 import SmithCore
 import SmithSQLite
 
-/// Strictly read-only access to Messages database snapshots
-/// for PNG attachment path fallback, indexed pre-filtering, and fast unread/latest-message checks.
+/// Strictly read-only access to Messages database snapshots for metadata, row IDs,
+/// freshness/unread checks, and reaction/write verification.
 public struct SQLiteChatStore: Sendable {
     private static let readPolicy = SmithSQLitePolicy(
         busyTimeoutMilliseconds: 250,

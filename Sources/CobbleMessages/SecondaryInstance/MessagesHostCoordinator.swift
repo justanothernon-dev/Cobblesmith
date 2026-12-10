@@ -78,38 +78,52 @@ struct MessagesSecondaryTracker: Sendable {
             .map { SecondaryMessagesIdentity(pid: $0.pid, startTime: $0.startTime) }
     }
 
-    /// Writes the journal by temp-file-and-rename, never replacing another identity that is still running.
+    /// Writes the journal inside a verified non-symlink state directory via `openat`/`renameat`.
     func persist(_ identity: SecondaryMessagesIdentity) throws {
         if let existing = read(journalURL, as: SecondaryMessagesIdentity.self), existing != identity,
            !isGone(existing) { return }
-        try FileManager.default.createDirectory(
-            at: probe.stateDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
-        )
-        try JSONEncoder().encode(identity).write(to: journalURL, options: .atomic)
+        let dirFD = try openStateDirectory(create: true)
+        defer { close(dirFD) }
+        let data = try JSONEncoder().encode(identity)
+        let tempName = ".\(Self.journalName).\(UUID().uuidString).tmp"
+        let fileFD = openat(dirFD, tempName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fileFD >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var failed = true
+        defer {
+            close(fileFD)
+            if failed { _ = unlinkat(dirFD, tempName, 0) }
+        }
+        try FileHandle(fileDescriptor: fileFD, closeOnDealloc: false).write(contentsOf: data)
+        guard renameat(dirFD, tempName, dirFD, Self.journalName) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        failed = false
     }
 
     func removeJournal(ifMatching identity: SecondaryMessagesIdentity) {
-        guard read(journalURL, as: SecondaryMessagesIdentity.self) == identity else { return }
-        try? FileManager.default.removeItem(at: journalURL)
+        if read(journalURL, as: SecondaryMessagesIdentity.self) == identity {
+            unlinkFromStateDirectory(Self.journalName)
+        }
     }
 
     /// The current journal plus every legacy one, unioning legacy `secondaryMessages` and `secondaryProcesses`.
     func journals() -> [Journal] {
-        var found: [Journal] = read(journalURL, as: SecondaryMessagesIdentity.self).map { [(journalURL, [$0])] } ?? []
+        guard let dirFD = try? openStateDirectory(create: false) else { return [] }
+        defer { close(dirFD) }
+        var found: [Journal] = read(in: dirFD, name: Self.journalName, as: SecondaryMessagesIdentity.self)
+            .map { [(journalURL, [$0])] } ?? []
         let names = (try? FileManager.default.contentsOfDirectory(atPath: probe.stateDirectory.path)) ?? []
         for name in names.sorted() where Self.isLegacyJournalName(name) {
-            let url = probe.stateDirectory.appendingPathComponent(name, isDirectory: false)
-            guard let legacy = read(url, as: LegacySecondaryJournal.self) else { continue }
+            guard let legacy = read(in: dirFD, name: name, as: LegacySecondaryJournal.self) else { continue }
             let entries = (legacy.secondaryMessages.map { [$0] } ?? []) + (legacy.secondaryProcesses ?? [])
-            let identities = entries.map { SecondaryMessagesIdentity(pid: $0.pid, startTime: $0.startTimeEpochSeconds) }
-            found.append((url, Set(identities).sorted { $0.pid < $1.pid }))
+            let ids = entries.map { SecondaryMessagesIdentity(pid: $0.pid, startTime: $0.startTimeEpochSeconds) }
+            found.append((probe.stateDirectory.appendingPathComponent(name), Set(ids).sorted { $0.pid < $1.pid }))
         }
         return found
     }
 
-    /// Removes a journal once every identity it recorded is gone; otherwise leaves it for the next start.
     func settle(_ journal: Journal, retained: [SecondaryMessagesIdentity]) {
-        if retained.isEmpty { try? FileManager.default.removeItem(at: journal.url) }
+        if retained.isEmpty { unlinkFromStateDirectory(journal.url.lastPathComponent) }
     }
 
     static func isLegacyJournalName(_ name: String) -> Bool {
@@ -117,8 +131,35 @@ struct MessagesSecondaryTracker: Sendable {
             && (name.hasPrefix("direct-messages-") || name.hasPrefix("permission-host-messages-direct-")))
     }
 
+    private func openStateDirectory(create: Bool) throws -> Int32 {
+        let path = probe.stateDirectory.path
+        var info = stat()
+        if create, lstat(path, &info) != 0 {
+            guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            try FileManager.default.createDirectory(
+                at: probe.stateDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            )
+        }
+        let dirFD = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard dirFD >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard fstat(dirFD, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == probe.currentUID else {
+            close(dirFD); throw POSIXError(.EACCES)
+        }
+        return dirFD
+    }
+
+    private func unlinkFromStateDirectory(_ name: String) {
+        guard let dirFD = try? openStateDirectory(create: false) else { return }
+        defer { close(dirFD) }; _ = unlinkat(dirFD, name, 0)
+    }
+
     private func read<T: Decodable>(_ url: URL, as type: T.Type) -> T? {
-        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard let dirFD = try? openStateDirectory(create: false) else { return nil }
+        defer { close(dirFD) }; return read(in: dirFD, name: url.lastPathComponent, as: type)
+    }
+
+    private func read<T: Decodable>(in dirFD: Int32, name: String, as type: T.Type) -> T? {
+        let descriptor = openat(dirFD, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var info = stat()
@@ -235,27 +276,16 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
         probe: MessagesSecondaryProbe = .live, config: SmithConfig = .default
     ) {
         reads = MessagesReadService(engine: readEngine, contactResolver: contactResolver)
-        self.readEngine = readEngine
-        self.writeEngine = writeEngine
-        self.watchBroadcaster = watchBroadcaster
-        self.contactResolver = contactResolver
-        tracker = MessagesSecondaryTracker(probe: probe)
-        self.config = config
+        self.readEngine = readEngine; self.writeEngine = writeEngine
+        self.watchBroadcaster = watchBroadcaster; self.contactResolver = contactResolver
+        tracker = MessagesSecondaryTracker(probe: probe); self.config = config
     }
 
     var isSecondaryActive: Bool { lock.withLock { owned != nil } }
-    /// The server calls this synchronously before admitting requests that use the new config snapshot.
-    func configDidReload(_ config: SmithConfig) {
-        lock.withLock {
-            self.config = config
-            scheduleExpiry()
-        }
-    }
+    func configDidReload(_ config: SmithConfig) { lock.withLock { self.config = config; scheduleExpiry() } }
 
-    // Called with lock held. The deadline is relative to write completion, including after a config reload.
     private func scheduleExpiry() {
-        timer?.cancel()
-        timer = nil
+        timer?.cancel(); timer = nil
         guard let lastWrite, owned != nil, let seconds = config.messages.resolvedSecondaryIdleSeconds else { return }
         timer = Task { [weak self] in
             guard (try? await Task.sleep(until: lastWrite.advanced(by: .seconds(seconds)))) != nil,
@@ -265,32 +295,22 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
                 if await !self.disposeOwnedSecondary() {
                     FileHandle.standardError.write(Data("Could not release the hidden Messages instance.\n".utf8))
                 }
-                self.lock.withLock {
-                    self.lastWrite = nil
-                    self.scheduleExpiry()
-                }
+                self.lock.withLock { self.lastWrite = nil; self.scheduleExpiry() }
             }
         }
     }
 
     public func performRead<Value: Sendable>(
         _ operation: @Sendable (MessagesReadService) async throws -> Value
-    ) async throws -> Value {
-        try await operation(reads)
-    }
+    ) async throws -> Value { try await operation(reads) }
 
-    /// Runs one write on the Write Lane; the lane stays held until the write returns, so a write whose UI work
-    /// is still running can never overlap the next one.
+    /// Runs one write on the Write Lane; the lane stays held until the write returns, preventing UI overlap.
     public func performWrite<Value: Sendable>(
         _ operation: @Sendable (MessagesWriteService) async throws -> Value
     ) async throws -> Value {
         try await lane.run {
             try Task.checkCancellation()
-            let config = self.lock.withLock {
-                self.lastWrite = nil
-                self.scheduleExpiry()
-                return self.config
-            }
+            let config = self.lock.withLock { self.lastWrite = nil; self.scheduleExpiry(); return self.config }
             await self.recoverPreviousHostSecondaries()
             defer { self.trackOwnedSecondary() }
             return try await operation(MessagesWriteService(
@@ -300,7 +320,6 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
         }
     }
 
-    /// Drains secondaries an earlier host journaled (including legacy multi-PID journals) once per host.
     private func recoverPreviousHostSecondaries() async {
         guard lock.withLock({ !recovered }) else { return }
         for journal in tracker.journals() {
@@ -311,24 +330,17 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
         lock.withLock { recovered = true }
     }
 
-    /// Journals the secondary Beeper launched for this host as soon as the write lane sees it.
     private func trackOwnedSecondary() {
         let previous = lock.withLock { owned }
         var current = tracker.observeOwnedSecondary()
         if let current, current != previous {
-            do {
-                try tracker.persist(current)
-            } catch {
+            do { try tracker.persist(current) } catch {
                 FileHandle.standardError.write(Data("Could not record the hidden Messages instance: \(error)\n".utf8))
             }
         } else if current == nil, let previous {
             if tracker.isGone(previous) { tracker.removeJournal(ifMatching: previous) } else { current = previous }
         }
-        lock.withLock {
-            owned = current
-            lastWrite = current == nil ? nil : .now
-            scheduleExpiry()
-        }
+        lock.withLock { owned = current; lastWrite = current == nil ? nil : .now; scheduleExpiry() }
     }
 
     private func disposeOwnedSecondary() async -> Bool {
@@ -348,8 +360,7 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
     }
 
     static func isScreenLocked() -> Bool {
-        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        return session?["CGSSessionScreenIsLocked"] as? Bool == true
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
     }
 
     /// Quits the user's own Messages and opens it again (`cobble stop-host --restart-messages`).
@@ -375,8 +386,6 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
         _ = try await NSWorkspace.shared.openApplication(at: url, configuration: launch)
     }
 
-    /// Runs in the caller after a verified force-stop: drains journaled secondaries with a bounded synchronous
-    /// exit poll, leaving foreign-leased or unprovable processes untouched.
     static func forceCleanup(probe: MessagesSecondaryProbe = .live) {
         let tracker = MessagesSecondaryTracker(probe: probe)
         for journal in tracker.journals() {

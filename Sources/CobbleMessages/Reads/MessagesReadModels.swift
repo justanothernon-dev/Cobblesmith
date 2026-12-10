@@ -250,15 +250,15 @@ public struct WhoConversationItem: Encodable, Sendable, Equatable {
 
 /// Options controlling `cobble messages thread <target>`.
 public struct MessagesThreadOptions: Sendable, Equatable {
-    public let target: String
-    public let lines: Int?
-    public let maxTurnMessages: Int?
-    public let since: String?
-    public let before: String?
-    public let all: Bool
-    public let from: String?
-    public let cursor: String?
-    public let view: OutputView
+    public var target: String
+    public var lines: Int?
+    public var maxTurnMessages: Int?
+    public var since: String?
+    public var before: String?
+    public var all: Bool
+    public var from: String?
+    public var cursor: String?
+    public var view: OutputView
 
     public init(
         target: String,
@@ -285,15 +285,15 @@ public struct MessagesThreadOptions: Sendable, Equatable {
 
 /// Options controlling `cobble messages search <query>`.
 public struct MessagesSearchOptions: Sendable, Equatable {
-    public let query: String
-    public let inTarget: String?
-    public let from: String?
-    public let since: String?
-    public let before: String?
-    public let mediaOnly: Bool
-    public let limit: Int?
-    public let cursor: String?
-    public let view: OutputView
+    public var query: String
+    public var inTarget: String?
+    public var from: String?
+    public var since: String?
+    public var before: String?
+    public var mediaOnly: Bool
+    public var limit: Int?
+    public var cursor: String?
+    public var view: OutputView
 
     public init(
         query: String,

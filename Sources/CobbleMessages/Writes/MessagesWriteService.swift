@@ -181,7 +181,8 @@ public final class MessagesWriteService: Sendable {
         }
         try requireUnlocked()
         let before = try await writeEngine.matchingConversations(normalizedHandles: Set(handles))
-        if handles.count == 1, before.count == 1, let existing = before.first {
+        let directExisting = before.filter(\.isDirect)
+        if handles.count == 1, directExisting.count == 1, let existing = directExisting.first {
             // A unique existing 1:1 DM is an ordinary verified send, never a creation.
             let item = SendItem(text: options.text, file: nil)
             return try await sendItems([item], to: existing.conversationId, markRead: options.markRead,
@@ -312,41 +313,46 @@ extension MessagesWriteService {
             throw SmithError(code: "no_downloadable_attachments", message: "The Message has no downloadable file.",
                              exitCode: .usageError, hint: "Plugin content such as Digital Touch stays in Messages.")
         }
-        var receipt = WriteReceiptItem(conversationId: target, status: "verified", targetMessageId: message.id)
+        let receipt = WriteReceiptItem(conversationId: target, status: "verified", targetMessageId: message.id)
         if let ready = MessagesWriteShared.readyAttachments(message.attachments, expected: expected) {
             return .receipts([receipt.loaded(ready, downloaded: false)])
         }
         try requireUnlocked()
+        var dispatchError: (any Error)?
         do {
             try await writeEngine.loadAttachment(conversationId: target, messageId: message.id)
         } catch where MessagesWriteShared.isPreDispatch(error) {
             throw error
         } catch {
-            receipt = receipt.uncertain(warning: "load_attachment_unconfirmed",
-                                        hint: MessagesWriteShared.describeError(error))
-            return .receipts([receipt], partialFailure: true)
+            // Beeper can fail on a sibling part of the same base row; verify our exact expected part on disk.
+            dispatchError = error
         }
-        return await awaitLoadedAttachments(target: target, messageId: message.id, expected: expected, receipt: receipt)
+        return await awaitLoadedAttachments(
+            target: target, messageId: message.id, expected: expected, receipt: receipt, dispatchError: dispatchError
+        )
     }
 
     private func awaitLoadedAttachments(
-        target: String, messageId: String, expected: Set<String>, receipt: WriteReceiptItem
+        target: String, messageId: String, expected: Set<String>, receipt: WriteReceiptItem,
+        dispatchError: (any Error)?
     ) async -> MessagesWritePage {
+        let attempts = dispatchError == nil ? 10 : 3
         do {
-            for attempt in 0..<10 {
+            for attempt in 0..<attempts {
                 if attempt > 0 { try await Task.sleep(for: .milliseconds(200)) }
                 let reread = try await writeEngine.lookupMessage(conversationId: target, messageId: messageId)
-                let attachments = reread?.attachments ?? []
-                if reread != nil, let ready = MessagesWriteShared.readyAttachments(attachments, expected: expected) {
+                if reread != nil,
+                   let ready = MessagesWriteShared.readyAttachments(reread?.attachments ?? [], expected: expected) {
                     return .receipts([receipt.loaded(ready, downloaded: true)])
                 }
             }
-            return .receipts([receipt.uncertain(warning: "load_attachment_unconfirmed",
-                                                hint: "The attachment did not become a readable file in time.")],
+            let hint = dispatchError.map(MessagesWriteShared.describeError)
+                ?? "The attachment did not become a readable file in time."
+            return .receipts([receipt.uncertain(warning: "load_attachment_unconfirmed", hint: hint)],
                              partialFailure: true)
         } catch {
-            return .receipts([receipt.uncertain(warning: "load_attachment_unconfirmed",
-                                                hint: MessagesWriteShared.describeError(error))],
+            let hint = dispatchError.map(MessagesWriteShared.describeError) ?? MessagesWriteShared.describeError(error)
+            return .receipts([receipt.uncertain(warning: "load_attachment_unconfirmed", hint: hint)],
                              partialFailure: true)
         }
     }
@@ -391,5 +397,4 @@ extension MessagesWriteService {
                                 created: !before.contains { $0.conversationId == match.conversationId },
                                 markedRead: cleanup.marked, warning: cleanup.warning)])
     }
-
 }
