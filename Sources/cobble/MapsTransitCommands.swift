@@ -9,7 +9,7 @@ extension MapsCLI {
         static let configuration = CommandConfiguration(abstract: "List upcoming departures at a transit station.")
         @OptionGroup var options: CobbleOptions
         @OptionGroup var detail: CobbleViewOptions
-        @Option(parsing: .unconditional, help: "Station name or place:<id>.") var station: String
+        @Option(help: "Station name or place:<id>.") var station: String
         @Option(parsing: .unconditional, help: "Search near lat,lon, place:<id>, or an address.") var near: String?
         @Option(help: "Match this line name, ignoring case.") var line: String?
         @Option(help: "Match text in the direction or headsign, ignoring case.") var direction: String?

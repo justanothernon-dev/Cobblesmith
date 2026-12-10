@@ -25,7 +25,7 @@ Use `cobble screen <verb> --help` for flags; this file holds what the help leave
 
 ## Window Recordings
 
-- `cobble screen record <windowId> --duration <1...30> --out clip.mp4` blocks for the duration plus up to 10 seconds of finishing, then publishes the complete file (`--format mp4|mov`, `--fps`, `--max-dimension`). Interrupting the command leaves no partial file.
+- `cobble screen record <windowId> --duration <1...30> --out clip.mp4` blocks for the duration plus bounded finishing (up to 10 seconds to finalize, plus up to 15 seconds if fallback duration inspection runs), then publishes the complete file (`--format mp4|mov`, `--fps`, `--max-dimension`). Interrupting the command leaves no partial file.
 - Recordings and replay are video-only.
 
 ## Replay Buffer

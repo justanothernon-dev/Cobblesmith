@@ -60,8 +60,8 @@ package enum ScreenCaptureGeometry {
         let longest = max(sourceSize.width, sourceSize.height, 1)
         let scale = min(max(pixelScale, 1), Double(maxDimension) / longest)
         func pixels(_ points: Double) -> Int {
-            let value = Int((points * scale).rounded())
-            return evenAlign ? max(2, value & ~1) : max(1, value)
+            let scaled = points * scale
+            return evenAlign ? max(2, Int(floor(scaled)) & ~1) : max(1, Int(scaled.rounded()))
         }
         return (pixels(sourceSize.width), pixels(sourceSize.height))
     }

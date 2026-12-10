@@ -582,6 +582,9 @@ static NSString *CGSFareText(id route) {
             [legs addObject:[CGSTransitLegDTO walkingLegFromSegment:segment]];
         }
     }
+    if (segments.count > 0 && legs.count == 0) {
+        CGSRaiseError(CGSErrorExceptionCaught, @"Apple Maps returned unrecognized transit route segments.");
+    }
     result->_legs = [legs copy];
     return result;
 }
@@ -708,6 +711,9 @@ static NSString *CGSFareText(id route) {
             if ([route isKindOfClass:routeClass]) {
                 [result addObject:[CGSTransitRouteDTO routeFromPayload:route]];
             }
+        }
+        if (routes.count > 0 && result.count == 0) {
+            CGSRaiseError(CGSErrorExceptionCaught, @"Apple Maps returned unrecognized transit route objects.");
         }
         return [result copy];
     } @catch (id exception) {

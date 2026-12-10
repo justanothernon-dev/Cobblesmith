@@ -47,8 +47,18 @@ enum MapKitErrorTranslator {
     }
 
     static func translateBridge(_ error: any Error) -> SmithError {
+        let nsError = error as NSError
         switch (error as? CGSError)?.code {
-        case .selectorUnavailable, .signatureMismatch, .exceptionCaught: return bridgeUnavailable
+        case .selectorUnavailable, .signatureMismatch:
+            let detail = nsError.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+            return SmithError(
+                code: bridgeUnavailable.code,
+                message: detail.isEmpty ? bridgeUnavailable.message : detail,
+                exitCode: bridgeUnavailable.exitCode,
+                remediation: bridgeUnavailable.remediation,
+                retrySafe: false
+            )
+        case .exceptionCaught: return bridgeUnavailable
         case .throttled: return throttled
         case .routeNotFound: return routeMissing
         default: return unavailable
