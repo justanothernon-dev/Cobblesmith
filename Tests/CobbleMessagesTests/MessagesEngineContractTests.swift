@@ -77,17 +77,23 @@ extension MessagesEngineContractTests {
         #expect(search.results.first?.message.id == "bounded")
     }
 
-    @Test func watchCheckpointStopsBeforeUnjoinedMessage() async throws {
-        let store = FixtureMessagesWatchStore(maxRowId: 103, unjoinedRowId: 101)
-        let service = MessagesWatchService(watchEngine: FixtureMessagesWatchEngine(store: store),
-                                           readEngine: FixtureMessagesReadEngine(), contactResolver: resolver)
+    @Test func watchChatConversationIdResolvesBeforeSubscribingWithoutListing() async throws {
+        let watchEngine = FixtureMessagesWatchEngine()
+        let service = MessagesWatchService(watchEngine: watchEngine, readEngine: IndexedReadFixture(id: chat),
+                                           contactResolver: resolver)
         let (stream, ready) = AsyncStream.makeStream(of: Void.self)
-        _ = try await service.run(.init(afterRowId: 100), emit: { line in
+        let code = try await service.run(.init(chatTargets: [chat]), emit: { line in
             if line.contains("\"type\":\"ready\"") {
-                #expect(line.contains("\"highWaterRowId\":100"))
+                #expect(!line.contains("highWaterRowId"))
                 ready.finish()
             }
         }, waitUntilCancelled: { for await _ in stream {} })
+        #expect(code == .success && watchEngine.startCount == 1 && watchEngine.stopCount == 1)
+        let missing = await #expect(throws: SmithError.self) {
+            _ = try await service.run(.init(chatTargets: ["iMessage;-;missing@example.invalid"]), emit: { _ in },
+                                      waitUntilCancelled: {})
+        }
+        #expect(missing?.exitCode == .notFound && watchEngine.startCount == 1)
     }
 }
 

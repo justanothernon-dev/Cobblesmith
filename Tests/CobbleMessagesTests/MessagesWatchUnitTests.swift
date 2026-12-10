@@ -30,7 +30,6 @@ struct MessagesWatchUnitTests {
         }
         let upserts = Self.frames(frames, ofType: "message.upserted")
         #expect(upserts.compactMap { $0["rowId"] as? Int } == Array(1...60))
-        #expect(upserts.allSatisfy { $0["replayed"] == nil })
         #expect(Self.frames(frames, ofType: "reaction.upserted").count == 1)
         let patches = Self.frames(frames, ofType: "conversation.updated")
         #expect(patches.count == 1)
@@ -56,11 +55,7 @@ struct MessagesWatchUnitTests {
     @Test("--events keeps only the requested types plus ready and warning")
     func eventsFilter() async throws {
         let engine = Self.engine()
-        let options = MessagesWatchOptions(
-            afterRowId: 999,
-            eventTypes: [.reactionUpserted, .messageDeleted],
-            debounceMilliseconds: 5
-        )
+        let options = MessagesWatchOptions(eventTypes: [.reactionUpserted, .messageDeleted], debounceMilliseconds: 5)
         let frames = try await Self.run(engine: engine, options: options) {
             engine.sendLiveEvent(.messageUpserted(conversationId: Self.chatA, message: Self.message(1)))
             engine.sendLiveEvent(.messageDeleted(conversationId: Self.chatA, messageId: "burst-1"))
@@ -74,7 +69,7 @@ struct MessagesWatchUnitTests {
             engine.sendLiveEvent(.conversationDeleted(conversationId: Self.chatA))
         }
         let types = frames.compactMap { $0["type"] as? String }
-        #expect(types == ["warning", "ready", "message.deleted", "reaction.upserted"])
+        #expect(types == ["ready", "message.deleted", "reaction.upserted"])
         #expect((frames.last?["reaction"] as? [String: Any])?["emoji"] as? String == "like")
     }
 
@@ -101,22 +96,21 @@ struct MessagesWatchUnitTests {
         }
     }
 
-    @Test("--after-rowid past the newest ROWID warns rowid_reset and replays nothing")
-    func rowIdReset() async throws {
-        let store = FixtureMessagesWatchStore(maxRowId: 40, rows: [
-            ReplayRowSnapshot(rowId: 500, messageGuid: "burst-500", conversationId: Self.chatA)
+    @Test("ready is the first line, carries no replay fields, and events from subscription time follow it in order")
+    func readyFirstThenBufferedLiveEvents() async throws {
+        let engine = Self.engine(preReady: [
+            .messageUpserted(conversationId: Self.chatA, message: Self.message(1)),
+            .messageUpserted(conversationId: Self.chatA, message: Self.message(2))
         ])
-        let engine = Self.engine(store: store, hydrated: [Self.message(500)])
-        let options = MessagesWatchOptions(afterRowId: 400, debounceMilliseconds: 5)
-        let frames = try await Self.run(engine: engine, options: options) {}
-        #expect(frames.compactMap { $0["type"] as? String } == ["warning", "ready"])
-        try #require(frames.count == 2)
-        #expect(frames[0]["code"] as? String == "rowid_reset")
-        #expect((frames[0]["message"] as? String)?.contains("restored or reset") == true)
-        #expect(frames[1]["replayed"] as? Int == 0)
-        #expect(frames[1]["highWaterRowId"] as? Int == 40)
-        #expect(frames[1]["contactsAccess"] as? String == "granted")
-        #expect(engine.stopCount == 1)
+        let frames = try await Self.run(engine: engine, options: MessagesWatchOptions(debounceMilliseconds: 5)) {
+            engine.sendLiveEvent(.messageUpserted(conversationId: Self.chatA, message: Self.message(3)))
+        }
+        let ready = try #require(frames.first)
+        #expect(ready["type"] as? String == "ready")
+        #expect(ready["highWaterRowId"] == nil && ready["replayed"] == nil)
+        #expect(ready["contactsAccess"] as? String == "granted")
+        #expect(Self.frames(frames, ofType: "message.upserted").compactMap { $0["rowId"] as? Int } == [1, 2, 3])
+        #expect(engine.startCount == 1 && engine.stopCount == 1)
     }
 
     @Test("ready reads the Contacts grant directly without enumerating Contact Cards")
@@ -131,36 +125,6 @@ struct MessagesWatchUnitTests {
             #expect(degraded == (status != .granted))
             #expect(contacts.enumerateCallCount == 0)
         }
-    }
-
-    @Test("Live arrivals of replayed Messages are dropped while new buffered and live Messages still arrive")
-    func liveHandoffDeduplication() async throws {
-        let store = FixtureMessagesWatchStore(maxRowId: 12, rows: [
-            ReplayRowSnapshot(rowId: 11, messageGuid: "burst-11", conversationId: Self.chatA),
-            ReplayRowSnapshot(rowId: 12, messageGuid: "burst-12", conversationId: Self.chatA)
-        ])
-        // Buffered before ready: a duplicate of replayed row 12, then row 13 that landed after the replay query.
-        let engine = Self.engine(
-            store: store, hydrated: [Self.message(11), Self.message(12)],
-            preReady: [
-                .messageUpserted(conversationId: Self.chatA, message: Self.message(12)),
-                .messageUpserted(conversationId: Self.chatA, message: Self.message(13))
-            ]
-        )
-        let options = MessagesWatchOptions(afterRowId: 10, debounceMilliseconds: 5)
-        let frames = try await Self.run(engine: engine, options: options) {
-            engine.sendLiveEvent(.messageUpserted(conversationId: Self.chatA, message: Self.message(11)))
-            engine.sendLiveEvent(.messageUpserted(conversationId: Self.chatA, message: Self.message(14)))
-            engine.sendLiveEvent(.messageUpdated(conversationId: Self.chatA, message: Self.message(12)))
-        }
-        let upserts = Self.frames(frames, ofType: "message.upserted")
-        #expect(upserts.compactMap { $0["rowId"] as? Int } == [11, 12, 13, 14])
-        #expect(upserts.map { $0["replayed"] as? Bool == true } == [true, true, false, false])
-        let ready = try #require(frames.first { ($0["type"] as? String) == "ready" })
-        #expect(ready["replayed"] as? Int == 2)
-        #expect(ready["highWaterRowId"] as? Int == 12)
-        // An edit of a replayed Message is new information, not a duplicate.
-        #expect(Self.frames(frames, ofType: "message.updated").count == 1)
     }
 
     @Test("--chat resolves a Handle or Contact name, filters other Conversations, and rejects unknown targets")
@@ -183,7 +147,7 @@ struct MessagesWatchUnitTests {
             _ = try await Self.run(engine: engine, options: MessagesWatchOptions(chatTargets: ["+14155550999"])) {}
         }
         #expect(error?.exitCode == .notFound)
-        #expect(engine.stopCount == 1)
+        #expect(engine.startCount == 0 && engine.stopCount == 0)
     }
 
     // MARK: - Invented fixtures
@@ -199,11 +163,11 @@ struct MessagesWatchUnitTests {
     }
 
     private static func engine(
-        store: FixtureMessagesWatchStore = .init(maxRowId: 100),
         hydrated: [EngineMessageSnapshot] = [],
-        preReady: [EngineWatchEvent] = []
+        preReady: [EngineWatchEvent] = [],
+        extra: [EngineConversationSnapshot] = []
     ) -> FixtureMessagesWatchEngine {
-        FixtureMessagesWatchEngine(store: store, conversations: conversations, hydratedMessages: hydrated,
+        FixtureMessagesWatchEngine(conversations: conversations + extra, hydratedMessages: hydrated,
                                    preReadyEvents: preReady)
     }
 
@@ -222,12 +186,13 @@ struct MessagesWatchUnitTests {
         contacts: FixtureContactStore = FixtureContactStore(status: .granted, cards: [
             ContactCard(id: "c-1", displayName: "Avery Example", phoneHandles: ["+14155550911"])
         ]),
+        extraConversations: [EngineConversationSnapshot] = [],
         live: @escaping @Sendable () -> Void
     ) async throws -> [[String: Any]] {
         let now = fixedNow
         let service = MessagesWatchService(
             watchEngine: engine,
-            readEngine: FixtureMessagesReadEngine(conversations: conversations),
+            readEngine: FixtureMessagesReadEngine(conversations: conversations + extraConversations),
             contactResolver: ContactResolver(store: contacts),
             now: { now }
         )
@@ -248,6 +213,107 @@ struct MessagesWatchUnitTests {
     }
 }
 
+// MARK: - S-09 live-only coverage
+
+extension MessagesWatchUnitTests {
+    @Test("--chat keeps every match: a shared group title and a Handle only in groups watch all of them, no exit 10")
+    func chatTargetsMultiMatch() async throws {
+        let crewA = "iMessage;+;chat-invented-crew-a"
+        let crewB = "iMessage;+;chat-invented-crew-b"
+        let handle = EngineParticipantSnapshot(handle: "+14155550913")
+        let extra = [
+            EngineConversationSnapshot(id: crewA, rowId: 4, type: "group", title: "Invented Crew",
+                                       participants: [handle]),
+            EngineConversationSnapshot(id: crewB, rowId: 5, type: "group", title: " invented crew ",
+                                       participants: [handle])
+        ]
+        for target in ["Invented Crew", "+14155550913"] {
+            let engine = Self.engine(extra: extra)
+            let frames = try await Self.run(
+                engine: engine, options: MessagesWatchOptions(chatTargets: [target], debounceMilliseconds: 0),
+                extraConversations: extra
+            ) {
+                for chat in [Self.chatA, crewA, crewB] {
+                    engine.sendLiveEvent(.messageDeleted(conversationId: chat, messageId: "m-\(chat)"))
+                }
+            }
+            let chats = Self.frames(frames, ofType: "message.deleted").compactMap { $0["conversationId"] as? String }
+            #expect(chats == [crewA, crewB], "\(target)")
+        }
+    }
+
+    @Test("Read-state-only update patches are recognised before hydration; content or errored patches are not")
+    func readStatePatchFilter() async {
+        let readOnly: [[String: Any]] = [
+            ["id": "m-1", "seen": true],
+            ["id": "m-1", "isDelivered": true, "behavior": "silent", "isErrored": false]
+        ]
+        for patch in readOnly {
+            #expect(LiveBeeperMessagesWatchEngine.isReadStateOnly(patch))
+        }
+        let changes: [[String: Any]] = [
+            ["id": "m-1", "seen": true, "text": "Edited"],
+            ["id": "m-1", "isErrored": true],
+            ["id": "m-1", "editedTimestamp": 5],
+            ["id": "m-1", "attachments": []],
+            ["id": "m-1", "reactions": []]
+        ]
+        for patch in changes {
+            #expect(!LiveBeeperMessagesWatchEngine.isReadStateOnly(patch))
+        }
+        let engine = LiveBeeperMessagesWatchEngine()
+        let warnings = WarningBox()
+        let events = await engine.map(
+            .updateMessages(threadID: Self.chatA, patches: readOnly), onWarning: { warnings.append($0, $1) }
+        )
+        #expect(events.isEmpty && warnings.all.isEmpty)
+    }
+
+    @Test("A debounced update suspended in its participants lookup never emits after conversation.deleted")
+    func debounceGenerationAcrossSuspendedParticipants() async throws {
+        let engine = FixtureMessagesWatchEngine(conversations: Self.conversations, snapshotDelay: .milliseconds(150))
+        let frames = try await Self.run(engine: engine, options: MessagesWatchOptions(debounceMilliseconds: 5)) {
+            engine.sendLiveEvent(.conversationUpdated(
+                conversationId: Self.chatA, unread: true, muted: nil, pinned: nil, title: nil
+            ))
+            // Past the window, the flush is now suspended inside the slow participants lookup.
+            Thread.sleep(forTimeInterval: 0.04)
+            engine.sendLiveEvent(.conversationUpdated(
+                conversationId: Self.chatA, unread: nil, muted: nil, pinned: true, title: nil
+            ))
+            engine.sendLiveEvent(.conversationDeleted(conversationId: Self.chatA))
+        }
+        let types = frames.compactMap { $0["type"] as? String }
+        let deletedAt = try #require(types.firstIndex(of: "conversation.deleted"))
+        #expect(!types[(deletedAt + 1)...].contains("conversation.updated"))
+        let updates = Self.frames(frames, ofType: "conversation.updated")
+        #expect(updates.count == 1)
+        #expect(updates.first?["unread"] as? Bool == true && updates.first?["pinned"] as? Bool == true)
+    }
+
+    @Test("Engine warnings and a dying watcher reach the stream; a dead watcher exits 5")
+    func warningsAndFatal() async throws {
+        let engine = Self.engine()
+        let service = MessagesWatchService(
+            watchEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: Self.conversations),
+            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
+        )
+        let lines = LineBox()
+        let exitCode = try await service.run(MessagesWatchOptions(eventTypes: [.messageUpserted]), emit: {
+            lines.append($0)
+        }, waitUntilCancelled: {
+            engine.sendWarning(code: "invented_warning", message: "Invented")
+            engine.sendFatalError("Invented failure")
+            let forever = AsyncStream<Void> { _ in }
+            for await _ in forever {}
+        })
+        #expect(exitCode == .runtimeOrUncertainFailure)
+        #expect(lines.all.contains { $0.contains("invented_warning") })
+        #expect(lines.all.last?.contains("watcher_died") == true)
+        #expect(engine.stopCount == 1)
+    }
+}
+
 private final class LineBox: @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [String] = []
@@ -256,5 +322,17 @@ private final class LineBox: @unchecked Sendable {
 
     func append(_ line: String) {
         lock.withLock { lines.append(line) }
+    }
+}
+
+private final class WarningBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var codes: [String] = []
+
+    var all: [String] { lock.withLock { codes } }
+
+    func append(_ code: String, _ message: String) {
+        _ = message
+        lock.withLock { codes.append(code) }
     }
 }

@@ -106,14 +106,7 @@ struct UnifiedMessagesHostAcceptanceTests {
                                                participants: [EngineParticipantSnapshot(handle: "+14155550941")])
         let convB = EngineConversationSnapshot(id: chatB, rowId: 2, timestamp: now,
                                                participants: [EngineParticipantSnapshot(handle: "+14155550942")])
-        let watchStore = FixtureMessagesWatchStore(
-            maxRowId: 20, rows: [ReplayRowSnapshot(rowId: 11, messageGuid: "m-11", conversationId: chatA)]
-        )
-        let upstream = CountingWatchEngine(
-            store: watchStore,
-            conversations: [convA, convB],
-            hydratedMessages: [liveMsg(id: "m-11", row: 11, chat: chatA, handle: "+14155550941", text: "Replay A")]
-        )
+        let upstream = CountingWatchEngine(conversations: [convA, convB])
         let broadcaster = MessagesWatchBroadcaster(upstream: upstream)
         let service = MessagesWatchService(
             watchEngine: broadcaster,
@@ -122,14 +115,15 @@ struct UnifiedMessagesHostAcceptanceTests {
         let (linesA, linesB, gateA, gateB) = (LineBucket(), LineBucket(), AsyncGate(), AsyncGate())
 
         let taskA = Task {
-            try await service.run(MessagesWatchOptions(chatTargets: [chatA], afterRowId: 10, debounceMilliseconds: 0),
+            try await service.run(MessagesWatchOptions(chatTargets: [chatA], debounceMilliseconds: 0),
                                   emit: { linesA.append($0) }, waitUntilCancelled: { await gateA.wait() })
         }
         #expect(try await waitFor(timeout: .seconds(2)) { linesA.contains(#""type":"ready""#) })
-        #expect(upstream.startCount == 1 && broadcaster.subscriberCount == 1 && linesA.contains("Replay A"))
+        #expect(upstream.startCount == 1 && broadcaster.subscriberCount == 1)
+        #expect(!linesA.contains("highWaterRowId") && !linesA.contains("replayed"))
 
         let taskB = Task {
-            try await service.run(MessagesWatchOptions(chatTargets: [chatB], afterRowId: 20, debounceMilliseconds: 0),
+            try await service.run(MessagesWatchOptions(chatTargets: [chatB], debounceMilliseconds: 0),
                                   emit: { linesB.append($0) }, waitUntilCancelled: { await gateB.wait() })
         }
         #expect(try await waitFor(timeout: .seconds(2)) { linesB.contains(#""type":"ready""#) })
@@ -156,6 +150,13 @@ struct UnifiedMessagesHostAcceptanceTests {
         gateB.open()
         _ = try await taskB.value
         #expect(upstream.stopCount == 1 && broadcaster.subscriberCount == 0)
+
+        // An unknown --chat fails before subscribing, so the upstream watcher never starts again.
+        await #expect(throws: SmithError.self) {
+            _ = try await service.run(MessagesWatchOptions(chatTargets: ["+14155550949"]), emit: { _ in },
+                                      waitUntilCancelled: {})
+        }
+        #expect(upstream.startCount == 1 && broadcaster.subscriberCount == 0)
     }
 
     @Test("Post-dispatch host disconnect during serialized write fails as Uncertain Write (exit 5, retrySafe false)")
@@ -252,8 +253,7 @@ private final class SlowFixtureWriteEngine: MessagesWriteEngine, @unchecked Send
     func dispose() async throws {}
 }
 
-private final class CountingWatchEngine: WatchEngineFixture, @unchecked Sendable {
-    let store: FixtureMessagesWatchStore
+private final class CountingWatchEngine: MessagesWatchEngine, @unchecked Sendable {
     private let lock = NSLock()
     private var handler: (@Sendable (EngineWatchEvent) -> Void)?
     private let conversations: [String: EngineConversationSnapshot]
@@ -264,15 +264,15 @@ private final class CountingWatchEngine: WatchEngineFixture, @unchecked Sendable
     var startCount: Int { lock.withLock { starts } }
     var stopCount: Int { lock.withLock { stops } }
 
-    init(store: FixtureMessagesWatchStore = .init(), conversations: [EngineConversationSnapshot] = [],
-         hydratedMessages: [EngineMessageSnapshot] = []) {
-        self.store = store
+    init(conversations: [EngineConversationSnapshot] = [], hydratedMessages: [EngineMessageSnapshot] = []) {
         self.conversations = Dictionary(uniqueKeysWithValues: conversations.map { ($0.id, $0) })
         self.hydrated = Dictionary(uniqueKeysWithValues: hydratedMessages.map { ($0.id, $0) })
     }
 
     func startWatching(
-        onEvent: @escaping @Sendable (EngineWatchEvent) -> Void
+        onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
+        onWarning: @escaping @Sendable (String, String) -> Void,
+        onFatalError: @escaping @Sendable (String) -> Void
     ) async throws -> @Sendable () async -> Void {
         lock.withLock {
             starts += 1

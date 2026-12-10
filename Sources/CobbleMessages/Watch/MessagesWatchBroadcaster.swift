@@ -41,24 +41,6 @@ public final class MessagesWatchBroadcaster: MessagesWatchEngine, @unchecked Sen
 
     public var subscriberCount: Int { lock.withLock { subscribers.count } }
 
-    public func currentMaxMessageRowId() throws -> Int64 {
-        try upstream.currentMaxMessageRowId()
-    }
-
-    public func rowsAfter(rowId: Int64, conversationGuids: Set<String>?) throws -> [ReplayRowSnapshot] {
-        try upstream.rowsAfter(rowId: rowId, conversationGuids: conversationGuids)
-    }
-
-    public func unjoinedMinimumRowId(after rowId: Int64) throws -> Int64? {
-        try upstream.unjoinedMinimumRowId(after: rowId)
-    }
-
-    public func startWatching(
-        onEvent: @escaping @Sendable (EngineWatchEvent) -> Void
-    ) async throws -> @Sendable () async -> Void {
-        try await startWatching(onEvent: onEvent, onWarning: { _, _ in }, onFatalError: { _ in })
-    }
-
     public func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
         onWarning: @escaping @Sendable (String, String) -> Void,
@@ -125,11 +107,6 @@ public final class MessagesWatchBroadcaster: MessagesWatchEngine, @unchecked Sen
 
     public func hydrateMessage(conversationId: String, messageGuid: String) async throws -> EngineMessageSnapshot? {
         try await upstream.hydrateMessage(conversationId: conversationId, messageGuid: messageGuid)
-    }
-
-    public func hydrateMultipartMessages(conversationId: String, messageGuid: String) async throws
-        -> [EngineMessageSnapshot] {
-        try await upstream.hydrateMultipartMessages(conversationId: conversationId, messageGuid: messageGuid)
     }
 
     public func conversationSnapshot(conversationId: String) async throws -> EngineConversationSnapshot? {

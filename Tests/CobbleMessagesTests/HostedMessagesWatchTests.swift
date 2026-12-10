@@ -13,7 +13,9 @@ struct HostedMessagesWatchTests {
         let (release, gate) = AsyncStream<Void>.makeStream()
         let upstream = ReportingWatchEngine { for await _ in release {} }
         let broadcaster = MessagesWatchBroadcaster(upstream: upstream)
-        let stop = try await broadcaster.startWatching { _ in }
+        let stop = try await broadcaster.startWatching(
+            onEvent: { _ in }, onWarning: { _, _ in }, onFatalError: { _ in }
+        )
         let oldReport = try #require(upstream.report.withLock { $0 })
         let closing = Task { await stop() }
         defer { gate.finish() }
@@ -40,12 +42,9 @@ struct HostedMessagesWatchTests {
         #expect(upstream.stops.withLock { $0 } == 2 && broadcaster.subscriberCount == 0)
     }
 
-    @Test("Canceling one watch preserves multipart replay, warnings and fatal delivery for its peer")
+    @Test("Canceling one watch keeps warnings and fatal delivery for its peer")
     func cancelOneSubscriber() async throws {
-        let store = FixtureMessagesWatchStore(maxRowId: 1, rows: [
-            .init(rowId: 1, messageGuid: "part", conversationId: "fixture")
-        ])
-        let upstream = ReportingWatchEngine(store: store)
+        let upstream = ReportingWatchEngine()
         let broadcaster = MessagesWatchBroadcaster(upstream: upstream)
         let service = MessagesWatchService(
             watchEngine: broadcaster, readEngine: FixtureMessagesReadEngine(),
@@ -61,7 +60,6 @@ struct HostedMessagesWatchTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         try #require(first.contains("ready") && second.contains("ready"))
-        #expect(first.contains("part_1") && second.contains("part_1"))
         taskA.cancel()
         #expect(try await taskA.value == .success)
         #expect(broadcaster.subscriberCount == 1 && upstream.stops.withLock { $0 } == 0)
@@ -70,6 +68,40 @@ struct HostedMessagesWatchTests {
         #expect(second.contains("upstream_warning") && second.contains("watcher_died"))
         #expect(!first.contains("upstream_warning") && !first.contains("watcher_died"))
         #expect(broadcaster.subscriberCount == 0 && upstream.stops.withLock { $0 } == 1)
+    }
+
+    @Test("A dropped host socket ends only that watch without an overflow frame; its peer keeps streaming")
+    func transportDisconnectIsNotOverflow() async throws {
+        let chatID = "iMessage;-;+14155550905"
+        let upstream = FixtureMessagesWatchEngine()
+        let broadcaster = MessagesWatchBroadcaster(upstream: upstream)
+        let service = MessagesWatchService(
+            watchEngine: broadcaster, readEngine: FixtureMessagesReadEngine(),
+            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted, cards: []))
+        )
+        let dropped = WatchOutput()
+        let peer = WatchOutput()
+        let droppedTask = dropped.subscribe(service)
+        let peerTask = peer.subscribe(service)
+        defer { droppedTask.cancel(); peerTask.cancel() }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !(dropped.contains("ready") && peer.contains("ready")), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(dropped.contains("ready") && peer.contains("ready"))
+        // The host server cancels the stream handler when the client's socket closes.
+        droppedTask.cancel()
+        #expect(try await droppedTask.value == .success)
+        #expect(!dropped.contains("watch_buffer_overflow") && broadcaster.subscriberCount == 1)
+        upstream.sendLiveEvent(.messageDeleted(conversationId: chatID, messageId: "m-after-disconnect"))
+        let peerDeadline = ContinuousClock.now + .seconds(3)
+        while !peer.contains("m-after-disconnect"), ContinuousClock.now < peerDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(peer.contains("m-after-disconnect") && !dropped.contains("m-after-disconnect"))
+        peerTask.cancel()
+        #expect(try await peerTask.value == .success)
+        #expect(upstream.stopCount == 1)
     }
 }
 
@@ -80,7 +112,7 @@ private final class WatchOutput: Sendable {
 
     func subscribe(_ service: MessagesWatchService) -> Task<SmithExitCode, Error> {
         Task {
-            try await service.run(.init(afterRowId: 0), emit: { line in
+            try await service.run(.init(), emit: { line in
                 self.lines.withLock { $0.append(line) }
             }, waitUntilCancelled: {
                 let signal = AsyncStream<Void> { _ in }
@@ -90,19 +122,14 @@ private final class WatchOutput: Sendable {
     }
 }
 
-private final class ReportingWatchEngine: WatchEngineFixture {
-    let store: FixtureMessagesWatchStore
+private final class ReportingWatchEngine: MessagesWatchEngine {
     let report = Mutex<(@Sendable () -> Void)?>(nil)
     let stops = Mutex(0)
     let waitForStop: @Sendable () async -> Void
 
-    init(store: FixtureMessagesWatchStore = .init(), waitForStop: @escaping @Sendable () async -> Void = {}) {
-        self.store = store
+    init(waitForStop: @escaping @Sendable () async -> Void = {}) {
         self.waitForStop = waitForStop
     }
-
-    func startWatching(onEvent: @escaping @Sendable (EngineWatchEvent) -> Void) async throws
-        -> @Sendable () async -> Void { throw POSIXError(.ENOTSUP) }
 
     func startWatching(onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
                        onWarning: @escaping @Sendable (String, String) -> Void,
@@ -121,10 +148,4 @@ private final class ReportingWatchEngine: WatchEngineFixture {
 
     func conversationSnapshot(conversationId: String) async throws -> EngineConversationSnapshot? { nil }
     func hydrateMessage(conversationId: String, messageGuid: String) async throws -> EngineMessageSnapshot? { nil }
-    func hydrateMultipartMessages(conversationId: String, messageGuid: String) async throws -> [EngineMessageSnapshot] {
-        [messageGuid, messageGuid + "_1"].map {
-            .init(id: $0, rowId: 1, threadId: conversationId, timestamp: Date(),
-                  senderHandle: "fixture@example.invalid", isFromMe: false, text: $0)
-        }
-    }
 }

@@ -113,7 +113,7 @@ struct CLIContractMessagesAcceptanceTests {
         let store = FixtureContactStore(status: .granted, cards: [
             ContactCard(id: "c-1", displayName: "Alex Jordan", phoneHandles: ["+14155550901"])
         ])
-        let watchEngine = FixtureMessagesWatchEngine(store: .init(maxRowId: 10), conversations: [conv])
+        let watchEngine = FixtureMessagesWatchEngine(conversations: [conv])
         let service = MessagesWatchService(
             watchEngine: watchEngine,
             readEngine: FixtureMessagesReadEngine(conversations: [conv]),

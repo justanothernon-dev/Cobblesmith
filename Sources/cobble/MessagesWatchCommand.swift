@@ -9,9 +9,9 @@ struct Watch: CobbleStreamingCommand {
         commandName: "watch",
         abstract: "Stream Messages events as one JSON object per line until interrupted.",
         discussion: """
-        Passive and read-only: nothing is marked read and no state is kept on disk. Each message.upserted \
-        line carries rowId; save your checkpoint after processing all parts of a row (or resume from \
-        lastRowId - 1 and deduplicate by message.id if interrupted mid-multipart row).
+        Passive, read-only and live-only: nothing is marked read, no state is kept on disk, and nothing from \
+        before the ready line is replayed. To catch up after downtime, start watch first, buffer lines after \
+        ready, read recent --since and thread --since --all, then apply the buffered lines.
         """
     )
 
@@ -20,9 +20,6 @@ struct Watch: CobbleStreamingCommand {
 
     @Option(name: .customLong("chat"), help: "Only this Conversation (GUID, Handle, or Contact name). Repeatable.")
     var chat: [String] = []
-
-    @Option(name: .customLong("after-rowid"), help: "Replay Messages with a ROWID above this before going live.")
-    var afterRowid: Int64?
 
     @Option(
         name: .customLong("events"),
@@ -47,10 +44,8 @@ struct Watch: CobbleStreamingCommand {
         }
         return MessagesWatchOptions(
             chatTargets: chat,
-            afterRowId: afterRowid,
             eventTypes: try MessagesWatchOptions.parseEventTypes(events),
-            debounceMilliseconds: debounceMs,
-            full: false
+            debounceMilliseconds: debounceMs
         )
     }
 

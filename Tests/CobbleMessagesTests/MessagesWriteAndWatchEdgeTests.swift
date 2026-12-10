@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import PlatformSDK
 import SmithCore
 import SmithIdentity
 @testable import CobbleMessages
@@ -71,52 +72,96 @@ struct MessagesWriteAndWatchEdgeTests {
         #expect(snapshots == [.init(conversationId: "iMessage;-;peer@example.invalid", latestMessageId: "out-1")])
     }
 
-    @Test func watchMultipartRowIdNonTapbackReplayAndCheckpointPreservation() async throws {
-        let dbURL = try tempSQLiteURL()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        try execSQL(dbURL, """
-            CREATE TABLE chat (guid TEXT);
-            CREATE TABLE message (guid TEXT, associated_message_type INTEGER DEFAULT 0);
-            CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
-            INSERT INTO chat VALUES ('c1');
-            INSERT INTO message VALUES ('G-1', 0), ('G-2', 1000), ('G-3', 2000), ('G-4', 3007);
-            INSERT INTO chat_message_join VALUES (1, 1), (1, 2), (1, 3), (1, 4);
-            """)
-        let store = SQLiteChatStore(databaseURL: dbURL)
-        #expect(try store.messageRowId(guid: "G-1_2") == 1)
-        let rows = try store.rowsAfter(rowId: 0, conversationGuids: nil)
-        #expect(rows.map(\.messageGuid) == ["G-1", "G-2"])
+    private static let watchChat = "iMessage;-;+12025550101"
 
-        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        let okMsg = EngineMessageSnapshot(
-            id: "G-1", rowId: 1, threadId: "c1", timestamp: now,
-            senderHandle: "+12025550101", isFromMe: false, text: "First"
+    @Test("Reaction removals pair with same-batch typed removals once; unreadable unpaired IDs warn")
+    func batchCorrelatedReactionRemoval() async {
+        let target = "p:0/invented-target"
+        let typed = LiveBeeperMessagesWatchEngine.TypedReactionRemoval(
+            threadID: Self.watchChat, targetMessageID: target, participantID: "+14155550911", reactionKey: "😂",
+            isEmoji: true
         )
-        let watchStore = FixtureMessagesWatchStore(
-            maxRowId: 3,
-            rows: [
-                .init(rowId: 1, messageGuid: "G-1", conversationId: "c1"),
-                .init(rowId: 2, messageGuid: "G-MISSING", conversationId: "c1"),
-                .init(rowId: 3, messageGuid: "G-3", conversationId: "c1")
-            ]
+        var removals = [typed]
+        let paired = LiveBeeperMessagesWatchEngine.removedReaction(
+            "+14155550911😂", threadID: Self.watchChat, messageID: target, removals: &removals
         )
-        let service = MessagesWatchService(
-            watchEngine: FixtureMessagesWatchEngine(store: watchStore, hydratedMessages: [okMsg]),
-            readEngine: FixtureMessagesReadEngine(),
-            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            now: { now }
+        #expect(paired == EngineReactionSnapshot(reactionKey: "😂", participantHandle: "+14155550911", isEmoji: true))
+        #expect(removals.isEmpty)
+        // A second ID with the same tuple finds no typed removal left and falls back to parsing.
+        let again = LiveBeeperMessagesWatchEngine.removedReaction(
+            "+14155550911like", threadID: Self.watchChat, messageID: target, removals: &removals
         )
-        let collector = LineCollector()
-        let (readyStream, readyDone) = AsyncStream.makeStream(of: Void.self)
-        let code = try await service.run(.init(afterRowId: 0), emit: { line in
-            collector.append(line)
-            if line.contains("\"type\":\"ready\"") { readyDone.finish() }
-        }, waitUntilCancelled: {
-            for await _ in readyStream {}
-        })
-        #expect(code == .success)
-        let ready = try #require(collector.frames().first { ($0["type"] as? String) == "ready" })
-        #expect((ready["highWaterRowId"] as? Int) == 1)
+        #expect(again == EngineReactionSnapshot(reactionKey: "like", participantHandle: "+14155550911"))
+        // A typed removal for another Message never pairs.
+        var other = [typed]
+        _ = LiveBeeperMessagesWatchEngine.removedReaction(
+            "+14155550911😂", threadID: Self.watchChat, messageID: "p:0/other", removals: &other
+        )
+        #expect(other.count == 1)
+
+        let engine = LiveBeeperMessagesWatchEngine()
+        let warnings = WatchWarningBox()
+        let events = await engine.map(batch: [
+            .deleteMessageReactions(threadID: Self.watchChat, messageID: target,
+                                    ids: ["+14155550911", "", "+14155550911dislike"])
+        ], onWarning: { warnings.append($0, $1) })
+        #expect(events == [.reactionDeleted(
+            conversationId: Self.watchChat, messageId: target,
+            reaction: EngineReactionSnapshot(reactionKey: "dislike", participantHandle: "+14155550911")
+        )])
+        #expect(warnings.all == ["unkeyed_reaction_removal", "unkeyed_reaction_removal"])
+    }
+
+    @Test("A typed removal Message in the same callback batch supplies the exact key and is consumed once")
+    func typedRemovalFromUpsertBatch() async {
+        let target = "p:0/invented-target"
+        let action = PlatformSDK.PartialMessageReactionAction(
+            messageID: target, id: nil, reactionKey: "question", imgURL: nil, participantID: "alex@example.invalid",
+            emoji: false
+        )
+        let removal = PlatformSDK.Message(
+            id: "invented-removal-row", timestamp: 1, senderID: "alex@example.invalid", text: nil,
+            linkedMessageID: target, action: .messageReactionDeleted(action)
+        )
+        let engine = LiveBeeperMessagesWatchEngine()
+        let events = await engine.map(batch: [
+            .upsertMessages(threadID: Self.watchChat, messages: [removal]),
+            .deleteMessageReactions(threadID: Self.watchChat, messageID: target,
+                                    ids: ["alex@example.invalidquestion", "alex@example.invalidquestion"])
+        ])
+        let removed = EngineReactionSnapshot(reactionKey: "question", participantHandle: "alex@example.invalid")
+        #expect(events == [
+            .reactionDeleted(conversationId: Self.watchChat, messageId: target, reaction: removed),
+            .reactionDeleted(conversationId: Self.watchChat, messageId: target, reaction: removed)
+        ])
+    }
+
+    @Test("Live upserts load row IDs by bare GUID for ordinary and multipart IDs in one lookup")
+    func bareGuidRowIds() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cobble-watch-rowid-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = directory.appendingPathComponent("chat.db")
+        try execSQL(database, """
+            CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT);
+            INSERT INTO message (ROWID, guid) VALUES (51, 'G-51'), (52, 'G-52');
+            """)
+        let engine = LiveBeeperMessagesWatchEngine(chatStore: SQLiteChatStore(databaseURL: database))
+        let messages = ["G-51", "G-52", "G-52_1", "G-missing"].map {
+            PlatformSDK.Message(id: $0, timestamp: 1, senderID: "alex@example.invalid", text: "Invented")
+        }
+        let warnings = WatchWarningBox()
+        let events = await engine.map(
+            batch: [.upsertMessages(threadID: Self.watchChat, messages: messages)],
+            onWarning: { warnings.append($0, $1) }
+        )
+        let rowIds = events.compactMap { event -> Int64? in
+            guard case let .messageUpserted(_, message) = event else { return nil }
+            return message.rowId
+        }
+        #expect(rowIds == [51, 52, 52, 0])
+        #expect(warnings.all == ["rowid_lookup_failed"])
     }
 
     @Test func chatMetadataAndInternationalHandlesAndEmptyInboxContactsAccess() async throws {
@@ -193,8 +238,8 @@ extension MessagesWriteAndWatchEdgeTests {
         #expect(MessagesFormatting.cocoaNanoseconds(farPast, rounding: .down) == Int64.min)
 
         let removed = LiveBeeperMessagesWatchEngine.reaction(fromID: "+12025550101sticker")
-        #expect(removed.participantHandle == "+12025550101" && removed.reactionKey == "sticker")
-        #expect(MessagesFormatting.emoji(forReactionKey: removed.reactionKey, isEmoji: removed.isEmoji) == "🖼️")
+        #expect(removed?.participantHandle == "+12025550101" && removed?.reactionKey == "sticker")
+        #expect(removed.map { MessagesFormatting.emoji(forReactionKey: $0.reactionKey, isEmoji: $0.isEmoji) } == "🖼️")
 
         // Mid-batch permission loss preserves item 1 verified receipt and marks item 2 not_sent.
         let permEngine = SecondItemPermissionErrorWriteEngine()
@@ -306,4 +351,16 @@ private func execSQL(_ url: URL, _ sql: String) throws {
     try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
     defer { sqlite3_close(database) }
     try #require(sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK)
+}
+
+private final class WatchWarningBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var codes: [String] = []
+
+    var all: [String] { lock.withLock { codes } }
+
+    func append(_ code: String, _ message: String) {
+        _ = message
+        lock.withLock { codes.append(code) }
+    }
 }
