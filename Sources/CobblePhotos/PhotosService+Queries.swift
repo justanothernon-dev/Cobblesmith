@@ -33,7 +33,11 @@ extension PhotosService {
         return try read(libraryPath: request.libraryPath, command: "photos query") { catalog, _ in
             let snapshot = try catalog.captureQuery(request, geo: geo, cursor: cursor, limit: limit)
             let enrichment = request.includeSearchLabels
-                ? try PhotoBatchEnrichment.capture(catalog: catalog, includeHidden: request.includeHidden)
+                ? try PhotoBatchEnrichment.capture(
+                    catalog: catalog,
+                    includeHidden: request.includeHidden,
+                    assetKeys: snapshot.assetKeys
+                )
                 : nil
             return (snapshot, enrichment)
         } finish: { captured, library in
@@ -100,14 +104,19 @@ struct PhotoQueryCandidates {
 }
 
 enum PhotoQuerySnapshot {
-    case page(PhotoPage<PhotoAssetSummary>)
+    case page(PhotoPage<PhotoAssetSummary>, assetKeys: [Int])
     case rich(PhotoQueryCandidates, PhotoPageCursor?, Int)
+
+    var assetKeys: [Int]? {
+        if case let .page(_, keys) = self { return keys }
+        return nil
+    }
 
     func page(
         request: PhotosQueryRequest, geo: PhotosGeoFilter?, library: URL
     ) throws -> PhotoPage<PhotoAssetSummary> {
         switch self {
-        case .page(let page): return page
+        case .page(let page, _): return page
         case .rich(let candidates, let cursor, let limit):
             let (matching, warning) = candidates.matching(request: request, geo: geo, library: library)
             let remaining = matching.filter { entry in cursor.map { entry.cursor.isAfter($0) } ?? true }
@@ -231,12 +240,14 @@ extension PhotosCatalog {
             ORDER BY \(request.sort.orderBy) \(pageLimit)
             """
         let entries = try store.rows(sql, filter.arguments) { row in
-            try (PhotoAssetSummary(row: row), PhotoPageCursor(row: row, sort: request.sort))
+            try (PhotoAssetSummary(row: row), PhotoPageCursor(row: row, sort: request.sort), row.integer("Z_PK"))
         }
         let more = !request.all && entries.count > limit
         let page = more ? entries.dropLast() : entries[...]
-        return .page(PhotoPage(items: page.map(\.0), total: total,
-                               nextCursor: try more ? page.last?.1.token() : nil))
+        return .page(
+            PhotoPage(items: page.map(\.0), total: total, nextCursor: try more ? page.last?.1.token() : nil),
+            assetKeys: page.compactMap(\.2)
+        )
     }
 
     private func captureCandidates(

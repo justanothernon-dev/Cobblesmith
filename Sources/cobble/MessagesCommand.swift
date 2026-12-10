@@ -34,8 +34,10 @@ struct Messages: ParsableCommand {
         )
 
         @OptionGroup var options: CobbleOptions
-        @Option(help: "Resume after this chat ROWID cursor.") var after: Int64 = 0
+        @Option(help: "Resume after this chat or message cursor.") var after: String?
         @Option(help: "Maximum Conversations per batch.") var limit: Int = 400
+        @Option(help: "Soft JSON byte budget per batch.")
+        var maxBytes: Int = SQLiteChatStore.defaultSemanticScanMaxBytes
         @Option(help: "ISO-8601 activity cutoff for incremental sync.") var since: String?
         @Option(help: "ISO-8601 slice window start for incremental sync.") var windowStart: String?
 
@@ -47,18 +49,23 @@ struct Messages: ParsableCommand {
             host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             let now = Date()
+            let cursor = try MessagesSemanticScanCursor.parse(after)
             let sinceDate = try since.map { try SmithTimeParser.parse($0, now: now) }
             let windowDate = try windowStart.map { try SmithTimeParser.parse($0, now: now) }
             let resolver = host?.contactResolver ?? .init()
             let batch = try SQLiteChatStore().scanConversationsForIndexing(
-                afterRowID: after,
+                cursor: cursor,
                 limit: limit,
                 since: sinceDate,
                 windowStart: windowDate,
-                contactResolver: resolver
+                contactResolver: resolver,
+                maxBytes: maxBytes
             )
             return try renderPage(
-                SmithPage(outcome: SmithOutcome(nextCursor: batch.nextCursor), results: batch.conversations)
+                SmithPage(
+                    outcome: SmithOutcome(nextCursor: batch.nextCursor, warnings: batch.warnings),
+                    results: batch.conversations
+                )
             )
         }
     }

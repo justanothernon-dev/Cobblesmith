@@ -40,7 +40,6 @@ struct SpeechSynthesisTests {
             let failure = error as? SmithError
             return failure?.code == "capability_not_built" && failure?.exitCode == .usageError
                 && failure?.payload.remediation?.hasSuffix("--traits MLAudioTTS") == true
-                && failure?.payload.remediation?.contains("--model apple") == true
         }
         await #expect { try await AudioModelWarmer.warm(.tts, offline: true) } throws: { error in
             (error as? SmithError)?.code == "capability_not_built"
@@ -88,24 +87,29 @@ struct SpeechSynthesisTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let resolve: (String) -> String = { SmithPaths.resolvePath($0, relativeTo: directory.path) }
 
-        let inline = try SpeakContractOptions.parse(["--out", "reply.caf", "--voice", "alba", "--", "--hi there"])
+        let inline = try SpeakContractOptions.parse([
+            "--out", "reply.caf", "--voice", "en_us_Easton", "--temperature", "0.6", "--", "--hi there"
+        ])
         let request = try inline.request(resolvePath: resolve)
         #expect(request.text == "--hi there")
         #expect(request.format == .caf)
         #expect(request.model == .phonon31m)
+        #expect(request.voice == "en_us_Easton")
+        #expect(request.temperature == 0.6)
         #expect(request.outputURL.path.hasSuffix("/reply.caf"))
         let forwarded = inline.forwardedArguments(resolvePath: resolve)
+        #expect(!forwarded.contains("--model"))
         #expect(try SpeakContractOptions.parse(forwarded).request(resolvePath: resolve) == request)
 
         let script = directory.appendingPathComponent("script.txt")
         try Data("From a file.".utf8).write(to: script)
         let fromFile = try SpeakContractOptions.parse([
-            "--text-file", "script.txt", "--out", "reply.caf", "--format", "wav", "--model", "kokoro-v3",
-            "--offline"
+            "--text-file", "script.txt", "--out", "reply.caf", "--format", "wav", "--offline"
         ])
         let fileRequest = try fromFile.request(resolvePath: resolve)
         #expect(fileRequest.text == "From a file.")
-        #expect(fileRequest.format == .wav && fileRequest.model == .kokoroV3)
+        #expect(fileRequest.format == .wav && fileRequest.model == .phonon31m)
+        #expect(fileRequest.temperature == nil)
         #expect(fileRequest.offline)
         #expect(fromFile.forwardedArguments(resolvePath: resolve).contains(script.path))
 
@@ -115,6 +119,18 @@ struct SpeechSynthesisTests {
         }
         #expect(throws: (any Error).self) {
             try SpeakContractOptions.parse(["--out", "r.mp3", "--format", "mp3", "hi"])
+        }
+        #expect(throws: (any Error).self) {
+            try SpeakContractOptions.parse(["--model", "kokoro-v3", "--out", "r.wav", "hi"])
+        }
+        #expect(throws: (any Error).self) {
+            try SpeakContractOptions.parse(["--model", "phonon31m", "--out", "r.wav", "hi"])
+        }
+        #expect(throws: (any Error).self) {
+            try SpeakContractOptions.parse(["--temperature", "0", "--out", "r.wav", "hi"])
+        }
+        #expect(throws: (any Error).self) {
+            try SpeakContractOptions.parse(["--temperature", "-0.5", "--out", "r.wav", "hi"])
         }
         let blank = try SpeakContractOptions.parse(["--out", "reply.wav", "  "])
         #expect { try blank.request(resolvePath: resolve) } throws: { ($0 as? SmithError)?.code == "empty_input" }
@@ -142,7 +158,7 @@ struct SpeechSynthesisTests {
         let receipt = try SpeakOutput.write(wav.data, for: request)
         #expect(try Data(contentsOf: request.outputURL) == wav.data)
         #expect(receipt == SpeakReceipt(
-            path: request.outputURL.path, format: "wav", model: "phonon31m", voice: "default",
+            path: request.outputURL.path, format: "wav", model: "phonon31m", voice: "en_us_Miles",
             durationSeconds: 0.5, bytes: wav.data.count
         ))
 

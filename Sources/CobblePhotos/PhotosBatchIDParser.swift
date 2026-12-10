@@ -21,8 +21,7 @@ public struct PhotosBatchIDs: Sendable, Equatable {
         let outcome = SmithOutcome(
             nextCursor: page.outcome.nextCursor,
             warnings: (page.outcome.warnings ?? []) + [Self.partialPageWarning],
-            total: page.outcome.total,
-            dryRun: page.outcome.dryRun
+            total: page.outcome.total
         )
         return PhotosResult(outcome: outcome, extras: page.extras, results: page.results,
                             hasBatchPartialFailure: page.hasBatchPartialFailure)

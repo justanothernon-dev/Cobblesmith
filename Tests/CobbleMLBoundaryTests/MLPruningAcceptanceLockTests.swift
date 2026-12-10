@@ -145,11 +145,9 @@ struct MLPruningSlice3LockTests {
     func tier1AppleEnginesAndCLIFlags() async throws {
         let root = TestCLI.repoRoot
         let fileManager = FileManager.default
-        let synthPath = root.appendingPathComponent("Sources/SmithMLContract/AppleSpeechSynthesisEngine.swift").path
         let classifyPath = root.appendingPathComponent(
             "Sources/SmithMLContract/AppleFoundationClassifyEngine.swift"
         ).path
-        #expect(fileManager.fileExists(atPath: synthPath))
         #expect(fileManager.fileExists(atPath: classifyPath))
 
         let cobble = try await TestCLI.buildIfMissing()
@@ -174,19 +172,20 @@ struct MLPruningSlice3LockTests {
         #expect(fluidLang.exitCode == SmithExitCode.usageError.rawValue)
 
         let speakHelp = try await TestCLI.run(cobble, ["speak", "--help"])
-        #expect(speakHelp.exitCode == 0)
-        #expect(!speakHelp.stdout.contains("--kokoro-folded"))
+        #expect(speakHelp.exitCode == 0 && !speakHelp.stdout.contains("--kokoro-folded"))
+        #expect(!speakHelp.stdout.contains("--model") && speakHelp.stdout.contains("--temperature"))
 
         let mlSpeakHelp = try await TestCLI.run(cobbleML, ["speak", "--help"])
-        #expect(mlSpeakHelp.exitCode == 0)
-        #expect(!mlSpeakHelp.stdout.contains("--kokoro-folded"))
+        #expect(mlSpeakHelp.exitCode == 0 && !mlSpeakHelp.stdout.contains("--kokoro-folded"))
+        #expect(!mlSpeakHelp.stdout.contains("--model") && mlSpeakHelp.stdout.contains("--temperature"))
 
-        let mlSpeakApple = try await TestCLI.runIsolated(
-            cobbleML,
-            ["speak", "--model", "apple", "--out", tempDir.appendingPathComponent("out.wav").path, "hello"],
-            home: tempDir.path
-        )
-        #expect(mlSpeakApple.exitCode == SmithExitCode.usageError.rawValue)
+        let outPath = tempDir.appendingPathComponent("out.wav").path
+        for binary in [cobble, cobbleML] {
+            let retired = try await TestCLI.runIsolated(
+                binary, ["speak", "--model", "kokoro-v3", "--out", outPath, "hello"], home: tempDir.path
+            )
+            #expect(retired.exitCode == SmithExitCode.usageError.rawValue)
+        }
 
         let classifyHelp = try await TestCLI.run(cobble, ["classify", "--help"])
         #expect(classifyHelp.exitCode == 0)
@@ -292,7 +291,6 @@ struct MLPruningSlice5LockTests {
             encoding: .utf8
         )
         #expect(transcribeSkill.contains("--language"))
-        #expect(transcribeSkill.contains("--model apple"))
         #expect(!transcribeSkill.contains("--kokoro-folded"))
 
         let searchSkill = try String(contentsOf: root.appendingPathComponent("skills/search/SKILL.md"), encoding: .utf8)

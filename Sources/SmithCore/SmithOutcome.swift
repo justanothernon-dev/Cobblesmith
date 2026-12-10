@@ -11,18 +11,15 @@ public struct SmithOutcome: Codable, Sendable, Equatable {
     public let nextCursor: String?
     public let warnings: [String]?
     public let total: Int?
-    public let dryRun: Bool?
 
     public init(
         nextCursor: String? = nil,
         warnings: [String]? = nil,
-        total: Int? = nil,
-        dryRun: Bool? = nil
+        total: Int? = nil
     ) {
         self.nextCursor = nextCursor
         self.warnings = (warnings?.isEmpty == false) ? warnings : nil
         self.total = total
-        self.dryRun = dryRun == true ? true : nil
     }
 }
 

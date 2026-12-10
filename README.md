@@ -7,7 +7,7 @@ An agent-first, Swift-first macOS and Apple integration layer for people and cod
 One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `DomainRegistry`, and Permission Host v2), `SmithIdentity` (shared **Contact Resolution**), `SmithSQLite` (shared read-only WAL-aware SQLite), `SmithVision` (bounded Apple Vision document recognition), and `SmithSubprocess` (deadline-bounded external launches), backed by one unified, auto-expiring warm `Cobblesmith.app` Permission Host over `$HOME/.local/state/cobble/permission-host.sock`. The Permission Host starts on demand, verifies both socket peers with `LOCAL_PEERTOKEN` + `Security.framework`, serializes mutations on independent per-domain **Write Lanes** while reads and `watch` streams run concurrently, expires after two idle hours (`hostIdleTimeout`, default `"2h"`), and releases any spawned secondary `Messages.app` instance after two idle hours (`messages.secondaryIdleTimeout`, default `"2h"`).
 
 - `CobbleMessages` provides passive reads and watches and verified SIP-on writes through `cobble messages`. See the [texting Shipped Skill](skills/texting/SKILL.md).
-- `CobbleVoiceMemos` provides read-only Voice Memos browsing, embedded transcripts, and export through `cobble memos`. `cobble` also runs Apple Speech transcription, system voice synthesis, and Apple Foundation Models classification without third-party model downloads. See the [transcribe Shipped Skill](skills/transcribe/SKILL.md) and [ADR 0017](docs/adr/0017-xpc-model-listener-and-zero-download-apple-ml-core.md).
+- `CobbleVoiceMemos` provides read-only Voice Memos browsing, embedded transcripts, and export through `cobble memos`. `cobble` also runs Apple Speech transcription and Apple Foundation Models classification without third-party model downloads. See the [transcribe Shipped Skill](skills/transcribe/SKILL.md) and [ADR 0017](docs/adr/0017-xpc-model-listener-and-zero-download-apple-ml-core.md).
 - The separate `cobble-ml` executable runs Parakeet Ultra transcription, neural voices via the opt-in `MLAudioTTS` trait, embeddings for `cobble search` (zero-plaintext meaning and exact-word search across five Apple domains: `messages`, `memos`, `photos`, `calendar`, and `reminders`), SigLIP 2 **Label Scores**, and Decision 3.0 mini classification. `cobble ml` manages downloaded models and the on-demand Mach XPC **Model Listener**. See the [search Shipped Skill](skills/search/SKILL.md) and [Speak, score, and classify with local models](#speak-score-and-classify-with-local-models).
 - `CobbleCalendar` provides Apple Calendar inventory, agenda and search reads, and Event writes through `cobble calendar`. See the [calendar Shipped Skill](skills/calendar/SKILL.md).
 - `CobbleContacts` provides Apple Contacts search, duplicate detection, compact summary reads, and card writes through `cobble contacts`. Successful deletes return a readable pre-delete `card` snapshot. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
@@ -18,7 +18,7 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 - `CobblePhone` provides strictly passive read-only macOS Call History reads (cellular, FaceTime Audio, and FaceTime Video) over WAL-aware `SmithSQLite`, with passive Contact Resolution and mandatory Permission Host routing (`--direct` refused), through `cobble calls`, plus read-only Voicemail reads, bounded resumable search, Apple Embedded Transcripts, byte-copy audio export, and `cobble transcribe --voicemail` through `cobble voicemail`. See the [phone Shipped Skill](skills/phone/SKILL.md).
 - `CobbleScreen` discovers windows and captures, records, or buffers on-screen and offscreen windows without changing focus. It supports JPEG and PNG snapshots with optional `SmithVision` extraction, video-only recordings up to 30 seconds, and replay exports up to 15 seconds. Commands run in the Permission Host. Use `screen windows --include-offscreen` to find background windows and `screen.excludeApps` to exclude sensitive apps. See the [screen Shipped Skill](skills/screen/SKILL.md).
 
-Both install routes deliver the Shipped Skills `calendar`, `contacts`, `maps`, `photos`, `phone`, `notes`, `reminders`, `screen`, `search`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [glossary](GLOSSARY.md) and [architecture decisions](docs/adr/).
+Both install routes deliver the Shipped Skills `calendar`, `contacts`, `maps`, `photos`, `phone`, `notes`, `reminders`, `screen`, `search`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [architecture guide](docs/architecture.md), [glossary](GLOSSARY.md), and [architecture decisions](docs/adr/).
 
 `cobble messages unread` returns up to 15 Conversations by default, including manually marked-unread Conversations. The latest two Turns can reach any age (use `--since`/`--before` on `recent`, `owe`, `thread`, or `search` to bound by time). Use `--max-turn-messages` to set the preview size from 1 to 100 Messages (default 50). When a preview is truncated, pass its `olderCursor` to `cobble messages thread <id> --cursor` to continue.
 
@@ -191,8 +191,8 @@ With the **Model Listener** installed, plain Parakeet transcription sends up to 
 ## Speak, score, and classify with local models
 
 ```bash
-cobble speak --model apple --out reply.wav "Your order is ready."
-cobble speak --model kokoro-v3 --voice af_heart --out reply.caf --text-file script.txt
+cobble speak --out reply.wav "Your order is ready."
+cobble speak --voice en_us_Miles --temperature 0.6 --out reply.caf --text-file script.txt
 cobble photos score --labels "a photo of a receipt,a photo of a whiteboard" --since 30d --threshold 0.2
 cobble classify --engine apple --schema choice --options '["receipt","invoice","note"]' --text "Total due 42.00"
 cobble ml warm --models asr,tts
@@ -201,7 +201,7 @@ cobble ml listener install
 
 Apple engines use macOS system assets. Third-party models live in the internal `CobbleMLRuntime` target and execute in `cobble-ml`. `cobble ml warm` downloads models ahead of time, `cobble ml prune` removes unused revisions, and `--offline` on model requests uses the local cache. See [ADR 0017](docs/adr/0017-xpc-model-listener-and-zero-download-apple-ml-core.md).
 
-- **`cobble speak`** writes 16-bit PCM WAV or Opus CAF to `--out` and prints a receipt with `path`, `format`, `model`, `voice`, `durationSeconds`, and `bytes`. Select `--model apple` to use the default system voice or pick an installed voice with `--voice`. Phonon 31m remains the default and `--model kokoro-v3` selects Kokoro v3. The former Kokoro folded flag was removed and its old config key is ignored.
+- **`cobble speak`** writes 16-bit PCM WAV or Opus CAF to `--out` using Phonon 31m (`en_us_Miles` default) and prints a receipt with `path`, `format`, `model`, `voice`, `durationSeconds`, and `bytes`. Pass `--voice <id>` to switch voices and `--temperature <float>` to tune sampling liveliness (defaults to the pack's `0.8`). Kokoro and native Apple TTS were retired, and the old `ml.kokoroFoldedGenerator` config key is ignored.
 - **Neural text-to-speech is opt-in.** Build it with `bash scripts/install-macos.sh --with-tts` or `swift build -c release --product cobble-ml --traits MLAudioTTS`. The trait links FluidAudio's `LuxTtsG2pResources` (GPL-3.0-or-later and CC-BY-SA-4.0 pronunciation data) into `cobble-ml` alone. Neural voices return `capability_not_built` with the rebuild command on a default build.
 - **`cobble photos score`** prints one read-only **Label Score** per Media Asset and label from SigLIP 2 and changes nothing in the Photo Library. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - **`cobble classify`** answers a `choice`, `noul` (yes or no), or `score` question. Decision 3.0 mini (`--engine d3`, the default) returns probabilities. `--engine apple` uses the Mac's available on-device Foundation Models system model and returns the winner without probability, bucket, or model revision fields. Both accept `--photo-id <id>` and `--jsonl`.
@@ -213,8 +213,7 @@ The models are downloaded at runtime and are not part of this repository. Their 
 | --- | --- | --- |
 | Parakeet Ultra | `cobble transcribe --engine fluid` | CC-BY-4.0 |
 | Nemotron 3 | `cobble transcribe --diarize` | NVIDIA Open Model License |
-| Phonon 31m (`MLAudioTTS`) | `cobble speak --model phonon31m` | Apache-2.0 |
-| Kokoro v3 (`MLAudioTTS`) | `cobble speak --model kokoro-v3` | Apache-2.0 |
+| Phonon 31m (`MLAudioTTS`) | `cobble speak` (`phonon31m`) | Apache-2.0 |
 | EmbeddingGemma 2 | `cobble search` | Apache-2.0 per its model cards |
 | SigLIP 2 Base-256 | `cobble photos score` | Apache-2.0 |
 | Decision 3.0 mini | `cobble classify` | Apache-2.0 |

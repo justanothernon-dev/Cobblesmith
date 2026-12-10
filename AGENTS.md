@@ -3,7 +3,8 @@
 Swift project.
 
 - Before reporting a Swift change done, run `swift build`, `swift test`, and `swiftlint lint --strict`; CI runs the same checks on macOS with the standalone `swiftlint` binary (`.agents/checks.json` runs `swiftlint --strict --quiet` locally after Swift edits).
-- Read `CODING_STANDARDS.md` and `GLOSSARY.md` before changing Swift code, CLI contracts, or Shipped Skills.
+- Read `CODING_STANDARDS.md`, `GLOSSARY.md`, and `docs/architecture.md` before changing Swift code, CLI contracts, or Shipped Skills.
+- Keep one read path and one write backend per domain, avoid adding third-party Swift packages or fallback layers without a live macOS measurement proving native frameworks fall short, and keep every Permission Host response paginated well below the 32 MiB frame cap (see the anti-overbuilding standards in `CODING_STANDARDS.md`).
 - `.agents/checks.json` names the post-edit Swift build and lint checks; keep them at zero errors.
 - This repository is public. Keep personal data, credentials and private notes out of every commit. Cobblesmith is a Swift-first redesign around reliable upstream packages and native Apple frameworks; earlier private scripts serve only as a behaviour reference, and all test fixtures use invented data.
 - Repository skills live in `.agents/skills/<name>/`, each with a tracked symlink at `.claude/skills/<name>`. Apple's Xcode SwiftUI, testing, device and Instruments skills (`swiftui-specialist`, `swiftui-whats-new-27`, `device-interaction`, `modernize-tests`, `xctrace`) stay local-only (`.gitignore`) under Apple's Xcode license rather than committed; generate them on macOS into a temporary directory with `xcrun agent skills export --output-dir <dir>` and copy the ones you use into `.agents/skills/` (symlinking into `.claude/skills/`). For repository settings, collaboration files or security setup, use the `repository-management` skill.

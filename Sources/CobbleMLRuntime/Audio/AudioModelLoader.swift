@@ -60,8 +60,7 @@ actor AudioModelLoader {
         case DownloadError.networkDisabled, DownloadError.modelMissing:
             return true
         #if MLAudioTTS
-        case PocketTTSError.downloadFailed, PocketTTSError.modelNotFound,
-             KokoroAneError.downloadFailed, KokoroAneError.voicePackMissing:
+        case PocketTTSError.downloadFailed, PocketTTSError.modelNotFound:
             return offline
         #endif
         case DownloadError.downloadFailed(_, let underlying):

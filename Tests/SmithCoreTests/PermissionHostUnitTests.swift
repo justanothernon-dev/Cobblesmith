@@ -124,6 +124,40 @@ struct PermissionHostUnitTests {
             #expect(error.code == .EMSGSIZE)
         }
     }
+
+    @Test("PermissionHostServer returns typed permission_host_frame_too_large on oversized reply")
+    func serverReturnsTypedFrameTooLargeOnOversizedReply() async throws {
+        let dir = try HostTestFixture.makeShortDir(prefix: "oversize")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let paths = HostTestFixture.paths(in: dir)
+        let deliveryFailed = FlagBox()
+        let server = PermissionHostServer(paths: paths, buildCommit: "v1") { _, _ in
+            // Raw stdout is base64-encoded inside the JSON wire frame, so 25 MiB raw exceeds 32 MiB on the wire.
+            PermissionHostWireResponse(
+                exitCode: 0,
+                stdout: Data(repeating: 0x41, count: 25 * 1024 * 1024),
+                onDeliveryFailure: { deliveryFailed.set() }
+            )
+        }
+        try server.start()
+        defer { Task { await server.stop() } }
+
+        let client = PermissionHostClient(paths: paths, buildCommit: "v1")
+        let error = await #expect(throws: SmithError.self) {
+            _ = try await client.sendOneShot(HostTestFixture.readRequest(commit: "v1", cwd: dir.path))
+        }
+        #expect(error?.code == "permission_host_frame_too_large")
+        #expect(error?.retrySafe == false)
+        #expect(deliveryFailed.value)
+        await server.stop()
+    }
+}
+
+private final class FlagBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    var value: Bool { lock.withLock { flag } }
+    func set() { lock.withLock { flag = true } }
 }
 
 private final class ServerBox: @unchecked Sendable {

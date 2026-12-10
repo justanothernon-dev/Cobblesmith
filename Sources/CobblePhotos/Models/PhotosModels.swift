@@ -170,6 +170,7 @@ public struct PhotoAssetSummary: Encodable, Sendable, Equatable, Identifiable {
     public let isFavorite: Bool
     public let isHidden: Bool
     public let isEdited: Bool
+    public let adjustmentTimestamp: Date?
     public let isBurst: Bool
     public let burstCount: Int?
     public let location: PhotoCoordinate?
@@ -185,8 +186,8 @@ public struct PhotoAssetSummary: Encodable, Sendable, Equatable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, filename, originalFilename, mediaKind, uti, subtypes, creationDate, width, height, duration
-        case title, caption, keywords, rating, isFavorite, isHidden, isEdited, isBurst, burstCount, location
-        case scope, originalFileSize, albums, persons, place, searchLabels
+        case title, caption, keywords, rating, isFavorite, isHidden, isEdited, adjustmentTimestamp, isBurst, burstCount
+        case location, scope, originalFileSize, albums, persons, place, searchLabels
     }
 
     public func with(view: OutputView) -> Self {
@@ -214,6 +215,7 @@ extension PhotoAssetSummary {
         try fields.encodeIfPresent(nonEmpty(caption), forKey: .caption)
         if isFavorite { try fields.encode(true, forKey: .isFavorite) }
         if isEdited { try fields.encode(true, forKey: .isEdited) }
+        try fields.encodeIfPresent(adjustmentTimestamp, forKey: .adjustmentTimestamp)
         if isBurst { try fields.encode(true, forKey: .isBurst) }
         if scope != .personal { try fields.encode(scope, forKey: .scope) }
         try fields.encodeIfPresent(originalFileSize, forKey: .originalFileSize)
@@ -261,6 +263,7 @@ extension PhotoAssetSummary {
             duration: row.number("ZDURATION"), title: row.string("ZTITLE"), caption: row.string("ZLONGDESCRIPTION"),
             keywords: keywords, rating: row.integer("rating"), isFavorite: row.integer("ZFAVORITE") == 1,
             isHidden: (row.integer("ZHIDDEN") ?? 0) != 0, isEdited: (row.integer("ZADJUSTMENTSSTATE") ?? 0) != 0,
+            adjustmentTimestamp: row.date("adjustmentTimestamp"),
             isBurst: row.string("ZAVALANCHEUUID") != nil, burstCount: row.integer("burstCount"),
             location: PhotosModelConstants.coordinate(row), scope: scope,
             originalFileSize: row.integer64("ZORIGINALFILESIZE")

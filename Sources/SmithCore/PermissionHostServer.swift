@@ -279,6 +279,18 @@ private extension PermissionHostServer {
         DispatchQueue.global().async {
             do {
                 try peer.send(frame)
+            } catch let error as POSIXError where error.code == .EMSGSIZE {
+                if case let .result(result) = frame {
+                    result.onDeliveryFailure?()
+                }
+                if case .failure = frame {
+                    // Already a failure frame; avoid recursive error replies.
+                } else {
+                    let oversized = PermissionHostFrame.failure(
+                        SmithError.permissionHostFrameTooLarge(direction: "Response")
+                    )
+                    try? peer.send(oversized)
+                }
             } catch {
                 if case let .result(result) = frame {
                     result.onDeliveryFailure?()

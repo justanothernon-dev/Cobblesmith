@@ -167,7 +167,7 @@ struct MLBridge: Sendable {
         _ request: SpeakRequest, subprocessArguments: [String]
     ) async throws -> PermissionHostOneShotResult {
         try await SpeechTransport(client: listenerClient()) {
-            try await speechBridge().forward(["speak"] + subprocessArguments)
+            try await verified().forward(["speak"] + subprocessArguments)
         }.speak(request)
     }
 
@@ -339,18 +339,5 @@ private extension MLBridge {
         let ordered = lines.indices.compactMap { merged[$0] }
         let partial = ordered.contains { $0.error != nil }
         return try SmithRenderer.renderList(SmithPage(results: ordered, hasBatchPartialFailure: partial))
-    }
-
-    /// `verified()` for speech, where a missing `cobble-ml` still leaves the Apple voice.
-    static func speechBridge() async throws -> MLBridge {
-        do {
-            return try await verified()
-        } catch let error as SmithError where error.code == "capability_not_built" {
-            throw SmithError(
-                code: error.code, message: error.message, exitCode: error.exitCode,
-                remediation: "Use --model apple for a built-in macOS voice, or build cobble-ml with: "
-                    + MLRuntimePaths.buildCommand
-            )
-        }
     }
 }

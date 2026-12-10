@@ -32,6 +32,7 @@ struct PhotosSchemaResolver {
     let modelVersion: Int
     let placeProjection: String
     let assetScopeProjection: String
+    let adjustmentTimestampProjection: String
     let hasPeople: Bool
     let collectionShareEntity: Int?
 
@@ -66,6 +67,7 @@ struct PhotosSchemaResolver {
             savedAssetType: Self.optionalAssetColumn("ZSAVEDASSETTYPE", in: asset),
             collectionShare: Self.optionalAssetColumn("ZCOLLECTIONSHARE", in: asset)
         )
+        adjustmentTimestampProjection = Self.optionalAssetColumn("ZADJUSTMENTTIMESTAMP", in: asset)
         placeProjection = attributes.isSuperset(of: ["ZREVERSELOCATIONDATA", "ZREVERSELOCATIONDATAISVALID"])
             ? "CASE WHEN x.ZREVERSELOCATIONDATAISVALID = 1 THEN x.ZREVERSELOCATIONDATA END" : "NULL"
         hasPeople = tables.contains("ZPERSON") || tables.contains("ZDETECTEDFACE")

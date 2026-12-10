@@ -4,7 +4,7 @@ import Foundation
 import SmithCore
 
 extension SearchHostSources {
-    // MARK: - Messages (fast SQLite snapshot scan + cursor delta + 3h session slicing)
+    // MARK: - Messages (byte-budgeted SQLite snapshot scan + cursor delta + 3h session slicing)
 
     /// Streams Conversations from the Permission Host's read-only `chat.db` scan, skipping self-chats and the
     /// Conversations listed in `ml.searchExcludeConversations`, and removes any of them already indexed.
@@ -23,39 +23,24 @@ extension SearchHostSources {
         let excludedIDs = try Self.initialExcludedIDs(
             patterns: exclusions, rebuildFirst: rebuildFirst, indexURL: indexURL
         )
-
-        // Preflight page 1 so permission/guard blocks throw immediately before streaming begins.
         let scanBase = Self.messageScanArguments(cursor: storedCursor, windowStart: rewinds.values.min() ?? windowStart)
         let firstPage = try await run(scanBase)
-        let collectedIDs = ConversationIDTracker()
-        let emptiedIDs = ConversationIDTracker()
+        let state = MessagesPlanState(
+            cursorDate: cursorDate, exclusions: exclusions, excludedIDs: excludedIDs,
+            replacementStart: replacementStart, initiallyDegraded: firstPage.warnings?.isEmpty == false
+        )
         let activeClosure: (@Sendable () -> Set<String>?)? = cursorDate == nil
-            ? { @Sendable in collectedIDs.snapshot() } : nil
+            ? { @Sendable in state.activeIDsIfComplete() } : nil
 
         return SemanticSlicePlan(
             streamPages: { consume in
-                try await self.streamMessagePages(firstPage, arguments: scanBase, consume: consume) { entry in
-                    guard let id = entry["id"]?.text else { return [] }
-                    if entry["isSelfChat"] == .bool(true)
-                        || MessagesConversationExclusion.matches(id, patterns: exclusions) {
-                        excludedIDs.insert(id)
-                        return []
-                    }
-                    collectedIDs.insert(id)
-                    let start = replacementStart(id)
-                    let lines = Self.extractScannedLines(entry).filter { $0.timestamp >= start }
-                    let docs = SemanticDocumentChunker.chunkConversation(
-                        sourceID: id, title: entry["title"]?.text, messages: lines
-                    )
-                    if docs.isEmpty, cursorDate != nil { emptiedIDs.insert(id) }
-                    return docs
-                }
+                try await self.streamMessagePages(firstPage, arguments: scanBase, state: state, consume: consume)
             },
             activeSourceIDs: activeClosure,
             replaceWindowStart: replacementStart,
             commitMetadata: { ["cursor:messages": nextCursor] },
             removeSourceIDs: { excludedIDs.snapshot() },
-            emptyWindowSourceIDs: { emptiedIDs.snapshot() }
+            emptyWindowSourceIDs: { state.emptiedSnapshot() }
         )
     }
 
@@ -78,29 +63,35 @@ extension SearchHostSources {
     private func streamMessagePages(
         _ firstPage: HostPage,
         arguments: [String],
-        consume: SemanticSlicePlan.PageConsumer,
-        documents: @Sendable (JSONValue) -> [SemanticSourceDocument]
+        state: MessagesPlanState,
+        consume: SemanticSlicePlan.PageConsumer
     ) async throws {
         var currentPage: HostPage? = firstPage
+        var assembler = PartialConversationAssembler()
+        var chunkDocs: [SemanticSourceDocument] = []
+
         while let page = currentPage {
-            var chunkDocs: [SemanticSourceDocument] = []
+            if page.warnings?.isEmpty == false { state.markDegraded() }
             for entry in page.results {
-                chunkDocs += documents(entry)
-                if chunkDocs.count >= 256 {
-                    try await consume(chunkDocs)
-                    chunkDocs.removeAll(keepingCapacity: true)
+                for completed in assembler.ingest(entry) {
+                    chunkDocs += state.chunk(completed)
+                    if chunkDocs.count >= 256 {
+                        try await consume(chunkDocs)
+                        chunkDocs.removeAll(keepingCapacity: true)
+                    }
                 }
             }
-            if !chunkDocs.isEmpty { try await consume(chunkDocs) }
-            if let next = page.nextCursor {
-                currentPage = try await run(arguments + ["--after", next])
-            } else {
-                currentPage = nil
+            if !chunkDocs.isEmpty {
+                try await consume(chunkDocs)
+                chunkDocs.removeAll(keepingCapacity: true)
             }
+            currentPage = try await page.nextCursor.asyncMap { try await self.run(arguments + ["--after", $0]) }
         }
+        if let leftover = assembler.finish() { chunkDocs += state.chunk(leftover) }
+        if !chunkDocs.isEmpty { try await consume(chunkDocs) }
     }
 
-    private static func extractScannedLines(_ entry: JSONValue) -> [SemanticMessageLine] {
+    fileprivate static func extractScannedLines(_ entry: JSONValue) -> [SemanticMessageLine] {
         (entry["lines"]?.items ?? []).compactMap { raw in
             guard let text = raw["text"]?.text, !text.isEmpty else { return nil }
             let stamp: Int64 = switch raw["timestamp"] {
@@ -113,15 +104,105 @@ extension SearchHostSources {
     }
 }
 
+private struct AssembledConversation {
+    let id: String
+    let title: String?
+    let isSelfChat: Bool
+    var lines: [SemanticMessageLine]
+}
+
+private struct PartialConversationAssembler {
+    private var pending: AssembledConversation?
+
+    mutating func ingest(_ entry: JSONValue) -> [AssembledConversation] {
+        guard let id = entry["id"]?.text else { return [] }
+        let entryLines = SearchHostSources.extractScannedLines(entry)
+        let partial = entry["isPartial"] == .bool(true)
+        if var existing = pending, existing.id == id {
+            existing.lines += entryLines
+            pending = partial ? existing : nil
+            return partial ? [] : [existing]
+        }
+        var completed: [AssembledConversation] = []
+        if let leftover = pending {
+            pending = nil
+            completed.append(leftover)
+        }
+        let assembled = AssembledConversation(
+            id: id, title: entry["title"]?.text,
+            isSelfChat: entry["isSelfChat"] == .bool(true), lines: entryLines
+        )
+        if partial {
+            pending = assembled
+        } else {
+            completed.append(assembled)
+        }
+        return completed
+    }
+
+    mutating func finish() -> AssembledConversation? {
+        defer { pending = nil }
+        return pending
+    }
+}
+
+private final class MessagesPlanState: @unchecked Sendable {
+    private let cursorDate: Date?
+    private let exclusions: [String]
+    private let excludedIDs: ConversationIDTracker
+    private let replacementStart: SemanticSlicePlan.ReplacementStart
+    private let collectedIDs = ConversationIDTracker()
+    private let emptiedIDs = ConversationIDTracker()
+    private let lock = NSLock()
+    private var degraded: Bool
+
+    init(
+        cursorDate: Date?,
+        exclusions: [String],
+        excludedIDs: ConversationIDTracker,
+        replacementStart: @escaping SemanticSlicePlan.ReplacementStart,
+        initiallyDegraded: Bool
+    ) {
+        self.cursorDate = cursorDate
+        self.exclusions = exclusions
+        self.excludedIDs = excludedIDs
+        self.replacementStart = replacementStart
+        self.degraded = initiallyDegraded
+    }
+
+    func markDegraded() { lock.withLock { degraded = true } }
+    func emptiedSnapshot() -> Set<String> { lock.withLock { degraded } ? [] : emptiedIDs.snapshot() }
+    func activeIDsIfComplete() -> Set<String>? { lock.withLock { degraded } ? nil : collectedIDs.snapshot() }
+
+    func chunk(_ assembled: AssembledConversation) -> [SemanticSourceDocument] {
+        if assembled.isSelfChat || MessagesConversationExclusion.matches(assembled.id, patterns: exclusions) {
+            excludedIDs.insert(assembled.id)
+            return []
+        }
+        let start = replacementStart(assembled.id)
+        let lines = assembled.lines.filter { $0.timestamp >= start }
+        let docs = SemanticDocumentChunker.chunkConversation(
+            sourceID: assembled.id, title: assembled.title, messages: lines
+        )
+        if docs.isEmpty {
+            if cursorDate != nil { emptiedIDs.insert(assembled.id) }
+        } else {
+            collectedIDs.insert(assembled.id)
+        }
+        return docs
+    }
+}
+
 private final class ConversationIDTracker: @unchecked Sendable {
     private let lock = NSLock()
     private var ids: Set<String> = []
+    func insert(_ id: String) { lock.withLock { _ = ids.insert(id) } }
+    func snapshot() -> Set<String> { lock.withLock { ids } }
+}
 
-    func insert(_ id: String) {
-        lock.withLock { _ = ids.insert(id) }
-    }
-
-    func snapshot() -> Set<String> {
-        lock.withLock { ids }
+private extension Optional {
+    func asyncMap<T>(_ transform: (Wrapped) async throws -> T) async throws -> T? {
+        guard let value = self else { return nil }
+        return try await transform(value)
     }
 }

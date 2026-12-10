@@ -29,11 +29,10 @@ struct LiveListenerAudio: Sendable {
     }
 
     func speech(_ input: ListenerSpeakRequest) async throws -> (ListenerSpeakReply, Data) {
-        guard input.model != .apple else { throw SpeechSynthesisService.appleModelUnsupported }
-        return try await lane.run { [synthesize] in
+        try await lane.run { [synthesize] in
             let speech = try await synthesize(SpeechSynthesisRequest(
                 text: input.text, model: input.model, voice: input.voice,
-                offline: input.offline
+                temperature: input.temperature, offline: input.offline
             ))
             let encoded = try AudioFormatEncoder.encode(speech.pcm, format: input.format.rawValue)
             return (ListenerSpeakReply(format: input.format, model: speech.model, voice: speech.voice,

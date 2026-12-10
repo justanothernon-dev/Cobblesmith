@@ -141,6 +141,16 @@ extension SmithError {
              exitCode: .permissionOrGuardBlocked, retrySafe: true)
     }
 
+    static func permissionHostFrameTooLarge(direction: String = "Response") -> Self {
+        Self(
+            code: "permission_host_frame_too_large",
+            message: "\(direction) exceeded the \(PermissionHostSocket.maxFrameBytes)-byte host frame limit.",
+            exitCode: direction == "Request" ? .usageError : .runtimeOrUncertainFailure,
+            remediation: "Paginate the query with --limit and --cursor instead of reading everything in one frame.",
+            retrySafe: false
+        )
+    }
+
     static func permissionHostMissing(expected: String) -> Self {
         Self(
             code: "permission_host_missing",

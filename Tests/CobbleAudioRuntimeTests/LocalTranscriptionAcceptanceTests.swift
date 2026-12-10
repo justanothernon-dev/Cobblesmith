@@ -310,8 +310,7 @@ extension LocalTranscriptionAcceptanceTests {
         let paths = [
             "asr/parakeet-ultra/Encoder.mlmodelc/coremldata.bin",
             "asr/nemotron-3-diarization/monolithic/v2/Nemotron3Diarizer_offline.mlmodelc/coremldata.bin",
-            "tts/pocket-tts/phonon/phonon-31m-en/arch.json",
-            "tts/kokoro-82m-coreml/ANE-v3/example/en/manifest.json"
+            "tts/pocket-tts/phonon/phonon-31m-en/arch.json"
         ]
         for path in paths {
             let url = root.appendingPathComponent(path)
