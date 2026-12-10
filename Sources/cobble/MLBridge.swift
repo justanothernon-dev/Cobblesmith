@@ -30,16 +30,27 @@ struct MLBridge: Sendable {
     static func verified() async throws -> MLBridge {
         let bridge = try locate()
         let status = try await bridge.status()
+        try bridge.checkCommit(status)
+        return bridge
+    }
+
+    static func verifiedStatus() async throws -> MLRuntimeStatus {
+        let bridge = try locate()
+        let status = try await bridge.status()
+        try bridge.checkCommit(status)
+        return status
+    }
+
+    private func checkCommit(_ status: MLRuntimeStatus) throws {
         guard status.commit == SmithCore.buildCommit else {
             throw SmithError(
                 code: "ml_version_mismatch",
-                message: "cobble-ml at \(bridge.executableURL.path) was built from commit \(status.commit), "
+                message: "cobble-ml at \(executableURL.path) was built from commit \(status.commit), "
                     + "but cobble was built from \(SmithCore.buildCommit).",
                 exitCode: .usageError,
                 remediation: "Rebuild both from one checkout with scripts/install-macos.sh."
             )
         }
-        return bridge
     }
 
     /// What `cobble doctor` reports: where `cobble-ml` is and what its `status` says. It loads no model,
@@ -83,39 +94,44 @@ struct MLBridge: Sendable {
             try ClassifyBatchInput.read(path: $0 == "-" ? "-" : resolve($0))
         }
         let lines = try input.map { try ClassifyBatchInput.parse($0, defaults: contract) }
-        guard let client = try await ModelListenerClient.verified(
-            baseURL: listenerBaseURL(), expectedCommit: SmithCore.buildCommit
-        ) else {
-            var arguments = contract.forwardedArguments(resolvePath: resolve)
-            if batchInput != nil { arguments += ["--jsonl", "-"] }
-            return try await verified().forward(["classify"] + arguments, stdinData: input)
+        if let client = try listenerClient() {
+            do {
+                if let lines {
+                    let items = try await client.classify(lines, relativeTo: cwd, offline: contract.offline)
+                    let partial = items.contains { $0.error != nil }
+                    return try SmithRenderer.renderList(SmithPage(results: items, hasBatchPartialFailure: partial))
+                }
+                let text = try contract.text ?? contract.textFile.map {
+                    try readUTF8TextFile(atPath: resolve($0))
+                } ?? ""
+                let item = ClassifyBatchItem(options: try contract.optionSet(), question: contract.question,
+                                             text: text, imagePath: contract.image)
+                let answers = try await client.classify([.init(id: nil, item: .success(item))],
+                                                        relativeTo: cwd, offline: contract.offline)
+                guard let answer = answers.first else { throw ModelListenerXPC.invalidMessage }
+                if let failure = answer.error {
+                    throw SmithError(code: failure.code, message: failure.message, exitCode: .usageError)
+                }
+                return try SmithRenderer.renderList(SmithPage(results: [answer]))
+            } catch is ModelListenerXPCClient.Fallback {}
         }
-
-        if let lines {
-            let items = try await client.classify(lines, relativeTo: cwd, offline: contract.offline)
-            return try SmithRenderer.renderList(SmithPage(results: items, hasBatchPartialFailure: items.contains {
-                $0.error != nil
-            }))
-        }
-        let text = try contract.text ?? contract.textFile.map { try readUTF8TextFile(atPath: resolve($0)) } ?? ""
-        let item = ClassifyBatchItem(options: try contract.optionSet(), question: contract.question,
-                                     text: text, imagePath: contract.image)
-        let answer = try await client.classify(item, relativeTo: cwd, offline: contract.offline)
-        return try SmithRenderer.renderList(SmithPage(results: [answer]))
+        var arguments = contract.forwardedArguments(resolvePath: resolve)
+        if batchInput != nil { arguments += ["--jsonl", "-"] }
+        return try await verified().forward(["classify"] + arguments, stdinData: input)
     }
 
     /// Asks one yes-or-no `question` about each of `texts` in a single batch, answering in input order: on the
     /// Model Listener's warm model, or a one-shot `cobble-ml classify --jsonl`. It never downloads a model.
     static func classifyYesNo(question: String, texts: [String]) async throws -> [ClassifyBatchResultItem] {
-        if let client = try await ModelListenerClient.verified(
-            baseURL: listenerBaseURL(), expectedCommit: SmithCore.buildCommit
-        ) {
+        if let client = try listenerClient() {
             let options = try ClassifyOptionSet.parse(nil, kind: .noul)
             let lines = texts.map {
                 let item = ClassifyBatchItem(options: options, question: question, text: $0)
                 return ClassifyBatchLine(id: nil, item: .success(item))
             }
-            return try await client.classify(lines, relativeTo: "/", offline: true)
+            do {
+                return try await client.classify(lines, relativeTo: "/", offline: true)
+            } catch is ModelListenerXPCClient.Fallback {}
         }
         let input = try texts.map { try JSONEncoder().encode(["text": $0]) }.joined(separator: Data("\n".utf8))
         let result = try await verified().forward(
@@ -141,9 +157,13 @@ struct MLBridge: Sendable {
     /// Embeds `texts` exactly as given. An installed Model Listener serves them from its warm model;
     /// without one, a one-shot `cobble-ml embed` does. With `offline` no model is ever downloaded.
     static func embedTexts(_ texts: [String], offline: Bool = false) async throws -> EmbeddedTextBatch {
-        try await EmbeddingsTransport(listenerBaseURL: listenerBaseURL()) { texts, offline in
-            try await verified().embedInSubprocess(texts, offline: offline)
-        }.embed(texts: texts, offline: offline)
+        if let client = try listenerClient() {
+            do {
+                return try await client.request(.embed, ListenerEmbedRequest(texts: texts, offline: offline),
+                                                as: EmbeddedTextBatch.self).0
+            } catch is ModelListenerXPCClient.Fallback {}
+        }
+        return try await verified().embedInSubprocess(texts, offline: offline)
     }
 
     /// Speaks `request.text` into its output file. An installed Model Listener synthesizes the audio and
@@ -152,7 +172,7 @@ struct MLBridge: Sendable {
     static func speak(
         _ request: SpeakRequest, subprocessArguments: [String]
     ) async throws -> PermissionHostOneShotResult {
-        try await SpeechTransport(listenerBaseURL: listenerBaseURL()) {
+        try await SpeechTransport(client: listenerClient()) {
             try await verified().forward(["speak"] + subprocessArguments)
         }.speak(request)
     }
@@ -162,29 +182,34 @@ struct MLBridge: Sendable {
     static func transcriptionTransport(
         runSubprocess: @escaping TranscriptionTransport.Subprocess
     ) -> TranscriptionTransport {
-        TranscriptionTransport(listenerBaseURL: listenerBaseURL(), subprocess: runSubprocess)
+        TranscriptionTransport(listener: listenerClient, rawFallback: transcribeOneFile, subprocess: runSubprocess)
     }
 
-    /// Uses an explicit loopback override when set; otherwise uses the installed LaunchAgent listener only when
-    /// this `cobble` resolves to the installed `cobble-ml` rather than an uninstalled `.build` sibling binary.
-    private static func listenerBaseURL(
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> URL? {
-        if environment[ModelListenerEndpoint.baseURLOverrideVariable] != nil {
-            return ModelListenerEndpoint.resolve(environment: environment)
+    /// If one file in a warm batch loses admission, keep prior exports and run just that file one-shot.
+    private static func transcribeOneFile(_ url: URL, offline: Bool) async throws -> RawTranscriptionOutput {
+        let arguments = ["transcribe", "--inline", "--view", "full", "--words"]
+            + (offline ? ["--offline"] : []) + ["--", url.path]
+        let reply = try await verified().forward(arguments)
+        struct Page: Decodable { let results: [TranscriptionResultItem] }
+        guard reply.exitCode == 0, let item = try? JSONDecoder().decode(Page.self, from: reply.stdout).results.first,
+              let text = item.text, let duration = item.duration else {
+            throw SmithError.reported(stdout: reply.stdout, exitCode: reply.exitCode)
+                ?? SmithError(code: "ml_runtime_failed", message: "cobble-ml returned no transcript.",
+                              exitCode: .runtimeOrUncertainFailure)
         }
-        let home = SmithPaths.homeDirectoryURL(environment: environment)
-        if let located = MLRuntimePaths.locateExecutable(
-            invokedExecutable: invokedExecutableURL(), environment: environment
-        ) {
-            let locatedPath = located.resolvingSymlinksInPath().standardizedFileURL.path
-            let installedPath = MLRuntimePaths.installedExecutableURL(home: home)
-                .resolvingSymlinksInPath().standardizedFileURL.path
-            if locatedPath != installedPath {
-                return nil
-            }
+        return RawTranscriptionOutput(text: text, duration: duration, words: item.words ?? [],
+                                      segments: item.segments ?? [])
+    }
+
+    private static func listenerClient() throws -> ModelListenerXPCClient? {
+        let home = SmithPaths.homeDirectoryURL()
+        guard FileManager.default.fileExists(atPath: MLRuntimePaths.listenerPlistURL(home: home).path),
+              let located = MLRuntimePaths.locateExecutable(invokedExecutable: invokedExecutableURL()),
+              located.resolvingSymlinksInPath().standardizedFileURL ==
+                MLRuntimePaths.installedExecutableURL(home: home).resolvingSymlinksInPath().standardizedFileURL else {
+            return nil
         }
-        return ModelListenerEndpoint.resolve(home: home, environment: environment)
+        return try ModelListenerXPCClient.live()
     }
 
     /// Embeds recordings or images with a one-shot `cobble-ml embed-media`. The vectors share the text model's
@@ -219,7 +244,7 @@ struct MLBridge: Sendable {
 
     /// The Model Listener's launchd job for this user, driven through `/bin/launchctl`.
     static func listenerAgent() -> ModelListenerLaunchAgent {
-        ModelListenerLaunchAgent { arguments in
+        ModelListenerLaunchAgent(launchctl: { arguments in
             let runner = SubprocessRunnerRegistry.defaultRunner ?? LiveSubprocessRunner()
             guard let result = try? await runner.run(SubprocessInvocation(
                 executablePath: "/bin/launchctl", arguments: arguments, timeout: .seconds(15)
@@ -228,7 +253,7 @@ struct MLBridge: Sendable {
             }
             let output = result.stdout + result.stderr
             return (exitCode: result.exitCode, stdout: String(bytes: output, encoding: .utf8) ?? "")
-        }
+        })
     }
 
     private func run(

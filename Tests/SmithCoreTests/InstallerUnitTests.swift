@@ -102,6 +102,42 @@ struct InstallerUnitTests {
         try fixture.assertSignedCalls(identity: identity, expectTimestamp: false)
     }
 
+    @Test("Listener upgrades cover every build mode and launchd state",
+          arguments: ["signed", "adhoc", "no-ml"], ["running", "idle", "unloaded"])
+    func listenerUpgrade(mode: String, state: String) async throws {
+        let fixture = try InstallerFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.home) }
+        try fixture.stubPreflight()
+        try fixture.stubSigningBinaries()
+        try fixture.stub("launchctl", """
+            echo "$1" >> "$HOME/job-actions"
+            if [[ "$1" == print ]]; then
+                [[ "$JOB_STATE" != unloaded ]] || exit 113
+                [[ "$JOB_STATE" != running ]] || echo 'pid = 4242'
+            fi
+            """)
+        try fixture.stub("cobble", """
+            if [[ "$1" == ml ]]; then echo "$*" >> "$HOME/job-actions"; fi
+            """)
+        let plist = fixture.home.appendingPathComponent("Library/LaunchAgents/dev.cobblesmith.model-listener.plist")
+        let folder = plist.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("old job".utf8).write(to: plist)
+        let signed = mode == "signed"
+        let identity = signed ? "Developer ID Application: Example Signing" : "-"
+        let result = try await fixture.install(
+            ["--sign-identity", identity, "--no-link-skills"] + (mode == "no-ml" ? ["--no-ml"] : []),
+            extraEnvironment: ["COBBLE_PREBUILT_BIN_DIR": fixture.tools.path, "JOB_STATE": state]
+        )
+        #expect(result.exitCode == 0, Comment(rawValue: result.stdout))
+        let actions = try String(contentsOf: fixture.home.appendingPathComponent("job-actions"), encoding: .utf8)
+            .split(separator: "\n").map(String.init)
+        let expected = signed ? [state == "unloaded" ? "ml listener install --plist-only" : "ml listener install"]
+            : (state == "unloaded" ? [] : ["bootout"])
+        #expect(actions == ["print"] + expected)
+        #expect(FileManager.default.fileExists(atPath: plist.path) == signed)
+    }
+
     @Test("--help succeeds without checking for macOS tools")
     func help() async throws {
         let fixture = try InstallerFixture()

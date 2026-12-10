@@ -19,7 +19,13 @@ public final class TextEmbeddingService: Sendable {
         loader: @escaping @Sendable () async throws -> any TextEmbeddingBackend
     ) {
         self.lane = lane
-        self.loader = LoadedOnce(load: loader)
+        self.loader = LoadedOnce { _ in try await loader() }
+    }
+
+    init(lane: SerialExecutionLane,
+         loadForPolicy: @escaping @Sendable (Bool) async throws -> any TextEmbeddingBackend) {
+        self.lane = lane
+        self.loader = LoadedOnce(loadForPolicy: loadForPolicy)
     }
 
     /// Whether the model is in memory and the next request runs without a load.
@@ -32,13 +38,8 @@ public final class TextEmbeddingService: Sendable {
         get async { await loader.isLoading }
     }
 
-    /// Compiles and loads the model into memory without running an embedding batch.
-    public func preload() async throws {
-        _ = try await loader.value()
-    }
-
-    public func embed(texts: [String]) async throws -> EmbeddedTextBatch {
-        let backend = try await loader.value()
+    public func embed(texts: [String], offline: Bool = false) async throws -> EmbeddedTextBatch {
+        let backend = try await loader.value(offline: offline)
         return try await lane.run { try await backend.embed(texts: texts) }
     }
 }
@@ -51,8 +52,8 @@ public extension TextEmbeddingService {
         offline: Bool = false,
         lane: SerialExecutionLane = SerialExecutionLane()
     ) -> TextEmbeddingService {
-        TextEmbeddingService(lane: lane) {
-            try await EmbeddingGemma2TextBackend.load(cache: cache, offline: offline)
+        TextEmbeddingService(lane: lane) { requestOffline in
+            try await EmbeddingGemma2TextBackend.load(cache: cache, offline: offline || requestOffline)
         }
     }
 }
@@ -60,32 +61,36 @@ public extension TextEmbeddingService {
 /// Coalesces concurrent first requests onto one `CoalescedLoad` and keeps the loaded value. A failed load is
 /// retried by the next request.
 actor LoadedOnce<Value: Sendable> {
-    private let load: @Sendable () async throws -> Value
+    private let load: @Sendable (Bool) async throws -> Value
     private var loaded: Value?
-    private var pending: CoalescedLoad<Value>?
+    private var pending: [Bool: CoalescedLoad<Value>] = [:]
 
     init(load: @escaping @Sendable () async throws -> Value) {
-        self.load = load
+        self.load = { _ in try await load() }
+    }
+
+    init(loadForPolicy: @escaping @Sendable (Bool) async throws -> Value) {
+        self.load = loadForPolicy
     }
 
     var isLoaded: Bool { loaded != nil }
-    var isLoading: Bool { loaded == nil && pending != nil }
+    var isLoading: Bool { loaded == nil && !pending.isEmpty }
 
-    func value() async throws -> Value {
+    func value(offline: Bool = false) async throws -> Value {
         if let loaded { return loaded }
-        let current = pending ?? {
-            let created = CoalescedLoad<Value>(operation: load)
-            pending = created
+        let current = pending[offline] ?? {
+            let created = CoalescedLoad<Value> { [load] in try await load(offline) }
+            pending[offline] = created
             return created
         }()
         do {
             let result = try await current.value()
-            if pending === current { pending = nil }
+            if pending[offline] === current { pending[offline] = nil }
             loaded = result
             return result
         } catch {
             // A finished load failed for everyone, so the next request starts a fresh one.
-            if await current.isFinished, pending === current { pending = nil }
+            if await current.isFinished, pending[offline] === current { pending[offline] = nil }
             throw error
         }
     }

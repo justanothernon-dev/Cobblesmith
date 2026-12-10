@@ -24,7 +24,7 @@ struct CoreZeroDependenciesAcceptanceTests {
         #expect(!FileManager.default.fileExists(atPath: primitivesPath))
 
         let packageCount = manifest.components(separatedBy: ".package(url:").count - 1
-        #expect(packageCount == 9)
+        #expect(packageCount == 7)
 
         let coreDir = repoRoot.appendingPathComponent("Sources/SmithCore", isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(at: coreDir, includingPropertiesForKeys: nil)

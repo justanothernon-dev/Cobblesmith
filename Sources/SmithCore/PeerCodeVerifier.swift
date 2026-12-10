@@ -25,6 +25,11 @@ public protocol PeerCodeVerifier: Sendable {
     func verifyPeer(socketDescriptor: Int32) throws -> PeerAuditIdentity
 }
 
+public enum PeerSigningPolicyResolution: Equatable, Sendable {
+    case signed(requirement: String)
+    case adHocOrUnsigned
+}
+
 /// Production verifier backed by `LOCAL_PEERTOKEN`, `SecCodeCopyGuestWithAttributes`, and `SecCodeCheckValidity`.
 public struct LivePeerCodeVerifier: PeerCodeVerifier {
     /// Identifiers accepted between ad-hoc debug and test binaries; linker and `codesign -s -` hash suffixes allowed.
@@ -46,6 +51,29 @@ public struct LivePeerCodeVerifier: PeerCodeVerifier {
     private static let policy = Result { try currentPolicy() }
 
     public init() {}
+
+    /// Mach services require a certificate-backed designated requirement on both ends.
+    public static func xpcPeerSigningPolicy() throws -> PeerSigningPolicyResolution {
+        var current: SecCode?
+        try check(SecCodeCopySelf([], &current), "self_code_lookup_failed")
+        guard let current else { throw PeerVerificationError.untrustedPeer(reason: "self_code_lookup_failed") }
+        let validity = SecCodeCheckValidity(current, [], nil)
+        if validity == errSecCSUnsigned { return .adHocOrUnsigned }
+        try check(validity, "self_signature_invalid")
+        let signing = try signingInformation(of: current)
+        if signing.isAdhoc { return .adHocOrUnsigned }
+        guard !signing.isAdhocOrUnsigned else {
+            throw PeerVerificationError.untrustedPeer(reason: "incomplete_signing_information")
+        }
+        var requirement: SecRequirement?
+        try check(SecCodeCopyDesignatedRequirement(signing.staticCode, [], &requirement),
+                  "self_designated_requirement_failed")
+        var string: CFString?
+        guard let requirement else { throw PeerVerificationError.untrustedPeer(reason: "missing_requirement") }
+        try check(SecRequirementCopyString(requirement, [], &string), "requirement_string_failed")
+        guard let string else { throw PeerVerificationError.untrustedPeer(reason: "missing_requirement_string") }
+        return .signed(requirement: string as String)
+    }
 
     public func verifyPeer(socketDescriptor: Int32) throws -> PeerAuditIdentity {
         let token = try PermissionHostSocket.peerAuditToken(descriptor: socketDescriptor)
@@ -137,6 +165,7 @@ public struct LivePeerCodeVerifier: PeerCodeVerifier {
         let staticCode: SecStaticCode
         let identifier: String?
         let executablePath: String?
+        let isAdhoc: Bool
         let isAdhocOrUnsigned: Bool
     }
 
@@ -154,7 +183,7 @@ public struct LivePeerCodeVerifier: PeerCodeVerifier {
         let certificates = info[kSecCodeInfoCertificates as String] as? [Any] ?? []
         let adhoc = codeFlags & SecCodeSignatureFlags.adhoc.rawValue != 0
         return SigningInformation(
-            staticCode: staticCode, identifier: identifier, executablePath: executableURL?.path,
+            staticCode: staticCode, identifier: identifier, executablePath: executableURL?.path, isAdhoc: adhoc,
             isAdhocOrUnsigned: identifier == nil || adhoc || certificates.isEmpty
         )
     }

@@ -333,18 +333,29 @@ stop_existing_hosts() {
     fi
 }
 
-# A running Model Listener keeps the previous cobble-ml mapped. Restart it onto the new binary, or unload its
-# job when this install carries no cobble-ml. Only a listener installed under this HOME is touched.
+# Migrate the previous job once, including loaded jobs which have no running process.
 refresh_model_listener() {
-    local target state
-    [[ -f "$HOME/Library/LaunchAgents/$listener_label.plist" ]] || return 0
+    local plist="$HOME/Library/LaunchAgents/$listener_label.plist" target loaded=0
     target="gui/$(id -u)/$listener_label"
-    state=$(/bin/launchctl print "$target" 2>/dev/null) || return 0
-    if [[ $install_ml == 0 ]]; then
-        /bin/launchctl bootout "$target" >/dev/null 2>&1 || true
-    elif [[ $state == *'pid = '* ]]; then
-        /bin/launchctl kickstart -k "$target" >/dev/null 2>&1 ||
-            printf 'Could not restart the Model Listener. Run: launchctl kickstart -k %s\n' "$target" >&2
+    if [[ -f $plist ]]; then
+        if launchctl print "$target" >/dev/null 2>&1; then loaded=1; fi
+    fi
+    if [[ $install_ml == 0 || $sign_identity == - ]]; then
+        if [[ $loaded == 1 ]]; then
+            launchctl bootout "$target" ||
+                fail "Could not unload $cli_dir/cobble-ml (installed plist $plist). Run: launchctl bootout $target"
+        fi
+        if [[ -f $plist ]]; then
+            rm -- "$plist"
+            if [[ $install_ml == 1 ]]; then
+                printf 'Removed %s. Ad-hoc installs run models one-shot.\n' "$plist"
+            fi
+        fi
+        if [[ $install_listener == 1 ]]; then "$launcher" ml listener install; fi
+    elif [[ $install_listener == 1 || $loaded == 1 ]]; then
+        "$launcher" ml listener install
+    elif [[ -f $plist ]]; then
+        "$launcher" ml listener install --plist-only
     fi
 }
 
@@ -448,10 +459,6 @@ fi
 printf 'Installed %s and %s.\n' "$app" "$launcher"
 if [[ $install_ml == 1 ]]; then
     printf 'Installed %s.\n' "$ml_launcher"
-fi
-if [[ $install_listener == 1 ]]; then
-    "$launcher" ml listener install ||
-        fail 'cobble and cobble-ml are installed, but the Model Listener is not. Run cobble ml listener install to retry.'
 fi
 case ":${PATH:-}:" in
     *":$HOME/.local/bin:"*) ;;

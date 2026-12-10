@@ -2,38 +2,10 @@ import Darwin
 import Foundation
 import SmithCore
 
-/// Where the Model Listener is reached and how long it stays up, shared by `cobble` and `cobble-ml`.
-public enum ModelListenerEndpoint {
-    public static let port = 30_000
-    public static let defaultIdleTimeout = "15m"
-    /// The largest request body `POST /v1/audio/transcriptions` accepts: 100 MB.
-    public static let maxAudioUploadBytes = 104_857_600
-    /// The speech-to-text model the listener serves.
-    public static let transcriptionModelID = "parakeet-ultra"
-    /// Points `cobble` at a listener on another loopback port, for tests and local development.
-    public static let baseURLOverrideVariable = "COBBLE_ML_LISTENER_URL"
-
-    public static var defaultBaseURL: URL {
-        URL(string: "http://127.0.0.1:\(port)") ?? URL(fileURLWithPath: "/")
-    }
-
-    /// The listener `cobble` should try first: a loopback override when one is set, the standard address
-    /// when the listener's launchd job is installed, and `nil` when there is no listener to use.
-    public static func resolve(
-        home: URL = SmithPaths.homeDirectoryURL(),
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> URL? {
-        if let raw = environment[baseURLOverrideVariable], let url = URL(string: raw),
-           url.scheme == "http", let host = url.host, host == "127.0.0.1" || host == "localhost" {
-            return url
-        }
-        let installed = FileManager.default.fileExists(atPath: MLRuntimePaths.listenerPlistURL(home: home).path)
-        return installed ? defaultBaseURL : nil
-    }
-
+public extension ModelListenerXPC {
     /// The idle timeout a listener runs with: the `--idle-timeout` flag, then `ml.listenerIdleTimeout` in
     /// the config file, then 15 minutes. The listener always exits when idle, so `never` is refused.
-    public static func idleTimeout(flag: String?, config: SmithConfig) throws -> Duration {
+    static func idleTimeout(flag: String?, config: SmithConfig) throws -> Duration {
         let configured = config.domainConfig(MLSettings.self, for: "ml")?.listenerIdleTimeout
         let (raw, source) = flag.map { ($0, "--idle-timeout") }
             ?? configured.map { ($0, "ml.listenerIdleTimeout") }
@@ -82,7 +54,7 @@ public struct ModelListenerStatus: Codable, Sendable, Equatable {
 public struct ModelListenerLaunchAgent: Sendable {
     public typealias Launchctl = @Sendable (_ arguments: [String]) async -> (exitCode: Int32, stdout: String)
 
-    public static let socketName = "CobbleModelListener"
+    private let signingRequirement: @Sendable () throws -> String?
 
     public let home: URL
     public let userID: UInt32
@@ -92,9 +64,13 @@ public struct ModelListenerLaunchAgent: Sendable {
     package init(
         home: URL = SmithPaths.homeDirectoryURL(),
         userID: UInt32 = getuid(),
+        signingRequirement: @escaping @Sendable () throws -> String? = ModelListenerXPC.localRequirement,
         launchctl: @escaping Launchctl,
-        fetchHealth: @escaping @Sendable () async -> JSONValue? = { await ModelListenerClient().healthJSON() }
+        fetchHealth: @escaping @Sendable () async -> JSONValue? = {
+            try? await ModelListenerXPCClient.live()?.healthJSON()
+        }
     ) {
+        self.signingRequirement = signingRequirement
         self.home = home
         self.userID = userID
         self.launchctl = launchctl
@@ -106,21 +82,16 @@ public struct ModelListenerLaunchAgent: Sendable {
     private var domainTarget: String { "gui/\(userID)" }
     private var serviceTarget: String { "\(domainTarget)/\(MLRuntimePaths.listenerLabel)" }
 
-    /// launchd binds the loopback socket and starts `cobble-ml` only when a client connects, so the job
+    /// launchd registers the Mach service and starts `cobble-ml` only when a client connects, so the job
     /// neither runs at login nor restarts after its idle exit.
     public var propertyList: [String: any Sendable] {
         [
             "Label": MLRuntimePaths.listenerLabel,
-            "ProgramArguments": [executableURL.path, "serve", "--socket-activated"],
+            "ProgramArguments": [executableURL.path, "serve"],
             "RunAtLoad": false,
             "KeepAlive": false,
-            "Sockets": [
-                Self.socketName: [
-                    "SockNodeName": "127.0.0.1",
-                    "SockServiceName": String(ModelListenerEndpoint.port),
-                    "SockType": "stream"
-                ]
-            ]
+            "ThrottleInterval": 0,
+            "MachServices": [MLRuntimePaths.listenerLabel: true]
         ]
     }
 
@@ -131,6 +102,7 @@ public struct ModelListenerLaunchAgent: Sendable {
     /// Writes the job file and, unless `plistOnly`, loads it so launchd starts listening. Installing again
     /// replaces a loaded job, which also restarts a running listener onto the installed `cobble-ml`.
     public func install(plistOnly: Bool = false) async throws -> ModelListenerStatus {
+        guard try signingRequirement() != nil else { throw ModelListenerXPC.signingRequired }
         if !plistOnly, !FileManager.default.isExecutableFile(atPath: executableURL.path) {
             throw SmithError(
                 code: "capability_not_built",
@@ -149,7 +121,7 @@ public struct ModelListenerLaunchAgent: Sendable {
         }
         guard !plistOnly else { return passiveStatus() }
 
-        _ = await launchctl(["bootout", serviceTarget])
+        try await bootoutIfLoaded()
         // launchd finishes removing a job shortly after bootout returns, and refuses the label until then.
         var outcome = await launchctl(["bootstrap", domainTarget, plistURL.path])
         for _ in 0..<10 where outcome.exitCode != 0 {
@@ -159,7 +131,8 @@ public struct ModelListenerLaunchAgent: Sendable {
         guard outcome.exitCode == 0 else {
             throw failure(
                 "listener_install_failed",
-                "launchctl bootstrap exited \(outcome.exitCode): \(Self.trimmed(outcome.stdout))",
+                "Installing \(executableURL.path) with plist at \(plistURL.path): "
+                    + "launchctl bootstrap exited \(outcome.exitCode): \(Self.trimmed(outcome.stdout))",
                 remediation: "Retry with: launchctl bootstrap \(domainTarget) \(plistURL.path)"
             )
         }
@@ -168,7 +141,7 @@ public struct ModelListenerLaunchAgent: Sendable {
 
     /// Unloads the job, which stops a running listener, and removes the job file. Safe to repeat.
     public func uninstall(plistOnly: Bool = false) async throws -> ModelListenerStatus {
-        if !plistOnly { _ = await launchctl(["bootout", serviceTarget]) }
+        if !plistOnly { try await bootoutIfLoaded() }
         do {
             if FileManager.default.fileExists(atPath: plistURL.path) {
                 try FileManager.default.removeItem(at: plistURL)
@@ -181,7 +154,7 @@ public struct ModelListenerLaunchAgent: Sendable {
         return plistOnly ? passiveStatus() : await status()
     }
 
-    /// Asks launchd about the job and reads `/health` only from a listener that is already running, so a
+    /// Asks launchd about the job and reads XPC health only from a listener that is already running, so a
     /// dormant listener stays asleep.
     public func status() async -> ModelListenerStatus {
         let printed = await launchctl(["print", serviceTarget])
@@ -199,6 +172,17 @@ public struct ModelListenerLaunchAgent: Sendable {
             runLaunchctlPrint: { await launchctl(["print", serviceTarget]) },
             fetchHealth: fetchHealth
         )
+    }
+
+    private func bootoutIfLoaded() async throws {
+        guard await launchctl(["print", serviceTarget]).exitCode == 0 else { return }
+        let result = await launchctl(["bootout", serviceTarget])
+        guard result.exitCode == 0 else {
+            throw failure("listener_bootout_failed",
+                          "Could not unload \(executableURL.path) (plist \(plistURL.path), "
+                              + "installed: \(isPlistInstalled)).",
+                          remediation: "Run launchctl bootout \(serviceTarget).")
+        }
     }
 
     private var isPlistInstalled: Bool {

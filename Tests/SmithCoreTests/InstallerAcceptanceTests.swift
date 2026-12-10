@@ -80,6 +80,13 @@ struct InstallerAcceptanceTests {
         #expect(agentsTarget.contains("Cobblesmith.app/Contents/Resources/skills/photos"))
         #expect(claudeTarget.contains("Cobblesmith.app/Contents/Resources/skills/photos"))
 
+        let refused = try await InstallerTestHarness.runProcess(
+            executable: cliLauncher, arguments: ["ml", "listener", "install", "--plist-only"], home: tempHome
+        )
+        #expect(refused.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
+        #expect(refused.stdout.contains("listener_signing_required"))
+        #expect(!FileManager.default.fileExists(atPath: MLRuntimePaths.listenerPlistURL(home: tempHome).path))
+
         let doctorDirect = try await InstallerTestHarness.runProcess(
             executable: cliLauncher,
             arguments: ["doctor", "--direct"],

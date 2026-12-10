@@ -81,9 +81,7 @@ let targets: [Target] = [
         dependencies: [
             "SmithCore",
             "SmithMLContract",
-            .product(name: "FluidAudio", package: "FluidAudio"),
-            .product(name: "Hummingbird", package: "hummingbird"),
-            .product(name: "MultipartKit", package: "multipart-kit")
+            .product(name: "FluidAudio", package: "FluidAudio")
         ]
     ),
     .target(
@@ -323,10 +321,6 @@ let package = Package(
         .package(url: "https://github.com/PhoneNumberKit/PhoneNumberKit.git", exact: "5.0.15"),
         .package(url: "https://github.com/beeper/platform-imessage.git", exact: "0.26.6"),
         .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.5", traits: fluidAudioTraits),
-                // Pin 2.18.1 with `traits: []`: Hummingbird enables `ConfigurationSupport` when `CI` is set,
-        // pulling `swift-configuration` 1.x against 0.2.0 and crashing SwiftPM's PubGrub solver.
-        .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.18.1", traits: []),
-        .package(url: "https://github.com/vapor/multipart-kit.git", from: "4.7.0"),
         .package(url: "https://github.com/mattt/TSRP.git", from: "0.1.2"),
         .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.2")
     ],

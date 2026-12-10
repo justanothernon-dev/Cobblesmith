@@ -133,7 +133,7 @@ public struct TranscriptionBatchResult: Sendable, Equatable {
 }
 
 /// Raw transcript output returned by a `TranscriptionEngine` implementation.
-public struct RawTranscriptionOutput: Sendable, Equatable {
+public struct RawTranscriptionOutput: Codable, Sendable, Equatable {
     public let text: String
     public let duration: Double
     public let words: [TranscriptWord]

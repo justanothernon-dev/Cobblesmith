@@ -177,8 +177,7 @@ extension SearchHostSources {
     private func transcribeMemoInMemory(
         id: String, title: String?
     ) async -> (text: String, timed: [SemanticTimedSegment])? {
-        guard let bridge = try? await MLBridge.verified(),
-              let reply = try? await send(["memos", "stage", "--", id]),
+        guard let reply = try? await send(["memos", "stage", "--", id]),
               reply.exitCode == 0,
               let staged = try? Transcribe.stagedMemo(fromHostReply: reply.stdout) else { return nil }
         defer { Transcribe.removeStagingDirectory(staged.tempDir) }
@@ -190,7 +189,7 @@ extension SearchHostSources {
         let forwardedArgs = forwarded
         let options = TranscriptionOptions(inline: true, view: .full)
         guard let result = try? await MLBridge.transcriptionTransport(
-            runSubprocess: { try await bridge.forward(forwardedArgs) }
+            runSubprocess: { try await MLBridge.verified().forward(forwardedArgs) }
         ).transcribe(
             .resolved(
                 URL(fileURLWithPath: staged.stagedPath),

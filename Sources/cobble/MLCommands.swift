@@ -21,7 +21,7 @@ struct MLCLI: ParsableCommand {
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
-            .local { _, _ in try await MLBridge.verified().forward(["status"]) }
+            .local { _, _ in try await renderSingleton(MLBridge.verifiedStatus()) }
         }
     }
 
@@ -57,7 +57,7 @@ struct MLCLI: ParsableCommand {
 struct MLListenerCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "listener",
-        abstract: "Install, remove, or check the on-demand Model Listener on 127.0.0.1:30000.",
+        abstract: "Install, remove, or check the on-demand Model Listener Mach service.",
         subcommands: [Install.self, Uninstall.self, Status.self]
     )
 
