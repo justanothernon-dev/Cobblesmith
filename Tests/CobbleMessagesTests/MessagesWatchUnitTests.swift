@@ -196,7 +196,7 @@ struct MessagesWatchUnitTests {
             contactResolver: ContactResolver(store: contacts),
             now: { now }
         )
-        let lines = LineBox()
+        let lines = FixtureLineCollector()
         let exitCode = try await service.run(options, emit: { lines.append($0) }, waitUntilCancelled: {
             live()
             try? await Task.sleep(for: .milliseconds(options.debounceMilliseconds * 3 + 20))
@@ -298,7 +298,7 @@ extension MessagesWatchUnitTests {
             watchEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: Self.conversations),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
         )
-        let lines = LineBox()
+        let lines = FixtureLineCollector()
         let exitCode = try await service.run(MessagesWatchOptions(eventTypes: [.messageUpserted]), emit: {
             lines.append($0)
         }, waitUntilCancelled: {
@@ -311,17 +311,6 @@ extension MessagesWatchUnitTests {
         #expect(lines.all.contains { $0.contains("invented_warning") })
         #expect(lines.all.last?.contains("watcher_died") == true)
         #expect(engine.stopCount == 1)
-    }
-}
-
-private final class LineBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var lines: [String] = []
-
-    var all: [String] { lock.withLock { lines } }
-
-    func append(_ line: String) {
-        lock.withLock { lines.append(line) }
     }
 }
 

@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import SmithCore
 import SmithIdentity
-import CobbleMessages
+@testable import CobbleMessages
 import SmithTestSupport
 import Testing
 
@@ -81,7 +81,7 @@ struct MessagesHardeningAcceptanceTests {
 
     @Test("CLI exposes new unread, owe, recent, and stop-host flags")
     func cliExposesHardeningFlags() async throws {
-        let binaryURL = try await Self.locateCobbleExecutable(repoRoot: repoRoot)
+        let binaryURL = try TestCLI.executable()
         let checks: [([String], [String])] = [
             (["messages", "unread", "--help"], ["--max-turn-messages"]),
             (["messages", "owe", "--help"], ["--max-turn-messages"]),
@@ -141,23 +141,5 @@ private extension MessagesHardeningAcceptanceTests {
             id: id, rowId: Int64(id.count), threadId: chatID, timestamp: now.addingTimeInterval(-60),
             senderHandle: handle, isFromMe: false, text: "Invented incoming text"
         )
-    }
-
-    static func locateCobbleExecutable(repoRoot: URL) async throws -> URL {
-        let candidates = [
-            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/cobble"),
-            repoRoot.appendingPathComponent(".build/debug/cobble")
-        ]
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        _ = try await TestProcess.run(
-            executable: URL(fileURLWithPath: "/usr/bin/env"),
-            arguments: ["swift", "build", "--product", "cobble"], workingDirectory: repoRoot
-        )
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        throw SmithError(code: "binary_not_found", message: "Built cobble executable not found.")
     }
 }

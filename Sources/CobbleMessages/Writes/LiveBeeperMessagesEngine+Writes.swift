@@ -35,12 +35,12 @@ extension BeeperPlatformSession {
 
 /// Live `MessagesWriteEngine` on Beeper's hidden secondary `Messages.app`; reads go through the one shared
 /// `LiveBeeperMessagesEngine`, never through this type.
-public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, Sendable {
+final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, Sendable {
     let session = BeeperPlatformSession.WriteSession()
     let store: SQLiteChatStore
     let contactResolver: ContactResolver
 
-    public init(chatStore: SQLiteChatStore = SQLiteChatStore(), contactResolver: ContactResolver = ContactResolver()) {
+    init(chatStore: SQLiteChatStore = SQLiteChatStore(), contactResolver: ContactResolver = ContactResolver()) {
         store = chatStore
         self.contactResolver = contactResolver
     }
@@ -88,7 +88,7 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, Sendable 
         session.takeReports() ?? Self.userFacing(MessagesWriteShared.describeError(error))
     }
 
-    public func sendMessage(conversationId: String, text: String?, filePath: String?, quotedMessageId: String?)
+    func sendMessage(conversationId: String, text: String?, filePath: String?, quotedMessageId: String?)
         async throws -> EngineSendOutcome {
         guard (text == nil) != (filePath == nil) else {
             throw SmithError(code: "invalid_item", message: "Send one text or one file.", exitCode: .usageError)
@@ -127,7 +127,7 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, Sendable 
                           detail: readback.mismatch ?? reports ?? "Check the Conversation.")
     }
 
-    public func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome {
+    func createThread(handles: [String], text: String) async throws -> EngineCreateThreadOutcome {
         let (platform, finish) = try beginWrite()
         defer { finish() }
         do {
@@ -145,27 +145,27 @@ public final class LiveBeeperMessagesWriteEngine: MessagesWriteEngine, Sendable 
         }
     }
 
-    public func sendReadReceipt(conversationId: String) async throws {
+    func sendReadReceipt(conversationId: String) async throws {
         try await perform { try await $0.sendReadReceipt(threadID: conversationId) }
     }
 
-    public func readObservation(conversationId: String) async throws -> ConversationReadObservation {
+    func readObservation(conversationId: String) async throws -> ConversationReadObservation {
         try store.readObservation(conversationId: conversationId)
     }
 
-    public func newestIncomingMessages(conversationId: String, afterMessageId: String) async throws
+    func newestIncomingMessages(conversationId: String, afterMessageId: String) async throws
         -> [SmithErrorMessagePreview] {
         try store.newestIncomingMessages(conversationId: conversationId, afterMessageId: afterMessageId)
     }
 
-    public func matchingConversations(normalizedHandles: Set<String>) async throws
+    func matchingConversations(normalizedHandles: Set<String>) async throws
         -> [ParticipantConversationSnapshot] {
         try store.matchingConversations(
             normalizedHandles: normalizedHandles, normalize: contactResolver.normalizeHandle
         )
     }
 
-    public func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
+    func verifyNewMessage(conversationId: String, messageId: String, expectedText: String) async throws -> Bool {
         let platform = try session.api()
         guard let sent = try await platform.getMessage(threadID: conversationId, messageID: messageId) else {
             return false
@@ -213,7 +213,7 @@ struct SentMessageExpectation {
         guard left.count == 3, right.count == 3, services.contains(left[0]), services.contains(right[0]),
               !left[2].isEmpty, !right[2].isEmpty, left[1] == right[1] else { return false }
         if left[1] == "+" { return left[2] == right[2] }
-        return left[1] == "-" && MessagesHandle.keys(left[2]).first == MessagesHandle.keys(right[2]).first
+        return left[1] == "-" && HandleKeys.keys(left[2]).first == HandleKeys.keys(right[2]).first
     }
 
     func mismatch(_ message: PlatformSDK.Message) -> String? {

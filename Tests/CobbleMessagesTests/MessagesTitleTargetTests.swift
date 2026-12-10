@@ -3,7 +3,6 @@ import SmithCore
 import SmithIdentity
 @testable import CobbleMessages
 import SmithTestSupport
-import SQLite3
 import Testing
 
 /// A group Conversation's real title is a target on reads and writes; any clash stops with exit 10.
@@ -189,17 +188,12 @@ struct MessagesTitleTargetTests {
 
     @Test("titledConversations returns only Conversations with a non-empty display name")
     func titledConversationsSQL() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tt-\(UUID().uuidString.prefix(8)).db")
-        defer { try? FileManager.default.removeItem(at: url) }
-        var database: OpaquePointer?
-        try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
-        let created = sqlite3_exec(database, """
+        let database = try FixtureSQLiteChatDB("""
         CREATE TABLE chat (guid TEXT, display_name TEXT, style INTEGER);
         INSERT INTO chat VALUES ('g-1', 'Book Club', 43), ('g-2', ' book club', 43), ('g-3', '', 43), ('g-4', NULL, 43);
-        """, nil, nil, nil)
-        sqlite3_close(database)
-        try #require(created == SQLITE_OK)
-        let rows = try SQLiteChatStore(databaseURL: url).titledConversations()
+        """)
+        defer { database.remove() }
+        let rows = try database.store.titledConversations()
         #expect(rows.map(\.guid).sorted() == ["g-1", "g-2"])
     }
 }

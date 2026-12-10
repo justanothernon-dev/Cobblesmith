@@ -85,7 +85,7 @@ extension MessagesReadService {
 
     private func targetHandles(_ query: String) throws -> Set<String> {
         let cleaned = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if MessagesHandle.looksLikeHandle(cleaned) {
+        if HandleKeys.looksLikeHandle(cleaned) {
             return [contactResolver.normalizeHandle(cleaned)]
         }
         let card = try contactResolver.resolveByName(cleaned)
@@ -131,13 +131,8 @@ extension MessagesReadService {
         return (names, access)
     }
 
-    static func readWarnings(
-        _ loaded: MessagesReadService.LoadedConversation, messages: [EngineMessageSnapshot]
-    ) -> [String] {
-        if let error = loaded.error { return [warning(loaded.snapshot.id, error: error)] }
-        return messages.compactMap { message in
-            message.decodeError.map { "Message \(message.id) could not be decoded (\($0.code)): \($0.message)" }
-        }
+    static func readWarnings(_ loaded: MessagesReadService.LoadedConversation) -> [String] {
+        loaded.error.map { [warning(loaded.snapshot.id, error: $0)] } ?? []
     }
 
     static func warning(_ conversationID: String, error: ConversationInlineError) -> String {

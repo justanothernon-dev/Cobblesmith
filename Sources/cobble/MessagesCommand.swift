@@ -11,7 +11,7 @@ struct Messages: ParsableCommand {
             MessagesUnread.self,
             MessagesRecent.self,
             MessagesOwe.self,
-            ThreadRead.self,
+            MessagesThread.self,
             Search.self,
             Who.self,
             Watch.self,
@@ -47,8 +47,8 @@ struct Messages: ParsableCommand {
             host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             let now = Date()
-            let sinceDate = try since.map { try MessagesTimeParser.parse($0, now: now) }
-            let windowDate = try windowStart.map { try MessagesTimeParser.parse($0, now: now) }
+            let sinceDate = try since.map { try SmithTimeParser.parse($0, now: now) }
+            let windowDate = try windowStart.map { try SmithTimeParser.parse($0, now: now) }
             let resolver = host?.contactResolver ?? .init()
             let batch = try SQLiteChatStore().scanConversationsForIndexing(
                 afterRowID: after,
@@ -61,20 +61,6 @@ struct Messages: ParsableCommand {
                 SmithPage(outcome: SmithOutcome(nextCursor: batch.nextCursor), results: batch.conversations)
             )
         }
-    }
-}
-
-/// Register the `thread` subcommand backed by `MessagesThread` (named to avoid shadowing `Foundation.Thread`).
-private struct ThreadRead: CobbleCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "thread", abstract: MessagesThread.configuration.abstract
-    )
-    @OptionGroup var arguments: MessagesThread
-    var options: CobbleOptions { arguments.options }
-    func validate() throws { try arguments.validate() }
-    var route: CommandRoute { .messagesRead(self, read) }
-    var read: @Sendable (MessagesReadService) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
-        arguments.read
     }
 }
 

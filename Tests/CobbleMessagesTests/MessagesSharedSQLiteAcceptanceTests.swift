@@ -55,20 +55,15 @@ struct MessagesSharedSQLiteAcceptanceTests {
             try? FileManager.default.removeItem(at: dbURL)
             try? FileManager.default.removeItem(atPath: dbURL.path + "-journal")
         }
-        var writer: OpaquePointer?
-        guard sqlite3_open_v2(dbURL.path, &writer, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
-            Issue.record("Failed creating test chat.db")
-            return
-        }
-        defer { sqlite3_close(writer) }
-        let schemaSQL = """
+        let database = try FixtureSQLiteChatDB("""
             PRAGMA journal_mode=DELETE;
             CREATE TABLE attachment(ROWID INTEGER PRIMARY KEY, guid TEXT, filename TEXT);
             INSERT INTO attachment(guid, filename) VALUES ('att-1', '/bin/sh');
-            """
-        sqlite3_exec(writer, schemaSQL, nil, nil, nil)
+            """, at: dbURL)
+        let writer = try database.open()
+        defer { sqlite3_close(writer) }
 
-        let store = SQLiteChatStore(databaseURL: dbURL)
+        let store = database.store
         #expect(try store.isQueryOnlyEnabled() == true)
         let refused = #expect(throws: SmithError.self) {
             try store.withReadOnlyDatabase { try $0.execute("CREATE TABLE cobble_write_probe (value INTEGER)") }
@@ -91,6 +86,29 @@ struct MessagesSharedSQLiteAcceptanceTests {
         }
         releaseDone.wait()
         #expect(resolved == ["/bin/ls"])
+    }
+
+    @Test("A persistent chat.db lock retries setup without running body and reports a query failure")
+    func reportsQueryFailureAfterBusyRetries() throws {
+        let database = try FixtureSQLiteChatDB("PRAGMA journal_mode = DELETE; CREATE TABLE attachment (guid TEXT);")
+        defer { database.remove() }
+        let writer = try database.open()
+        defer { sqlite3_close(writer) }
+        try #require(sqlite3_exec(writer, "BEGIN EXCLUSIVE;", nil, nil, nil) == SQLITE_OK)
+
+        var attempts = 0
+        do {
+            try database.store.withReadOnlyDatabase { connection in
+                attempts += 1
+                _ = try connection.query("SELECT guid FROM attachment") { $0.string(at: 0) }
+            }
+            Issue.record("Expected a query failure while the writer held the exclusive lock.")
+        } catch let error as SmithError {
+            #expect(error.code == "messages_database_query_failed")
+            #expect(error.exitCode == .runtimeOrUncertainFailure)
+        }
+        // Snapshot setup retries `.busy` before acquiring the read lock and never invokes `body` while locked.
+        #expect(attempts == 0)
     }
 
     private func swiftFiles(in directory: URL) throws -> [URL] {

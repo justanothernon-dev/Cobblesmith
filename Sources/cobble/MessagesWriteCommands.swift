@@ -14,17 +14,14 @@ struct Send: CobbleCommand {
     var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
     @OptionGroup var flags: MessagesWriteFlags
     @OptionGroup var guards: MessageContentGuards
-    @Argument(help: "Conversation GUID, Handle, Contact Card name or group title.") var target: String?
-    @Option(name: .customLong("to"), help: "Conversation target.") var namedTarget: String?
+    @OptionGroup var conversation: ConversationArgument
     @Option(name: .customLong("text"), help: "Text item. Repeat for additional items.") var texts: [String] = []
     @Option(help: "File to send before the texts.") var file: String?
     @Option(help: "Block if incoming Messages arrived after this Message ID.") var expectLatest: String?
 
     func action(callerCwd: String) throws -> WriteAction {
         try guards.check()
-        guard (target == nil) != (namedTarget == nil), let recipient = target ?? namedTarget else {
-            throw SmithError(code: "usage_error", message: "Specify one target.", exitCode: .usageError)
-        }
+        let recipient = try conversation.resolve()
         let path = file.map { SmithPaths.resolvePath($0, relativeTo: callerCwd) }
         try MessagesWriteService.validateSend(.init(target: recipient, texts: texts, filePath: path))
         return .send(target: recipient, texts: texts, file: path, anchor: expectLatest)
@@ -110,7 +107,7 @@ struct WriteInvocation: Sendable {
             return kinds.map { kind in
                 WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
                                  warning: "write_host_disconnected", hint: hint,
-                                 nextCommand: Self.threadNextCommand(target), itemKind: kind)
+                                 nextCommand: MessagesFormatting.threadCommand(for: target), itemKind: kind)
             }
         case .new:
             return [WriteReceiptItem(status: "uncertain", retrySafe: false, warning: "write_host_disconnected",
@@ -123,23 +120,18 @@ struct WriteInvocation: Sendable {
             // A lost load-attachment receipt omits downloaded: nothing proves whether bytes arrived.
             return [WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
                                      targetMessageId: message, warning: "write_host_disconnected", hint: hint,
-                                     nextCommand: Self.threadNextCommand(target))]
+                                     nextCommand: MessagesFormatting.threadCommand(for: target))]
         case let .batch(_, targets):
             return targets.map { target in
                 WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
                                  warning: "write_host_disconnected", hint: hint,
-                                 nextCommand: Self.threadNextCommand(target))
+                                 nextCommand: MessagesFormatting.threadCommand(for: target))
             }
         case let .notifyAnyway(target):
             return [WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
                                      warning: "write_host_disconnected", hint: hint,
-                                     nextCommand: Self.threadNextCommand(target))]
+                                     nextCommand: MessagesFormatting.threadCommand(for: target))]
         }
-    }
-
-    private static func threadNextCommand(_ target: String) -> String {
-        let quoted = "'" + target.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        return "cobble messages thread \(quoted)"
     }
 
     func execute(_ service: MessagesWriteService) async throws -> PermissionHostOneShotResult {

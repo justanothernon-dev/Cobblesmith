@@ -4,19 +4,19 @@ import SmithCore
 /// Messages-specific user defaults nested under `"messages"` in `~/.config/cobble/config.json`.
 /// Retired keys (`defaultDryRun`, `primaryInstance`, `writeHostIdleTimeout`) are ignored.
 public struct CobbleMessagesConfig: Codable, Sendable, Equatable {
-    public static let `default` = CobbleMessagesConfig()
+    static let `default` = CobbleMessagesConfig()
 
     public let autoMarkRead: Bool
     /// How long the hidden `Messages.app` stays after the last write: a duration such as `"2h"`, or `"never"`.
     public let secondaryIdleTimeout: String
 
-    public init(autoMarkRead: Bool = true, secondaryIdleTimeout: String = "2h") {
+    init(autoMarkRead: Bool = true, secondaryIdleTimeout: String = "2h") {
         self.autoMarkRead = autoMarkRead
         self.secondaryIdleTimeout = secondaryIdleTimeout
     }
 
     /// Idle seconds before the hidden instance is released; `nil` for `"never"`.
-    public var resolvedSecondaryIdleSeconds: Int? {
+    var resolvedSecondaryIdleSeconds: Int? {
         SmithDurationParser.seconds(secondaryIdleTimeout, fallback: 7_200)
     }
 
@@ -44,9 +44,9 @@ public struct CobbleMessagesConfig: Codable, Sendable, Equatable {
     }
 }
 
-public extension SmithConfig {
+extension SmithConfig {
     /// Messages defaults from the `messages` section of the config file.
-    var messages: CobbleMessagesConfig {
+    public var messages: CobbleMessagesConfig {
         domainConfig(CobbleMessagesConfig.self, for: CobbleMessagesDomain.descriptor.id) ?? .default
     }
 

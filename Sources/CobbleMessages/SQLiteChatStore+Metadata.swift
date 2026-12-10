@@ -51,7 +51,7 @@ extension SQLiteChatStore {
     }
 
     private static func chatMetadataSQL(count: Int, columns: MetadataColumns, speaker: String) -> String {
-        let placeholders = Array(repeating: "?", count: count).joined(separator: ", ")
+        let placeholders = Self.placeholders(count: count)
         // Correlated LIMIT 1 subqueries hit `chat_message_join_idx_message_date_id_chat_id` directly
         // instead of scanning all 700k+ rows via a window function.
         return """
@@ -170,7 +170,7 @@ extension SQLiteChatStore {
         return try withReadOnlyDatabase { connection in
             var map: [String: Int64] = [:]
             for chunk in Self.chunked(bare, size: 400) {
-                let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+                let placeholders = Self.placeholders(count: chunk.count)
                 let sql = "SELECT guid, ROWID FROM message WHERE guid IN (\(placeholders))"
                 try connection.forEachRow(sql, bindings: chunk.map(SmithSQLiteValue.text)) { row in
                     if let guid = row.string("guid"), let rowId = row.int64(at: 1) {

@@ -2,7 +2,7 @@ import Foundation
 import SmithCore
 
 /// Structured Write Receipt item emitted in `results[]` for Messages write commands.
-public struct WriteReceiptItem: Codable, Sendable, Equatable {
+public struct WriteReceiptItem: Encodable, Sendable, Equatable {
     public let conversationId: String?
     public let status: String
     public let retrySafe: Bool?

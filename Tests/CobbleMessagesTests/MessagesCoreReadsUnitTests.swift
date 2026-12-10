@@ -56,19 +56,19 @@ struct MessagesCoreReadsUnitTests {
     func timeParserForms() throws {
         let now = Self.fixedNow
         let calendar = Self.newYork
-        #expect(try MessagesTimeParser.parse("20m", now: now) == now.addingTimeInterval(-1200))
-        #expect(try MessagesTimeParser.parse("2w", now: now) == now.addingTimeInterval(-1_209_600))
-        let today = try MessagesTimeParser.parse("today", now: now, calendar: calendar)
+        #expect(try SmithTimeParser.parse("20m", now: now) == now.addingTimeInterval(-1200))
+        #expect(try SmithTimeParser.parse("2w", now: now) == now.addingTimeInterval(-1_209_600))
+        let today = try SmithTimeParser.parse("today", now: now, calendar: calendar)
         #expect(today == ISO8601DateFormatter().date(from: "2026-11-29T05:00:00Z"))
-        let yesterday = try MessagesTimeParser.parse("yesterday", now: now, calendar: calendar)
+        let yesterday = try SmithTimeParser.parse("yesterday", now: now, calendar: calendar)
         #expect(yesterday == ISO8601DateFormatter().date(from: "2026-11-28T05:00:00Z"))
-        let day = try MessagesTimeParser.parse("2026-11-01", now: now, calendar: calendar)
+        let day = try SmithTimeParser.parse("2026-11-01", now: now, calendar: calendar)
         #expect(day == ISO8601DateFormatter().date(from: "2026-11-01T04:00:00Z"))
-        let naive = try MessagesTimeParser.parse("2026-11-20T09:30:00", now: now, calendar: calendar)
+        let naive = try SmithTimeParser.parse("2026-11-20T09:30:00", now: now, calendar: calendar)
         #expect(naive == ISO8601DateFormatter().date(from: "2026-11-20T14:30:00Z"))
-        let zoned = try MessagesTimeParser.parse("2026-11-20T09:30:00Z", now: now, calendar: calendar)
+        let zoned = try SmithTimeParser.parse("2026-11-20T09:30:00Z", now: now, calendar: calendar)
         #expect(zoned == ISO8601DateFormatter().date(from: "2026-11-20T09:30:00Z"))
-        let error = #expect(throws: SmithError.self) { _ = try MessagesTimeParser.parse("soonish", now: now) }
+        let error = #expect(throws: SmithError.self) { _ = try SmithTimeParser.parse("soonish", now: now) }
         #expect(error?.code == "usage_error")
         #expect(error?.exitCode == .usageError)
     }

@@ -3,7 +3,6 @@ import SmithCore
 import SmithIdentity
 @testable import CobbleMessages
 import SmithTestSupport
-import SQLite3
 import Testing
 
 @Suite("Advanced Messages writes")
@@ -227,20 +226,15 @@ extension MessagesAdvancedWritesUnitTests {
 
     @Test("S-11: reaction proof keys on (part, type, emoji), direction and the latest self row")
     func reactionStorageProof() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: file) }
-        var database: OpaquePointer?
-        try #require(sqlite3_open(file.path, &database) == SQLITE_OK)
-        defer { sqlite3_close(database) }
-        let schema = """
+        let database = try FixtureSQLiteChatDB("""
         CREATE TABLE message (ROWID INTEGER PRIMARY KEY, associated_message_guid TEXT,
                               associated_message_type INTEGER, associated_message_emoji TEXT, is_from_me INTEGER);
         INSERT INTO message VALUES (1, 'p:0/G', 2000, NULL, 1), (2, 'p:0/G', 3000, NULL, 1),
             (3, 'p:0/G', 2000, NULL, 0), (4, 'bp:G', 2006, '😂', 1), (5, 'p:1/G', 2001, NULL, 1),
             (6, 'p:0/G', 2001, NULL, 1);
-        """
-        try #require(sqlite3_exec(database, schema, nil, nil, nil) == SQLITE_OK)
-        let store = SQLiteChatStore(databaseURL: file)
+        """)
+        defer { database.remove() }
+        let store = database.store
         let heart = try store.selfReactionState(partId: "G", key: ReactionStorageKey("heart"))
         #expect(heart.maxRowId == 6 && heart.latestIsActive == false)
         #expect(try store.selfReactionState(partId: "G", key: ReactionStorageKey("😂")).latestIsActive == true)
@@ -254,21 +248,16 @@ extension MessagesAdvancedWritesUnitTests {
     }
 
     @Test func originatorFallbackIsScopedAndPreservesMultipartRoot() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: file) }
-        var database: OpaquePointer?
-        try #require(sqlite3_open(file.path, &database) == SQLITE_OK)
-        defer { sqlite3_close(database) }
-        let schema = """
+        let database = try FixtureSQLiteChatDB("""
         CREATE TABLE chat (guid TEXT);
         CREATE TABLE message (guid TEXT, thread_originator_guid TEXT, thread_originator_part TEXT);
         CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
         INSERT INTO chat VALUES ('first'), ('second');
         INSERT INTO message VALUES ('child', 'root', '2:0'), ('root', NULL, NULL);
         INSERT INTO chat_message_join VALUES (1, 1), (1, 2), (2, 2);
-        """
-        try #require(sqlite3_exec(database, schema, nil, nil, nil) == SQLITE_OK)
-        let store = SQLiteChatStore(databaseURL: file)
+        """)
+        defer { database.remove() }
+        let store = database.store
         #expect(try store.replyOriginator(conversationId: "first", messageGuid: "child") == "root_2")
         #expect(try store.replyOriginator(conversationId: "first", messageGuid: "root") == nil)
         #expect(try store.conversationGuids(containingMessageGuid: "child") == ["first"])
@@ -298,5 +287,65 @@ extension MessagesAdvancedWritesUnitTests {
             let error = try JSONDecoder().decode(SmithErrorEnvelope.self, from: Data(result.stdout.utf8)).error
             #expect(error.code == "unsupported_sip_on" && !error.retrySafe, "\(args)")
         }
+    }
+}
+
+/// Batch sequencing on the Write Lane.
+extension MessagesAdvancedWritesUnitTests {
+    private var slow: String { "iMessage;-;+14155550951" }
+    private var next: String { "iMessage;-;+14155550952" }
+
+    private func batchHarness() -> (FixtureMessagesReadEngine, FixtureMessagesWriteEngine) {
+        let readEngine = FixtureMessagesReadEngine(conversations: [
+            EngineConversationSnapshot(id: slow, rowId: 1, participants: [.init(handle: "+14155550951")]),
+            EngineConversationSnapshot(id: next, rowId: 2, participants: [.init(handle: "+14155550952")])
+        ])
+        let engine = FixtureMessagesWriteEngine(readStates: [slow: .unread, next: .unread],
+                                                lateTargets: [slow: .milliseconds(300)])
+        return (readEngine, engine)
+    }
+
+    @Test("S-13: cancelling during a non-cooperative item waits for it and never dispatches the next")
+    func cancelledBatchStartsNoSecondDispatch() async throws {
+        let (readEngine, engine) = batchHarness()
+        let service = MessagesWriteService(
+            writeEngine: engine, readEngine: readEngine,
+            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)), isScreenLocked: { false }
+        )
+        let task = Task { try await service.markRead(MessagesBatchTargetOptions(targets: [slow, next])) }
+        try await Task.sleep(for: .milliseconds(50))
+        task.cancel()
+        let output = try await task.value
+        #expect(output.results.map(\.status) == ["verified", "not_sent"])
+        #expect(output.results[1].retrySafe == true && output.resolvedExitCode == .runtimeOrUncertainFailure)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(engine.actionLog == ["sendReadReceipt:\(slow)"])
+    }
+
+    @Test("S-13: the Write Lane stays held until a batch's late item returns")
+    func laneHeldUntilLateItemReturns() async throws {
+        let (readEngine, engine) = batchHarness()
+        let processes = try SimulatedMessagesProcesses()
+        let coordinator = MessagesHostCoordinator(
+            readEngine: readEngine, writeEngine: engine,
+            watchBroadcaster: MessagesWatchBroadcaster(upstream: FixtureMessagesWatchEngine()),
+            contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
+            probe: processes.makeProbe()
+        )
+        let targets = (slow, next)
+        async let batch = coordinator.performWrite { service -> Date in
+            _ = try await service.markRead(.init(targets: [targets.0]))
+            return Date()
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        async let second = coordinator.performWrite { service -> Date in
+            let started = Date()
+            _ = try await service.mute(.init(targets: [targets.1]))
+            return started
+        }
+        let (finished, started) = try await (batch, second)
+        #expect(started >= finished)
+        #expect(engine.actionLog == ["sendReadReceipt:\(slow)", "mute:\(next)"])
+        try await coordinator.shutdown()
     }
 }

@@ -72,12 +72,12 @@ final class BeeperPlatformSession: @unchecked Sendable {
 
 /// Live `MessagesReadEngine` backed by `beeper/platform-imessage`. Reads only: it never calls
 /// `onThreadSelected`, sends read receipts, or changes unread state.
-public struct LiveBeeperMessagesEngine: MessagesReadEngine {
+struct LiveBeeperMessagesEngine: MessagesReadEngine {
     let stateDirectory: URL
     let chatStore: SQLiteChatStore
     let contactResolver: ContactResolver
 
-    public init(
+    init(
         stateDirectory: URL = Self.defaultStateDirectory(),
         chatStore: SQLiteChatStore = SQLiteChatStore(),
         contactResolver: ContactResolver = ContactResolver()
@@ -87,18 +87,18 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
         self.contactResolver = contactResolver
     }
 
-    public static func defaultStateDirectory(
+    static func defaultStateDirectory(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
         SmithPaths.homeDirectoryURL(environment: environment)
             .appendingPathComponent("Library/Application Support/Cobblesmith/messages", isDirectory: true)
     }
 
-    public func listConversations() async throws -> [EngineConversationSnapshot] {
+    func listConversations() async throws -> [EngineConversationSnapshot] {
         try await listConversationsWithWarnings().conversations
     }
 
-    public func listConversationsWithWarnings() async throws -> ConversationListingResult {
+    func listConversationsWithWarnings() async throws -> ConversationListingResult {
         var snapshots: [EngineConversationSnapshot] = []
         var warnings: [String] = []
         var continuation: ConversationPagePosition?
@@ -112,7 +112,7 @@ public struct LiveBeeperMessagesEngine: MessagesReadEngine {
     }
 
     /// Releases the shared Beeper session; call once when the process finishes its reads.
-    public static func shutdown() async {
+    static func shutdown() async {
         await BeeperPlatformSession.shared.shutdown()
     }
 }
@@ -170,7 +170,7 @@ extension LiveBeeperMessagesEngine {
             text: msg.text, attachments: msg.attachments, reactions: msg.reactions,
             links: msg.links, buttons: msg.buttons,
             linkedMessageId: msg.linkedMessageId, isDeleted: msg.isDeleted, isAction: msg.isAction,
-            decodeError: msg.decodeError, isErrored: msg.isErrored, sendStatus: msg.sendStatus
+            isErrored: msg.isErrored, sendStatus: msg.sendStatus
         )
     }
 
@@ -264,7 +264,7 @@ extension LiveBeeperMessagesEngine {
 // MARK: - Conversation pages and targeted lookup
 
 extension LiveBeeperMessagesEngine {
-    public func conversationPage(
+    func conversationPage(
         after position: ConversationPagePosition?, startingAt upper: Date?, includeUndated: Bool
     ) async throws -> ConversationListingResult {
         do {
@@ -319,7 +319,7 @@ extension LiveBeeperMessagesEngine {
                      continuation: rows.count == limit ? .undated(beforeRowID: rows.last?.rowID) : nil)
     }
 
-    public func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
+    func listConversations(matchingIDs ids: Set<String>) async throws -> [EngineConversationSnapshot] {
         guard !ids.isEmpty else { return [] }
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
         let snapshots = await fetchThreads(api: api, matchingIDs: ids)
@@ -327,7 +327,7 @@ extension LiveBeeperMessagesEngine {
         return enrichConversations(snapshots, warnings: &warnings)
     }
 
-    public func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
+    func lookupConversation(_ identifier: String) async throws -> EngineConversationSnapshot? {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
         guard try await !api.lookupExistingThreadGUIDs(guids: [identifier]).isEmpty else { return nil }
         let snapshots = await fetchThreads(api: api, matchingIDs: [identifier])

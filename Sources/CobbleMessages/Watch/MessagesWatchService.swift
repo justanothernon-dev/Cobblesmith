@@ -10,7 +10,7 @@ public struct MessagesWatchService: Sendable {
     fileprivate let contactResolver: ContactResolver
     fileprivate let now: @Sendable () -> Date
 
-    public init(
+    init(
         watchEngine: any MessagesWatchEngine,
         readEngine: any MessagesReadEngine,
         contactResolver: ContactResolver = ContactResolver(),

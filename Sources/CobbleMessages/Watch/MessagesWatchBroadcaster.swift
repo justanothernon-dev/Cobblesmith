@@ -19,7 +19,7 @@ actor MessagesLane {
 
 /// Fans one upstream Beeper event watcher out to every attached `watch` subscriber. Subscribe and
 /// unsubscribe share one `MessagesLane`, so the upstream watcher starts once and stops after the last leaves.
-public final class MessagesWatchBroadcaster: MessagesWatchEngine, @unchecked Sendable {
+final class MessagesWatchBroadcaster: MessagesWatchEngine, @unchecked Sendable {
     private struct Subscriber {
         let event: @Sendable (EngineWatchEvent) -> Void
         let warning: @Sendable (String, String) -> Void
@@ -35,13 +35,13 @@ public final class MessagesWatchBroadcaster: MessagesWatchEngine, @unchecked Sen
     // Only accessed inside lifecycle.run.
     private var stop: (@Sendable () async -> Void)?
 
-    public init(upstream: any MessagesWatchEngine) {
+    init(upstream: any MessagesWatchEngine) {
         self.upstream = upstream
     }
 
-    public var subscriberCount: Int { lock.withLock { subscribers.count } }
+    var subscriberCount: Int { lock.withLock { subscribers.count } }
 
-    public func startWatching(
+    func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
         onWarning: @escaping @Sendable (String, String) -> Void,
         onFatalError: @escaping @Sendable (String) -> Void
@@ -105,11 +105,11 @@ public final class MessagesWatchBroadcaster: MessagesWatchEngine, @unchecked Sen
         }
     }
 
-    public func hydrateMessage(conversationId: String, messageGuid: String) async throws -> EngineMessageSnapshot? {
+    func hydrateMessage(conversationId: String, messageGuid: String) async throws -> EngineMessageSnapshot? {
         try await upstream.hydrateMessage(conversationId: conversationId, messageGuid: messageGuid)
     }
 
-    public func conversationSnapshot(conversationId: String) async throws -> EngineConversationSnapshot? {
+    func conversationSnapshot(conversationId: String) async throws -> EngineConversationSnapshot? {
         try await upstream.conversationSnapshot(conversationId: conversationId)
     }
 }

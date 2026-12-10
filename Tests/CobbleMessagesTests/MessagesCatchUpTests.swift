@@ -1,5 +1,4 @@
 import Foundation
-import SQLite3
 import SmithIdentity
 import SmithTestSupport
 import Testing
@@ -242,10 +241,7 @@ struct MessagesCatchUpTests {
     }
 
     private func makeHistory(at url: URL) throws {
-        var database: OpaquePointer?
-        defer { sqlite3_close(database) }
-        try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
-        let sql = """
+        _ = try FixtureSQLiteChatDB("""
             CREATE TABLE chat (guid TEXT UNIQUE);
             CREATE TABLE message (guid TEXT UNIQUE, date INTEGER, date_edited INTEGER, date_retracted INTEGER);
             CREATE INDEX message_idx_date_edited ON message (date_edited);
@@ -262,8 +258,7 @@ struct MessagesCatchUpTests {
                 ('new',               800000002000000000, 0, 0);
             INSERT INTO chat_message_join SELECT CASE WHEN guid = 'unrelated' THEN 2 ELSE 1 END, rowid, date
                 FROM message;
-            """
-        try #require(sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK)
+            """, at: url)
     }
 }
 
@@ -272,10 +267,7 @@ extension MessagesCatchUpTests {
     func rawHistoryFrontierAndUndatedPage() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("frontier-\(UUID()).sqlite")
         defer { try? FileManager.default.removeItem(at: url) }
-        var database: OpaquePointer?
-        try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
-        defer { sqlite3_close(database) }
-        let schema = """
+        _ = try FixtureSQLiteChatDB("""
             CREATE TABLE chat (guid TEXT);
             CREATE TABLE message (guid TEXT);
             CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER, message_date INTEGER);
@@ -285,8 +277,7 @@ extension MessagesCatchUpTests {
             WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM seq WHERE id < 22)
             INSERT INTO message SELECT 'message-' || id FROM seq;
             INSERT INTO chat_message_join SELECT 1, ROWID, CASE WHEN ROWID = 1 THEN 90 ELSE 100 END FROM message;
-            """
-        try #require(sqlite3_exec(database, schema, nil, nil, nil) == SQLITE_OK)
+            """, at: url)
         let store = SQLiteChatStore(databaseURL: url)
         #expect(try store.oldestJoinDateBefore(conversationID: "history", beforeRawDate: nil, limit: 20) == 100)
         #expect(try store.messageGuids(conversationID: "history", rawDate: 100).last == "message-2")

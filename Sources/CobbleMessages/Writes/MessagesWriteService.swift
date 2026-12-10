@@ -11,7 +11,7 @@ public final class MessagesWriteService: Sendable {
     let isScreenLocked: @Sendable () -> Bool
     let config: SmithConfig
 
-    public init(
+    init(
         writeEngine: any MessagesWriteEngine,
         readEngine: any MessagesReadEngine,
         contactResolver: ContactResolver = ContactResolver(),

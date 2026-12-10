@@ -17,8 +17,9 @@ struct MessagesExtendedWindowOptions: ParsableArguments {
     var cursor: String?
 }
 
+/// The `thread` subcommand (named to avoid shadowing `Foundation.Thread`).
 struct MessagesThread: CobbleCommand {
-    static let configuration = CommandConfiguration(abstract: "Read Turns in a Conversation.")
+    static let configuration = CommandConfiguration(commandName: "thread", abstract: "Read Turns in a Conversation.")
     static let defaultView: OutputView = .full
 
     @OptionGroup var options: CobbleOptions

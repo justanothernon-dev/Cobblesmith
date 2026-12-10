@@ -1,10 +1,8 @@
 import Foundation
 import SmithCore
 
-public typealias MessagesTimeParser = SmithTimeParser
-
 /// Pure presentation and classification helpers shared by Messages reads.
-enum MessagesFormatting {
+public enum MessagesFormatting {
     static func emoji(forReactionKey key: String, isEmoji: Bool) -> String {
         !isEmoji && key == "sticker" ? "🖼️" : key
     }
@@ -29,15 +27,12 @@ enum MessagesFormatting {
         return "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    static func threadCommand(for conversationId: String) -> String {
+    public static func threadCommand(for conversationId: String) -> String {
         "cobble messages thread \(shellQuoted(conversationId))"
     }
 
-    /// True for short codes, US/NANP toll-free numbers, RCS business (`@rbm.goog`), and `urn:biz:` Handles.
     static func timestampString(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.string(from: date)
+        date.ISO8601Format()
     }
 
     // The short integer representation is Cocoa seconds, the current one is nanoseconds.
@@ -97,9 +92,9 @@ enum MessagesFormatting {
 }
 
 /// Opaque base64 timestamp, row ID, and multipart index page cursor ordered newest-first.
-public struct MessagesCursor: Equatable, Sendable {
-    public let timestampMs: Int64
-    public let rowId: Int64
+struct MessagesCursor: Equatable, Sendable {
+    let timestampMs: Int64
+    let rowId: Int64
     private let timestamp: Double?
     private let partOrder: Int
 
@@ -149,7 +144,7 @@ public struct MessagesCursor: Equatable, Sendable {
         )
     }
 
-    public var token: String {
+    var token: String {
         let precision = timestamp.map { ":\($0)" } ?? ""
         let partSuffix = partOrder != 0 && timestamp != nil ? ":\(partOrder)" : ""
         return Data("\(timestampMs):\(rowId)\(precision)\(partSuffix)".utf8).base64EncodedString()

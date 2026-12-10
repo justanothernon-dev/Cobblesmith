@@ -211,8 +211,8 @@ struct MessagesSecondaryTracker: Sendable {
 /// hidden `Messages.app`. `lane` orders idle disposal, writes and shutdown, so idle teardown never races a write;
 /// it never calls `PlatformAPI.dispose()` and never touches attached `watch` streams.
 public final class MessagesHostCoordinator: @unchecked Sendable {
-    public let watchBroadcaster: MessagesWatchBroadcaster
-    public let contactResolver: ContactResolver
+    let watchBroadcaster: MessagesWatchBroadcaster
+    let contactResolver: ContactResolver
     private let reads: MessagesReadService
     private let readEngine: any MessagesReadEngine
     private let writeEngine: any MessagesWriteEngine
@@ -241,7 +241,7 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
 
     var isSecondaryActive: Bool { lock.withLock { owned != nil } }
     /// The server calls this synchronously before admitting requests that use the new config snapshot.
-    public func configDidReload(_ config: SmithConfig) {
+    func configDidReload(_ config: SmithConfig) {
         lock.withLock {
             self.config = config
             scheduleExpiry()
@@ -335,7 +335,7 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
         return true
     }
 
-    public func shutdown() async throws {
+    func shutdown() async throws {
         let released = await lane.run { () async -> Bool in
             self.lock.withLock { self.timer?.cancel() }
             return await self.disposeOwnedSecondary()
@@ -343,7 +343,7 @@ public final class MessagesHostCoordinator: @unchecked Sendable {
         if !released { throw POSIXError(.EBUSY) }
     }
 
-    public static func isScreenLocked() -> Bool {
+    static func isScreenLocked() -> Bool {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         return session?["CGSSessionScreenIsLocked"] as? Bool == true
     }

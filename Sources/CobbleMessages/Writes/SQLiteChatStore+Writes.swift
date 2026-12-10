@@ -5,7 +5,7 @@ import SmithCore
 import SmithSQLite
 
 /// What `chat.db` says about a Conversation's unread state, read the way Beeper reads it.
-public enum ConversationReadObservation: Sendable, Equatable {
+enum ConversationReadObservation: Sendable, Equatable {
     case unread
     case read
     /// No eligible incoming row (for example an outgoing-only self Conversation): unread state is unprovable.
@@ -66,7 +66,7 @@ extension SQLiteChatStore {
     }
 
     /// Reads the latest eligible incoming Message, matching Beeper's `chat_message_join` date order.
-    public func readObservation(conversationId: String) throws -> ConversationReadObservation {
+    func readObservation(conversationId: String) throws -> ConversationReadObservation {
         let sql = """
         SELECT m.is_read FROM chat c
         JOIN chat_message_join j ON j.chat_id = c.ROWID JOIN message m ON m.ROWID = j.message_id
@@ -111,7 +111,7 @@ extension SQLiteChatStore {
             }
             let sql = """
             SELECT m.ROWID, m.associated_message_type, m.is_from_me, \(hasEmoji ? "m.associated_message_emoji" : "NULL")
-            FROM message m WHERE m.associated_message_guid IN (\(guids.map { _ in "?" }.joined(separator: ", ")))
+            FROM message m WHERE m.associated_message_guid IN (\(Self.placeholders(count: guids.count)))
             ORDER BY m.ROWID DESC
             """
             let rows = try connection.query(sql, bindings: guids.map(SmithSQLiteValue.text)) { row in
@@ -140,7 +140,7 @@ extension SQLiteChatStore {
 
     /// Conversations whose participant Handles, normalized by `normalize`, equal `normalizedHandles` exactly.
     /// Candidates are narrowed to Conversations joined to a matching Handle before their full member sets load.
-    public func matchingConversations(
+    func matchingConversations(
         normalizedHandles: Set<String>, normalize: (String) -> String
     ) throws -> [ParticipantConversationSnapshot] {
         guard !normalizedHandles.isEmpty else { return [] }
@@ -153,7 +153,7 @@ extension SQLiteChatStore {
             let names = Dictionary(handleRows.map { ($0.rowId, $0.normalized) }) { first, _ in first }
             let candidateSQL = """
             SELECT DISTINCT c.ROWID, c.guid FROM chat_handle_join j JOIN chat c ON c.ROWID = j.chat_id
-            WHERE j.handle_id IN (\(wanted.map { _ in "?" }.joined(separator: ", ")))
+            WHERE j.handle_id IN (\(Self.placeholders(count: wanted.count)))
             """
             let candidates = try connection.query(candidateSQL, bindings: wanted.map(SmithSQLiteValue.integer)) {
                 (rowId: $0.int64(at: 0) ?? 0, guid: $0.string(at: 1) ?? "")
@@ -199,7 +199,7 @@ extension SQLiteChatStore {
     /// temporary B-tree sort); a Conversation holding legacy second dates runs one seek per unit and merges them in
     /// Swift under the same rule. Tapbacks, system rows and fully retracted, scheduled or detonated rows never count;
     /// text falls back to `attributedBody` when `m.text IS NULL`, and a multipart anchor (`GUID_1`) is its bare row.
-    public func newestIncomingMessages(
+    func newestIncomingMessages(
         conversationId: String, afterMessageId: String
     ) throws -> [SmithErrorMessagePreview] {
         let anchorGuid = messageGUID(fromID: afterMessageId)
@@ -243,18 +243,6 @@ extension SQLiteChatStore {
                 )
             }
         }
-    }
-
-    /// Whether the Conversation stores any legacy second-resolution `message_date`, found by a range seek on the
-    /// date index (modern stores hold none, so this touches no rows).
-    static func hasLegacySecondDates(_ connection: SmithSQLiteConnection, chatRowId: Int64) throws -> Bool {
-        let sql = """
-        SELECT 1 FROM chat_message_join j WHERE j.message_date > ? AND j.message_date < ? AND +j.chat_id = ? LIMIT 1
-        """
-        let ceiling = legacySecondsCeiling
-        return try !connection.query(sql, bindings: [.integer(-ceiling), .integer(ceiling), .integer(chatRowId)]) {
-            $0.int64(at: 0)
-        }.isEmpty
     }
 
     static func normalizedDate(_ raw: Int64) -> Int64 {

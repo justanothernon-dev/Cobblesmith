@@ -1,4 +1,4 @@
-import CobbleMessages
+@testable import CobbleMessages
 import Foundation
 
 /// Defaults for minimal test engines that script only sends: every other write is unsupported.

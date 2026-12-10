@@ -106,14 +106,14 @@ struct HostedMessagesWatchTests {
 }
 
 private final class WatchOutput: Sendable {
-    private let lines = Mutex<[String]>([])
+    private let lines = FixtureLineCollector()
 
-    func contains(_ text: String) -> Bool { lines.withLock { $0.contains { $0.contains(text) } } }
+    func contains(_ text: String) -> Bool { lines.contains(text) }
 
     func subscribe(_ service: MessagesWatchService) -> Task<SmithExitCode, Error> {
         Task {
             try await service.run(.init(), emit: { line in
-                self.lines.withLock { $0.append(line) }
+                self.lines.append(line)
             }, waitUntilCancelled: {
                 let signal = AsyncStream<Void> { _ in }
                 for await _ in signal {}

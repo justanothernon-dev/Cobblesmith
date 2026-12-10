@@ -1,7 +1,6 @@
 import Foundation
 import SmithCore
 @testable import CobbleMessages
-import SQLite3
 import Testing
 
 @Suite("Messages Writes")
@@ -63,12 +62,7 @@ struct MessagesWriteHostUnitTests {
     }
 
     @Test func readOnlyChatQueriesScopeAnchorUnreadAndParticipantSet() throws {
-        let databaseURL = FileManager.default.temporaryDirectory.appendingPathComponent("wh-\(UUID().uuidString).db")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        var database: OpaquePointer?
-        #expect(sqlite3_open(databaseURL.path, &database) == SQLITE_OK)
-        defer { sqlite3_close(database) }
-        let schema = """
+        let database = try FixtureSQLiteChatDB("""
         CREATE TABLE chat (guid TEXT);
         CREATE TABLE handle (id TEXT);
         CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
@@ -83,9 +77,9 @@ struct MessagesWriteHostUnitTests {
           ('anchor',100,'First',1,0,1), ('incoming',200,'Next',2,0,0), ('outgoing',300,'Sent',0,1,1),
           ('elsewhere',400,'Other',1,0,1);
         INSERT INTO chat_message_join VALUES (1,1,100), (1,2,200), (1,3,300), (2,4,400);
-        """
-        try #require(sqlite3_exec(database, schema, nil, nil, nil) == SQLITE_OK)
-        let store = SQLiteChatStore(databaseURL: databaseURL)
+        """)
+        defer { database.remove() }
+        let store = database.store
         #expect(try store.readObservation(conversationId: "group") == .unread)
         #expect(try store.readObservation(conversationId: "single") == .read)
         #expect(try store.readObservation(conversationId: "missing") == .noIncomingRows)

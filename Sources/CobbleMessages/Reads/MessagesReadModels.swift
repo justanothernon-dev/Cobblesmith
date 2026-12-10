@@ -2,14 +2,14 @@ import Foundation
 import SmithCore
 
 /// A deduplicated Conversation participant referenced by Handle from Turns, Messages, and Reactions.
-public struct MessageParticipant: Codable, Sendable, Equatable, Identifiable {
+public struct MessageParticipant: Encodable, Sendable, Equatable, Identifiable {
     public var id: String { handle }
     public let handle: String
     public let name: String?
     /// `true` for the signed-in user; `nil` (omitted) for everyone else.
     public let isSelf: Bool?
 
-    public init(handle: String, name: String? = nil, isSelf: Bool = false) {
+    init(handle: String, name: String? = nil, isSelf: Bool = false) {
         self.handle = handle
         self.name = name
         self.isSelf = isSelf ? true : nil
@@ -17,31 +17,25 @@ public struct MessageParticipant: Codable, Sendable, Equatable, Identifiable {
 }
 
 /// Line-1 keys `cobble messages` reads emit beside `SmithOutcome` only when non-default.
-public struct MessagesOutcomeExtras: SmithDomainOutcomeExtras, Codable {
+public struct MessagesOutcomeExtras: SmithDomainOutcomeExtras, Encodable {
     public let reactionsOmitted: Bool?
     public let contactsAccess: String?
 
-    public init(reactionsOmitted: Bool? = nil, contactsAccess: String? = nil) {
+    init(reactionsOmitted: Bool? = nil, contactsAccess: String? = nil) {
         self.reactionsOmitted = reactionsOmitted == true ? true : nil
         self.contactsAccess = contactsAccess == "granted" ? nil : contactsAccess
     }
 }
 
 /// Identical Reactions on one Message grouped under their emoji, with sender names (Handle fallback).
-public struct MessageReactionGroup: Codable, Sendable, Equatable {
+public struct MessageReactionGroup: Encodable, Sendable, Equatable {
     public let count: Int
     public let emoji: String
     public let senders: [String]
-
-    public init(count: Int, emoji: String, senders: [String]) {
-        self.count = count
-        self.emoji = emoji
-        self.senders = senders
-    }
 }
 
 /// A Message attachment carrying a real local filesystem path or `loading: true` when undownloaded.
-public struct MessageAttachmentItem: Codable, Sendable, Equatable {
+public struct MessageAttachmentItem: Encodable, Sendable, Equatable {
     public let id: String
     public let type: String
     public let path: String?
@@ -51,7 +45,7 @@ public struct MessageAttachmentItem: Codable, Sendable, Equatable {
     public let voiceNote: Bool?
     public let loading: Bool?
 
-    public init(
+    init(
         id: String,
         type: String,
         path: String? = nil,
@@ -80,9 +74,9 @@ public struct MessageAttachmentItem: Codable, Sendable, Equatable {
 }
 
 /// A single Message inside a Turn (or standalone in search/watch output).
-public struct MessageItem: Codable, Sendable, Equatable {
+public struct MessageItem: Encodable, Sendable, Equatable {
     public let id: String
-    public let timestamp: String
+    public let at: String // swiftlint:disable:this identifier_name
     /// Set outside a Turn (search hits and watch frames); a Turn carries the sender once.
     public let from: MessageParticipant?
     public let text: String?
@@ -94,23 +88,9 @@ public struct MessageItem: Codable, Sendable, Equatable {
     public let editedAt: String?
     public let isDeleted: Bool?
 
-    private enum CodingKeys: String, CodingKey {
-        case id
-        case timestamp = "at"
-        case from
-        case text
-        case attachments
-        case reactions
-        case links
-        case buttons
-        case threadRootId
-        case editedAt
-        case isDeleted
-    }
-
-    public init(
+    init(
         id: String,
-        timestamp: String,
+        at: String, // swiftlint:disable:this identifier_name
         from: MessageParticipant? = nil,
         text: String? = nil,
         attachments: [MessageAttachmentItem] = [],
@@ -122,7 +102,7 @@ public struct MessageItem: Codable, Sendable, Equatable {
         isDeleted: Bool = false
     ) {
         self.id = id
-        self.timestamp = timestamp
+        self.at = at
         self.from = from
         self.text = text
         self.attachments = attachments.isEmpty ? nil : attachments
@@ -136,29 +116,19 @@ public struct MessageItem: Codable, Sendable, Equatable {
 }
 
 /// A contiguous sequence of Messages from one sender inside a Conversation.
-public struct MessageTurn: Codable, Sendable, Equatable {
+public struct MessageTurn: Encodable, Sendable, Equatable {
     public let from: MessageParticipant
     public let messages: [MessageItem]
-
-    public init(from: MessageParticipant, messages: [MessageItem]) {
-        self.from = from
-        self.messages = messages
-    }
 }
 
 /// Inline per-Conversation error retained in partial batch reads.
-public struct ConversationInlineError: Codable, Sendable, Equatable {
+public struct ConversationInlineError: Encodable, Sendable, Equatable {
     public let code: String
     public let message: String
-
-    public init(code: String, message: String) {
-        self.code = code
-        self.message = message
-    }
 }
 
 /// Unified Conversation read item shared by `unread`, `recent`, `owe`, and `thread`.
-public struct ConversationReadItem: Codable, Sendable, Equatable {
+public struct ConversationReadItem: Encodable, Sendable, Equatable {
     public let id: String
     public let type: String
     public let title: String?
@@ -174,7 +144,7 @@ public struct ConversationReadItem: Codable, Sendable, Equatable {
     public let turns: [MessageTurn]
     public let error: ConversationInlineError?
 
-    public init(
+    init(
         id: String,
         type: String,
         title: String? = nil,
@@ -207,35 +177,30 @@ public struct ConversationReadItem: Codable, Sendable, Equatable {
 }
 
 /// A web link attached to a Message.
-public struct MessageLinkItem: Codable, Sendable, Equatable {
+public struct MessageLinkItem: Encodable, Sendable, Equatable {
     public let url: String
     public let title: String?
 
-    public init(url: String, title: String? = nil) {
+    init(url: String, title: String? = nil) {
         self.url = url
         self.title = title
     }
 }
 
 /// An HTTP or HTTPS action on a Message card.
-public struct MessageButtonItem: Codable, Sendable, Equatable {
+public struct MessageButtonItem: Encodable, Sendable, Equatable {
     public let label: String
     public let url: String
-
-    public init(label: String, url: String) {
-        self.label = label
-        self.url = url
-    }
 }
 
 /// A single matching Message item returned by `cobble messages search`.
-public struct SearchHitItem: Codable, Sendable, Equatable {
+public struct SearchHitItem: Encodable, Sendable, Equatable {
     public let conversationId: String
     public let conversationTitle: String?
     public let participants: [MessageParticipant]?
     public let message: MessageItem
 
-    public init(
+    init(
         conversationId: String,
         conversationTitle: String? = nil,
         participants: [MessageParticipant]? = nil,
@@ -249,7 +214,7 @@ public struct SearchHitItem: Codable, Sendable, Equatable {
 }
 
 /// A Conversation summary returned by `cobble messages who`.
-public struct WhoConversationItem: Codable, Sendable, Equatable {
+public struct WhoConversationItem: Encodable, Sendable, Equatable {
     public let id: String
     public let type: String
     public let title: String?
@@ -260,7 +225,7 @@ public struct WhoConversationItem: Codable, Sendable, Equatable {
     public let unread: Bool?
     public let error: ConversationInlineError?
 
-    public init(
+    init(
         id: String,
         type: String,
         title: String? = nil,

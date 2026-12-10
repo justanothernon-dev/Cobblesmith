@@ -54,9 +54,9 @@ struct MessagesSearchAndBatchEdgeTests {
         let ids = out.results.flatMap(\.turns).flatMap(\.messages).map(\.id)
         #expect(ids == ["m-edited"])
 
-        #expect(!MessagesHandle.looksLikeHandle("@"))
-        #expect(!MessagesHandle.looksLikeHandle("user@localhost"))
-        #expect(MessagesHandle.looksLikeHandle("user@example.invalid"))
+        #expect(!HandleKeys.looksLikeHandle("@"))
+        #expect(!HandleKeys.looksLikeHandle("user@localhost"))
+        #expect(HandleKeys.looksLikeHandle("user@example.invalid"))
     }
 
     @Test func midBatchRuntimeErrorPreservesEarlierVerifiedReceipt() async throws {

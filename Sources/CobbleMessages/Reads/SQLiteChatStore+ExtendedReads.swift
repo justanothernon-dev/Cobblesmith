@@ -1,11 +1,12 @@
 import Foundation
+import SmithIdentity
 import SmithSQLite
 
 extension SQLiteChatStore {
-    public func conversationGuids(
+    func conversationGuids(
         matchingHandles handles: Set<String>, normalize: @escaping @Sendable (String) -> String = { $0 }
     ) throws -> [String] {
-        let keys = Set(handles.flatMap { MessagesHandle.keys(normalize($0)) })
+        let keys = Set(handles.flatMap { HandleKeys.keys(normalize($0)) })
         guard !keys.isEmpty else { return [] }
         return try withReadOnlyDatabase { connection in
             let sql = """
@@ -16,13 +17,13 @@ extension SQLiteChatStore {
                 WHERE
                 """
             let ordered = keys.sorted()
-            let placeholders = ordered.map { _ in "?" }.joined(separator: ", ")
+            let placeholders = Self.placeholders(count: ordered.count)
             let bindings = ordered.map(SmithSQLiteValue.text)
             let exact = try Self.guids(connection, sql: sql + " handle.id IN (\(placeholders))", bindings: bindings)
             // Search alternate storage spellings too, so they cannot hide an ambiguous target.
             let aliases = try connection.withDeterministicStringPredicate(
                 named: "cobble_matches_handle",
-                match: { !keys.isDisjoint(with: MessagesHandle.keys(normalize($0))) },
+                match: { !keys.isDisjoint(with: HandleKeys.keys(normalize($0))) },
                 {
                     let fallback = sql + " handle.id NOT IN (\(placeholders)) AND cobble_matches_handle(handle.id)"
                     return try Self.guids(connection, sql: fallback, bindings: bindings)
@@ -45,7 +46,7 @@ extension SQLiteChatStore {
                 )
                 """
             let bindings = [.text(conversationID)] + (beforeRawDate.map { [.integer($0)] } ?? [])
-                + [SmithSQLiteValue.integer(Int64(limit))]
+                + [SmithSQLiteValue.integer(Self.clampedInt64(limit))]
             return try connection.query(sql, bindings: bindings) { $0.int64(at: 0) }.first ?? nil
         }
     }
@@ -61,7 +62,8 @@ extension SQLiteChatStore {
                 \(hideDeleted) \(bound)
                 ORDER BY c.ROWID DESC LIMIT ?
                 """
-            let bindings = (beforeRowID.map { [SmithSQLiteValue.integer($0)] } ?? []) + [.integer(Int64(limit))]
+            let bindings = (beforeRowID.map { [SmithSQLiteValue.integer($0)] } ?? [])
+                + [.integer(Self.clampedInt64(limit))]
             return try connection.query(sql, bindings: bindings) { row in
                 (row.string(at: 0) ?? "", row.int64(at: 1) ?? 0)
             }
@@ -87,7 +89,7 @@ extension SQLiteChatStore {
             var dates: [String: Date] = [:]
             for offset in stride(from: 0, to: guids.count, by: 400) {
                 let batch = guids[offset..<min(offset + 400, guids.count)]
-                let placeholders = batch.map { _ in "?" }.joined(separator: ", ")
+                let placeholders = Self.placeholders(count: batch.count)
                 let sql = """
                     SELECT m.guid, j.message_date FROM message m
                     JOIN chat_message_join j ON j.message_id = m.ROWID

@@ -1,7 +1,7 @@
 import Foundation
 import SmithCore
 import SmithIdentity
-import CobbleMessages
+@testable import CobbleMessages
 import SmithTestSupport
 import Testing
 

@@ -11,7 +11,7 @@ public struct SQLiteChatStore: Sendable {
         retryBackoffMilliseconds: 40
     )
 
-    public let databaseURL: URL
+    let databaseURL: URL
 
     public init(databaseURL: URL = Self.defaultDatabaseURL()) {
         self.databaseURL = databaseURL
@@ -24,6 +24,27 @@ public struct SQLiteChatStore: Sendable {
             .appendingPathComponent("Library", isDirectory: true)
             .appendingPathComponent("Messages", isDirectory: true)
             .appendingPathComponent("chat.db", isDirectory: false)
+    }
+
+    /// `?, ?, ?` for an `IN (...)` list of `count` bindings.
+    static func placeholders(count: Int) -> String {
+        Array(repeating: "?", count: count).joined(separator: ", ")
+    }
+
+    static func clampedInt64(_ value: Int) -> Int64 {
+        Int64(clamping: value)
+    }
+
+    /// Whether the Conversation stores any legacy second-resolution `message_date`, found by a range seek on the
+    /// date index (modern stores hold none, so this touches no rows).
+    static func hasLegacySecondDates(_ connection: SmithSQLiteConnection, chatRowId: Int64) throws -> Bool {
+        let sql = """
+        SELECT 1 FROM chat_message_join j WHERE j.message_date > ? AND j.message_date < ? AND +j.chat_id = ? LIMIT 1
+        """
+        let ceiling = legacySecondsCeiling
+        return try !connection.query(sql, bindings: [.integer(-ceiling), .integer(ceiling), .integer(chatRowId)]) {
+            $0.int64(at: 0)
+        }.isEmpty
     }
 
     /// Runs all queries in one snapshot. Setup retries busy locks before running the closure at most once.
@@ -75,7 +96,7 @@ public struct SQLiteChatStore: Sendable {
         }
     }
 
-    public func isQueryOnlyEnabled() throws -> Bool {
+    func isQueryOnlyEnabled() throws -> Bool {
         try withReadOnlyDatabase { connection in
             try connection.isQueryOnly
         }

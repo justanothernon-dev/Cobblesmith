@@ -11,11 +11,7 @@ struct MessagesExpectLatestOrderingTests {
 
     /// Rows are inserted out of date order on purpose: ROWID order and Message date order disagree.
     private static func store() throws -> (SQLiteChatStore, URL) {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("el-\(UUID().uuidString.prefix(8)).db")
-        var database: OpaquePointer?
-        try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
-        defer { sqlite3_close(database) }
-        let schema = """
+        let database = try FixtureSQLiteChatDB("""
         CREATE TABLE chat (guid TEXT);
         CREATE TABLE handle (id TEXT);
         CREATE TABLE message (guid TEXT, date INTEGER, text TEXT, handle_id INTEGER, is_from_me INTEGER,
@@ -41,9 +37,8 @@ struct MessagesExpectLatestOrderingTests {
           (1, 1, 2000), (1, 2, 3000), (1, 3, 2000), (1, 4, 1000), (1, 5, 2000), (1, 6, 2500),
           (1, 7, 4000), (1, 8, 4500), (1, 9, 5000), (1, 10, 1500), (2, 11, 2000),
           (1, 2, 3000);
-        """
-        try #require(sqlite3_exec(database, schema, nil, nil, nil) == SQLITE_OK)
-        return (SQLiteChatStore(databaseURL: url), url)
+        """)
+        return (database.store, database.url)
     }
 
     @Test("Only visible incoming Messages newer than the anchor count, ordered by date then ROWID")
@@ -100,11 +95,7 @@ struct MessagesExpectLatestOrderingTests {
     }
 
     private static func appleStore(_ rows: [Row]) throws -> (SQLiteChatStore, URL) {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("el-\(UUID().uuidString.prefix(8)).db")
-        var database: OpaquePointer?
-        try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
-        defer { sqlite3_close(database) }
-        let schema = """
+        let fixture = try FixtureSQLiteChatDB("""
         CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT);
         CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
         CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, date INTEGER, text TEXT, attributedBody BLOB,
@@ -118,8 +109,9 @@ struct MessagesExpectLatestOrderingTests {
             ON chat_message_join(message_date, message_id, chat_id);
         INSERT INTO chat VALUES (1, '\(chat)'), (2, 'iMessage;-;+15550100102');
         INSERT INTO handle VALUES (1, '+15550100101');
-        """
-        try #require(sqlite3_exec(database, schema, nil, nil, nil) == SQLITE_OK)
+        """)
+        let database = try fixture.open()
+        defer { sqlite3_close(database) }
         for (index, row) in rows.enumerated() {
             var statement: OpaquePointer?
             let insert = "INSERT INTO message (ROWID, guid, date, text, attributedBody, handle_id, is_from_me) "
@@ -143,15 +135,14 @@ struct MessagesExpectLatestOrderingTests {
             let join = "INSERT INTO chat_message_join VALUES (1, \(index + 1), \(row.date))"
             try #require(sqlite3_exec(database, join, nil, nil, nil) == SQLITE_OK)
         }
-        return (SQLiteChatStore(databaseURL: url), url)
+        return (fixture.store, fixture.url)
     }
 
     @Test("S-12: the uniform seek uses the covering date index with no temporary B-tree sort")
     func coveringIndexPlanHasNoTempSort() throws {
         let (_, url) = try Self.appleStore([Row(guid: "anchor", date: 750_000_000_000_000_000, text: "a")])
         defer { try? FileManager.default.removeItem(at: url) }
-        var database: OpaquePointer?
-        try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
+        let database = try FixtureSQLiteChatDB(at: url).open()
         defer { sqlite3_close(database) }
         sqlite3_exec(database, "ANALYZE", nil, nil, nil)
         let sql = SQLiteChatStore.incomingSeekSQL(
@@ -195,15 +186,39 @@ struct MessagesExpectLatestOrderingTests {
             Row(guid: "boom", date: base + 4, text: "detonated")
         ])
         defer { try? FileManager.default.removeItem(at: url) }
-        var database: OpaquePointer?
-        try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
-        let updates = "UPDATE message SET date_retracted = 1 WHERE guid = 'gone';"
-            + "UPDATE message SET schedule_type = 2 WHERE guid = 'later';"
-            + "UPDATE message SET was_detonated = 1 WHERE guid = 'boom';"
-        try #require(sqlite3_exec(database, updates, nil, nil, nil) == SQLITE_OK)
-        sqlite3_close(database)
+        try FixtureSQLiteChatDB(at: url).execute(
+            "UPDATE message SET date_retracted = 1 WHERE guid = 'gone';"
+                + "UPDATE message SET schedule_type = 2 WHERE guid = 'later';"
+                + "UPDATE message SET was_detonated = 1 WHERE guid = 'boom';"
+        )
         let unseen = try store.newestIncomingMessages(conversationId: Self.chat, afterMessageId: "anchor")
         #expect(unseen.map(\.id) == ["rich"])
         #expect(unseen.first?.text == "Typed in a new bubble")
+    }
+}
+
+extension MessagesExpectLatestOrderingTests {
+    @Test("Legacy second-resolution and nanosecond dates decode to the same preview timestamp")
+    func legacySecondsAndNanosecondsDecodeIdentically() throws {
+        let database = try FixtureSQLiteChatDB("""
+        CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT);
+        CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
+        CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, date INTEGER, handle_id INTEGER, text TEXT,
+                              is_from_me INTEGER);
+        CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER, message_date INTEGER);
+        INSERT INTO chat VALUES (1, 'iMessage;-;+14155550177');
+        INSERT INTO handle VALUES (1, '+14155550177');
+        INSERT INTO message VALUES (1, 'anchor', 0, 1, 'anchor', 1),
+            (2, 'legacy', 700000000, 1, 'legacy seconds', 0),
+            (3, 'current', 700000000000000000, 1, 'nanoseconds', 0);
+        INSERT INTO chat_message_join VALUES (1, 1, 0), (1, 2, 700000000), (1, 3, 700000000000000000);
+        """)
+        defer { database.remove() }
+
+        let previews = try database.store
+            .newestIncomingMessages(conversationId: "iMessage;-;+14155550177", afterMessageId: "anchor")
+        let expected = ISO8601DateFormatter().string(from: Date(timeIntervalSinceReferenceDate: 700_000_000))
+        #expect(previews.map(\.id) == ["legacy", "current"])
+        #expect(previews.map(\.timestamp) == [expected, expected])
     }
 }

@@ -58,11 +58,11 @@ struct MessagesExtendedReadsUnitTests {
         #expect(hit.participants?.map(\.id) == [Self.handle])
     }
 
-    @Test func searchReportsDecodeAndConversationFailuresAlongsideResults() async throws {
+    @Test func searchReportsConversationFailuresAlongsideResults() async throws {
         let service = makeService(includeFailures: true)
         let result = try await service.search(MessagesSearchOptions(query: "receipt"))
         #expect(result.resolvedExitCode == .success)
-        #expect(result.outcome.warnings?.count == 2)
+        #expect(result.outcome.warnings?.count == 1)
         #expect(result.results.map(\.message.id) == ["latest", "same-later", "same-earlier", "archived"])
     }
 
@@ -106,18 +106,12 @@ private extension MessagesExtendedReadsUnitTests {
         )
         let error = ConversationInlineError(code: "test_failure", message: "A fixture could not be read.")
         let beta = EngineConversationSnapshot(id: "chat-beta", loadError: includeFailures ? error : nil)
-        var messages = [
+        let messages = [
             message("archived", row: 1, age: 8 * 86_400),
             message("same-earlier", row: 2, age: 3600),
             message("same-later", row: 3, age: 3600, media: true),
             message("latest", row: 4, age: 0, selfSent: true)
         ]
-        if includeFailures {
-            messages.append(EngineMessageSnapshot(
-                id: "unreadable", rowId: 5, threadId: alpha.id, timestamp: Self.stamp,
-                senderHandle: Self.handle, isFromMe: false, decodeError: error
-            ))
-        }
         return MessagesReadService(
             engine: FixtureMessagesReadEngine(
                 conversations: [alpha, beta], messagesByConversation: [alpha.id: messages]

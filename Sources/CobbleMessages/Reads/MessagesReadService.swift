@@ -39,7 +39,7 @@ public struct MessagesReadService: Sendable {
     let contactResolver: ContactResolver
     let now: @Sendable () -> Date
 
-    public init(
+    init(
         engine: any MessagesReadEngine,
         contactResolver: ContactResolver = ContactResolver(),
         now: @escaping @Sendable () -> Date = Date.init
@@ -130,7 +130,7 @@ extension MessagesReadService {
             olderCursor: page.truncated ? page.olderCursor : nil
         )
         return readPage([item], nextCursor: page.olderCursor,
-                        warnings: Self.readWarnings(loaded, messages: withinWindow.filter(sender.includes)),
+                        warnings: Self.readWarnings(loaded),
                         contactsAccess: resolved.access)
     }
 
@@ -151,7 +151,7 @@ extension MessagesReadService {
         lines: Int?, turns: Int?
     ) -> HistoryPreview {
         let groups = groupTurns(messages.filter(\.isDisplayable)).compactMap { turn -> [EngineMessageSnapshot]? in
-            let eligible = turn.filter { sender.includes($0) && $0.decodeError == nil }
+            let eligible = turn.filter { sender.includes($0) }
             return eligible.isEmpty ? nil : eligible
         }
         let requested = turns.map { groups.suffix($0) } ?? groups[...]

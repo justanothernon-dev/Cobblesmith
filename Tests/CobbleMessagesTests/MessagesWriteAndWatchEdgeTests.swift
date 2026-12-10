@@ -5,7 +5,6 @@ import SmithCore
 import SmithIdentity
 @testable import CobbleMessages
 import SmithTestSupport
-import SQLite3
 import Testing
 
 @Suite("Messages write and watch edge cases")
@@ -49,9 +48,7 @@ struct MessagesWriteAndWatchEdgeTests {
     }
 
     @Test func matchingConversationsTracksOnlyOutgoingMessages() throws {
-        let dbURL = try tempSQLiteURL()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        try execSQL(dbURL, """
+        let database = try FixtureSQLiteChatDB("""
             CREATE TABLE chat (guid TEXT);
             CREATE TABLE handle (id TEXT);
             CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
@@ -63,7 +60,8 @@ struct MessagesWriteAndWatchEdgeTests {
             INSERT INTO message VALUES ('out-1', 100, 1), ('in-2', 200, 0);
             INSERT INTO chat_message_join VALUES (1, 1, 100), (1, 2, 200);
             """)
-        let store = SQLiteChatStore(databaseURL: dbURL)
+        defer { database.remove() }
+        let store = database.store
         let snapshots = try store.matchingConversations(
             normalizedHandles: ["peer@example.invalid"], normalize: { $0.lowercased() }
         )
@@ -136,16 +134,12 @@ struct MessagesWriteAndWatchEdgeTests {
 
     @Test("Live upserts load row IDs by bare GUID for ordinary and multipart IDs in one lookup")
     func bareGuidRowIds() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cobble-watch-rowid-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let database = directory.appendingPathComponent("chat.db")
-        try execSQL(database, """
+        let database = try FixtureSQLiteChatDB("""
             CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT);
             INSERT INTO message (ROWID, guid) VALUES (51, 'G-51'), (52, 'G-52');
             """)
-        let engine = LiveBeeperMessagesWatchEngine(chatStore: SQLiteChatStore(databaseURL: database))
+        defer { database.remove() }
+        let engine = LiveBeeperMessagesWatchEngine(chatStore: database.store)
         let messages = ["G-51", "G-52", "G-52_1", "G-missing"].map {
             PlatformSDK.Message(id: $0, timestamp: 1, senderID: "alex@example.invalid", text: "Invented")
         }
@@ -163,9 +157,7 @@ struct MessagesWriteAndWatchEdgeTests {
     }
 
     @Test func chatMetadataAndInternationalHandlesAndEmptyInboxContactsAccess() async throws {
-        let dbURL = try tempSQLiteURL()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        try execSQL(dbURL, """
+        let database = try FixtureSQLiteChatDB("""
             CREATE TABLE chat (guid TEXT, last_read_message_timestamp INTEGER DEFAULT 0);
             CREATE TABLE message (guid TEXT, date INTEGER, date_read INTEGER DEFAULT 0,
                 is_from_me INTEGER, is_read INTEGER, item_type INTEGER DEFAULT 0,
@@ -183,7 +175,8 @@ struct MessagesWriteAndWatchEdgeTests {
             INSERT INTO chat_message_join VALUES
                 (1, 1, 400), (2, 2, 100), (2, 3, 200), (3, 4, 100), (3, 5, 200);
             """)
-        let store = SQLiteChatStore(databaseURL: dbURL)
+        defer { database.remove() }
+        let store = database.store
         let meta = try store.chatMetadata(guids: ["c-manual", "c-rxn-only", "c-rxn-plus-text"])
         #expect(meta["c-manual"]?.isMarkedUnread == true)
         let state1 = try store.messageMutationState(conversationId: "c-manual", messageGuid: "m1")
@@ -192,8 +185,8 @@ struct MessagesWriteAndWatchEdgeTests {
         #expect(state5.present && state5.dateRetracted == 999)
 
         // Ofcom UK drama range (+44 1632 960xxx) vs unassignable NANP N=1 prefix (+1 163...) share last 10 digits.
-        #expect(Set(MessagesHandle.keys("+441632960101")).isDisjoint(with: MessagesHandle.keys("+11632960101")))
-        #expect(!Set(MessagesHandle.keys("(202) 555-0101")).isDisjoint(with: MessagesHandle.keys("+12025550101")))
+        #expect(Set(HandleKeys.keys("+441632960101")).isDisjoint(with: HandleKeys.keys("+11632960101")))
+        #expect(!Set(HandleKeys.keys("(202) 555-0101")).isDisjoint(with: HandleKeys.keys("+12025550101")))
 
         let emptyService = MessagesReadService(
             engine: FixtureMessagesReadEngine(),
@@ -230,8 +223,8 @@ extension MessagesWriteAndWatchEdgeTests {
         #expect(page3.outcome.nextCursor == nil)
 
         // Extreme future/past dates clamp instead of overflowing Int64 nanoseconds.
-        let farFuture = try MessagesTimeParser.parse("2500-01-01", now: now)
-        let farPast = try MessagesTimeParser.parse("1600-01-01", now: now)
+        let farFuture = try SmithTimeParser.parse("2500-01-01", now: now)
+        let farPast = try SmithTimeParser.parse("1600-01-01", now: now)
         #expect(MessagesFormatting.cocoaNanoseconds(farFuture, rounding: .up) == Int64.max)
         #expect(MessagesFormatting.cocoaNanoseconds(farPast, rounding: .down) == Int64.min)
 
@@ -327,28 +320,6 @@ private final class SecondItemPermissionErrorWriteEngine: MessagesWriteEngine, @
     func matchingConversations(normalizedHandles: Set<String>)
         async throws -> [ParticipantConversationSnapshot] { [] }
     func dispose() async throws {}
-}
-
-private final class LineCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private var lines: [String] = []
-    func append(_ line: String) { lock.withLock { lines.append(line) } }
-    func frames() -> [[String: Any]] {
-        lock.withLock {
-            lines.compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
-        }
-    }
-}
-
-private func tempSQLiteURL() throws -> URL {
-    FileManager.default.temporaryDirectory.appendingPathComponent("cobble-fix-\(UUID().uuidString).sqlite")
-}
-
-private func execSQL(_ url: URL, _ sql: String) throws {
-    var database: OpaquePointer?
-    try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
-    defer { sqlite3_close(database) }
-    try #require(sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK)
 }
 
 private final class WatchWarningBox: @unchecked Sendable {

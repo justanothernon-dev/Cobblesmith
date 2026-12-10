@@ -6,13 +6,13 @@ import SmithIdentity
 
 /// Live `MessagesWatchEngine` over Beeper's event watcher. Passive: it subscribes from the current database
 /// state and never calls `onThreadSelected`, so it sends no read receipts and changes no unread state.
-public struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
+struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
     private static let tapbackKeys = ["dislike", "emphasize", "question", "sticker", "heart", "laugh", "like"]
 
     private let stateDirectory: URL
     private let chatStore: SQLiteChatStore
 
-    public init(
+    init(
         stateDirectory: URL = LiveBeeperMessagesEngine.defaultStateDirectory(),
         chatStore: SQLiteChatStore = SQLiteChatStore()
     ) {
@@ -20,7 +20,7 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
         self.chatStore = chatStore
     }
 
-    public func startWatching(
+    func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
         onWarning: @escaping @Sendable (String, String) -> Void,
         onFatalError: @escaping @Sendable (String) -> Void
@@ -51,7 +51,7 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
         }
     }
 
-    public func hydrateMessage(conversationId: String, messageGuid: String) async throws -> EngineMessageSnapshot? {
+    func hydrateMessage(conversationId: String, messageGuid: String) async throws -> EngineMessageSnapshot? {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
         guard let message = try await api.getMessage(threadID: conversationId, messageID: messageGuid) else {
             return nil
@@ -59,7 +59,7 @@ public struct LiveBeeperMessagesWatchEngine: MessagesWatchEngine {
         return snapshot(message, threadId: conversationId, rowIds: rowIds(for: [message.id]))
     }
 
-    public func conversationSnapshot(conversationId: String) async throws -> EngineConversationSnapshot? {
+    func conversationSnapshot(conversationId: String) async throws -> EngineConversationSnapshot? {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
         return try await api.getThread(threadID: conversationId).map(LiveBeeperMessagesEngine.snapshot(thread:))
     }

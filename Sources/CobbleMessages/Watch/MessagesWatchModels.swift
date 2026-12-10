@@ -29,7 +29,7 @@ public struct MessagesWatchOptions: Sendable, Equatable {
 }
 
 /// Raw event emitted across the internal `MessagesWatchEngine` seam.
-public enum EngineWatchEvent: Sendable, Equatable {
+enum EngineWatchEvent: Sendable, Equatable {
     case messageUpserted(conversationId: String, message: EngineMessageSnapshot)
     case messageUpdated(conversationId: String, message: EngineMessageSnapshot)
     case messageDeleted(conversationId: String, messageId: String)
@@ -63,7 +63,7 @@ extension EngineWatchEvent {
 }
 
 /// Live-only passive event stream and Message hydration for a single Messages database.
-public protocol MessagesWatchEngine: Sendable {
+protocol MessagesWatchEngine: Sendable {
     func startWatching(
         onEvent: @escaping @Sendable (EngineWatchEvent) -> Void,
         onWarning: @escaping @Sendable (String, String) -> Void,
@@ -74,12 +74,7 @@ public protocol MessagesWatchEngine: Sendable {
 }
 
 /// One Reaction as emitted by `messages watch` frames: the emoji and who sent it.
-public struct MessageReactionItem: Codable, Sendable, Equatable {
+public struct MessageReactionItem: Encodable, Sendable, Equatable {
     public let emoji: String
     public let sender: MessageParticipant
-
-    public init(emoji: String, sender: MessageParticipant) {
-        self.emoji = emoji
-        self.sender = sender
-    }
 }

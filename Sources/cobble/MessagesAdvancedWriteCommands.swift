@@ -17,7 +17,7 @@ struct MessageContentGuards: ParsableArguments {
     }
 }
 
-private struct ConversationArgument: ParsableArguments {
+struct ConversationArgument: ParsableArguments {
     @Argument(help: "Conversation GUID, Handle, Contact Card name or group title.") var target: String?
     @Option(name: .customLong("to"), help: "Conversation target.") var named: String?
 

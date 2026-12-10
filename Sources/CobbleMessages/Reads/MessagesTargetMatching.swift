@@ -112,11 +112,11 @@ extension SQLiteChatStore {
 
 // Both live engines answer title and card lookups with indexed queries, never by listing every Conversation.
 extension LiveBeeperMessagesEngine {
-    public func conversationIDs(matchingTitle title: String) async throws -> Set<String> {
+    func conversationIDs(matchingTitle title: String) async throws -> Set<String> {
         try chatStore.conversationGuids(matchingTitle: title)
     }
 
-    public func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot] {
+    func conversations(matchingHandles handles: Set<String>) async throws -> [EngineConversationSnapshot] {
         let ids = Set(try chatStore.conversationGuids(
             matchingHandles: handles, normalize: contactResolver.normalizeHandle
         ))
@@ -125,7 +125,7 @@ extension LiveBeeperMessagesEngine {
 }
 
 extension LiveBeeperMessagesWriteEngine {
-    public func conversationIDs(matchingTitle title: String) async throws -> Set<String> {
+    func conversationIDs(matchingTitle title: String) async throws -> Set<String> {
         try store.conversationGuids(matchingTitle: title)
     }
 }

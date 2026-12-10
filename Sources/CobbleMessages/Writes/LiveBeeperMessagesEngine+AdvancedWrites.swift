@@ -6,7 +6,7 @@ import PlatformSDK
 extension LiveBeeperMessagesWriteEngine {
     /// The exact part, only when `chat_message_join` positively places its Message in `conversationId` (never
     /// inferred from a missing `threadID`). A part without its own link takes the scoped stored Thread Root.
-    public func lookupMessage(conversationId: String, messageId: String) async throws -> EngineMessageSnapshot? {
+    func lookupMessage(conversationId: String, messageId: String) async throws -> EngineMessageSnapshot? {
         let message: PlatformSDK.Message?
         do {
             let guid = messageGUID(fromID: messageId)
@@ -25,10 +25,10 @@ extension LiveBeeperMessagesWriteEngine {
                      isFromMe: snapshot.isFromMe, text: snapshot.text, attachments: snapshot.attachments,
                      reactions: snapshot.reactions, links: snapshot.links, buttons: snapshot.buttons,
                      linkedMessageId: root, isDeleted: snapshot.isDeleted, isAction: snapshot.isAction,
-                     decodeError: snapshot.decodeError, isErrored: snapshot.isErrored, sendStatus: snapshot.sendStatus)
+                     isErrored: snapshot.isErrored, sendStatus: snapshot.sendStatus)
     }
 
-    public func conversationIds(containingMessage messageId: String) async throws -> Set<String> {
+    func conversationIds(containingMessage messageId: String) async throws -> Set<String> {
         Set(try store.conversationGuids(containingMessageGuid: messageGUID(fromID: messageId)))
     }
 
@@ -36,7 +36,7 @@ extension LiveBeeperMessagesWriteEngine {
     /// reaction: a self row for the exact `(associated_message_guid, associated_message_type,`
     /// `associated_message_emoji)` key and direction must appear after the pre-dispatch `maxRowId`, and the latest
     /// self row for that key must leave the requested state. Retry reports drain once that evidence holds.
-    public func setReaction(
+    func setReaction(
         conversationId: String, messageId: String, reactionKey: String, active: Bool
     ) async throws -> EngineReactionOutcome {
         let key = ReactionStorageKey(reactionKey)
@@ -66,7 +66,7 @@ extension LiveBeeperMessagesWriteEngine {
         return .applied
     }
 
-    public func editMessage(conversationId: String, messageId: String, text: String) async throws {
+    func editMessage(conversationId: String, messageId: String, text: String) async throws {
         let before = try store.messageMutationState(conversationId: conversationId, messageGuid: messageId)
         try await perform { try await $0.editMessage(threadID: conversationId, messageID: messageId, content: text) }
         let wanted = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -81,7 +81,7 @@ extension LiveBeeperMessagesWriteEngine {
 
     /// The service already refused failed and pending targets from its snapshot; this proves the exact part
     /// was retracted, and a part that cannot be read back stays uncertain.
-    public func undoSend(conversationId: String, messageId: String) async throws {
+    func undoSend(conversationId: String, messageId: String) async throws {
         try await perform { try await $0.deleteMessage(threadID: conversationId, messageID: messageId) }
         try await pollUntil(timeoutSeconds: 3, failureCode: "undo_send_unconfirmed",
                             message: "Unsent Message was not marked retracted in Messages database.") {
@@ -99,7 +99,7 @@ extension LiveBeeperMessagesWriteEngine {
     }
 
     /// Unconditional toggle; the service skips already-unread and refuses unprovable Conversations first.
-    public func markAsUnread(conversationId: String) async throws {
+    func markAsUnread(conversationId: String) async throws {
         try await perform { try await $0.markAsUnread(threadID: conversationId) }
         try await pollUntil(timeoutSeconds: 3, failureCode: "mark_unread_unconfirmed",
                             message: "Conversation did not become unread in Messages database.") {
@@ -107,16 +107,16 @@ extension LiveBeeperMessagesWriteEngine {
         }
     }
 
-    public func setMuted(conversationId: String, muted: Bool) async throws {
+    func setMuted(conversationId: String, muted: Bool) async throws {
         try await perform { try await $0.updateThread(threadID: conversationId, muted: muted) }
     }
 
-    public func notifyAnyway(conversationId: String) async throws {
+    func notifyAnyway(conversationId: String) async throws {
         try await perform { try await $0.notifyAnyway(threadID: conversationId) }
     }
 
     /// GUID-only SDK call: the service has already proved the Message joins exactly this one Conversation.
-    public func loadAttachment(conversationId: String, messageId: String) async throws {
+    func loadAttachment(conversationId: String, messageId: String) async throws {
         try await perform { try await $0.loadAttachment(messageID: messageId) }
     }
 

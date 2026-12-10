@@ -87,7 +87,7 @@ struct MessagesReadRendering {
         let renderedText = message.isRetracted && message.text == "{{sender}} unsent a message" ? nil : message.text
         return MessageItem(
             id: message.id,
-            timestamp: MessagesFormatting.timestampString(message.timestamp),
+            at: MessagesFormatting.timestampString(message.timestamp),
             from: includeSender ? participant(message.senderHandle, isSelf: message.isFromMe) : nil,
             text: renderedText,
             attachments: message.attachments.map(makeAttachment),

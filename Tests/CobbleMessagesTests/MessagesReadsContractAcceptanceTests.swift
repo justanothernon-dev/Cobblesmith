@@ -135,7 +135,7 @@ struct MessagesReadsContractAcceptanceTests {
 
     @Test("cobble messages CLI exposes unread, recent, owe with --direct and omits legacy aliases/flags")
     func cliExposesWaveAMessagesVerbsWithoutLegacyAliases() async throws {
-        let binaryURL = try await Self.locateCobbleExecutable(repoRoot: repoRoot)
+        let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("unread"))
@@ -153,37 +153,11 @@ struct MessagesReadsContractAcceptanceTests {
     }
 
     private static func createSyntheticAttachmentDB(at url: URL) throws {
-        var handle: OpaquePointer?
-        guard sqlite3_open(url.path, &handle) == SQLITE_OK, let handle else {
-            throw SmithError(code: "sqlite_setup", message: "Could not create synthetic test DB.")
-        }
-        defer { sqlite3_close(handle) }
-        let sql = """
+        _ = try FixtureSQLiteChatDB("""
         CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, guid TEXT, filename TEXT, mime_type TEXT);
         INSERT INTO attachment (ROWID, guid, filename, mime_type) VALUES
           (1, 'att-local-png', '~/Library/Messages/Attachments/00/sample.png', 'image/png'),
           (2, 'att-icloud-png', '~/Library/Messages/Attachments/00/missing.png', 'image/png');
-        """
-        guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else {
-            throw SmithError(code: "sqlite_setup", message: "Could not populate synthetic test DB.")
-        }
-    }
-
-    private static func locateCobbleExecutable(repoRoot: URL) async throws -> URL {
-        let candidates = [
-            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/cobble"),
-            repoRoot.appendingPathComponent(".build/debug/cobble")
-        ]
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        _ = try await TestProcess.run(
-            executable: URL(fileURLWithPath: "/usr/bin/env"),
-            arguments: ["swift", "build", "--product", "cobble"], workingDirectory: repoRoot
-        )
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        throw SmithError(code: "binary_not_found", message: "Built cobble executable not found.")
+        """, at: url)
     }
 }

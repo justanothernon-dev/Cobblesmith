@@ -2,7 +2,7 @@ import SmithTestSupport
 import Foundation
 import SmithCore
 import SmithIdentity
-import CobbleMessages
+@testable import CobbleMessages
 import Testing
 
 @Suite("Messages Unread, Recent, and Owe Behavior Acceptance")

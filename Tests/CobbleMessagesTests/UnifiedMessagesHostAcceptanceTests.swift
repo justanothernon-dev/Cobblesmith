@@ -109,7 +109,7 @@ struct UnifiedMessagesHostAcceptanceTests {
             watchEngine: broadcaster,
             readEngine: FixtureMessagesReadEngine(conversations: [convA, convB])
         )
-        let (linesA, linesB, gateA, gateB) = (LineBucket(), LineBucket(), AsyncGate(), AsyncGate())
+        let (linesA, linesB, gateA, gateB) = (FixtureLineCollector(), FixtureLineCollector(), AsyncGate(), AsyncGate())
 
         let taskA = Task {
             try await service.run(MessagesWatchOptions(chatTargets: [chatA], debounceMilliseconds: 0),
@@ -290,13 +290,6 @@ private final class CountingWatchEngine: MessagesWatchEngine, @unchecked Sendabl
     func conversationSnapshot(conversationId: String) async throws -> EngineConversationSnapshot? {
         conversations[conversationId]
     }
-}
-
-private final class LineBucket: @unchecked Sendable {
-    private let lock = NSLock()
-    private var lines: [String] = []
-    func append(_ line: String) { lock.withLock { lines.append(line) } }
-    func contains(_ needle: String) -> Bool { lock.withLock { lines.contains { $0.contains(needle) } } }
 }
 
 private final class AsyncGate: @unchecked Sendable {

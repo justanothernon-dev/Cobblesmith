@@ -15,7 +15,7 @@ struct HostedMessagesTransportTests {
         for receipt in receipts {
             #expect(receipt["status"] as? String == "uncertain")
             #expect(receipt["retrySafe"] as? Bool == false)
-            #expect(receipt["nextCommand"] as? String == "cobble messages thread 'fixture@example.invalid'")
+            #expect(receipt["nextCommand"] as? String == "cobble messages thread fixture@example.invalid")
         }
     }
 

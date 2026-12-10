@@ -4,30 +4,30 @@ import SmithCore
 /// Outcome of one `sendMessage` dispatch after the adapter's post-send identity verification.
 /// Beeper's `PlatformAPI.sendMessage` already retries once and waits for `chat.db`, so `CobbleMessages` adds
 /// zero outer retry loop on Uncertain Writes.
-public enum EngineSendOutcome: Sendable, Equatable {
+enum EngineSendOutcome: Sendable, Equatable {
     case verified(messageId: String, linkedMessageId: String? = nil)
     case uncertain(messageId: String? = nil, warning: String, detail: String)
 }
 
 /// Outcome returned by `createThread`.
-public enum EngineCreateThreadOutcome: Sendable, Equatable {
+enum EngineCreateThreadOutcome: Sendable, Equatable {
     case conversation(conversationId: String, sentMessageId: String?)
     case acceptedWithoutId
 }
 
 /// A Conversation whose full participant set equals the requested Handles, with its newest outgoing Message.
-public struct ParticipantConversationSnapshot: Sendable, Equatable {
-    public let conversationId: String
-    public let latestMessageId: String?
+struct ParticipantConversationSnapshot: Sendable, Equatable {
+    let conversationId: String
+    let latestMessageId: String?
 
-    public init(conversationId: String, latestMessageId: String? = nil) {
+    init(conversationId: String, latestMessageId: String? = nil) {
         self.conversationId = conversationId
         self.latestMessageId = latestMessageId
     }
 }
 
 /// Whether a reaction write changed `chat.db`: `alreadySatisfied` means the latest self row already matched.
-public enum EngineReactionOutcome: Sendable, Equatable {
+enum EngineReactionOutcome: Sendable, Equatable {
     case applied
     case alreadySatisfied
 }
@@ -35,7 +35,7 @@ public enum EngineReactionOutcome: Sendable, Equatable {
 /// Seam isolating Beeper write calls from `MessagesWriteService` orchestration and receipt logic.
 /// A `SmithError` with exit `4` means the call stopped before dispatch; any other error means it may have
 /// reached Messages and the write is uncertain.
-public protocol MessagesWriteEngine: Sendable {
+protocol MessagesWriteEngine: Sendable {
     /// Sends one text or one file (a reply when `quotedMessageId` names the Thread Root) and verifies it.
     func sendMessage(
         conversationId: String,

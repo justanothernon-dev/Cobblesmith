@@ -206,7 +206,7 @@ extension MessagesReadService {
     }
 
     private static func otherPartySpokeLast(_ messages: [EngineMessageSnapshot]) -> Bool {
-        messages.filter { !$0.isAction && !$0.isRetracted && $0.decodeError == nil }.max {
+        messages.filter { !$0.isAction && !$0.isRetracted }.max {
             MessagesFormatting.MessageSortKey($0) < MessagesFormatting.MessageSortKey($1)
         }.map { !$0.isFromMe } ?? false
     }
@@ -227,7 +227,7 @@ extension MessagesReadService {
                                   olderCursor: preview.truncated ? preview.olderCursor : nil)
         }
         return readPage(items, nextCursor: nextCursor,
-                        warnings: warnings + loaded.flatMap { Self.readWarnings($0, messages: $0.messages) },
+                        warnings: warnings + loaded.flatMap { Self.readWarnings($0) },
                         contactsAccess: resolved.access)
     }
 }

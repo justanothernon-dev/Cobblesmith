@@ -10,14 +10,14 @@ struct MessageHistoryPage {
 }
 
 extension LiveBeeperMessagesEngine {
-    public func listMessages(
+    func listMessages(
         conversationId: String,
         request: MessageHistoryRequest
     ) async throws -> [EngineMessageSnapshot] {
         try await fetchBoundedMessages(conversationId: conversationId, request: request)
     }
 
-    public func historyChanges(since: Date, before: Date? = nil) async throws -> [String: [String: Date]] {
+    func historyChanges(since: Date, before: Date? = nil) async throws -> [String: [String: Date]] {
         try chatStore.historyChanges(since: since, before: before)
     }
 
@@ -212,7 +212,7 @@ extension LiveBeeperMessagesEngine {
     private func hasHistoryLookahead(_ messages: [EngineMessageSnapshot], request: MessageHistoryRequest) -> Bool {
         guard request.minLineCount != nil || request.minTurnCount != nil else { return false }
         if request.requiresLastSpeaker && !messages.contains(where: {
-            isInWindow($0, request: request) && !$0.isAction && !$0.isRetracted && $0.decodeError == nil
+            isInWindow($0, request: request) && !$0.isAction && !$0.isRetracted
         }) { return false }
         return previewCutoff(messages, request: request) != nil
     }
@@ -243,7 +243,7 @@ extension LiveBeeperMessagesEngine {
 // MARK: - Native search
 
 extension LiveBeeperMessagesEngine {
-    public func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {
+    func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {
         let api = try BeeperPlatformSession.shared.api(stateDirectory: stateDirectory)
         let sender = request.selection.sender.fromMe.map { $0 ? "me" : "others" }
         let batchSize = max(min(request.limit, 500) * 2, 25)

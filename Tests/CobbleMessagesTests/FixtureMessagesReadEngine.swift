@@ -65,10 +65,6 @@ final class FixtureMessagesReadEngine: MessagesReadEngine, @unchecked Sendable {
                 }
                 return (messagesByConversationValue[chat.id] ?? []).compactMap { message in
                     guard request.selection.includes(message) else { return nil }
-                    if let error = message.decodeError {
-                        warnings.append(error.message)
-                        return nil
-                    }
                     guard message.text?.localizedCaseInsensitiveContains(request.selection.query) == true else {
                         return nil
                     }

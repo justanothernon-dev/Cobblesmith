@@ -1,7 +1,7 @@
 import Foundation
 import SmithCore
 import SmithIdentity
-import CobbleMessages
+@testable import CobbleMessages
 import SmithTestSupport
 import Testing
 
@@ -28,7 +28,7 @@ struct MessagesWatchAcceptanceTests {
             now: { now }
         )
 
-        let collector = WatchLineCollector()
+        let collector = FixtureLineCollector()
         let exitCode = try await service.run(
             MessagesWatchOptions(debounceMilliseconds: 5),
             emit: { collector.append($0) },
@@ -45,7 +45,7 @@ struct MessagesWatchAcceptanceTests {
 
         #expect(exitCode == .success)
         #expect(watchEngine.stopCount == 1)
-        let frames = try collector.decodedObjects()
+        let frames = try collector.frames()
         let types = Set(frames.compactMap { $0["type"] as? String })
         for expected in WatchEventType.allCases {
             #expect(types.contains(expected.rawValue))
@@ -65,7 +65,7 @@ struct MessagesWatchAcceptanceTests {
         let chatA = "iMessage;-;+14155550901"
         let (service, watchEngine) = WatchTestHelpers.makeRichFixtureService(now: now, chatA: chatA)
 
-        let collector = WatchLineCollector()
+        let collector = FixtureLineCollector()
         _ = try await service.run(
             MessagesWatchOptions(chatTargets: [chatA], debounceMilliseconds: 5),
             emit: { collector.append($0) },
@@ -75,7 +75,7 @@ struct MessagesWatchAcceptanceTests {
             }
         )
 
-        let frames = try collector.decodedObjects()
+        let frames = try collector.frames()
         #expect(frames.first?["type"] as? String == "ready")
         #expect(frames.first?["contactsAccess"] as? String == "denied")
         #expect(frames.contains { ($0["code"] as? String) == "contacts_degraded" })
@@ -102,26 +102,6 @@ struct MessagesWatchAcceptanceTests {
         #expect(help.stdout.contains("--events"))
         #expect(help.stdout.contains("--debounce-ms"))
         #expect(help.stdout.contains("--direct"))
-    }
-}
-
-private final class WatchLineCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private var lines: [String] = []
-
-    func append(_ line: String) {
-        lock.withLock { lines.append(line) }
-    }
-
-    func decodedObjects() throws -> [[String: Any]] {
-        let snapshot = lock.withLock { lines }
-        return try snapshot.map { line in
-            guard !line.contains("\n"),
-                  let obj = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else {
-                throw SmithError(code: "invalid_ndjson", message: "Expected single-line JSON object.")
-            }
-            return obj
-        }
     }
 }
 

@@ -1,9 +1,8 @@
 import Foundation
 import SmithCore
 import SmithIdentity
-import CobbleMessages
+@testable import CobbleMessages
 import SmithTestSupport
-import SQLite3
 import Testing
 
 @Suite("Messages Thread, Search, and Who Acceptance")
@@ -246,11 +245,6 @@ private enum ExtendedReadsFixtures {
     }
 
     static func createSyntheticFullHistoryDB(at url: URL, chatCount: Int) throws {
-        var handle: OpaquePointer?
-        guard sqlite3_open(url.path, &handle) == SQLITE_OK, let handle else {
-            throw SmithError(code: "sqlite_setup", message: "Could not open synthetic DB.")
-        }
-        defer { sqlite3_close(handle) }
         var sql = """
         CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
         CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT);
@@ -264,8 +258,6 @@ private enum ExtendedReadsFixtures {
             sql += "INSERT INTO chat (ROWID, guid) VALUES (\(idx), 'iMessage;-;group-casey-\(idx)');\n"
             sql += "INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (\(idx), 1);\n"
         }
-        guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else {
-            throw SmithError(code: "sqlite_setup", message: "Could not populate synthetic DB.")
-        }
+        _ = try FixtureSQLiteChatDB(sql, at: url)
     }
 }
