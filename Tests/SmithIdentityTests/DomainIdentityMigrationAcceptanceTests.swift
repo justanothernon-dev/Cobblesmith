@@ -138,7 +138,7 @@ struct DomainIdentityMigrationAcceptanceTests {
         }
 
         let gbResolver = ContactResolver(store: FixtureContactStore(status: .granted), defaultRegion: "GB")
-        #expect(gbResolver.normalizeHandle("07700 900123") == "+447700900123")
+        #expect(gbResolver.normalizeHandle("07400 123456") == "+447400123456")
         let usResolver = ContactResolver(store: FixtureContactStore(status: .granted), defaultRegion: "US")
         #expect(usResolver.normalizeHandle("(415) 555-0199") == "+14155550199")
     }
