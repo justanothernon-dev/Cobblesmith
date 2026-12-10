@@ -84,7 +84,7 @@ static void CGSCancelRequest(id request) {
     if (!request) {
         return;
     }
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @try {
             CGSVoid(request, "cancel");
         } @catch (id exception) {
@@ -157,7 +157,7 @@ static void CGSCancelRequest(id request) {
     }
     os_unfair_lock_unlock(&_lock);
     if (request || completion) {
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             (void)completion;
             if (request) {
                 @try {

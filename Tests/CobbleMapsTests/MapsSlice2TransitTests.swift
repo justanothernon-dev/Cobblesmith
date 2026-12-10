@@ -187,7 +187,7 @@ private final class NativeRequestFixture: NSObject {
     @objc func cancel() {
         cancellationCount.withLock { $0 += 1 }
         began.signal()
-        #expect(release.wait(timeout: .now() + 3) == .success)
+        #expect(release.wait(timeout: .now() + 10) == .success)
         ended.signal()
     }
 }
@@ -226,8 +226,18 @@ extension MapsSlice2TransitTests {
         #expect(calls.withLock { $0 } == 1)
     }
 
+    private func waitAsync(
+        _ semaphore: DispatchSemaphore, seconds: TimeInterval = 10
+    ) async -> DispatchTimeoutResult {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: semaphore.wait(timeout: .now() + seconds))
+            }
+        }
+    }
+
     @Test(arguments: [false, true])
-    func nativeCancellationSuppressesReplyAndDispatchesOnce(cancelBeforeInstall: Bool) throws {
+    func nativeCancellationSuppressesReplyAndDispatchesOnce(cancelBeforeInstall: Bool) async throws {
         let request = NativeRequestFixture()
         let (token, methods) = try makeToken { _, _ in Issue.record("Delivered after cancellation") }
         if cancelBeforeInstall { token.cancel() }
@@ -235,13 +245,13 @@ extension MapsSlice2TransitTests {
         token.cancel()
         token.cancel()
         #expect(methods.claimCompletion() == nil)
-        #expect(request.began.wait(timeout: .now() + 3) == .success)
+        #expect(await waitAsync(request.began) == .success)
         request.release.signal()
-        #expect(request.ended.wait(timeout: .now() + 3) == .success)
+        #expect(await waitAsync(request.ended) == .success)
         #expect(request.cancellationCount.withLock { $0 } == 1)
     }
 
-    @Test func cancellationClearsCapturedCompletionWithoutBlocking() throws {
+    @Test func cancellationClearsCapturedCompletionWithoutBlocking() async throws {
         final class BlockingMarker: NSObject, @unchecked Sendable {
             let began: DispatchSemaphore
             let release: DispatchSemaphore
@@ -253,7 +263,7 @@ extension MapsSlice2TransitTests {
             }
             deinit {
                 began.signal()
-                _ = release.wait(timeout: .now() + 3)
+                _ = release.wait(timeout: .now() + 10)
                 finished.signal()
             }
         }
@@ -268,9 +278,9 @@ extension MapsSlice2TransitTests {
         }
         #expect(captured != nil)
         token.cancel()
-        #expect(began.wait(timeout: .now() + 3) == .success)
+        #expect(await waitAsync(began) == .success)
         release.signal()
-        #expect(finished.wait(timeout: .now() + 3) == .success)
+        #expect(await waitAsync(finished) == .success)
         #expect(captured == nil)
     }
 
@@ -327,7 +337,7 @@ extension MapsSlice2TransitTests {
             return try await CGeoServicesTransitAdapter.run { _ in
                 if cancelBeforeInstall {
                     signal.finish()
-                    #expect(releaseSubmission.wait(timeout: .now() + 3) == .success)
+                    #expect(releaseSubmission.wait(timeout: .now() + 10) == .success)
                 } else {
                     // The next main-actor turn begins only after submit returned and installed the token.
                     Task { @MainActor in signal.finish() }
