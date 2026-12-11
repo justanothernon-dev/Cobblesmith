@@ -56,11 +56,27 @@ struct Cobble: CobbleCommand {
             SmithIdentity.canParseSamplePhoneNumber("+1 (650) 253-0000", in: bundle, allowModuleFallback: false) != nil
         }
         registerBuiltInDomains()
-        let arguments = Array(CommandLine.arguments.dropFirst())
+        let arguments = resolvedLaunchArguments(Array(CommandLine.arguments.dropFirst()))
         let result = await dispatch(arguments: arguments)
         FileHandle.standardOutput.write(result.stdout)
         FileHandle.standardError.write(result.stderr)
         Foundation.exit(result.exitCode)
+    }
+
+    /// Defaults a zero-argument `Cobblesmith.app` launch to `serve-host`.
+    ///
+    /// When macOS LaunchServices opens `Cobblesmith.app` for a sandboxed caller (such as a Seatbelt
+    /// wrapper), it strips `NSWorkspace.OpenConfiguration.arguments` and may pass only a `-psn_*`
+    /// token. Defaulting that empty app-bundle launch to `serve-host` lets sandboxed callers
+    /// cold-start the Permission Host while keeping explicit invocations and outside-bundle CLI
+    /// behavior unchanged.
+    static func resolvedLaunchArguments(
+        _ rawArguments: [String],
+        insidePermissionHost: Bool = PermissionHostContext.current().isRunningInsidePermissionHost
+    ) -> [String] {
+        guard insidePermissionHost else { return rawArguments }
+        let filtered = rawArguments.filter { !$0.hasPrefix("-psn_") }
+        return filtered.isEmpty ? ["serve-host"] : filtered
     }
 
     static func registerBuiltInDomains(in registry: DomainRegistry = .shared) {
