@@ -1,5 +1,5 @@
 {
-  "originHash" : "69cf06da122d066aabbb93d6ffb1cf05d7732dd84808325e540eb85af86e6c1e",
+  "originHash" : "123e8fb359f7ed3e58f08ade5e2be08ff78e9a9e295aee0bf523873a61008f2a",
   "pins" : [
     {
       "identity" : "betterswiftax",
@@ -42,8 +42,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/PhoneNumberKit/PhoneNumberKit.git",
       "state" : {
-        "revision" : "3c9c4e9f084c7bf8b51b1f078867dbd8f51eb1b2",
-        "version" : "5.0.15"
+        "revision" : "77bee85ba05da94379b8863e78720a2e61472307",
+        "version" : "5.0.16"
       }
     },
     {

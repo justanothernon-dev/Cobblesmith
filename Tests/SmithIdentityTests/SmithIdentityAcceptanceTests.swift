@@ -69,9 +69,9 @@ struct SmithIdentityAcceptanceTests {
         }
     }
 
-    @Test("S-13: PhoneNumberKit stays pinned at 5.0.15 and the hand-rolled NANP parser is gone")
+    @Test("S-13: PhoneNumberKit stays pinned at 5.0.16 and the hand-rolled NANP parser is gone")
     func phoneNumberKitPinAndNoCustomParser() throws {
-        #expect(try PackagePins.resolvedVersion(identity: "phonenumberkit", repoRoot: repoRoot) == "5.0.15")
+        #expect(try PackagePins.resolvedVersion(identity: "phonenumberkit", repoRoot: repoRoot) == "5.0.16")
         let catalog = try String(
             contentsOf: repoRoot.appendingPathComponent("Sources/SmithIdentity/ContactCatalog.swift"),
             encoding: .utf8
