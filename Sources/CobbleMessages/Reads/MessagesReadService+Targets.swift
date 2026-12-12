@@ -4,7 +4,7 @@ import SmithIdentity
 
 extension MessagesReadService {
     public func who(
-        query: String, view: OutputView = .summary
+        query: String
     ) async throws -> SmithPage<MessagesOutcomeExtras, WhoConversationItem> {
         let handles = try targetHandles(query)
         let keys = Set(handles)
@@ -13,14 +13,14 @@ extension MessagesReadService {
         }
         let ordered = MessagesReadService.newestFirst(conversations, options: MessagesReadOptions())
         let resolved = resolveNames(ordered.flatMap { MessagesReadRendering.handles($0, messages: []) })
-        let renderer = MessagesReadRendering(names: resolved.names, view: view)
+        let renderer = MessagesReadRendering(names: resolved.names)
         let items = ordered.map { conversation in
             WhoConversationItem(
                 id: conversation.id, type: conversation.type,
                 title: MessagesReadRendering.nonEmptyTitle(conversation.title),
-                label: renderer.label(conversation),
+                memberPreview: renderer.memberPreview(conversation),
                 participantCount: conversation.participants.count,
-                participants: view == .full ? renderer.participants(conversation) : nil,
+                participants: renderer.participants(conversation),
                 lastMessageAt: conversation.timestamp.map(MessagesFormatting.timestampString),
                 unread: conversation.isUnread || conversation.isMarkedUnread,
                 error: conversation.loadError

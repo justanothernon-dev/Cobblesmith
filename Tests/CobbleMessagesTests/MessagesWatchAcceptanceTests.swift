@@ -59,7 +59,7 @@ struct MessagesWatchAcceptanceTests {
         #expect(hasWarning)
     }
 
-    @Test("watch --chat narrows to its Conversation before subscribing and renders Messages like thread --view full")
+    @Test("watch --chat narrows to its Conversation before subscribing and renders Messages like thread")
     func watchChatFilterAndFullRendering() async throws {
         let now = Self.fixedNow
         let chatA = "iMessage;-;+14155550901"
@@ -101,7 +101,7 @@ struct MessagesWatchAcceptanceTests {
         #expect(!help.stdout.contains("--after-rowid"))
         #expect(help.stdout.contains("--events"))
         #expect(help.stdout.contains("--debounce-ms"))
-        #expect(help.stdout.contains("--direct"))
+        #expect(!help.stdout.contains("--direct"))
     }
 }
 

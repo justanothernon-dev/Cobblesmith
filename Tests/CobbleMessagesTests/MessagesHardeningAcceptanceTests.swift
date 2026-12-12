@@ -35,8 +35,8 @@ struct MessagesHardeningAcceptanceTests {
         #expect(defaultOut.results.last?.markedUnread == true)
     }
 
-    @Test("owe includes service senders with unanswered Messages")
-    func oweIncludesServiceSenders() async throws {
+    @Test("owe skips automated 1:1 service senders that unread still includes")
+    func oweSkipsAutomatedServiceSenders() async throws {
         let now = Self.fixedNow
         let human = Self.unreadChat(id: "iMessage;-;+14155550101", handle: "+14155550101", rowId: 10, minutesAgo: 1)
         let smsft = Self.unreadChat(id: "SMS;-;898287(smsft)", handle: "898287(smsft)", rowId: 9, minutesAgo: 2)
@@ -53,7 +53,8 @@ struct MessagesHardeningAcceptanceTests {
         )
 
         let oweDefault = try await service.owe(MessagesReadOptions())
-        #expect(oweDefault.results.map(\.id) == [human.id, smsft.id, markedAuto.id])
+        #expect(oweDefault.results.map(\.id) == [human.id])
+        #expect(oweDefault.outcome.warnings == ["Skipped 2 automated 1:1 Conversations."])
     }
 
     @Test("Batch verbs await a slow target in turn instead of abandoning it on a timer")
@@ -83,9 +84,9 @@ struct MessagesHardeningAcceptanceTests {
     func cliExposesHardeningFlags() async throws {
         let binaryURL = try TestCLI.executable()
         let checks: [([String], [String])] = [
-            (["messages", "unread", "--help"], ["--max-turn-messages"]),
-            (["messages", "owe", "--help"], ["--max-turn-messages"]),
-            (["messages", "recent", "--help"], ["--max-turn-messages"]),
+            (["messages", "unread", "--help"], ["--limit", "--cursor", "--no-groups"]),
+            (["messages", "owe", "--help"], ["--limit", "--cursor", "--no-groups"]),
+            (["messages", "recent", "--help"], ["--limit", "--cursor", "--since"]),
             (["stop-host", "--help"], ["--force", "--restart-messages"])
         ]
         for (args, expected) in checks {

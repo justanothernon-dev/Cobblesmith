@@ -203,9 +203,9 @@ struct WatchFrameRenderer: Sendable {
 }
 
 enum WatchFrameMapper {
-    /// Watch Messages render exactly like `thread --view full`, with the sender on every Message.
+    /// Watch Messages render exactly like `thread` Messages, with the sender on every Message.
     static func messageItem(_ message: EngineMessageSnapshot, names: [String: String]) -> MessageItem {
-        MessagesReadRendering(names: names, view: .full).makeMessage(message, includeSender: true)
+        MessagesReadRendering(names: names).makeMessage(message, includeSender: true)
     }
 
     static func reactionItem(_ reaction: EngineReactionSnapshot, names: [String: String]) -> MessageReactionItem {

@@ -8,6 +8,10 @@ final class FixtureMessagesReadEngine: MessagesReadEngine, @unchecked Sendable {
     private var conversationsValue: [EngineConversationSnapshot]
     private var messagesByConversationValue: [String: [EngineMessageSnapshot]]
     private var conversationErrorsValue: [String: ConversationInlineError]
+    private var listMessagesCallsValue: [String] = []
+
+    /// Conversation IDs whose history was loaded, in call order.
+    var listMessagesCalls: [String] { lock.withLock { listMessagesCallsValue } }
 
     init(
         conversations: [EngineConversationSnapshot] = [],
@@ -43,6 +47,7 @@ final class FixtureMessagesReadEngine: MessagesReadEngine, @unchecked Sendable {
 
     func listMessages(conversationId: String, request: MessageHistoryRequest) async throws -> [EngineMessageSnapshot] {
         try lock.withLock {
+            listMessagesCallsValue.append(conversationId)
             if let error = conversationErrorsValue[conversationId] {
                 throw SmithError(
                     code: error.code,
