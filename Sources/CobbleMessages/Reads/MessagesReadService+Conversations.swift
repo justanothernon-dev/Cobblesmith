@@ -27,7 +27,7 @@ extension MessagesReadService {
             switch self {
             case .unread: 15
             case .recent: 15
-            case .owe: 10
+            case .owe: 15
             }
         }
     }
@@ -36,7 +36,6 @@ extension MessagesReadService {
         _ kind: ConversationRead, options: MessagesReadOptions
     ) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         let limit = try Self.positive(options.limit ?? kind.defaultLimit, flag: "--limit")
-        let maxMessages = try Self.turnLimit(options.maxTurnMessages)
         let window = try MessageReadWindow(
             since: options.since, before: options.before, cursor: options.cursor, now: now()
         )
@@ -51,6 +50,7 @@ extension MessagesReadService {
         var selected: [LoadedConversation] = []
         var warnings: [String] = []
         var hasMore = false
+        var skippedAutomatedCount = 0
         while !hasMore && !selection.finished {
             try Task.checkCancellation()
             let candidates = try await selection.nextBatch(engine, includeUndated: includeUndated)
@@ -60,8 +60,15 @@ extension MessagesReadService {
                     hasMore = true
                     break
                 }
+                if kind == .owe, MessagesAutomatedHandle.isAutomatedSingle(candidate) {
+                    // Skipped before any history load. Past the limit this only probes for a next page:
+                    // nextCursor points at the last selected item, so the next page counts those skips.
+                    let owed = window.before != nil || candidate.lastSpeakerIsSelf != true
+                    if owed, selected.count < limit { skippedAutomatedCount += 1 }
+                    continue
+                }
                 let loaded = try await loadCandidate(
-                    candidate, kind: kind, window: window, maxMessages: maxMessages, changes: changes[candidate.id]
+                    candidate, kind: kind, window: window, changes: changes[candidate.id]
                 )
                 warnings += loaded.warnings
                 guard let entry = loaded.entry else { continue }
@@ -73,9 +80,11 @@ extension MessagesReadService {
             }
         }
         let nextCursor = hasMore ? selected.last.map { MessagesCursor(conversation: $0.snapshot).token } : nil
-        return render(
-            selected, maxMessages: maxMessages, view: options.view, nextCursor: nextCursor, warnings: warnings
-        )
+        if skippedAutomatedCount > 0 {
+            let noun = skippedAutomatedCount == 1 ? "Conversation" : "Conversations"
+            warnings.append("Skipped \(skippedAutomatedCount) automated 1:1 \(noun).")
+        }
+        return render(selected, nextCursor: nextCursor, warnings: warnings)
     }
 
     private func recentHistoryChanges(
@@ -87,13 +96,13 @@ extension MessagesReadService {
 
     private func loadCandidate(
         _ candidate: EngineConversationSnapshot, kind: ConversationRead, window: MessageReadWindow,
-        maxMessages: Int, changes: [String: Date]?
+        changes: [String: Date]?
     ) async throws -> (entry: LoadedConversation?, warnings: [String]) {
         let owing = kind == .owe
         if owing, window.before == nil, candidate.lastSpeakerIsSelf == true { return (nil, []) }
         let request = MessageHistoryRequest(
             minTimestamp: window.since, maxTimestamp: window.before, minTurnCount: Self.defaultTurnCount,
-            maxTurnMessages: maxMessages, requiresLastSpeaker: owing,
+            maxMessages: Self.defaultPageMessageCap, requiresLastSpeaker: owing,
             historyChanges: kind == .recent && window.since != nil ? .known(changes ?? [:]) : .off
         )
         let entry = try await load(candidate, request: request)
@@ -224,16 +233,16 @@ extension MessagesReadService {
     }
 
     private func render(
-        _ loaded: [LoadedConversation], maxMessages: Int, view: OutputView, nextCursor: String?, warnings: [String]
+        _ loaded: [LoadedConversation], nextCursor: String?, warnings: [String]
     ) -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         let previews = loaded.map { entry in
-            Self.preview(entry.messages, lines: maxMessages, turns: Self.defaultTurnCount)
+            Self.preview(entry.messages, lines: Self.defaultPageMessageCap, turns: Self.defaultTurnCount)
         }
         let handles = zip(loaded, previews).flatMap { entry, preview in
             MessagesReadRendering.handles(entry.snapshot, messages: preview.groups.flatMap { $0 })
         }
         let resolved = resolveNames(handles)
-        let renderer = MessagesReadRendering(names: resolved.names, view: view)
+        let renderer = MessagesReadRendering(names: resolved.names)
         let items = zip(loaded, previews).map { entry, preview in
             renderer.conversation(entry.snapshot, groups: preview.groups, error: entry.error,
                                   olderCursor: preview.truncated ? preview.olderCursor : nil)
@@ -241,5 +250,25 @@ extension MessagesReadService {
         return readPage(items, nextCursor: nextCursor,
                         warnings: warnings + loaded.flatMap { Self.readWarnings($0) },
                         contactsAccess: resolved.access)
+    }
+}
+
+/// Deterministic Automated Sender patterns `owe` skips on one-to-one Conversations.
+enum MessagesAutomatedHandle {
+    /// Apple Business Handles (`urn:biz:`), 3-6 digit SMS short codes, and lettered SMS sender IDs without `@`.
+    static func isAutomated(_ rawHandle: String) -> Bool {
+        if rawHandle.lowercased().hasPrefix("urn:biz:") { return true }
+        var digits = rawHandle.filter { $0 != " " && $0 != "-" }
+        if digits.hasPrefix("+") { digits.removeFirst() }
+        if (3...6).contains(digits.count), digits.allSatisfy({ $0.isASCII && $0.isNumber }) { return true }
+        return !rawHandle.contains("@") && rawHandle.contains { $0.isASCII && $0.isLetter }
+    }
+
+    /// Only a one-to-one Conversation whose single other participant is automated; groups never match.
+    static func isAutomatedSingle(_ conversation: EngineConversationSnapshot) -> Bool {
+        guard conversation.type != "group" else { return false }
+        let others = conversation.participants.filter { !$0.isSelf }
+        guard others.count == 1 else { return false }
+        return isAutomated(others[0].handle)
     }
 }

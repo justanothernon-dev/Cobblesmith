@@ -174,9 +174,9 @@ extension MessagesSemanticScanTests {
         ["messages", "index-scan", "--limit", "400"],
         ["messages", "index-scan", "--limit", "400", "--since", "2026-11-01T00:00:00Z",
          "--window-start", "2026-10-01T00:00:00Z"],
-        ["messages", "thread", "iMessage;-;+15550100101", "--view", "summary",
-         "--since", "2026-11-01T00:00:00Z", "--before", "2026-11-02T00:00:00Z", "--all"],
-        ["messages", "thread", "iMessage;-;+15550100101", "--view", "summary", "--lines", "5"]
+        ["messages", "thread", "iMessage;-;+15550100101",
+         "--since", "2026-11-01T00:00:00Z", "--before", "2026-11-02T00:00:00Z"],
+        ["messages", "thread", "iMessage;-;+15550100101"]
     ])
     func searchHostSourceArgumentsRoute(arguments: [String]) async throws {
         let binary = try await TestCLI.buildIfMissing()

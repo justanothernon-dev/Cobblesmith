@@ -182,13 +182,13 @@ struct CoreFoundationAcceptanceTests {
         }
     }
 
-    @Test("cobble CLI exposes --version with commit metadata, --help, --direct, and omits --json/--human switches")
+    @Test("cobble CLI exposes --version with commit metadata, --help, hides --direct, omits --json/--human switches")
     func cliExposesVersionHelpAndDirectFlags() async throws {
         let binaryURL = try await Self.locateCobbleExecutable(repoRoot: repoRoot)
 
         let helpRun = try await TestProcess.run(executable: binaryURL, arguments: ["--help"])
         #expect(helpRun.exitCode == 0)
-        #expect(helpRun.stdout.contains("--direct"))
+        #expect(!helpRun.stdout.contains("--direct"))
         #expect(helpRun.stdout.contains("--version"))
         #expect(!helpRun.stdout.contains("--json"))
         #expect(!helpRun.stdout.contains("--human"))

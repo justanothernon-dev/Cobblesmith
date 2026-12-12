@@ -6,17 +6,15 @@ import SmithIdentity
 import Testing
 
 struct MessagesExtendedReadsUnitTests {
-    @Test func threadLinesBeforeFromAndCursorPaginateTimestampTies() async throws {
+    @Test func threadTurnsBeforeAndFromKeepTimestampTiesInOneTurn() async throws {
         let service = makeService()
         let first = try await service.thread(MessagesThreadOptions(
-            target: "(202) 555-0101", lines: 1, before: "1h", from: "target"
+            target: "(202) 555-0101", turns: 1, before: "1h", from: "target"
         ))
-        #expect(first.results.flatMap(\.turns).flatMap(\.messages).map(\.id) == ["same-later"])
-        let cursor = try #require(first.outcome.nextCursor)
-        let second = try await service.thread(MessagesThreadOptions(
-            target: "(202) 555-0101", lines: 1, before: "1h", from: "target", cursor: cursor
-        ))
-        #expect(second.results.flatMap(\.turns).flatMap(\.messages).map(\.id) == ["same-earlier"])
+        #expect(first.results.flatMap(\.turns).flatMap(\.messages).map(\.id) == [
+            "archived", "same-earlier", "same-later"
+        ])
+        #expect(first.outcome.nextCursor == nil)
     }
 
     @Test func threadDefaultsKeepCompleteAllAgeTurns() async throws {
@@ -25,7 +23,7 @@ struct MessagesExtendedReadsUnitTests {
         #expect(recent.results.first?.turns.map { $0.messages.map(\.id) } == [
             ["archived", "same-earlier", "same-later"], ["latest"]
         ])
-        let all = try await service.thread(MessagesThreadOptions(target: "chat-alpha", all: true))
+        let all = try await service.thread(MessagesThreadOptions(target: "chat-alpha", turns: 10))
         #expect(all.results.first?.turns.first?.messages.first?.id == "archived")
         #expect(all.outcome.nextCursor == nil)
     }
@@ -42,20 +40,19 @@ struct MessagesExtendedReadsUnitTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { Self.stamp }
         )
-        let result = try await service.thread(MessagesThreadOptions(target: chat.id, lines: 2, from: "others"))
+        let result = try await service.thread(MessagesThreadOptions(target: chat.id, turns: 2, from: "others"))
         #expect(result.results.first?.turns.map { $0.messages.map(\.id) } == [["question"], ["follow-up"]])
     }
 
-    @Test func searchRendersStandaloneSenderReactionAndAttachmentAndDeduplicatesParticipants() async throws {
+    @Test func searchRendersStandaloneSenderReactionAndAttachment() async throws {
         let result = try await makeService().search(MessagesSearchOptions(
-            query: "RECEIPT", inTarget: "chat-alpha", from: "target", mediaOnly: true, view: .full
+            query: "RECEIPT", inTarget: "chat-alpha", from: "target", mediaOnly: true
         ))
         let hit = try #require(result.results.first)
         #expect(result.results.count == 1)
         #expect(hit.message.from?.handle == Self.handle)
         #expect(hit.message.reactions == [MessageReactionGroup(count: 1, emoji: "like", senders: [Self.handle])])
         #expect(hit.message.attachments?.first?.id == "file")
-        #expect(hit.participants?.map(\.id) == [Self.handle])
     }
 
     @Test func searchReportsConversationFailuresAlongsideResults() async throws {
@@ -167,7 +164,7 @@ extension MessagesExtendedReadsUnitTests {
         #expect(result.warnings.count == 1)
     }
 
-    @Test("Scoped search keeps exact target senders within a group and projects cards only in full view")
+    @Test("Scoped search keeps exact target senders within a group and always projects links and buttons")
     func scopedSearchIsolatesSenderAndProjectsRichCards() async throws {
         let target = "+12025550101"
         let other = "+12025550102"
@@ -190,11 +187,9 @@ extension MessagesExtendedReadsUnitTests {
             engine: FixtureMessagesReadEngine(conversations: [chat], messagesByConversation: [chat.id: messages]),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
         )
-        let full = try await service.search(.init(query: "receipt", inTarget: target, from: "target", view: .full))
+        let full = try await service.search(.init(query: "receipt", inTarget: target, from: "target"))
         #expect(full.results.map(\.message.id) == ["card"])
         #expect(full.results.first?.message.links == [link] && full.results.first?.message.buttons == [button])
-        let summary = try await service.search(.init(query: "receipt", inTarget: target, from: "target"))
-        #expect(summary.results.first?.message.links == nil && summary.results.first?.message.buttons == nil)
 
         let buttonOnly = EngineMessageSnapshot(
             id: "button-only", rowId: 3, threadId: chat.id, timestamp: Self.stamp,

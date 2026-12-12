@@ -58,6 +58,23 @@ _Avoid_: Grandparent, master message
 An emoji or standard tapback response attached to one specific **Message**.
 _Avoid_: Tapback
 
+**Conversation ID**:
+The stable identifier of one **Conversation** (for example `iMessage;+;chat123`), returned as `id` by every Messages read and accepted as a target by every Messages command.
+_Avoid_: Conversation GUID, chat GUID
+
+**Member Preview**:
+The display-only string `memberPreview` on every group **Conversation**, titled or untitled: up to 8 other members (name, or **Handle** when unnamed) in participant order, then `, +N` for the rest. It is never a command target.
+_Avoid_: label
+
+**Turn Preview**:
+The latest 3 **Turns** that `unread`, `recent`, `owe` and default `thread` return for a **Conversation**, held to a fixed 50-**Message** page budget shared across those **Turns**.
+
+**Owed Conversation**:
+A **Conversation** where someone else sent the newest **Message**, as listed by `cobble messages owe`.
+
+**Automated Sender**:
+The other party of a one-to-one **Conversation** whose **Handle** starts with `urn:biz:` (any case), is 3-6 ASCII digits, or contains an ASCII letter and no `@`. `owe` skips these before loading them; group **Conversations** and every other read are never filtered.
+
 ## Calendar
 
 **Calendar Source**:

@@ -132,10 +132,10 @@ struct MessagesCatchUpTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { since.addingTimeInterval(60) }
         )
-        let page1 = try await service.thread(MessagesThreadOptions(target: conversation.id, since: "1m"))
+        let page1 = try await service.thread(MessagesThreadOptions(target: conversation.id, turns: 2, since: "1m"))
         let cursor = try #require(page1.outcome.nextCursor)
         let page2 = try await service.thread(
-            MessagesThreadOptions(target: conversation.id, since: "1m", cursor: cursor)
+            MessagesThreadOptions(target: conversation.id, turns: 2, since: "1m", cursor: cursor)
         )
         let page2IDs = page2.results.flatMap { $0.turns.flatMap(\.messages) }.map(\.id)
         #expect(page2IDs == ["edited-old"])

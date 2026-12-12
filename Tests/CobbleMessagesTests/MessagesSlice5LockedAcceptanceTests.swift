@@ -88,7 +88,7 @@ extension MessagesDocsSkillAcceptanceTests {
 
     private func verifySlice5DocsAndHygiene() throws {
         let skill = try readSlice5File("skills/texting/SKILL.md")
-        for required in ["load-attachment", "--max-turn-messages", "reactionsOmitted", "links", "buttons"] {
+        for required in ["load-attachment", "--turns", "reactionsOmitted", "links", "buttons"] {
             #expect(skill.contains(required), "Missing \(required) in skills/texting/SKILL.md")
         }
         for retired in [

@@ -24,8 +24,8 @@ struct MessagesInputAliasTests {
         #expect(result.stdout.contains("--limit"))
     }
 
-    @Test("thread accepts --limit for --lines but rejects both together before reaching the host")
-    func threadLimitAlias() async throws {
+    @Test("thread accepts --turns and rejects the retired --limit alias before reaching the host")
+    func threadTurnsReplacesLimitAlias() async throws {
         let home = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cbl-limit-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -33,12 +33,12 @@ struct MessagesInputAliasTests {
         let isolated = ["COBBLE_APP_BUNDLE": "/tmp/missing-limit-\(UUID().uuidString)/Cobblesmith.app"]
         let target = "iMessage;-;+15550100181"
         let both = try await TestCLI.runIsolated(
-            TestCLI.executable(), ["messages", "thread", target, "--limit", "1", "--lines", "1"],
+            TestCLI.executable(), ["messages", "thread", target, "--limit", "1"],
             home: home.path, environment: isolated
         )
         #expect(both.exitCode == SmithExitCode.usageError.rawValue)
         let alone = try await TestCLI.runIsolated(
-            TestCLI.executable(), ["messages", "thread", target, "--limit", "1"], home: home.path, environment: isolated
+            TestCLI.executable(), ["messages", "thread", target, "--turns", "1"], home: home.path, environment: isolated
         )
         // Parsing passed: the isolated run reaches host routing and stops there.
         #expect(alone.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
@@ -46,6 +46,6 @@ struct MessagesInputAliasTests {
             as? [String: Any]
         #expect(aloneError?["code"] as? String == "permission_host_missing")
         let help = try await TestCLI.run(TestCLI.executable(), ["messages", "thread", "--help"])
-        #expect(!help.stdout.contains("--limit"))
+        #expect(help.stdout.contains("--turns") && !help.stdout.contains("--limit"))
     }
 }
