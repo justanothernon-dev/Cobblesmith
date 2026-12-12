@@ -18,7 +18,7 @@ struct MessageContentGuards: ParsableArguments {
 }
 
 struct ConversationArgument: ParsableArguments {
-    @Argument(help: "Conversation GUID, Handle, Contact Card name or group title.") var target: String?
+    @Argument(help: "Conversation ID, Handle, Contact Card name or group title.") var target: String?
     @Option(name: .customLong("to"), help: "Conversation target.") var named: String?
 
     func resolve() throws -> String {
@@ -63,7 +63,7 @@ struct ReactionArguments: ParsableArguments {
     @OptionGroup private var recipient: ConversationArgument
     @OptionGroup private var accountGuard: AccountSelectionGuard
     @Option(help: "Target Message ID.") var message: String
-    @Option(help: "Required tapback name or one emoji.") var reaction: String?
+    @Option(help: "Required Reaction name or one emoji.") var reaction: String?
     @Flag(help: .hidden) var sticker = false
 
     func action(adding: Bool) throws -> WriteAction {
@@ -78,7 +78,7 @@ struct ReactionArguments: ParsableArguments {
 }
 
 struct React: CobbleCommand {
-    static let configuration = CommandConfiguration(abstract: "Add a reaction to a Message.")
+    static let configuration = CommandConfiguration(abstract: "Add a Reaction to a Message.")
     @OptionGroup var options: CobbleOptions
     var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
     @OptionGroup var flags: MessagesWriteFlags
@@ -87,10 +87,9 @@ struct React: CobbleCommand {
 }
 
 struct Unreact: CobbleCommand {
-    static let configuration = CommandConfiguration(abstract: "Remove a reaction from a Message.")
+    static let configuration = CommandConfiguration(abstract: "Remove a Reaction from a Message.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
-    @OptionGroup var flags: MessagesWriteFlags
+    var route: CommandRoute { .messagesWrite(self, markRead: nil, action) }
     @OptionGroup var arguments: ReactionArguments
     func action(callerCwd: String) throws -> WriteAction { try arguments.action(adding: false) }
 }
@@ -98,8 +97,7 @@ struct Unreact: CobbleCommand {
 struct Edit: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Edit a sent Message.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
-    @OptionGroup var flags: MessagesWriteFlags
+    var route: CommandRoute { .messagesWrite(self, markRead: nil, action) }
     @OptionGroup private var recipient: ConversationArgument
     @OptionGroup private var accountGuard: AccountSelectionGuard
     @Option(help: "Target Message ID.") var message: String
@@ -118,8 +116,7 @@ struct Edit: CobbleCommand {
 struct UndoSend: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Undo a sent Message.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
-    @OptionGroup var flags: MessagesWriteFlags
+    var route: CommandRoute { .messagesWrite(self, markRead: nil, action) }
     @OptionGroup private var recipient: ConversationArgument
     @OptionGroup private var accountGuard: AccountSelectionGuard
     @Option(help: "Target Message ID.") var message: String
@@ -135,8 +132,7 @@ struct UndoSend: CobbleCommand {
 struct NotifyAnyway: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Request notification delivery through Focus.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
-    @OptionGroup var flags: MessagesWriteFlags
+    var route: CommandRoute { .messagesWrite(self, markRead: nil, action) }
     @OptionGroup private var recipient: ConversationArgument
     @OptionGroup private var accountGuard: AccountSelectionGuard
 
@@ -177,8 +173,7 @@ struct MarkRead: CobbleCommand {
     static let verb = BatchWriteVerb.markRead
     static let configuration = CommandConfiguration(abstract: "Mark Conversations as read.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead) { _ in try action() } }
-    @OptionGroup var flags: MessagesWriteFlags
+    var route: CommandRoute { .messagesWrite(self, markRead: nil) { _ in try action() } }
     @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
 
@@ -189,8 +184,7 @@ struct MarkUnread: CobbleCommand {
     static let verb = BatchWriteVerb.markUnread
     static let configuration = CommandConfiguration(abstract: "Mark Conversations as unread.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead) { _ in try action() } }
-    @OptionGroup var flags: MessagesWriteFlags
+    var route: CommandRoute { .messagesWrite(self, markRead: nil) { _ in try action() } }
     @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
 
@@ -201,8 +195,7 @@ struct Mute: CobbleCommand {
     static let verb = BatchWriteVerb.mute
     static let configuration = CommandConfiguration(abstract: "Hide alerts for Conversations.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead) { _ in try action() } }
-    @OptionGroup var flags: MessagesWriteFlags
+    var route: CommandRoute { .messagesWrite(self, markRead: nil) { _ in try action() } }
     @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
 
@@ -213,8 +206,7 @@ struct Unmute: CobbleCommand {
     static let verb = BatchWriteVerb.unmute
     static let configuration = CommandConfiguration(abstract: "Restore alerts for Conversations.")
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead) { _ in try action() } }
-    @OptionGroup var flags: MessagesWriteFlags
+    var route: CommandRoute { .messagesWrite(self, markRead: nil) { _ in try action() } }
     @OptionGroup var accountGuard: AccountSelectionGuard
     @Argument(help: "Conversation targets.") var targets: [String]
 

@@ -9,7 +9,7 @@ import Testing
 struct MessagesExtendedReadsAcceptanceTests {
     private static let fixedNow = ISO8601DateFormatter().date(from: "2026-11-29T12:00:00Z") ?? Date()
 
-    @Test("thread resolves by name/handle/GUID, supports --lines 1, --from, --all, empty window, and exit 3/10")
+    @Test("thread resolves by name/handle/GUID, supports --turns 1, --from, empty window, and exit 3/10")
     func threadResolutionFiltersAndErrorExits() async throws {
         let now = Self.fixedNow
         let service = ExtendedReadsFixtures.makeThreadService(now: now, contactsStatus: .granted)
@@ -17,13 +17,12 @@ struct MessagesExtendedReadsAcceptanceTests {
         let byName = try await service.thread(MessagesThreadOptions(target: "Alex Rivera"))
         #expect(byName.resolvedExitCode == .success)
         #expect(byName.results.count == 1)
-        #expect(byName.results[0].turns.count == 2)
+        #expect(byName.results[0].turns.count == 3)
 
-        let oneLine = try await service.thread(MessagesThreadOptions(target: "+14155550701", lines: 1))
-        let totalMessages = oneLine.results[0].turns.reduce(0) { $0 + $1.messages.count }
-        #expect(totalMessages == 1)
+        let oneTurn = try await service.thread(MessagesThreadOptions(target: "+14155550701", turns: 1))
+        #expect(oneTurn.results[0].turns.count == 1)
 
-        let fromMe = try await service.thread(MessagesThreadOptions(target: "+14155550701", all: true, from: "me"))
+        let fromMe = try await service.thread(MessagesThreadOptions(target: "+14155550701", turns: 50, from: "me"))
         let allFromMe = fromMe.results[0].turns.allSatisfy { $0.from.handle == "+14155550199" }
         #expect(allFromMe)
 

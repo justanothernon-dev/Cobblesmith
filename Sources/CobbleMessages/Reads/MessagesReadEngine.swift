@@ -276,10 +276,11 @@ struct MessageHistoryRequest: Sendable {
     var minTimestamp: Date?
     var maxTimestamp: Date?
     var cursor: MessagesCursor?
+    /// Latest Turns the caller needs; `nil` means every Turn inside the time window.
     var minTurnCount: Int?
-    var maxTurnMessages: Int?
+    /// Shared per-page Message budget; backward loading stops once it is covered.
+    var maxMessages: Int = 50
     var requiresLastSpeaker = false
-    var minLineCount: Int?
     var senderFilter: MessageSenderFilter?
     var historyChanges: HistoryChangeMode = .off
 }

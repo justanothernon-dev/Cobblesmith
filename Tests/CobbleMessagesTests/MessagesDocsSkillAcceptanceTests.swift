@@ -34,7 +34,7 @@ struct MessagesDocsSkillAcceptanceTests {
         }
 
         let concepts = [
-            "Write Receipt", "Uncertain Write", "--expect-latest", "load-attachment", "--max-turn-messages",
+            "Write Receipt", "Uncertain Write", "--expect-latest", "load-attachment", "--turns", "memberPreview",
             "autoMarkRead", "secondaryIdleTimeout", "unsupported_reaction_modifier", "watch_buffer_overflow"
         ]
         for concept in concepts {

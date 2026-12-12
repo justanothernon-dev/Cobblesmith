@@ -10,7 +10,7 @@ import Testing
 struct CLIContractMessagesAcceptanceTests {
     private static let fixedNow = ISO8601DateFormatter().date(from: "2026-12-01T14:00:00Z") ?? Date()
 
-    @Test("S-10 & S-15: messages owe 26-person untitled group trims summary, groups reactions, and hits >=65% budget")
+    @Test("S-10 & S-15: messages owe 26-person untitled group previews members, groups reactions, hits >=65% budget")
     func messagesOweGroupSummaryFullAndByteBudget() async throws {
         let attachmentURL = URL(fileURLWithPath: "/tmp").appendingPathComponent("\(UUID().uuidString.prefix(8)).pdf")
         defer { try? FileManager.default.removeItem(at: attachmentURL) }
@@ -22,7 +22,7 @@ struct CLIContractMessagesAcceptanceTests {
             now: { Self.fixedNow }
         )
 
-        let summaryPage = try await service.owe(MessagesReadOptions(view: .summary))
+        let summaryPage = try await service.owe(MessagesReadOptions())
         let summaryResult = try summaryPage.renderOutcomePage()
         #expect(summaryResult.exitCode == 0 && summaryResult.stderr.isEmpty)
         let summaryRoot = try #require(
@@ -32,7 +32,10 @@ struct CLIContractMessagesAcceptanceTests {
         let summaryItem = try #require((summaryRoot["results"] as? [[String: Any]])?.first)
         #expect(summaryItem["participantCount"] as? Int == 26)
         #expect(summaryItem["title"] == nil)
-        #expect(summaryItem["label"] as? String == "Jordan Kim, Sam Patel, Alex A01, +22")
+        #expect(summaryItem["label"] == nil)
+        let memberPreview = try #require(summaryItem["memberPreview"] as? String)
+        #expect(memberPreview.hasPrefix("Jordan Kim, Sam Patel, Alex A01, ") && memberPreview.hasSuffix(", +17"))
+        #expect(memberPreview.components(separatedBy: ", ").count == 9)
         #expect(summaryItem["latestMessageId"] as? String == "msg-group-2")
         #expect(summaryItem["participants"] == nil)
 
@@ -48,13 +51,14 @@ struct CLIContractMessagesAcceptanceTests {
 
         let attachment = try #require((firstMsg["attachments"] as? [[String: Any]])?.first)
         #expect(attachment["path"] as? String == attachmentURL.path)
-        #expect(attachment["mime"] == nil && attachment["fileSize"] == nil)
+        #expect(attachment["mime"] == nil && attachment["fileSize"] as? Int == 42_000)
         #expect(attachment["fileName"] as? String == "agenda.pdf")
 
         // Pre-cutover legacy envelope UTF-8 bytes on this 26-member untitled group fixture: 2,520 bytes.
         #expect(summaryResult.stdout.count * 100 <= 2_520 * 35)
 
-        let fullPage = try await service.owe(MessagesReadOptions(view: .full))
+        let groupID = try #require(summaryItem["id"] as? String)
+        let fullPage = try await service.thread(MessagesThreadOptions(target: groupID))
         let fullResult = try fullPage.renderOutcomePage()
         let fullRoot = try #require(try JSONSerialization.jsonObject(with: fullResult.stdout) as? [String: Any])
         let fullItem = try #require((fullRoot["results"] as? [[String: Any]])?.first)
@@ -73,7 +77,7 @@ struct CLIContractMessagesAcceptanceTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { Self.fixedNow }
         )
-        let degradedPage = try await degradedService.owe(MessagesReadOptions(view: .summary))
+        let degradedPage = try await degradedService.owe(MessagesReadOptions())
         let rendered = try degradedPage.renderOutcomePage()
         #expect(rendered.exitCode == 0)
         let root = try #require(try JSONSerialization.jsonObject(with: rendered.stdout) as? [String: Any])
@@ -155,15 +159,15 @@ struct CLIContractMessagesAcceptanceTests {
         let resolver = ContactResolver(store: FixtureContactStore(status: .granted))
         let service = MessagesReadService(engine: engine, contactResolver: resolver)
 
-        let oweRendered = try SmithRenderer.renderList(await service.owe(MessagesReadOptions(view: .summary)))
+        let oweRendered = try SmithRenderer.renderList(await service.owe(MessagesReadOptions()))
         let oweRoot = try #require(try JSONSerialization.jsonObject(with: oweRendered.stdout) as? [String: Any])
         let oweItems = try #require(oweRoot["results"] as? [[String: Any]])
         let groupItem = try #require(oweItems.first { $0["type"] as? String == "group" })
         let singleItem = try #require(oweItems.first { $0["type"] as? String == "single" })
-        #expect(groupItem["title"] == nil && (groupItem["label"] as? String)?.isEmpty == false)
+        #expect(groupItem["title"] == nil && (groupItem["memberPreview"] as? String)?.isEmpty == false)
         #expect(singleItem["title"] == nil)
 
-        let whoRendered = try SmithRenderer.renderList(await service.who(query: "+14155550191", view: .summary))
+        let whoRendered = try SmithRenderer.renderList(await service.who(query: "+14155550191"))
         let whoRoot = try #require(try JSONSerialization.jsonObject(with: whoRendered.stdout) as? [String: Any])
         let whoItems = try #require(whoRoot["results"] as? [[String: Any]])
         #expect(whoItems.allSatisfy { $0["title"] == nil })

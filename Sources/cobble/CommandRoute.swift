@@ -6,10 +6,8 @@ import SmithIdentity
 extension OutputView: ExpressibleByArgument {}
 
 struct CobbleOptions: ParsableArguments {
-    @Flag(
-        inversion: .prefixedNo,
-        help: "Run directly in-process instead of routing through the Permission Host."
-    )
+    /// Developer and `swift test` escape hatch: parseable everywhere, hidden from `--help`.
+    @Flag(inversion: .prefixedNo, help: .hidden)
     var direct: Bool?
 }
 

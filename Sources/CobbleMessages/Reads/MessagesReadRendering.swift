@@ -3,7 +3,6 @@ import SmithCore
 
 struct MessagesReadRendering {
     var names: [String: String] = [:]
-    var view: OutputView = .summary
     var includeReactions = true
 
     /// Every Handle a rendered Conversation names, so one Contacts lookup covers the whole page.
@@ -27,7 +26,8 @@ struct MessagesReadRendering {
         _ snapshot: EngineConversationSnapshot,
         groups: [[EngineMessageSnapshot]],
         error: ConversationInlineError?,
-        olderCursor: String? = nil
+        olderCursor: String? = nil,
+        includeParticipants: Bool = false
     ) -> ConversationReadItem {
         let turns = groups.map(makeTurn)
         let members = participants(snapshot, messages: groups.flatMap { $0 })
@@ -35,13 +35,13 @@ struct MessagesReadRendering {
             id: snapshot.id,
             type: snapshot.type,
             title: Self.nonEmptyTitle(snapshot.title),
-            label: label(snapshot),
+            memberPreview: memberPreview(snapshot),
             participantCount: snapshot.participants.isEmpty ? members.count : snapshot.participants.count,
             latestMessageId: turns.last?.messages.last?.id,
             unread: snapshot.isUnread || snapshot.isMarkedUnread,
             unreadCount: snapshot.unreadCount > 0 ? snapshot.unreadCount : nil,
             markedUnread: snapshot.isMarkedUnread,
-            participants: view == .full ? members : nil,
+            participants: includeParticipants ? members : nil,
             olderCursor: olderCursor,
             turns: turns,
             error: error
@@ -64,14 +64,14 @@ struct MessagesReadRendering {
         MessageParticipant(handle: handle, name: names[handle], isSelf: isSelf)
     }
 
-    /// Uses the Conversation's participant order for untitled groups.
-    func label(_ snapshot: EngineConversationSnapshot) -> String? {
-        guard snapshot.type == "group", Self.nonEmptyTitle(snapshot.title) == nil else { return nil }
+    /// Names up to 8 other members of any group, titled or not, in the Conversation's participant order.
+    func memberPreview(_ snapshot: EngineConversationSnapshot) -> String? {
+        guard snapshot.type == "group" else { return nil }
         let others = snapshot.participants.filter { !$0.isSelf }.map(\.handle)
         let everyone = SmithDeduplication.deduplicate(others, by: \.self)
         guard !everyone.isEmpty else { return nil }
-        let shown = everyone.prefix(3).map(display).joined(separator: ", ")
-        return everyone.count > 3 ? "\(shown), +\(everyone.count - 3)" : shown
+        let shown = everyone.prefix(8).map(display).joined(separator: ", ")
+        return everyone.count > 8 ? "\(shown), +\(everyone.count - 8)" : shown
     }
 
     private func display(_ handle: String) -> String { names[handle] ?? handle }
@@ -92,8 +92,8 @@ struct MessagesReadRendering {
             text: renderedText,
             attachments: message.attachments.map(makeAttachment),
             reactions: includeReactions ? Self.groupReactions(message.reactions, names: names) : [],
-            links: view == .full ? message.links : [],
-            buttons: view == .full ? message.buttons : [],
+            links: message.links,
+            buttons: message.buttons,
             threadRootId: message.linkedMessageId,
             editedAt: message.editedTimestamp.map(MessagesFormatting.timestampString),
             isDeleted: message.isRetracted
@@ -126,12 +126,11 @@ struct MessagesReadRendering {
         let fileURL = attachment.srcURL.flatMap(URL.init(string:))
         let localPath = fileURL.flatMap(Self.localAttachmentPath)
         let isReadable = localPath.map { FileManager.default.isReadableFile(atPath: $0) } ?? false
-        let item = MessageAttachmentItem(
+        return MessageAttachmentItem(
             id: attachment.id, type: attachment.type, path: isReadable ? localPath : nil,
-            mime: attachment.mimeType, fileName: attachment.fileName, fileSize: attachment.fileSize,
+            fileName: attachment.fileName, fileSize: attachment.fileSize,
             voiceNote: attachment.isVoiceNote, loading: !isReadable && (localPath != nil || attachment.isLoading)
         )
-        return view == .full ? item : item.summarized()
     }
 
     static func localAttachmentPath(_ url: URL) -> String? {

@@ -78,13 +78,6 @@ struct MessagesWindowOptions: ParsableArguments {
     @Option(help: "Maximum Conversations per page.")
     var limit: Int?
 
-    @Option(help: "Maximum Messages in the latest Turns (1...100, default: 50).")
-    var maxTurnMessages: Int?
-
-    func validate() throws {
-        try MessagesPreviewOptions.validate(maxTurnMessages)
-    }
-
     @Option(help: "Opaque nextCursor value from the previous page.")
     var cursor: String?
 }
@@ -113,15 +106,11 @@ struct MessagesUnread: CobbleCommand {
     )
 
     @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
-    static let defaultView: OutputView = .summary
     var route: CommandRoute {
         let options = readOptions
         return .messagesRead(self) { try await Self.verb.read($0, options: options) }
     }
     @OptionGroup var window: MessagesWindowOptions
-
-    func validate() throws { try window.validate() }
 
     static let verb = MessagesReadVerb.unread
 
@@ -129,9 +118,7 @@ struct MessagesUnread: CobbleCommand {
         MessagesReadOptions(
             noGroups: window.noGroups,
             limit: window.limit,
-            maxTurnMessages: window.maxTurnMessages,
-            cursor: window.cursor,
-            view: viewOptions.view ?? Self.defaultView
+            cursor: window.cursor
         )
     }
 }
@@ -143,15 +130,11 @@ struct MessagesRecent: CobbleCommand {
     )
 
     @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
-    static let defaultView: OutputView = .summary
     var route: CommandRoute {
         let options = readOptions
         return .messagesRead(self) { try await Self.verb.read($0, options: options) }
     }
     @OptionGroup var window: MessagesWindowOptions
-
-    func validate() throws { try window.validate() }
 
     @Option(help: "Only Conversations and Turns at or after this time (20m, 12h, 3d, 2w, YYYY-MM-DD, ISO-8601).")
     var since: String?
@@ -165,11 +148,9 @@ struct MessagesRecent: CobbleCommand {
         MessagesReadOptions(
             noGroups: window.noGroups,
             limit: window.limit,
-            maxTurnMessages: window.maxTurnMessages,
             since: since,
             before: before,
-            cursor: window.cursor,
-            view: viewOptions.view ?? Self.defaultView
+            cursor: window.cursor
         )
     }
 }
@@ -177,19 +158,15 @@ struct MessagesRecent: CobbleCommand {
 struct MessagesOwe: CobbleCommand {
     static let configuration = CommandConfiguration(
         commandName: "owe",
-        abstract: "Conversations where someone else sent the newest Message (10 by default)."
+        abstract: "Conversations where someone else sent the newest Message (15 by default)."
     )
 
     @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
-    static let defaultView: OutputView = .summary
     var route: CommandRoute {
         let options = readOptions
         return .messagesRead(self) { try await Self.verb.read($0, options: options) }
     }
     @OptionGroup var window: MessagesWindowOptions
-
-    func validate() throws { try window.validate() }
 
     static let verb = MessagesReadVerb.owe
 
@@ -197,17 +174,7 @@ struct MessagesOwe: CobbleCommand {
         MessagesReadOptions(
             noGroups: window.noGroups,
             limit: window.limit,
-            maxTurnMessages: window.maxTurnMessages,
-            cursor: window.cursor,
-            view: viewOptions.view ?? Self.defaultView
+            cursor: window.cursor
         )
-    }
-}
-
-enum MessagesPreviewOptions {
-    static func validate(_ limit: Int?) throws {
-        if let limit, !(1...100).contains(limit) {
-            throw ValidationError("--max-turn-messages must be between 1 and 100.")
-        }
     }
 }

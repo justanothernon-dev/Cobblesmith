@@ -71,7 +71,7 @@ extension MessagesCoreReadsAcceptanceTests {
         #expect(fastReads.contains("fetchThreads("))
     }
 
-    @Test("S-05: All-age previews drop 5-day buffer, bound 2-Turn to 50 with olderCursor, order group label")
+    @Test("S-05: All-age previews drop 5-day buffer, bound 3-Turn to 50 with olderCursor, order group memberPreview")
     func s05_boundedTurnPreviewEmptyPageTieAndGroupLabel() async throws {
         let now = Date(timeIntervalSince1970: 1_765_000_000)
         let service = makeS05FixtureService(now: now)
@@ -90,7 +90,8 @@ extension MessagesCoreReadsAcceptanceTests {
         #expect(recentJSON.contains(#""truncated":true"#) && recentJSON.contains(#""olderCursor""#))
 
         let group = try #require(recentPage.results.first { $0.id == groupChat })
-        #expect(group.label == "Alice, Bob, Carol, +1")
+        let preview = try #require(group.memberPreview)
+        #expect(preview.hasPrefix("Alice, Bob, Carol, ") && preview.components(separatedBy: ", ").count == 4)
 
         let extSQL = try readSlice2Source("Sources/CobbleMessages/Reads/SQLiteChatStore+ExtendedReads.swift")
         #expect(extSQL.contains("oldestJoinDateBefore"))
@@ -216,7 +217,7 @@ extension MessagesOweLastSpeakerTests {
 }
 
 extension CLIContractMessagesAcceptanceTests {
-    @Test("S-05: CLI rejects retired read flags and out-of-range --max-turn-messages with exit 2")
+    @Test("S-05: CLI rejects retired read flags and the removed --max-turn-messages with exit 2")
     func s05_retiredReadFlagsAndRelativeOweBudget() async throws {
         let binary = try await TestCLI.buildIfMissing()
         let home = FileManager.default.temporaryDirectory
@@ -243,7 +244,7 @@ extension CLIContractMessagesAcceptanceTests {
         }
 
         let historyCommands = try readSlice2Source("Sources/cobble/MessagesHistoryCommands.swift")
-        #expect(historyCommands.contains("maxTurnMessages"))
+        #expect(!historyCommands.contains("maxTurnMessages") && historyCommands.contains("var turns: Int?"))
     }
 }
 
@@ -338,7 +339,7 @@ extension MessagesReadsContractAcceptanceTests {
         let service = MessagesReadService(
             engine: engine, contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
         )
-        let page = try await service.thread(MessagesThreadOptions(target: chatID, view: .full))
+        let page = try await service.thread(MessagesThreadOptions(target: chatID))
         let attachments = try #require(page.results.first?.turns.first?.messages.first?.attachments)
         #expect(attachments.first(where: { $0.id == "att-1" })?.path == tempFile.path)
         #expect(attachments.first(where: { $0.id == "att-1" })?.loading == nil)

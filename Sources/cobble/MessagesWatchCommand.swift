@@ -11,14 +11,17 @@ struct Watch: CobbleStreamingCommand {
         discussion: """
         Passive, read-only and live-only: nothing is marked read, no state is kept on disk, and nothing from \
         before the ready line is replayed. To catch up after downtime, start watch first, buffer lines after \
-        ready, read recent --since and thread --since --all, then apply the buffered lines.
+        ready, read recent --since and thread --since (following nextCursor), then apply the buffered lines.
         """
     )
 
     @OptionGroup var options: CobbleOptions
     var domain: DomainDescriptor? { CobbleMessagesDomain.descriptor }
 
-    @Option(name: .customLong("chat"), help: "Only this Conversation (GUID, Handle, or Contact name). Repeatable.")
+    @Option(
+        name: .customLong("chat"),
+        help: "Only this Conversation (Conversation ID, Handle, or Contact name). Repeatable."
+    )
     var chat: [String] = []
 
     @Option(

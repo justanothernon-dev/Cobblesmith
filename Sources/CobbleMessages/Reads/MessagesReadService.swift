@@ -6,34 +6,30 @@ import SmithIdentity
 public struct MessagesReadOptions: Sendable, Equatable {
     public var noGroups: Bool
     public var limit: Int?
-    public var maxTurnMessages: Int?
     public var since: String?
     public var before: String?
     public var cursor: String?
-    public var view: OutputView
 
     public init(
         noGroups: Bool = false,
         limit: Int? = nil,
-        maxTurnMessages: Int? = nil,
         since: String? = nil,
         before: String? = nil,
-        cursor: String? = nil,
-        view: OutputView = .summary
+        cursor: String? = nil
     ) {
         self.noGroups = noGroups
         self.limit = limit
-        self.maxTurnMessages = maxTurnMessages
         self.since = since
         self.before = before
         self.cursor = cursor
-        self.view = view
     }
 }
 
 /// Passive Conversation, history, and native search reads.
 public final class MessagesReadService: Sendable {
-    static let defaultTurnCount = 2
+    static let defaultTurnCount = 3
+    /// Fixed shared Message budget of one `unread`, `recent`, `owe`, or `thread` Conversation page.
+    static let defaultPageMessageCap = 50
 
     let engine: any MessagesReadEngine
     let contactResolver: ContactResolver
@@ -71,7 +67,7 @@ extension MessagesReadService {
         ))
         let hits = Array(matches.hits.prefix(limit))
         let next = matches.hits.count > limit ? hits.last.map { MessagesCursor(message: $0.message).token } : nil
-        let (rendered, access) = renderHits(hits, view: options.view, includeReactions: target != nil)
+        let (rendered, access) = renderHits(hits, includeReactions: target != nil)
         let targetWarnings = target?.conversation.loadError.map { [$0.message] } ?? []
         let warnings = targetWarnings + matches.warnings
         return readPage(rendered, nextCursor: next, warnings: warnings, contactsAccess: access,
@@ -79,11 +75,11 @@ extension MessagesReadService {
     }
 
     private func renderHits(
-        _ hits: [FastSearchHit], view: OutputView, includeReactions: Bool
+        _ hits: [FastSearchHit], includeReactions: Bool
     ) -> (items: [SearchHitItem], access: String) {
         let handles = hits.flatMap { MessagesReadRendering.handles($0.conversation, messages: [$0.message]) }
         let resolved = resolveNames(handles)
-        let renderer = MessagesReadRendering(names: resolved.names, view: view, includeReactions: includeReactions)
+        let renderer = MessagesReadRendering(names: resolved.names, includeReactions: includeReactions)
         var items: [SearchHitItem] = []
         for hit in hits {
             let renderedMessage = renderer.makeMessage(
@@ -92,7 +88,6 @@ extension MessagesReadService {
             items.append(SearchHitItem(
                 conversationId: hit.conversation.id,
                 conversationTitle: MessagesReadRendering.nonEmptyTitle(hit.conversation.title),
-                participants: view == .full ? renderer.participants(hit.conversation, messages: [hit.message]) : nil,
                 message: renderedMessage
             ))
         }
@@ -107,37 +102,31 @@ extension MessagesReadService {
         let window = try MessageReadWindow(
             since: options.since, before: options.before, cursor: options.cursor, now: now()
         )
-        let lines = try options.lines.map { try Self.positive($0, flag: "--lines") }
-        let maxMessages = try options.all || lines != nil ? nil : Self.turnLimit(options.maxTurnMessages)
+        let turns = try options.turns.map { try Self.positive($0, flag: "--turns") }
+        // A time window without --turns covers every Turn inside it, paged by the Message budget.
+        let requestedTurns = turns ?? (window.since != nil || window.before != nil ? nil : Self.defaultTurnCount)
         let target = try await resolveTarget(options.target)
         let sender = try resolveSender(options.from, target: target)
         let request = MessageHistoryRequest(
             minTimestamp: window.since, maxTimestamp: window.before, cursor: window.cursor,
-            minTurnCount: maxMessages.map { _ in Self.defaultTurnCount },
-            maxTurnMessages: maxMessages, minLineCount: lines, senderFilter: sender,
+            minTurnCount: requestedTurns, maxMessages: Self.defaultPageMessageCap, senderFilter: sender,
             historyChanges: window.since != nil ? .lookUp : .off
         )
         let loaded = try await load(target.conversation, request: request)
         let withinWindow = loaded.messages.filter(window.contains)
         let page = Self.preview(
-            withinWindow, sender: sender, lines: lines ?? maxMessages, turns: request.minTurnCount
+            withinWindow, sender: sender, lines: Self.defaultPageMessageCap, turns: requestedTurns
         )
         let handles = MessagesReadRendering.handles(loaded.snapshot, messages: page.groups.flatMap { $0 })
         let resolved = resolveNames(handles)
-        let renderer = MessagesReadRendering(names: resolved.names, view: options.view)
+        let renderer = MessagesReadRendering(names: resolved.names)
         let item = renderer.conversation(
             loaded.snapshot, groups: page.groups, error: loaded.error,
-            olderCursor: page.truncated ? page.olderCursor : nil
+            olderCursor: page.truncated ? page.olderCursor : nil, includeParticipants: true
         )
         return readPage([item], nextCursor: page.olderCursor,
                         warnings: Self.readWarnings(loaded),
                         contactsAccess: resolved.access)
-    }
-
-    static func turnLimit(_ value: Int?) throws -> Int {
-        let limit = value ?? 50
-        guard (1...100).contains(limit) else { throw usageError("--max-turn-messages must be between 1 and 100.") }
-        return limit
     }
 
     struct HistoryPreview {

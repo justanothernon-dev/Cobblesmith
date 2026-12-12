@@ -133,7 +133,7 @@ struct MessagesReadsContractAcceptanceTests {
         #expect(refused?.code == "messages_database_read_only_violation")
     }
 
-    @Test("cobble messages CLI exposes unread, recent, owe with --direct and omits legacy aliases/flags")
+    @Test("cobble messages CLI exposes unread, recent, owe, hides --direct, and omits legacy aliases/flags")
     func cliExposesWaveAMessagesVerbsWithoutLegacyAliases() async throws {
         let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
@@ -141,7 +141,7 @@ struct MessagesReadsContractAcceptanceTests {
         #expect(help.stdout.contains("unread"))
         #expect(help.stdout.contains("recent"))
         #expect(help.stdout.contains("owe"))
-        #expect(help.stdout.contains("--direct"))
+        #expect(!help.stdout.contains("--direct"))
         #expect(!help.stdout.contains("today"))
         #expect(!help.stdout.contains("last"))
         #expect(!help.stdout.contains("--count-at-least"))

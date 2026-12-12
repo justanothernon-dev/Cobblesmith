@@ -65,13 +65,10 @@ struct SearchHostSources: Sendable {
             sliced = true
             let since = Self.isoString(epochSeconds: start)
             let before = Self.isoString(epochSeconds: max(start, end) + 1)
-            arguments = [
-                "messages", "thread", candidate.sourceID,
-                "--view", "summary", "--since", since, "--before", before, "--all"
-            ]
+            arguments = ["messages", "thread", candidate.sourceID, "--since", since, "--before", before]
         } else {
             sliced = false
-            arguments = ["messages", "thread", candidate.sourceID, "--view", "summary", "--lines", "5"]
+            arguments = ["messages", "thread", candidate.sourceID]
         }
         do {
             guard let item = try await run(arguments).results.first else { return .notFound }

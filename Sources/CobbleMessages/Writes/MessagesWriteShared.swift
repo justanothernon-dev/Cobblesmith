@@ -123,7 +123,7 @@ enum MessagesWriteShared {
             let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isRegularFileKey])
             guard values?.isRegularFile == true, FileManager.default.isReadableFile(atPath: path) else { return nil }
         }
-        let rendering = MessagesReadRendering(view: .full)
+        let rendering = MessagesReadRendering()
         return matching.map(rendering.makeAttachment)
     }
 }

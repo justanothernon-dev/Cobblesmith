@@ -215,12 +215,19 @@ extension MessagesWriteAndWatchEdgeTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { now }
         )
-        let page1 = try await ext.thread(.init(target: chatID, lines: 1))
-        let page2 = try await ext.thread(.init(target: chatID, lines: 1, cursor: page1.outcome.nextCursor))
-        let page3 = try await ext.thread(.init(target: chatID, lines: 1, cursor: page2.outcome.nextCursor))
-        let ids = [page1, page2, page3].flatMap { $0.results.flatMap(\.turns).flatMap(\.messages).map(\.id) }
+        let whole = try await ext.thread(.init(target: chatID))
+        #expect(whole.results.flatMap(\.turns).flatMap(\.messages).map(\.id) == ["M-1_-1", "M-1", "M-1_1"])
+        // One-Message pages walk the parts of a single row backward through the continuation cursor.
+        var cursor: MessagesCursor?
+        var ids: [String] = []
+        for _ in parts {
+            let eligible = parts.filter { cursor?.precedes(MessagesCursor(message: $0)) ?? true }
+            let page = MessagesReadService.preview(eligible, lines: 1, turns: nil)
+            ids += page.groups.flatMap { $0 }.map(\.id)
+            cursor = try page.olderCursor.map { try MessagesCursor(token: $0) }
+        }
         #expect(ids == ["M-1_1", "M-1", "M-1_-1"])
-        #expect(page3.outcome.nextCursor == nil)
+        #expect(cursor == nil)
 
         // Extreme future/past dates clamp instead of overflowing Int64 nanoseconds.
         let farFuture = try SmithTimeParser.parse("2500-01-01", now: now)

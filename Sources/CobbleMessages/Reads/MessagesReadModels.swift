@@ -39,7 +39,6 @@ public struct MessageAttachmentItem: Encodable, Sendable, Equatable {
     public let id: String
     public let type: String
     public let path: String?
-    public let mime: String?
     public let fileName: String?
     public let fileSize: Int64?
     public let voiceNote: Bool?
@@ -49,7 +48,6 @@ public struct MessageAttachmentItem: Encodable, Sendable, Equatable {
         id: String,
         type: String,
         path: String? = nil,
-        mime: String? = nil,
         fileName: String? = nil,
         fileSize: Int64? = nil,
         voiceNote: Bool = false,
@@ -58,18 +56,10 @@ public struct MessageAttachmentItem: Encodable, Sendable, Equatable {
         self.id = id
         self.type = type
         self.path = path
-        self.mime = mime
         self.fileName = fileName
         self.fileSize = fileSize
         self.voiceNote = voiceNote ? true : nil
         self.loading = loading ? true : nil
-    }
-
-    /// The `summary` view keeps what identifies and opens an attachment and drops MIME type and size.
-    func summarized() -> MessageAttachmentItem {
-        MessageAttachmentItem(
-            id: id, type: type, path: path, fileName: fileName, voiceNote: voiceNote == true, loading: loading == true
-        )
     }
 }
 
@@ -132,7 +122,8 @@ public struct ConversationReadItem: Encodable, Sendable, Equatable {
     public let id: String
     public let type: String
     public let title: String?
-    public let label: String?
+    /// Display-only names of up to 8 other members of a group Conversation; never a command target.
+    public let memberPreview: String?
     public let participantCount: Int
     public let latestMessageId: String?
     public let unread: Bool?
@@ -148,7 +139,7 @@ public struct ConversationReadItem: Encodable, Sendable, Equatable {
         id: String,
         type: String,
         title: String? = nil,
-        label: String? = nil,
+        memberPreview: String? = nil,
         participantCount: Int = 0,
         latestMessageId: String? = nil,
         unread: Bool = false,
@@ -162,7 +153,7 @@ public struct ConversationReadItem: Encodable, Sendable, Equatable {
         self.id = id
         self.type = type
         self.title = title
-        self.label = label
+        self.memberPreview = memberPreview
         self.participantCount = participantCount
         self.latestMessageId = latestMessageId
         self.unread = unread ? true : nil
@@ -197,18 +188,15 @@ public struct MessageButtonItem: Encodable, Sendable, Equatable {
 public struct SearchHitItem: Encodable, Sendable, Equatable {
     public let conversationId: String
     public let conversationTitle: String?
-    public let participants: [MessageParticipant]?
     public let message: MessageItem
 
     init(
         conversationId: String,
         conversationTitle: String? = nil,
-        participants: [MessageParticipant]? = nil,
         message: MessageItem
     ) {
         self.conversationId = conversationId
         self.conversationTitle = conversationTitle
-        self.participants = participants
         self.message = message
     }
 }
@@ -218,7 +206,8 @@ public struct WhoConversationItem: Encodable, Sendable, Equatable {
     public let id: String
     public let type: String
     public let title: String?
-    public let label: String?
+    /// Display-only names of up to 8 other members of a group Conversation; never a command target.
+    public let memberPreview: String?
     public let participantCount: Int
     public let participants: [MessageParticipant]?
     public let lastMessageAt: String?
@@ -229,7 +218,7 @@ public struct WhoConversationItem: Encodable, Sendable, Equatable {
         id: String,
         type: String,
         title: String? = nil,
-        label: String? = nil,
+        memberPreview: String? = nil,
         participantCount: Int = 0,
         participants: [MessageParticipant]? = nil,
         lastMessageAt: String? = nil,
@@ -239,7 +228,7 @@ public struct WhoConversationItem: Encodable, Sendable, Equatable {
         self.id = id
         self.type = type
         self.title = title
-        self.label = label
+        self.memberPreview = memberPreview
         self.participantCount = participantCount
         self.participants = participants
         self.lastMessageAt = lastMessageAt
@@ -251,35 +240,26 @@ public struct WhoConversationItem: Encodable, Sendable, Equatable {
 /// Options controlling `cobble messages thread <target>`.
 public struct MessagesThreadOptions: Sendable, Equatable {
     public var target: String
-    public var lines: Int?
-    public var maxTurnMessages: Int?
+    public var turns: Int?
     public var since: String?
     public var before: String?
-    public var all: Bool
     public var from: String?
     public var cursor: String?
-    public var view: OutputView
 
     public init(
         target: String,
-        lines: Int? = nil,
-        maxTurnMessages: Int? = nil,
+        turns: Int? = nil,
         since: String? = nil,
         before: String? = nil,
-        all: Bool = false,
         from: String? = nil,
-        cursor: String? = nil,
-        view: OutputView = .full
+        cursor: String? = nil
     ) {
         self.target = target
-        self.lines = lines
-        self.maxTurnMessages = maxTurnMessages
+        self.turns = turns
         self.since = since
         self.before = before
-        self.all = all
         self.from = from
         self.cursor = cursor
-        self.view = view
     }
 }
 
@@ -293,7 +273,6 @@ public struct MessagesSearchOptions: Sendable, Equatable {
     public var mediaOnly: Bool
     public var limit: Int?
     public var cursor: String?
-    public var view: OutputView
 
     public init(
         query: String,
@@ -303,8 +282,7 @@ public struct MessagesSearchOptions: Sendable, Equatable {
         before: String? = nil,
         mediaOnly: Bool = false,
         limit: Int? = nil,
-        cursor: String? = nil,
-        view: OutputView = .summary
+        cursor: String? = nil
     ) {
         self.query = query
         self.inTarget = inTarget
@@ -314,6 +292,5 @@ public struct MessagesSearchOptions: Sendable, Equatable {
         self.mediaOnly = mediaOnly
         self.limit = limit
         self.cursor = cursor
-        self.view = view
     }
 }

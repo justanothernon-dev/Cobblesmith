@@ -21,13 +21,14 @@ struct MessagesCoreReadsAcceptanceTests {
             now: { now }
         )
 
-        let defaultOut = try await service.unread(MessagesReadOptions(view: .full))
+        let defaultOut = try await service.unread(MessagesReadOptions())
         #expect(defaultOut.resolvedExitCode == .success)
         #expect(defaultOut.results.count == 15)
-        let alex = defaultOut.results[0].participants?.first(where: { $0.handle == "+14155550101" })
+        #expect(defaultOut.results[0].participants == nil)
+        let alex = defaultOut.results[0].turns.map(\.from).first(where: { $0.handle == "+14155550101" })
         #expect(alex?.name == "Alex Rivera")
-        #expect(defaultOut.results[0].turns.count == 2)
-        #expect(defaultOut.results[0].turns[0].messages.count == 2)
+        #expect(defaultOut.results[0].turns.count == 3)
+        #expect(defaultOut.results[0].turns[1].messages.count == 2)
         #expect(defaultOut.results[1].markedUnread == true)
 
         let noGroupsOut = try await service.unread(MessagesReadOptions(noGroups: true))
@@ -53,7 +54,9 @@ struct MessagesCoreReadsAcceptanceTests {
         let recentWindow = try await service.recent(MessagesReadOptions(since: "20m"))
         #expect(recentWindow.results.count == 4)
         let owed = try await service.owe()
-        #expect(owed.results.count == 5)
+        // The short code and the Apple Business Handle are automated 1:1 senders; the rest stay owed.
+        #expect(owed.results.count == 3)
+        #expect(owed.outcome.warnings == ["Skipped 2 automated 1:1 Conversations."])
         let human = try #require(owed.results.first { $0.id == humanChat })
         #expect(human.latestMessageId == human.turns.last?.messages.last?.id)
         #expect(human.latestMessageId != nil)
@@ -70,7 +73,7 @@ struct MessagesCoreReadsAcceptanceTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
             now: { now }
         )
-        let output = try await service.recent(MessagesReadOptions(view: .full))
+        let output = try await service.recent(MessagesReadOptions())
         let rendered = try #require(output.results.first?.turns.first?.messages.first)
 
         #expect(rendered.reactions?.map(\.emoji) == ["heart", "like", "dislike", "laugh", "emphasize", "question", "🔥"])
@@ -350,8 +353,8 @@ private enum MessagesReadsTestFixtures {
 }
 
 extension MessagesCoreReadsAcceptanceTests {
-    @Test("A one-Message Turn preview preserves latestMessageId and resumes at the omitted Turn")
-    func latestMessageIdAndContinuationForOneMessagePreview() async throws {
+    @Test("A one-Turn thread page preserves latestMessageId and resumes at the omitted Turn")
+    func latestMessageIdAndContinuationForOneTurnPage() async throws {
         let chat = "iMessage;-;peer@example.invalid"
         let now = Self.fixedNow
         let earlier = EngineMessageSnapshot(
@@ -369,14 +372,13 @@ extension MessagesCoreReadsAcceptanceTests {
             ),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
         )
-        let recent = try await service.recent(.init(maxTurnMessages: 1))
-        let item = try #require(recent.results.first)
-        #expect(item.latestMessageId == "answer" && item.turns.last?.messages.last?.id == "answer")
-        #expect(item.truncated == true)
-        let cursor = try #require(item.olderCursor)
-        let thread = try await service.thread(.init(target: chat, maxTurnMessages: 1))
-        #expect(thread.outcome.nextCursor == cursor)
-        let older = try await service.thread(.init(target: chat, maxTurnMessages: 1, cursor: cursor))
+        let thread = try await service.thread(.init(target: chat, turns: 1))
+        let item = try #require(thread.results.first)
+        #expect(item.latestMessageId == "answer" && item.turns.count == 1)
+        // A whole Turn fits the page, so nothing is truncated and line 1 alone carries the continuation.
+        #expect(item.truncated == nil && item.olderCursor == nil)
+        let cursor = try #require(thread.outcome.nextCursor)
+        let older = try await service.thread(.init(target: chat, turns: 1, cursor: cursor))
         #expect(older.results.first?.latestMessageId == "question")
         #expect(older.outcome.nextCursor == nil)
     }

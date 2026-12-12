@@ -106,7 +106,7 @@ private struct IndexedReadFixture: MessagesReadEngine {
     }
 
     func listMessages(conversationId: String, request: MessageHistoryRequest) async throws -> [EngineMessageSnapshot] {
-        conversationId == id && request.minTurnCount == 2 ? [message] : []
+        conversationId == id && request.minTurnCount == 3 && request.maxMessages == 50 ? [message] : []
     }
 
     func fastSearch(_ request: FastSearchRequest) async throws -> FastSearchResult {

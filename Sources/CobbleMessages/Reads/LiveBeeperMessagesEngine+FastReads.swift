@@ -141,7 +141,7 @@ extension LiveBeeperMessagesEngine {
         loadMessages: ([String]) async throws -> [EngineMessageSnapshot]
     ) async throws -> [EngineMessageSnapshot] {
         let missing = changes.keys.sorted()
-        guard let changedDates, request.minLineCount != nil || request.maxTurnMessages != nil else {
+        guard let changedDates else {
             return try await loadMessages(missing).compactMap { markChange($0, changes: changes, request: request) }
         }
         let dates = try changedDates(missing)
@@ -175,7 +175,7 @@ extension LiveBeeperMessagesEngine {
         let inWindow = messages.filter { isInWindow($0, request: request) }
         let preview = MessagesReadService.preview(
             inWindow, sender: request.senderFilter ?? .init(),
-            lines: request.minLineCount ?? request.maxTurnMessages, turns: request.minTurnCount
+            lines: request.maxMessages, turns: request.minTurnCount
         )
         return preview.olderCursor == nil ? nil : preview.groups.first?.first?.timestamp
     }
@@ -215,7 +215,6 @@ extension LiveBeeperMessagesEngine {
     }
 
     private func hasHistoryLookahead(_ messages: [EngineMessageSnapshot], request: MessageHistoryRequest) -> Bool {
-        guard request.minLineCount != nil || request.minTurnCount != nil else { return false }
         if request.requiresLastSpeaker && !messages.contains(where: {
             isInWindow($0, request: request) && !$0.isAction && !$0.isRetracted
         }) { return false }
