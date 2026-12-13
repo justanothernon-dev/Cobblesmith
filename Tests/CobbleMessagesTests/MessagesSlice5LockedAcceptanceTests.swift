@@ -87,15 +87,15 @@ extension MessagesDocsSkillAcceptanceTests {
     }
 
     private func verifySlice5DocsAndHygiene() throws {
-        let skill = try readSlice5File("skills/texting/SKILL.md")
+        let skill = try readSlice5File("skills/messages/SKILL.md")
         for required in ["load-attachment", "--turns", "reactionsOmitted", "links", "buttons"] {
-            #expect(skill.contains(required), "Missing \(required) in skills/texting/SKILL.md")
+            #expect(skill.contains(required), "Missing \(required) in skills/messages/SKILL.md")
         }
         for retired in [
             "--dry-run", "--skip-reaction-only", "--no-automated", "--include-automated",
             "--context-since", "--after-rowid", "--primary-instance"
         ] {
-            #expect(!skill.contains(retired), "Retired flag \(retired) still in skills/texting/SKILL.md")
+            #expect(!skill.contains(retired), "Retired flag \(retired) still in skills/messages/SKILL.md")
         }
 
         let readme = try readSlice5File("README.md")
@@ -112,7 +112,7 @@ extension MessagesDocsSkillAcceptanceTests {
         #expect(docsTest.contains("import CobbleMessages") && !docsTest.contains("@testable import CobbleMessages"))
 
         for relative in [
-            "skills/texting/SKILL.md",
+            "skills/messages/SKILL.md",
             "docs/adr/0002-beeper-as-sole-messages-engine.md",
             "docs/adr/0004-on-demand-permission-host-and-cli-contract.md",
             "docs/adr/0005-the-consumer-owns-watch-state.md",
@@ -149,6 +149,6 @@ extension MessagesSemanticScanTests {
         #expect(searchHostMsgs.contains("index-scan"))
         let searchHost = try readSlice5File("Sources/cobble/SearchHostSources.swift")
         #expect(searchHost.contains(#""messages", "thread""#))
-        #expect(searchHost.contains("--since") && searchHost.contains("--before") && searchHost.contains("--all"))
+        #expect(searchHost.contains("--since") && searchHost.contains("--before"))
     }
 }

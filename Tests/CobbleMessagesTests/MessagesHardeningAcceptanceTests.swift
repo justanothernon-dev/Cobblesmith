@@ -96,7 +96,7 @@ struct MessagesHardeningAcceptanceTests {
         }
     }
 
-    @Test("Installer smoke check, texting skill, and README cover write hardening and unread defaults")
+    @Test("Installer smoke check, messages skill, and README cover write hardening and unread defaults")
     func installerSkillAndReadmeCoverHardening() throws {
         let installer = try String(contentsOf: repoRoot.appendingPathComponent("scripts/install-macos.sh"),
                                    encoding: .utf8)
@@ -104,7 +104,7 @@ struct MessagesHardeningAcceptanceTests {
             #expect(installer.contains(token), "Missing \(token) in scripts/install-macos.sh")
         }
         let tokens = ["--force", "--restart-messages"]
-        for relative in ["skills/texting/SKILL.md", "README.md"] {
+        for relative in ["skills/messages/references/host-and-config.md", "README.md"] {
             let text = try String(contentsOf: repoRoot.appendingPathComponent(relative), encoding: .utf8)
             for token in tokens { #expect(text.contains(token), "Missing \(token) in \(relative)") }
         }

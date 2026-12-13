@@ -94,11 +94,16 @@ struct UnifiedHostCutoverAcceptanceTests {
         #expect(!readme.contains("cobble messages stop-host"))
         #expect(readme.contains("hostIdleTimeout") || readme.contains("Permission Host"))
 
-        let textingSkill = try read("skills/texting/SKILL.md")
-        #expect(textingSkill.contains("cobble stop-host"))
-        #expect(!textingSkill.contains("cobble messages stop-host"))
-        #expect(!textingSkill.contains("### Write host"))
-        #expect(textingSkill.contains("secondaryIdleTimeout"))
+        let messagesSkill = try read("skills/messages/SKILL.md")
+        #expect(messagesSkill.contains("cobble stop-host"))
+        #expect(messagesSkill.contains("references/host-and-config.md"))
+        let hostReference = try read("skills/messages/references/host-and-config.md")
+        #expect(hostReference.contains("cobble stop-host"))
+        #expect(hostReference.contains("secondaryIdleTimeout"))
+        for text in [messagesSkill, hostReference] {
+            #expect(!text.contains("cobble messages stop-host"))
+            #expect(!text.contains("### Write host"))
+        }
 
         let setupSkill = try read("skills/cobblesmith-setup/SKILL.md")
         #expect(setupSkill.contains("Permission Host"))
@@ -108,7 +113,9 @@ struct UnifiedHostCutoverAcceptanceTests {
             "GLOSSARY.md",
             "docs/adr/0004-on-demand-permission-host-and-cli-contract.md",
             "README.md",
-            "skills/texting/SKILL.md",
+            "skills/messages/SKILL.md",
+            "skills/messages/references/host-and-config.md",
+            "skills/messages/references/watch-and-recovery.md",
             "skills/cobblesmith-setup/SKILL.md"
         ] {
             let text = try read(relative)

@@ -202,7 +202,7 @@ private enum PilotPR1Fixtures {
     }
 }
 
-@Suite("Messages Pilot PR 1 Locked Acceptance (TSS-255)")
+@Suite("Messages Pilot PR 1 Locked Acceptance")
 struct MessagesPilotPR1LockedAcceptanceTests {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
@@ -276,14 +276,14 @@ struct MessagesPilotPR1LockedAcceptanceTests {
             #expect(!help.stdout.lowercased().contains("tapback"), "Found tapback in \(verb) --help")
         }
 
-        let textingSkill = try String(
-            contentsOf: repoRoot.appendingPathComponent("skills/texting/SKILL.md"),
+        let messagesSkill = try String(
+            contentsOf: repoRoot.appendingPathComponent("skills/messages/SKILL.md"),
             encoding: .utf8
         )
-        #expect(!textingSkill.contains("--view"))
-        #expect(!textingSkill.contains("--max-turn-messages"))
-        #expect(!textingSkill.contains("--lines"))
-        #expect(!textingSkill.contains("--all"))
+        #expect(!messagesSkill.contains("--view"))
+        #expect(!messagesSkill.contains("--max-turn-messages"))
+        #expect(!messagesSkill.contains("--lines"))
+        #expect(!messagesSkill.contains("--all"))
     }
 
     @Test("Scenario 3: Unified Message shape omits mime, keeps links/buttons, and emits memberPreview on every group")
