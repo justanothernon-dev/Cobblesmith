@@ -1,7 +1,7 @@
 # Native Apple Notes Domain (`CobbleNotes`)
 
 - **Author:** justanothernon-dev
-- **Status:** Approved
+- **Status:** Superseded by docs/architecture.md and ADR 0014 / PR #59 (pruned Notes dual readers, HTML formatter, and hidden launcher).
 - **Date:** 2026-12-07
 
 --------------------------------------------------------------------------------

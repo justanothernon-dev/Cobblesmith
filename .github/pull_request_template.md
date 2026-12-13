@@ -1,10 +1,10 @@
 <!--
 Audience and voice
-Write for a curious, sharp reader who is not a programmer by training and has not seen the tool calls, diffs, or session history. Teach as a professor of software engineering and AI development would: state the core idea first, ground it in one concrete example from this change, then give detail.
+Write for a curious, sharp reader who is not a programmer by training and has not seen the tool calls, diffs, or session history. Teach clearly: state the core idea first, ground it in one concrete example from this change, then give detail.
 
-Use plain conversational English instead of shop jargon ("normal working case" rather than "happy path"; "four-part" rather than "four-rung"). Write connected prose in the opener and Rationale. Write short fragments without terminal periods in the File map and Proof block. When a build record or rationale is missing, state that plainly ("the build records do not say why") rather than guessing, because an invented reason reads as the reader's own decision.
+Write in ASD-STE100 Simplified Technical English (plain "/bro" style): short, direct, active sentences with one idea per sentence, everyday words instead of shop jargon ("normal working case" rather than "happy path"; "four-part" rather than "four-rung"), and the repo's `GLOSSARY.md` terms (following `GLOSSARY-MAP.md` when a repo has more than one). State every behavioral and functionality change understandably — say what works differently now, what a user or caller sees before versus after, and give one concrete example before naming files or internal plumbing. Match structure to the change instead of forcing rigid walls of prose: use short prose when one idea flows best, and tight bullets or nested bullets when explaining multiple behaviors or per-agent/per-command rules. Write short fragments without terminal periods in the File map and Proof block. When a build record or rationale is missing, state that plainly ("the build records do not say why") rather than guessing, because an invented reason reads as the reader's own decision.
 
-Quote the reader's own words, in italics and without a date, where they were the reason for a choice. Give a trade-off's reason as one short clause, then one concise clause that explains it, linked to the decision record when one marks the choice: "A git-only lock was prioritized given minimal synchronization overhead: all three agents commit through git, so there is nothing to keep in step (ADR 40)."
+Quote the reader's own words, in italics and without a date, where they were the reason for a choice. Give a trade-off's reason in one short active clause followed by one plain clause that explains it, linked to the decision record when one marks the choice: "We chose a git-only lock to avoid keeping three configs in sync: all three agents commit through git, so one check covers them all (ADR 40)."
 
 Remove every one of these comments, and every part left out, from the finished description. GitHub hides them, but they bloat the text an agent reads back later.
 
@@ -47,11 +47,10 @@ No tickets line: this repository is public and its tracker is private. Only when
 # {Spec build: Plain-English title}
 
 <!--
-Opener (no heading; one paragraph, four beats):
-1. The gap or problem before this change ("Until now,...").
-2. What this pull request changes and what it covers.
-3. What happens on merge (installs, removals, behavior shifts), teaching new repo terms once.
-4. Through line (final sentence): trace in plain prose from upstream roadmap, research, or design issues to this build with named links rather than bare ticket IDs or arrow chains. Omit beat 4 on standalone fixes.
+Opener (no heading; lead straight with what changed — skip canned "Until now,..." throat-clearing):
+1. Lead directly with what changes in behavior or functionality and why it matters — spend the top space explaining the real behavioral change thoroughly (using tight or nested bullets when a change covers several agents, commands, or cases).
+2. What happens on merge (installs, removals, behavior shifts), teaching new repo terms once.
+3. Through line (final sentence): trace in plain prose from upstream roadmap, research, or design issues to this build with named links rather than bare ticket IDs or arrow chains. Omit beat 3 on standalone fixes.
 On a spec build with no material deviations, close the paragraph with one italic sentence saying so (*No deviations from the spec.*) and delete the Deviations section.
 -->
 {Opening paragraph ending in the prose through line.}
@@ -78,7 +77,7 @@ Walkthrough: {link to the four-part walkthrough page, or delete this line}
 
 <!--
 Delete this section on small fixes whose reason fits in the opener.
-Open with `**The principle: <core concept>.**` plus 1-2 sentences teaching the underlying engineering or AI-development idea before implementation detail.
+Open with a 2-sentence plain-English contextual preamble orienting a cold reader (what broke or hurt in practice and why a decision had to be made before citing any ADR or trade-off), then `**The principle: <core concept>.**` plus 1-2 sentences teaching the underlying engineering or AI-development idea before implementation detail.
 
 Then, when more than one driver follows, one lead-in line saying how many and from where ("Three findings from the research shaped it:"), and one block per major design driver (usually 1-3):
 1. Standalone bold header in regular font, no terminal period.
@@ -91,7 +90,7 @@ Example block:
 In ADR 27, where we decided each approved scenario gets a failing test first, nothing stopped an agent from bending tests to fit buggy code. In review the reader asked, *"{their own words}"*, and picked a human-team split.
 
 - Now, before a worker builds, a git lock blocks edits to the failing acceptance tests the build lead writes first.
-- A git-only lock was prioritized given minimal synchronization overhead: all three agents commit through git, so there is nothing to keep in step (ADR 40).
+- We chose a git-only lock to avoid keeping three configs in sync: all three agents commit through git, so one check covers them all (ADR 40).
 
 If this PR is one slice of a larger research report or roadmap, close Rationale with:
 **How this matches <report or roadmap>:**
@@ -103,7 +102,7 @@ If this PR is one slice of a larger research report or roadmap, close Rationale 
 ## How it works now
 
 <!--
-Cover edge rules and mechanics the opener and visual did not already explain (fallbacks, caps, solo vs multi-agent paths), as bullets that each open with a bold label (`- **Lock edge rules:**...`); skip repeating the visual's normal sequence.
+Explain each behavioral or functionality change in plain before-and-after terms first (what the user, command, or system does differently now, with one concrete example when helpful), then cover edge rules and mechanics the opener and visual did not already explain (fallbacks, caps, solo vs multi-agent paths), as bullets that each open with a bold label (`- **Lock edge rules:**...`); skip repeating the visual's normal sequence.
 
 For instruction, prompt, or config edits, open with one bold line naming the file, then show each real before/after change under a bold 3-6 word header with no terminal period, followed by a ```diff block:
 **Done requires a failure check**
@@ -112,7 +111,7 @@ For instruction, prompt, or config edits, open with one bold line naming the fil
 + new line
 ```
 
-For PRs changing more than 5 files, add a folded File map grouped by role (Commands, Agents, Skills, Docs, Tests). Bold key files inline and link them to their PR diff anchors; use clean plain labels for docs and ADRs (`ADR 40`, `global instructions file`) instead of raw paths. Keep this as markdown bullets (not a fenced diff block) so bold and links render. Delete the <details> block for 5 or fewer files.
+For PRs changing more than 5 files, add a folded File map grouped by role (Commands, Agents, Skills, Docs, Tests). Bold key files inline and link them to their PR diff anchors; use clean plain labels for docs and ADRs (`ADR 40`, `global instructions file`) instead of raw paths. Keep this as markdown bullets (not a fenced diff block) so bold and links render. Delete the <details> block for 5 or fewer files. On a simplification or deletion PR, report net production lines and net test lines separately (estimated beside actual when the spec set a target) and name any new dependency or capability added.
 -->
 
 <details><summary>File map ({N} files: {X} lines added, {Y} removed)</summary>
@@ -130,7 +129,9 @@ Bold marks the key files. All {N} are in the pull request's file view.
 <!--
 Report honestly what ran, what checks could still miss, and what was not verified, naming every known gap and obstacle. Prose-only or docs-only PRs skip runtime verification; state what reviewer or a direct read checked instead.
 
-Open with 2-3 sentences: the headline result (defects caught and fixed, round count, head commit SHA), plain-English glosses for any test jargon used below (e.g., `fake call-logging scripts ("stand-ins")`), and the legend (`+` proved, `!` what checks could still miss, `-` not verified).
+Open with 2-3 sentences: the headline result (defects caught and fixed, round count, head commit SHA), plain-English glosses for any test jargon used below (e.g., `fake call-logging scripts ("stand-ins")`), and the legend (`+` proved, `!` what checks could still miss, `-` not verified). When a real command or entry point ran, include one short concrete example (2-4 lines showing the real command and what it actually did or returned) when it explains the proof better than abstract test counts.
+
+When simplify, reviewer, or verifier ran on this pull request, add a compact **Decision digest & gate pushback** list (at most 5 bullets) right above the diff block: what simplify cut, what reviewer or verifier caught that changed the code, any finding the lead dismissed (with a 1-line reason), test-lock deviations, and anything left unverified. Omit this list on trivial docs-only edits where no gates pushed back.
 
 Follow with one compact ```diff block of short fragments without terminal periods, every line under ~85 characters, and no bold or links inside the fence:
 - `@@ {Check group and scope} @@`

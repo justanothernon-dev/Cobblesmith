@@ -1,7 +1,7 @@
 # Native Maps and NYC Transit (`CobbleMaps`: `cobble maps`)
 
 * **Author:** justanothernon-dev
-* **Status:** Approved
+* **Status:** Superseded by docs/architecture.md and PR #64 (retired external transit APIs and protobuf readers in favor of native CGeoServices).
 * **Date:** 2026-12-07
 
 --------------------------------------------------------------------------------

@@ -1,0 +1,24 @@
+name: Public safety
+
+on:
+  pull_request:
+
+concurrency:
+  group: public-safety-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  public-safety-grep:
+    name: Check tracked files for local paths and private links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Scan tracked files
+        run: |
+          if git grep -nI -E '(/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+|https?://linear\.app/|\.tail[0-9a-z]+\.ts\.net)' -- ':!.github/workflows/public-safety.yml'; then
+            echo "::error::Tracked file contains a local home path, private issue-tracker URL, or Tailscale hostname. Remove it before merging."
+            exit 1
+          fi

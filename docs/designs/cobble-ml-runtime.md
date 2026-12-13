@@ -1,7 +1,7 @@
 # Opt-in Core ML and Audio Runtime (`cobble-ml`)
 
 - **Author:** justanothernon-dev
-- **Status:** Approved
+- **Status:** Superseded by docs/architecture.md, ADR 0013, and ADR 0017 (PRs #66-#67 moved cobble-ml to Mach XPC, Schema v4, and retired Kokoro TTS).
 - **Date:** 2026-12-07
 
 --------------------------------------------------------------------------------

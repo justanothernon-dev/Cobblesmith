@@ -1,5 +1,7 @@
 # Photos Batch Pipes, Per-Photo JSONL Edits, and Direct Photo Classification (Pass 3)
 
+- **Status:** Superseded by docs/architecture.md, ADR 0007, and PR #63 / PR #67 (retired Photos SQLite-vs-PhotoKit bridge and updated enrichment queries).
+
 ## 1. Plain-English Overview
 
 Today, Cobblesmith can find **Media Assets** by meaning (`cobble search --domain photos`), score them against custom labels (`cobble photos score`), and edit their metadata or **Album** membership (`cobble photos album add`, `cobble photos edit`). However, connecting those read/ML commands to Photos writes still requires manual glue:

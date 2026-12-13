@@ -8,7 +8,7 @@
 
 ## Overview
 
-This design covers an end-to-end pilot for the Messages domain (`cobble messages` and its **Shipped Skill**), tracked under [TSS-252](https://linear.app/woberton/issue/TSS-252/cobble-review-skills-and-command-corpus) and [TSS-253](https://linear.app/woberton/issue/TSS-253/cobble-clean-up-cli-help-flags-and-wording). It pairs a targeted simplification of the `cobble messages` command surface with a ground-up rewrite of `skills/texting/` into `skills/messages/`, built to `agentskills.io` standards for Claude Code, Codex, and Antigravity.
+This design covers an end-to-end pilot for the Messages domain (`cobble messages` and its **Shipped Skill**). It pairs a targeted simplification of the `cobble messages` command surface with a ground-up rewrite of `skills/texting/` into `skills/messages/`, built to `agentskills.io` standards for Claude Code, Codex, and Antigravity.
 
 The pilot ships in two pull requests:
 - **PR 1 (CLI, contract cleanup, and minimal skill truthfulness patch):** Removes dead and redundant flags on `cobble messages`, hides `--direct` globally from `--help`, unifies the **Message** output shape, replaces four overlapping sizing flags on `thread` with `--turns`, improves `owe` triage, amends `GLOSSARY.md` and `docs/adr/0012-slim-single-json-output-contract.md`, and makes the minimal flag-truthfulness edits to `skills/texting/SKILL.md` and `MessagesDocsSkillAcceptanceTests.swift` so PR 1 builds green and never installs broken flag recipes before PR 2 merges.
