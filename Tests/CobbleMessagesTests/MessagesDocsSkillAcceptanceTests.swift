@@ -12,38 +12,72 @@ struct MessagesDocsSkillAcceptanceTests {
             .deletingLastPathComponent()
     }
 
-    @Test("skills/texting/SKILL.md is public-safe, non-duplicated, and documents all verbs and write safety rules")
-    func textingShippedSkillIsCompleteAndPublicSafe() throws {
-        let skillURL = repoRoot.appendingPathComponent("skills/texting/SKILL.md")
+    @Test("skills/messages is public-safe, non-duplicated, and documents all verbs and write safety rules")
+    func messagesShippedSkillIsCompleteAndPublicSafe() throws {
+        let skillDir = repoRoot.appendingPathComponent("skills/messages")
+        let skillURL = skillDir.appendingPathComponent("SKILL.md")
         #expect(FileManager.default.fileExists(atPath: skillURL.path))
-        #expect(!FileManager.default.fileExists(atPath: repoRoot.appendingPathComponent(".agents/skills/texting").path))
-        #expect(!FileManager.default.fileExists(atPath: repoRoot.appendingPathComponent(".claude/skills/texting").path))
+        for retired in ["skills/texting", ".agents/skills/texting", ".claude/skills/texting",
+                        ".agents/skills/messages", ".claude/skills/messages"] {
+            #expect(!FileManager.default.fileExists(atPath: repoRoot.appendingPathComponent(retired).path))
+        }
 
         let content = try String(contentsOf: skillURL, encoding: .utf8)
         #expect(content.hasPrefix("---\n"))
-        #expect(content.contains("name: texting"))
+        #expect(content.contains("\nname: messages\n"))
         #expect(content.contains("description:"))
+        let wordCount = content.split(whereSeparator: \.isWhitespace).count
+        #expect(wordCount <= 1_500, "skills/messages/SKILL.md has \(wordCount) words (limit: 1500)")
 
+        // Inline: the 80% workflows and write-safety rules stay in the playbook itself.
         let verbs = [
             "unread", "recent", "owe", "thread", "search", "who", "watch",
             "send", "reply", "react", "unreact", "edit", "undo-send", "new",
-            "mark-read", "mark-unread", "mute", "unmute", "notify-anyway", "stop-host"
+            "mark-read", "mark-unread", "mute", "unmute", "notify-anyway", "load-attachment"
         ]
         for verb in verbs {
-            #expect(content.contains(verb), "Missing verb \(verb) in skills/texting/SKILL.md")
+            #expect(content.contains(verb), "Missing verb \(verb) in skills/messages/SKILL.md")
         }
-
-        let concepts = [
-            "Write Receipt", "Uncertain Write", "--expect-latest", "load-attachment", "--turns", "memberPreview",
-            "autoMarkRead", "secondaryIdleTimeout", "unsupported_reaction_modifier", "watch_buffer_overflow"
+        let inlineConcepts = [
+            "Safety Boundary", "Write Receipt", "Uncertain Write", "--expect-latest", "--turns", "memberPreview",
+            "latestMessageId", "unsupported_reaction_modifier", "unsupported_sip_on", "contactsAccess",
+            "contacts_permission_required", "references/watch-and-recovery.md", "references/host-and-config.md"
         ]
-        for concept in concepts {
-            #expect(content.contains(concept), "Missing \(concept) in skills/texting/SKILL.md")
+        for concept in inlineConcepts {
+            #expect(content.contains(concept), "Missing \(concept) in skills/messages/SKILL.md")
         }
 
-        let lower = content.lowercased()
+        // Directory-wide: rare branches live in the conditional references.
+        let directory = try ["SKILL.md", "references/watch-and-recovery.md", "references/host-and-config.md"]
+            .map { try String(contentsOf: skillDir.appendingPathComponent($0), encoding: .utf8) }
+            .joined(separator: "\n")
+        let directoryConcepts = [
+            "stop-host", "hostIdleTimeout", "autoMarkRead", "secondaryIdleTimeout",
+            "watch_buffer_overflow", "unkeyed_reaction_removal"
+        ]
+        for concept in directoryConcepts {
+            #expect(directory.contains(concept), "Missing \(concept) in skills/messages/")
+        }
+
+        let retiredTokens = [
+            "--direct", "--no-direct", "--view", "--max-turn-messages", "--lines", "--limit", "--all",
+            "Conversation GUID", "compatibility:", "allowed-tools:"
+        ]
+        for token in retiredTokens {
+            #expect(!directory.contains(token), "Retired token \(token) in skills/messages/")
+        }
+        assertNoRetiredWords(in: directory)
+    }
+
+    private func assertNoRetiredWords(in directory: String) {
+        let lower = directory.lowercased()
+        #expect(!lower.contains("tapback"))
         #expect(!lower.contains(["", "users", ""].joined(separator: "/")))
         #expect(!lower.contains("scheduled"))
+        #expect(directory.range(of: #"(?<![A-Za-z0-9_])mime(?![A-Za-z0-9_])"#, options: .regularExpression) == nil)
+        let withoutButtonLabel = directory.replacingOccurrences(of: "buttons[].label", with: "")
+        let labelPattern = #"(?<![A-Za-z0-9_])label(?![A-Za-z0-9_])"#
+        #expect(withoutButtonLabel.range(of: labelPattern, options: .regularExpression) == nil)
     }
 
     @Test("The public client surface quotes thread targets and names a Message's time `at`")
@@ -60,7 +94,7 @@ struct MessagesDocsSkillAcceptanceTests {
     func readmeAndADR0002MatchWave1MessagesScope() throws {
         let readme = try String(contentsOf: repoRoot.appendingPathComponent("README.md"), encoding: .utf8)
         #expect(readme.contains("cobble messages"))
-        #expect(readme.contains("texting"))
+        #expect(readme.contains("skills/messages/SKILL.md"))
         #expect(readme.contains("scripts/install-macos.sh"))
         #expect(readme.contains("--no-link-skills"))
         #expect(readme.contains("cobble authorize"))

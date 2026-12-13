@@ -47,11 +47,11 @@ Reviewing `cobble messages` alongside [skills/texting/SKILL.md](../../skills/tex
 ## Non-Goals
 
 * Removing `--view` from any non-Messages domain that currently exposes it (`calendar`, `contacts`, `maps`, `notes`, `photos`, `reminders`, `calls`, `voicemail`, `memos`, `screen windows`, `transcribe`, `doctor`).
-* Changing `--direct` runtime enforcement (host-only domains still exit `4` with `direct_not_allowed` per TSS-240, and opt-in domains still run `--direct` for `swift test` and dev runs).
+* Changing `--direct` runtime enforcement (host-only domains still exit `4` with `direct_not_allowed`, and opt-in domains still run `--direct` for `swift test` and dev runs).
 * Adding backward-compatibility flag aliases or keeping `skills/texting/` beside `skills/messages/`.
 * Modifying `.claude-plugin/plugin.json` or rewriting `scripts/install-macos.sh` directory bundling (`cp -R` already copies `references/`).
 * Running automated multi-model LLM trigger/task evals as part of this pilot (deferred as an optional follow-up).
-* Auditing or editing sibling domain skills or domain-specific flags for domains 2–12 (only the shared `CobbleOptions.direct` `help: .hidden` change affects root `--help` across domains; sibling skills mentioning `--direct` stay functionally valid until updated under TSS-252).
+* Auditing or editing sibling domain skills or domain-specific flags for domains 2–12 (only the shared `CobbleOptions.direct` `help: .hidden` change affects root `--help` across domains; sibling skills mentioning `--direct` stay functionally valid until their own review updates them).
 
 ## Open Questions
 
@@ -121,7 +121,7 @@ The pilot separates binary/contract changes (**PR 1**) from Shipped Skill packag
 - Change `@Flag(inversion: .prefixedNo, help: ...)` on `CobbleOptions.direct` to `help: .hidden`.
 - Runtime routing in `CommandRoutingPolicy` and `DirectExecutionPolicy` stays untouched:
   - Explicit `--direct` on the 5 host-only domains (`messages`, `notes`, `calls`, `voicemail`, `screen`) still exits `4` (`direct_not_allowed`).
-  - Explicit `--direct` on the 6 opt-in domains (`calendar`, `contacts`, `reminders`, `photos`, `memos`, `maps`) still runs in-process for `swift test` and developer sessions (so existing sibling skills mentioning `--direct` do not break before domains 2–12 are reviewed under TSS-252).
+  - Explicit `--direct` on the 6 opt-in domains (`calendar`, `contacts`, `reminders`, `photos`, `memos`, `maps`) still runs in-process for `swift test` and developer sessions (so existing sibling skills mentioning `--direct` do not break before domains 2–12 are reviewed).
 - Update the three `--help` test assertions that previously required `--direct` in help output (`CoreFoundationAcceptanceTests.swift:191`, `MessagesReadsContractAcceptanceTests.swift:144`, `MessagesWatchAcceptanceTests.swift:104`).
 
 ### 2. Cleaned `cobble messages` Flag Surface (`Sources/cobble/Messages*.swift`)
@@ -205,47 +205,47 @@ The pilot separates binary/contract changes (**PR 1**) from Shipped Skill packag
 ### Alternative A: Keep `--view summary|full` on `cobble messages`
 * **Pros**: Keeps one identical flag name across every `cobble` domain without amending ADR 0012 Decision 4.
 * **Cons**: Attachment `path` already moved into `summary` on 2026-12-08, empty `links`/`buttons` cost zero bytes, and `thread` already returns complete data. Retaining `--view` on 6 read verbs adds 6 `--help` option blocks, `OutputView` branching across 5 Swift files, `MessageAttachmentItem.summarized()`, and skill prose for only `participants` and `mime`.
-* **Reason for Rejection**: The code, flag, and skill-token cost outweighs keeping a detail toggle when `thread` and `who` can always include `participants` and `unread`/`recent`/`owe`/`search` omit it (TSS-252, TSS-253).
+* **Reason for Rejection**: The code, flag, and skill-token cost outweighs keeping a detail toggle when `thread` and `who` can always include `participants` and `unread`/`recent`/`owe`/`search` omit it.
 
 ### Alternative B: Retire `--view` across every Cobblesmith domain in ADR 0012
 * **Pros**: Eliminates `--view` globally so no domain has a detail toggle.
 * **Cons**: Other domains (`notes`, `contacts`, `photos`, `doctor`) carry heavy `full` payloads (note bodies, extended contact records, entitlements, bundled skills) where `summary` avoids extra store fetches and achieves the cross-domain 30–65% default payload reduction recorded in ADR 0012.
-* **Reason for Rejection**: Removing `--view` globally would regress context-window size on domains with heavy `full` fields; amending ADR 0012 Decision 4 to a per-domain rule preserves savings where they are material while simplifying domains with one natural shape (TSS-252).
+* **Reason for Rejection**: Removing `--view` globally would regress context-window size on domains with heavy `full` fields; amending ADR 0012 Decision 4 to a per-domain rule preserves savings where they are material while simplifying domains with one natural shape.
 
 ### Alternative C: Split `CobbleOptions` into two visible/hidden structs for `--direct`
 * **Pros**: Keeps `--direct` visible in `--help` on the 6 opt-in domains while hiding it on the 5 host-only domains.
 * **Cons**: Agents do not pass `--direct` on any domain (it is a developer and `swift test` escape hatch). Splitting `CobbleOptions` touches `CobbleCommand` conformance across all 11 domains while still cluttering `--help` for agents on 6 domains.
-* **Reason for Rejection**: Setting `help: .hidden` on `CobbleOptions.direct` is a 1-line change that keeps `--direct` parseable for tests/devs and exit `4` on host-only domains while cleaning `--help` across the entire CLI (TSS-253).
+* **Reason for Rejection**: Setting `help: .hidden` on `CobbleOptions.direct` is a 1-line change that keeps `--direct` parseable for tests/devs and exit `4` on host-only domains while cleaning `--help` across the entire CLI.
 
 ### Alternative D: Silent skip or a new `skippedAutomated` JSON key for `owe`
 * **Pros**: Silent skip keeps `warnings` strictly for coverage failures; a typed `skippedAutomated: Int?` key on `MessagesOutcomeExtras` separates filter counts from coverage warnings cleanly in JSON.
 * **Cons**: Silent skip gives callers zero runtime visibility when automated **Conversations** are excluded; a new `skippedAutomated` key expands the line-1 JSON contract and ADR 0012 schema for a single verb (`owe`).
-* **Reason for Rejection**: Emitting the skipped count in line-1 `warnings` (with ADR 0012 Decision 5 amended explicitly and `recent`/`unread` documented as unfiltered fallbacks) surfaces the skip to agents immediately without adding a single-verb JSON key (TSS-252, TSS-253).
+* **Reason for Rejection**: Emitting the skipped count in line-1 `warnings` (with ADR 0012 Decision 5 amended explicitly and `recent`/`unread` documented as unfiltered fallbacks) surfaces the skip to agents immediately without adding a single-verb JSON key.
 
 ### Alternative E: Keep the JSON key `label` on every group Conversation
 * **Pros**: Avoids renaming an existing JSON field on `ConversationReadItem` and `WhoConversationItem`.
 * **Cons**: Today `label` appears only on untitled groups (implying absence of a title), `GLOSSARY.md` marks `label` as a word to avoid, **Messages** already have `buttons[].label`, and agents can pass a displayed `label` as a command target (exiting `3`).
-* **Reason for Rejection**: Renaming to `memberPreview` removes the Glossary conflict, eliminates ambiguity with `buttons[].label`, and makes it clear that the string is display-only rather than a valid target (TSS-252).
+* **Reason for Rejection**: Renaming to `memberPreview` removes the Glossary conflict, eliminates ambiguity with `buttons[].label`, and makes it clear that the string is display-only rather than a valid target.
 
 ### Alternative F: Keep `--lines`, `--max-turn-messages`, and `--all` on `thread` (or keep hidden `--limit` alias)
 * **Pros**: Preserves exact **Message**-count reads (`thread <target> --lines 1` for one **Message**, `--lines 20` for 20) and avoids updating `thread` lookahead and pagination tests.
 * **Cons**: Carries four overlapping sizing flags on `thread` (`--lines`, hidden `--limit`, `--max-turn-messages`, `--all`) plus `--max-turn-messages` on `unread`/`recent`/`owe` for a 50-**Message** safety limit that callers rarely override.
-* **Reason for Rejection**: Consolidating onto `--turns <n>` (with `thread <id> --turns 1` replacing `--lines 1` for reading the latest exchange, while `unread`/`recent`/`owe` already return `latestMessageId`), making the existing 50-**Message** cap fixed, and paging `--since`/`--before` windows removes four flags and all flag-interaction edge cases (TSS-252, TSS-253).
+* **Reason for Rejection**: Consolidating onto `--turns <n>` (with `thread <id> --turns 1` replacing `--lines 1` for reading the latest exchange, while `unread`/`recent`/`owe` already return `latestMessageId`), making the existing 50-**Message** cap fixed, and paging `--since`/`--before` windows removes four flags and all flag-interaction edge cases.
 
 ### Alternative G: Thin under-80-line router `SKILL.md` pushing routine commands into `references/`
 * **Pros**: Minimizes upfront tokens loaded on skill activation.
 * **Cons**: Forces 1–2 extra file reads (or `--help` calls) on every routine task before an agent can run its first `cobble messages` command, and faster models routinely skip secondary reference files and guess flags.
-* **Reason for Rejection**: Keeping 80% runnable `bash` recipes and write-safety rules inline in a `<= 1,500`-word `SKILL.md` playbook eliminates extra round-trips on common tasks while still offloading rare branches (`watch` recovery, host/config) into `references/` (TSS-252).
+* **Reason for Rejection**: Keeping 80% runnable `bash` recipes and write-safety rules inline in a `<= 1,500`-word `SKILL.md` playbook eliminates extra round-trips on common tasks while still offloading rare branches (`watch` recovery, host/config) into `references/`.
 
 ### Alternative H: Keep backward-compatibility aliases for removed flags or `skills/texting/`
 * **Pros**: Prevents any break for older local scripts still passing `--view`, `--lines`, or pointing at `skills/texting/`.
 * **Cons**: Retains dead parser branches, duplicate skill tests, and stale symlinks, violating Cobblesmith's anti-overbuilding standards.
-* **Reason for Rejection**: Clean cut with ADR updates and automated stale-symlink removal in `scripts/install-macos.sh` keeps the CLI parser and skill directory minimal and unambiguous (TSS-252, TSS-253).
+* **Reason for Rejection**: Clean cut with ADR updates and automated stale-symlink removal in `scripts/install-macos.sh` keeps the CLI parser and skill directory minimal and unambiguous.
 
 ### Alternative I: Ship as 1 combined PR or 3 micro-PRs
 * **Pros**: 1 PR merges binary and full playbook rewrite together; 3 PRs isolate flag removals from default changes.
 * **Cons**: 1 PR combines Swift read-engine pagination changes with a full skill rewrite and 6 test-file migrations in one diff; 3 PRs add review overhead across tightly coupled CLI edits.
-* **Reason for Rejection**: A **2-PR split** (PR 1: Swift CLI, ADRs, Glossary, plus minimal truthfulness edits to `skills/texting/SKILL.md`; PR 2: `skills/messages/` rename, playbook, `references/`, installer stale-link cleanup, and parser drift test) keeps each diff focused without ever installing a broken skill between merges (TSS-252, TSS-253).
+* **Reason for Rejection**: A **2-PR split** (PR 1: Swift CLI, ADRs, Glossary, plus minimal truthfulness edits to `skills/texting/SKILL.md`; PR 2: `skills/messages/` rename, playbook, `references/`, installer stale-link cleanup, and parser drift test) keeps each diff focused without ever installing a broken skill between merges.
 
 ---
 
@@ -262,7 +262,7 @@ The pilot separates binary/contract changes (**PR 1**) from Shipped Skill packag
 | **False-positive `owe` skip** on a non-standard human handle (for example a rare non-`@` handle string) | A human 1:1 **Conversation** is omitted from `owe` | Restrict skip strictly to 1:1 **Conversations** matching `urn:biz:`, 3–6 digit short codes, or ASCII-letter non-`@` IDs; emit the skipped count in line-1 `warnings`; keep `unread`, `recent`, and `who` 100% unfiltered as recovery reads. |
 | **Broken skill window between PR 1 and PR 2** | Agents installed on PR 1 run removed flags (`--view`, `--lines`, `--all`, `--max-turn-messages`) and hit exit `2` | Include a minimal flag-truthfulness patch to `skills/texting/SKILL.md` and `MessagesDocsSkillAcceptanceTests.swift` inside PR 1 so PR 1 is green and accurate on its own. |
 | **`warnings` semantics shift on `owe`** | Callers expecting `warnings` only on read failures see a warning on routine `owe` pages | Amend ADR 0012 Decision 5 directly to document informational filter notices alongside coverage gaps; verify `SearchHostSources+Messages.swift` uses `index-scan` (never `owe`) so **Semantic Index** Rule 7 fail-closed sync is unaffected. |
-| **Clean-cut breaks for local scripts & sibling skills mentioning `--direct`** | Local scripts passing `--view`/`--lines` exit `2`; sibling skills mention `--direct` after it is hidden from `--help` | Accepted under clean-cut rule; `--direct` remains parseable and functional on the 6 opt-in domains so no sibling skill breaks before domains 2–12 are reviewed under TSS-252. |
+| **Clean-cut breaks for local scripts & sibling skills mentioning `--direct`** | Local scripts passing `--view`/`--lines` exit `2`; sibling skills mention `--direct` after it is hidden from `--help` | Accepted under clean-cut rule; `--direct` remains parseable and functional on the 6 opt-in domains so no sibling skill breaks before domains 2–12 are reviewed. |
 
 ### Additional Resources
 

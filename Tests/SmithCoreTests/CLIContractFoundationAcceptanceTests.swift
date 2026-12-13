@@ -222,7 +222,7 @@ struct CLIContractFoundationAcceptanceTests {
 
     private static let sampleSkills = [
         "calendar", "cobblesmith-setup", "contacts",
-        "photos", "reminders", "texting", "transcribe"
+        "messages", "photos", "reminders", "transcribe"
     ]
 
     private static func makeNineStateSnapshot() -> SystemSnapshot {

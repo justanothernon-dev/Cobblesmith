@@ -306,7 +306,7 @@ extension SemanticIndexV2ChunkingAndQueryTests {
         #expect(!skillText.contains("Scope Token"))
         let agentsText = try String(contentsOf: repoRoot.appendingPathComponent("AGENTS.md"), encoding: .utf8)
         #expect(agentsText.contains("skills/search/"))
-        for domainSkill in ["texting", "calendar", "reminders", "contacts", "photos", "transcribe"] {
+        for domainSkill in ["messages", "calendar", "reminders", "contacts", "photos", "transcribe"] {
             let text = try String(
                 contentsOf: repoRoot.appendingPathComponent("skills/\(domainSkill)/SKILL.md"), encoding: .utf8
             )
