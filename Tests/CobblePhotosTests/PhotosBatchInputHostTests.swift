@@ -19,20 +19,19 @@ struct PhotosBatchInputHostTests {
         let host = try await TestPermissionHost.start(executable: cobble, home: home)
         defer { host.stop() }
 
-        // A library that is not the System Photo Library stops every run before PhotoKit changes anything.
-        let library = ["--library", home.appendingPathComponent("Other.photoslibrary").path]
+        // The isolated temp HOME has no System Photo Library or Photos grant, stopping before PhotoKit mutates.
         let shapes = [
             ["photos", "album", "add", "Review", "--ids-from", idsFile.path],
             ["photos", "album", "remove", "--ids-from=\(idsFile.path)", "Review"],
-            ["photos", "edit", "--ids-from", idsFile.path, "--favorite"]
+            ["photos", "update", "--ids-from", idsFile.path, "--favorite"]
         ]
         for shape in shapes {
-            let run = try await host.run(shape + library)
-            // Reaching the library guard proves the forwarded arguments parsed and carried IDs.
+            let run = try await host.run(shape)
+            // Reaching the library/permission guard proves the forwarded arguments parsed and carried IDs.
             #expect(run.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue, "\(run.stdout)")
         }
         let separated = try await host.run(
-            ["photos", "album", "add"] + library + ["--ids-from", idsFile.path, "--", "-Review"]
+            ["photos", "album", "add", "--ids-from", idsFile.path, "--", "-Review"]
         )
         #expect(separated.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue, "\(separated.stdout)")
 
@@ -41,7 +40,7 @@ struct PhotosBatchInputHostTests {
             kind: .oneShot, lane: .serializedWrite(domain: "photos"), buildCommit: SmithCore.buildCommit,
             callerCwd: home.path,
             callerInteractiveTTY: false,
-            arguments: ["photos", "album", "add", "Review", "--ids-from", idsFile.path] + library
+            arguments: ["photos", "album", "add", "Review", "--ids-from", idsFile.path]
         )
         let refusal = await #expect(throws: SmithError.self) { try await client.sendOneShot(smuggled) }
         #expect(refusal?.code == "usage_error", "\(String(describing: refusal))")

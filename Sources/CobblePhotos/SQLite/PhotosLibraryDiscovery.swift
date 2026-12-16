@@ -1,6 +1,5 @@
 // Copyright (c) 2019-2026 Rhet Turnbull
 // Copyright (c) 2026 snapsift contributors
-import Darwin
 import Foundation
 import SmithCore
 
@@ -9,6 +8,9 @@ struct PhotosLibraryDiscovery {
     let config: PhotosDiscoveryConfig
 
     var systemLibrary: URL? {
+        if let override = config.systemLibraryURL {
+            return PhotosLibraryIdentityBridge.canonical(override)
+        }
         for url in [config.photolibrarydGroupPlistURL, config.photolibrarydContainerPlistURL] {
             if let path = preference("SystemLibraryPath", at: url) as? String, path.hasPrefix("/") {
                 return PhotosLibraryIdentityBridge.canonical(URL(fileURLWithPath: path))
@@ -29,31 +31,6 @@ struct PhotosLibraryDiscovery {
         var stale = false
         return try? URL(resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting],
                         relativeTo: nil, bookmarkDataIsStale: &stale)
-    }
-
-    func discover(library: URL? = nil) -> [PhotoLibraryInfo] {
-        let system = systemLibrary
-        var sources: [String: Set<String>] = [:]
-        func add(_ url: URL?, from source: String) {
-            guard let url, url.isFileURL, url.pathExtension.lowercased() == "photoslibrary" else { return }
-            sources[PhotosLibraryIdentityBridge.canonical(url).path, default: []].insert(source)
-        }
-        add(library, from: "explicit")
-        add(system, from: "system")
-        add(lastOpened, from: "bookmark")
-        let pictures = config.homeDirectory.appendingPathComponent("Pictures")
-        for url in (try? FileManager.default.contentsOfDirectory(at: pictures, includingPropertiesForKeys: nil)) ?? [] {
-            add(url, from: "pictures")
-        }
-        return sources.keys.sorted().map { path in
-            let url = URL(fileURLWithPath: path)
-            // Preserve inaccessible candidates so opening the database can report Full Disk Access accurately.
-            let missing = access(path, F_OK) != 0 && (errno == ENOENT || errno == ENOTDIR)
-            let model = missing ? nil : try? PhotosSQLiteStore.read(library: url, PhotosSchemaResolver.modelVersion)
-            return PhotoLibraryInfo(path: path, name: url.deletingPathExtension().lastPathComponent,
-                                    isSystemLibrary: path == system?.path, exists: !missing, modelVersion: model,
-                                    sources: sources[path, default: []].sorted())
-        }
     }
 
     private func preference(_ key: String, at url: URL) -> Any? {

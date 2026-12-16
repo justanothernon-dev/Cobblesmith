@@ -13,7 +13,7 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 - `CobbleContacts` provides Apple Contacts search, duplicate detection, compact summary reads, and card writes through `cobble contacts`. Successful deletes return a readable pre-delete `card` snapshot. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
 - `CobbleReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and single-save `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
 - `CobbleNotes` (with `CNotesScriptingBridge`) provides passive Apple Notes reads, search, and attachment export, guarded writes owned by Notes.app, and opt-in Shortcuts rich operations through `cobble notes`. See the [notes Shipped Skill](skills/notes/SKILL.md) and [ADR 0014](docs/adr/0014-split-notes-between-sqlite-reads-and-public-notes-writes.md).
-- `CobblePhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, duplicate-checked imports, metadata edits, and user Album curation through `cobble photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
+- `CobblePhotos` provides read-only `SQLite3` System Photo Library browsing with scope and size filters, named Person and unnamed Face Cluster listings, plus PhotoKit exports, duplicate-checked imports, metadata updates, and user Album curation through `cobble photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - `CobbleMaps` provides Apple Maps place search, geocoding, walking, driving, and cycling directions, travel-time estimates, and headless image export. Its `CGeoServices` bridge adds live station `departures` and free door-to-door `transit` where Apple Maps has coverage. Every `cobble maps` command runs in the caller's process without API keys, a macOS privacy grant, or a Permission Host connection. See the [maps Shipped Skill](skills/maps/SKILL.md) and [ADR 0019](docs/adr/0019-native-maps-transit-and-domain-pruning.md).
 - `CobblePhone` provides strictly passive read-only macOS Call History reads (cellular, FaceTime Audio, and FaceTime Video) over WAL-aware `SmithSQLite`, with passive Contact Resolution and mandatory Permission Host routing (`--direct` refused), through `cobble calls`, plus read-only Voicemail reads, bounded resumable search, Apple Embedded Transcripts, byte-copy audio export, and `cobble transcribe --voicemail` through `cobble voicemail`. See the [phone Shipped Skill](skills/phone/SKILL.md).
 - `CobbleScreen` discovers windows and captures, records, or buffers on-screen and offscreen windows without changing focus. It supports JPEG and PNG snapshots with optional `SmithVision` extraction, video-only recordings up to 30 seconds, and replay exports up to 15 seconds. Commands run in the Permission Host. Use `screen windows --include-offscreen` to find background windows and `screen.excludeApps` to exclude sensitive apps. See the [screen Shipped Skill](skills/screen/SKILL.md).
@@ -129,7 +129,7 @@ cobble search index rebuild
 - **Reranking is opt-in.** `--rerank` hydrates the top `3 × --limit` hits (at least 20, at most 50), asks Decision 3.0 mini whether each answers the query, adds `rerankScore`, and orders by it while `score` stays cosine similarity. Reranking uses the cached model. Unavailability, failure, or a timeout at `ml.searchRerankTimeoutSeconds` (default `30`) returns the default order with a `warnings` entry.
 - **Media is opt-in.** `--include-media` on `cobble search index sync` or `rebuild` also embeds Voice Memos audio and `512 px` Media Asset previews with the EmbeddingGemma 2 Audio and Vision encoders (on the GPU, in the same vector space as text), so a recording with no transcript or a photo with no caption is found by a plain-words query. Media is staged into owner-only temporary directories that are removed after each batch; only the vector and a SHA-256 digest reach the index. An item with both text and media is ranked by the normalized mean of its two vectors. `cobble ml warm --models embeddings-media` downloads these models ahead of time; a default `warm` leaves them out.
 - **After a model update,** `search_index_vector_space_mismatch` means the stored vectors came from a different model revision: run `cobble search index rebuild`.
-- The domain commands `cobble messages search` and `cobble photos query` stay exact and live; they take no semantic flags.
+- The domain commands `cobble messages search` and `cobble photos list` stay exact and live; they take no semantic flags.
 
 ## Read and manage Reminders
 
@@ -156,20 +156,19 @@ Give `get` an ID copied from the corresponding results. For an Event in a recurr
 ## Browse, export, and curate Photos
 
 ```bash
-cobble photos libraries
-cobble photos query --text "harbor" --favorite --limit 10
-cobble photos query --scope personal --min-bytes 1000000 --sort size --limit 10
+cobble photos list --text "harbor" --favorite --limit 10
+cobble photos list --scope personal --min-bytes 1000000 --sort size --limit 10
 cobble photos get <asset-id>
 cobble photos export <asset-id> --variant preview --out ./previews
 ```
 
-Reads need Full Disk Access. `libraries` checks the System Photo Library, `~/Pictures`, and any explicit `--library <path>`. Use `--library <path>` with `query`, `get`, `albums`, or `people` to read an external or backup Photo Library. `export`, `import`, `edit`, and `album` need Photos Read/Write access and an available System Photo Library. Import duplicate checks also need Full Disk Access. Gather deletion candidates in a user Album and let the owner review and delete them in Apple Photos. See `cobble photos --help` for subcommands.
+All commands operate on the System Photo Library. Reads (`list`, `get`, `people`, `album list`) need Full Disk Access. `export`, `score`, `import`, `update`, and `album create|add|remove` need Photos Read/Write access (and `import` duplicate checks also need Full Disk Access). Gather deletion candidates in a user Album and let the owner review and delete them in Apple Photos. See `cobble photos --help` for subcommands.
 
-`query` includes all asset scopes by default. Use `--scope` for one scope, `--shared` for Shared Album and syndicated assets, or `--no-shared` for personal assets. `--min-bytes` and `--max-bytes` are inclusive and skip assets of unknown size. `--sort size` lists the largest originals first. Pass the top-level `nextCursor` to `--cursor` with the same options for the next page.
+`list` includes all asset scopes by default and returns compact pages (`originalFilename`, `sizeBytes`, `durationSeconds` on videos). Use `--scope` for one scope (`personal`, `shared_album`, or `syndicated`), `--min-bytes` / `--max-bytes` for inclusive size bounds, `--sort size` for largest originals first, and `--include-search-labels` for keywords, albums, named Persons, places, and search labels. Pass the top-level `nextCursor` to `--cursor` with the same options for the next page.
 
-`cobble photos people` lists named Persons by default. Add `--include-unnamed` (both named and unnamed) or `--unnamed-only` (Face Clusters only) with `--min-faces 3 --samples 2` to list recurring unnamed Face Clusters with representative Media Asset IDs, then pass a cluster UUID to `query --person <uuid>`. Face detections in `get <id>` include `clusterId` when Photos has grouped the face.
+`cobble photos people` lists named Persons by default (`--kind named`). Pass `--kind unnamed` (Face Clusters only) or `--kind all` (both) with `--min-faces 3 --samples 2` to list recurring unnamed Face Clusters with representative Media Asset IDs, then pass a cluster UUID to `list --person <uuid>`. Face detections in `get <id>` include `clusterId` when Photos has grouped the face.
 
-Inspect results from search, query, scoring, or photo classification and save the selected IDs. When asked to write, add the reviewed set to an existing user Album with `cobble photos album add "Review" --ids-from reviewed-ids.txt`. Save `get` output for each target before bulk `edit --jsonl`. See the [photos Shipped Skill](skills/photos/SKILL.md#review-model-results-in-an-album).
+Inspect results from search, list, scoring, or photo classification and save the selected IDs. When asked to write, add the reviewed set to an existing user Album with `cobble photos album add "Review" --ids-from reviewed-ids.txt`. Save `get` output for each target before bulk `update --jsonl`. See the [photos Shipped Skill](skills/photos/SKILL.md#review-model-results-in-an-album).
 
 ## Transcribe audio and video
 

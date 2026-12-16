@@ -42,9 +42,9 @@ struct PhotosRemindersSQLiteAcceptanceTests {
     func photosServicePreservesErrorTranslationOverSmithSQLite() throws {
         let missingBundle = FileManager.default.temporaryDirectory
             .appendingPathComponent("missing-\(UUID().uuidString).photoslibrary", isDirectory: true)
-        let service = PhotosService()
+        let service = PhotosService(systemLibraryURL: missingBundle)
         do {
-            _ = try service.albums(libraryPath: missingBundle.path)
+            _ = try service.albums()
             Issue.record("Expected missing Photo Library database to fail with not_found")
         } catch let error as SmithError {
             #expect(error.code == "not_found")

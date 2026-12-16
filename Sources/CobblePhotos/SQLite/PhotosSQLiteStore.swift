@@ -150,11 +150,11 @@ struct PhotosCatalog {
     }
 
     var assetProjection: String {
-        assetProjection(view: .full)
+        assetProjection(includeKeywords: true)
     }
 
-    func assetProjection(view: OutputView) -> String {
-        let keywordsSQL = view == .full
+    func assetProjection(includeKeywords: Bool) -> String {
+        let keywordsSQL = includeKeywords
             ? "(SELECT json_group_array(title) FROM (SELECT DISTINCT k.ZTITLE AS title \(keywords) ORDER BY title))"
             : "NULL"
         return """

@@ -40,7 +40,7 @@ extension SearchHostSources {
     // MARK: - Photos (cursor-paged SQLite reads + Rule 7 warning guard)
 
     private func planPhotos() async throws -> SemanticSlicePlan {
-        let base = ["photos", "query", "--limit", "1000", "--view", "full", "--include-search-labels"]
+        let base = ["photos", "list", "--limit", "1000", "--include-search-labels"]
         let firstPage = try await run(base)
         let tracker = PhotosScanTracker()
         if Self.isPhotosPageDegraded(firstPage) { tracker.markDegraded() }

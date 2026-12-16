@@ -99,7 +99,7 @@ struct PhotosBatchInput: ParsableArguments {
     }
 }
 
-/// `--jsonl` on `photos edit`. Only the caller's process opens it; the Permission Host gets the operations inline.
+/// `--jsonl` on `photos update`. Only the caller's process opens it; the Permission Host gets the operations inline.
 struct PhotosBatchEditInput: ParsableArguments {
     @Option(help: ArgumentHelp(
         "Per-asset edits from a file, or - for piped stdin: one JSON object per line.",

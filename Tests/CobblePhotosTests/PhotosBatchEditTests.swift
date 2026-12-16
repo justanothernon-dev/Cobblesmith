@@ -129,7 +129,7 @@ extension PhotosBatchEditTests {
     @Test("a batch commits each asset's own patch together and keeps omitted fields")
     func batchCommitsPerAssetPatchesOnce() async throws {
         try await withLibrary(assets: twoAssets) { service, engine in
-            let page = try await service.editAssetsBatch(try parse(twoLines), libraryPath: nil)
+            let page = try await service.editAssetsBatch(try parse(twoLines))
             #expect(engine.applyEditCommits == 1)
             #expect(engine.appliedPatchesLog.map(\.localIdentifier) == [firstID, secondID])
             #expect(engine.appliedPatchesLog.map(\.patch) == [
@@ -157,7 +157,7 @@ extension PhotosBatchEditTests {
                 PhotosBatchEditItem(id: firstID, favorite: true), PhotosBatchEditItem(id: absentID, favorite: true)
             ]
             let error = await #expect(throws: SmithError.self) {
-                try await service.editAssetsBatch(items, libraryPath: nil)
+                try await service.editAssetsBatch(items)
             }
             #expect(error?.code == (locked ? "asset_not_editable" : "not_found"))
             #expect(error?.message.contains(absentID) == true)
@@ -177,7 +177,7 @@ extension PhotosBatchEditTests {
         ]
         for batch in batches {
             let error = await #expect(throws: SmithError.self) {
-                try await service.editAssetsBatch(batch, libraryPath: nil)
+                try await service.editAssetsBatch(batch)
             }
             #expect(error?.code == "usage_error")
         }
@@ -198,15 +198,14 @@ extension PhotosBatchEditTests {
         let host = try await TestPermissionHost.start(executable: cobble, home: home)
         defer { host.stop() }
 
-        // A library that is not the System Photo Library stops every run before PhotoKit changes anything.
-        let library = ["--library", home.appendingPathComponent("Other.photoslibrary").path]
+        // The isolated temp HOME has no System Photo Library or Photos grant, stopping before PhotoKit mutates.
         for shape in [["--jsonl", file.path], ["--jsonl=\(file.path)"]] {
-            let run = try await host.run(["photos", "edit"] + shape + library)
-            // Reaching the library guard proves the forwarded operations parsed and decoded.
+            let run = try await host.run(["photos", "update"] + shape)
+            // Reaching the library/permission guard proves the forwarded operations parsed and decoded.
             #expect(run.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue, "\(run.stdout)")
         }
         // An empty stdin is read, and refused, by the caller.
-        let piped = try await host.run(["photos", "edit", "--jsonl", "-"] + library)
+        let piped = try await host.run(["photos", "update", "--jsonl", "-"])
         #expect(piped.exitCode == SmithExitCode.usageError.rawValue, "\(piped.stdout)")
         #expect(piped.stdout.contains("No edits"), "\(piped.stdout)")
 
@@ -214,35 +213,35 @@ extension PhotosBatchEditTests {
         let smuggled = PermissionHostWireRequest(
             kind: .oneShot, lane: .serializedWrite(domain: "photos"), buildCommit: SmithCore.buildCommit,
             callerCwd: home.path,
-            callerInteractiveTTY: false, arguments: ["photos", "edit", "--jsonl", file.path] + library
+            callerInteractiveTTY: false, arguments: ["photos", "update", "--jsonl", file.path]
         )
         let refused = await #expect(throws: SmithError.self) { try await client.sendOneShot(smuggled) }
         #expect(refused?.code == "usage_error", "\(String(describing: refused))")
     }
 
-    @Test("--jsonl cannot be combined with another ID source or a shared edit flag", arguments: [
+    @Test("--jsonl cannot be combined with another ID source or a shared update flag", arguments: [
         [firstID], ["--stdin"], ["--ids-from", "ids.txt"], ["--favorite"], ["--no-hidden"],
-        ["--date", "2026-05-01T08:00:00Z"], ["--location", "0,0"], ["--clear-location"], ["--caption", "c"],
-        ["--clear-caption"], ["--rating", "1"], ["--add-keyword", "a"], ["--remove-keyword", "a"],
-        ["--clear-keywords"]
+        ["--date", "2026-05-01T08:00:00Z"], ["--location", "0,0"], ["--clear", "location"], ["--caption", "c"],
+        ["--clear", "caption"], ["--rating", "1"], ["--clear", "rating"], ["--add-keyword", "a"],
+        ["--remove-keyword", "a"], ["--clear", "keywords"]
     ])
     func jsonlExcludesOtherInput(extra: [String]) async throws {
         let cobble = try await TestCLI.buildIfMissing()
         let run = try await TestProcess.run(
-            executable: cobble, arguments: ["photos", "edit", "--jsonl", "-"] + extra,
+            executable: cobble, arguments: ["photos", "update", "--jsonl", "-"] + extra,
             standardInput: .nullDevice
         )
         #expect(run.exitCode == SmithExitCode.usageError.rawValue)
         #expect(run.stdout.contains("--jsonl") || run.stderr.contains("--jsonl"), "\(run.stdout)\(run.stderr)")
     }
 
-    @Test("--dry-run is an unknown option on photos edit", arguments: [
+    @Test("--dry-run is an unknown option on photos update", arguments: [
         ["--jsonl", "-"], [firstID, "--favorite"]
     ])
     func dryRunIsRejected(shape: [String]) async throws {
         let cobble = try await TestCLI.buildIfMissing()
         let run = try await TestProcess.run(
-            executable: cobble, arguments: ["photos", "edit"] + shape + ["--dry-run"], standardInput: .nullDevice
+            executable: cobble, arguments: ["photos", "update"] + shape + ["--dry-run"], standardInput: .nullDevice
         )
         #expect(run.exitCode == SmithExitCode.usageError.rawValue)
         #expect(run.stdout.contains("--dry-run") || run.stderr.contains("--dry-run"), "\(run.stdout)\(run.stderr)")

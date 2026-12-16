@@ -11,10 +11,14 @@ enum Stage2WritesSupport {
         let livePairPaths: [String]
     }
 
-    static func makeSystemLibrary(in root: URL) throws -> (URL, PhotosDiscoveryConfig) {
+    static func makeSystemLibrary(
+        in root: URL, band: SyntheticPhotosSchemaBand = .band261
+    ) throws -> (URL, PhotosDiscoveryConfig) {
         let pictures = root.appendingPathComponent("Pictures", isDirectory: true)
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
-        let sysLib = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: pictures, name: "Photos Library.photoslibrary")
+        let sysLib = try PhotosSQLiteTestBuilder.makeLibraryBundle(
+            in: pictures, name: "Photos Library.photoslibrary", band: band
+        )
         let config = PhotosDiscoveryConfig(homeDirectory: root)
         return (sysLib, config)
     }

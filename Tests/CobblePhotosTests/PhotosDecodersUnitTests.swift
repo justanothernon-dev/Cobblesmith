@@ -27,18 +27,16 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
             INSERT INTO ga (groupid, assetid) VALUES (1, 1), (2, 1), (3, 1), (4, 1), (5, 1);
             COMMIT;
             """)
-        let service = Stage2DecoderSupport.makeService(home: root)
-        let detail = try service.get(id: uuid, libraryPath: library.path)
+        let service = PhotosService(systemLibraryURL: library)
+        let detail = try service.get(id: uuid)
         #expect((detail.outcome.warnings ?? []).isEmpty)
         #expect(detail.results.first?.searchLabels == PhotoSearchLabels(
             labels: ["Telescope"], richLabels: ["Night Sky"], landmarks: ["Summit Tower"],
             detectedText: ["CONFIRMATION XJ94K2"], documentTypes: ["Receipt"]
         ))
-        let enriched = try service.query(PhotosQueryRequest(
-            libraryPath: library.path, includeSearchLabels: true, view: .full
-        ))
+        let enriched = try service.list(PhotosQueryRequest(includeSearchLabels: true))
         #expect(enriched.results.first?.searchLabels?.detectedText == ["CONFIRMATION XJ94K2"])
-        let query = try service.query(PhotosQueryRequest(libraryPath: library.path, label: "telescope"))
+        let query = try service.list(PhotosQueryRequest(label: "telescope"))
         #expect(query.results.map(\.id) == [uuid])
     }
 
@@ -65,20 +63,18 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
                 return ($0.lowercased(), lexemes)
             }
         )
-        let service = Stage2DecoderSupport.makeService(home: root)
-        let detail = try service.get(id: ids[1], libraryPath: library.path)
+        let service = PhotosService(systemLibraryURL: library)
+        let detail = try service.get(id: ids[1])
         #expect(detail.results.first?.searchLabels == PhotoSearchLabels(
             labels: ["Sailboat"], richLabels: ["Tall Ship"], landmarks: ["South Pier"],
             detectedText: ["INVOICE 482"], documentTypes: ["Document"]
         ))
-        let enriched = try service.query(PhotosQueryRequest(
-            libraryPath: library.path, limit: 2, includeSearchLabels: true
-        ))
+        let enriched = try service.list(PhotosQueryRequest(limit: 2, includeSearchLabels: true))
         #expect(enriched.results.contains { $0.searchLabels?.detectedText == ["INVOICE 482"] })
         var cursor: String?
         for expected in ids.dropFirst() {
-            let output = try service.query(PhotosQueryRequest(
-                libraryPath: library.path, album: "Synthetic Share", person: "Named Subject", label: "south pier",
+            let output = try service.list(PhotosQueryRequest(
+                album: "Synthetic Share", person: "Named Subject", label: "south pier",
                 favorite: true, near: "0,179.9", radiusKm: 30, limit: 1, cursor: cursor
             ))
             #expect(output.results.map(\.id) == [expected])
@@ -99,7 +95,7 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
         let writer = try PhotosSQLiteTestBuilder.openReadWrite(path: path)
         defer { sqlite3_close(writer) }
         try PhotosSQLiteTestBuilder.exec(writer, "PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE;")
-        let detail = try Stage2DecoderSupport.makeService(home: root).get(id: uuid, libraryPath: library.path)
+        let detail = try PhotosService(systemLibraryURL: library).get(id: uuid)
         #expect(detail.results.map(\.id) == [uuid])
         #expect(detail.results.first?.searchLabels == nil)
         #expect((detail.outcome.warnings ?? []).count == 1)
@@ -110,22 +106,22 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
         let (root, library) = try fixture(band: .band261)
         defer { try? FileManager.default.removeItem(at: root) }
         try Stage2DecoderSupport.seedPlacesAndSharedAlbums(in: library, band: .band261)
-        let service = Stage2DecoderSupport.makeService(home: root)
-        let album = try #require(service.albums(libraryPath: library.path).results.first { $0.kind == .shared })
+        let service = PhotosService(systemLibraryURL: library)
+        let album = try #require(service.albums().results.first { $0.kind == .shared })
         #expect(album.participants.first?.role == "owner")
-        let output = try service.query(PhotosQueryRequest(
-            libraryPath: library.path, text: "coastal", album: album.id, media: [.image]
+        let output = try service.list(PhotosQueryRequest(
+            text: "coastal", album: album.id, media: [.image]
         ))
         let id = try #require(output.results.first?.id)
         #expect(output.outcome.total == 1)
-        let detail = try service.get(id: id, libraryPath: library.path)
+        let detail = try service.get(id: id)
         #expect(detail.results.first?.place?.locality == "Coastal City")
         #expect(detail.results.first?.searchLabels == nil)
         #expect((detail.outcome.warnings ?? []).count == 1)
     }
 
-    @Test("An edited resource reports the edited role and resources never carry a local path")
-    func editedResourceRoleWithoutLocalPath() throws {
+    @Test("Resource availability replaces the noisy resources array and ignores unknown cache rows")
+    func resourceAvailabilitySummaryReplacesResourcesArray() throws {
         let uuid = "72000000-0000-0000-0000-0000000000E2"
         let (root, library) = try fixture(band: .band261)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -135,18 +131,23 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
         )
         defer { sqlite3_close(writer) }
         try PhotosSQLiteTestBuilder.exec(writer, """
-            INSERT INTO ZINTERNALRESOURCE (ZASSET, ZDATASTORESUBTYPE, ZDATALENGTH, ZLOCALAVAILABILITY) VALUES
-                (1, 1, 2048, 1), (1, 2, 1024, 1);
+            INSERT INTO ZINTERNALRESOURCE (
+                ZASSET, ZDATASTORESUBTYPE, ZDATALENGTH, ZLOCALAVAILABILITY, ZREMOTEAVAILABILITY
+            ) VALUES
+                (1, 1, 2048, 1, 1),
+                (1, 2, 1024, 0, 1),
+                (1, 18, 512, 0, 0),
+                (1, 28, 128, 1, 0);
             """)
-        let detail = try #require(Stage2DecoderSupport.makeService(home: root)
-            .get(id: uuid, libraryPath: library.path).results.first)
-        #expect(detail.resources.map(\.role) == ["original", "edited"])
-        #expect(detail.resources.last?.byteSize == 1024)
-        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(detail.resources))
-        let items = try #require(encoded as? [[String: Any]])
-        #expect(items.count == 2)
-        #expect(items.allSatisfy { $0["localPath"] == nil })
-        #expect(items.last?["role"] as? String == "edited")
+        let detail = try #require(PhotosService(systemLibraryURL: library).get(id: uuid).results.first)
+        #expect(detail.originalAvailability == .local)
+        #expect(detail.editedAvailability == .remote)
+        #expect(detail.pairedVideoAvailability == .unavailable)
+        let encoded = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(detail)) as? [String: Any])
+        #expect(encoded["resources"] == nil)
+        #expect(encoded["originalAvailability"] as? String == "local")
+        #expect(encoded["editedAvailability"] as? String == "remote")
+        #expect(encoded["pairedVideoAvailability"] as? String == "unavailable")
     }
 
     @Test("Stored face and body boxes are already display-oriented for every EXIF orientation")
@@ -162,10 +163,10 @@ extension CobblePhotosSuite.PhotosDecodersUnitTests {
             UPDATE ZDETECTEDFACE SET ZCENTERX = 0.3, ZCENTERY = 0.6,
               ZBODYCENTERX = 0.3, ZBODYCENTERY = 0.6, ZBODYWIDTH = 0.2, ZBODYHEIGHT = 0.1 WHERE Z_PK <= 8;
             """)
-        let service = Stage2DecoderSupport.makeService(home: root)
+        let service = PhotosService(systemLibraryURL: library)
         for orientation in 1...8 {
             let id = String(format: "61000000-0000-0000-0000-%012d", orientation)
-            let detail = try service.get(id: id, libraryPath: library.path)
+            let detail = try service.get(id: id)
             let detection = try #require(detail.results.first?.persons.first)
             let face = try #require(detection.faceBox)
             let body = try #require(detection.bodyBox)

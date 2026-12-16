@@ -23,14 +23,14 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(!text.lowercased().contains("linear.app"))
 
         let requiredTokens = [
-            "libraries", "query", "get", "albums", "people", "export", "import", "edit", "album",
+            "list", "get", "people", "export", "score", "import", "update", "album",
             "preview", "current", "original", "--download",
             "--no-pair", "sha256", "metadata", "--allow-duplicate",
-            "--caption", "--rating", "--add-keyword",
-            "album create", "album add", "album remove", "--min-bytes", "--max-bytes",
-            "--include-hidden", "--limit", "--all", "--scope", "shared_album", "syndicated",
-            "--shared", "--no-shared", "--sort size", "--person", "clusterId", "personId",
-            "Face Cluster", "--include-unnamed", "--min-faces", "--detection-kind", "--samples",
+            "--caption", "--rating", "--add-keyword", "--clear",
+            "album list", "album create", "album add", "album remove", "--min-bytes", "--max-bytes",
+            "--limit", "--scope", "shared_album", "syndicated",
+            "--sort size", "--person", "clusterId", "personId",
+            "Face Cluster", "--kind unnamed", "--kind all", "--min-faces", "--detection-kind", "--samples",
             "--timeout", "--overwrite"
         ]
         for token in requiredTokens {
@@ -74,15 +74,15 @@ extension CobblePhotosSuite.PhotosStage3SkillAndDocsAcceptanceTests {
         #expect(definition.contains("_Avoid_:"))
     }
 
-    @Test("CLI help lists query scope and size flags and passive people cluster flags")
-    func cliHelpCoversQueryScopeAndPeopleClusterFlags() async throws {
+    @Test("CLI help lists list scope and size flags and passive people cluster flags")
+    func cliHelpCoversListScopeAndPeopleClusterFlags() async throws {
         let expectations: [[String]: [String]] = [
-            ["photos", "query", "--help"]: [
-                "--scope", "--shared", "--no-shared", "--min-bytes", "--max-bytes", "--sort", "Face Cluster UUID"
+            ["photos", "list", "--help"]: [
+                "--scope", "--min-bytes", "--max-bytes", "--sort", "Face Cluster UUID"
             ],
             ["photos", "people", "--help"]: [
-                "--include-unnamed", "--unnamed-only", "--include-hidden", "--min-faces", "--detection-kind",
-                "--limit", "--samples", "--library"
+                "--kind", "--include-hidden", "--min-faces", "--detection-kind",
+                "--limit", "--samples"
             ]
         ]
         for (arguments, flags) in expectations {

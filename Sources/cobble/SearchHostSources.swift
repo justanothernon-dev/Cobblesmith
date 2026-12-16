@@ -37,20 +37,19 @@ struct SearchHostSources: Sendable {
     /// Reads one ranked candidate live through the Permission Host, returning only matching Turns for a
     /// dated Conversation slice.
     func hydrate(_ candidate: SemanticHydrationCandidate) async throws -> SemanticHydrationOutcome {
-        let command: String
+        let arguments: [String]
         switch candidate.domain {
         case .messages:
             return try await hydrateConversation(candidate)
         case .memos:
             return try await hydrateMemo(candidate)
         case .photos:
-            command = "photos"
+            arguments = ["photos", "get", candidate.sourceID]
         case .calendar:
-            command = "calendar"
+            arguments = ["calendar", "get", candidate.sourceID, "--view", "summary"]
         case .reminders:
-            command = "reminders"
+            arguments = ["reminders", "get", candidate.sourceID, "--view", "summary"]
         }
-        let arguments = [command, "get", candidate.sourceID, "--view", "summary"]
         do {
             return try await run(arguments).results.first.map(SemanticHydrationOutcome.found) ?? .notFound
         } catch let error as SmithError where Self.isNotFound(error) {
@@ -178,7 +177,7 @@ extension SearchHostSources {
     }
 
     private func photoMediaCandidates() async throws -> [SemanticMediaCandidate] {
-        let base = ["photos", "query", "--limit", "2000", "--media", "image"]
+        let base = ["photos", "list", "--limit", "2000", "--media", "image"]
         var candidates: [SemanticMediaCandidate] = []
         var cursor: String?
         while true {

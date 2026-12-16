@@ -9,7 +9,6 @@ extension PhotosCLI {
         )
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .host(domain: CobblePhotosDomain.descriptor, rendered) }
-        @OptionGroup var selection: LibraryOption
         @Argument(help: "Media Asset UUIDs or Photos local identifiers.") var ids: [String]
         @Option(name: .customLong("out"), help: "Destination directory path.") var outputPath: String
         @Option(help: "Export rendition variant (current, original, preview).")
@@ -39,7 +38,6 @@ extension PhotosCLI {
                 download: download,
                 timeoutSeconds: timeout,
                 overwrite: overwrite,
-                libraryPath: selection.path(host),
                 maxDimension: maxSize
             ))
             return try photosResponse(output)

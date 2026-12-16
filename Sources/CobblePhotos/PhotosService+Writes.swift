@@ -3,7 +3,7 @@ import SmithCore
 
 extension PhotosService {
     public func importAssets(_ request: PhotosImportRequest) async throws -> PhotosResult<PhotoImportReceipt> {
-        try await write(libraryPath: request.libraryPath) { library in
+        try await write { library in
             let album = try request.album.map { try resolveAlbum($0) }
             let groups = try await PhotosInputPairGrouper.units(paths: request.paths, noPair: request.noPair)
             let digests = PhotosImportDeduplicator.Digests()
@@ -44,19 +44,19 @@ extension PhotosService {
     }
 
     public func editAssets(
-        ids: [String], patch: PhotoEditPatch, libraryPath: String? = nil
+        ids: [String], patch: PhotoEditPatch
     ) async throws -> PhotosResult<PhotoEditReceipt> {
-        try await write(libraryPath: libraryPath) { _ in
+        try await write { _ in
             try await applyEdits(requireAssets(ids).map { (patch, $0) })
         }
     }
 
     /// Per-asset edits in one PhotoKit commit: a missing or locked Media Asset means nothing is written.
     public func editAssetsBatch(
-        _ items: [PhotosBatchEditItem], libraryPath: String? = nil
+        _ items: [PhotosBatchEditItem]
     ) async throws -> PhotosResult<PhotoEditReceipt> {
         let patches = try PhotosBatchEditParser.patches(items)
-        return try await write(libraryPath: libraryPath) { _ in
+        return try await write { _ in
             let assets = try requireAssets(items.map { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) })
             return try await applyEdits(Array(zip(patches, assets)))
         }
@@ -87,13 +87,11 @@ extension PhotosService {
         }
     }
 
-    public func createAlbum(
-        title: String, libraryPath: String? = nil
-    ) async throws -> PhotosResult<PhotoAlbumWriteReceipt> {
+    public func createAlbum(title: String) async throws -> PhotosResult<PhotoAlbumWriteReceipt> {
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw PhotosErrorTranslator.usage("Supply a nonempty Album title.")
         }
-        return try await write(libraryPath: libraryPath) { _ in
+        return try await write { _ in
             let matches = try libraryEngine.fetchAlbums().filter {
                 ($0.folderPath ?? "").isEmpty && $0.title.caseInsensitiveCompare(title) == .orderedSame
             }
@@ -106,22 +104,22 @@ extension PhotosService {
     }
 
     public func addAlbumMembers(
-        album: String, assetIDs: [String], libraryPath: String? = nil
+        album: String, assetIDs: [String]
     ) async throws -> PhotosResult<PhotoAlbumWriteReceipt> {
-        try await changeMembers(album, ids: assetIDs, adding: true, libraryPath: libraryPath)
+        try await changeMembers(album, ids: assetIDs, adding: true)
     }
 
     public func removeAlbumMembers(
-        album: String, assetIDs: [String], libraryPath: String? = nil
+        album: String, assetIDs: [String]
     ) async throws -> PhotosResult<PhotoAlbumWriteReceipt> {
-        try await changeMembers(album, ids: assetIDs, adding: false, libraryPath: libraryPath)
+        try await changeMembers(album, ids: assetIDs, adding: false)
     }
 
     private func changeMembers(
-        _ query: String, ids: [String], adding: Bool, libraryPath: String?
+        _ query: String, ids: [String], adding: Bool
     ) async throws -> PhotosResult<PhotoAlbumWriteReceipt> {
         let action = adding ? "add" : "remove"
-        return try await write(libraryPath: libraryPath) { _ in
+        return try await write { _ in
             let album = try resolveAlbum(query)
             let assets = try requireAssets(ids)
             let wanted = assets.map(\.id)
@@ -205,13 +203,12 @@ extension PhotosService {
     }
 
     private func write<T: Encodable & Sendable>(
-        libraryPath: String?, _ body: (URL) async throws -> [T]
+        _ body: (URL) async throws -> [T]
     ) async throws -> PhotosResult<T> {
         do {
-            let library = try requirePhotoKitSystemLibrary(libraryPath: libraryPath)
+            let library = try requirePhotoKitSystemLibrary()
             let results = try await body(library)
-            return SmithPage(outcome: SmithOutcome(total: results.count),
-                             extras: PhotosOutcomeExtras(), results: results)
+            return SmithPage(outcome: SmithOutcome(total: results.count), results: results)
         } catch {
             throw PhotosErrorTranslator.translate(error)
         }

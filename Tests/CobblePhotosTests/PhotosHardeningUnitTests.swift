@@ -19,17 +19,15 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
         #expect(points.first?.flatMap { $0.longitude } == -180)
     }
 
-    @Test func corruptSibling() throws {
+    @Test func corruptSiblingDoesNotAffectSystemLibrary() throws {
         let root = try Stage2WritesSupport.makeTempDir(prefix: "discovery")
         defer { try? FileManager.default.removeItem(at: root) }
         let (library, config) = try Stage2WritesSupport.makeSystemLibrary(in: root)
         let bad = library.deletingLastPathComponent().appendingPathComponent("Archive.photoslibrary/database")
         try FileManager.default.createDirectory(at: bad, withIntermediateDirectories: true)
         try Data("corrupt".utf8).write(to: bad.appendingPathComponent("Photos.sqlite"))
-        let results = PhotosLibraryDiscovery(config: config).discover()
-        #expect(results.count == 2)
-        #expect(results.first { $0.isSystemLibrary }?.modelVersion != nil)
-        #expect(results.first { !$0.isSystemLibrary }?.modelVersion == nil)
+        #expect(PhotosLibraryDiscovery(config: config).systemLibrary?.path
+            == PhotosLibraryIdentityBridge.canonical(library).path)
     }
 
     private func asset(_ id: String, _ filename: String) -> PhotoEngineAssetRecord {
@@ -153,7 +151,7 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
 extension CobblePhotosSuite.PhotosHardeningUnitTests {
     @Test func hostedWriteLanes() async throws {
         let cases: [[String]] = [
-            ["import", "frame.jpg"], ["edit", "asset", "--favorite"], ["album", "create", "Album"],
+            ["import", "frame.jpg"], ["update", "asset", "--favorite"], ["album", "create", "Album"],
             ["album", "add", "album", "asset"], ["album", "remove", "album", "asset"]
         ]
         let home = URL(fileURLWithPath: "/tmp/photos-\(UUID().uuidString.prefix(8))")
@@ -195,18 +193,13 @@ extension CobblePhotosSuite.PhotosHardeningUnitTests {
         }
         let local = PhotoExportReceipt(id: "ASSET", variant: .original, files: [])
         #expect(try Set(encoded(local).keys) == ["id", "variant", "files"])
-        #expect(try encoded(Self.exif(flashFired: false))["flashFired"] as? Bool == false)
+        #expect(try encoded(Self.exif(flashFired: true))["flashFired"] as? Bool == true)
+        #expect(try encoded(Self.exif(flashFired: false))["flashFired"] == nil)
         #expect(try encoded(Self.exif(flashFired: nil))["flashFired"] == nil)
     }
 
     private static func exif(flashFired: Bool?) -> PhotoEXIFInfo {
-        PhotoEXIFInfo(
-            cameraMake: nil, cameraModel: "Camera", lensModel: nil, iso: nil, aperture: nil, shutterSpeed: nil,
-            focalLength: nil, focalLength35mm: nil, flashFired: flashFired, codec: nil, fps: nil, bitrate: nil,
-            exposureBias: nil, meteringMode: nil, whiteBalance: nil, digitalZoomRatio: nil, orientation: nil,
-            creationDate: nil, timezoneOffsetSeconds: nil, timezoneName: nil, location: nil, duration: nil,
-            sampleRate: nil, trackFormat: nil
-        )
+        PhotoEXIFInfo(cameraModel: "Camera", flashFired: flashFired)
     }
 
     @Test func identicalIncomingFiles() async throws {
