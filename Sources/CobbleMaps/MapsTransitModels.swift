@@ -1,15 +1,6 @@
 import Foundation
 import SmithCore
 
-public enum TransitAllowedMode: String, Codable, Sendable, Equatable, CaseIterable {
-    case bus, subway, rail, lightRail = "light_rail", ferry
-}
-
-public enum TransitRoutingPreference: String, Sendable, Equatable, CaseIterable {
-    case lessWalking = "less-walking"
-    case fewerTransfers = "fewer-transfers"
-}
-
 public struct TransitStationCandidate: Codable, Sendable, Equatable {
     public let id: String
     public let name: String?
@@ -21,10 +12,7 @@ public struct TransitIncident: Codable, Sendable, Equatable {
     public let summary: String?
     public let description: String?
     public let descriptionTruncated: Bool?
-    public let startDate: Date?  // full view only
-    public let endDate: Date?  // full view only
     public let isBlocking: Bool?
-    public let affectedLines: [String]?  // full view only
 }
 
 public struct TransitDeparturesExtras: SmithDomainOutcomeExtras, Codable, Sendable, Equatable {
@@ -98,4 +86,5 @@ public struct TransitItinerary: Codable, Sendable, Equatable {
     public let arrivalTime: Date?
     public let fareText: String?
     public let legs: [TransitLeg]
+    public let mapsUrl: String
 }

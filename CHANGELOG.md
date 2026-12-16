@@ -8,6 +8,15 @@ All notable changes to Cobblesmith are documented in this file.
 
 - **`cobble doctor --view` removed:** Passing it now fails with usage exit `2`. The one payload matches the former `summary` view, so `bundleIdentifier`, `appBundlePath`, `signingIdentity`, `entitlements`, `bundledSkills`, and the Reminders framework path and selector probes are no longer reported ([ADR 0012](docs/adr/0012-slim-single-json-output-contract.md)).
 - **Calendar slim commands:** `cobble calendar list` replaces `events` and `search`. It reads today by default, takes `--query` for text, and `--from`/`--to` also accept `today`, `tomorrow`, `now`, and offsets such as `+7d` or `-2h`. Removed `--view`, `--attendee`, `--availability`, and `--clear-alarms` (now `update --clear alarms|location|notes|url`). `list` pages drop `calendarsRead`, and `get` omits the default `busy` availability.
+- **`cobble maps` cut to five commands:** `search`, `get` (formerly `place`), `directions`, `departures`, and `look-around`. `geocode`, `reverse`, `transit`, `eta`, and `snapshot` are removed, as is `--view` on all of them. `directions` defaults to transit and returns up to 3 routes (`--alternatives`, `--preference`, `--modes` removed; walking/driving/cycling use `durationSeconds`, `departureTime`, `arrivalTime`). `search` takes `--radius` in miles (0.1...100, default 3) and drops `--category`; `category` strips `MKPOICategory`. `look-around` writes an 800x600 JPEG with optional `--out` (`$TMPDIR/cobble-maps`).
+
+### Added
+
+- **`mapsUrl`** on `search`, `get`, and `directions` results opens the Place or route in Apple Maps.
+
+### Fixed
+
+- **`departures` finds stations from short names:** the station search looks at public transport places first, then retries with "station" added and then unfiltered, and lists each Place ID once. Names such as `Times Sq-42 St` and `Grand Central-42 St` resolve to their transit hubs.
 
 ## Unreleased — Core pruning, schema and Scope Token retirement, and hardened Permission Host
 

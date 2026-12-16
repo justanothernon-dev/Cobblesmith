@@ -20,12 +20,6 @@ typedef NS_ENUM(NSInteger, CGSTimepointKind) {
     CGSTimepointKindArriveBy = 2, // maps to GEO _type = 1 (ARRIVE)
 };
 
-typedef NS_ENUM(NSInteger, CGSTransitPrioritization) {
-    CGSTransitPrioritizationDefault = 0,
-    CGSTransitPrioritizationFewerTransfers = 2,
-    CGSTransitPrioritizationLessWalking = 3,
-};
-
 NS_SWIFT_SENDABLE
 @interface CGSDepartureDTO : NSObject
 @property (nonatomic, copy, readonly) NSString *line;
@@ -138,8 +132,6 @@ NS_SWIFT_SENDABLE
                           destinationLocation:(nullable CLLocation *)destinationLocation
                                 timepointKind:(CGSTimepointKind)timepointKind
                                 timepointDate:(nullable NSDate *)timepointDate
-                               prioritization:(CGSTransitPrioritization)prioritization
-                                 avoidedModes:(NSArray<NSNumber *> *)avoidedModes
                                 maxRouteCount:(NSUInteger)maxRouteCount
                                    completion:(void (^ NS_SWIFT_SENDABLE)(NSArray<CGSTransitRouteDTO *> * _Nullable routes,
                                                                           NSError * _Nullable error))completion;

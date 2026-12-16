@@ -237,7 +237,7 @@ A reloadable Apple Maps identifier (`MKMapItem.Identifier.rawValue`, optionally 
 _Avoid_: Map ID, MUID, UUID
 
 **Directions Result**:
-A calculated walking, driving, or cycling itinerary between an explicit `--origin` and `--destination` returned by `MapKit` `MKDirections`, carrying resolved endpoints, distance, expected travel time, and turn-by-turn steps.
+A calculated walking, driving, or cycling itinerary between an explicit `--origin` and `--destination` returned by `MapKit` `MKDirections`, carrying resolved endpoints, distance, duration, departure and arrival times, and turn-by-turn steps.
 _Avoid_: Path, trip, route
 
 **Transit Itinerary**:

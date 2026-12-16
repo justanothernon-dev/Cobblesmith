@@ -1,22 +1,6 @@
 import Foundation
 import SmithCore
 
-public struct MapImageOptions: Sendable {
-    public var out: String
-    public var width = 800
-    public var height = 600
-    public var format = MapImageFormat.jpeg
-    public var overwrite = false
-
-    public init(out: String) { self.out = out }
-
-    func validate() throws {
-        guard (128...2048).contains(width), (128...2048).contains(height) else {
-            throw MapsService.usage("Image width and height must be 128...2048.")
-        }
-    }
-}
-
 public struct MapRouteOptions: Sendable {
     public var mode: MapTransportMode
     public var departureDate: Date?
@@ -43,8 +27,7 @@ public struct MapLocationResolver: Sendable {
             }
             guard
                 let first = try await backend.search(
-                    query: query, near: nil, radiusMeters: 5000,
-                    category: nil, limit: 1
+                    query: query, near: nil, radiusMeters: 5000, limit: 1, transitOnly: false
                 ).first
             else {
                 throw MapKitErrorTranslator.placeMissing
@@ -58,17 +41,25 @@ public struct MapsService: Sendable {
     let backend: any MapKitBackend
     let resolver: MapLocationResolver
     let publisher: MapsImagePublisher
+    private let temporaryDirectory: URL
     private let now: @Sendable () -> Date
 
     public init(
         backend: any MapKitBackend = LiveMapKitBackend(),
         homeDirectoryURL: URL = SmithPaths.homeDirectoryURL(),
+        temporaryDirectory: URL = MapsService.environmentTemporaryDirectory,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.backend = backend
         resolver = MapLocationResolver(backend: backend)
         publisher = MapsImagePublisher(home: homeDirectoryURL)
+        self.temporaryDirectory = temporaryDirectory
         self.now = now
+    }
+
+    public static var environmentTemporaryDirectory: URL {
+        let path = ProcessInfo.processInfo.environment["TMPDIR"].flatMap { $0.isEmpty ? nil : $0 }
+        return URL(fileURLWithPath: path ?? NSTemporaryDirectory(), isDirectory: true)
     }
 
     static func usage(_ message: String) -> SmithError {
@@ -83,69 +74,43 @@ public struct MapsService: Sendable {
 
     public struct SearchOptions: Sendable {
         public var near: String?
-        public var radius: Double?
-        public var category: String?
+        public var radiusMiles: Double?
         public var limit = 10
-        public var view = OutputView.summary
         public init() {}
     }
+
+    private static let metersPerMile = 1609.344
+    private static let defaultRadiusMiles = 3.0
 
     public func search(_ query: String, options: SearchOptions = .init()) async throws -> [MapPlace] {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             (1...25).contains(options.limit)
         else { throw Self.usage("Supply a query and a limit of 1...25.") }
-        if let radius = options.radius, options.near == nil || !(100...100000).contains(radius) {
-            throw Self.usage("--radius requires --near and must be 100...100000 meters.")
-        }
-        if let category = options.category, LiveMapKitBackend.categories[category] == nil {
-            throw Self.usage("Unknown place category.")
+        if let radius = options.radiusMiles, options.near == nil || !(0.1...100).contains(radius) {
+            throw Self.usage("--radius requires --near and must be 0.1...100 miles.")
         }
         let near = try await searchCenter(options.near)
         let items = try await backend.search(
-            query: query, near: near, radiusMeters: options.radius ?? 5000,
-            category: options.category, limit: options.limit)
-        return try places(items, view: options.view, near: near)
+            query: query, near: near,
+            radiusMeters: (options.radiusMiles ?? Self.defaultRadiusMiles) * Self.metersPerMile,
+            limit: options.limit, transitOnly: false)
+        guard !items.isEmpty else { throw MapKitErrorTranslator.placeMissing }
+        return items.map { $0.place.searchItem(near: near) }
     }
 
-    public func place(_ raw: String, view: OutputView = .full) async throws -> MapPlace {
-        let item = try await backend.place(identifier: MapLocationSpec.identifier(raw))
-        return item.place.projected(view: view)
-    }
-
-    public func geocode(_ address: String, limit: Int = 5, view: OutputView = .summary) async throws -> [MapPlace] {
-        guard !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw Self.usage("Enter an address.")
-        }
-        try checkGeocodeLimit(limit)
-        return try await places(backend.geocode(address: address, limit: limit), view: view)
-    }
-
-    public func reverseGeocode(_ raw: String, limit: Int = 5, view: OutputView = .summary) async throws
-        -> [MapPlace] {
-        try checkGeocodeLimit(limit)
-        guard case .coordinate(let coordinate) = try MapLocationSpec.parse(raw, flagName: "coordinate") else {
-            throw MapLocationSpec.invalid("coordinate")
-        }
-        return try await places(backend.reverseGeocode(coordinate: coordinate, limit: limit), view: view)
-    }
-
-    private func checkGeocodeLimit(_ limit: Int) throws {
-        guard (1...10).contains(limit) else { throw Self.usage("--limit must be 1...10.") }
+    public func get(_ raw: String) async throws -> MapPlace {
+        try await backend.place(identifier: MapLocationSpec.identifier(raw)).place.detailItem
     }
 
     private func searchCenter(_ raw: String?) async throws -> MapCoordinate? {
         guard let raw else { return nil }
         return try await resolver.resolve(raw, flagName: "--near").place.coordinate
     }
-
-    private func places(_ items: [MapResolvedTarget], view: OutputView, near: MapCoordinate? = nil) throws
-        -> [MapPlace] {
-        guard !items.isEmpty else { throw MapKitErrorTranslator.placeMissing }
-        return items.map { $0.place.projected(view: view, near: near) }
-    }
 }
 
 extension MapsService {
+    private static let maximumRoutes = 3
+
     private func endpoints(_ origin: String, _ destination: String) async throws
         -> (MapResolvedTarget, MapResolvedTarget) {
         try await (
@@ -154,66 +119,66 @@ extension MapsService {
         )
     }
 
-    public func directions(
-        origin: String, destination: String, options: MapRouteOptions = .init(mode: .walk),
-        alternatives: Bool = false, view: OutputView = .summary
-    ) async throws -> [MapDirectionsResult] {
-        guard options.mode != .transit else {
-            throw MapKitErrorTranslator.transitStepsUnavailable
-        }
+    /// Walking, driving, and cycling routes. Transit goes through `transit`.
+    public func directions(origin: String, destination: String, options: MapRouteOptions) async throws
+        -> [MapDirectionsResult] {
+        guard options.mode != .transit else { throw Self.usage("Transit routes come from transit itineraries.") }
         try Self.requireSingleTime(options.departureDate, options.arrivalDate)
+        let requestNow = now()
         let (start, end) = try await endpoints(origin, destination)
         let routes = try await backend.directions(
             origin: start, destination: end, mode: options.mode,
-            alternatives: alternatives, departureDate: options.departureDate,
-            arrivalDate: options.arrivalDate)
+            departureDate: options.departureDate, arrivalDate: options.arrivalDate)
         guard !routes.isEmpty else { throw MapKitErrorTranslator.routeMissing }
-        guard view == .summary else { return routes }
-        return routes.map { route in
-            MapDirectionsResult(
-                mode: route.mode, origin: route.origin, destination: route.destination, name: route.name,
-                distanceMeters: route.distanceMeters, expectedTravelSeconds: route.expectedTravelSeconds,
-                advisoryNotices: route.advisoryNotices,
-                steps: route.steps.map {
-                    MapRouteStep(
-                        instruction: $0.instruction, distanceMeters: $0.distanceMeters, notice: $0.notice,
-                        transportType: nil)
-                })
+        let link = MapsURL.directions(from: start.place.coordinate, to: end.place.coordinate, mode: options.mode)
+        return routes.prefix(Self.maximumRoutes).map { route in
+            // MKRoute reports only a duration, so the clock times follow from the requested end of the journey.
+            let seconds = TimeInterval(route.durationSeconds)
+            let departure = options.departureDate
+                ?? options.arrivalDate?.addingTimeInterval(-seconds) ?? requestNow
+            return MapDirectionsResult(
+                mode: options.mode, origin: start.place.endpoint, destination: end.place.endpoint,
+                name: route.name, distanceMeters: route.distanceMeters, durationSeconds: route.durationSeconds,
+                departureTime: departure, arrivalTime: departure.addingTimeInterval(seconds),
+                advisoryNotices: route.advisoryNotices, steps: route.steps, mapsUrl: link)
         }
     }
 
-    public func eta(origin: String, destination: String, options: MapRouteOptions = .init(mode: .transit))
-        async throws -> MapETA {
+    public func transit(origin: String, destination: String, options: MapRouteOptions = .init(mode: .transit))
+        async throws -> [TransitItinerary] {
         try Self.requireSingleTime(options.departureDate, options.arrivalDate)
         let (start, end) = try await endpoints(origin, destination)
-        return try await backend.eta(
-            origin: start, destination: end, mode: options.mode,
-            departureDate: options.departureDate, arrivalDate: options.arrivalDate)
+        let routes = try await backend.transit(
+            origin: start, destination: end, departureDate: options.departureDate,
+            arrivalDate: options.arrivalDate, maximumRoutes: Self.maximumRoutes)
+        guard !routes.isEmpty else { throw MapKitErrorTranslator.routeMissing }
+        return Array(routes.prefix(Self.maximumRoutes))
     }
 
-    public func snapshot(
-        center: String, options: MapImageOptions, spanMeters: Double = 800,
-        scale: Int = 2, style: MapSnapshotStyle = .standard
-    ) async throws -> MapImageReceipt {
-        try options.validate()
-        guard (100...500000).contains(spanMeters), (1...2).contains(scale) else {
-            throw Self.usage("Snapshot span must be 100...500000 meters and scale must be 1 or 2.")
-        }
-        return try await publisher.publish(options: options, span: spanMeters, style: style) {
-            let point = try await resolver.resolve(center, flagName: "--center").place.coordinate
-            return try await backend.renderSnapshot(
-                center: point, spanMeters: spanMeters, width: options.width,
-                height: options.height, scale: scale, style: style)
-        }
-    }
-
-    public func lookAround(at location: String, options: MapImageOptions) async throws -> MapImageReceipt {
-        try options.validate()
-        return try await publisher.publish(options: options) {
+    /// Writes an 800x600 Look Around JPEG, to a new temporary file unless `out` names one.
+    public func lookAround(at location: String, out: String? = nil, overwrite: Bool = false) async throws
+        -> MapImageReceipt {
+        let path = try out ?? temporaryImagePath()
+        return try await publisher.publish(out: path, overwrite: overwrite) {
             let point = try await resolver.resolve(location, flagName: "--at").place.coordinate
-            return try await backend.renderLookAround(
-                coordinate: point, width: options.width, height: options.height)
+            return try await backend.renderLookAround(coordinate: point, width: 800, height: 600)
         }
+    }
+
+    private func temporaryImagePath() throws -> String {
+        let folder = temporaryDirectory.appendingPathComponent("cobble-maps", isDirectory: true)
+        let stamp = now().formatted(.iso8601.year().month().day().dateSeparator(.omitted)
+            .time(includingFractionalSeconds: true).timeSeparator(.omitted).timeZone(separator: .omitted))
+        let path = folder.appendingPathComponent("look-around-\(stamp).jpg").path
+        // A protected TMPDIR has to fail before anything is created inside it.
+        _ = try publisher.validatedDestination(path)
+        do {
+            try FileManager.default.createDirectory(
+                at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw SmithPublishErrorPolicy.standard.publishFailed("Could not create the temporary image directory.")
+        }
+        return path
     }
 }
 
@@ -225,7 +190,6 @@ extension MapsService {
         public var direction: String?
         public var limit = 10
         public var wrapUntrusted = false
-        public var view = OutputView.summary
 
         public init(station: String) { self.station = station }
     }
@@ -290,20 +254,19 @@ extension MapsService {
 
     private func searchStation(_ name: String, options: DeparturesOptions) async throws -> SelectedStation {
         let near = try await searchCenter(options.near)
-        let targets: [MapResolvedTarget]
-        do {
-            targets = try await backend.search(query: name, near: near, radiusMeters: 5000, category: nil, limit: 8)
-        } catch let error as SmithError where error.code == MapKitErrorTranslator.placeMissing.code {
-            throw MapKitErrorTranslator.stationMissing
-        }
-        var candidates: [(place: MapPlace, board: StationBoardSnapshot)] = []
-        for target in targets {
-            let board = try await backend.stationBoard(target: target)
-            guard board.hasTransitInfo else { continue }
-            if let line = options.line, !board.lines.contains(where: { Self.matchesLine($0, filter: line) }) {
-                continue
-            }
-            candidates.append((target.place, board))
+        // Public transport first: a fuzzy name such as "<name>-42 St" otherwise matches street addresses.
+        var attempts = [(query: name, transitOnly: true)]
+        if !name.lowercased().hasSuffix("station") { attempts.append(("\(name) station", false)) }
+        attempts.append((name, false))
+        var candidates: [StationCandidate] = []
+        for attempt in attempts {
+            // Stop at the first station serving several lines. A bus or single-line stop widens to the next search.
+            if candidates.contains(where: { $0.board.lines.count > 1 }) { break }
+            // The unfiltered name search is only a last resort for finding any station at all.
+            if !candidates.isEmpty && attempt.query == name { break }
+            let known = Set(candidates.compactMap(\.place.id))
+            candidates += try await stationCandidates(attempt, near: near, line: options.line)
+                .filter { $0.place.id.map { !known.contains($0) } ?? true }
         }
         let exact = candidates.firstIndex { $0.place.name?.caseInsensitiveCompare(name) == .orderedSame }
         let primary = exact ?? candidates.indices.max {
@@ -321,6 +284,30 @@ extension MapsService {
             otherStations: otherStations.isEmpty ? nil : otherStations)
     }
 
+    private typealias StationCandidate = (place: MapPlace, board: StationBoardSnapshot)
+
+    private func stationCandidates(
+        _ attempt: (query: String, transitOnly: Bool), near: MapCoordinate?, line: String?
+    ) async throws -> [StationCandidate] {
+        let targets: [MapResolvedTarget]
+        do {
+            targets = try await backend.search(
+                query: attempt.query, near: near, radiusMeters: 5000, limit: 8, transitOnly: attempt.transitOnly)
+        } catch let error as SmithError where error.code == MapKitErrorTranslator.placeMissing.code {
+            return []
+        }
+        var seen: Set<String> = []
+        var candidates: [StationCandidate] = []
+        for target in targets {
+            if let id = target.place.id, !seen.insert(id).inserted { continue }
+            let board = try await backend.stationBoard(target: target)
+            guard board.hasTransitInfo else { continue }
+            if let line, !board.lines.contains(where: { Self.matchesLine($0, filter: line) }) { continue }
+            candidates.append((target.place, board))
+        }
+        return candidates
+    }
+
     private static func matchesLine(_ line: String, filter: String?) -> Bool {
         filter.map { line.caseInsensitiveCompare($0) == .orderedSame } ?? true
     }
@@ -333,63 +320,16 @@ extension MapsService {
 
     private static func incident(_ incident: StationBoardSnapshot.RawIncident, options: DeparturesOptions)
         -> TransitIncident {
-        let full = options.view == .full
         func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
         func fenced(_ text: String) -> String {
             options.wrapUntrusted ? SmithContentFence.wrap(text, tag: "untrusted-transit-alert") : text
         }
-        var description = incident.fullDescription.map(trimmed)
-        var truncated: Bool?
-        if !full, let text = description {
-            let clipped = SmithTextTruncation.truncate(text, maxCharacters: 240)
-            description = clipped.text
-            truncated = clipped.truncated ? true : nil
+        let clipped = incident.fullDescription.map {
+            SmithTextTruncation.truncate(trimmed($0), maxCharacters: 240)
         }
         return TransitIncident(
             title: fenced(trimmed(incident.title)), summary: incident.summary.map { fenced(trimmed($0)) },
-            description: description.map(fenced), descriptionTruncated: truncated,
-            startDate: full ? incident.startDate : nil, endDate: full ? incident.endDate : nil,
-            isBlocking: incident.isBlocking ? true : nil, affectedLines: full ? incident.affectedLines : nil)
-    }
-}
-
-extension MapsService {
-    public struct TransitOptions: Sendable {
-        public var origin: String
-        public var destination: String
-        public var departureDate: Date?
-        public var arrivalDate: Date?
-        public var modes: String?
-        public var preference: TransitRoutingPreference?
-        public var alternatives = false
-
-        public init(origin: String, destination: String) {
-            self.origin = origin
-            self.destination = destination
-        }
-    }
-
-    public func transit(_ options: TransitOptions) async throws -> SmithPage<EmptyOutcomeExtras, TransitItinerary> {
-        try Self.requireSingleTime(options.departureDate, options.arrivalDate)
-        let avoided = try Self.avoidedModes(options.modes)
-        let (origin, destination) = try await endpoints(options.origin, options.destination)
-        let routes = try await backend.transit(
-            origin: origin, destination: destination, departureDate: options.departureDate,
-            arrivalDate: options.arrivalDate, avoidedModes: avoided, preference: options.preference,
-            alternatives: options.alternatives)
-        guard !routes.isEmpty else { throw MapKitErrorTranslator.routeMissing }
-        return SmithPage(results: routes)
-    }
-
-    private static func avoidedModes(_ modes: String?) throws -> [TransitAllowedMode] {
-        guard let modes else { return [] }
-        let allowed = try Set(modes.split(separator: ",", omittingEmptySubsequences: false).map { token in
-            let name = token.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard let mode = TransitAllowedMode(rawValue: name) else {
-                throw usage("--modes accepts bus, subway, rail, light_rail, and ferry.")
-            }
-            return mode
-        })
-        return TransitAllowedMode.allCases.filter { !allowed.contains($0) }
+            description: clipped.map { fenced($0.text) }, descriptionTruncated: clipped?.truncated == true ? true : nil,
+            isBlocking: incident.isBlocking ? true : nil)
     }
 }

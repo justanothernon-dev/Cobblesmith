@@ -7,20 +7,19 @@ import UniformTypeIdentifiers
 struct MapsImagePublisher: Sendable {
     let home: URL
 
-    func publish(
-        options: MapImageOptions, span: Double? = nil, style: MapSnapshotStyle? = nil,
-        render: () async throws -> RenderedMapImage
-    ) async throws -> MapImageReceipt {
-        let pathContext = SmithPathValidationContext(homeDirectories: [home] + SmithPathSafety.liveHomes())
-        let destination = try SmithPathSafety.validatedOutputFile(options.out, context: pathContext)
-        try checkDestination(destination, overwrite: options.overwrite)
+    func publish(out: String, overwrite: Bool, render: () async throws -> RenderedMapImage) async throws
+        -> MapImageReceipt {
+        let destination = try validatedDestination(out)
+        try checkDestination(destination, overwrite: overwrite)
         let image = try await render()
-        let data = try encode(image.cgImage, format: options.format)
-        try SmithPublishedFile.writeData(data, to: destination, overwrite: options.overwrite)
-        return MapImageReceipt(
-            path: destination.path, format: options.format, widthPx: image.widthPx,
-            heightPx: image.heightPx, bytes: data.count, center: image.coordinate,
-            spanMeters: span, style: style)
+        let data = try encode(image.cgImage)
+        try SmithPublishedFile.writeData(data, to: destination, overwrite: overwrite)
+        return MapImageReceipt(path: destination.path, bytes: data.count, center: image.coordinate)
+    }
+
+    func validatedDestination(_ path: String) throws -> URL {
+        let context = SmithPathValidationContext(homeDirectories: [home] + SmithPathSafety.liveHomes())
+        return try SmithPathSafety.validatedOutputFile(path, context: context)
     }
 
     private func checkDestination(_ destination: URL, overwrite: Bool) throws {
@@ -38,13 +37,13 @@ struct MapsImagePublisher: Sendable {
         }
     }
 
-    private func encode(_ image: CGImage, format: MapImageFormat) throws -> Data {
+    private func encode(_ image: CGImage) throws -> Data {
         let buffer = NSMutableData()
-        let type = format == .jpeg ? UTType.jpeg : UTType.png
-        guard let writer = CGImageDestinationCreateWithData(buffer, type.identifier as CFString, 1, nil) else {
+        let type = UTType.jpeg.identifier as CFString
+        guard let writer = CGImageDestinationCreateWithData(buffer, type, 1, nil) else {
             throw MapKitErrorTranslator.renderFailed
         }
-        let options = format == .jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary : nil
+        let options = [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary
         CGImageDestinationAddImage(writer, image, options)
         guard CGImageDestinationFinalize(writer) else { throw MapKitErrorTranslator.renderFailed }
         return buffer as Data

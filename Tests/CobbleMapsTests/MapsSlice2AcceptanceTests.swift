@@ -5,7 +5,7 @@ import Testing
 
 @Suite("Maps transit CLI and shared boundaries")
 struct MapsSlice2AcceptanceTests {
-    @Test("Invalid departures and transit requests fail locally before any network lookup")
+    @Test("Invalid departures and directions requests fail locally before any network lookup")
     func invalidRequestsStayLocal() async throws {
         let binary = try await TestCLI.buildIfMissing()
         let home = FileManager.default.temporaryDirectory
@@ -13,12 +13,11 @@ struct MapsSlice2AcceptanceTests {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
 
-        let transit = ["maps", "transit", "--origin", "40.7484,-73.9857", "--destination", "40.6782,-73.9442"]
+        let transit = ["maps", "directions", "--origin", "40.7484,-73.9857", "--destination", "40.6782,-73.9442"]
         let invalidRequests = [
             ["maps", "departures", "--station", "Central", "--limit", "51", "--wrap-untrusted"],
             ["maps", "departures", "--station", "40.7484,-73.9857"],
-            transit + ["--depart-at", "2026-12-07T18:00:00Z", "--arrive-by", "2026-12-07T19:00:00Z"],
-            transit + ["--modes", "teleport"]
+            transit + ["--depart-at", "2026-12-07T18:00:00Z", "--arrive-by", "2026-12-07T19:00:00Z"]
         ]
         for args in invalidRequests {
             let run = try await TestCLI.runIsolated(binary, args, home: home.path)

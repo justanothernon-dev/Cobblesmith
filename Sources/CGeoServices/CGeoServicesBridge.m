@@ -221,9 +221,6 @@ static const CGSProbeEntry CGSProbes[] = {
     {CGSTransit, @"GEOComposedWaypoint", @"initWithLocation:isCurrentLocation:", NO, CGSInitObjectBoolEncoding},
     {CGSTransit, @"GEORouteAttributes", @"defaultRouteAttributesForTransportType:", YES, CGSObjectWithInt32Encoding},
     {CGSTransit, @"GEORouteAttributes", @"setTimepoint:", NO, CGSVoidWithTimepointEncoding},
-    {CGSTransit, @"GEORouteAttributes", @"transitOptions", NO, CGSObjectEncoding},
-    {CGSTransit, @"GEOTransitOptions", @"setPrioritization:", NO, CGSVoidWithInt32Encoding},
-    {CGSTransit, @"GEOTransitOptions", @"addAvoidedMode:", NO, CGSVoidWithInt32Encoding},
     {CGSTransit, @"GEODirectionsServiceRequestParameters", @"setRequestType:", NO, CGSVoidWithUInt64Encoding},
     {CGSTransit, @"GEODirectionsServiceRequestParameters", @"setTransportType:", NO, CGSVoidWithInt32Encoding},
     {CGSTransit, @"GEODirectionsServiceRequestParameters", @"setWaypoints:", NO, CGSVoidWithObjectEncoding},
@@ -428,7 +425,6 @@ static id CGSWaypoint(MKMapItem *mapItem, CLLocation *location) {
 static id CGSRouteParameters(MKMapItem *originMapItem, CLLocation *originLocation,
                              MKMapItem *destinationMapItem, CLLocation *destinationLocation,
                              CGSTimepointKind timepointKind, NSDate *timepointDate,
-                             CGSTransitPrioritization prioritization, NSArray<NSNumber *> *avoidedModes,
                              NSUInteger maxRouteCount) {
     const int32_t transit = 1;
     id origin = CGSWaypoint(originMapItem, originLocation);
@@ -445,16 +441,6 @@ static id CGSRouteParameters(MKMapItem *originMapItem, CLLocation *originLocatio
             ._has = {1, 1, 1},
         };
         CGSSetTimepoint(attributes, "setTimepoint:", timepoint);
-    }
-
-    if (prioritization != CGSTransitPrioritizationDefault || avoidedModes.count) {
-        id options = CGSObject(attributes, "transitOptions");
-        if (prioritization != CGSTransitPrioritizationDefault) {
-            CGSSetInt32(options, "setPrioritization:", (int32_t)prioritization);
-        }
-        for (NSNumber *mode in avoidedModes) {
-            CGSSetInt32(options, "addAvoidedMode:", mode.intValue);
-        }
     }
 
     id parameters = [CGSRequireClass(@"GEODirectionsServiceRequestParameters") new];
@@ -740,8 +726,6 @@ static NSString *CGSFareText(id route) {
                          destinationLocation:(CLLocation *)destinationLocation
                                timepointKind:(CGSTimepointKind)timepointKind
                                timepointDate:(NSDate *)timepointDate
-                              prioritization:(CGSTransitPrioritization)prioritization
-                                avoidedModes:(NSArray<NSNumber *> *)avoidedModes
                                maxRouteCount:(NSUInteger)maxRouteCount
                                   completion:(CGSCompletion)completion {
     CGSCancelToken *token = [[CGSCancelToken alloc] initWithCompletion:completion];
@@ -749,7 +733,7 @@ static NSString *CGSFareText(id route) {
     @try {
         (void)[MKMapItem class];
         id parameters = CGSRouteParameters(originMapItem, originLocation, destinationMapItem, destinationLocation,
-                                           timepointKind, timepointDate, prioritization, avoidedModes, maxRouteCount);
+                                           timepointKind, timepointDate, maxRouteCount);
         id service = CGSObject(CGSRequireClass(@"GEODirectionsService"), "sharedService");
         id request = CGSRequestRoutes(service, parameters, ^(NSArray *routes, NSError *error, id directionsError) {
             CGSCompletion deliver = [token claimCompletion];
