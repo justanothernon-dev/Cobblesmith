@@ -115,15 +115,15 @@ extension CobblePhotosSuite.PhotosStage1AcceptanceTests {
         )
         try PhotosSQLiteTestBuilder.exec(writer, "COMMIT;")
 
-        let service = Stage1Support.makeService(home: root)
-        let walQuery = try service.query(PhotosQueryRequest(libraryPath: walBundle.path))
+        let service = PhotosService(systemLibraryURL: walBundle)
+        let walQuery = try service.list()
         #expect(walQuery.results.map(\.id) == [
             "20000000-0000-0000-0000-000000000002",
             "20000000-0000-0000-0000-000000000001"
         ])
 
-        try Stage1Support.assertBusyRetryAndExhaustion(in: root, service: service)
-        try Stage1Support.assertPermissionDeniedMapsToFDA(in: root, service: service)
+        try Stage1Support.assertBusyRetryAndExhaustion(in: root)
+        try Stage1Support.assertPermissionDeniedMapsToFDA(in: root)
     }
 }
 
@@ -161,15 +161,15 @@ private enum Stage1Support {
         )
         sqlite3_close(handle)
 
-        let service = makeService(home: root)
-        let queried = try service.query(PhotosQueryRequest(libraryPath: bundle.path, keyword: "coast"))
+        let service = PhotosService(systemLibraryURL: bundle)
+        let queried = try service.list(PhotosQueryRequest(keyword: "coast"))
         #expect(queried.results.map(\.id) == [uuid])
         if band.isMacOS27OrNewer { #expect(queried.results.first?.rating == 4) }
 
-        let detail = try service.get(id: uuid, libraryPath: bundle.path)
+        let detail = try service.get(id: uuid)
         #expect(detail.results.first?.keywords.sorted() == ["coast", "mist"])
         #expect(detail.results.first?.albums.count == 1)
-        #expect(try service.albums(libraryPath: bundle.path).results.first?.assetCount == 1)
+        #expect(try service.albums().results.first?.assetCount == 1)
     }
 
     static func assertUnsupportedSchemaFailsClosed(in root: URL) throws {
@@ -188,21 +188,21 @@ private enum Stage1Support {
         try PhotosSQLiteTestBuilder.exec(brokenHandle, "DROP TABLE Z_33ASSETS;")
         sqlite3_close(brokenHandle)
 
-        let service = makeService(home: root)
-        for badPath in [legacyBundle.path, brokenBundle.path] {
+        for badBundle in [legacyBundle, brokenBundle] {
             do {
-                _ = try service.query(PhotosQueryRequest(libraryPath: badPath))
-                Issue.record("Expected unsupported_photos_schema for \(badPath)")
+                _ = try PhotosService(systemLibraryURL: badBundle).list()
+                Issue.record("Expected unsupported_photos_schema for \(badBundle.path)")
             } catch let error as SmithError {
                 #expect(error.code == "unsupported_photos_schema")
             }
         }
     }
 
-    static func assertBusyRetryAndExhaustion(in root: URL, service: PhotosService) throws {
+    static func assertBusyRetryAndExhaustion(in root: URL) throws {
         let busyBundle = try PhotosSQLiteTestBuilder.makeLibraryBundle(
             in: root, name: "BusyLock.photoslibrary", journalMode: "DELETE"
         )
+        let service = PhotosService(systemLibraryURL: busyBundle)
         let busyDB = busyBundle.appendingPathComponent("database/Photos.sqlite").path
         let seeder = try PhotosSQLiteTestBuilder.openReadWrite(path: busyDB)
         try PhotosSQLiteTestBuilder.insertAsset(
@@ -232,7 +232,7 @@ private enum Stage1Support {
             lockFinished.signal()
         }
         lockReady.wait()
-        #expect(try service.query(PhotosQueryRequest(libraryPath: busyBundle.path)).results.count == 1)
+        #expect(try service.list().results.count == 1)
         lockFinished.wait()
 
         let lockerTwo = try PhotosSQLiteTestBuilder.openReadWrite(path: busyDB)
@@ -243,14 +243,14 @@ private enum Stage1Support {
         try PhotosSQLiteTestBuilder.exec(lockerTwo, "BEGIN EXCLUSIVE;")
         try PhotosSQLiteTestBuilder.exec(lockerTwo, "INSERT INTO ZKEYWORD (Z_ENT, ZTITLE) VALUES (52, 'held-lock');")
         do {
-            _ = try service.query(PhotosQueryRequest(libraryPath: busyBundle.path))
+            _ = try service.list()
             Issue.record("Expected busy failure when exclusive lock stays held")
         } catch let error as SmithError {
             #expect(error.exitCode == .runtimeOrUncertainFailure)
         }
     }
 
-    static func assertPermissionDeniedMapsToFDA(in root: URL, service: PhotosService) throws {
+    static func assertPermissionDeniedMapsToFDA(in root: URL) throws {
         guard geteuid() != 0 else { return }
         let lockedBundle = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: root, name: "Denied.photoslibrary")
         let dbFile = lockedBundle.appendingPathComponent("database/Photos.sqlite")
@@ -258,7 +258,7 @@ private enum Stage1Support {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: dbFile.path) }
 
         do {
-            _ = try service.query(PhotosQueryRequest(libraryPath: lockedBundle.path))
+            _ = try PhotosService(systemLibraryURL: lockedBundle).list()
             Issue.record("Expected full_disk_access error on unreadable Photos.sqlite")
         } catch let error as SmithError {
             #expect(error.exitCode == .permissionOrGuardBlocked)
@@ -298,8 +298,8 @@ private enum Stage1Support {
 }
 
 extension CobblePhotosSuite.PhotosStage1AcceptanceTests {
-    @Test("albums keeps the Shared Album owner in summary view and participant contacts in full view")
-    func sharedAlbumOwnerAndParticipantsByView() async throws {
+    @Test("album list includes Shared Album owner and participants without --view")
+    func sharedAlbumOwnerAndParticipants() async throws {
         let root = try Stage1Support.makeTempDir(prefix: "cobble-photos-shared-view")
         defer { try? FileManager.default.removeItem(at: root) }
         let bundle = try PhotosSQLiteTestBuilder.makeLibraryBundle(in: root, name: "Shared.photoslibrary")
@@ -319,24 +319,13 @@ extension CobblePhotosSuite.PhotosStage1AcceptanceTests {
             """)
         sqlite3_close(handle)
 
-        func sharedAlbum(_ view: String) async throws -> [String: Any] {
-            let run = try await PhotosCLITestHelper.run(
-                ["photos", "albums", "--library", bundle.path, "--view", view, "--direct"]
-            )
-            #expect(run.exitCode == 0, "\(run.stdout) \(run.stderr)")
-            let albums = try #require(PhotosCLITestHelper.parseJSON(run.stdout)["results"] as? [[String: Any]])
-            return try #require(albums.first { $0["kind"] as? String == "shared" })
-        }
-
-        let summary = try await sharedAlbum("summary")
-        #expect(summary["owner"] as? String == "Fixture Owner")
-        #expect(summary["participants"] == nil)
-        #expect(summary["commentCount"] == nil && summary["likeCount"] == nil)
-
-        let full = try await sharedAlbum("full")
-        #expect(full["owner"] as? String == "Fixture Owner")
-        #expect(full["commentCount"] == nil && full["likeCount"] == nil)
-        let participant = try #require((full["participants"] as? [[String: Any]])?.first)
+        let run = try await PhotosCLITestHelper.run(["photos", "album", "list", "--direct"], systemLibrary: bundle)
+        #expect(run.exitCode == 0, "\(run.stdout) \(run.stderr)")
+        let albums = try #require(PhotosCLITestHelper.parseJSON(run.stdout)["results"] as? [[String: Any]])
+        let shared = try #require(albums.first { $0["kind"] as? String == "shared" })
+        #expect(shared["owner"] as? String == "Fixture Owner")
+        #expect(shared["commentCount"] == nil && shared["likeCount"] == nil)
+        let participant = try #require((shared["participants"] as? [[String: Any]])?.first)
         #expect(participant["name"] as? String == "Fixture Owner")
         #expect(participant["email"] as? String == "owner@example.test")
         #expect(participant["phone"] as? String == "+15550100")

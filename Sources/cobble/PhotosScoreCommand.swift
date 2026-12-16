@@ -102,18 +102,31 @@ struct PhotosScore: CobbleCommand {
         )
     }
 
-    private func resolveAssetIDs(send: Send) async throws -> [String] {
+    static let listPageSize = 1_000
+
+    func resolveAssetIDs(send: Send) async throws -> [String] {
         if let ids {
             let listed = Self.idList(ids)
             return limit.map { Array(listed.prefix($0)) } ?? listed
         }
-        var arguments = ["photos", "query", "--view", "summary"]
-        if let since { arguments += ["--from", Self.timestamp(try Self.startDate(since: since))] }
-        if let album { arguments += ["--album", album] }
-        arguments += limit.map { ["--limit", String($0)] } ?? ["--all"]
-        let reply = try Self.succeeded(await send(arguments))
-        let page = try Self.decode(PhotosScorePage<PhotosScoreAsset>.self, from: reply.stdout, what: "Media Assets")
-        return page.results.map(\.id)
+        var base = ["photos", "list"]
+        if let since { base += ["--from", Self.timestamp(try Self.startDate(since: since))] }
+        if let album { base += ["--album", album] }
+        var assetIDs: [String] = []
+        var cursor: String?
+        while true {
+            let pageSize = limit.map { min(Self.listPageSize, $0 - assetIDs.count) } ?? Self.listPageSize
+            guard pageSize > 0 else { break }
+            var arguments = base + ["--limit", String(pageSize)]
+            if let cursor { arguments += ["--cursor", cursor] }
+            let reply = try Self.succeeded(await send(arguments))
+            let page = try Self.decode(PhotosScorePage<PhotosScoreAsset>.self, from: reply.stdout, what: "Media Assets")
+            assetIDs += page.results.map(\.id)
+            if let limit, assetIDs.count >= limit { break }
+            guard let next = page.nextCursor else { break }
+            cursor = next
+        }
+        return limit.map { Array(assetIDs.prefix($0)) } ?? assetIDs
     }
 
     /// Trimmed, non-empty IDs in the caller's order, each once.
@@ -194,5 +207,6 @@ private struct PhotosScoreAsset: Decodable {
 }
 
 private struct PhotosScorePage<Item: Decodable>: Decodable {
+    let nextCursor: String?
     let results: [Item]
 }

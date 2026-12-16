@@ -23,8 +23,7 @@ struct PhotosPeopleAndFacesDecoder {
 
     func people(
         includeHidden: Bool,
-        includeUnnamed: Bool,
-        unnamedOnly: Bool = false,
+        kind: PhotoPeopleKind = .named,
         minFaces: Int?,
         detectionKinds: [PhotoPersonDetectionKind],
         limit: Int?,
@@ -35,14 +34,22 @@ struct PhotosPeopleAndFacesDecoder {
         let kinds = Self.detectionKinds.filter { detectionKinds.contains($0.value) }.keys.sorted()
         let placeholders = kinds.map { _ in "?" }.joined(separator: ", ")
         let kindFilter = detectionKinds.isEmpty ? "" : "AND p.ZDETECTIONTYPE IN (\(placeholders))"
-        let membership = unnamedOnly ? Self.visibleUnnamedFace
-            : includeUnnamed ? Self.visibleFace : Self.visibleNamedFace
-        let ordering = includeUnnamed || unnamedOnly
-            ? "assetCount DESC, named DESC, coalesce(p.ZTYPE = 1, 0) DESC, upper(p.ZPERSONUUID)"
-            : """
-              (p.ZTYPE = 1) DESC, CASE WHEN p.ZTYPE = 1 THEN p.ZMANUALORDER END,
-              displayName COLLATE NOCASE, p.ZPERSONUUID
-              """
+        let membership: String
+        let ordering: String
+        switch kind {
+        case .named:
+            membership = Self.visibleNamedFace
+            ordering = """
+                (p.ZTYPE = 1) DESC, CASE WHEN p.ZTYPE = 1 THEN p.ZMANUALORDER END,
+                displayName COLLATE NOCASE, p.ZPERSONUUID
+                """
+        case .unnamed:
+            membership = Self.visibleUnnamedFace
+            ordering = "assetCount DESC, named DESC, coalesce(p.ZTYPE = 1, 0) DESC, upper(p.ZPERSONUUID)"
+        case .all:
+            membership = Self.visibleFace
+            ordering = "assetCount DESC, named DESC, coalesce(p.ZTYPE = 1, 0) DESC, upper(p.ZPERSONUUID)"
+        }
         let sampleSQL = try samples.map { _ in try sampleQuery(visible: visible) }
         return try store.rows("""
             SELECT p.Z_PK, p.ZPERSONUUID, p.ZFULLNAME, p.ZDETECTIONTYPE, p.ZTYPE, p.ZMANUALORDER,

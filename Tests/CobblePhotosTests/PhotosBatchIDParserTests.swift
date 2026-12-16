@@ -120,7 +120,7 @@ struct PhotosBatchIDParserTests {
     @Test("a partial piped page adds a warning to the write response")
     func partialPageWarning() {
         let page = PhotosResult<String>(
-            outcome: SmithOutcome(total: 1), extras: PhotosOutcomeExtras(), results: ["receipt"]
+            outcome: SmithOutcome(total: 1), results: ["receipt"]
         )
         let partial = PhotosBatchIDs(ids: [Self.first], hasMorePages: true).annotating(page)
         #expect(partial.outcome.warnings == [PhotosBatchIDs.partialPageWarning])

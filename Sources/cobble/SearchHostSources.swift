@@ -37,24 +37,23 @@ struct SearchHostSources: Sendable {
     /// Reads one ranked candidate live through the Permission Host, returning only matching Turns for a
     /// dated Conversation slice.
     func hydrate(_ candidate: SemanticHydrationCandidate) async throws -> SemanticHydrationOutcome {
-        let command: String
+        let arguments: [String]
+        let isCalendar: Bool
         switch candidate.domain {
         case .messages:
             return try await hydrateConversation(candidate)
         case .memos:
             return try await hydrateMemo(candidate)
         case .photos:
-            command = "photos"
+            arguments = ["photos", "get", candidate.sourceID, "--compact"]
+            isCalendar = false
         case .calendar:
-            command = "calendar"
+            arguments = ["calendar", "get", candidate.sourceID]
+            isCalendar = true
         case .reminders:
-            command = "reminders"
+            arguments = ["reminders", "get", candidate.sourceID]
+            isCalendar = false
         }
-        // `calendar get` and `reminders get` have one full shape and no `--view`.
-        let isCalendar = candidate.domain == .calendar
-        let arguments = candidate.domain == .photos
-            ? [command, "get", candidate.sourceID, "--view", "summary"]
-            : [command, "get", candidate.sourceID]
         do {
             guard let item = try await run(arguments).results.first else { return .notFound }
             return .found(isCalendar ? Self.compactEvent(item) : item)
@@ -192,7 +191,7 @@ extension SearchHostSources {
     }
 
     private func photoMediaCandidates() async throws -> [SemanticMediaCandidate] {
-        let base = ["photos", "query", "--limit", "2000", "--media", "image"]
+        let base = ["photos", "list", "--limit", "2000", "--media", "image"]
         var candidates: [SemanticMediaCandidate] = []
         var cursor: String?
         while true {

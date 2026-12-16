@@ -5,11 +5,11 @@ import Testing
 
 @Suite("Pass 3: Photos Batch Pipes, Per-Photo JSONL Edits, and Direct Photo Classification")
 struct Pass3PhotosMLPipesAcceptanceTests {
-    @Test("S-01/S-02: album add/remove and edit expose --stdin/--ids-from and enforce caller-side guardrails")
+    @Test("S-01/S-02: album add/remove and update expose --stdin/--ids-from and enforce caller-side guardrails")
     func batchIDPipeFlagsAndGuardrails() async throws {
         let cobble = try await TestCLI.buildIfMissing()
 
-        for subcommand in [["photos", "album", "add"], ["photos", "album", "remove"], ["photos", "edit"]] {
+        for subcommand in [["photos", "album", "add"], ["photos", "album", "remove"], ["photos", "update"]] {
             let help = try await TestProcess.run(
                 executable: cobble, arguments: subcommand + ["--help"], standardInput: .nullDevice
             )
@@ -59,11 +59,11 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         #expect(overCapRun.exitCode == SmithExitCode.usageError.rawValue)
     }
 
-    @Test("S-03/S-04: cobble photos edit --jsonl validates schema, conflicts, and duplicate canonical IDs")
-    func editJSONLValidation() async throws {
+    @Test("S-03/S-04: cobble photos update --jsonl validates schema, conflicts, and duplicate canonical IDs")
+    func updateJSONLValidation() async throws {
         let cobble = try await TestCLI.buildIfMissing()
         let help = try await TestProcess.run(
-            executable: cobble, arguments: ["photos", "edit", "--help"], standardInput: .nullDevice
+            executable: cobble, arguments: ["photos", "update", "--help"], standardInput: .nullDevice
         )
         #expect(help.exitCode == 0)
         #expect(help.stdout.contains("--jsonl"))
@@ -75,7 +75,7 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         try Data(#"{"id":"72000000-0000-0000-0000-000000000001","favorite":true}"#.utf8).write(to: validFile)
         let flagConflict = try await TestProcess.run(
             executable: cobble,
-            arguments: ["photos", "edit", "--jsonl", validFile.path, "--caption", "nope"],
+            arguments: ["photos", "update", "--jsonl", validFile.path, "--caption", "nope"],
             standardInput: .nullDevice
         )
         #expect(flagConflict.exitCode == SmithExitCode.usageError.rawValue)
@@ -84,7 +84,7 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         try Data(#"{"id":"72000000-0000-0000-0000-000000000001","bogusKey":1}"#.utf8).write(to: unknownKeyFile)
         let unknownKeyRun = try await TestProcess.run(
             executable: cobble,
-            arguments: ["photos", "edit", "--jsonl", unknownKeyFile.path],
+            arguments: ["photos", "update", "--jsonl", unknownKeyFile.path],
             standardInput: .nullDevice
         )
         #expect(unknownKeyRun.exitCode == SmithExitCode.usageError.rawValue)
@@ -95,7 +95,7 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         try Data(conflictJSON.utf8).write(to: conflictingKeysFile)
         let conflictRun = try await TestProcess.run(
             executable: cobble,
-            arguments: ["photos", "edit", "--jsonl", conflictingKeysFile.path],
+            arguments: ["photos", "update", "--jsonl", conflictingKeysFile.path],
             standardInput: .nullDevice
         )
         #expect(conflictRun.exitCode == SmithExitCode.usageError.rawValue)
@@ -108,7 +108,7 @@ struct Pass3PhotosMLPipesAcceptanceTests {
         try Data(dupes.utf8).write(to: duplicateIDsFile)
         let dupesRun = try await TestProcess.run(
             executable: cobble,
-            arguments: ["photos", "edit", "--jsonl", duplicateIDsFile.path],
+            arguments: ["photos", "update", "--jsonl", duplicateIDsFile.path],
             standardInput: .nullDevice
         )
         #expect(dupesRun.exitCode == SmithExitCode.usageError.rawValue)

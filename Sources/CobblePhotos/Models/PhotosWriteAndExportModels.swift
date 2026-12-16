@@ -15,7 +15,6 @@ public struct PhotosExportRequest: Sendable, Equatable {
     public let download: Bool
     public let timeoutSeconds: Double
     public let overwrite: Bool
-    public let libraryPath: String?
     /// Longest-edge pixel bound for `preview` exports; `nil` keeps the default 2048 px.
     public let maxDimension: Int?
 
@@ -26,7 +25,6 @@ public struct PhotosExportRequest: Sendable, Equatable {
         download: Bool = false,
         timeoutSeconds: Double = 60.0,
         overwrite: Bool = false,
-        libraryPath: String? = nil,
         maxDimension: Int? = nil
     ) {
         self.ids = ids
@@ -35,7 +33,6 @@ public struct PhotosExportRequest: Sendable, Equatable {
         self.download = download
         self.timeoutSeconds = timeoutSeconds
         self.overwrite = overwrite
-        self.libraryPath = libraryPath
         self.maxDimension = maxDimension
     }
 }
@@ -93,20 +90,17 @@ public struct PhotosImportRequest: Sendable, Equatable {
     public let album: String?
     public let noPair: Bool
     public let allowDuplicate: Bool
-    public let libraryPath: String?
 
     public init(
         paths: [String],
         album: String? = nil,
         noPair: Bool = false,
-        allowDuplicate: Bool = false,
-        libraryPath: String? = nil
+        allowDuplicate: Bool = false
     ) {
         self.paths = paths
         self.album = album
         self.noPair = noPair
         self.allowDuplicate = allowDuplicate
-        self.libraryPath = libraryPath
     }
 }
 
@@ -136,7 +130,15 @@ public struct PhotoImportReceipt: Encodable, Sendable, Equatable {
     }
 }
 
-/// Snapshot of mutable Media Asset fields before and after `cobble photos edit`.
+/// Mutable metadata fields accepted by repeatable `cobble photos update --clear`.
+public enum PhotoClearableField: String, Codable, Sendable, Equatable, CaseIterable {
+    case location
+    case caption
+    case keywords
+    case rating
+}
+
+/// Snapshot of mutable Media Asset fields before and after `cobble photos update`.
 public struct PhotoEditableSnapshot: Encodable, Sendable, Equatable {
     public static let empty = Self(isFavorite: false, isHidden: false, creationDate: nil, location: nil,
                                    caption: nil, rating: nil, keywords: [])
@@ -183,15 +185,20 @@ public struct PhotoEditPatch: Sendable, Equatable {
         favorite: Bool? = nil, hidden: Bool? = nil, creationDate: String? = nil,
         location: String? = nil, clearLocation: Bool = false,
         caption: String? = nil, clearCaption: Bool = false, rating: Int? = nil,
+        clearRating: Bool = false,
         addKeywords: [String] = [], removeKeywords: [String] = [], clearKeywords: Bool = false
     ) throws {
         guard caption == nil || !clearCaption else {
-            throw PhotosErrorTranslator.usage("Use only one of --caption and --clear-caption.")
+            throw PhotosErrorTranslator.usage("Use only one of --caption and --clear caption.")
         }
         guard location == nil || !clearLocation else {
-            throw PhotosErrorTranslator.usage("Use only one of --location and --clear-location.")
+            throw PhotosErrorTranslator.usage("Use only one of --location and --clear location.")
         }
-        if let rating, !(0...5).contains(rating) {
+        guard rating == nil || !clearRating else {
+            throw PhotosErrorTranslator.usage("Use only one of --rating and --clear rating.")
+        }
+        let resolvedRating = clearRating ? 0 : rating
+        if let resolvedRating, !(0...5).contains(resolvedRating) {
             throw PhotosErrorTranslator.usage("Supply a --rating from 0 through 5.")
         }
         self.favorite = favorite
@@ -206,13 +213,13 @@ public struct PhotoEditPatch: Sendable, Equatable {
         self.clearLocation = clearLocation
         self.caption = caption
         self.clearCaption = clearCaption
-        self.rating = rating
+        self.rating = resolvedRating
         self.addKeywords = addKeywords
         self.removeKeywords = removeKeywords
         self.clearKeywords = clearKeywords
         guard favorite != nil || hidden != nil || creationDate != nil || location != nil || clearLocation
-                || caption != nil || clearCaption || rating != nil || editsKeywords else {
-            throw PhotosErrorTranslator.usage("Specify at least one field to edit.")
+                || caption != nil || clearCaption || resolvedRating != nil || editsKeywords else {
+            throw PhotosErrorTranslator.usage("Specify at least one field to update.")
         }
     }
 
@@ -279,7 +286,7 @@ extension PhotoEditPatch {
     }
 }
 
-/// Write Receipt for `cobble photos edit`.
+/// Write Receipt for `cobble photos update`.
 public struct PhotoEditReceipt: Encodable, Sendable, Equatable, Identifiable {
     public let id: String
     public let changedFields: [String]

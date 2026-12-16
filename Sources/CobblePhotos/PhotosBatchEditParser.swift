@@ -1,7 +1,7 @@
 import Foundation
 import SmithCore
 
-/// One Media Asset's own edits, as one line of `cobble photos edit --jsonl`. An omitted key leaves its field alone.
+/// One Media Asset's own edits, as one line of `cobble photos update --jsonl`. An omitted key leaves its field alone.
 public struct PhotosBatchEditItem: Codable, Sendable, Equatable {
     public let id: String
     public let caption: String?

@@ -16,16 +16,18 @@ extension CobblePhotosSuite.PhotosAuditDocsAcceptanceTests {
         #expect(!glossary.lowercased().contains("linear.app"))
     }
 
-    @Test("Photos Shipped Skill documents scope/size query and unnamed clusters without removed features")
-    func photosSkillDocumentsQueryAndClustersWithoutRemovedFeatures() throws {
+    @Test("Photos Shipped Skill documents slim CLI and unnamed clusters without removed features")
+    func photosSkillDocumentsListAndClustersWithoutRemovedFeatures() throws {
         let skill = try String(
             contentsOf: PhotosCLITestHelper.repoRoot.appendingPathComponent("skills/photos/SKILL.md"),
             encoding: .utf8
         )
         let requiredTokens = [
-            "--min-bytes", "--scope", "--shared", "--no-shared", "--max-bytes", "--sort",
-            "--include-unnamed", "--unnamed-only", "--min-faces", "--samples", "faceBox",
-            "Face Cluster", "Utilities → Duplicates", "Import Review"
+            "--min-bytes", "--scope", "--max-bytes", "--sort",
+            "--kind unnamed", "--kind all", "--min-faces", "--samples", "faceBox",
+            "Face Cluster", "Utilities → Duplicates", "Import Review",
+            "--clear", "album list", "durationSeconds", "sizeBytes", "dimensions",
+            "originalAvailability"
         ]
         for token in requiredTokens {
             #expect(skill.contains(token), "Missing \(token) in skills/photos/SKILL.md")
@@ -33,13 +35,14 @@ extension CobblePhotosSuite.PhotosAuditDocsAcceptanceTests {
         for token in PhotosRemovedTokens.all + ["--verify-hash", "--include-perceptual", "--crop-size"] {
             #expect(!skill.contains(token), "Removed \(token) still in skills/photos/SKILL.md")
         }
+        #expect(skill.range(of: #"(?<![\w-])--all(?![\w-])"#, options: .regularExpression) == nil)
         let lower = skill.lowercased()
         #expect(!lower.contains(["", "users", ""].joined(separator: "/")))
         #expect(!lower.contains("linear.app"))
         #expect(!lower.contains("osxphotos"))
     }
 
-    @Test("README Photos section and CLI help omit duplicates, face crop export, search roots, and --dry-run")
+    @Test("README Photos section and CLI help reflect slim 8-command surface and omit removed features")
     func readmeAndCLIHelpOmitRemovedPhotosFeatures() async throws {
         let readme = try String(
             contentsOf: PhotosCLITestHelper.repoRoot.appendingPathComponent("README.md"),
@@ -48,7 +51,7 @@ extension CobblePhotosSuite.PhotosAuditDocsAcceptanceTests {
         let start = try #require(readme.range(of: "## Browse, export, and curate Photos"))
         let end = try #require(readme.range(of: "\n## ", range: start.upperBound..<readme.endIndex))
         let photosSection = String(readme[start.lowerBound..<end.lowerBound])
-        for token in ["--include-unnamed", "--sort size", "--scope"] {
+        for token in ["--kind unnamed", "--sort size", "--scope", "cobble photos list"] {
             #expect(photosSection.contains(token), "Missing \(token) in README.md Photos section")
         }
         for token in PhotosRemovedTokens.all {
@@ -58,32 +61,41 @@ extension CobblePhotosSuite.PhotosAuditDocsAcceptanceTests {
         #expect(!readme.lowercased().contains(["", "users", ""].joined(separator: "/")))
         #expect(!readme.lowercased().contains("linear.app"))
 
+        try await Self.assertHelpFlags()
+    }
+
+    private static func assertHelpFlags() async throws {
         let photosHelp = try await PhotosCLITestHelper.run(["photos", "--help"])
         #expect(photosHelp.exitCode == 0)
-        #expect(!photosHelp.stdout.contains("duplicates"))
-
+        for absent in ["duplicates", "libraries", "query", "albums", "edit"] {
+            #expect(!photosHelp.stdout.contains("  \(absent)"), "Removed subcommand \(absent) in photos --help")
+        }
         let present: [[String]: [String]] = [
-            ["photos", "query"]: ["--scope", "--shared", "--min-bytes", "--max-bytes", "--sort"],
-            ["photos", "people"]: ["--include-unnamed", "--unnamed-only", "--min-faces", "--samples"],
-            ["photos", "libraries"]: ["--library"],
+            ["photos", "list"]: ["--scope", "--min-bytes", "--max-bytes", "--sort", "--include-search-labels"],
+            ["photos", "people"]: ["--kind", "--min-faces", "--samples"],
             ["photos", "import"]: ["--no-pair"],
-            ["photos", "edit"]: ["--caption"],
+            ["photos", "update"]: ["--caption", "--clear"],
+            ["photos", "album", "list"]: ["--include-hidden"],
             ["photos", "album", "add"]: ["--ids-from"],
             ["photos", "album", "remove"]: ["--ids-from"]
         ]
         let absent: [[String]: [String]] = [
-            ["photos", "people"]: ["--export-crops", "--crop-size", "--include-context"],
-            ["photos", "libraries"]: ["--search-root"],
-            ["photos", "import"]: ["--dry-run"],
-            ["photos", "edit"]: ["--dry-run", "--title"],
-            ["photos", "album", "create"]: ["--dry-run"],
-            ["photos", "album", "add"]: ["--dry-run"],
-            ["photos", "album", "remove"]: ["--dry-run"]
+            ["photos", "list"]: ["--library", "--view", "--all", "--shared"],
+            ["photos", "get"]: ["--library", "--view", "--compact"],
+            ["photos", "people"]: ["--library", "--include-unnamed", "--unnamed-only", "--export-crops"],
+            ["photos", "import"]: ["--library", "--dry-run"],
+            ["photos", "update"]: [
+                "--library", "--dry-run", "--title", "--clear-location", "--clear-caption", "--clear-keywords"
+            ],
+            ["photos", "album", "list"]: ["--library", "--view"],
+            ["photos", "album", "create"]: ["--library", "--dry-run"],
+            ["photos", "album", "add"]: ["--library", "--dry-run"],
+            ["photos", "album", "remove"]: ["--library", "--dry-run"]
         ]
         for command in Set(present.keys).union(absent.keys) {
             let help = try await PhotosCLITestHelper.run(command + ["--help"])
             let name = command.joined(separator: " ")
-            #expect(help.exitCode == 0)
+            #expect(help.exitCode == 0, "\(name) --help failed: \(help.stderr)")
             for flag in present[command, default: []] {
                 #expect(help.stdout.contains(flag), "Missing \(flag) in \(name) --help")
             }
@@ -96,5 +108,11 @@ extension CobblePhotosSuite.PhotosAuditDocsAcceptanceTests {
 
 /// Tokens of retired Photos features that the Shipped Skill, README, and help must no longer mention.
 enum PhotosRemovedTokens {
-    static let all = ["duplicates", "--export-crops", "--search-root", "--dry-run"]
+    static let all = [
+        "duplicates", "--export-crops", "--search-root", "--dry-run",
+        "--library", "--view", "--include-unnamed", "--unnamed-only",
+        "--shared", "--no-shared",
+        "--clear-location", "--clear-caption", "--clear-keywords",
+        "cobble photos libraries", "cobble photos query", "cobble photos albums", "cobble photos edit"
+    ]
 }
