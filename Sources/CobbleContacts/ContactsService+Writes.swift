@@ -32,11 +32,8 @@ extension ContactsService {
         _ request: ContactsUpdateRequest
     ) throws -> SmithPage<ContactsOutcomeExtras, ContactsUpdateReceipt> {
         try requirePermission()
+        try request.validate()
         let before = try existingCard(id: request.id)
-        guard request.hasMutation else {
-            throw ContactsErrors.usage("Supply at least one field to update.")
-        }
-        try validateUpdateScalars(request)
 
         let expected = try applying(request, to: before)
         guard Self.hasIdentity(
@@ -74,29 +71,6 @@ extension ContactsService {
     ) -> Bool {
         [givenName, familyName, nickname, organizationName].contains {
             !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-    }
-
-    private func validateUpdateScalars(_ request: ContactsUpdateRequest) throws {
-        let cleared = Set(request.clear)
-        let scalars: [(ContactsClearableField, String?)] = [
-            (.givenName, request.givenName),
-            (.familyName, request.familyName),
-            (.nickname, request.nickname),
-            (.organization, request.organizationName),
-            (.jobTitle, request.jobTitle),
-            (.birthday, request.birthday)
-        ]
-        for (field, value) in scalars {
-            guard let value else { continue }
-            if cleared.contains(field) {
-                throw ContactsErrors.usage("Cannot both set and --clear \(field.rawValue).")
-            }
-            if field != .birthday, value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                throw ContactsErrors.usage(
-                    "Use --clear \(field.rawValue) instead of an empty --\(field.rawValue) value."
-                )
-            }
         }
     }
 
@@ -156,6 +130,38 @@ extension ContactsService {
             let value = Self.normalizeEmail($0.value)
             guard !value.isEmpty else { throw ContactsErrors.usage("Email values must be nonempty.") }
             return ContactsLabeledValue(label: $0.label, value: value)
+        }
+    }
+}
+
+public extension ContactsUpdateRequest {
+    /// Validates update flags before Permission Host or Contacts store handoff.
+    func validate() throws {
+        guard hasMutation else {
+            throw ContactsErrors.usage("Supply at least one field to update.")
+        }
+        let cleared = Set(clear)
+        let scalars: [(ContactsClearableField, String?)] = [
+            (.givenName, givenName),
+            (.familyName, familyName),
+            (.nickname, nickname),
+            (.organization, organizationName),
+            (.jobTitle, jobTitle),
+            (.birthday, birthday)
+        ]
+        for (field, value) in scalars {
+            guard let value else { continue }
+            if cleared.contains(field) {
+                throw ContactsErrors.usage("Cannot both set and --clear \(field.rawValue).")
+            }
+            if field != .birthday, value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw ContactsErrors.usage(
+                    "Use --clear \(field.rawValue) instead of an empty --\(field.rawValue) value."
+                )
+            }
+        }
+        if let birthday {
+            _ = try ContactsBirthday.validated(birthday)
         }
     }
 }

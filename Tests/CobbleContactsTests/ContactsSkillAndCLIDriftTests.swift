@@ -69,6 +69,22 @@ struct ContactsSkillAndCLIDriftTests {
         #expect(!lower.contains("write host"))
     }
 
+    @Test("contacts update validate() rejects invalid flags at CLI parse time before host handoff")
+    func updateValidateRejectsInvalidFlagsAtParseTime() {
+        let invalidCases: [[String]] = [
+            ["contacts", "update", "card-1"],
+            ["contacts", "update", "card-1", "--organization", "Northwind", "--clear", "organization"],
+            ["contacts", "update", "card-1", "--nickname", ""],
+            ["contacts", "update", "card-1", "--given-name", "   "],
+            ["contacts", "update", "card-1", "--birthday", ""]
+        ]
+        for args in invalidCases {
+            #expect(throws: (any Error).self, "Expected parse validation failure for \(args)") {
+                _ = try Cobble.parseAsRoot(args)
+            }
+        }
+    }
+
     /// Extracts fenced bash/sh `cobble ...` lines and concrete inline `` `cobble ...` `` commands
     /// (skipping placeholder templates containing `<` or `>`).
     private static func extractCobbleCommands(from markdown: String) -> [String] {

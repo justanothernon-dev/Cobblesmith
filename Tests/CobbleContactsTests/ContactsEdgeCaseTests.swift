@@ -129,15 +129,19 @@ struct ContactsEdgeCaseTests {
         #expect(phones[1]["value"] as? String == "ext 402")
         #expect(phones[1]["normalized"] == nil)
 
-        // Empty phone entries never emit "value":"" and are omitted from card phones[].
+        // Empty or whitespace-only phone entries never emit "value":"" and are omitted from card phones[].
         let emptyPhone = ContactsLabeledPhone(label: "mobile", value: "", normalized: "")
-        let emptyPhoneJSON = try #require(
-            JSONSerialization.jsonObject(with: JSONEncoder().encode(emptyPhone)) as? [String: Any]
-        )
-        #expect(emptyPhoneJSON["value"] == nil && emptyPhoneJSON["normalized"] == nil)
+        let whitespacePhone = ContactsLabeledPhone(label: "  ", value: "   ", normalized: "")
+        for blank in [emptyPhone, whitespacePhone] {
+            let blankJSON = try #require(
+                JSONSerialization.jsonObject(with: JSONEncoder().encode(blank)) as? [String: Any]
+            )
+            #expect(blankJSON["value"] == nil && blankJSON["normalized"] == nil)
+        }
 
         let cardWithOnlyEmptyPhone = ContactsFullCard(
-            id: "card-empty-phone", displayName: "Empty Phone", givenName: "Empty", phones: [emptyPhone]
+            id: "card-empty-phone", displayName: "Empty Phone", givenName: "Empty",
+            phones: [emptyPhone, whitespacePhone]
         )
         let emptyCardJSON = try #require(
             JSONSerialization.jsonObject(with: JSONEncoder().encode(cardWithOnlyEmptyPhone)) as? [String: Any]

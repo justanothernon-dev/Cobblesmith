@@ -97,16 +97,28 @@ struct ContactsCLI: ParsableCommand {
         @Option(help: "Repeatable [label:]street|city|state|postalCode|country to match and remove.")
         var removeAddress: [String] = []
 
+        func validate() throws {
+            do {
+                try makeRequest().validate()
+            } catch let error as SmithError {
+                throw ValidationError(error.message)
+            }
+        }
+
         func execute(_ service: ContactsService) throws -> SmithPage<ContactsOutcomeExtras, ContactsUpdateReceipt> {
-            try service.update(ContactsUpdateRequest(
+            try service.update(try makeRequest())
+        }
+
+        private func makeRequest() throws -> ContactsUpdateRequest {
+            ContactsUpdateRequest(
                 id: id, givenName: fields.givenName, familyName: fields.familyName, nickname: fields.nickname,
                 organizationName: fields.organization, jobTitle: fields.jobTitle, birthday: fields.birthday,
                 clear: clear,
-                addPhones: addPhone.map { try .parse($0) }, removePhones: removePhone,
-                addEmails: addEmail.map { try .parse($0) }, removeEmails: removeEmail,
-                addURLs: addURL.map { try .parse($0, allowingURL: true) }, removeURLs: removeURL,
-                addAddresses: addAddress.map(ContactsPostalAddress.parse), removeAddresses: removeAddress
-            ))
+                addPhones: try addPhone.map { try .parse($0) }, removePhones: removePhone,
+                addEmails: try addEmail.map { try .parse($0) }, removeEmails: removeEmail,
+                addURLs: try addURL.map { try .parse($0, allowingURL: true) }, removeURLs: removeURL,
+                addAddresses: try addAddress.map(ContactsPostalAddress.parse), removeAddresses: removeAddress
+            )
         }
     }
 

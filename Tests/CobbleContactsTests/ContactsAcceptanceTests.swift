@@ -194,16 +194,21 @@ struct ContactsAcceptanceTests {
             .appendingPathComponent("cbl-missing-con-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: missingHomeURL, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: missingHomeURL) }
+        let missingEnv = ["COBBLE_APP_BUNDLE": "/tmp/missing-contacts-\(UUID().uuidString)/Cobblesmith.app"]
         let missingHost = try await TestCLI.run(
-            binary,
-            ["contacts", "list", "--query", "Alex"],
-            home: missingHomeURL.path,
-            environment: ["COBBLE_APP_BUNDLE": "/tmp/missing-contacts-\(UUID().uuidString)/Cobblesmith.app"]
+            binary, ["contacts", "list", "--query", "Alex"], home: missingHomeURL.path, environment: missingEnv
         )
         #expect(missingHost.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         let errObj = (try JSONSerialization.jsonObject(with: Data(missingHost.stdout.utf8)) as? [String: Any])?["error"]
             as? [String: Any]
         #expect(errObj?["code"] as? String == "permission_host_missing")
+
+        // Invalid update flags must fail with exit 2 before attempting Permission Host handoff.
+        let badUpdate = try await TestCLI.run(
+            binary, ["contacts", "update", "card-1", "--organization", "Northwind", "--clear", "organization"],
+            home: missingHomeURL.path, environment: missingEnv
+        )
+        #expect(badUpdate.exitCode == SmithExitCode.usageError.rawValue)
     }
 }
 
