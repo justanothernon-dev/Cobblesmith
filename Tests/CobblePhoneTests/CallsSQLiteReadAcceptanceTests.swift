@@ -25,12 +25,12 @@ struct CallsSQLiteReadAcceptanceTests {
         let host = try await fixture.startHost()
         defer { host.stop() }
 
-        let directRun = try await host.run(["calls", "list", "--direct"])
+        let directRun = try await host.run(["phone", "calls", "list", "--direct"])
         #expect(directRun.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         let directErr = try #require((try decodePhoneJSON(directRun.stdout))["error"] as? [String: Any])
         #expect(directErr["code"] as? String == "direct_not_allowed")
 
-        let allowedRun = try await host.run(["calls", "list", "--before", "2026-12-06"])
+        let allowedRun = try await host.run(["phone", "calls", "list", "--before", "2026-12-06"])
         #expect(allowedRun.exitCode == 0)
         let items = try #require((try decodePhoneJSON(allowedRun.stdout))["results"] as? [[String: Any]])
         #expect(items.count == 1)
@@ -107,18 +107,27 @@ struct CallsSQLiteReadAcceptanceTests {
             environment: makePhoneTestEnvironment(),
             contactResolver: ContactResolver(store: makeContactStore())
         )
-        let page = try service.list(CallsListFilter(view: .full))
+        let page = try service.list()
         #expect(page.results.count == 2)
         let groupCall = try #require(page.results.first)
         #expect(groupCall.service == .facetime && groupCall.media == .video && groupCall.direction == .incoming)
+        #expect(groupCall.serviceProvider == nil)
         #expect(groupCall.participants.count == 2)
         #expect(groupCall.participants.compactMap(\.displayName).sorted() == ["Jordan Sample", "Taylor Group"])
 
         let filteredCall = page.results[1]
         #expect(filteredCall.service == .other && filteredCall.media == .unknown && filteredCall.direction == .missed)
-        #expect(filteredCall.participants.first?.handle == "(415) 555-0199")
+        #expect(filteredCall.serviceProvider == "com.example.voip")
+        #expect(filteredCall.participants.first?.handle == "+14155550199")
         #expect(filteredCall.participants.first?.displayName == "Carrier Directory")
-        #expect(filteredCall.blockedByExtension == "SpamShield" && filteredCall.junkConfidence == 3)
+        #expect(filteredCall.junkConfidence == 3)
+        #expect(filteredCall.blockedByExtension == nil)
+
+        let detailedCall = try #require(
+            try service.get(id: "44444444-4444-4444-8444-444444444444").results.first
+        )
+        #expect(detailedCall.blockedByExtension == "SpamShield" && detailedCall.disconnectedCause == 41)
+        #expect(detailedCall.serviceProvider == "com.example.voip" && detailedCall.junkConfidence == 3)
 
         try verifySchemaErrorGuards()
     }

@@ -90,20 +90,30 @@ struct PhoneReviewerFixesTests {
         }
     }
 
-    @Test("Bare cobble calls and cobble voicemail print subcommand help with exit 0")
+    @Test("Bare cobble phone, phone calls, and phone voicemail print subcommand help with exit 0")
     func bareCallsAndVoicemailCommandsPrintHelp() async throws {
         let binary = try await TestCLI.buildIfMissing()
-        let callsHelp = try await TestCLI.run(binary, ["calls"])
+        let phoneHelp = try await TestCLI.run(binary, ["phone"])
+        #expect(phoneHelp.exitCode == 0)
+        #expect(phoneHelp.stdout.contains("SUBCOMMANDS"))
+        #expect(phoneHelp.stdout.contains("calls"))
+        #expect(phoneHelp.stdout.contains("voicemail"))
+
+        let callsHelp = try await TestCLI.run(binary, ["phone", "calls"])
         #expect(callsHelp.exitCode == 0)
         #expect(callsHelp.stdout.contains("SUBCOMMANDS"))
         #expect(callsHelp.stdout.contains("list"))
         #expect(callsHelp.stdout.contains("get"))
 
-        let vmHelp = try await TestCLI.run(binary, ["voicemail"])
+        let vmHelp = try await TestCLI.run(binary, ["phone", "voicemail"])
         #expect(vmHelp.exitCode == 0)
         #expect(vmHelp.stdout.contains("SUBCOMMANDS"))
+        #expect(vmHelp.stdout.contains("list"))
+        #expect(vmHelp.stdout.contains("get"))
         #expect(vmHelp.stdout.contains("export"))
-        #expect(!vmHelp.stdout.contains("stage"))
+        #expect(!vmHelp.stdout.contains("\n  search "))
+        #expect(!vmHelp.stdout.contains("\n  transcript "))
+        #expect(!vmHelp.stdout.contains("\n  stage "))
     }
 
     @Test("Empty --contact/--from throw usage_error, NBSP addresses match, and staging failure exits 5")
@@ -183,8 +193,8 @@ struct PhoneReviewerFixesTests {
         }
 
         let service = CallsService(storeURL: calls.databaseURL, environment: makePhoneTestEnvironment())
-        #expect(try service.get(id: "TABCASE").results.first?.duration == 7)
-        #expect(try service.get(id: "pk-\(nullPK)").results.first?.duration == 22)
+        #expect(try service.get(id: "TABCASE").results.first?.durationSeconds == 7)
+        #expect(try service.get(id: "pk-\(nullPK)").results.first?.durationSeconds == 22)
 
         let store = try VoicemailFixtureBuilder(prefix: "cbl-mode000")
         defer { store.cleanup() }
@@ -226,7 +236,7 @@ struct PhoneReviewerFixesTests {
         let req = PermissionHostWireRequest(
             kind: .streaming, lane: .concurrent, buildCommit: "voicemail-acceptance-v1",
             callerCwd: store.homeURL.path, callerInteractiveTTY: false,
-            arguments: ["voicemail", "stage", "--", id]
+            arguments: ["phone", "voicemail", "stage", "--", id]
         )
         var capturedDir: String?
         do {

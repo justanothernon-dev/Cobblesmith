@@ -89,8 +89,8 @@ struct PhoneAstraReviewFixesTests {
         let service = CallsService(storeURL: calls.databaseURL, environment: makePhoneTestEnvironment())
         #expect(try service.get(id: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB").results.count == 1)
         #expect(try service.get(id: "padded-id").results.first?.id == "padded-id")
-        #expect(try service.get(id: "opaque-a").results.first?.duration == 11)
-        #expect(try service.get(id: "OPAQUE-A").results.first?.duration == 22)
+        #expect(try service.get(id: "opaque-a").results.first?.durationSeconds == 11)
+        #expect(try service.get(id: "OPAQUE-A").results.first?.durationSeconds == 22)
 
         var seen: [String] = []
         var cursor: PhoneCursor?
@@ -135,8 +135,8 @@ struct PhoneAstraReviewFixesTests {
     @Test("Group --direct exits 4, empty ZFILETYPE/symlink/IO errors map accurately, and cancellation cleans staging")
     func directGroupRefusalExportIOEmptyExtSymlinkAndCancelCleanup() async throws {
         let binary = try await TestCLI.buildIfMissing()
-        for group in ["calls", "voicemail"] {
-            let direct = try await TestCLI.run(binary, [group, "--direct"])
+        for args in [["phone", "--direct"], ["phone", "calls", "--direct"], ["phone", "voicemail", "--direct"]] {
+            let direct = try await TestCLI.run(binary, args)
             #expect(direct.exitCode == 4)
             #expect(direct.stdout.contains("\"code\":\"direct_not_allowed\""))
         }
@@ -219,15 +219,15 @@ private extension PhoneAstraReviewFixesTests {
             <dict><key>$classname</key><string>VMVoicemailTranscript</string></dict>
             """
         let nanID = "33333333-3333-4333-8333-333333333308"
-        try store.insertVoicemail(.init(uuidString: nanID, dateCreated: Self.baseDate,
-                                        transcriptBlob: try Self.binaryArchive(nanXML)))
+        let nanArchive = try Self.binaryArchive(nanXML)
+        try store.insertVoicemail(.init(uuidString: nanID, dateCreated: Self.baseDate, transcriptBlob: nanArchive))
         do {
-            _ = try service.transcript(id: nanID)
+            _ = try VoicemailTranscriptDecoder.decode(data: nanArchive, id: nanID)
             Issue.record("Expected transcript_decode_failed on NaN confidence")
         } catch let err as SmithError {
             #expect(err.code == "transcript_decode_failed")
         }
-        let softGet = try service.get(id: nanID, view: .full)
+        let softGet = try service.get(id: nanID)
         #expect(softGet.results.first?.transcript == nil)
         #expect(softGet.outcome.warnings?.first?.contains(nanID) == true)
         _ = try SmithRenderer.renderList(softGet)

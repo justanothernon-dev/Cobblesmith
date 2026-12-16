@@ -31,11 +31,11 @@ public enum CallsStorePaths {
     }
 }
 
-/// Single Call record emitted by `cobble calls list` and `cobble calls get`.
+/// Single Call record emitted by `cobble phone calls list` and `cobble phone calls get`.
 public struct CallRecordItem: Codable, Sendable, Equatable {
     public let id: String
     public let date: Date
-    public let duration: Double
+    public let durationSeconds: Double
     public let direction: CallDirection
     public let service: CallServiceKind
     public let media: CallMediaKind
@@ -49,12 +49,11 @@ public struct CallRecordItem: Codable, Sendable, Equatable {
     public let junkConfidence: Int?
     public let blockedByExtension: String?
     public let disconnectedCause: Int?
-    public let callTypeRaw: Int?
 
     public init(
         id: String,
         date: Date,
-        duration: Double,
+        durationSeconds: Double,
         direction: CallDirection,
         service: CallServiceKind,
         media: CallMediaKind,
@@ -67,26 +66,24 @@ public struct CallRecordItem: Codable, Sendable, Equatable {
         originatingDevice: String? = nil,
         junkConfidence: Int? = nil,
         blockedByExtension: String? = nil,
-        disconnectedCause: Int? = nil,
-        callTypeRaw: Int? = nil
+        disconnectedCause: Int? = nil
     ) {
         self.id = id
         self.date = date
-        self.duration = duration
+        self.durationSeconds = PhoneDuration.roundedSeconds(durationSeconds)
         self.direction = direction
         self.service = service
         self.media = media
         self.participants = participants
         self.unread = unread == true ? true : nil
         self.hasVoicemail = hasVoicemail == true ? true : nil
-        self.serviceProvider = serviceProvider
+        self.serviceProvider = service == .other ? serviceProvider : nil
         self.isoCountryCode = isoCountryCode
         self.location = location
         self.originatingDevice = originatingDevice
-        self.junkConfidence = junkConfidence
+        self.junkConfidence = junkConfidence.flatMap { $0 > 0 ? $0 : nil }
         self.blockedByExtension = blockedByExtension
         self.disconnectedCause = disconnectedCause
-        self.callTypeRaw = callTypeRaw
     }
 }
 

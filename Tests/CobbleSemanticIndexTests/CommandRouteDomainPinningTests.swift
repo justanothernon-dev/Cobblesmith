@@ -44,8 +44,8 @@ struct CommandRouteDomainPinningTests {
                   expectedDomain: "voicemail", allowDirect: false),
             .init(args: ["transcribe", "--memo", "42"], expectedDomain: "memos", allowDirect: true),
             .init(args: ["notes", "list"], expectedDomain: "notes", allowDirect: false),
-            .init(args: ["calls", "list"], expectedDomain: "calls", allowDirect: false),
-            .init(args: ["voicemail", "list"], expectedDomain: "voicemail", allowDirect: false),
+            .init(args: ["phone", "calls", "list"], expectedDomain: "calls", allowDirect: false),
+            .init(args: ["phone", "voicemail", "list"], expectedDomain: "voicemail", allowDirect: false),
             .init(args: ["screen", "windows"], expectedDomain: "screen", allowDirect: false),
             .init(args: ["screen", "buffer", "status"], expectedDomain: "screen", allowDirect: false),
             .init(args: ["calendar", "calendars"], expectedDomain: "calendar", allowDirect: true),
@@ -71,8 +71,8 @@ struct CommandRouteDomainPinningTests {
     func routingPolicyRefusesDirectOnHostOnlyParsedCommands() throws {
         let hostOnlyArgs: [[String]] = [
             ["notes", "list", "--direct"],
-            ["calls", "list", "--direct"],
-            ["voicemail", "list", "--direct"],
+            ["phone", "calls", "list", "--direct"],
+            ["phone", "voicemail", "list", "--direct"],
             ["screen", "windows", "--direct"],
             ["transcribe", "--voicemail", "11111111-2222-4333-8444-555555555555", "--direct"]
         ]

@@ -82,20 +82,22 @@ struct VoicemailExportTranscribeTests {
         try FileManager.default.createDirectory(at: outRoot, withIntermediateDirectories: true)
 
         let explicitFile = outRoot.appendingPathComponent("saved-carrier.amr")
-        let fileRun = try await host.run(["voicemail", "export", Self.amrID.lowercased(), "--out", explicitFile.path])
+        let fileRun = try await host.run(
+            ["phone", "voicemail", "export", Self.amrID.lowercased(), "--out", explicitFile.path]
+        )
         #expect(fileRun.exitCode == 0, Comment(rawValue: "export file failed: \(fileRun.stdout) \(fileRun.stderr)"))
         #expect(try Data(contentsOf: explicitFile) == amrPayload)
         let mode = try FileManager.default.attributesOfItem(atPath: explicitFile.path)[.posixPermissions] as? Int
         #expect((mode ?? 0) & 0o777 == 0o600)
         #expect(fileRun.stdout.contains("\"results\""))
 
-        let dirRun = try await host.run(["voicemail", "export", Self.movAudioID, "--out", outRoot.path])
+        let dirRun = try await host.run(["phone", "voicemail", "export", Self.movAudioID, "--out", outRoot.path])
         #expect(dirRun.exitCode == 0, Comment(rawValue: "export dir failed: \(dirRun.stdout)"))
         let dirTarget = outRoot.appendingPathComponent("\(Self.movAudioID).mov")
         #expect(try Data(contentsOf: dirTarget) == m4aPayload)
 
         let nestedFile = outRoot.appendingPathComponent("missing-parent/sub/clip.m4a")
-        let nestedRun = try await host.run(["voicemail", "export", Self.m4aID, "--out", nestedFile.path])
+        let nestedRun = try await host.run(["phone", "voicemail", "export", Self.m4aID, "--out", nestedFile.path])
         #expect(nestedRun.exitCode == 0, Comment(rawValue: "export nested failed: \(nestedRun.stdout)"))
         #expect(try Data(contentsOf: nestedFile) == m4aPayload)
     }
@@ -114,7 +116,9 @@ struct VoicemailExportTranscribeTests {
         let existingTarget = safeOut.appendingPathComponent("existing.amr")
         try Data("keep-me".utf8).write(to: existingTarget)
 
-        let overwriteRun = try await host.run(["voicemail", "export", Self.amrID, "--out", existingTarget.path])
+        let overwriteRun = try await host.run(
+            ["phone", "voicemail", "export", Self.amrID, "--out", existingTarget.path]
+        )
         Self.expectError(overwriteRun, exitCode: 2, code: "overwrite_refused")
         #expect(try String(contentsOf: existingTarget, encoding: .utf8) == "keep-me")
 
@@ -131,7 +135,7 @@ struct VoicemailExportTranscribeTests {
         ] {
             let outPath = vmID == Self.sparseLargeID ? safeOut.appendingPathComponent("large.amr").path : safeOut.path
             Self.expectError(
-                try await host.run(["voicemail", "export", vmID, "--out", outPath]),
+                try await host.run(["phone", "voicemail", "export", vmID, "--out", outPath]),
                 exitCode: code.0, code: code.1
             )
         }
@@ -271,7 +275,7 @@ private extension VoicemailExportTranscribeTests {
             symlinkEscape.appendingPathComponent("evil.amr")
         ]
         for target in blockedPaths {
-            let run = try await host.run(["voicemail", "export", Self.amrID, "--out", target.path])
+            let run = try await host.run(["phone", "voicemail", "export", Self.amrID, "--out", target.path])
             Self.expectError(run, exitCode: 4, code: "protected_output_path")
             #expect(!FileManager.default.fileExists(atPath: target.path))
         }

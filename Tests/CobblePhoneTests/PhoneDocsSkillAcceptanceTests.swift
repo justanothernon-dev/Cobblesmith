@@ -25,13 +25,16 @@ struct PhoneDocsSkillAcceptanceTests {
         #expect(content.hasPrefix("---\n"))
         #expect(content.contains("name: phone"))
         for term in [
-            "cobble calls", "list", "get", "--direct", "direct_not_allowed",
+            "cobble phone calls", "list", "get", "--direct", "direct_not_allowed",
             "full_disk_access_required", "calls_store_not_ready", "ambiguous_contact",
-            "cobble voicemail", "--wrap-untrusted", "voicemail_store_not_ready"
+            "cobble phone voicemail", "--query", "--wrap-untrusted", "voicemail_store_not_ready"
         ] {
             #expect(content.contains(term), "Expected skills/phone/SKILL.md to mention \(term)")
         }
         #expect(!content.contains("calls:r") && !content.contains("voicemail:r"))
+        #expect(!content.contains("--view"))
+        #expect(!content.contains("voicemail search"))
+        #expect(!content.contains("voicemail transcript"))
     }
 
     @Test("S-16: GLOSSARY, ADRs 0001/0004/0006/0012, AGENTS, README:17, cobblesmith-setup, and installer wire phone")
@@ -61,7 +64,8 @@ struct PhoneDocsSkillAcceptanceTests {
         #expect(agents.contains("skills/phone/"))
 
         let readme = try String(contentsOf: repoRoot.appendingPathComponent("README.md"), encoding: .utf8)
-        #expect(readme.contains("CobblePhone") && readme.contains("cobble calls"))
+        #expect(readme.contains("CobblePhone") && readme.contains("cobble phone calls"))
+        #expect(readme.contains("cobble phone voicemail"))
         #expect(readme.contains("skills/phone/SKILL.md"))
         let readmeLines = readme.components(separatedBy: "\n")
         let shippedSkillsLine = readmeLines.first { $0.contains("Both install routes deliver the Shipped Skills") }

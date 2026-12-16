@@ -1,7 +1,7 @@
 import Foundation
 import SmithCore
 
-/// Line-1 outcome extras for `cobble calls` and `cobble voicemail`.
+/// Line-1 outcome extras for `cobble phone calls` and `cobble phone voicemail`.
 public struct PhoneOutcomeExtras: SmithDomainOutcomeExtras, Codable, Sendable, Equatable {
     public let storeModifiedAt: Date?
     public let stoppedEarly: Bool?
@@ -56,15 +56,22 @@ private struct PhoneCursorPayload: Decodable {
     }
 }
 
-/// Remote participant Handle and passively hydrated Contact Card display name.
+/// Shared duration formatting for Call History and Voicemail payloads.
+public enum PhoneDuration {
+    /// Rounds a duration in seconds to 1 decimal place (clamped at 0 for negative or non-finite inputs).
+    public static func roundedSeconds(_ raw: Double) -> Double {
+        guard raw.isFinite, raw > 0 else { return 0 }
+        return (raw * 10).rounded() / 10
+    }
+}
+
+/// Remote participant normalized Handle and passively hydrated Contact Card display name.
 public struct PhoneParticipant: Codable, Sendable, Equatable {
     public let handle: String
-    public let normalizedHandle: String?
     public let displayName: String?
 
-    public init(handle: String, normalizedHandle: String? = nil, displayName: String? = nil) {
+    public init(handle: String, displayName: String? = nil) {
         self.handle = handle
-        self.normalizedHandle = normalizedHandle
         self.displayName = displayName
     }
 }

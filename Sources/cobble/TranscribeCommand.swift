@@ -105,7 +105,7 @@ struct Transcribe: CobbleCommand {
             throw SmithError.directNotAllowed(domainId: "voicemail")
         }
         guard VoicemailService.isValidID(id) else { throw PhoneErrors.invalidVoicemailID(id) }
-        return try await call.lease(["voicemail", "stage", "--", id]) { line in
+        return try await call.lease(["phone", "voicemail", "stage", "--", id]) { line in
             let staged: StagedVoicemail = try Self.stagedRecording(
                 from: Data(line.utf8), errorCode: "voicemail_stage_failed", name: "Voicemail"
             )

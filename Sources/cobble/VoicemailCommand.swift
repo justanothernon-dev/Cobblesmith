@@ -8,7 +8,7 @@ struct VoicemailCLI: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "voicemail",
         abstract: "Read macOS Voicemails and Apple Embedded Transcripts passively through the Permission Host.",
-        subcommands: [List.self, Search.self, Get.self, Transcript.self, Export.self, Stage.self]
+        subcommands: [List.self, Get.self, Export.self, Stage.self]
     )
 
     static func service(
@@ -21,7 +21,7 @@ struct VoicemailCLI: ParsableCommand {
         )
     }
 
-    /// Filter flags shared by `list` and `search`.
+    /// Filter flags for `voicemail list`.
     struct VoicemailFilterOptions: ParsableArguments {
         @Option(help: "Sender Contact name or Handle.") var from: String?
         @Option(help: "Lower time bound (20m, 12h, 3d, 2w, today, YYYY-MM-DD, ISO-8601).") var since: String?
@@ -32,7 +32,7 @@ struct VoicemailCLI: ParsableCommand {
         @Option(help: "Page size (1-200).") var limit: Int = VoicemailSchemaConstants.defaultLimit
         @Option(help: "nextCursor from the previous page.") var cursor: String?
 
-        func makeFilter(view: OutputView, now: Date) throws -> VoicemailListFilter {
+        func makeFilter(now: Date) throws -> VoicemailListFilter {
             let kinds: [String: VoicemailKind] = [
                 "carrier": .carrier, "facetime-audio": .facetimeAudio, "facetime-video": .facetimeVideo
             ]
@@ -57,8 +57,7 @@ struct VoicemailCLI: ParsableCommand {
                 mailbox: parsedMailbox,
                 unreadOnly: unread,
                 limit: limit,
-                cursor: try cursor.map(PhoneCursor.decode),
-                view: view
+                cursor: try cursor.map(PhoneCursor.decode)
             )
         }
     }
@@ -66,41 +65,22 @@ struct VoicemailCLI: ParsableCommand {
     struct List: CobbleCommand {
         static let configuration = CommandConfiguration(
             commandName: "list",
-            abstract: "List synced Voicemail records."
+            abstract: "List or search synced Voicemail records."
         )
-        static let defaultView: OutputView = .summary
 
-        @OptionGroup var filters: VoicemailFilterOptions
-        @OptionGroup var viewOptions: CobbleViewOptions
-        @OptionGroup var options: CobbleOptions
-
-        var route: CommandRoute {
-            .host(domain: CobbleVoicemailDomain.descriptor) { mode, environment, host in
-                let filter = try filters.makeFilter(view: viewOptions.view ?? Self.defaultView, now: Date())
-                let service = VoicemailCLI.service(mode: mode, environment: environment, host: host)
-                return try renderPage(service.list(filter))
-            }
-        }
-    }
-
-    struct Search: CobbleCommand {
-        static let configuration = CommandConfiguration(
-            commandName: "search",
-            abstract: "Search Voicemail senders and Apple Embedded Transcripts within bounded scan budgets."
-        )
-        static let defaultView: OutputView = .summary
-
-        @Argument(help: "Text to find in sender names, Handles, and transcripts.") var query: String
-        @OptionGroup var filters: VoicemailFilterOptions
+        @Option(help: "Text to find in sender names, Handles, and transcripts.") var query: String?
         @Flag(help: "Fence transcript text as untrusted content.") var wrapUntrusted = false
-        @OptionGroup var viewOptions: CobbleViewOptions
+        @OptionGroup var filters: VoicemailFilterOptions
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
             .host(domain: CobbleVoicemailDomain.descriptor) { mode, environment, host in
-                let filter = try filters.makeFilter(view: viewOptions.view ?? Self.defaultView, now: Date())
+                let filter = try filters.makeFilter(now: Date())
                 let service = VoicemailCLI.service(mode: mode, environment: environment, host: host)
-                return try renderPage(service.search(query: query, filter: filter, wrapUntrusted: wrapUntrusted))
+                if let query {
+                    return try renderPage(service.search(query: query, filter: filter, wrapUntrusted: wrapUntrusted))
+                }
+                return try renderPage(service.list(filter))
             }
         }
     }
@@ -110,39 +90,15 @@ struct VoicemailCLI: ParsableCommand {
             commandName: "get",
             abstract: "Fetch one Voicemail record by canonical UUID."
         )
-        static let defaultView: OutputView = .full
 
         @Argument(help: "Voicemail UUID.") var id: String
         @Flag(help: "Fence transcript text as untrusted content.") var wrapUntrusted = false
-        @OptionGroup var viewOptions: CobbleViewOptions
         @OptionGroup var options: CobbleOptions
 
         var route: CommandRoute {
             .host(domain: CobbleVoicemailDomain.descriptor) { mode, environment, host in
                 let service = VoicemailCLI.service(mode: mode, environment: environment, host: host)
-                let view = viewOptions.view ?? Self.defaultView
-                return try renderPage(service.get(id: id, view: view, wrapUntrusted: wrapUntrusted))
-            }
-        }
-    }
-
-    struct Transcript: CobbleCommand {
-        static let configuration = CommandConfiguration(
-            commandName: "transcript",
-            abstract: "Read a Voicemail's Apple Embedded Transcript."
-        )
-        static let defaultView: OutputView = .full
-
-        @Argument(help: "Voicemail UUID.") var id: String
-        @Flag(help: "Fence transcript text as untrusted content.") var wrapUntrusted = false
-        @OptionGroup var viewOptions: CobbleViewOptions
-        @OptionGroup var options: CobbleOptions
-
-        var route: CommandRoute {
-            .host(domain: CobbleVoicemailDomain.descriptor) { mode, environment, host in
-                let service = VoicemailCLI.service(mode: mode, environment: environment, host: host)
-                let view = viewOptions.view ?? Self.defaultView
-                return try renderPage(service.transcript(id: id, view: view, wrapUntrusted: wrapUntrusted))
+                return try renderPage(service.get(id: id, wrapUntrusted: wrapUntrusted))
             }
         }
     }
@@ -208,9 +164,12 @@ extension VoicemailCLI {
         }
 
         private static func stageID(from arguments: [String]) -> String? {
-            guard arguments.count >= 3, arguments[0] == "voicemail", arguments[1] == "stage" else { return nil }
-            if arguments[2] == "--" { return arguments.count == 4 ? arguments[3] : nil }
-            return arguments.count == 3 ? arguments[2] : nil
+            guard arguments.count >= 4,
+                  arguments[0] == "phone",
+                  arguments[1] == "voicemail",
+                  arguments[2] == "stage" else { return nil }
+            if arguments[3] == "--" { return arguments.count == 5 ? arguments[4] : nil }
+            return arguments.count == 4 ? arguments[3] : nil
         }
     }
 }

@@ -13,7 +13,6 @@ public struct VoicemailListFilter: Sendable, Equatable {
     public let unreadOnly: Bool
     public let limit: Int
     public let cursor: PhoneCursor?
-    public let view: OutputView
 
     public init(
         from: String? = nil,
@@ -23,8 +22,7 @@ public struct VoicemailListFilter: Sendable, Equatable {
         mailbox: VoicemailMailboxFilter = .inbox,
         unreadOnly: Bool = false,
         limit: Int = VoicemailSchemaConstants.defaultLimit,
-        cursor: PhoneCursor? = nil,
-        view: OutputView = .summary
+        cursor: PhoneCursor? = nil
     ) {
         self.from = from
         self.since = since
@@ -34,7 +32,6 @@ public struct VoicemailListFilter: Sendable, Equatable {
         self.unreadOnly = unreadOnly
         self.limit = limit
         self.cursor = cursor
-        self.view = view
     }
 }
 
@@ -80,7 +77,7 @@ public struct VoicemailService: Sendable {
         let cursor = hasMore ? rows.last.map { PhoneCursor(rawTimestamp: $0.rawDate, rowPK: $0.rowPK).encode() } : nil
         let valid = rows.filter { $0.canonicalID != nil }
         let contacts = resolveSenders(valid)
-        let items = valid.map { item($0, view: filter.view, contacts: contacts) }
+        let items = valid.map { item($0, includeDetails: false, contacts: contacts) }
         let warnings = Self.malformedWarning(rows.count - valid.count)
         return page(items, nextCursor: cursor, warnings: warnings)
     }
@@ -109,7 +106,7 @@ public struct VoicemailService: Sendable {
         }
         let items = scan.matches.map { match in
             let snippet = match.snippet.map { wrapUntrusted ? Self.fence($0) : $0 }
-            return item(match.row, view: filter.view, contacts: contacts, snippet: snippet)
+            return item(match.row, includeDetails: false, contacts: contacts, snippet: snippet)
         }
         var warnings = Self.malformedWarning(scan.malformed)
         if scan.corrupt > 0 {
@@ -126,53 +123,20 @@ public struct VoicemailService: Sendable {
 
     public func get(
         id: String,
-        view: OutputView = .full,
         wrapUntrusted: Bool = false
     ) throws -> SmithPage<PhoneOutcomeExtras, VoicemailItem> {
-        let (row, canonical) = try record(id: id, includeTranscript: view == .full)
+        let (row, canonical) = try record(id: id, includeTranscript: true)
         var warnings: [String] = []
-        var inline: VoicemailInlineTranscript?
-        if view == .full, let blob = row.transcriptBlob {
+        var transcriptText: String?
+        if let blob = row.transcriptBlob {
             // Fail soft: a corrupt archive must not hide the Voicemail's metadata.
             if let decoded = try? VoicemailTranscriptDecoder.decode(data: blob, id: canonical) {
-                inline = VoicemailInlineTranscript(
-                    text: wrapUntrusted ? Self.fence(decoded.text) : decoded.text,
-                    confidence: decoded.confidence,
-                    segments: Self.segments(decoded, wrapUntrusted: wrapUntrusted),
-                    segmentsTruncated: decoded.segmentsTruncated
-                )
-                if decoded.segmentsTruncated { warnings.append(Self.truncatedWarning) }
+                transcriptText = wrapUntrusted ? Self.fence(decoded.text) : decoded.text
             } else {
                 warnings.append("Voicemail transcript could not be decoded for \(canonical).")
             }
         }
-        let item = item(row, view: view, contacts: resolveSenders([row]), transcript: inline)
-        return page([item], nextCursor: nil, warnings: warnings)
-    }
-
-    public func transcript(
-        id: String,
-        view: OutputView = .full,
-        wrapUntrusted: Bool = false
-    ) throws -> SmithPage<PhoneOutcomeExtras, VoicemailTranscriptItem> {
-        let (row, canonical) = try record(id: id, includeTranscript: true)
-        guard let blob = row.transcriptBlob, !blob.isEmpty else {
-            let rowKind = VoicemailSchemaConstants.kind(provider: row.provider, messageType: row.messageType)
-            throw PhoneErrors.transcriptUnavailable(
-                id: canonical, hasAudio: hasAudio(id: canonical, kind: rowKind, fileType: row.fileType)
-            )
-        }
-        let decoded = try VoicemailTranscriptDecoder.decode(data: blob, id: canonical)
-        let full = view == .full
-        let item = VoicemailTranscriptItem(
-            id: canonical,
-            text: wrapUntrusted ? Self.fence(decoded.text) : decoded.text,
-            characters: decoded.text.count,
-            confidence: decoded.confidence,
-            segments: full ? Self.segments(decoded, wrapUntrusted: wrapUntrusted) : nil,
-            segmentsTruncated: full ? decoded.segmentsTruncated : nil
-        )
-        let warnings = decoded.segmentsTruncated ? [Self.truncatedWarning] : []
+        let item = item(row, includeDetails: true, contacts: resolveSenders([row]), transcript: transcriptText)
         return page([item], nextCursor: nil, warnings: warnings)
     }
 }
@@ -184,17 +148,10 @@ struct VoicemailSenderContacts {
 }
 
 extension VoicemailService {
-    static let truncatedWarning = "Transcript truncated at 2,000 segments."
-
     var databaseURL: URL { VoicemailStorePaths.databaseURL(in: dataStoreURL) }
 
     static func fence(_ text: String) -> String {
         SmithContentFence.wrap(text, tag: VoicemailSchemaConstants.untrustedFenceTag)
-    }
-
-    static func segments(_ decoded: DecodedVoicemailTranscript, wrapUntrusted: Bool) -> [VoicemailTranscriptSegment] {
-        guard wrapUntrusted else { return decoded.segments }
-        return decoded.segments.map { VoicemailTranscriptSegment(text: fence($0.text), confidence: $0.confidence) }
     }
 
     static func validateLimit(_ limit: Int) throws {
@@ -291,21 +248,27 @@ extension VoicemailService {
     }
 
     func item(
-        _ row: VoicemailRawRow, view: OutputView, contacts: VoicemailSenderContacts,
-        snippet: String? = nil, transcript: VoicemailInlineTranscript? = nil
+        _ row: VoicemailRawRow, includeDetails: Bool, contacts: VoicemailSenderContacts,
+        snippet: String? = nil, transcript: String? = nil
     ) -> VoicemailItem {
-        let full = view == .full
         let id = row.canonicalID ?? ""
         let handle = row.from ?? ""
+        let cleanHandle: String
+        if handle.isEmpty {
+            cleanHandle = ""
+        } else if let normalized = contacts.normalized[handle]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !normalized.isEmpty {
+            cleanHandle = normalized
+        } else {
+            cleanHandle = handle
+        }
         let rowKind = VoicemailSchemaConstants.kind(provider: row.provider, messageType: row.messageType)
         return VoicemailItem(
             id: id,
             date: Date(timeIntervalSinceReferenceDate: row.rawDate),
-            modifiedAt: row.rawModified.map(Date.init(timeIntervalSinceReferenceDate:)),
-            duration: max(0, row.duration),
+            durationSeconds: row.duration,
             sender: PhoneParticipant(
-                handle: handle,
-                normalizedHandle: full ? contacts.normalized[handle] : nil,
+                handle: cleanHandle,
                 displayName: contacts.names[handle]
             ),
             kind: rowKind,
@@ -314,12 +277,8 @@ extension VoicemailService {
             hasTranscript: row.hasTranscript,
             hasAudio: hasAudio(id: id, kind: rowKind, fileType: row.fileType),
             transcriptSnippet: snippet,
-            fileType: full ? row.fileType : nil,
-            mimeType: full ? VoicemailSchemaConstants.mimeType(forFileType: row.fileType) : nil,
-            callId: full ? row.callUUID.flatMap(VoicemailSQLiteReader.uuidString) : nil,
-            recipient: full ? row.recipient : nil,
-            transcriptionStatus: full ? row.transcriptionStatus : nil,
-            transcriptType: full ? row.transcriptType : nil,
+            callId: includeDetails ? row.callUUID.flatMap(VoicemailSQLiteReader.uuidString) : nil,
+            recipient: includeDetails ? row.recipient : nil,
             transcript: transcript
         )
     }

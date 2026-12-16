@@ -15,7 +15,7 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 - `CobbleNotes` (with `CNotesScriptingBridge`) provides passive Apple Notes reads, search, and attachment export, guarded writes owned by Notes.app, and opt-in Shortcuts rich operations through `cobble notes`. See the [notes Shipped Skill](skills/notes/SKILL.md) and [ADR 0014](docs/adr/0014-split-notes-between-sqlite-reads-and-public-notes-writes.md).
 - `CobblePhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, duplicate-checked imports, metadata edits, and user Album curation through `cobble photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - `CobbleMaps` provides Apple Maps place search, geocoding, walking, driving, and cycling directions, travel-time estimates, and headless image export. Its `CGeoServices` bridge adds live station `departures` and free door-to-door `transit` where Apple Maps has coverage. Every `cobble maps` command runs in the caller's process without API keys, a macOS privacy grant, or a Permission Host connection. See the [maps Shipped Skill](skills/maps/SKILL.md) and [ADR 0019](docs/adr/0019-native-maps-transit-and-domain-pruning.md).
-- `CobblePhone` provides strictly passive read-only macOS Call History reads (cellular, FaceTime Audio, and FaceTime Video) over WAL-aware `SmithSQLite`, with passive Contact Resolution and mandatory Permission Host routing (`--direct` refused), through `cobble calls`, plus read-only Voicemail reads, bounded resumable search, Apple Embedded Transcripts, byte-copy audio export, and `cobble transcribe --voicemail` through `cobble voicemail`. See the [phone Shipped Skill](skills/phone/SKILL.md).
+- `CobblePhone` provides strictly passive read-only macOS Call History reads (cellular, FaceTime Audio, and FaceTime Video) over WAL-aware `SmithSQLite`, with passive Contact Resolution and mandatory Permission Host routing (`--direct` refused), plus read-only Voicemail reads, bounded resumable search, Apple Embedded Transcripts, byte-copy audio export, and `cobble transcribe --voicemail`, through `cobble phone calls` and `cobble phone voicemail`. See the [phone Shipped Skill](skills/phone/SKILL.md).
 - `CobbleScreen` discovers windows and captures, records, or buffers on-screen and offscreen windows without changing focus. It supports JPEG and PNG snapshots with optional `SmithVision` extraction, video-only recordings up to 30 seconds, and replay exports up to 15 seconds. Commands run in the Permission Host. Use `screen windows --include-offscreen` to find background windows and `screen.excludeApps` to exclude sensitive apps. See the [screen Shipped Skill](skills/screen/SKILL.md).
 
 Both install routes deliver the Shipped Skills `calendar`, `contacts`, `maps`, `photos`, `phone`, `notes`, `reminders`, `screen`, `search`, `texting`, `transcribe`, and `cobblesmith-setup`. See the [architecture guide](docs/architecture.md), [glossary](GLOSSARY.md), and [architecture decisions](docs/adr/).
@@ -92,21 +92,21 @@ Reads need Full Disk Access for `Cobblesmith.app`, never launch Notes.app, and r
 
 ## Read Call History
 
-`cobble calls list` returns recent Calls newest first (cellular, FaceTime Audio, and FaceTime Video) and `cobble calls get <id>` returns one Call in full view. Reads run only inside the Permission Host under Full Disk Access and refuse `--direct`. See the [phone Shipped Skill](skills/phone/SKILL.md).
+`cobble phone calls list` returns recent Calls newest first (cellular, FaceTime Audio, and FaceTime Video) and `cobble phone calls get <id>` returns one Call with location and blocking details. Reads run only inside the Permission Host under Full Disk Access and refuse `--direct`. See the [phone Shipped Skill](skills/phone/SKILL.md).
 
 ```bash
-cobble calls list --direction missed --since 7d --limit 25
-cobble calls list --contact "+14155550101" --view full
-cobble calls get A1B2C3D4-E5F6-4789-ABCD-0123456789AB
+cobble phone calls list --direction missed --since 7d --limit 25
+cobble phone calls list --contact "+14155550101"
+cobble phone calls get A1B2C3D4-E5F6-4789-ABCD-0123456789AB
 ```
 
-`cobble voicemail list|search|get|transcript|export` reads synced Voicemails, their Apple Embedded Transcripts, and local audio assets through the Permission Host, also refusing `--direct`. `search` is resumable: when line 1 carries `stoppedEarly: true`, pass `nextCursor` to `--cursor`. `voicemail_store_not_ready` (exit `5`) means Phone.app or FaceTime.app must be opened once. Pass `--wrap-untrusted` whenever reading transcripts or search snippets, so caller speech arrives fenced as untrusted content, and run `cobble transcribe --voicemail <uuid>` when Apple stored no Embedded Transcript.
+`cobble phone voicemail list|get|export` reads synced Voicemails, their inline Apple Embedded Transcripts, and local audio assets through the Permission Host, also refusing `--direct`. Search is folded into `cobble phone voicemail list --query` and is resumable: when line 1 carries `stoppedEarly: true`, pass `nextCursor` to `--cursor`. `voicemail_store_not_ready` (exit `5`) means Phone.app or FaceTime.app must be opened once. Pass `--wrap-untrusted` whenever reading transcripts or search snippets, so caller speech arrives fenced as untrusted content, and run `cobble transcribe --voicemail <uuid>` when Apple stored no Embedded Transcript.
 
 ```bash
-cobble voicemail list --unread --limit 20
-cobble voicemail search "appointment" --wrap-untrusted
-cobble voicemail transcript A1B2C3D4-E5F6-4789-ABCD-0123456789AB --wrap-untrusted
-cobble voicemail export A1B2C3D4-E5F6-4789-ABCD-0123456789AB --out ./voicemail.amr
+cobble phone voicemail list --unread --limit 20
+cobble phone voicemail list --query "appointment" --wrap-untrusted
+cobble phone voicemail get A1B2C3D4-E5F6-4789-ABCD-0123456789AB --wrap-untrusted
+cobble phone voicemail export A1B2C3D4-E5F6-4789-ABCD-0123456789AB --out ./voicemail.amr
 cobble transcribe --voicemail A1B2C3D4-E5F6-4789-ABCD-0123456789AB
 ```
 

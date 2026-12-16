@@ -74,13 +74,6 @@ struct PhoneFoundationUnitTests {
         let vmMissing = PhoneErrors.voicemailNotFound("123")
         #expect(vmMissing.code == "voicemail_not_found" && vmMissing.exitCode == .notFound && !vmMissing.retrySafe)
 
-        let noTranscript = PhoneErrors.transcriptUnavailable(
-            id: "A1B2C3D4-E5F6-4789-ABCD-0123456789AB",
-            hasAudio: true
-        )
-        #expect(noTranscript.code == "transcript_unavailable" && noTranscript.exitCode == .notFound)
-        #expect((noTranscript.hint ?? noTranscript.remediation ?? "").contains("transcribe --voicemail"))
-
         let fda = PhoneErrors.fullDiskAccessRequired(domain: "calls", status: .unknown)
         #expect(fda.code == "full_disk_access_required")
         #expect(fda.exitCode == .permissionOrGuardBlocked)
@@ -113,5 +106,61 @@ struct PhoneFoundationUnitTests {
         let ambiguous = PhoneErrors.ambiguousContact()
         #expect(ambiguous.code == "ambiguous_contact" && ambiguous.exitCode == .ambiguousTarget)
         #expect(ambiguous.candidates == nil)
+    }
+
+    @Test("PhoneDuration rounds seconds to 1 decimal place and clamps negative or non-finite values to 0")
+    func phoneDurationRoundingAndPayloadTrims() throws {
+        #expect(PhoneDuration.roundedSeconds(59.34) == 59.3)
+        #expect(PhoneDuration.roundedSeconds(1_742.54) == 1_742.5)
+        #expect(PhoneDuration.roundedSeconds(12.36) == 12.4)
+        #expect(PhoneDuration.roundedSeconds(-3.2) == 0)
+        #expect(PhoneDuration.roundedSeconds(.nan) == 0)
+        #expect(PhoneDuration.roundedSeconds(.infinity) == 0)
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+
+        let telephonyCall = CallRecordItem(
+            id: "CALL-1",
+            date: Date(timeIntervalSince1970: 1_796_572_800),
+            durationSeconds: 59.34,
+            direction: .incoming,
+            service: .telephony,
+            media: .audio,
+            participants: [PhoneParticipant(handle: "+14155550101", displayName: "Jordan Sample")],
+            serviceProvider: "com.apple.Telephony",
+            junkConfidence: 0
+        )
+        let callJSON = try #require(
+            try JSONSerialization.jsonObject(with: encoder.encode(telephonyCall)) as? [String: Any]
+        )
+        #expect(callJSON["durationSeconds"] as? Double == 59.3)
+        #expect(callJSON["duration"] == nil)
+        #expect(callJSON["callTypeRaw"] == nil)
+        #expect(callJSON["serviceProvider"] == nil)
+        #expect(callJSON["junkConfidence"] == nil)
+        let participant = try #require((callJSON["participants"] as? [[String: Any]])?.first)
+        #expect(participant["handle"] as? String == "+14155550101")
+        #expect(participant["normalizedHandle"] == nil)
+
+        let inboxVM = VoicemailItem(
+            id: "11111111-2222-4333-8444-555555555555",
+            date: Date(timeIntervalSince1970: 1_796_572_800),
+            durationSeconds: 1_742.54,
+            sender: PhoneParticipant(handle: "+14155550101"),
+            kind: .carrier,
+            mailbox: .inbox,
+            hasTranscript: true,
+            hasAudio: true,
+            transcript: "Call me back"
+        )
+        let vmJSON = try #require(
+            try JSONSerialization.jsonObject(with: encoder.encode(inboxVM)) as? [String: Any]
+        )
+        #expect(vmJSON["durationSeconds"] as? Double == 1_742.5)
+        #expect(vmJSON["duration"] == nil)
+        #expect(vmJSON["mailbox"] == nil)
+        #expect(vmJSON["modifiedAt"] == nil)
+        #expect(vmJSON["transcript"] as? String == "Call me back")
     }
 }

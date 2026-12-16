@@ -52,8 +52,8 @@ struct HostDirectExecutionAcceptanceTests {
 
         let hostOnlyInvocations: [[String]] = [
             ["notes", "list", "--direct"],
-            ["calls", "list", "--direct"],
-            ["voicemail", "list", "--direct"],
+            ["phone", "calls", "list", "--direct"],
+            ["phone", "voicemail", "list", "--direct"],
             ["screen", "windows", "--direct"],
             ["transcribe", "--voicemail", "1", "--direct"]
         ]

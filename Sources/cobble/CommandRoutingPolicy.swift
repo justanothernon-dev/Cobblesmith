@@ -44,6 +44,10 @@ enum CommandRoutingPolicy {
         func selects(_ option: String) -> Bool {
             flags.contains { $0 == option || $0.hasPrefix(option + "=") }
         }
+        if name == "phone" {
+            let subcommand = arguments.filter { !$0.hasPrefix("-") }.dropFirst().first
+            return registry.descriptor(for: subcommand == "voicemail" ? "voicemail" : "calls")
+        }
         if name == "classify" { return selects("--photo-id") ? registry.descriptor(for: "photos") : nil }
         guard name == "transcribe" else { return registry.descriptor(for: name) }
         return registry.descriptor(for: selects("--voicemail") && !selects("--memo") ? "voicemail" : "memos")
