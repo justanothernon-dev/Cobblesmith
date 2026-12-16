@@ -47,6 +47,7 @@ struct CommandRouteDomainPinningTests {
             .init(args: ["calls", "list"], expectedDomain: "calls", allowDirect: false),
             .init(args: ["voicemail", "list"], expectedDomain: "voicemail", allowDirect: false),
             .init(args: ["screen", "windows"], expectedDomain: "screen", allowDirect: false),
+            .init(args: ["screen", "buffer"], expectedDomain: "screen", allowDirect: false),
             .init(args: ["screen", "buffer", "status"], expectedDomain: "screen", allowDirect: false),
             .init(args: ["calendar", "calendars"], expectedDomain: "calendar", allowDirect: true),
             .init(args: ["contacts", "find", "Alex"], expectedDomain: "contacts", allowDirect: true),

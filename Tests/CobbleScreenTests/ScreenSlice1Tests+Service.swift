@@ -7,20 +7,18 @@ import SmithVision
 import Testing
 
 extension ScreenSlice1Tests {
-    @Test("S-02 default access sees both Apple and third-party windows")
-    func defaultAccessIncludesAppleAndThirdParty() async throws {
+    @Test("S-02 default windows lists all capturable on-screen and offscreen windows")
+    func defaultAccessIncludesAllCapturableWindows() async throws {
         let backend = Self.fixtureBackend()
         let service = ScreenService(backend: backend)
-        let page = try await service.listWindows(
-            appFilter: nil, includeOffscreen: false, limit: 20, view: .summary, config: .default
-        )
-        #expect(Set(page.results.map(\.windowId)) == [17, 29, 31])
+        let page = try await service.listWindows(appFilter: nil, onScreenOnly: false, limit: 20, config: .default)
+        #expect(Set(page.results.map(\.windowId)) == [17, 29, 31, 44, 45])
     }
 
     @Test("S-02 still capture publishes Apple and third-party windows")
     func defaultAccessAllowsCapture() async throws {
         let backend = Self.fixtureBackend()
-        let service = ScreenService(backend: backend)
+        let service = ScreenService(backend: backend, visionExtractor: ScreenFixtureVision(fails: false))
         try await Self.withDirectory { directory in
             for id: UInt32 in [17, 29] {
                 let name = "capture-\(id).jpg"
@@ -35,11 +33,9 @@ extension ScreenSlice1Tests {
     @Test("S-02 excluded app stays hidden from windows list and capture")
     func excludedAppStaysHidden() async throws {
         let backend = Self.fixtureBackend()
-        let service = ScreenService(backend: backend)
+        let service = ScreenService(backend: backend, visionExtractor: ScreenFixtureVision(fails: false))
         let config = CobbleScreenConfig(excludeApps: ["ORG.EXAMPLE.DEMO"])
-        let page = try await service.listWindows(
-            appFilter: nil, includeOffscreen: true, limit: 20, view: .summary, config: config
-        )
+        let page = try await service.listWindows(appFilter: nil, onScreenOnly: false, limit: 20, config: config)
         #expect(!page.results.contains { $0.windowId == 29 })
         #expect(page.results.contains { $0.windowId == 17 })
         try await Self.withDirectory { directory in
@@ -53,7 +49,7 @@ extension ScreenSlice1Tests {
     @Test("MCSM-14 an offscreen window is capturable by ID")
     func offscreenWindowCaptures() async throws {
         let backend = Self.fixtureBackend()
-        let service = ScreenService(backend: backend)
+        let service = ScreenService(backend: backend, visionExtractor: ScreenFixtureVision(fails: false))
         try await Self.withDirectory { directory in
             let receipt = try await Self.capture(service, id: 44, in: directory)
             #expect(receipt.windowId == 44)
@@ -61,15 +57,17 @@ extension ScreenSlice1Tests {
         #expect(await backend.captureRequests.count == 1)
     }
 
-    @Test("MCSM-16 Screen JSON carries no display or audio keys")
+    @Test("MCSM-16 Screen JSON carries dimensions string and no display, audio, widthPx, or heightPx keys")
     func payloadsOmitRemovedKeys() async throws {
-        let service = ScreenService(backend: Self.fixtureBackend())
-        let page = try await service.listWindows(
-            appFilter: nil, includeOffscreen: true, limit: 20, view: .full, config: .default
-        )
+        let service = ScreenService(backend: Self.fixtureBackend(), visionExtractor: ScreenFixtureVision(fails: false))
+        let page = try await service.listWindows(appFilter: nil, onScreenOnly: false, limit: 20, config: .default)
         try await Self.withDirectory { directory in
             let receipt = try await Self.capture(service, id: 17, in: directory)
-            for data in [try JSONEncoder().encode(page.results), try JSONEncoder().encode(receipt)] {
+            let receiptJSON = try #require(String(bytes: try JSONEncoder().encode(receipt), encoding: .utf8))
+            #expect(receiptJSON.contains("\"dimensions\":\"256x144\""))
+            #expect(!receiptJSON.contains("widthPx"))
+            #expect(!receiptJSON.contains("heightPx"))
+            for data in [try JSONEncoder().encode(page.results), Data(receiptJSON.utf8)] {
                 let json = try #require(String(bytes: data, encoding: .utf8))
                 #expect(!json.contains("displayId"))
                 #expect(!json.contains("audio"))
@@ -89,39 +87,35 @@ extension ScreenSlice1Tests {
         }
     }
 
-    @Test("S-04 window filters honor app name, offscreen flag and limit")
+    @Test("S-04 window filters honor app name, --on-screen flag and limit")
     func windowFilters() async throws {
         let service = ScreenService(backend: Self.fixtureBackend())
-        let onScreen = try await service.listWindows(
-            appFilter: "Archive", includeOffscreen: false, limit: 20, view: .summary,
-            config: .default
+        let onScreenOnly = try await service.listWindows(
+            appFilter: "Archive", onScreenOnly: true, limit: 20, config: .default
         )
-        #expect(onScreen.results.isEmpty)
-        let offscreen = try await service.listWindows(
-            appFilter: "Archive", includeOffscreen: true, limit: 1, view: .full,
-            config: .default
+        #expect(onScreenOnly.results.isEmpty)
+        let allArchive = try await service.listWindows(
+            appFilter: "Archive", onScreenOnly: false, limit: 1, config: .default
         )
-        #expect(offscreen.results.count == 1)
-        let id = try #require(offscreen.results.first?.windowId)
+        #expect(allArchive.results.count == 1)
+        let id = try #require(allArchive.results.first?.windowId)
         #expect([44, 45].contains(id))
-        #expect(offscreen.results.first?.windowLayer == 0)
-        let limited = try await service.listWindows(
-            appFilter: nil, includeOffscreen: true, limit: 1, view: .summary,
-            config: .default
+        let visibleOnly = try await service.listWindows(
+            appFilter: nil, onScreenOnly: true, limit: 20, config: .default
         )
-        #expect(limited.results.count == 1)
-        #expect(limited.results.first?.windowLayer == nil)
+        #expect(Set(visibleOnly.results.map(\.windowId)) == [17, 29, 31])
     }
 
-    @Test("S-04 capture caps dimensions and writes JPEG magic bytes")
-    func jpegCapture() async throws {
+    @Test("S-04 capture runs OCR by default, caps dimensions, and writes JPEG magic bytes")
+    func jpegCaptureWithDefaultOCR() async throws {
         let backend = Self.fixtureBackend()
-        let service = ScreenService(backend: backend)
+        let service = ScreenService(backend: backend, visionExtractor: ScreenFixtureVision(fails: false))
         try await Self.withDirectory { directory in
             let receipt = try await Self.capture(service, id: 17, in: directory)
             let output = directory.appendingPathComponent("fixture.jpg")
             #expect(receipt.windowId == 17)
-            #expect(max(receipt.widthPx, receipt.heightPx) == 256)
+            #expect(receipt.dimensions == "256x144")
+            #expect(receipt.document?.text == "A & <B>")
             #expect(Array(try Data(contentsOf: output).prefix(2)) == [0xff, 0xd8])
         }
         let options = try #require(await backend.captureRequests.first)
@@ -129,16 +123,16 @@ extension ScreenSlice1Tests {
         #expect(!options.includeShadows)
     }
 
-    @Test("S-04 invalid crop or format and S-05 wrap without extraction fail before capture")
+    @Test("S-04 invalid crop or format and S-05 wrap with --no-ocr fail before capture")
     func invalidCaptureArguments() async throws {
         let backend = Self.fixtureBackend()
-        let service = ScreenService(backend: backend)
+        let service = ScreenService(backend: backend, visionExtractor: ScreenFixtureVision(fails: false))
         try await Self.withDirectory { directory in
             await Self.expectError("usage_error", exit: 2) {
                 _ = try await Self.capture(service, id: 17, in: directory, name: "fixture.png")
             }
             await Self.expectError("usage_error", exit: 2) {
-                _ = try await Self.capture(service, id: 17, in: directory, wrap: true)
+                _ = try await Self.capture(service, id: 17, in: directory, extract: false, wrap: true)
             }
             await Self.expectError("usage_error", exit: 2) {
                 _ = try await Self.capture(
@@ -175,10 +169,7 @@ extension ScreenSlice1Tests {
         let backend = Self.fixtureBackend(granted: false)
         let service = ScreenService(backend: backend)
         do {
-            _ = try await service.listWindows(
-                appFilter: nil, includeOffscreen: false, limit: 20, view: .summary,
-                config: .default
-            )
+            _ = try await service.listWindows(appFilter: nil, onScreenOnly: false, limit: 20, config: .default)
             Issue.record("Expected screen_consent_required")
         } catch let error as SmithError {
             #expect(error.code == "screen_consent_required")
@@ -191,7 +182,7 @@ extension ScreenSlice1Tests {
 
     @Test("S-04 existing destinations and symlinks are refused without changing files")
     func captureRespectsPublicationBoundaries() async throws {
-        let service = ScreenService(backend: Self.fixtureBackend())
+        let service = ScreenService(backend: Self.fixtureBackend(), visionExtractor: ScreenFixtureVision(fails: false))
         try await Self.withDirectory { directory in
             let existing = directory.appendingPathComponent("fixture.jpg")
             let sentinel = Data("existing file".utf8)
@@ -243,14 +234,14 @@ extension ScreenSlice1Tests {
 
     private static func capture(
         _ service: ScreenService, id: UInt32, in directory: URL, name: String = "fixture.jpg",
-        crop: ScreenRect? = nil, extract: Bool = false, wrap: Bool = false,
+        crop: ScreenRect? = nil, extract: Bool = true, wrap: Bool = false,
         config: CobbleScreenConfig = .default
     ) async throws -> ScreenCaptureReceipt {
         let options = ScreenCaptureRenderOptions(
             maxDimension: 256, crop: crop, showCursor: false, includeShadows: false, includeChildWindows: false
         )
-        let page = try await service.captureWindow(
-            windowId: id, outPath: directory.appendingPathComponent(name).path, format: .jpeg,
+        let page = try await service.captureWindows(
+            target: .windowId(id), outPath: directory.appendingPathComponent(name).path, format: .jpeg,
             options: options, extractDocument: extract, wrapUntrusted: wrap, overwrite: false,
             config: config
         )
@@ -279,11 +270,11 @@ extension ScreenSlice1Tests {
 
     private static func fixtureBackend(granted: Bool = true) -> ScreenFixtureBackend {
         let windows = [
-            ScreenFixtureBackend.window(17, "Safari", "com.apple.Safari"),
-            ScreenFixtureBackend.window(29, "Demo", "org.example.demo"),
-            ScreenFixtureBackend.window(31, "Unknown", nil),
-            ScreenFixtureBackend.window(44, "Archive", "org.example.archive", onScreen: false),
-            ScreenFixtureBackend.window(45, "Archive", "org.example.archive", onScreen: false)
+            ScreenFixtureBackend.window(17, "Safari", "com.apple.Safari", title: "Start Page"),
+            ScreenFixtureBackend.window(29, "Demo", "org.example.demo", title: "Demo Window"),
+            ScreenFixtureBackend.window(31, "Unknown", nil, title: "Untitled"),
+            ScreenFixtureBackend.window(44, "Archive", "org.example.archive", title: "Alpha", onScreen: false),
+            ScreenFixtureBackend.window(45, "Archive", "org.example.archive", title: "Beta Notes", onScreen: false)
         ]
         return ScreenFixtureBackend(windows: windows, granted: granted)
     }
@@ -328,11 +319,12 @@ private actor ScreenFixtureBackend: ScreenBackend {
         return try #require(context.makeImage())
     }
 
-    static func window(_ id: UInt32, _ app: String, _ bundle: String?, onScreen: Bool = true) -> ScreenWindowInfo {
+    static func window(
+        _ id: UInt32, _ app: String, _ bundle: String?, title: String = "Sample", onScreen: Bool = true
+    ) -> ScreenWindowInfo {
         ScreenWindowInfo(
-            windowId: id, appName: app, bundleId: bundle, pid: 100, title: "Sample",
-            frame: ScreenRect(x: 0, y: 0, width: 640, height: 360), onScreen: onScreen,
-            windowLayer: 0, active: true
+            windowId: id, appName: app, bundleId: bundle, pid: 100, title: title,
+            frame: ScreenRect(x: 0, y: 0, width: 640, height: 360), onScreen: onScreen
         )
     }
 }

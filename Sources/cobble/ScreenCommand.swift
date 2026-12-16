@@ -28,9 +28,8 @@ extension CommandRoute {
 struct ScreenWindows: CobbleCommand {
     static let configuration = CommandConfiguration(commandName: "windows", abstract: "List available Capture Targets.")
     @OptionGroup var options: CobbleOptions
-    @OptionGroup var viewOptions: CobbleViewOptions
     @Option(help: "Match a bundle ID or part of an app name.") var app: String?
-    @Flag(help: "Also list windows that are offscreen.") var includeOffscreen = false
+    @Flag(name: .customLong("on-screen"), help: "List only on-screen windows.") var onScreen = false
     @Option(help: "Maximum results (1...200).") var limit = 50
 
     func validate() throws {
@@ -42,26 +41,29 @@ struct ScreenWindows: CobbleCommand {
     var route: CommandRoute {
         .screenRead { _, config in
             try await renderPage(ScreenService().listWindows(
-                appFilter: app, includeOffscreen: includeOffscreen, limit: limit,
-                view: viewOptions.view ?? .summary, config: config
+                appFilter: app, onScreenOnly: onScreen, limit: limit, config: config
             ))
         }
     }
 }
 
 struct ScreenCapture: CobbleCommand {
-    static let configuration = CommandConfiguration(commandName: "capture", abstract: "Save one window as an image.")
+    static let configuration = CommandConfiguration(
+        commandName: "capture", abstract: "Save one or more windows as Screen Snapshots."
+    )
     @OptionGroup var options: CobbleOptions
-    @Argument(help: "Window ID from cobble screen windows.") var windowId: UInt32
-    @Option(help: "Destination file, relative to the caller or absolute.") var out: String
+    @Argument(help: "Window ID from cobble screen windows.") var windowId: UInt32?
+    @Option(help: "Match a bundle ID or part of an app name.") var app: String?
+    @Option(help: "Match part of a window title (case-insensitive; requires --app).") var title: String?
+    @Option(help: "Destination file or existing directory. Defaults to $TMPDIR/cobble-screen/.") var out: String?
     @Option(help: "Image format (jpeg or png).") var format = ScreenImageFormat.jpeg
     @Option(help: "Maximum width or height in pixels (256...4096).") var maxDimension = 2048
     @Option(help: "Window-relative rectangle in points (x,y,width,height).") var crop: String?
+    @Flag(name: .customLong("no-ocr"), help: "Skip Vision text, table, list, and barcode extraction.") var noOCR = false
+    @Flag(help: "Fence extracted text as untrusted content.") var wrapUntrusted = false
     @Flag(help: "Show the cursor in the snapshot.") var showCursor = false
     @Flag(help: "Include window shadows.") var includeShadows = false
     @Flag(help: "Include child windows.") var includeChildWindows = false
-    @Flag(help: "Extract document text, tables, lists and barcodes.") var extractDocument = false
-    @Flag(help: "Fence extracted text as untrusted content.") var wrapUntrusted = false
     @Flag(help: "Replace an existing output file.") var overwrite = false
 
     private func renderOptions() throws -> ScreenCaptureRenderOptions {
@@ -70,11 +72,16 @@ struct ScreenCapture: CobbleCommand {
                                        includeChildWindows: includeChildWindows)
     }
 
+    private func targetQuery() throws -> ScreenTargetQuery {
+        try ScreenOptionValidation.targetQuery(windowId: windowId, app: app, title: title)
+    }
+
     func validate() throws {
         do {
-            try ScreenOptionValidation.validateCapture(windowId: windowId, out: out, format: format,
-                                                       options: renderOptions(), extract: extractDocument,
-                                                       wrap: wrapUntrusted)
+            try ScreenOptionValidation.validateCapture(
+                target: targetQuery(), out: out, format: format, options: renderOptions(),
+                extract: !noOCR, wrap: wrapUntrusted
+            )
         } catch let error as SmithError {
             throw ValidationError(error.message)
         }
@@ -82,9 +89,10 @@ struct ScreenCapture: CobbleCommand {
 
     var route: CommandRoute {
         .screenRead { host, config in
-            try await renderPage(ScreenService().captureWindow(
-                windowId: windowId, outPath: WarmHostInvocation.resolvePath(out, host: host), format: format,
-                options: renderOptions(), extractDocument: extractDocument, wrapUntrusted: wrapUntrusted,
+            try await renderPage(ScreenService().captureWindows(
+                target: targetQuery(),
+                outPath: out.map { WarmHostInvocation.resolvePath($0, host: host) },
+                format: format, options: renderOptions(), extractDocument: !noOCR, wrapUntrusted: wrapUntrusted,
                 overwrite: overwrite, config: config
             ))
         }

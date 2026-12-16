@@ -4,19 +4,32 @@ import SmithCore
 
 extension ScreenService {
     public func recordWindow(
-        windowId: UInt32, outPath: String, options: ScreenRecordOptions, overwrite: Bool,
+        target query: ScreenTargetQuery, outPath: String?, options: ScreenRecordOptions, overwrite: Bool,
         config: CobbleScreenConfig
     ) async throws -> ScreenRecordingReceipt {
-        try options.validate(windowId: windowId, out: outPath)
-        let target = try await ScreenAccessPolicy.permittedTarget(windowId: windowId, backend: backend, config: config)
+        try options.validate(target: query, out: outPath)
+        let target = try await ScreenAccessPolicy.permittedSingleTarget(query: query, backend: backend, config: config)
+        let resolvedOutPath: String
+        if let outPath {
+            resolvedOutPath = outPath
+        } else {
+            let directory = try ScreenOutputPaths.defaultDirectory(
+                temporaryDirectoryURL: temporaryDirectoryURL, homeDirectoryURL: homeDirectoryURL
+            )
+            let filename = ScreenOutputPaths.windowFilename(
+                appName: target.info.appName, windowId: target.info.windowId, extension: options.format.rawValue
+            )
+            resolvedOutPath = directory.appendingPathComponent(filename).path
+        }
         let published = try await ScreenVideoPublisher.publish(
-            outPath: outPath, format: options.format, overwrite: overwrite, homeDirectoryURL: homeDirectoryURL
+            outPath: resolvedOutPath, format: options.format, overwrite: overwrite, homeDirectoryURL: homeDirectoryURL
         ) { temp in
             try await target.record(options, temp)
         }
         return ScreenRecordingReceipt(
-            path: published.url.path, format: options.format, durationSeconds: published.durationSeconds,
-            bytes: published.bytes, windowId: windowId, appName: target.info.appName,
+            path: published.url.path, format: options.format,
+            durationSeconds: ScreenVideoDuration.rounded(published.durationSeconds),
+            bytes: published.bytes, windowId: target.info.windowId, appName: target.info.appName,
             bundleId: target.info.bundleId, sessionId: nil
         )
     }

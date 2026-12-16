@@ -1,3 +1,4 @@
+@testable import cobble
 import Foundation
 import Testing
 
@@ -8,13 +9,30 @@ struct ScreenShippedSkillAndDocsAcceptanceTests {
         let skill = try contents("skills/screen/SKILL.md")
         #expect(skill.contains("name: screen"))
         for required in [
-            "screen windows", "screen capture", "screen record", "--extract-document", "--wrap-untrusted",
-            "buffer start", "buffer status", "buffer export", "buffer stop", "--include-offscreen",
-            "screen.excludeApps", "password managers", "minimized window", "cobble stop-host"
+            "screen windows", "screen capture", "screen record", "--no-ocr", "--wrap-untrusted",
+            "--on-screen", "buffer start", "buffer export", "buffer stop", "--stop",
+            "ambiguous_target", "screen.excludeApps", "password managers", "minimized window", "cobble stop-host"
         ] {
             #expect(skill.contains(required), "Missing Screen skill guidance: \(required)")
         }
-        #expect(!skill.contains("screen:r"))
+        for forbidden in ["screen:r", "--include-offscreen", "--extract-document", "--view"] {
+            #expect(!skill.contains(forbidden), "Found removed Screen token in SKILL.md: \(forbidden)")
+        }
+    }
+
+    @Test("CLI recipe drift: every cobble command snippet in skills/screen/SKILL.md parses cleanly")
+    func skillRecipesParseCleanly() throws {
+        let skill = try contents("skills/screen/SKILL.md")
+        let recipes = Self.extractCobbleRecipes(from: skill)
+        #expect(!recipes.isEmpty, "Expected at least one cobble command recipe in skills/screen/SKILL.md")
+        for recipe in recipes {
+            let tokens = Self.shellTokens(recipe)
+            guard tokens.first == "cobble" else { continue }
+            let arguments = Array(tokens.dropFirst())
+            #expect(throws: Never.self, "Failed to parse SKILL.md recipe: `\(recipe)`") {
+                _ = try Cobble.parseAsRoot(arguments)
+            }
+        }
     }
 
     @Test("S-09 repository documentation and ADR changelogs include the Screen domain")
@@ -39,6 +57,35 @@ struct ScreenShippedSkillAndDocsAcceptanceTests {
         let text = try contents("Sources/CobbleScreen/ScreenVideoBackend.swift")
         #expect(text.range(of: #"\.captureMicrophone\s*=\s*false\b"#, options: .regularExpression) != nil)
         #expect(text.range(of: #"\.captureMicrophone\s*=\s*true\b"#, options: .regularExpression) == nil)
+    }
+
+    private static func extractCobbleRecipes(from markdown: String) -> [String] {
+        var recipes: [String] = []
+        var inShellFence = false
+        for rawLine in markdown.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") {
+                inShellFence = !inShellFence && (line == "```sh" || line == "```bash" || line == "```shell")
+                continue
+            }
+            if inShellFence, line.hasPrefix("cobble ") {
+                recipes.append(line)
+                continue
+            }
+            // Also check inline code spans that contain concrete `cobble ...` commands (excluding `<verb>` templates).
+            let segments = line.split(separator: "`", omittingEmptySubsequences: false)
+            for index in stride(from: 1, to: segments.count, by: 2) {
+                let span = String(segments[index]).trimmingCharacters(in: .whitespaces)
+                if span.hasPrefix("cobble "), !span.contains("<"), !span.contains("[") {
+                    recipes.append(span)
+                }
+            }
+        }
+        return recipes
+    }
+
+    private static func shellTokens(_ command: String) -> [String] {
+        command.split(whereSeparator: \.isWhitespace).map(String.init)
     }
 
     private func contents(_ relative: String) throws -> String {

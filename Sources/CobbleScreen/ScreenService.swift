@@ -4,63 +4,137 @@ import SmithCore
 import SmithVision
 
 public struct ScreenService: Sendable {
+    public static let maxMultiCaptureWindows = 20
+
     let backend: any ScreenBackend
     private let visionExtractor: any DocumentVisionExtractor
     let homeDirectoryURL: URL
+    let temporaryDirectoryURL: URL
 
     public init(
         backend: any ScreenBackend = LiveScreenBackend(),
         visionExtractor: any DocumentVisionExtractor = LiveDocumentVisionExtractor(),
-        homeDirectoryURL: URL = SmithPaths.homeDirectoryURL()
+        homeDirectoryURL: URL = SmithPaths.homeDirectoryURL(),
+        temporaryDirectoryURL: URL = FileManager.default.temporaryDirectory
     ) {
         self.backend = backend
         self.visionExtractor = visionExtractor
         self.homeDirectoryURL = homeDirectoryURL
+        self.temporaryDirectoryURL = temporaryDirectoryURL
     }
 
     public func listWindows(
-        appFilter: String?, includeOffscreen: Bool, limit: Int, view: OutputView,
-        config: CobbleScreenConfig
+        appFilter: String?, onScreenOnly: Bool, limit: Int, config: CobbleScreenConfig
     ) async throws -> SmithPage<EmptyOutcomeExtras, ScreenWindowInfo> {
         try ScreenOptionValidation.validateLimit(limit)
         guard backend.preflightAccess() else { throw ScreenErrorTranslator.consentRequired }
-        let listed = try await backend.listWindows(onScreenOnly: !includeOffscreen)
+        let listed = try await backend.listWindows(onScreenOnly: onScreenOnly)
         let windows = ScreenAccessPolicy.filterWindows(listed, config: config)
         let matches = windows.lazy.filter { window in
-            guard includeOffscreen || window.onScreen else { return false }
+            guard !onScreenOnly || window.onScreen else { return false }
             guard let appFilter else { return true }
             return window.bundleId?.caseInsensitiveCompare(appFilter) == .orderedSame
                 || window.appName.range(of: appFilter, options: .caseInsensitive) != nil
         }
-        return SmithPage(results: matches.prefix(limit).map { $0.projected(view) })
+        return SmithPage(results: Array(matches.prefix(limit)))
+    }
+
+    public func captureWindows(
+        target: ScreenTargetQuery, outPath: String?, format: ScreenImageFormat, options: ScreenCaptureRenderOptions,
+        extractDocument: Bool = true, wrapUntrusted: Bool = false, overwrite: Bool = false,
+        config: CobbleScreenConfig
+    ) async throws -> SmithPage<EmptyOutcomeExtras, ScreenCaptureReceipt> {
+        try ScreenOptionValidation.validateCapture(target: target, out: outPath, format: format, options: options,
+                                                   extract: extractDocument, wrap: wrapUntrusted)
+        let (targets, totalMatches) = try await ScreenAccessPolicy.permittedCaptureTargets(
+            query: target, maxTargets: Self.maxMultiCaptureWindows, backend: backend, config: config
+        )
+        let destination = try resolveCaptureDestination(outPath: outPath, targetCount: targets.count,
+                                                        totalMatches: totalMatches)
+        var receipts: [ScreenCaptureReceipt] = []
+        receipts.reserveCapacity(targets.count)
+        for resolved in targets {
+            let receipt = try await captureOne(
+                target: resolved, destination: destination, format: format, options: options,
+                extractDocument: extractDocument, wrapUntrusted: wrapUntrusted, overwrite: overwrite
+            )
+            receipts.append(receipt)
+        }
+        let warnings = totalMatches > Self.maxMultiCaptureWindows
+            ? ["Captured first \(Self.maxMultiCaptureWindows) of \(totalMatches) matching windows; "
+                + "narrow with --title or a window ID."]
+            : []
+        return SmithPage(outcome: SmithOutcome(warnings: warnings), results: receipts)
+    }
+
+    private enum CaptureDestination {
+        case file(URL)
+        case directory(URL)
+    }
+
+    private func resolveCaptureDestination(
+        outPath: String?, targetCount: Int, totalMatches: Int
+    ) throws -> CaptureDestination {
+        guard let outPath else {
+            let directory = try ScreenOutputPaths.defaultDirectory(
+                temporaryDirectoryURL: temporaryDirectoryURL, homeDirectoryURL: homeDirectoryURL
+            )
+            return .directory(directory)
+        }
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: outPath, isDirectory: &isDirectory), isDirectory.boolValue {
+            let directory = try SmithPathSafety.validatedOutputDirectory(
+                outPath, context: .init(homeDirectories: [homeDirectoryURL])
+            )
+            return .directory(directory)
+        }
+        if outPath.hasSuffix("/") {
+            throw ScreenOptionValidation.usage("--out directory does not exist.")
+        }
+        if targetCount > 1 {
+            throw ScreenOptionValidation.usage(
+                "Matched \(totalMatches) windows; omit --out, pass an existing directory, "
+                    + "or narrow with --title or a window ID."
+            )
+        }
+        let file = try SmithPathSafety.validatedOutputFile(outPath, context: .init(homeDirectories: [homeDirectoryURL]))
+        return .file(file)
     }
 
     // swiftlint:disable:next function_parameter_count
-    public func captureWindow(
-        windowId: UInt32, outPath: String, format: ScreenImageFormat, options: ScreenCaptureRenderOptions,
-        extractDocument: Bool, wrapUntrusted: Bool, overwrite: Bool,
-        config: CobbleScreenConfig
-    ) async throws -> SmithPage<EmptyOutcomeExtras, ScreenCaptureReceipt> {
-        try ScreenOptionValidation.validateCapture(windowId: windowId, out: outPath, format: format, options: options,
-                                                   extract: extractDocument, wrap: wrapUntrusted)
-        let target = try await ScreenAccessPolicy.permittedTarget(windowId: windowId, backend: backend, config: config)
+    private func captureOne(
+        target: ScreenTarget, destination: CaptureDestination, format: ScreenImageFormat,
+        options: ScreenCaptureRenderOptions, extractDocument: Bool, wrapUntrusted: Bool, overwrite: Bool
+    ) async throws -> ScreenCaptureReceipt {
         let window = target.info
         if let crop = options.crop,
            crop.x + crop.width > window.frame.width || crop.y + crop.height > window.frame.height {
             throw ScreenOptionValidation.usage("--crop extends beyond the window.")
         }
-        let url = try SmithPathSafety.validatedOutputFile(outPath, context: .init(homeDirectories: [homeDirectoryURL]))
+        let url: URL
+        switch destination {
+        case .file(let fileURL):
+            url = fileURL
+        case .directory(let directoryURL):
+            let filename = ScreenOutputPaths.windowFilename(
+                appName: window.appName, windowId: window.windowId, extension: format.fileExtension
+            )
+            url = try SmithPathSafety.validatedOutputFile(
+                directoryURL.appendingPathComponent(filename).path,
+                context: .init(homeDirectories: [homeDirectoryURL])
+            )
+        }
         let screenshot = try await target.capture(options)
         let image = try ScreenImageEncoder.capped(screenshot, maxDimension: options.maxDimension)
         let document = extractDocument ? try await extract(image, wrap: wrapUntrusted) : nil
         let data = try ScreenImageEncoder.encode(image, format: format)
         try Task.checkCancellation()
         try SmithPublishedFile.writeData(data, to: url, overwrite: overwrite)
-        return SmithPage(results: [ScreenCaptureReceipt(
-            path: url.path, format: format, widthPx: image.width, heightPx: image.height, bytes: data.count,
-            windowId: windowId, appName: window.appName, bundleId: window.bundleId,
+        return ScreenCaptureReceipt(
+            path: url.path, format: format, dimensions: "\(image.width)x\(image.height)", bytes: data.count,
+            windowId: window.windowId, appName: window.appName, bundleId: window.bundleId,
             extractedDocument: document.map(ScreenDocumentFields.init)
-        )])
+        )
     }
 
     private func extract(_ image: CGImage, wrap: Bool) async throws -> SmithRecognizedDocument {
@@ -73,14 +147,6 @@ public struct ScreenService: Sendable {
             throw SmithError(code: "vision_extraction_failed", message: "Vision could not extract the window document.",
                              exitCode: .runtimeOrUncertainFailure, retrySafe: true)
         }
-    }
-}
-
-private extension ScreenWindowInfo {
-    func projected(_ view: OutputView) -> Self {
-        guard view == .summary else { return self }
-        return Self(windowId: windowId, appName: appName, bundleId: bundleId, pid: pid, title: title,
-                    frame: frame, onScreen: onScreen, windowLayer: nil, active: nil)
     }
 }
 
