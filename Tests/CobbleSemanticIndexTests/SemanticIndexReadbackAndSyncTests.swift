@@ -412,6 +412,41 @@ extension SemanticIndexReadbackAndSyncTests {
 }
 
 private enum EmbeddingFailure: Error { case interrupted }
+
+extension SemanticIndexReadbackAndSyncTests {
+    @Test("Memo sync requests hidden --segments and indexes timed spans beyond the 32k text cap")
+    func memoSyncIndexesTimedSegmentsViaHiddenFlag() async throws {
+        try await Self.withIndex { url in
+            let chunkA = String(repeating: "alpha ", count: 4_000)
+            let chunkB = String(repeating: "beta ", count: 4_000)
+            let source = SearchHostSources { args in
+                if args == ["memos", "get", "memo-timed", "--segments"] {
+                    return try Self.page([.object([
+                        "id": .string("memo-timed"),
+                        "transcript": .string(chunkA + " " + chunkB),
+                        "segments": .array([
+                            .object(["start": .double(0), "end": .double(120), "text": .string(chunkA)]),
+                            .object(["start": .double(125), "end": .double(240), "text": .string(chunkB)])
+                        ])
+                    ])])
+                }
+                return try Self.page([.object([
+                    "id": .string("memo-timed"), "date": .string(Self.date(Self.stamp)),
+                    "title": .string("Long Talk"), "local": .bool(true), "hasTranscript": .bool(true)
+                ])])
+            }
+            try await Self.sync(source, domain: .memos, at: url)
+            let spans = try SmithSQLiteDatabase.withSnapshot(at: url.path) { connection in
+                try connection.query("SELECT span_start, span_end FROM index_items ORDER BY span_start") {
+                    [$0.int64(at: 0), $0.int64(at: 1)]
+                }
+            }
+            #expect(spans.count >= 2)
+            #expect(spans.first?.first == Self.stamp)
+            #expect(spans.last?.last == Self.stamp + 240)
+        }
+    }
+}
 private enum TextReadFailure: Error { case interrupted }
 
 private actor SecondEmbeddingBatchFails {
@@ -450,7 +485,7 @@ private actor TextSource {
     func send(_ args: [String]) async throws -> PermissionHostOneShotResult {
         let reply = SemanticIndexReadbackAndSyncTests.page
         let title = "Untitled Recording"
-        if args.prefix(2).elementsEqual(["memos", "get"]), textAvailable {
+        if args.prefix(2).elementsEqual(["memos", "get"]), args.contains("--segments"), textAvailable {
             fullTextReads += 1
             if readInterrupted { throw TextReadFailure.interrupted }
             return try reply([.object(["transcript": .string(sameText ? title : "The key is at reception")])])

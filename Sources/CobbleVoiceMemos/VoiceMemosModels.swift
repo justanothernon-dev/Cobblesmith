@@ -104,6 +104,17 @@ public struct VoiceMemoSummary: Codable, Sendable, Equatable {
     }
 }
 
+/// Embedded Apple Voice Memos transcript text and timed segments read from TSRP.
+public struct VoiceMemoEmbeddedTranscript: Sendable, Equatable {
+    public let text: String
+    public let segments: [TranscriptSegment]
+
+    public init(text: String, segments: [TranscriptSegment] = []) {
+        self.text = text
+        self.segments = segments
+    }
+}
+
 /// Recording metadata and optional inline Apple embedded transcript returned by `cobble memos get`.
 public struct VoiceMemoDetail: Codable, Sendable, Equatable {
     public let id: String
@@ -115,6 +126,7 @@ public struct VoiceMemoDetail: Codable, Sendable, Equatable {
     public let local: Bool
     public let hasTranscript: Bool?
     public let transcript: String?
+    public let segments: [TranscriptSegment]?
 
     public init(
         id: String,
@@ -125,7 +137,8 @@ public struct VoiceMemoDetail: Codable, Sendable, Equatable {
         deleted: Bool = false,
         local: Bool,
         hasTranscript: Bool? = nil,
-        transcript: String? = nil
+        transcript: String? = nil,
+        segments: [TranscriptSegment]? = nil
     ) {
         self.id = id
         self.title = title
@@ -136,6 +149,7 @@ public struct VoiceMemoDetail: Codable, Sendable, Equatable {
         self.local = local
         self.hasTranscript = hasTranscript
         self.transcript = (transcript?.isEmpty == false) ? transcript : nil
+        self.segments = (segments?.isEmpty == false) ? segments : nil
     }
 }
 

@@ -77,6 +77,37 @@ struct VoiceMemosUnitTests {
         #expect(result.local == true)
         #expect(result.hasTranscript == true)
         #expect(result.transcript == "Field notes")
+        #expect(result.segments == nil)
+
+        let withSegments = try await service.get(id: fixture.activeUUID, includeSegments: true)
+        #expect(withSegments.segments == [TranscriptSegment(start: 0.25, end: 1.5, text: "Field notes")])
+    }
+
+    @Test func defaultExportValidatesBeforeCreatingDirAndNeverDeletesExistingDirectory() async throws {
+        let fixture = try MemoLibraryFixture()
+        let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore(root: fixture.root))
+
+        // Protected temporaryRoot must fail before creating cobble-memos/.
+        let protectedRoot = fixture.root.appendingPathComponent("protected-tmp", isDirectory: true)
+        let protectedError = await #expect(throws: SmithError.self) {
+            try await service.exportAudio(for: "42", to: nil, temporaryRoot: protectedRoot)
+        }
+        #expect(protectedError?.code == "overwrite_refused")
+        #expect(!FileManager.default.fileExists(atPath: protectedRoot.path))
+
+        // Pre-existing directory at default export path must never be removed.
+        let tempRoot = fixture.output.appendingPathComponent("default-tmp", isDirectory: true)
+        let memosDir = tempRoot.appendingPathComponent("cobble-memos", isDirectory: true)
+        let collisionDir = memosDir.appendingPathComponent("42-Café-Notes.qta", isDirectory: true)
+        let sentinel = collisionDir.appendingPathComponent("keep.txt")
+        try FileManager.default.createDirectory(at: collisionDir, withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: sentinel)
+
+        let receipt = try await service.exportAudio(for: "42", to: nil, temporaryRoot: tempRoot)
+        #expect(FileManager.default.fileExists(atPath: sentinel.path))
+        #expect(receipt.path != collisionDir.path)
+        #expect(receipt.path.hasPrefix(memosDir.appendingPathComponent("42-Café-Notes-").path))
+        #expect(FileManager.default.fileExists(atPath: receipt.path))
     }
 
     @Test func exportsIntoDirectoryAndProtectsLibrary() async throws {

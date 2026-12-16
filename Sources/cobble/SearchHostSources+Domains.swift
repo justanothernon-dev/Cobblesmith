@@ -106,12 +106,22 @@ extension SearchHostSources {
     private func memoSlices(_ memo: JSONValue, id: String, updatedAt: Int64) async throws -> [SemanticSourceDocument] {
         let title = memo["title"]?.text
         if memo["hasTranscript"] == .bool(true),
-           let detail = (try? await run(["memos", "get", id]).results.first),
-           let text = detail["transcript"]?.text, !text.isEmpty {
-            return SemanticDocumentChunker.chunkTextRecord(
-                domain: .memos, sourceID: id, updatedAt: updatedAt, title: title, body: text,
-                maxTotalChars: SemanticDocumentChunker.defaultMaxTranscriptChars
-            )
+           let detail = (try? await run(["memos", "get", id, "--segments"]).results.first) {
+            let timed = Self.timedSegments(from: detail)
+            let fullText = detail["transcript"]?.text
+            let timedChars = timed.reduce(0) { $0 + $1.text.filter { !$0.isWhitespace }.count }
+            let fullChars = (fullText ?? "").filter { !$0.isWhitespace }.count
+            if !timed.isEmpty, timedChars >= fullChars {
+                return SemanticDocumentChunker.chunkTimedSegments(
+                    sourceID: id, updatedAt: updatedAt, title: title, baseEpoch: updatedAt, segments: timed
+                )
+            }
+            if let text = fullText, !text.isEmpty {
+                return SemanticDocumentChunker.chunkTextRecord(
+                    domain: .memos, sourceID: id, updatedAt: updatedAt, title: title, body: text,
+                    maxTotalChars: SemanticDocumentChunker.defaultMaxTranscriptChars
+                )
+            }
         }
         if memo["local"] != .bool(false), let segments = await transcribeMemoInMemory(id: id, title: title) {
             if !segments.timed.isEmpty {

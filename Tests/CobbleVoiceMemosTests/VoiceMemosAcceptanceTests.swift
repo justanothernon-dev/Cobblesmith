@@ -219,6 +219,12 @@ struct VoiceMemosAcceptanceTests {
         #expect(!helpRun.stdout.contains("--json"))
         #expect(!helpRun.stdout.contains("--human"))
 
+        let getHelp = try await AudioFixtureBuilder.runProcess(
+            executable: binaryURL, arguments: ["memos", "get", "--help"]
+        )
+        #expect(getHelp.exitCode == 0)
+        #expect(!getHelp.stdout.contains("--segments"))
+
         let tempDir = try AudioFixtureBuilder.makeTempDirectory(prefix: "cobble-memos-cli")
         defer { try? FileManager.default.removeItem(at: tempDir) }
 

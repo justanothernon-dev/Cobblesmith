@@ -6,14 +6,21 @@ import SmithMLContract
 /// Deterministic fixture `VoiceMemosStore` for testing Voice Memos workflows without Full Disk Access.
 package final class FixtureVoiceMemosStore: VoiceMemosStore, @unchecked Sendable {
     private let records: [VoiceMemoRecord]
-    private let transcripts: [String: String]
+    private let transcripts: [String: VoiceMemoEmbeddedTranscript]
 
     package init(
         records: [VoiceMemoRecord],
-        transcripts: [String: String] = [:]
+        transcripts: [String: String] = [:],
+        transcriptSegments: [String: [TranscriptSegment]] = [:]
     ) {
         self.records = records
-        self.transcripts = transcripts
+        self.transcripts = transcripts.mapValues { text in
+            VoiceMemoEmbeddedTranscript(text: text)
+        }.merging(transcriptSegments.mapValues { segments in
+            VoiceMemoEmbeddedTranscript(text: segments.map(\.text).joined(separator: " "), segments: segments)
+        }) { existing, timed in
+            VoiceMemoEmbeddedTranscript(text: existing.text, segments: timed.segments)
+        }
     }
 
     package func listRecordings(filter: VoiceMemoListFilter) async throws -> [VoiceMemoRecord] {
@@ -53,7 +60,7 @@ package final class FixtureVoiceMemosStore: VoiceMemosStore, @unchecked Sendable
         )
     }
 
-    package func embeddedTranscript(for id: String) async throws -> String? {
+    package func embeddedTranscript(for id: String) async throws -> VoiceMemoEmbeddedTranscript? {
         let record = try await recording(matchingID: id)
         guard record.isLocal else {
             throw SmithError(

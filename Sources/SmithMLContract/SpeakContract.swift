@@ -150,7 +150,7 @@ public struct SpeakContractOptions: ParsableArguments {
             resolvedFormat = format ?? inferred
         } else {
             resolvedFormat = format ?? .wav
-            outputURL = try SpeakOutput.defaultOutputURL(format: resolvedFormat)
+            outputURL = SpeakOutput.defaultOutputURL(format: resolvedFormat)
         }
         return SpeakRequest(
             text: spoken, model: .standard, voice: voice, temperature: temperature,
@@ -176,24 +176,13 @@ public struct SpeakContractOptions: ParsableArguments {
 
 /// Writes a spoken reply to its `--out` file and describes what was written.
 public enum SpeakOutput {
-    /// Creates `$TMPDIR/cobble-speak` with `0700` permissions if needed and returns a timestamped output path.
+    /// Returns a timestamped output path under `$TMPDIR/cobble-speak` without creating the directory.
     public static func defaultOutputURL(
         format: SpeechAudioContainerFormat,
         temporaryRoot: URL = FileManager.default.temporaryDirectory,
         now: Date = Date()
-    ) throws -> URL {
+    ) -> URL {
         let directory = temporaryRoot.appendingPathComponent("cobble-speak", isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(
-                at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
-            )
-        } catch {
-            throw SmithError(
-                code: "speak_write_failed",
-                message: "Could not create \(directory.path): \(error.localizedDescription)",
-                exitCode: .runtimeOrUncertainFailure
-            )
-        }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
@@ -225,9 +214,12 @@ public enum SpeakOutput {
     ) throws -> SpeakReceipt {
         let url = request.outputURL
         try checkDestination(url)
+        let parent = url.deletingLastPathComponent()
+        let isDefaultTempDir = parent.lastPathComponent == "cobble-speak"
         do {
             try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+                at: parent, withIntermediateDirectories: true,
+                attributes: isDefaultTempDir ? [.posixPermissions: 0o700] : nil
             )
             try audio.write(to: url, options: .atomic)
         } catch {

@@ -48,6 +48,7 @@ struct CLIContractTranscriptionAcceptanceTests {
         let silentRoot = try #require(try JSONSerialization.jsonObject(with: silentRendered.stdout) as? [String: Any])
         let silentItem = try #require((silentRoot["results"] as? [[String: Any]])?.first)
         #expect(silentItem["transcript"] == nil)
+        #expect(silentItem["hasTranscript"] as? Bool == false)
         #expect(silentItem["segments"] == nil)
         #expect(silentItem["characters"] == nil)
         #expect(silentItem["source"] == nil)

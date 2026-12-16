@@ -21,16 +21,18 @@ public struct VoiceMemosService: Sendable {
         }
     }
 
-    public func get(id: String) async throws -> VoiceMemoDetail {
+    public func get(id: String, includeSegments: Bool = false) async throws -> VoiceMemoDetail {
         let record = try await store.recording(matchingID: id)
-        let embeddedText: String?
-        if record.isLocal {
-            let raw = try await store.embeddedTranscript(for: record.id)
-            embeddedText = (raw?.isEmpty == false) ? raw : nil
+        let embedded = record.isLocal ? try await store.embeddedTranscript(for: record.id) : nil
+        let nonEmptyText = (embedded?.text.isEmpty == false) ? embedded?.text : nil
+        let hasTranscript: Bool?
+        if nonEmptyText != nil {
+            hasTranscript = true
+        } else if record.isLocal && (embedded != nil || record.hasEmbeddedTranscript == true) {
+            hasTranscript = false
         } else {
-            embeddedText = nil
+            hasTranscript = record.hasEmbeddedTranscript
         }
-        let hasTranscript: Bool? = embeddedText != nil ? true : record.hasEmbeddedTranscript
         return VoiceMemoDetail(
             id: record.id,
             title: record.title,
@@ -40,7 +42,8 @@ public struct VoiceMemosService: Sendable {
             deleted: record.isDeleted,
             local: record.isLocal,
             hasTranscript: hasTranscript,
-            transcript: embeddedText
+            transcript: nonEmptyText,
+            segments: (includeSegments && nonEmptyText != nil) ? embedded?.segments : nil
         )
     }
 
@@ -55,13 +58,13 @@ public struct VoiceMemosService: Sendable {
             throw Self.iCloudOnly(id: id)
         }
 
-        let files = FileManager.default
         let isDefaultTemp = destinationURL == nil
-        let destination = try Self.resolveExportDestination(
+        let destination = Self.resolveExportDestination(
             destinationURL, record: record, source: source, temporaryRoot: temporaryRoot
         )
         let parent = destination.deletingLastPathComponent()
         let protectedRoots = store.recordingsDirectory.map { [$0] } ?? []
+        try TranscriptExporter.ensureSafeWriteDestination(parent, protectedRoots: protectedRoots)
         try TranscriptExporter.ensureSafeWriteDestination(destination, protectedRoots: protectedRoots)
         guard destination.standardizedFileURL.resolvingSymlinksInPath().path != source.path,
               !isInRecordingsDirectory(parent) else {
@@ -78,9 +81,9 @@ public struct VoiceMemosService: Sendable {
 
     private static func resolveExportDestination(
         _ destinationURL: URL?, record: VoiceMemoRecord, source: URL, temporaryRoot: URL
-    ) throws -> URL {
+    ) -> URL {
         guard let destinationURL else {
-            return try defaultExportURL(for: record, source: source, temporaryRoot: temporaryRoot)
+            return defaultExportURL(for: record, source: source, temporaryRoot: temporaryRoot)
         }
         let requested = destinationURL.standardizedFileURL
         var isDirectory: ObjCBool = false
@@ -92,16 +95,10 @@ public struct VoiceMemosService: Sendable {
         let files = FileManager.default
         let parent = destination.deletingLastPathComponent()
         do {
-            if isDefaultTemp {
-                try files.createDirectory(
-                    at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
-                )
-                if files.fileExists(atPath: destination.path) {
-                    try files.removeItem(at: destination)
-                }
-            } else {
-                try files.createDirectory(at: parent, withIntermediateDirectories: true)
-            }
+            try files.createDirectory(
+                at: parent, withIntermediateDirectories: true,
+                attributes: isDefaultTemp ? [.posixPermissions: 0o700] : nil
+            )
             try files.copyItem(at: source, to: destination)
         } catch CocoaError.fileWriteFileExists {
             throw overwriteRefused(at: destination)
@@ -120,22 +117,14 @@ public struct VoiceMemosService: Sendable {
         for record: VoiceMemoRecord,
         source: URL,
         temporaryRoot: URL = FileManager.default.temporaryDirectory
-    ) throws -> URL {
+    ) -> URL {
         let directory = temporaryRoot.appendingPathComponent("cobble-memos", isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(
-                at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
-            )
-        } catch {
-            throw SmithError(
-                code: "export_failed",
-                message: "Could not create \(directory.path): \(error.localizedDescription)",
-                exitCode: .runtimeOrUncertainFailure
-            )
-        }
         let ext = source.pathExtension.isEmpty ? "m4a" : source.pathExtension
         let stem = Self.sanitizedTitle(record.title)
-        return directory.appendingPathComponent("\(record.id)-\(stem).\(ext)").standardizedFileURL
+        let preferred = directory.appendingPathComponent("\(record.id)-\(stem).\(ext)").standardizedFileURL
+        guard FileManager.default.fileExists(atPath: preferred.path) else { return preferred }
+        let suffix = UUID().uuidString.prefix(8).lowercased()
+        return directory.appendingPathComponent("\(record.id)-\(stem)-\(suffix).\(ext)").standardizedFileURL
     }
 
     static func sanitizedTitle(_ title: String) -> String {

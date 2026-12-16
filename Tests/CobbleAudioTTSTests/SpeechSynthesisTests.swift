@@ -136,8 +136,8 @@ struct SpeechSynthesisTests {
         #expect { try blank.request(resolvePath: resolve) } throws: { ($0 as? SmithError)?.code == "empty_input" }
     }
 
-    @Test("Omitting --out defaults to $TMPDIR/cobble-speak/speech-<timestamp>.<wav|caf> with 0700 dir")
-    func speakOmittingOutUsesDefaultTempPath() throws {
+    @Test("Omitting --out uses $TMPDIR/cobble-speak without creating dir before validation or write")
+    func speakOmittingOutDefersDirectoryCreationUntilWrite() throws {
         let directory = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let resolve: (String) -> String = { SmithPaths.resolvePath($0, relativeTo: directory.path) }
@@ -148,9 +148,27 @@ struct SpeechSynthesisTests {
         #expect(noOutRequest.outputURL.deletingLastPathComponent().lastPathComponent == "cobble-speak")
         #expect(noOutRequest.outputURL.lastPathComponent.hasPrefix("speech-"))
         #expect(noOutRequest.outputURL.pathExtension == "caf")
-        let speakPerms = try FileManager.default.attributesOfItem(
-            atPath: noOutRequest.outputURL.deletingLastPathComponent().path
-        )[.posixPermissions] as? Int
+
+        // Pure defaultOutputURL must not create cobble-speak/ on disk.
+        let isolatedRoot = directory.appendingPathComponent("fresh-tmp", isDirectory: true)
+        let deferredURL = SpeakOutput.defaultOutputURL(format: .wav, temporaryRoot: isolatedRoot)
+        let speakDir = isolatedRoot.appendingPathComponent("cobble-speak", isDirectory: true)
+        #expect(!FileManager.default.fileExists(atPath: speakDir.path))
+
+        // Protected TMPDIR fails checkDestination without creating cobble-speak/.
+        let protectedRoot = SmithPaths.homeDirectoryURL()
+            .appendingPathComponent("Library/Group Containers/group.example.invented", isDirectory: true)
+        let protectedURL = SpeakOutput.defaultOutputURL(format: .wav, temporaryRoot: protectedRoot)
+        #expect { try SpeakOutput.checkDestination(protectedURL) } throws: { error in
+            (error as? SmithError)?.code == "overwrite_refused"
+        }
+        #expect(!FileManager.default.fileExists(atPath: protectedURL.deletingLastPathComponent().path))
+
+        // Writing audio creates cobble-speak/ with 0700 permissions.
+        let pcm = SynthesizedPCM(samples: [Float](repeating: 0.1, count: 2_400), sampleRate: 24_000)
+        let wav = try AudioFormatEncoder.encode(pcm, format: "wav")
+        _ = try SpeakOutput.write(wav.data, for: SpeakRequest(text: "hi", outputURL: deferredURL))
+        let speakPerms = try FileManager.default.attributesOfItem(atPath: speakDir.path)[.posixPermissions] as? Int
         #expect(speakPerms == 0o700)
     }
 

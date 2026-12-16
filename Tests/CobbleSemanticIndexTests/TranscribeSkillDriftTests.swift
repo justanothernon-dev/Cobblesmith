@@ -21,7 +21,11 @@ struct TranscribeSkillDriftTests {
         for snippet in snippets {
             let tokens = Self.shellTokens(snippet)
             let args = Array(tokens.dropFirst())
-            _ = try Cobble.parseAsRoot(args)
+            do {
+                _ = try Cobble.parseAsRoot(args)
+            } catch {
+                Issue.record("Failed to parse recipe '\(snippet)': \(error)")
+            }
         }
     }
 
@@ -63,8 +67,9 @@ struct TranscribeSkillDriftTests {
 
     private static func isTargetRecipe(_ snippet: String) -> Bool {
         let tokens = shellTokens(snippet)
-        guard tokens.count >= 3, tokens[0] == "cobble" else { return false }
+        guard tokens.count >= 2, tokens[0] == "cobble" else { return false }
         guard ["memos", "transcribe", "speak"].contains(tokens[1]) else { return false }
+        if tokens.count == 2 && tokens[1] != "memos" { return false }
         return !tokens.contains("--help") && !tokens.contains("-h")
     }
 

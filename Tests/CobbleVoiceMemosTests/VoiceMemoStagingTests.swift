@@ -140,7 +140,7 @@ private struct StagingStubVoiceMemosStore: VoiceMemosStore {
         throw SmithError(code: "not_found", message: "No Voice Memo \(id).", exitCode: .notFound)
     }
 
-    func embeddedTranscript(for id: String) async throws -> String? {
+    func embeddedTranscript(for id: String) async throws -> VoiceMemoEmbeddedTranscript? {
         _ = try await recording(matchingID: id)
         return nil
     }

@@ -86,6 +86,9 @@ struct Memos: ParsableCommand {
         @Argument(help: "Recording ID or UUID.")
         var id: String
 
+        @Flag(help: .hidden)
+        var segments = false
+
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .host(domain: CobbleMemosDomain.descriptor, rendered) }
 
@@ -95,7 +98,7 @@ struct Memos: ParsableCommand {
             host: WarmHostInvocation?
         ) async throws -> PermissionHostOneShotResult {
             let service = VoiceMemosService(store: LiveTSRPVoiceMemosStore())
-            let memo = try await service.get(id: id)
+            let memo = try await service.get(id: id, includeSegments: segments)
             return try renderPage(SmithPage(results: [memo]))
         }
     }
