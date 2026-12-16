@@ -14,7 +14,7 @@ struct ScreenSlice2VideoTests {
         let video = FixtureVideo()
         let screen = ScreenService(backend: FixtureBackend(video: video))
         let receipt = try await screen.recordWindow(
-            windowId: 17, outPath: destination.path, options: recordOptions(),
+            target: .windowId(17), outPath: destination.path, options: recordOptions(),
             overwrite: false, config: .default
         )
         let media = try Data(contentsOf: destination)
@@ -34,7 +34,7 @@ struct ScreenSlice2VideoTests {
         let screen = ScreenService(backend: FixtureBackend(video: video))
         await expectError("usage_error", exit: 2) {
             _ = try await screen.recordWindow(
-                windowId: 17, outPath: destination.path, options: recordOptions(duration: 31),
+                target: .windowId(17), outPath: destination.path, options: recordOptions(duration: 31),
                 overwrite: false, config: .default
             )
         }
@@ -50,7 +50,7 @@ struct ScreenSlice2VideoTests {
         let screen = ScreenService(backend: FixtureBackend(video: FixtureVideo(media: Data())))
         await expectError("capture_failed", exit: 5) {
             _ = try await screen.recordWindow(
-                windowId: 17, outPath: destination.path, options: recordOptions(),
+                target: .windowId(17), outPath: destination.path, options: recordOptions(),
                 overwrite: false, config: .default
             )
         }
@@ -66,12 +66,12 @@ struct ScreenSlice2VideoTests {
         let config = CobbleScreenConfig(excludeApps: ["org.example.demo"])
         await expectError("window_not_found", exit: 3) {
             _ = try await ScreenService(backend: FixtureBackend(video: video)).recordWindow(
-                windowId: 17, outPath: destination.path, options: recordOptions(),
+                target: .windowId(17), outPath: destination.path, options: recordOptions(),
                 overwrite: false, config: config
             )
         }
         await expectError("window_not_found", exit: 3) {
-            _ = try await makeService(video).start(windowId: 17, options: makeOptions(), config: config)
+            _ = try await makeService(video).start(target: .windowId(17), options: makeOptions(), config: config)
         }
         #expect(await video.recordDestination == nil)
         #expect(await video.startCount == 0)
@@ -84,12 +84,12 @@ struct ScreenSlice2VideoTests {
         let video = FixtureVideo()
         let backend = FixtureBackend(video: video, onScreen: false)
         let receipt = try await ScreenService(backend: backend).recordWindow(
-            windowId: 17, outPath: directory.appendingPathComponent("fixture.mp4").path, options: recordOptions(),
-            overwrite: false, config: .default
+            target: .windowId(17), outPath: directory.appendingPathComponent("fixture.mp4").path,
+            options: recordOptions(), overwrite: false, config: .default
         )
         #expect(receipt.windowId == 17)
         let service = ScreenWarmService(backend: backend)
-        #expect(try await service.start(windowId: 17, options: makeOptions(), config: .default).windowId == 17)
+        #expect(try await service.start(target: .windowId(17), options: makeOptions(), config: .default).windowId == 17)
         await service.dispose()
     }
 
@@ -99,7 +99,7 @@ struct ScreenSlice2VideoTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let video = FixtureVideo()
         let service = makeService(video)
-        _ = try await service.start(windowId: 17, options: makeOptions(), config: .default)
+        _ = try await service.start(target: .windowId(17), options: makeOptions(), config: .default)
         await expectError("window_not_found", exit: 3) {
             _ = try await service.exportClip(
                 outPath: directory.appendingPathComponent("clip.mp4").path, seconds: 3, sessionId: nil,
@@ -110,20 +110,20 @@ struct ScreenSlice2VideoTests {
         await service.dispose()
     }
 
-    @Test("MCSM-17 a usable recorded duration skips the asset fallback")
+    @Test("MCSM-17 a usable recorded duration skips the asset fallback and rounds to 1 decimal")
     func usableDurationSkipsFallback() async throws {
         let seconds = try await ScreenVideoDuration.resolve(primarySeconds: 2.346) {
             Issue.record("The fallback must not run")
             return 9
         }
-        #expect(seconds == 2.35)
+        #expect(seconds == 2.3)
     }
 
-    @Test("MCSM-17 an unusable recorded duration is read from the file",
+    @Test("MCSM-17 an unusable recorded duration is read from the file and rounded to 1 decimal",
           arguments: [0, -1, Double.nan, Double.infinity])
     func unusableDurationUsesFallback(_ primary: Double) async throws {
         let seconds = try await ScreenVideoDuration.resolve(primarySeconds: primary) { 1.234 }
-        #expect(seconds == 1.23)
+        #expect(seconds == 1.2)
     }
 
     @Test("MCSM-17 an unusable fallback duration fails the capture",
@@ -154,7 +154,7 @@ struct ScreenSlice2VideoTests {
         let actualOptions = recordOptions()
         let task = Task {
             try await screen.recordWindow(
-                windowId: 17, outPath: destination.path, options: actualOptions,
+                target: .windowId(17), outPath: destination.path, options: actualOptions,
                 overwrite: false, config: .default
             )
         }
@@ -170,13 +170,13 @@ struct ScreenSlice2VideoTests {
         #expect(!FileManager.default.fileExists(atPath: destination.path))
     }
 
-    @Test("S-08 exports twice and reports the actual duration of a younger buffer")
+    @Test("S-08 exports twice and reports the 1-decimal duration of a younger buffer")
     func replayKeepsRunningAcrossExports() async throws {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let video = FixtureVideo()
         let service = makeService(video)
-        let started = try await service.start(windowId: 17, options: makeOptions(), config: .default)
+        let started = try await service.start(target: .windowId(17), options: makeOptions(), config: .default)
         let session = try #require(started.sessionId)
         #expect(started.maxClipSeconds == 15)
         for index in 1...2 {
@@ -184,7 +184,7 @@ struct ScreenSlice2VideoTests {
             let receipt = try await service.exportClip(
                 outPath: out.path, seconds: 3, sessionId: session, overwrite: false, config: .default
             )
-            #expect(receipt.durationSeconds == 1.25)
+            #expect(receipt.durationSeconds == 1.3)
             #expect(receipt.sessionId == session)
             #expect(FileManager.default.fileExists(atPath: out.path))
             #expect(service.hasActiveBackgroundWork)
@@ -199,9 +199,9 @@ struct ScreenSlice2VideoTests {
     func duplicateStartDoesNotReplaceBuffer() async throws {
         let video = FixtureVideo()
         let service = makeService(video)
-        let started = try await service.start(windowId: 17, options: makeOptions(), config: .default)
+        let started = try await service.start(target: .windowId(17), options: makeOptions(), config: .default)
         await expectError("buffer_already_active", exit: 5) {
-            _ = try await service.start(windowId: 17, options: makeOptions(), config: .default)
+            _ = try await service.start(target: .windowId(17), options: makeOptions(), config: .default)
         }
         #expect(await video.startCount == 1)
         #expect(await service.status()?.sessionId == started.sessionId)
@@ -216,7 +216,7 @@ struct ScreenSlice2VideoTests {
         let hasActiveWork = try #require(hooks.hasActiveBackgroundWork)
         let dispose = try #require(hooks.onDispose)
         #expect(!hasActiveWork(service))
-        _ = try await service.start(windowId: 17, options: makeOptions(), config: .default)
+        _ = try await service.start(target: .windowId(17), options: makeOptions(), config: .default)
         #expect(hasActiveWork(service))
         try await dispose(service)
         #expect(!hasActiveWork(service))
@@ -263,16 +263,22 @@ struct ScreenSlice2VideoTests {
 private struct FixtureBackend: ScreenBackend {
     let video: FixtureVideo
     var onScreen = true
+    var extraWindow = false
 
     func preflightAccess() -> Bool { true }
 
     func listWindows(onScreenOnly: Bool) async throws -> [ScreenWindowInfo] {
-        onScreenOnly && !onScreen ? [] : [window]
+        let all = extraWindow ? [window, secondWindow] : [window]
+        return onScreenOnly ? all.filter(\.onScreen) : all
     }
 
     func target(windowId: UInt32) async throws -> ScreenTarget {
-        ScreenTarget(
-            info: window,
+        let all = extraWindow ? [window, secondWindow] : [window]
+        guard let matched = all.first(where: { $0.windowId == windowId }) else {
+            throw ScreenErrorTranslator.windowNotFound
+        }
+        return ScreenTarget(
+            info: matched,
             capture: { _ in throw CocoaError(.featureUnsupported) },
             record: { try await video.recordWindow(options: $0, tempURL: $1) },
             startReplay: { _ in await video.startReplaySession() }
@@ -282,8 +288,14 @@ private struct FixtureBackend: ScreenBackend {
     private var window: ScreenWindowInfo {
         ScreenWindowInfo(
             windowId: 17, appName: "Demo", bundleId: "org.example.demo", pid: 900, title: "Example",
-            frame: ScreenRect(x: 0, y: 0, width: 640, height: 360), onScreen: onScreen,
-            windowLayer: 0, active: true
+            frame: ScreenRect(x: 0, y: 0, width: 640, height: 360), onScreen: onScreen
+        )
+    }
+
+    private var secondWindow: ScreenWindowInfo {
+        ScreenWindowInfo(
+            windowId: 18, appName: "Demo", bundleId: "org.example.demo", pid: 900, title: "Secondary",
+            frame: ScreenRect(x: 0, y: 0, width: 640, height: 360), onScreen: onScreen
         )
     }
 }

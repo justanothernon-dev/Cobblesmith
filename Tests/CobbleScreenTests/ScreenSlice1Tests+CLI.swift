@@ -1,3 +1,4 @@
+@testable import cobble
 import Foundation
 import SmithCore
 import SmithTestSupport
@@ -19,18 +20,55 @@ struct ScreenSlice1Tests {
         #expect(error.error.code == "direct_not_allowed")
     }
 
-    @Test("MCSM-16 --view stays valid on screen windows")
-    func windowsKeepsViewFlag() async throws {
+    @Test("Wave 2 CLI rejects removed --view, --include-offscreen, and --extract-document flags")
+    func rejectsRemovedFlags() async throws {
         let binary = try await TestCLI.buildIfMissing()
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
 
-        let result = try await TestCLI.runIsolated(
-            binary, ["screen", "windows", "--view", "full", "--direct"], home: home.path
-        )
-        // Parsing succeeds, so the command reaches the Permission Host requirement.
-        #expect(result.exitCode == 4)
+        let removedCases: [[String]] = [
+            ["screen", "windows", "--view", "full"],
+            ["screen", "windows", "--include-offscreen"],
+            ["screen", "capture", "17", "--extract-document"],
+            ["screen", "capture"],
+            ["screen", "capture", "17", "--app", "Safari"],
+            ["screen", "capture", "--title", "Docs"],
+            ["screen", "capture", "17", "--no-ocr", "--wrap-untrusted"],
+            ["screen", "record", "--duration", "5"],
+            ["screen", "record", "17", "--app", "Safari", "--duration", "5"],
+            ["screen", "buffer", "start"],
+            ["screen", "buffer", "start", "17", "--app", "Safari"]
+        ]
+        for args in removedCases {
+            let result = try await TestCLI.runIsolated(binary, args, home: home.path)
+            #expect(result.exitCode == 2, "Expected exit 2 for `cobble \(args.joined(separator: " "))`")
+        }
+    }
+
+    @Test("Wave 2 CLI parses upgraded windows, capture, record, and buffer commands")
+    func parsesUpgradedSurface() throws {
+        let validCases: [[String]] = [
+            ["screen", "windows"],
+            ["screen", "windows", "--app", "Safari", "--on-screen", "--limit", "20"],
+            ["screen", "capture", "--app", "Safari"],
+            ["screen", "capture", "--app", "Safari", "--title", "Docs", "--wrap-untrusted"],
+            ["screen", "capture", "17", "--no-ocr"],
+            ["screen", "record", "--app", "Safari", "--duration", "5"],
+            ["screen", "record", "17", "--duration", "10", "--out", "/tmp/clip.mp4"],
+            ["screen", "buffer"],
+            ["screen", "buffer", "start", "--app", "Safari"],
+            ["screen", "buffer", "start", "17"],
+            ["screen", "buffer", "export", "--stop"],
+            ["screen", "buffer", "export", "--seconds", "10", "--out", "/tmp/replay.mp4"],
+            ["screen", "buffer", "stop"]
+        ]
+        for args in validCases {
+            let parsed = try Cobble.parseAsRoot(args)
+            #expect(parsed is any CobbleCommand, "Expected CobbleCommand for `cobble \(args.joined(separator: " "))`")
+        }
+        let bareBuffer = try Cobble.parseAsRoot(["screen", "buffer"])
+        #expect(bareBuffer is ScreenBufferStatusCommand)
     }
 
     @Test("S-01 doctor reports passive Screen Recording status")

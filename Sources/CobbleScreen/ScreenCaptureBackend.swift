@@ -68,7 +68,7 @@ enum ScreenNativeWindowLookup {
         return ScreenWindowInfo(windowId: window.windowID, appName: app?.applicationName ?? "",
                                 bundleId: app?.bundleIdentifier, pid: app?.processID ?? 0, title: window.title,
                                 frame: ScreenRect(window.frame), onScreen: window.isOnScreen,
-                                windowLayer: window.windowLayer, active: window.isActive)
+                                windowLayer: window.windowLayer)
     }
 }
 

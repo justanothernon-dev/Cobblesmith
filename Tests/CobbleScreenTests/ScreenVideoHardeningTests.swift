@@ -14,14 +14,14 @@ struct ScreenVideoHardeningTests {
                                             releaseStop: releaseStop.stream)
         let service = ScreenWarmService(backend: HardeningBackend(handle: handle))
         let options = makeOptions()
-        let started = try await service.start(windowId: 21, options: options, config: .default)
+        let started = try await service.start(target: .windowId(21), options: options, config: .default)
         let session = try #require(started.sessionId)
         let stopTask = Task { try await service.stop(sessionId: session) }
         for await _ in stopEntered.stream {}
 
         #expect(service.hasActiveBackgroundWork)
         let busyError = await #expect(throws: SmithError.self) {
-            _ = try await service.start(windowId: 21, options: options, config: .default)
+            _ = try await service.start(target: .windowId(21), options: options, config: .default)
         }
         #expect(busyError?.code == "buffer_already_active")
 
@@ -30,7 +30,7 @@ struct ScreenVideoHardeningTests {
         #expect(receipt.wasRunning)
         #expect(!service.hasActiveBackgroundWork)
 
-        let restarted = try await service.start(windowId: 21, options: options, config: .default)
+        let restarted = try await service.start(target: .windowId(21), options: options, config: .default)
         #expect(restarted.sessionId != nil)
         await service.dispose()
     }
@@ -40,7 +40,7 @@ struct ScreenVideoHardeningTests {
         let terminate = AsyncStream<ScreenReplayTermination>.makeStream()
         let handle = TerminatingReplayHandle(terminations: terminate.stream)
         let service = ScreenWarmService(backend: HardeningBackend(handle: handle))
-        _ = try await service.start(windowId: 21, options: makeOptions(), config: .default)
+        _ = try await service.start(target: .windowId(21), options: makeOptions(), config: .default)
 
         terminate.continuation.yield(.windowClosed)
         terminate.continuation.finish()
@@ -57,7 +57,7 @@ struct ScreenVideoHardeningTests {
     func stopIfMatchingTargetsExactSession() async throws {
         let handle = TerminatingReplayHandle(terminations: AsyncStream { $0.finish() })
         let service = ScreenWarmService(backend: HardeningBackend(handle: handle))
-        let started = try await service.start(windowId: 21, options: makeOptions(), config: .default)
+        let started = try await service.start(target: .windowId(21), options: makeOptions(), config: .default)
         let session = try #require(started.sessionId)
         await service.stopIfMatching("non-matching-session")
         #expect(await service.status()?.sessionId == session)
@@ -143,8 +143,7 @@ private struct HardeningBackend: ScreenBackend {
 
     private var window: ScreenWindowInfo {
         ScreenWindowInfo(windowId: 21, appName: "Demo", bundleId: "org.example.demo", pid: 901, title: "Demo",
-                         frame: ScreenRect(x: 0, y: 0, width: 640, height: 360), onScreen: true,
-                         windowLayer: 0, active: true)
+                         frame: ScreenRect(x: 0, y: 0, width: 640, height: 360), onScreen: true)
     }
 }
 
