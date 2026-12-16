@@ -28,7 +28,7 @@ extension MessagesReadService {
         if let exact = try await engine.lookupConversation(query) {
             return Target(conversation: exact, handles: [])
         }
-        if query.split(separator: ";", maxSplits: 2).count == 3 {
+        if MessagesTargetMatching.isConversationID(query) {
             throw Self.conversationNotFound
         }
         if let titled = try await MessagesTargetMatching.resolveTitle(

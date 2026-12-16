@@ -109,14 +109,14 @@ struct MessagesAdvancedWritesUnitTests {
     func undoSendMissingReadbackIsUncertain() async throws {
         let engine = FixtureMessagesWriteEngine(
             messages: [snapshot("settled")],
-            failingTargets: [target: SmithError(code: "undo_send_unconfirmed", message: "No readback",
+            failingTargets: [target: SmithError(code: "unsend_unconfirmed", message: "No readback",
                                                 exitCode: .runtimeOrUncertainFailure)]
         )
         let (service, _) = fixture(engine: engine)
         let output = try await service.unsend(.init(target: target, messageId: "settled"))
         #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(output.results.first?.status == "uncertain" && output.results.first?.retrySafe == false)
-        #expect(output.results.first?.error?.code == "undo_send_unconfirmed")
+        #expect(output.results.first?.error?.code == "unsend_unconfirmed")
     }
 
     @Test("S-13: a post-dispatch failure (even on item 1) is uncertain, stops dispatch, and leaves the rest not_sent")
@@ -262,25 +262,37 @@ extension MessagesAdvancedWritesUnitTests {
 
     @Test("S-11: reaction proof keys on (part, type, emoji), direction and the latest self row")
     func reactionStorageProof() throws {
+        // Row 7 is a self heart in another Conversation that shares the base Message; it never counts here.
         let database = try FixtureSQLiteChatDB("""
         CREATE TABLE message (ROWID INTEGER PRIMARY KEY, associated_message_guid TEXT,
                               associated_message_type INTEGER, associated_message_emoji TEXT, is_from_me INTEGER);
         INSERT INTO message VALUES (1, 'p:0/G', 2000, NULL, 1), (2, 'p:0/G', 3000, NULL, 1),
             (3, 'p:0/G', 2000, NULL, 0), (4, 'bp:G', 2006, '😂', 1), (5, 'p:1/G', 2001, NULL, 1),
-            (6, 'p:0/G', 2001, NULL, 1);
+            (6, 'p:0/G', 2001, NULL, 1), (7, 'p:0/G', 2000, NULL, 1);
+        CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT);
+        INSERT INTO chat VALUES (1, 'here'), (2, 'elsewhere');
+        CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
+        INSERT INTO chat_message_join VALUES (1, 1), (1, 2), (1, 3), (1, 4), (1, 5), (1, 6), (2, 7);
         """)
         defer { database.remove() }
         let store = database.store
-        let heart = try store.selfReactionState(partId: "G", key: ReactionStorageKey("heart"))
+        func state(_ part: String, _ key: String, newerThan rowId: Int64 = .max) throws -> SelfReactionState {
+            try store.selfReactionState(conversationId: "here", partId: part, key: ReactionStorageKey(key),
+                                        newerThan: rowId)
+        }
+        let heart = try state("G", "heart")
         #expect(heart.maxRowId == 6 && heart.latestIsActive == false)
-        #expect(try store.selfReactionState(partId: "G", key: ReactionStorageKey("😂")).latestIsActive == true)
-        #expect(try store.selfReactionState(partId: "G", key: ReactionStorageKey("laugh")).latestIsActive == nil)
-        #expect(try store.selfReactionState(partId: "G_1", key: ReactionStorageKey("like")).maxRowId == 5)
+        #expect(try state("G", "😂").latestIsActive == true)
+        #expect(try state("G", "laugh").latestIsActive == nil)
+        #expect(try state("G_1", "like").maxRowId == 5)
         // add -> remove -> unrelated add: a later self "like" never proves a "heart" react.
-        let afterHeart = try store.selfReactionState(partId: "G", key: ReactionStorageKey("heart"), newerThan: 2)
+        let afterHeart = try state("G", "heart", newerThan: 2)
         #expect(afterHeart.newerSelfTypes.isEmpty && afterHeart.latestIsActive != true)
-        let removed = try store.selfReactionState(partId: "G", key: ReactionStorageKey("heart"), newerThan: 1)
+        let removed = try state("G", "heart", newerThan: 1)
         #expect(removed.newerSelfTypes == [3000] && removed.latestIsActive == false)
+        let elsewhere = try store.selfReactionState(conversationId: "elsewhere", partId: "G",
+                                                    key: ReactionStorageKey("heart"))
+        #expect(elsewhere.latestIsActive == true && elsewhere.maxRowId == 7)
     }
 
     @Test func originatorFallbackIsScopedAndPreservesMultipartRoot() throws {

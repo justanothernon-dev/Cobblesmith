@@ -56,7 +56,7 @@ final class WatchInbox: @unchecked Sendable {
     static let capacity = 256
     static let overflowCode = "watch_buffer_overflow"
     static let overflowMessage = "This watch fell more than \(capacity) frames behind, so the queued frames were "
-        + "dropped and the watch stopped. Restart it and reconcile with recent --since."
+        + "dropped and the watch stopped. Restart it and reconcile with list --since."
 
     private let lock = NSLock()
     private let overflowItem: @Sendable () -> WatchInboxItem

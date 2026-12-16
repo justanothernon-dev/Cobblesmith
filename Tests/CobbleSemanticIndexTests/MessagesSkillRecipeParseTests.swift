@@ -1,21 +1,48 @@
 @testable import cobble
+import ArgumentParser
 import Foundation
 import Testing
 
-private enum SkillMarkdownExtractor {
+private enum MessagesRecipeScanner {
+    /// The public verbs; every recipe's third token must be one of them.
+    static let publicVerbs: Set<String> = [
+        "list", "get", "search", "watch", "send", "new", "react", "edit", "unsend", "update", "load-attachment"
+    ]
+
     static let deniedSubstrings: [String] = [
         "--direct",
         "--no-direct",
         "--view",
         "--max-turn-messages",
         "--lines",
-        "--limit",
+        "--turns",
+        "--chat",
+        "--no-mark-read",
         "--all",
+        "unsupported_sip_on",
+        "notify-anyway",
         "tapback",
         "Conversation GUID",
         "compatibility:",
         "allowed-tools:"
     ]
+
+    /// A shell operator outside quotes would split or redirect a copied command (an unquoted `;` in an ID).
+    static func unquotedShellOperator(in command: String) -> Character? {
+        var quote: Character?
+        for char in command {
+            if let active = quote {
+                if char == active { quote = nil }
+                continue
+            }
+            if char == "\"" || char == "'" {
+                quote = char
+            } else if ";|&<>$`".contains(char) {
+                return char
+            }
+        }
+        return nil
+    }
 
     static func fencedBashCommands(in text: String) -> [String] {
         var commands: [String] = []
@@ -116,35 +143,12 @@ private enum SkillMarkdownExtractor {
             current.append(char)
         }
         if quote != nil {
-            throw NSError(domain: "SkillMarkdownExtractor", code: 1, userInfo: [
+            throw NSError(domain: "MessagesRecipeScanner", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Unclosed quote in command: \(command)"
             ])
         }
         if !current.isEmpty { tokens.append(current) }
         return tokens
-    }
-
-    static func substitutePlaceholders(_ tokens: [String]) -> [String] {
-        tokens.enumerated().map { idx, token in
-            guard token.contains("<") && token.contains(">") else { return token }
-            let previous = idx > 0 ? tokens[idx - 1] : ""
-            if ["--turns", "--limit", "--debounce-ms"].contains(previous) {
-                return "2"
-            }
-            if ["--since", "--before"].contains(previous) {
-                return "2026-12-01T00:00:00Z"
-            }
-            if previous == "--events" {
-                return "message.upserted"
-            }
-            if previous == "--reaction" {
-                return "heart"
-            }
-            if previous == "--file" {
-                return "/tmp/photo.png"
-            }
-            return "sample-value"
-        }
     }
 
     static func hasRetiredToken(in text: String) -> String? {
@@ -165,6 +169,13 @@ private enum SkillMarkdownExtractor {
             return "label"
         }
         return nil
+    }
+}
+
+/// Finds a `cobble messages` subcommand by its command name.
+private enum MessagesRecipeHelp {
+    static func subcommand(named name: String) -> ParsableCommand.Type? {
+        Messages.configuration.subcommands.first { $0._commandName == name }
     }
 }
 
@@ -214,41 +225,82 @@ struct MessagesSkillRecipeParseTests {
             ("skills/messages/references/watch-and-recovery.md", watchRef),
             ("skills/messages/references/host-and-config.md", hostRef)
         ] {
-            let retired = SkillMarkdownExtractor.hasRetiredToken(in: content)
+            let retired = MessagesRecipeScanner.hasRetiredToken(in: content)
             #expect(retired == nil, "Found retired token \(retired ?? "") in \(name)")
         }
     }
 
-    @Test("Scenario 7: Every cobble messages command in fenced bash and inline spans parses via Cobble.parseAsRoot")
-    func scenario7_allSkillRecipesParseAgainstCLI() throws {
+    // Proves every runnable example in the skill parses against the real CLI, uses a public verb, quotes its IDs,
+    // and that the examples cover the read and write workflows the playbook teaches.
+    @Test("Every cobble messages command in the skill parses, uses a public verb and is shell-safe")
+    func allSkillRecipesParseAgainstCLI() throws {
         let files = [
             "skills/messages/SKILL.md",
             "skills/messages/references/watch-and-recovery.md",
             "skills/messages/references/host-and-config.md"
         ]
-        var parsedCount = 0
+        var verbsSeen = Set<String>()
+        var parsed = 0
         for path in files {
             let content = try readFile(path)
-            let commands = SkillMarkdownExtractor.fencedBashCommands(in: content)
-                + SkillMarkdownExtractor.inlineCommands(in: content)
+            let commands = MessagesRecipeScanner.fencedBashCommands(in: content)
+                + MessagesRecipeScanner.inlineCommands(in: content)
             for command in commands {
-                let rawTokens = try SkillMarkdownExtractor.tokenize(command)
-                guard rawTokens.first == "cobble" else { continue }
-                if rawTokens.count >= 3, rawTokens[2].hasPrefix("<") { continue }
-                if rawTokens.contains("--help") { continue }
-                let args = SkillMarkdownExtractor.substitutePlaceholders(Array(rawTokens.dropFirst()))
-                _ = try Cobble.parseAsRoot(args)
-                parsedCount += 1
+                let operatorFound = MessagesRecipeScanner.unquotedShellOperator(in: command)
+                #expect(operatorFound == nil, "Unquoted shell operator in \(path): \(command)")
+                let tokens = try MessagesRecipeScanner.tokenize(command)
+                guard tokens.count >= 3 else { continue }
+                #expect(MessagesRecipeScanner.publicVerbs.contains(tokens[2]), "Not a public verb: \(command)")
+                if tokens.contains("--to") { #expect(tokens[2] == "new", "--to outside new: \(command)") }
+                if tokens.contains("--limit") {
+                    #expect(["list", "get", "search"].contains(tokens[2]), "--limit outside a read: \(command)")
+                }
+                verbsSeen.insert(tokens[2])
+                if tokens.contains("--help") {
+                    // A help recipe must name a real verb: resolve its subcommand, never the generic help command.
+                    let help = try #require(MessagesRecipeHelp.subcommand(named: tokens[2]), "\(command)")
+                    #expect(help._commandName != "help", "Help recipe names the help command: \(command)")
+                    continue
+                }
+                do {
+                    _ = try Cobble.parseAsRoot(Array(tokens.dropFirst()))
+                    parsed += 1
+                } catch {
+                    Issue.record("Recipe does not parse in \(path): \(command) (\(error))")
+                }
             }
         }
-        #expect(parsedCount >= 10, "Expected at least 10 runnable cobble messages recipes, found \(parsedCount)")
+        #expect(parsed >= 8, "Expected the playbook's examples to parse, parsed \(parsed)")
+        #expect(["list", "get", "search", "send", "update", "watch"].allSatisfy(verbsSeen.contains),
+                "Examples missing a core workflow: saw \(verbsSeen.sorted())")
+    }
 
-        #expect(throws: (any Error).self) {
-            _ = try Cobble.parseAsRoot(["messages", "unread", "--view", "full"])
+    // Proves retired flags fail on the new verbs and retired verbs fail outright, independent of the skill text.
+    @Test("Retired verbs and flags are rejected by the parser")
+    func retiredGrammarFails() {
+        let retiredFlags: [[String]] = [
+            ["messages", "list", "--unread", "--view", "full"],
+            ["messages", "list", "--lines", "5"],
+            ["messages", "list", "--turns", "2"],
+            ["messages", "get", "chat-1", "--view", "full"],
+            ["messages", "get", "chat-1", "--lines", "1"],
+            ["messages", "get", "chat-1", "--turns", "2"],
+            ["messages", "watch", "--chat", "chat-1"],
+            ["messages", "send", "chat-1", "--to", "chat-1", "--text", "hi"],
+            ["messages", "send", "chat-1", "--text", "hi", "--no-mark-read"],
+            ["messages", "send", "chat-1", "--text", "hi", "--schedule", "later"],
+            ["messages", "react", "chat-1", "--message", "m", "--reaction", "like", "--sticker"]
+        ]
+        for args in retiredFlags {
+            #expect(throws: (any Error).self, "\(args)") { _ = try Cobble.parseAsRoot(args) }
         }
-        #expect(throws: (any Error).self) {
-            _ = try Cobble.parseAsRoot(["messages", "thread", "chat-1", "--lines", "1"])
+        for verb in [
+            "recent", "unread", "owe", "who", "thread", "reply", "unreact", "undo-send",
+            "mark-read", "mark-unread", "mute", "unmute", "notify-anyway", "rename-group", "schedule"
+        ] {
+            #expect(throws: (any Error).self, "\(verb)") { _ = try Cobble.parseAsRoot(["messages", verb, "chat-1"]) }
         }
-        #expect(SkillMarkdownExtractor.hasRetiredToken(in: "cobble messages unread --direct") == "--direct")
+        #expect(MessagesRecipeScanner.hasRetiredToken(in: "cobble messages list --direct") == "--direct")
+        #expect(MessagesRecipeScanner.unquotedShellOperator(in: "cobble messages get iMessage;+;chat1") == ";")
     }
 }

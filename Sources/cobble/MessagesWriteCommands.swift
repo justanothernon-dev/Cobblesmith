@@ -95,10 +95,13 @@ struct WriteInvocation: Sendable {
 
     /// One uncertain receipt for every planned item: nothing proves which ones reached Messages.
     private func disconnectedReceipts(hint: String) -> [WriteReceiptItem] {
-        func uncertain(_ target: String?, message: String? = nil, kind: String? = nil) -> WriteReceiptItem {
+        func uncertain(
+            _ target: String?, message: String? = nil, kind: String? = nil, read: Bool? = nil, muted: Bool? = nil
+        ) -> WriteReceiptItem {
             WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false, targetMessageId: message,
                              warning: "write_host_disconnected", hint: hint,
-                             nextCommand: target.map(MessagesFormatting.getCommand(for:)), itemKind: kind)
+                             nextCommand: target.map(MessagesFormatting.getCommand(for:)), itemKind: kind,
+                             read: read, muted: muted)
         }
         switch action {
         case let .send(options):
@@ -114,7 +117,12 @@ struct WriteInvocation: Sendable {
         case let .loadAttachment(options):
             // A lost load-attachment receipt omits downloaded: nothing proves whether bytes arrived.
             return [uncertain(options.target, message: options.messageId)]
-        case let .update(options): return options.targets.map { uncertain($0) }
+        case let .update(options):
+            let (read, muted): (Bool?, Bool?) = switch options.field {
+            case let .read(value): (value, nil)
+            case let .muted(value): (nil, value)
+            }
+            return options.targets.map { uncertain($0, read: read, muted: muted) }
         }
     }
 

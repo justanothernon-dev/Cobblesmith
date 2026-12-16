@@ -102,14 +102,12 @@ enum MessagesTargetMatching {
         )
     }
 }
-
 extension SQLiteChatStore {
     /// IDs of Conversations whose `chat.display_name` equals `title` under the shared title rule.
     func conversationGuids(matchingTitle title: String) throws -> Set<String> {
         Set(try titledConversations().filter { MessagesTargetMatching.titleEquals($0.title, title) }.map(\.guid))
     }
 }
-
 // Both live engines answer title and card lookups with indexed queries, never by listing every Conversation.
 extension LiveBeeperMessagesEngine {
     func conversationIDs(matchingTitle title: String) async throws -> Set<String> {
@@ -121,11 +119,5 @@ extension LiveBeeperMessagesEngine {
             matchingHandles: handles, normalize: contactResolver.normalizeHandle
         ))
         return ids.isEmpty ? [] : try await listConversations(matchingIDs: ids)
-    }
-}
-
-extension LiveBeeperMessagesWriteEngine {
-    func conversationIDs(matchingTitle title: String) async throws -> Set<String> {
-        try store.conversationGuids(matchingTitle: title)
     }
 }

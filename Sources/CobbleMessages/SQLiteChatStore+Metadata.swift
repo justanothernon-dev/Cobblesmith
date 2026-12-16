@@ -29,7 +29,7 @@ extension SQLiteChatStore {
             let dateReadExpr = msgCols.contains("date_read") ? "COALESCE(m.date_read, 0)" : "0"
             let orderDateExpr = joinCols.contains("message_date") ? "cm.message_date" : "m.date"
             let columns = MetadataColumns(lastRead: lastReadExpr, dateRead: dateReadExpr, orderDate: orderDateExpr)
-            let speaker = Self.speakerConditions(messageColumns: msgCols, joinColumns: joinCols)
+            let speaker = Self.lastSpeakerSQL(messageColumns: msgCols, joinColumns: joinCols)
             var result: [String: ChatUnreadMetadata] = [:]
             try connection.withDeterministicStringPredicate(
                 named: "cobble_fully_retracted", match: Self.isFullyRetracted,
@@ -53,21 +53,20 @@ extension SQLiteChatStore {
     private static func chatMetadataSQL(count: Int, columns: MetadataColumns, speaker: String) -> String {
         let placeholders = Self.placeholders(count: count)
         // Correlated LIMIT 1 subqueries hit `chat_message_join_idx_message_date_id_chat_id` directly
-        // instead of scanning all 700k+ rows via a window function.
+        // instead of scanning all 700k+ rows via a window function; `newestRowSQL` keeps that per date encoding.
+        let latestIncoming = NormalizedDateBounds.newestRowSQL(
+            select: "m.ROWID", from: "chat_message_join cm JOIN message m ON m.ROWID = cm.message_id",
+            predicate: "cm.chat_id = c2.ROWID AND m.is_from_me = 0 AND m.item_type = 0 AND m.is_finished = 1 "
+                + "AND m.is_system_message = 0",
+            date: columns.orderDate, tie: "cm.message_id"
+        )
         return """
             SELECT c.guid, c.ROWID, \(columns.lastRead),
                    latest.is_read, latest.date, latest.date_read,
-                   (SELECT ms.is_from_me FROM chat_message_join cms
-                    JOIN message ms ON ms.ROWID = cms.message_id
-                    WHERE cms.chat_id = c.ROWID AND \(speaker) LIMIT 1) AS last_from_me
+                   \(speaker) AS last_from_me
             FROM chat c
             LEFT JOIN (
-                SELECT c2.ROWID AS chat_id,
-                       (SELECT m.ROWID FROM chat_message_join cm
-                        JOIN message m ON m.ROWID = cm.message_id
-                        WHERE cm.chat_id = c2.ROWID
-                          AND m.is_from_me = 0 AND m.item_type = 0 AND m.is_finished = 1 AND m.is_system_message = 0
-                        ORDER BY \(columns.orderDate) DESC, cm.message_id DESC LIMIT 1) AS latest_mid
+                SELECT c2.ROWID AS chat_id, \(latestIncoming) AS latest_mid
                 FROM chat c2 WHERE c2.guid IN (\(placeholders))
             ) pick ON pick.chat_id = c.ROWID
             LEFT JOIN (
@@ -136,7 +135,8 @@ extension SQLiteChatStore {
         }
     }
 
-    private static func speakerConditions(messageColumns: Set<String>, joinColumns: Set<String>) -> String {
+    /// Whether the user sent the newest visible speaking row, with both date encodings on one clock.
+    private static func lastSpeakerSQL(messageColumns: Set<String>, joinColumns: Set<String>) -> String {
         var checks = ["ms.item_type = 0", "ms.is_finished = 1", "ms.is_system_message = 0"]
         if messageColumns.contains("associated_message_type") {
             checks.append("COALESCE(ms.associated_message_type, 0) NOT IN (2000,2001,2002,2003,2004,2005,2006,2007,"
@@ -149,7 +149,11 @@ extension SQLiteChatStore {
             checks.append("NOT cobble_fully_retracted(hex(ms.message_summary_info))")
         }
         let date = joinColumns.contains("message_date") ? "cms.message_date" : "ms.date"
-        return checks.joined(separator: " AND ") + " ORDER BY \(date) DESC, cms.message_id DESC"
+        return NormalizedDateBounds.newestRowSQL(
+            select: "ms.is_from_me", from: "chat_message_join cms JOIN message ms ON ms.ROWID = cms.message_id",
+            predicate: (["cms.chat_id = c.ROWID"] + checks).joined(separator: " AND "), date: date,
+            tie: "cms.message_id"
+        )
     }
 
     /// Apple encodes the original part indices in `otr` and the retracted indices in `rp`.

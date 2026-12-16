@@ -33,14 +33,15 @@ struct MessagesListAndWriteContractTests {
     }
 
     static func service(
-        _ chats: [EngineConversationSnapshot], messages: [EngineMessageSnapshot]
+        _ chats: [EngineConversationSnapshot], messages: [EngineMessageSnapshot],
+        byteBudget: Int = MessagesReadService.pageByteBudget
     ) -> MessagesReadService {
         MessagesReadService(
             engine: FixtureMessagesReadEngine(
                 conversations: chats, messagesByConversation: Dictionary(grouping: messages, by: \.threadId)
             ),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
-            now: { now }
+            now: { now }, byteBudget: byteBudget
         )
     }
 
@@ -253,5 +254,97 @@ extension MessagesListAndWriteContractTests {
             before: Date(timeIntervalSinceReferenceDate: 750_000_000)
         )
         #expect(bounded.map(\.id) == ["B"])
+    }
+}
+
+/// Review fixes: paging across edit-only Conversations, the get byte budget, and legacy-date bounds.
+extension MessagesListAndWriteContractTests {
+    // Proves a bounded list pages one at a time across a Conversation whose only in-window activity is an edit,
+    // ending after both Conversations instead of returning the edit-only one forever.
+    @Test("list --before pages past an edit-only Conversation and ends")
+    func pagesPastEditOnlyConversation() async throws {
+        let chats = [Self.chat("plain", row: 7, latest: 30, others: ["+15550100271"]),
+                     Self.chat("edited", row: 9, latest: 200, others: ["+15550100272"])]
+        let edited = EngineMessageSnapshot(
+            id: "e1", rowId: 2, threadId: "edited", timestamp: Self.at(200), editedTimestamp: Self.at(20),
+            senderHandle: "+15550100272", isFromMe: false, text: "Invented, edited"
+        )
+        let messages = [Self.message("p1", in: "plain", row: 1, minutesAgo: 30, from: "+15550100271"), edited]
+        let service = Self.service(chats, messages: messages)
+        let since = Self.at(60).ISO8601Format(), before = Self.at(1).ISO8601Format()
+        var seen: [String] = []
+        var cursor: String?
+        for _ in 0..<5 {
+            let page = try await service.list(.init(limit: 1, since: since, before: before, cursor: cursor))
+            seen += page.results.map(\.id)
+            guard let next = page.outcome.nextCursor else { break }
+            cursor = next
+        }
+        #expect(seen == ["edited", "plain"])
+    }
+
+    // Proves get keeps whole Messages inside the byte budget, marks the item truncated, and pages the rest.
+    @Test("get clips the oldest whole Messages to fit the byte budget")
+    func getByteBudget() async throws {
+        let peer = "+15550100281"
+        let chat = Self.chat("big", row: 1, latest: 1, others: [peer])
+        let messages = (0..<10).map {
+            Self.message("b\($0)", in: "big", row: Int64($0 + 1), minutesAgo: Double(20 - $0), from: peer,
+                         text: String(repeating: "z", count: 400))
+        }
+        let full = try await Self.service([chat], messages: messages).get(.init(target: "big", limit: 1))
+        #expect(full.results.first?.turns.flatMap(\.messages).count == 10 && full.outcome.nextCursor == nil)
+        let clipped = try await Self.service([chat], messages: messages, byteBudget: 2_500)
+            .get(.init(target: "big", limit: 1))
+        let item = try #require(clipped.results.first)
+        let kept = item.turns.flatMap(\.messages).map(\.id)
+        #expect(!kept.isEmpty && kept.count < 10 && kept.last == "b9")
+        #expect(item.truncated == true && item.olderCursor == nil && clipped.outcome.nextCursor != nil)
+        let tooSmall = await #expect(throws: SmithError.self) {
+            _ = try await Self.service([chat], messages: messages, byteBudget: 100).get(.init(target: "big"))
+        }
+        #expect(tooSmall?.code == "page_too_large")
+    }
+
+    // Proves a fractional --since never admits a legacy seconds row from the second before it.
+    @Test("windowActivity rounds a fractional --since up for legacy seconds rows")
+    func fractionalSinceExcludesEarlierSecondsRow() throws {
+        let database = try FixtureSQLiteChatDB("""
+        CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT);
+        CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER, message_date INTEGER);
+        INSERT INTO chat VALUES (1, 'early'), (2, 'onTime');
+        INSERT INTO chat_message_join VALUES (1, 1, 799999999), (2, 2, 800000000);
+        """)
+        defer { database.remove() }
+        let activity = try database.store.windowActivity(
+            since: Date(timeIntervalSinceReferenceDate: 799_999_999.5),
+            before: Date(timeIntervalSinceReferenceDate: 900_000_000)
+        )
+        #expect(activity.map(\.id) == ["onTime"])
+    }
+
+    // Proves the per-Conversation "latest incoming" lookup compares both date encodings on one clock.
+    @Test("readObservation picks the newest incoming row across second and nanosecond dates")
+    func readObservationNormalizesUnits() throws {
+        // The read row (800M seconds) is newer than the unread row (700M seconds stored as nanoseconds).
+        let database = try FixtureSQLiteChatDB("""
+        CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT);
+        CREATE TABLE message (ROWID INTEGER PRIMARY KEY, is_read INTEGER, is_from_me INTEGER, item_type INTEGER,
+                              is_finished INTEGER, is_system_message INTEGER);
+        CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER, message_date INTEGER);
+        INSERT INTO chat VALUES (1, 'mixed');
+        INSERT INTO message VALUES (1, 1, 0, 0, 1, 0), (2, 0, 0, 0, 1, 0);
+        INSERT INTO chat_message_join VALUES (1, 1, 800000000), (1, 2, 700000000000000000);
+        """)
+        defer { database.remove() }
+        #expect(try database.store.readObservation(conversationId: "mixed") == .read)
+        #expect(try database.store.readObservation(conversationId: "absent") == .noIncomingRows)
+    }
+
+    // Proves the overflow warning points at the current catch-up read.
+    @Test("watch overflow names list --since")
+    func overflowMessageUsesList() {
+        #expect(WatchInbox.overflowMessage.contains("list --since"))
+        #expect(!WatchInbox.overflowMessage.contains("recent"))
     }
 }

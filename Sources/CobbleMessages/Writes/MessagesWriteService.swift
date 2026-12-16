@@ -142,7 +142,7 @@ public final class MessagesWriteService: Sendable {
             let receipt = WriteReceiptItem(conversationId: target, status: "verified", targetMessageId: replyTo,
                                            threadRootId: root, created: created, itemKind: item.kind)
             switch outcome {
-            case let .verified(messageId, linked) where root == nil || linked == root:
+            case let .verified(messageId, linked) where linked == root:
                 return receipt.verified(sentMessageId: messageId)
             case let .verified(messageId, _):
                 return receipt.uncertain(sentMessageId: messageId, warning: "reply_thread_mismatch",

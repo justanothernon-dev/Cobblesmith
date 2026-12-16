@@ -68,6 +68,10 @@ extension WriteInvocation {
             return try await call.send(call.arguments, lane)
         } catch let error as SmithError where error.code == "uncertain_write" {
             return try postDispatchDisconnectResult(error.message)
+        } catch let error as SmithError
+                    where error.code == "permission_host_frame_too_large" && error.exitCode != .usageError {
+            // The request reached the host; only its reply was too large, so the write may have happened.
+            return try postDispatchDisconnectResult(error.message)
         } catch let error as POSIXError where error.code == .EPROTO && lane.isSerializedWrite {
             return try postDispatchDisconnectResult("Invalid Permission Host receipt")
         } catch {

@@ -65,18 +65,22 @@ extension SQLiteChatStore {
         }
     }
 
-    /// Reads the latest eligible incoming Message, matching Beeper's `chat_message_join` date order.
+    /// Reads the latest eligible incoming Message in `chat_message_join` date order, with legacy seconds and
+    /// nanosecond dates on one clock.
     func readObservation(conversationId: String) throws -> ConversationReadObservation {
-        let sql = """
-        SELECT m.is_read FROM chat c
-        JOIN chat_message_join j ON j.chat_id = c.ROWID JOIN message m ON m.ROWID = j.message_id
-        WHERE c.guid = ? AND m.is_from_me = 0 AND m.item_type = 0 AND m.is_finished = 1 AND m.is_system_message = 0
-        ORDER BY j.message_date DESC, j.message_id DESC LIMIT 1
-        """
+        let newest = NormalizedDateBounds.newestRowSQL(
+            select: "m.is_read",
+            from: "chat c JOIN chat_message_join j ON j.chat_id = c.ROWID JOIN message m ON m.ROWID = j.message_id",
+            predicate: "c.guid = ? AND m.is_from_me = 0 AND m.item_type = 0 AND m.is_finished = 1 "
+                + "AND m.is_system_message = 0",
+            date: "j.message_date", tie: "j.message_id"
+        )
         return try withReadOnlyDatabase { connection in
-            let rows = try connection.query(sql, bindings: [.text(conversationId)]) { $0.bool(at: 0) }
-            guard let isRead = rows.first else { return .noIncomingRows }
-            return isRead ? .read : .unread
+            // Both date branches bind the Conversation ID.
+            let bindings: [SmithSQLiteValue] = [.text(conversationId), .text(conversationId)]
+            let rows = try connection.query("SELECT \(newest)", bindings: bindings) { $0.int64(at: 0) }
+            guard let isRead = rows.first ?? nil else { return .noIncomingRows }
+            return isRead != 0 ? .read : .unread
         }
     }
 
@@ -95,8 +99,11 @@ extension SQLiteChatStore {
 
     /// Reaction rows on one Message part, keyed by the exact `(associated_message_guid, associated_message_type,`
     /// `associated_message_emoji)` triple. `newerThan` selects the self rows written after a pre-dispatch capture.
-    func selfReactionState(partId: String, key: ReactionStorageKey, newerThan rowId: Int64 = .max) throws
-        -> SelfReactionState {
+    /// Only Reaction rows joined to `conversationId` count, so a Message joined to several Conversations cannot
+    /// borrow another Conversation's Reaction as proof.
+    func selfReactionState(
+        conversationId: String, partId: String, key: ReactionStorageKey, newerThan rowId: Int64 = .max
+    ) throws -> SelfReactionState {
         let guids = Self.associatedGuids(partId: partId)
         return try withReadOnlyDatabase { connection in
             let columns = try connection.columns(in: "message")
@@ -112,9 +119,12 @@ extension SQLiteChatStore {
             let sql = """
             SELECT m.ROWID, m.associated_message_type, m.is_from_me, \(hasEmoji ? "m.associated_message_emoji" : "NULL")
             FROM message m WHERE m.associated_message_guid IN (\(Self.placeholders(count: guids.count)))
+              AND m.ROWID IN (SELECT j.message_id FROM chat_message_join j JOIN chat c ON c.ROWID = j.chat_id
+                              WHERE c.guid = ?)
             ORDER BY m.ROWID DESC
             """
-            let rows = try connection.query(sql, bindings: guids.map(SmithSQLiteValue.text)) { row in
+            let bindings = guids.map(SmithSQLiteValue.text) + [.text(conversationId)]
+            let rows = try connection.query(sql, bindings: bindings) { row in
                 (rowId: row.int64(at: 0) ?? 0, type: row.int64(at: 1) ?? 0, isFromMe: row.bool(at: 2),
                  emoji: row.string(at: 3))
             }

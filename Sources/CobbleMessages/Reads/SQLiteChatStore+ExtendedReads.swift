@@ -223,7 +223,8 @@ struct NormalizedDateBounds {
     init(since: Date, before: Date?) {
         lowerNanoseconds = max(1, MessagesFormatting.cocoaNanoseconds(since, rounding: .down))
         upperNanoseconds = before.map { MessagesFormatting.cocoaNanoseconds($0, rounding: .up) }
-        lowerSeconds = max(1, Int64(since.timeIntervalSinceReferenceDate.rounded(.down).clamped))
+        // Rounded up: a legacy seconds row one second before a fractional --since stays outside the window.
+        lowerSeconds = max(1, Int64(since.timeIntervalSinceReferenceDate.rounded(.up).clamped))
         upperSeconds = before.map { Int64($0.timeIntervalSinceReferenceDate.rounded(.up).clamped) }
     }
 
@@ -251,6 +252,23 @@ struct NormalizedDateBounds {
             bindings.append(.integer(upperSeconds))
         }
         return "((\(nanos.joined(separator: " AND "))) OR (\(seconds.joined(separator: " AND "))))"
+    }
+}
+
+extension NormalizedDateBounds {
+    /// A scalar subquery returning `select` from the newest matching row, comparing legacy seconds and nanosecond
+    /// dates on one clock. Each encoding is its own `LIMIT 1` walk of the date index, so normalizing never sorts a
+    /// whole Conversation. `predicate` bindings repeat once per branch.
+    static func newestRowSQL(select: String, from: String, predicate: String, date: String, tie: String) -> String {
+        let threshold = MessagesFormatting.cocoaSecondsThreshold
+        func branch(_ range: String, scaled: String) -> String {
+            "SELECT * FROM (SELECT \(select) AS newest_pick, \(scaled) AS newest_date, \(tie) AS newest_tie "
+                + "FROM \(from) WHERE \(predicate) AND \(range) ORDER BY \(date) DESC, \(tie) DESC LIMIT 1)"
+        }
+        let seconds = branch("\(date) <= \(threshold)", scaled: "\(date) * 1000000000")
+        let nanoseconds = branch("\(date) > \(threshold)", scaled: date)
+        return "(SELECT newest_pick FROM (\(seconds) UNION ALL \(nanoseconds)) "
+            + "ORDER BY newest_date DESC, newest_tie DESC LIMIT 1)"
     }
 }
 

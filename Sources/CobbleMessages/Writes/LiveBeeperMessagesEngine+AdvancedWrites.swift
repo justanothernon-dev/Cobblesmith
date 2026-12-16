@@ -40,7 +40,7 @@ extension LiveBeeperMessagesWriteEngine {
         conversationId: String, messageId: String, reactionKey: String, active: Bool
     ) async throws -> EngineReactionOutcome {
         let key = ReactionStorageKey(reactionKey)
-        let before = try store.selfReactionState(partId: messageId, key: key)
+        let before = try store.selfReactionState(conversationId: conversationId, partId: messageId, key: key)
         if (before.latestIsActive ?? false) == active { return .alreadySatisfied }
         let (platform, finish) = try beginWrite()
         defer { finish() }
@@ -59,7 +59,9 @@ extension LiveBeeperMessagesWriteEngine {
         let wanted = active ? key.addType : key.removeType
         try await pollUntil(timeoutSeconds: 3, failureCode: active ? "react_unconfirmed" : "unreact_unconfirmed",
                             message: dispatchError.map(detail) ?? "The reaction did not land in Messages database.") {
-            let after = try self.store.selfReactionState(partId: messageId, key: key, newerThan: before.maxRowId)
+            let after = try self.store.selfReactionState(
+                conversationId: conversationId, partId: messageId, key: key, newerThan: before.maxRowId
+            )
             return after.newerSelfTypes.contains(wanted) && after.latestIsActive == active
         }
         _ = session.takeReports()
@@ -83,7 +85,7 @@ extension LiveBeeperMessagesWriteEngine {
     /// was retracted, and a part that cannot be read back stays uncertain.
     func unsend(conversationId: String, messageId: String) async throws {
         try await perform { try await $0.deleteMessage(threadID: conversationId, messageID: messageId) }
-        try await pollUntil(timeoutSeconds: 3, failureCode: "undo_send_unconfirmed",
+        try await pollUntil(timeoutSeconds: 3, failureCode: "unsend_unconfirmed",
                             message: "Unsent Message was not marked retracted in Messages database.") {
             let state = try self.store.messageMutationState(conversationId: conversationId, messageGuid: messageId)
             if state.dateRetracted > 0 { return true }

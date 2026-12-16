@@ -159,6 +159,7 @@ extension MessagesReadService {
             for activity in try await engine.windowActivity(since: window.since, before: before) {
                 keyed[activity.id] = activity
             }
+            var changeOnly: [String: Date] = [:]
             for (id, guids) in changes {
                 guard let change = guids.values.max() else { continue }
                 if let current = keyed[id] {
@@ -166,10 +167,20 @@ extension MessagesReadService {
                         keyed[id] = ConversationActivity(id: id, rowId: current.rowId, latest: change)
                     }
                 } else {
-                    keyed[id] = ConversationActivity(id: id, rowId: 0, latest: change)
+                    changeOnly[id] = change
+                }
+            }
+            // A Conversation with only an edit or retraction in the window needs its real row ID before sorting:
+            // the page cursor carries that ID, so a placeholder would sort it after the cursor and repeat it forever.
+            if !changeOnly.isEmpty {
+                for chat in try await engine.listConversations(matchingIDs: Set(changeOnly.keys)) {
+                    guard let change = changeOnly[chat.id] else { continue }
+                    keyed[chat.id] = ConversationActivity(id: chat.id, rowId: chat.rowId, latest: change)
                 }
             }
             queue = keyed.values.filter { activity in
+                // Defends against a store whose date encoding rounds an earlier row onto the lower bound.
+                if let since = window.since, activity.latest < since { return false }
                 if let members = filter.members, !members.contains(activity.id) { return false }
                 let key = MessagesCursor(timestampMs: MessagesFormatting.milliseconds(activity.latest),
                                          rowId: activity.rowId)
@@ -194,7 +205,6 @@ extension MessagesReadService {
                 chat.timestamp = activity.latest
                 hydrated.append(chat)
             }
-            // A Conversation with rowId 0 came only from a change; its hydrated row ID breaks ties.
             return .init(conversations: MessagesReadService.newestFirst(hydrated), warnings: [])
         }
     }
@@ -336,7 +346,7 @@ extension MessagesReadService {
             renderer.conversation(entry.snapshot, groups: preview.groups, error: entry.error,
                                   clipped: preview.truncated, olderCursor: preview.olderCursor)
         }
-        let kept = try Self.fitting(items)
+        let kept = try Self.fitting(items, budget: byteBudget)
         let more = hasMore || kept.count < items.count
         let last = loaded.prefix(kept.count).last
         let nextCursor = more ? last.map { MessagesCursor(conversation: $0.snapshot).token } : nil

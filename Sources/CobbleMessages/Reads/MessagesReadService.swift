@@ -50,15 +50,18 @@ public final class MessagesReadService: Sendable {
     let engine: any MessagesReadEngine
     let contactResolver: ContactResolver
     let now: @Sendable () -> Date
+    let byteBudget: Int
 
     init(
         engine: any MessagesReadEngine,
         contactResolver: ContactResolver = ContactResolver(),
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = Date.init,
+        byteBudget: Int = MessagesReadService.pageByteBudget
     ) {
         self.engine = engine
         self.contactResolver = contactResolver
         self.now = now
+        self.byteBudget = byteBudget
     }
 }
 
@@ -83,7 +86,7 @@ extension MessagesReadService {
         ))
         let hits = Array(matches.hits.prefix(limit))
         let (rendered, access) = renderHits(hits, includeReactions: target != nil)
-        let kept = try Self.fitting(rendered)
+        let kept = try Self.fitting(rendered, budget: byteBudget)
         let clipped = kept.count < rendered.count || matches.hits.count > limit
         let next = clipped ? hits[kept.count - 1].message : nil
         let targetWarnings = target?.conversation.loadError.map { [$0.message] } ?? []
@@ -140,12 +143,37 @@ extension MessagesReadService {
         let handles = MessagesReadRendering.handles(loaded.snapshot, messages: page.groups.flatMap { $0 })
         let resolved = resolveNames(handles)
         let renderer = MessagesReadRendering(names: resolved.names)
-        let item = renderer.conversation(
-            loaded.snapshot, groups: page.groups, error: loaded.error, clipped: page.truncated, detailed: true
-        )
-        return readPage([item], nextCursor: page.olderCursor,
+        let fitted = try fit(page) { groups, clipped in
+            renderer.conversation(loaded.snapshot, groups: groups, error: loaded.error, clipped: clipped,
+                                  detailed: true)
+        }
+        return readPage([fitted.item], nextCursor: fitted.nextCursor,
                         warnings: Self.readWarnings(loaded),
                         contactsAccess: resolved.access)
+    }
+
+    /// Drops the oldest Messages, whole ones only, until the `get` item fits the byte budget; the next page then
+    /// starts before the oldest kept Message. A single Message over the budget is a typed error.
+    private func fit(
+        _ page: HistoryPreview, render: ([[EngineMessageSnapshot]], Bool) -> ConversationReadItem
+    ) throws -> (item: ConversationReadItem, nextCursor: String?) {
+        var groups = page.groups
+        var clipped = page.truncated
+        var nextCursor = page.olderCursor
+        var item = render(groups, clipped)
+        while try Self.encodedSize(item) > byteBudget {
+            guard groups.joined().count > 1 else {
+                throw SmithError(code: "page_too_large", message: "One Message exceeds the output budget.",
+                                 exitCode: .runtimeOrUncertainFailure, retrySafe: true,
+                                 hint: "Read the Message in Messages; it is too large to return.")
+            }
+            groups[0].removeFirst()
+            if groups[0].isEmpty { groups.removeFirst() }
+            clipped = true
+            nextCursor = groups.first?.first.map { MessagesCursor(message: $0).token }
+            item = render(groups, clipped)
+        }
+        return (item, nextCursor)
     }
 
     struct HistoryPreview {
@@ -199,12 +227,16 @@ extension MessagesReadService {
     }
 
     /// The leading items whose encoded size fits `pageByteBudget` (at least one, or a typed error naming it).
-    static func fitting<Item: Encodable>(_ items: [Item], budget: Int = pageByteBudget) throws -> ArraySlice<Item> {
+    static func encodedSize(_ item: some Encodable) throws -> Int {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(item).count
+    }
+
+    static func fitting<Item: Encodable>(_ items: [Item], budget: Int = pageByteBudget) throws -> ArraySlice<Item> {
         var used = 0
         for (index, item) in items.enumerated() {
-            used += (try encoder.encode(item)).count + 1
+            used += try encodedSize(item) + 1
             if used > budget {
                 guard index > 0 else {
                     throw SmithError(code: "page_too_large", message: "One result exceeds the output budget.",
