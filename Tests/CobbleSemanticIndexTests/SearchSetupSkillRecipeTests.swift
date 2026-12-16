@@ -24,7 +24,7 @@ private enum SkillRecipes {
                 recipes += stride(from: 1, to: spans.count, by: 2).map { spans[$0] }
             }
         }
-        return recipes.filter { $0 == "cobble" || $0.hasPrefix("cobble ") }
+        return recipes.filter { $0.hasPrefix("cobble ") }
     }
 
     /// Splits a recipe the way a shell would for the quoting these skills use.
@@ -55,7 +55,7 @@ private enum SkillRecipes {
 
 @Suite("Search and setup Shipped Skill recipes")
 struct SearchSetupSkillRecipeTests {
-    // Proves every command the search and setup skills show still parses with the real CLI, help screens excluded.
+    // Proves every command the search and setup skills show parses to a runnable command, not a help or parent screen.
     @Test("Every cobble recipe parses", arguments: ["search", "cobblesmith-setup"])
     func everyRecipeParses(skill: String) throws {
         let recipes = try SkillRecipes.load(skill)
@@ -63,7 +63,10 @@ struct SearchSetupSkillRecipeTests {
         for recipe in recipes {
             let arguments = SkillRecipes.arguments(recipe)
             #expect(!arguments.contains("--help") && !arguments.contains("-h"), "Help bypass: \(recipe)")
-            #expect(throws: Never.self, "\(recipe)") { _ = try Cobble.parseAsRoot(arguments) }
+            #expect(throws: Never.self, "\(recipe)") {
+                let parsed = try Cobble.parseAsRoot(arguments)
+                #expect(parsed is any CobbleCommand && !(parsed is Cobble), "Not an executable command: \(recipe)")
+            }
         }
     }
 

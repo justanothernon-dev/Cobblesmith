@@ -28,7 +28,7 @@ cobble search "airport pickup" --domain messages,calendar --since 2026-01-01 --b
 
 ## Writing high-signal queries
 
-- **Phrase the query like the text you want back.** `"thinking of you, when can I see you"` finds more than a label such as `"flirting"`. Leave the Mac owner's name out: their own lines are stored as `Me`, so a name pulls in chats where other people greet them.
+- **Phrase the query like the text you want back.** `"thinking of you, when can I see you"` finds more than a label such as `"flirting"`. Leave the Mac owner's name out: their own lines are stored as `Me`, so a name pulls in Conversations where other people greet them.
 - **Include exact words.** Ranking is by meaning, with an exact-word boost for slices containing every query word. `score` is cosine similarity, so compare results by order rather than a cutoff.
 - **Narrow with `--since` and `--before`** (`30d`, `12h`, `2w`, `YYYY-MM-DD`, or ISO-8601).
 - **Add `--rerank` for intent questions** ("did they confirm the time?"). Decision 3.0 mini reorders the top hits by `rerankScore`; if it cannot run, the default order returns with a `warnings` entry.
@@ -42,7 +42,7 @@ The Semantic Index stores vectors and keyed word hashes, never readable text. `c
 - `cobble search index sync --include-media` also indexes audio and image content, for items with no transcript or labels.
 - For `search_index_key_locked`, unlock the login Keychain and sync again. For `search_index_key_mismatch` or an old index version, run `cobble search index rebuild` with the Keychain unlocked.
 - A default sync skips domains without macOS permission and says so in `warning`; a named `--domain` fails with the permission error.
-- Self-chats are never indexed. To leave out other Conversations (agent threads, second numbers), list their Conversation IDs or one-to-one Handles in `ml.searchExcludeConversations` in `~/.config/cobble/config.json`, then sync.
+- Self-Conversations are never indexed. To leave out other Conversations (agent Conversations, second numbers), list their Conversation IDs or one-to-one Handles in `ml.searchExcludeConversations` in `~/.config/cobble/config.json`, then sync.
 
 ## Classify
 
