@@ -11,7 +11,7 @@ One `cobble` executable builds on zero-dependency `SmithCore` (JSON envelopes, `
 - The separate `cobble-ml` executable runs Parakeet Ultra transcription, neural voices via the opt-in `MLAudioTTS` trait, embeddings for `cobble search` (zero-plaintext meaning and exact-word search across five Apple domains: `messages`, `memos`, `photos`, `calendar`, and `reminders`), SigLIP 2 **Label Scores**, and Decision 3.0 mini classification. `cobble ml` manages downloaded models and the on-demand Mach XPC **Model Listener**. See the [search Shipped Skill](skills/search/SKILL.md) and [Speak, score, and classify with local models](#speak-score-and-classify-with-local-models).
 - `CobbleCalendar` provides Apple Calendar inventory, agenda and search reads, and Event writes through `cobble calendar`. See the [calendar Shipped Skill](skills/calendar/SKILL.md).
 - `CobbleContacts` provides Apple Contacts listing, filtering, duplicate detection, full-card reads, and card writes through `cobble contacts`. Successful deletes return a readable pre-delete `card` snapshot. See the [contacts Shipped Skill](skills/contacts/SKILL.md).
-- `CobbleReminders` (with `CReminderKit`) provides read-only SQLite window/search/container queries and single-save `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
+- `CobbleReminders` (with `CReminderKit`) provides read-only SQLite `list`, `get`, and `sidebar` queries and single-save `ReminderKit` writes through `cobble reminders`. See the [reminders Shipped Skill](skills/reminders/SKILL.md).
 - `CobbleNotes` (with `CNotesScriptingBridge`) provides passive Apple Notes reads, search, and attachment export, guarded writes owned by Notes.app, and opt-in Shortcuts rich operations through `cobble notes`. See the [notes Shipped Skill](skills/notes/SKILL.md) and [ADR 0014](docs/adr/0014-split-notes-between-sqlite-reads-and-public-notes-writes.md).
 - `CobblePhotos` provides read-only `SQLite3` Photo Library discovery, rich search with scope and size filters, and named Person and unnamed Face Cluster listings, plus PhotoKit exports, duplicate-checked imports, metadata edits, and user Album curation through `cobble photos`. See the [photos Shipped Skill](skills/photos/SKILL.md).
 - `CobbleMaps` provides Apple Maps place search, geocoding, walking, driving, and cycling directions, travel-time estimates, and headless image export. Its `CGeoServices` bridge adds live station `departures` and free door-to-door `transit` where Apple Maps has coverage. Every `cobble maps` command runs in the caller's process without API keys, a macOS privacy grant, or a Permission Host connection. See the [maps Shipped Skill](skills/maps/SKILL.md) and [ADR 0019](docs/adr/0019-native-maps-transit-and-domain-pruning.md).
@@ -130,13 +130,14 @@ cobble search index rebuild
 ## Read and manage Reminders
 
 ```bash
-cobble reminders today
-cobble reminders now
-cobble reminders lists
+cobble reminders list --overdue
+cobble reminders list --window today --created-today
+cobble reminders sidebar
 cobble reminders create --title "Review stage plot" --list "Projects" --due tomorrow --tag ops --url "https://example.com/plot"
+cobble reminders update 1A2B3C4D --completed true
 ```
 
-Reads return canonical 36-character uppercase UUIDs. Summary responses clip `notes` to 500 characters and report `openSubtaskCount` when available. Use `--view full` for full notes and inline `subtasks`. Reminders writes apply immediately and return the verified record and its `changes`.
+Eleven commands cover Reminders: `list`, `get`, `tags`, `deleted`, `sharees`, `create`, `update`, `move`, `reorder`, `delete`, and `sidebar` (Reminder Lists, Sections, List Groups, Smart Lists, and Templates). `list` takes every filter and date window (`--window today|tomorrow|now|<N>d|<N>h`, `--overdue`, `--from`/`--to`) and returns one compact shape: notes clipped to 500 characters and open `subtasks` inline, 25 per page with `nextCursor`. `get` returns the full Reminder. Reads return canonical 36-character uppercase UUIDs. Writes apply immediately and return the verified record and its `changes`.
 
 ## Read Calendar and Contacts
 

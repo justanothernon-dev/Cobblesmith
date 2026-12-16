@@ -247,7 +247,7 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleRemindersTests",
-        dependencies: ["SmithCore", "SmithIdentity", "CobbleReminders", "CReminderKit", "SmithTestSupport"]
+        dependencies: ["cobble", "SmithCore", "SmithIdentity", "CobbleReminders", "CReminderKit", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobblePhotosTests",

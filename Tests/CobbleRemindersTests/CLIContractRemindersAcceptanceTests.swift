@@ -20,7 +20,7 @@ struct CLIContractRemindersAcceptanceTests {
             permissions: { (.granted, .denied) }
         )
 
-        let summaryRendered = try (service.today(options: RemindersReadOptions(view: .summary))).renderOutcomePage()
+        let summaryRendered = try service.list(options: .init(window: .today)).renderOutcomePage()
         #expect(summaryRendered.exitCode == 0 && summaryRendered.stderr.isEmpty)
         let summaryRoot = try #require(
             try JSONSerialization.jsonObject(with: summaryRendered.stdout) as? [String: Any]
@@ -38,14 +38,15 @@ struct CLIContractRemindersAcceptanceTests {
         #expect(clippedNotes.count <= 501 && clippedNotes.hasSuffix("…"))
         #expect(openItem["notesTruncated"] as? Bool == true)
 
-        // Pre-cutover legacy envelope UTF-8 bytes on RemindersSQLiteFixtureBuilder.today() (500-char pre-truncated
-        // notes): 3,304 bytes -> >=38% reduction here with earlyReminders surfaced in summary view.
-        #expect(summaryRendered.stdout.count * 100 <= 3_304 * 62)
+        // Pre-cutover legacy envelope UTF-8 bytes on the fixture's today window (500-char pre-truncated notes):
+        // 3,304 bytes -> >=35% reduction in the compact list shape, which carries open Subtasks inline.
+        #expect(summaryRendered.stdout.count * 100 <= 3_304 * 65)
 
-        let fullRendered = try (service.today(options: RemindersReadOptions(view: .full))).renderOutcomePage()
+        // get returns the full Reminder: untruncated notes and rich links.
+        let fullRendered = try service.get(id: "AAAAAAAA-0000-4000-8000-000000000003").renderOutcomePage()
         let fullRoot = try #require(try JSONSerialization.jsonObject(with: fullRendered.stdout) as? [String: Any])
         let fullRows = try #require(fullRoot["results"] as? [[String: Any]])
-        let fullItem = try #require(fullRows.first { $0["id"] as? String == "AAAAAAAA-0000-4000-8000-000000000003" })
+        let fullItem = try #require(fullRows.first)
         #expect((fullItem["notes"] as? String)?.count ?? 0 > 505)
         #expect(fullItem["richLinks"] as? [String] == ["https://example.com/spec"])
     }

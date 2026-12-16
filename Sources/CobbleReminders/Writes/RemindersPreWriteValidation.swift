@@ -47,7 +47,7 @@ enum RemindersChecks {
                 code: "due_date_required_for_repeat",
                 message: "Cannot clear the due date while a repeat rule remains active.",
                 exitCode: .usageError,
-                hint: "Pass --clear-repeat together with --clear-due."
+                hint: "Pass --clear repeat together with --clear due."
             )
         }
         let alarms = try input.alarms.map { try alarm($0, now: now, timeZone: timeZone) }

@@ -14,8 +14,10 @@ struct RemindersReadsUnitTests {
             storesDirectory: fixture.storesDir, timeZone: zone, now: { date },
             permissions: { (.granted, .denied) }
         )
-        #expect(try service.today().results.first { $0.title == "Review lighting plot" }?.dueDate == "2026-12-01")
-        #expect(try service.overdue().results.allSatisfy { $0.title != "Review lighting plot" })
+        let today = try service.list(options: .init(window: .today)).results
+        #expect(today.first { $0.title == "Review lighting plot" }?.dueDate == "2026-12-01")
+        let overdue = try service.list(options: .init(overdue: true)).results
+        #expect(overdue.allSatisfy { $0.title != "Review lighting plot" })
     }
 
     @Test func explicitBlockedListStaysBlockedWithAllLists() throws {
@@ -26,9 +28,9 @@ struct RemindersReadsUnitTests {
             config: .init(lists: ["Studio Ops"], excludeLists: ["dddddddd-dddd-4ddd-8ddd-dddddddddddd"]),
             permissions: { (.granted, .denied) }
         )
-        #expect(try service.lists().results.map(\.title) == ["Studio Ops"])
-        #expect(try service.lists(includeAll: true).results.map(\.title).contains("Backlog"))
-        #expect(!(try service.lists(includeAll: true).results.contains { $0.title == "Archive" }))
+        #expect(try service.sidebarLists().results.map(\.title) == ["Studio Ops"])
+        #expect(try service.sidebarLists(includeAll: true).results.map(\.title).contains("Backlog"))
+        #expect(!(try service.sidebarLists(includeAll: true).results.contains { $0.title == "Archive" }))
         #expect(try service.list(options: .init(allLists: true)).results.allSatisfy { $0.listTitle != "Archive" })
         #expect(throws: SmithError.self) {
             try service.list(options: .init(list: "Archive", allLists: true))
@@ -69,9 +71,10 @@ struct RemindersReadsUnitTests {
             (22, 11, '44444444-4444-4444-8444-444444444444', 'Deep Work', 20);
         """)
         let service = reader(fixture)
-        let group = try #require(try service.groups().results.first)
+        let group = try #require(try service.sidebarGroups().results.first)
         #expect(group.childListTitles == ["Backlog", "Studio Ops"])
-        #expect(try service.sections(list: "Studio Ops").results.map(\.title) == ["Deep Work", "Morning"])
+        let studio = try service.sidebarLists().results.first { $0.title == "Studio Ops" }
+        #expect(studio?.sections?.map(\.title) == ["Deep Work", "Morning"])
         let draft = try #require(try service.get(id: "AAAAAAAA-0000-4000-8000-000000000003").results.first)
         #expect(draft.section?.title == "Morning")
     }
@@ -132,7 +135,7 @@ struct RemindersReadsUnitTests {
         INSERT OR REPLACE INTO ZREMCDSAVEDREMINDER (Z_PK, ZTEMPLATE, ZTITLE) VALUES
             (1, 1, 'Tag release'), (2, 1, 'Publish notes');
         """)
-        let template = try #require(try reader(fixture).templates().results.first)
+        let template = try #require(try reader(fixture).sidebarTemplates().results.first)
         #expect(template.sectionCount == 2)
         #expect(template.itemCount == 2)
     }
@@ -140,9 +143,9 @@ struct RemindersReadsUnitTests {
     @Test func bothSmartListFilterFormatsAreDecoded() throws {
         let fixture = try RemindersSQLiteFixtureBuilder.build()
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
-        let lists = try reader(fixture).smartLists(view: .full).results
-        #expect(lists.first { $0.title == "Launch Radar" }?.filterEncoding == "json")
-        #expect(lists.first { $0.title == "High Priority" }?.filterEncoding == "keyed_archive_json")
+        let lists = try reader(fixture).sidebarSmartLists().results
+        #expect(lists.first { $0.title == "Launch Radar" }?.filterSummary?.isEmpty == false)
+        #expect(lists.allSatisfy { $0.filterEncoding == nil })
         #expect(lists.first { $0.title == "High Priority" }?.filterSummary?.contains("high") == true)
     }
 
@@ -151,13 +154,13 @@ struct RemindersReadsUnitTests {
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         let badStore = "Data-unreadable.sqlite"
         try Data("This is not a SQLite database.".utf8).write(to: fixture.storesDir.appendingPathComponent(badStore))
-        let page = try reader(fixture).lists()
+        let page = try reader(fixture).sidebarLists()
         #expect(page.resolvedExitCode == .success && page.extras.fidelity == nil)
         #expect(page.extras.storesSkipped == [badStore] && page.outcome.warnings?.isEmpty == false)
 
         try FileManager.default.removeItem(at: fixture.storesDir.appendingPathComponent("Data-account1.sqlite"))
         #expect {
-            _ = try reader(fixture).lists()
+            _ = try reader(fixture).sidebarLists()
         } throws: { ($0 as? SmithError)?.code == "reminders_store_unreadable" }
     }
 
@@ -165,7 +168,8 @@ struct RemindersReadsUnitTests {
         let emptyDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: emptyDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: emptyDir) }
-        let emptyOut = try RemindersReadService(storesDirectory: emptyDir, permissions: { (.granted, .denied) }).lists()
+        let emptyService = RemindersReadService(storesDirectory: emptyDir, permissions: { (.granted, .denied) })
+        let emptyOut = try emptyService.sidebarLists()
         #expect(emptyOut.extras.fidelity == nil && emptyOut.results.isEmpty)
 
         let fixture = try RemindersSQLiteFixtureBuilder.build()
@@ -179,7 +183,7 @@ struct RemindersReadsUnitTests {
         let weekService = RemindersReadService(
             storesDirectory: fixture.storesDir, timeZone: .gmt, now: { fixedNow }, permissions: { (.granted, .denied) }
         )
-        #expect(try weekService.week(options: .init(includeCompleted: true)).results.map(\.id)
+        #expect(try weekService.list(options: .init(state: .all, window: .days(7))).results.map(\.id)
             .contains("BBBBBBBB-0000-4000-8000-000000000099"))
 
         let directArchive: [String: Any] = [
@@ -195,8 +199,8 @@ struct RemindersReadsUnitTests {
             19, 104, 'Flagged Direct Archive', 'EEEEEEEE-0000-4000-8000-000000000019',
             'com.apple.reminders.smartlist.custom', X'\(hexArchive)');
         """)
-        let decoded = try reader(fixture).smartLists(view: .full).results.first { $0.title == "Flagged Direct Archive" }
-        #expect(decoded?.filterEncoding == "keyed_archive_json" && decoded?.filterSummary?.contains("flagged") == true)
+        let decoded = try reader(fixture).sidebarSmartLists().results.first { $0.title == "Flagged Direct Archive" }
+        #expect(decoded?.filterSummary?.contains("flagged") == true)
     }
 
     private func seed(_ fixture: RemindersSQLiteFixtureBuilder.FixturePaths, _ sql: String) throws {

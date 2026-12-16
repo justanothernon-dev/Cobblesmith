@@ -25,13 +25,22 @@ extension SearchHostSources {
         case .calendar:
             return try await planCalendar(now: now)
         case .reminders:
-            let page = try await run(["reminders", "list", "--all-lists", "--completed", "--all", "--view", "full"])
-            let items = page.results
-            let active = Set(items.compactMap { $0["id"]?.text })
-            // A partial read (any warning) still upserts what it returned but never prunes what it missed.
-            let complete = page.warnings?.isEmpty ?? true
+            // Cursor-paged so every Permission Host frame stays bounded.
+            let base = ["reminders", "list", "--all-lists", "--state", "all", "--limit", "500"]
+            var items: [JSONValue] = []
+            var complete = true
+            var page = try await run(base)
+            while true {
+                items += page.results
+                // A partial read (any warning) still upserts what it returned but never prunes what it missed.
+                if page.warnings?.isEmpty == false { complete = false }
+                guard let next = page.nextCursor else { break }
+                page = try await run(base + ["--cursor", next])
+            }
+            let collected = items
+            let active = Set(collected.compactMap { $0["id"]?.text })
             return SemanticSlicePlan(
-                streamPages: { consume in try await consume(items.flatMap(Self.reminderDocuments)) },
+                streamPages: { consume in try await consume(collected.flatMap(Self.reminderDocuments)) },
                 activeSourceIDs: complete ? { @Sendable in active } : nil
             )
         }

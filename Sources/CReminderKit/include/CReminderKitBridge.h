@@ -238,6 +238,10 @@ NS_SWIFT_NAME(CRKReminderBridge)
                                                                              error:(NSError * _Nullable * _Nullable)error;
 - (nullable NSNumber *)fetchReminderCountInListUUID:(NSString *)listUUID
                                               error:(NSError * _Nullable * _Nullable)error;
+/// Counts open and completed Reminders and Subtasks in one Section of a list.
+- (nullable NSNumber *)fetchReminderCountInSectionUUID:(NSString *)sectionUUID
+                                              listUUID:(NSString *)listUUID
+                                                 error:(NSError * _Nullable * _Nullable)error;
 - (nullable CRKListDTO *)fetchListByUUID:(NSString *)listUUID
                                    error:(NSError * _Nullable * _Nullable)error;
 - (nullable CRKListDTO *)fetchDefaultListWithError:(NSError * _Nullable * _Nullable)error;

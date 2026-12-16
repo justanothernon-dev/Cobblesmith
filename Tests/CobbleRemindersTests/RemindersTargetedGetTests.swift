@@ -12,11 +12,13 @@ struct RemindersTargetedGetTests {
         return Set(snapshot.reminders.map(\.id))
     }
 
-    @Test func fullUUIDHydratesOnlyTheTargetAndItsOpenSubtasks() throws {
+    // Proves get hydrates only the target and its Subtasks, open and completed.
+    @Test func fullUUIDHydratesOnlyTheTargetAndItsSubtasks() throws {
         let fixture = try RemindersSQLiteFixtureBuilder.build()
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         #expect(try hydrated("aaaaaaaa-0000-4000-8000-000000000004", in: fixture) == [
-            "AAAAAAAA-0000-4000-8000-000000000004", "BBBBBBBB-0000-4000-8000-000000000001"
+            "AAAAAAAA-0000-4000-8000-000000000004", "BBBBBBBB-0000-4000-8000-000000000001",
+            "BBBBBBBB-0000-4000-8000-000000000002"
         ])
     }
 
@@ -34,7 +36,11 @@ struct RemindersTargetedGetTests {
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
         let service = RemindersReadService(storesDirectory: fixture.storesDir, permissions: { (.granted, .denied) })
         let parent = try #require(try service.get(id: "AAAAAAAA-0000-4000-8000-000000000004").results.first)
-        #expect(parent.subtasks?.map(\.id) == ["BBBBBBBB-0000-4000-8000-000000000001"])
+        // get lists every Subtask, marking completed ones.
+        #expect(parent.subtasks?.map(\.id) == [
+            "BBBBBBBB-0000-4000-8000-000000000001", "BBBBBBBB-0000-4000-8000-000000000002"
+        ])
+        #expect(parent.subtasks?.map { $0.completed == true } == [false, true])
         let completed = try service.get(id: "BBBBBBBB-0000-4000-8000-000000000002").results
         #expect(completed.map(\.completed) == [true])
         let ambiguous = try #require(throws: SmithError.self) { try service.get(id: "BBBBBBBB") }
@@ -145,13 +151,13 @@ extension RemindersTargetedGetTests {
         let service = RemindersReadService(storesDirectory: fixture.storesDir, permissions: { (.granted, .denied) })
         let list = try service.list(options: .init(list: "Studio Ops", account: "IcLoUD"))
         #expect(list.results.isEmpty == false && list.results.allSatisfy { $0.account == "iCloud" })
-        let sections = try service.sections(list: "Studio Ops", account: "ICLOUD")
-        #expect(sections.results.contains { $0.title == "Morning" })
+        let sections = try service.list(options: .init(list: "Studio Ops", account: "ICLOUD", section: "Morning"))
+        #expect(sections.results.allSatisfy { $0.section?.title == "Morning" })
         let calls: [(String, () throws -> Void)] = [
             ("reminder_not_found", { _ = try service.get(id: FakeRemindersStore.missing) }),
-            ("list_not_found", { _ = try service.sections(list: "") }),
+            ("list_not_found", { _ = try service.list(options: .init(list: "Missing")) }),
             ("section_not_found", { _ = try service.list(options: .init(list: "Studio Ops", section: "Missing")) }),
-            ("account_not_found", { _ = try service.sections(list: "Studio Ops", account: "Missing") })
+            ("account_not_found", { _ = try service.list(options: .init(list: "Studio Ops", account: "Missing")) })
         ]
         for (code, call) in calls {
             let error = #expect(throws: SmithError.self) { try call() }

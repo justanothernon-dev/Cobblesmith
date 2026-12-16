@@ -315,7 +315,7 @@ Four structural problems block running local Core ML models and on-demand speech
 | `memos` | Yes | `cobble memos list --all` + `Parakeet Ultra` fallback | Voice Memo title + embedded or in-memory ASR transcript slices | `"default"` |
 | `photos` | Yes (`--include-media` opt-in for pixels) | `cobble photos query --all --include-search-labels` | Title + caption + keywords + **Persons** + **Albums** + places + scene/document labels + Live Text OCR | `"default"` |
 | `calendar` | Yes | `cobble calendar events --all-calendars --all` | **Event** title + **Calendar** + location + notes + URL | `"default"` |
-| `reminders` | Yes | `cobble reminders list --all-lists --completed --all` | **Reminder** title + **Reminder List**/**Section** + tags + notes + **Subtasks** + URL | `"default"` |
+| `reminders` | Yes | `cobble reminders list --all-lists --state all --limit 500`, cursor-paged | **Reminder** title + **Reminder List**/**Section** + tags + notes (first 500 characters) + open **Subtasks** | `"default"` |
 | `contacts` | Yes | `cobble contacts find "" --all` | **Contact Card** display name + nickname + organization + **Handles** | `"default"` |
 
 - **Query and hydration flow (`cobble search "<query>" [--domain …] [--since <bound>] [--before <bound>] [--no-sync] [--limit 25] [--account <alias>]`):**

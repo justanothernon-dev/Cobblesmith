@@ -50,9 +50,11 @@ struct SearchHostSources: Sendable {
         case .reminders:
             command = "reminders"
         }
-        // `calendar get` has one full shape, so search keeps only the compact Event keys.
+        // `calendar get` and `reminders get` have one full shape and no `--view`.
         let isCalendar = candidate.domain == .calendar
-        let arguments = [command, "get", candidate.sourceID] + (isCalendar ? [] : ["--view", "summary"])
+        let arguments = candidate.domain == .photos
+            ? [command, "get", candidate.sourceID, "--view", "summary"]
+            : [command, "get", candidate.sourceID]
         do {
             guard let item = try await run(arguments).results.first else { return .notFound }
             return .found(isCalendar ? Self.compactEvent(item) : item)

@@ -129,6 +129,8 @@ public protocol RemindersStore: Sendable {
     func createSection(title: String, listId: String) throws -> ReminderSectionSummary
     func renameSection(id: String, listId: String, title: String) throws -> ReminderSectionSummary
     func deleteSection(id: String, listId: String) throws
+    /// Open and completed Reminders (and Subtasks) that belong to a Section.
+    func reminderCount(inSectionId: String, listId: String) throws -> Int
     func reorderSection(id: String, listId: String, placement: ReminderPlacementSpec) throws -> [ReminderSectionSummary]
 
     func groups() throws -> [ReminderGroupRecord]

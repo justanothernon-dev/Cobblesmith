@@ -29,7 +29,7 @@ struct RemindersWindowCreatedTodayTests {
         """)
 
         let service = try RemindersWindowTestSupport.service(fixture, nowISO: "2026-12-01T14:00:00Z")
-        let results = try service.today(options: .init(includeCreatedToday: true)).results
+        let results = try service.list(options: .init(window: .today, createdToday: true)).results
         #expect(results.map(\.id) == [
             "20000000-0000-4000-8000-000000000501", // fireDate = Dec 1 08:00 (earliest of -2d and -1d)
             "20000000-0000-4000-8000-000000000502", // startDate = Dec 1 10:00
@@ -71,7 +71,7 @@ struct RemindersWindowCreatedTodayTests {
         // March 7 (day before spring-forward): none of the March 8 fireDates may leak early.
         let mar7 = Set(try RemindersWindowTestSupport.service(
             fixture, timeZone: nyZone, nowISO: "2026-03-07T18:00:00Z"
-        ).today(options: .init(includeCreatedToday: true)).results.map(\.id))
+        ).list(options: .init(window: .today, createdToday: true)).results.map(\.id))
         #expect(!mar7.contains("20000000-0000-4000-8000-000000000511"))
         #expect(!mar7.contains("20000000-0000-4000-8000-000000000512"))
         #expect(!mar7.contains("20000000-0000-4000-8000-000000000513"))
@@ -79,7 +79,7 @@ struct RemindersWindowCreatedTodayTests {
         // March 8 (23-hour spring-forward day: 05:00Z .. 04:00Z next day).
         let mar8 = Set(try RemindersWindowTestSupport.service(
             fixture, timeZone: nyZone, nowISO: "2026-03-08T18:00:00Z"
-        ).today(options: .init(includeCreatedToday: true)).results.map(\.id))
+        ).list(options: .init(window: .today, createdToday: true)).results.map(\.id))
         #expect(mar8.contains("20000000-0000-4000-8000-000000000511"))
         #expect(mar8.contains("20000000-0000-4000-8000-000000000512"))
         #expect(mar8.contains("20000000-0000-4000-8000-000000000513"))
@@ -89,10 +89,10 @@ struct RemindersWindowCreatedTodayTests {
         // October 31 vs November 1 (25-hour fall-back day).
         let oct31 = Set(try RemindersWindowTestSupport.service(
             fixture, timeZone: nyZone, nowISO: "2026-10-31T18:00:00Z"
-        ).today().results.map(\.id))
+        ).list(options: .init(window: .today)).results.map(\.id))
         let nov1 = Set(try RemindersWindowTestSupport.service(
             fixture, timeZone: nyZone, nowISO: "2026-11-01T18:00:00Z"
-        ).today().results.map(\.id))
+        ).list(options: .init(window: .today)).results.map(\.id))
         #expect(!oct31.contains("20000000-0000-4000-8000-000000000516"))
         #expect(nov1.contains("20000000-0000-4000-8000-000000000516"))
     }
@@ -132,15 +132,13 @@ struct RemindersWindowCreatedTodayTests {
         """)
 
         let service = try RemindersWindowTestSupport.service(fixture, nowISO: "2026-12-01T14:00:00Z")
-        let summary = try service.today(options: .init(includeCreatedToday: true, view: .summary)).results
-        let full = try service.today(options: .init(includeCreatedToday: true, view: .full)).results
+        let summary = try service.list(options: .init(window: .today, createdToday: true)).results
         for (parentID, childTitle) in [
             ("20000000-0000-4000-8000-000000000521", "Child of start parent"),
             ("20000000-0000-4000-8000-000000000523", "Child of early parent"),
             ("20000000-0000-4000-8000-000000000525", "Child of created-today parent")
         ] {
-            #expect(summary.first { $0.id == parentID }?.openSubtaskCount == 1)
-            #expect(full.first { $0.id == parentID }?.subtasks?.map(\.title) == [childTitle])
+            #expect(summary.first { $0.id == parentID }?.subtasks?.map(\.title) == [childTitle])
         }
         for id in [
             "20000000-0000-4000-8000-000000000528",
@@ -153,7 +151,8 @@ struct RemindersWindowCreatedTodayTests {
         }
     }
 
-    // Proves --created-today surfaces open undated items on today only and gates creationDate in summary view.
+    // Proves --created-today surfaces open undated items on today only, gates creationDate in list, and is rejected
+    // (exit 2) on every other time selection.
     @Test func createdTodayIncludesOpenUndatedItemsAndScopesSummaryCreationDate() throws {
         let fixture = try RemindersSQLiteFixtureBuilder.build()
         defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
@@ -173,40 +172,32 @@ struct RemindersWindowCreatedTodayTests {
         """)
 
         let service = try RemindersWindowTestSupport.service(fixture, nowISO: "2026-12-01T14:20:00Z")
-        let defaultToday = try service.today().results
+        let defaultToday = try service.list(options: .init(window: .today)).results
         #expect(!defaultToday.contains { $0.id == "20000000-0000-4000-8000-000000000541" })
         #expect(defaultToday.allSatisfy { $0.creationDate == nil })
 
-        let withCreatedToday = try service.today(options: .init(includeCreatedToday: true)).results
+        let withCreatedToday = try service.list(options: .init(window: .today, createdToday: true)).results
         let createdItem = try #require(withCreatedToday.first { $0.id == "20000000-0000-4000-8000-000000000541" })
         #expect(createdItem.creationDate == "2026-12-01T10:15:00Z")
         #expect(!withCreatedToday.contains { $0.id == "20000000-0000-4000-8000-000000000542" })
         #expect(!withCreatedToday.contains { $0.id == "20000000-0000-4000-8000-000000000543" })
 
-        // Passing includeCreatedToday via Swift API to other windows must not leak items or creationDate.
-        let leakyOptions = RemindersReadOptions(includeCreatedToday: true, view: .summary)
-        let otherWindowResults = [
-            try service.tomorrow(options: leakyOptions).results,
-            try service.week(options: leakyOptions).results,
-            try service.upcoming(days: 5, options: leakyOptions).results,
-            try service.due(from: "2026-12-01", to: "2026-12-02", options: leakyOptions).results,
-            try service.overdue(options: leakyOptions).results,
-            try service.nowWindow(options: leakyOptions).results
+        let otherSelections: [RemindersReadOptions] = [
+            .init(window: .tomorrow, createdToday: true), .init(window: .days(5), createdToday: true),
+            .init(window: .hours(4), createdToday: true), .init(window: .now, createdToday: true),
+            .init(overdue: true, createdToday: true), .init(from: "2026-12-01", end: "2026-12-02", createdToday: true),
+            .init(query: "Undated", createdToday: true), .init(createdToday: true)
         ]
-        for results in otherWindowResults {
-            #expect(!results.contains { $0.id == "20000000-0000-4000-8000-000000000541" })
-            #expect(results.allSatisfy { $0.creationDate == nil })
+        for options in otherSelections {
+            let error = #expect(throws: SmithError.self) { try service.list(options: options) }
+            #expect(error?.code == "invalid_created_today" && error?.exitCode == .usageError)
         }
-        #expect(try service.list(options: leakyOptions).results.allSatisfy { $0.creationDate == nil })
-        #expect(
-            try service.search(query: "Undated", options: leakyOptions).results.allSatisfy { $0.creationDate == nil }
-        )
+        #expect(try service.list(options: .init(query: "Undated")).results.allSatisfy { $0.creationDate == nil })
 
-        // Full view always emits creationDate when present.
+        // get always emits creationDate when present.
         let fullGet = try #require(try service.get(id: "20000000-0000-4000-8000-000000000541").results.first)
         #expect(fullGet.creationDate == "2026-12-01T10:15:00Z")
-        let fullToday = try service.today(options: .init(view: .full)).results
-        let standup = fullToday.first { $0.id == "AAAAAAAA-0000-4000-8000-000000000002" }
+        let standup = try service.get(id: "AAAAAAAA-0000-4000-8000-000000000002").results.first
         #expect(standup?.creationDate == "2026-11-20T09:00:00Z")
     }
 

@@ -40,10 +40,6 @@ public enum RemindersIdentifier {
         CRKReminderBridge.normalizeBareUUID(raw)
     }
 
-    public static func reminderDeepLink(for uuid: String) -> String {
-        "x-apple-reminderkit://REMCDReminder/\(uuid.uppercased())"
-    }
-
     public static func resolveTarget(
         _ raw: String,
         candidates: [SmithCandidate]
@@ -213,28 +209,28 @@ enum RemindersNotFound {
     static func list(_ message: String = "No matching Reminder List.") -> SmithError {
         SmithError(
             code: "list_not_found", message: message, exitCode: .notFound,
-            hint: "Run cobble reminders lists to see list names."
+            hint: "Run cobble reminders sidebar --kind lists to see list names."
         )
     }
 
     static func section(_ message: String = "No matching Section in this Reminder List.") -> SmithError {
         SmithError(
             code: "section_not_found", message: message, exitCode: .notFound,
-            hint: "Run cobble reminders sections --list <list> to see Section names."
+            hint: "Run cobble reminders sidebar --kind lists to see each list's Sections."
         )
     }
 
     static func group(_ message: String = "No matching List Group.") -> SmithError {
         SmithError(
             code: "group_not_found", message: message, exitCode: .notFound,
-            hint: "Run cobble reminders groups to see List Group names."
+            hint: "Run cobble reminders sidebar --kind groups to see List Group names."
         )
     }
 
     static func account(_ name: String) -> SmithError {
         SmithError(
             code: "account_not_found", message: "No Reminders account is named '\(name)'.", exitCode: .notFound,
-            hint: "Run cobble reminders lists to see account names."
+            hint: "Run cobble reminders sidebar --kind lists to see account names."
         )
     }
 }

@@ -20,8 +20,8 @@ public enum SmartListFilterCodec {
         } else if let location = spec.location {
             try LocationInputGuard.validate(location)
         }
-        let hasRule = spec.flagged != nil || spec.priority != nil || !spec.tags.isEmpty
-            || !spec.includeLists.isEmpty || spec.datePreset != nil || spec.dateFrom != nil
+        let hasRule = spec.flagged != nil || spec.priority != nil || !spec.tags.isEmpty || !spec.includeLists.isEmpty
+            || !spec.excludeLists.isEmpty || spec.datePreset != nil || spec.dateFrom != nil
             || spec.dateTo != nil || spec.timeOfDay != nil || spec.vehicle != nil || spec.location != nil
         guard hasRule else { throw invalid }
     }
@@ -36,9 +36,11 @@ public enum SmartListFilterCodec {
             let names = try tagNames(spec)
             data["hashtags"] = ["hashtags": ["include": names, "exclude": [], "operation": operation]]
         }
-        if let list = spec.includeLists.first {
-            guard let uuid = RemindersIdentifier.normalizeUUID(list) else { throw invalid }
-            data["lists"] = ["include": [uuid], "exclude": []]
+        if !spec.includeLists.isEmpty || !spec.excludeLists.isEmpty {
+            let include = try spec.includeLists.map(listUUID)
+            let exclude = try spec.excludeLists.map(listUUID)
+            guard Set(include).isDisjoint(with: exclude) else { throw invalid }
+            data["lists"] = ["include": include, "exclude": exclude]
         }
         data["date"] = try dateFilter(spec)
         if let key = try timeKey(spec) { data["time"] = [key: ""] }
@@ -50,9 +52,15 @@ public enum SmartListFilterCodec {
 
     /// Rejects filter shapes the native Smart List cannot store.
     private static func checkSupported(_ spec: ReminderSmartListFilterInput) throws {
-        guard ["all", "any"].contains(spec.match), spec.includeLists.count <= 1, spec.excludeLists.isEmpty,
-              !spec.untagged, spec.relativeRange == nil, spec.flagged != false
-        else { throw invalid }
+        // A rule either includes lists or excludes them; Apple's filter editor never pairs the two.
+        guard ["all", "any"].contains(spec.match), spec.includeLists.isEmpty || spec.excludeLists.isEmpty else {
+            throw invalid
+        }
+    }
+
+    private static func listUUID(_ raw: String) throws -> String {
+        guard let uuid = RemindersIdentifier.normalizeUUID(raw) else { throw invalid }
+        return uuid
     }
 
     private static func tagNames(_ spec: ReminderSmartListFilterInput) throws -> [String] {
