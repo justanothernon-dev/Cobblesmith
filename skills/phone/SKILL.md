@@ -13,6 +13,7 @@ All `cobble phone` commands are read-only, run through the signed `Cobblesmith.a
 - `cobble phone calls get <id>` - one Call by the `id` from `list` (a UUID, opaque string, or local-only `pk-<n>` valid only on this Mac).
 
 Example:
+
 ```sh
 cobble phone calls list --direction missed --since 7d --limit 25
 cobble phone calls get <id>
@@ -28,6 +29,7 @@ Each Call returns `id`, `date`, `durationSeconds` (rounded to 1 decimal place), 
 - `cobble phone voicemail export <uuid> --out <path>` - copies downloaded audio bytes to a new owner-only file (an existing directory receives `<UUID>.<ext>`).
 
 Example:
+
 ```sh
 cobble phone voicemail list --unread --limit 20
 cobble phone voicemail list --query "appointment" --wrap-untrusted
