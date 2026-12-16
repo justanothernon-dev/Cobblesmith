@@ -143,6 +143,22 @@ struct PhotosWave1SlimmingTests {
         let service = PhotosService(systemLibraryURL: library)
         #expect(throws: SmithError.self) { _ = try service.getSummary(id: "00000000-0000-0000-0000-000000000000") }
     }
+
+    @Test("photos update validates patch conflicts, rating range, and non-empty edits locally before host handoff",
+          arguments: [
+              ["photos", "update", "fake", "--clear", "rating", "--rating", "3"],
+              ["photos", "update", "fake", "--clear", "caption", "--caption", "hi"],
+              ["photos", "update", "fake", "--clear", "location", "--location", "0,0"],
+              ["photos", "update", "fake", "--rating", "9"],
+              ["photos", "update", "fake"]
+          ])
+    func updateValidatesPatchBeforeHostHandoff(arguments: [String]) async throws {
+        #expect(throws: (any Error).self) {
+            _ = try Cobble.parseAsRoot(arguments)
+        }
+        let run = try await PhotosCLITestHelper.run(arguments)
+        #expect(run.exitCode == SmithExitCode.usageError.rawValue, "\(run.stdout)\(run.stderr)")
+    }
 }
 
 extension PhotosWave1SlimmingTests {

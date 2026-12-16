@@ -65,7 +65,15 @@ extension PhotosCLI {
         }
 
         func validate() throws {
-            guard editInput.isRequested else { return try batchInput.validate(positional: ids) }
+            guard editInput.isRequested else {
+                try batchInput.validate(positional: ids)
+                do {
+                    _ = try makePatch()
+                } catch let error as SmithError {
+                    throw ValidationError(error.message)
+                }
+                return
+            }
             let otherInput = !ids.isEmpty || batchInput.readsStdin || batchInput.idsFrom != nil || hasSharedEdits
             guard !otherInput, editInput.jsonl == nil || editInput.batchJson == nil else {
                 throw ValidationError(
@@ -74,17 +82,9 @@ extension PhotosCLI {
             }
         }
 
-        func rendered(
-            executionMode: DoctorExecutionMode,
-            environment: any SystemEnvironment,
-            host: WarmHostInvocation?
-        ) async throws -> PermissionHostOneShotResult {
-            if editInput.isRequested {
-                return try renderPage(await PhotosService().editAssetsBatch(editInput.resolve(host: host)))
-            }
-            let batch = try batchInput.resolve(positional: ids, host: host)
+        private func makePatch() throws -> PhotoEditPatch {
             let cleared = Set(clear)
-            let patch = try PhotoEditPatch(
+            return try PhotoEditPatch(
                 favorite: favorite,
                 hidden: hidden,
                 creationDate: creationDate,
@@ -98,7 +98,18 @@ extension PhotosCLI {
                 removeKeywords: removeKeywords,
                 clearKeywords: cleared.contains(.keywords)
             )
-            let output = try await PhotosService().editAssets(ids: batch.ids, patch: patch)
+        }
+
+        func rendered(
+            executionMode: DoctorExecutionMode,
+            environment: any SystemEnvironment,
+            host: WarmHostInvocation?
+        ) async throws -> PermissionHostOneShotResult {
+            if editInput.isRequested {
+                return try renderPage(await PhotosService().editAssetsBatch(editInput.resolve(host: host)))
+            }
+            let batch = try batchInput.resolve(positional: ids, host: host)
+            let output = try await PhotosService().editAssets(ids: batch.ids, patch: try makePatch())
             return try renderPage(batch.annotating(output))
         }
     }
