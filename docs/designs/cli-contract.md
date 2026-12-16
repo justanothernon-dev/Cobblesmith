@@ -1,7 +1,7 @@
 # Cobblesmith CLI Output Contract Redesign
 
 - **Author:** justanothernon-dev
-- **Status:** Approved
+- **Status:** Superseded by docs/architecture.md, ADR 0012, and ADR 0018 (PRs #59-#67 retired CobbleSchemas, Scope Tokens, and --dry-run).
 - **Date:** 2026-12-05
 
 --------------------------------------------------------------------------------

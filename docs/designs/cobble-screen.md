@@ -1,7 +1,7 @@
 # Native Window Screen Capture (`CobbleScreen`: `cobble screen`)
 
 * **Author:** justanothernon-dev
-* **Status:** Approved
+* **Status:** Superseded by docs/architecture.md and PR #64 (pruned Screen display metadata and legacy helpers).
 * **Date:** 2026-12-07
 
 --------------------------------------------------------------------------------

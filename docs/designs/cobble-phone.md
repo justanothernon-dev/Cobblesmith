@@ -1,7 +1,7 @@
 # Native Call History and Voicemail Domain (`CobblePhone`)
 
 - **Author:** justanothernon-dev
-- **Status:** Approved
+- **Status:** Superseded by docs/architecture.md and ADR 0018 / PR #62 (retired hand-rolled phone parser and unused contract layers).
 - **Date:** 2026-12-07
 
 --------------------------------------------------------------------------------
