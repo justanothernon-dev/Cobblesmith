@@ -93,6 +93,17 @@ enum RemindersSQLiteFixtureBuilder {
         )
     }
 
+    static func seed(_ fixture: FixturePaths, _ sql: String) throws {
+        var connection: OpaquePointer?
+        let store = fixture.storesDir.appendingPathComponent("Data-account1.sqlite")
+        let status = sqlite3_open_v2(store.path, &connection, SQLITE_OPEN_READWRITE, nil)
+        defer { sqlite3_close(connection) }
+        guard status == SQLITE_OK, let connection else {
+            throw NSError(domain: "RemindersSQLiteFixtureBuilder", code: Int(status))
+        }
+        exec(connection, sql)
+    }
+
     static func exec(_ handle: OpaquePointer, _ sql: String) {
         var errMsg: UnsafeMutablePointer<CChar>?
         if sqlite3_exec(handle, sql, nil, nil, &errMsg) != SQLITE_OK, let errMsg {

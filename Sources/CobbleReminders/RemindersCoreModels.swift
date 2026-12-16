@@ -126,6 +126,26 @@ public extension ReminderEarlyAlertRecord {
         let label = "\(amount) \(name)\(amount == 1 ? "" : "s") \(count < 0 ? "before" : "after")"
         return .init(unit: name, value: amount, label: label)
     }
+
+    /// Whether this Early Reminder fires strictly before the due date.
+    var isBefore: Bool {
+        value > 0 && label.hasSuffix(" before")
+    }
+
+    /// Computes the calendar date when a `"before"` Early Reminder fires relative to `dueDate`.
+    func fireDate(relativeTo dueDate: Date, calendar: Calendar) -> Date? {
+        guard isBefore else { return nil }
+        let component: Calendar.Component
+        switch unit {
+        case "minute": component = .minute
+        case "hour": component = .hour
+        case "day": component = .day
+        case "week": component = .weekOfYear
+        case "month": component = .month
+        default: return nil
+        }
+        return calendar.date(byAdding: component, value: -value, to: dueDate)
+    }
 }
 
 /// Configured default Reminder List target under `"reminders.defaultList"` (string title or object with account).

@@ -3,13 +3,23 @@ import SmithCore
 
 struct RemindersWindowEvaluator {
     enum Request {
-        case days(kind: String, offset: Int, count: Int)
+        case days(kind: String, offset: Int, count: Int, includeCreatedToday: Bool = false)
         case overdue(beforeTodayOnly: Bool)
         case now
         case due(from: String, end: String)
     }
 
+    struct Candidate {
+        let dueDate: Date?
+        let startDate: Date?
+        let creationDate: Date?
+        let earlyReminders: [ReminderEarlyAlertRecord]
+        let allDay: Bool
+        let completed: Bool
+    }
+
     let bounds: RemindersWindowBounds
+    let includeCreatedToday: Bool
     private let start: Date?
     private let end: Date
     private let allDayEnd: Date
@@ -22,35 +32,75 @@ struct RemindersWindowEvaluator {
         let today = calendar.startOfDay(for: now)
         let kind: String
         switch request {
-        case let .days(name, offset, count):
+        case let .days(name, offset, count, createdToday):
             guard count > 0,
                   let first = calendar.date(byAdding: .day, value: offset, to: today),
                   let last = calendar.date(byAdding: .day, value: count, to: first), last > first else {
                 throw Self.invalidWindow("Specify a positive number of days within the supported date range.")
             }
-            (kind, start, end, allDayEnd, openOnly) = (name, first, last, last, false)
+            (kind, start, end, allDayEnd, openOnly, includeCreatedToday) = (
+                name, first, last, last, false, name == "today" && createdToday
+            )
         case let .overdue(beforeTodayOnly):
-            (kind, start, end, allDayEnd, openOnly) = ("overdue", nil, beforeTodayOnly ? today : now, today, true)
+            (kind, start, end, allDayEnd, openOnly, includeCreatedToday) = (
+                "overdue", nil, beforeTodayOnly ? today : now, today, true, false
+            )
         case .now:
             guard let nextHour = calendar.dateInterval(of: .hour, for: now)?.end else {
                 throw Self.invalidWindow("Could not determine the next hour.")
             }
-            (kind, start, end, allDayEnd, openOnly) = ("now", nil, nextHour, today, true)
+            (kind, start, end, allDayEnd, openOnly, includeCreatedToday) = (
+                "now", nil, nextHour, today, true, false
+            )
         case let .due(from, endBound):
             guard let first = dates.parseBound(from, end: false), let last = dates.parseBound(endBound, end: true),
                   first < last else {
                 throw Self.invalidWindow("Specify an increasing due window using dates or ISO 8601 timestamps.")
             }
-            (kind, start, end, allDayEnd, openOnly) = ("due", first, last, last, false)
+            (kind, start, end, allDayEnd, openOnly, includeCreatedToday) = (
+                "due", first, last, last, false, false
+            )
         }
         bounds = RemindersWindowBounds(kind: kind, start: start.map(RemindersReadDates.timestamp),
                                        end: RemindersReadDates.timestamp(end))
     }
 
     func matchingDate(_ record: ReminderRecord) -> Date? {
-        guard let date = record.dueDate.flatMap(dates.parse),
-              contains(date, allDay: record.allDay == true, completed: record.completed == true) else { return nil }
-        return date
+        matchingDate(Candidate(
+            dueDate: record.dueDate.flatMap(dates.parse),
+            startDate: record.startDate.flatMap(dates.parse),
+            creationDate: record.creationDate.flatMap(dates.parse),
+            earlyReminders: record.earlyReminders ?? [],
+            allDay: record.allDay == true,
+            completed: record.completed == true
+        ))
+    }
+
+    func matchingDate(_ candidate: Candidate) -> Date? {
+        if let dueDate = candidate.dueDate,
+           contains(dueDate, allDay: candidate.allDay, completed: candidate.completed) {
+            return dueDate
+        }
+        guard let start, !candidate.completed else { return nil }
+        if let startDate = candidate.startDate, startDate < end,
+           candidate.dueDate.map({ $0 >= start }) ?? true {
+            return startDate
+        }
+        if let dueDate = candidate.dueDate, dueDate >= start {
+            let calendar = dates.calendar
+            if let fireDate = candidate.earlyReminders
+                .compactMap({ $0.fireDate(relativeTo: dueDate, calendar: calendar) })
+                .filter({ $0 < end })
+                .min() {
+                return fireDate
+            }
+        }
+        if includeCreatedToday, candidate.dueDate == nil,
+           let creationDate = candidate.creationDate,
+           creationDate >= start, creationDate < end {
+            return creationDate
+        }
+        return nil
     }
 
     func contains(_ date: Date, allDay: Bool, completed: Bool) -> Bool {

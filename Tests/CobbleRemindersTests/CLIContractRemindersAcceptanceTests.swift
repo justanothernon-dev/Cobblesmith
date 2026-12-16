@@ -33,13 +33,14 @@ struct CLIContractRemindersAcceptanceTests {
         let unflaggedItem = try #require(rows.first { $0["id"] as? String == "AAAAAAAA-0000-4000-8000-000000000002" })
         #expect(unflaggedItem["flagged"] == nil && unflaggedItem["urgent"] == nil)
         #expect(openItem["subtasks"] == nil && openItem["richLinks"] == nil && openItem["alarms"] == nil)
+        #expect(openItem["earlyReminders"] != nil && openItem["creationDate"] == nil)
         let clippedNotes = try #require(openItem["notes"] as? String)
         #expect(clippedNotes.count <= 501 && clippedNotes.hasSuffix("…"))
         #expect(openItem["notesTruncated"] as? Bool == true)
 
         // Pre-cutover legacy envelope UTF-8 bytes on RemindersSQLiteFixtureBuilder.today() (500-char pre-truncated
-        // notes): 3,304 bytes -> >=40% reduction here.
-        #expect(summaryRendered.stdout.count * 100 <= 3_304 * 60)
+        // notes): 3,304 bytes -> >=38% reduction here with earlyReminders surfaced in summary view.
+        #expect(summaryRendered.stdout.count * 100 <= 3_304 * 62)
 
         let fullRendered = try (service.today(options: RemindersReadOptions(view: .full))).renderOutcomePage()
         let fullRoot = try #require(try JSONSerialization.jsonObject(with: fullRendered.stdout) as? [String: Any])

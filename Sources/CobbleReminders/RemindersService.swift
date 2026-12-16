@@ -42,7 +42,10 @@ public struct RemindersReadService: Sendable {
     public func today(
         options: RemindersReadOptions = .init()
     ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
-        try window(.days(kind: "today", offset: 0, count: 1), options: options)
+        try window(
+            .days(kind: "today", offset: 0, count: 1, includeCreatedToday: options.includeCreatedToday),
+            options: options
+        )
     }
 
     public func tomorrow(

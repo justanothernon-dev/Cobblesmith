@@ -13,6 +13,7 @@ public struct RemindersReadOptions: Sendable, Equatable {
     public let includeNotes: Bool
     public let includeSubtasks: Bool
     public let beforeTodayOnly: Bool
+    public let includeCreatedToday: Bool
     public let limit: Int?
     public let cursor: String?
     public let all: Bool
@@ -29,6 +30,7 @@ public struct RemindersReadOptions: Sendable, Equatable {
         includeNotes: Bool = true,
         includeSubtasks: Bool = true,
         beforeTodayOnly: Bool = false,
+        includeCreatedToday: Bool = false,
         limit: Int? = nil,
         cursor: String? = nil,
         all: Bool = false,
@@ -44,6 +46,7 @@ public struct RemindersReadOptions: Sendable, Equatable {
         self.includeNotes = includeNotes
         self.includeSubtasks = includeSubtasks
         self.beforeTodayOnly = beforeTodayOnly
+        self.includeCreatedToday = includeCreatedToday
         self.limit = limit
         self.cursor = cursor
         self.all = all

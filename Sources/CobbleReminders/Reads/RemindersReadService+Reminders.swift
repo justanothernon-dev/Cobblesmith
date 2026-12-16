@@ -43,7 +43,7 @@ extension RemindersReadService {
         let (page, cursor) = try paginate(matches, options: options, export: command == "export")
         return output(
             page, source: source, options: options, children: openChildren(visible),
-            cursor: cursor, window: window?.bounds
+            cursor: cursor, window: window
         )
     }
 
@@ -136,9 +136,10 @@ extension RemindersReadService {
     private func output(
         _ page: [ReminderRecord], source: RemindersReadSource, options: RemindersReadOptions,
         children: [String: [ReminderSubtaskSummary]], cursor: String? = nil,
-        window: RemindersWindowBounds? = nil
+        window: RemindersWindowEvaluator? = nil
     ) -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
         let isSummary = options.view == .summary
+        let includeSummaryCreationDate = window?.includeCreatedToday == true
         let resolver = !isSummary && page.contains { !($0.attachments ?? []).isEmpty }
             ? RemindersAttachmentResolver(storesDirectory: directory) : nil
         let records = page.map { record in
@@ -156,9 +157,12 @@ extension RemindersReadService {
                     id: record.id, title: record.title, listId: record.listId, listTitle: record.listTitle,
                     account: record.account, section: summarySection, parentId: record.parentId,
                     parentTitle: record.parentTitle, completed: record.completed == true, dueDate: record.dueDate,
+                    startDate: record.startDate,
+                    creationDate: includeSummaryCreationDate ? record.creationDate : nil,
                     allDay: record.allDay == true, priority: record.priority, flagged: record.flagged == true,
                     urgent: record.urgent == true, notes: projectedNotes, notesTruncated: notesTruncated,
-                    tags: record.tags ?? [], openSubtaskCount: subtasks.count
+                    tags: record.tags ?? [], openSubtaskCount: subtasks.count,
+                    earlyReminders: record.earlyReminders ?? []
                 )
             }
             let notes = options.includeNotes ? record.notes : nil
@@ -168,6 +172,7 @@ extension RemindersReadService {
                 account: record.account, section: record.section, parentId: record.parentId,
                 parentTitle: record.parentTitle, completed: record.completed == true,
                 completionDate: record.completionDate, dueDate: record.dueDate, startDate: record.startDate,
+                creationDate: record.creationDate,
                 allDay: record.allDay == true, priority: record.priority, flagged: record.flagged == true,
                 urgent: record.urgent == true, notes: notes, notesTruncated: false, url: record.url,
                 richLinks: record.richLinks ?? [], tags: record.tags ?? [],
@@ -177,7 +182,7 @@ extension RemindersReadService {
                 attachments: resolver.map { attachments.map($0.verify) } ?? attachments, deepLink: record.deepLink
             )
         }
-        return source.output(records, cursor: cursor, window: window)
+        return source.output(records, cursor: cursor, window: window?.bounds)
     }
 
 }
