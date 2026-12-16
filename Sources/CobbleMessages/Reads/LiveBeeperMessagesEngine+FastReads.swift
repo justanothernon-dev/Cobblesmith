@@ -21,6 +21,14 @@ extension LiveBeeperMessagesEngine {
         try chatStore.historyChanges(since: since, before: before)
     }
 
+    func windowActivity(since: Date?, before: Date) async throws -> [ConversationActivity] {
+        do {
+            return try chatStore.windowActivity(since: since, before: before)
+        } catch {
+            throw chatStore.mapDatabaseError(error)
+        }
+    }
+
     func fetchBoundedMessages(
         conversationId: String,
         request: MessageHistoryRequest
@@ -215,8 +223,10 @@ extension LiveBeeperMessagesEngine {
     }
 
     private func hasHistoryLookahead(_ messages: [EngineMessageSnapshot], request: MessageHistoryRequest) -> Bool {
+        // Only an original Message inside the window can decide the last speaker; an edit or retraction cannot.
         if request.requiresLastSpeaker && !messages.contains(where: {
-            isInWindow($0, request: request) && !$0.isAction && !$0.isRetracted
+            !$0.isAction && !$0.isRetracted
+                && $0.isActive(from: request.minTimestamp, to: request.maxTimestamp, includeChanges: false)
         }) { return false }
         return previewCutoff(messages, request: request) != nil
     }

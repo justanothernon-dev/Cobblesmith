@@ -21,6 +21,10 @@ public struct WriteReceiptItem: Encodable, Sendable, Equatable {
     public let downloaded: Bool?
     /// `load-attachment`: the verified attachments in the canonical read projection.
     public let attachments: [MessageAttachmentItem]?
+    /// `update --read`: the requested read state (`status` says whether it was proved).
+    public let read: Bool?
+    /// `update --muted`: the requested Hide Alerts state (`status` says whether it was proved).
+    public let muted: Bool?
 
     public init(
         conversationId: String? = nil,
@@ -38,7 +42,9 @@ public struct WriteReceiptItem: Encodable, Sendable, Equatable {
         error: ConversationInlineError? = nil,
         candidates: [SmithCandidate]? = nil,
         downloaded: Bool? = nil,
-        attachments: [MessageAttachmentItem]? = nil
+        attachments: [MessageAttachmentItem]? = nil,
+        read: Bool? = nil,
+        muted: Bool? = nil
     ) {
         self.conversationId = conversationId
         self.status = status
@@ -56,30 +62,35 @@ public struct WriteReceiptItem: Encodable, Sendable, Equatable {
         self.candidates = candidates
         self.downloaded = downloaded
         self.attachments = attachments
+        self.read = read
+        self.muted = muted
     }
 }
 
-/// Options controlling `cobble messages send`.
+/// Options controlling `cobble messages send`: a file, then texts, to one exact Conversation ID.
 public struct MessagesSendOptions: Sendable, Equatable {
     public let target: String
     public let texts: [String]
     public let filePath: String?
+    /// Quote this Message's Thread Root on every item.
+    public let replyTo: String?
     public let markRead: Bool?
     public let expectLatest: String?
 
     public init(
-        target: String, texts: [String] = [], filePath: String? = nil, markRead: Bool? = nil,
-        expectLatest: String? = nil
+        target: String, texts: [String] = [], filePath: String? = nil, replyTo: String? = nil,
+        markRead: Bool? = nil, expectLatest: String? = nil
     ) {
         self.target = target
         self.texts = texts
         self.filePath = filePath
+        self.replyTo = replyTo
         self.markRead = markRead
         self.expectLatest = expectLatest
     }
 }
 
-/// Options controlling `cobble messages new` (`--title` and `--name` are refused by the CLI before this exists).
+/// Options controlling `cobble messages new`: explicit phone or email Handles and one first text.
 public struct MessagesNewOptions: Sendable, Equatable {
     public let recipients: [String]
     public let text: String
@@ -92,39 +103,19 @@ public struct MessagesNewOptions: Sendable, Equatable {
     }
 }
 
-/// Options controlling `cobble messages reply`.
-public struct MessagesReplyOptions: Sendable, Equatable {
-    public let target: String
-    public let messageId: String
-    public let text: String?
-    public let filePath: String?
-    public let markRead: Bool?
-    public let expectLatest: String?
-
-    public init(
-        target: String, messageId: String, text: String? = nil, filePath: String? = nil, markRead: Bool? = nil,
-        expectLatest: String? = nil
-    ) {
-        self.target = target
-        self.messageId = messageId
-        self.text = text
-        self.filePath = filePath
-        self.markRead = markRead
-        self.expectLatest = expectLatest
-    }
-}
-
-/// Options controlling `cobble messages react` and `cobble messages unreact`.
+/// Options controlling `cobble messages react` (`remove` takes the Reaction off).
 public struct MessagesReactionOptions: Sendable, Equatable {
     public let target: String
     public let messageId: String
     public let reaction: String
+    public let remove: Bool
     public let markRead: Bool?
 
-    public init(target: String, messageId: String, reaction: String, markRead: Bool? = nil) {
+    public init(target: String, messageId: String, reaction: String, remove: Bool = false, markRead: Bool? = nil) {
         self.target = target
         self.messageId = messageId
         self.reaction = reaction
+        self.remove = remove
         self.markRead = markRead
     }
 }
@@ -142,8 +133,8 @@ public struct MessagesEditOptions: Sendable, Equatable {
     }
 }
 
-/// Options controlling `cobble messages undo-send`.
-public struct MessagesUndoSendOptions: Sendable, Equatable {
+/// Options controlling `cobble messages unsend`.
+public struct MessagesUnsendOptions: Sendable, Equatable {
     public let target: String
     public let messageId: String
 
@@ -153,21 +144,20 @@ public struct MessagesUndoSendOptions: Sendable, Equatable {
     }
 }
 
-/// Options controlling multi-target `mark-read`, `mark-unread`, `mute`, and `unmute`.
-public struct MessagesBatchTargetOptions: Sendable, Equatable {
-    public let targets: [String]
-
-    public init(targets: [String]) {
-        self.targets = targets
-    }
+/// The one state field an `update` sets.
+public enum MessagesUpdateField: Sendable, Equatable {
+    case read(Bool)
+    case muted(Bool)
 }
 
-/// Options controlling `cobble messages notify-anyway`.
-public struct MessagesNotifyAnywayOptions: Sendable, Equatable {
-    public let target: String
+/// Options controlling `cobble messages update`: one field, applied to each Conversation ID with its own receipt.
+public struct MessagesUpdateOptions: Sendable, Equatable {
+    public let targets: [String]
+    public let field: MessagesUpdateField
 
-    public init(target: String) {
-        self.target = target
+    public init(targets: [String], field: MessagesUpdateField) {
+        self.targets = targets
+        self.field = field
     }
 }
 
@@ -196,8 +186,28 @@ extension WriteReceiptItem {
     func uncertain(sentMessageId: String? = nil, warning: String?, hint: String?) -> WriteReceiptItem {
         .init(conversationId: conversationId, status: "uncertain", retrySafe: false,
               sentMessageId: sentMessageId ?? self.sentMessageId, targetMessageId: targetMessageId,
-              threadRootId: threadRootId, warning: warning, hint: hint,
-              nextCommand: conversationId.map(MessagesFormatting.threadCommand(for:)))
+              threadRootId: threadRootId, created: created, warning: warning, hint: hint,
+              nextCommand: conversationId.map(MessagesFormatting.getCommand(for:)), itemKind: itemKind,
+              read: read, muted: muted)
+    }
+
+    func verified(sentMessageId: String) -> WriteReceiptItem {
+        .init(conversationId: conversationId, status: "verified", sentMessageId: sentMessageId,
+              targetMessageId: targetMessageId, threadRootId: threadRootId, created: created, itemKind: itemKind)
+    }
+
+    func with(hint: String) -> WriteReceiptItem {
+        .init(conversationId: conversationId, status: status, retrySafe: retrySafe, sentMessageId: sentMessageId,
+              targetMessageId: targetMessageId, threadRootId: threadRootId, created: created, markedRead: markedRead,
+              warning: warning, hint: hint, nextCommand: nextCommand, itemKind: itemKind, read: read, muted: muted)
+    }
+
+    /// The cleanup outcome on the final receipt: `markedRead` when proved, or the failure as `warning`.
+    func withCleanup(markedRead: Bool, warning: String?) -> WriteReceiptItem {
+        .init(conversationId: conversationId, status: status, retrySafe: warning == nil ? retrySafe : false,
+              sentMessageId: sentMessageId, targetMessageId: targetMessageId, threadRootId: threadRootId,
+              created: created, markedRead: markedRead, warning: warning, hint: hint, nextCommand: nextCommand,
+              itemKind: itemKind)
     }
 
     func loaded(_ attachments: [MessageAttachmentItem], downloaded: Bool) -> WriteReceiptItem {

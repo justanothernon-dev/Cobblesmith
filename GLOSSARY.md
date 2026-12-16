@@ -59,7 +59,7 @@ An emoji or standard tapback response attached to one specific **Message**.
 _Avoid_: Tapback
 
 **Conversation ID**:
-The stable identifier of one **Conversation** (for example `iMessage;+;chat123`), returned as `id` by every Messages read and accepted as a target by every Messages command.
+The stable identifier of one **Conversation** (for example `iMessage;+;chat123`), returned as `id` by every Messages read. Writes to an existing **Conversation** take only this ID; reads also accept a **Handle**, **Contact Card** name or exact group title.
 _Avoid_: Conversation GUID, chat GUID
 
 **Member Preview**:
@@ -67,13 +67,16 @@ The display-only string `memberPreview` on every group **Conversation**, titled 
 _Avoid_: label
 
 **Turn Preview**:
-The latest 3 **Turns** that `unread`, `recent`, `owe` and default `thread` return for a **Conversation**, held to a fixed 50-**Message** page budget shared across those **Turns**.
+The latest 3 **Turns** that `cobble messages list` and default `get` return for a **Conversation**, held to a fixed 50-**Message** page budget shared across those **Turns**.
 
 **Owed Conversation**:
-A **Conversation** where someone else sent the newest **Message**, as listed by `cobble messages owe`.
+A **Conversation** where someone else sent the last original **Message** inside the read's time window (all history when unbounded), as listed by `cobble messages list --owe`. An edit or retraction never makes a **Conversation** owed.
 
 **Automated Sender**:
-The other party of a one-to-one **Conversation** whose **Handle** starts with `urn:biz:` (any case), is 3-6 ASCII digits, or contains an ASCII letter and no `@`. `owe` skips these before loading them; group **Conversations** and every other read are never filtered.
+The other party of a one-to-one **Conversation** whose **Handle** starts with `urn:biz:` (any case), is 3-6 ASCII digits once spaces, hyphens and one leading `+` are ignored, or contains an ASCII letter and no `@`. `list --owe` skips these before loading them and counts them in line-1 `warnings`; group **Conversations** and every read without `--owe` are never filtered.
+
+**Read Window**:
+The half-open time range `[--since, --before)` of a Messages read: `--since` is inclusive, `--before` exclusive, and a date-only `--before` means the following local midnight, so the named day is included.
 
 ## Calendar
 

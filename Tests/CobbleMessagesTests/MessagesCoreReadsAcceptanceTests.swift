@@ -21,7 +21,7 @@ struct MessagesCoreReadsAcceptanceTests {
             now: { now }
         )
 
-        let defaultOut = try await service.unread(MessagesReadOptions())
+        let defaultOut = try await service.list(MessagesListOptions(unread: true))
         #expect(defaultOut.resolvedExitCode == .success)
         #expect(defaultOut.results.count == 15)
         #expect(defaultOut.results[0].participants == nil)
@@ -31,11 +31,11 @@ struct MessagesCoreReadsAcceptanceTests {
         #expect(defaultOut.results[0].turns[1].messages.count == 2)
         #expect(defaultOut.results[1].markedUnread == true)
 
-        let noGroupsOut = try await service.unread(MessagesReadOptions(noGroups: true))
+        let noGroupsOut = try await service.list(MessagesListOptions(unread: true, noGroups: true))
         #expect(!noGroupsOut.results.contains(where: { $0.type == "group" }))
 
         let cursor = try #require(defaultOut.outcome.nextCursor)
-        let allOut = try await service.unread(MessagesReadOptions(cursor: cursor))
+        let allOut = try await service.list(MessagesListOptions(unread: true, cursor: cursor))
         #expect(allOut.results.count == 5)
         let oldChat = allOut.results.first(where: { $0.id == "iMessage;-;+14155550201" })
         #expect(oldChat?.turns.isEmpty == false)
@@ -51,9 +51,9 @@ struct MessagesCoreReadsAcceptanceTests {
             now: { now }
         )
 
-        let recentWindow = try await service.recent(MessagesReadOptions(since: "20m"))
+        let recentWindow = try await service.list(MessagesListOptions(since: "20m"))
         #expect(recentWindow.results.count == 4)
-        let owed = try await service.owe()
+        let owed = try await service.list(MessagesListOptions(owe: true))
         // The short code and the Apple Business Handle are automated 1:1 senders; the rest stay owed.
         #expect(owed.results.count == 3)
         #expect(owed.outcome.warnings == ["Skipped 2 automated 1:1 Conversations."])
@@ -73,7 +73,7 @@ struct MessagesCoreReadsAcceptanceTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
             now: { now }
         )
-        let output = try await service.recent(MessagesReadOptions())
+        let output = try await service.list(MessagesListOptions())
         let rendered = try #require(output.results.first?.turns.first?.messages.first)
 
         #expect(rendered.reactions?.map(\.emoji) == ["heart", "like", "dislike", "laugh", "emphasize", "question", "🔥"])
@@ -96,7 +96,7 @@ struct MessagesCoreReadsAcceptanceTests {
         var seen: [String] = []
         var cursor: String?
         for _ in 0..<5 {
-            let page = try await service.recent(MessagesReadOptions(limit: 2, cursor: cursor))
+            let page = try await service.list(MessagesListOptions(limit: 2, cursor: cursor))
             seen.append(contentsOf: page.results.map(\.id))
             cursor = page.outcome.nextCursor
             if cursor == nil { break }
@@ -115,7 +115,7 @@ struct MessagesCoreReadsAcceptanceTests {
             engine: MessagesReadsTestFixtures.makePartialFailureFixture(now: now, includeBroken: true),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { now }
-        ).recent(MessagesReadOptions())
+        ).list(MessagesListOptions())
 
         #expect(partialOut.resolvedExitCode == .success)
         #expect(partialOut.outcome.warnings?.isEmpty == false)
@@ -128,7 +128,7 @@ struct MessagesCoreReadsAcceptanceTests {
             engine: MessagesReadsTestFixtures.makePartialFailureFixture(now: now, includeBroken: false),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .notDetermined)),
             now: { now }
-        ).recent(MessagesReadOptions())
+        ).list(MessagesListOptions())
         #expect(cleanDenied.resolvedExitCode == .success)
         #expect(cleanDenied.outcome.warnings?.isEmpty == false)
         #expect(cleanDenied.extras.contactsAccess == "not_determined")
@@ -372,13 +372,13 @@ extension MessagesCoreReadsAcceptanceTests {
             ),
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
         )
-        let thread = try await service.thread(.init(target: chat, turns: 1))
+        let thread = try await service.get(.init(target: chat, limit: 1))
         let item = try #require(thread.results.first)
         #expect(item.latestMessageId == "answer" && item.turns.count == 1)
         // A whole Turn fits the page, so nothing is truncated and line 1 alone carries the continuation.
         #expect(item.truncated == nil && item.olderCursor == nil)
         let cursor = try #require(thread.outcome.nextCursor)
-        let older = try await service.thread(.init(target: chat, turns: 1, cursor: cursor))
+        let older = try await service.get(.init(target: chat, limit: 1, cursor: cursor))
         #expect(older.results.first?.latestMessageId == "question")
         #expect(older.outcome.nextCursor == nil)
     }

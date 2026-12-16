@@ -8,19 +8,9 @@ struct Messages: ParsableCommand {
         commandName: "messages",
         abstract: "Read and update Apple Messages Conversations as JSON.",
         subcommands: [
-            MessagesUnread.self,
-            MessagesRecent.self,
-            MessagesOwe.self,
-            MessagesThread.self,
-            Search.self,
-            Who.self,
-            Watch.self,
-            Send.self,
-            New.self,
-            Reply.self, React.self, Unreact.self, Edit.self, UndoSend.self,
-            MarkRead.self, MarkUnread.self, Mute.self, Unmute.self, NotifyAnyway.self, LoadAttachment.self,
-            IndexScan.self,
-            UnsupportedMessagesWrite.self
+            MessagesList.self, MessagesGet.self, Search.self, Watch.self,
+            Send.self, New.self, React.self, Edit.self, Unsend.self, Update.self, LoadAttachment.self,
+            IndexScan.self
         ]
     )
 
@@ -71,110 +61,56 @@ struct Messages: ParsableCommand {
     }
 }
 
-struct MessagesWindowOptions: ParsableArguments {
+struct MessagesList: CobbleCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "list",
+        abstract: "Conversations newest first, each with its latest Turns (15 by default).",
+        discussion: """
+        Filters combine. --unread: unread or marked unread. --owe: someone else sent the last Message in the \
+        window (automated 1:1 senders such as short codes are skipped and counted in warnings). --with: \
+        Conversations, direct or group, that include this Handle or Contact Card. Times: --since is inclusive, \
+        --before exclusive, and a date-only --before includes that whole day.
+        """
+    )
+
+    @OptionGroup var options: CobbleOptions
+    var route: CommandRoute {
+        let query = listOptions
+        return .messagesRead(self) { try await $0.list(query) }
+    }
+
+    @Flag(help: "Only unread or marked-unread Conversations.")
+    var unread = false
+
+    @Flag(help: "Only Conversations where someone else sent the last Message.")
+    var owe = false
+
+    @Option(name: .customLong("with"), help: "Only Conversations that include this Handle or Contact Card name.")
+    var person: String?
+
+    @Option(help: "Only activity at or after this time (20m, 12h, 3d, 2w, today, YYYY-MM-DD, ISO-8601).")
+    var since: String?
+
+    @Option(help: "Only activity before this time; a date includes that whole day.")
+    var before: String?
+
     @Flag(help: "Leave out group Conversations.")
     var noGroups = false
 
-    @Option(help: "Maximum Conversations per page.")
+    @Option(help: "Conversations per page, 1-100 (default: 15).")
     var limit: Int?
 
     @Option(help: "Opaque nextCursor value from the previous page.")
     var cursor: String?
-}
 
-enum MessagesReadVerb: String, Sendable {
-    case unread
-    case recent
-    case owe
-
-    func read(
-        _ service: MessagesReadService,
-        options: MessagesReadOptions
-    ) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
-        switch self {
-        case .unread: try await service.unread(options)
-        case .recent: try await service.recent(options)
-        case .owe: try await service.owe(options)
-        }
+    func validate() throws {
+        if let limit, !(1...100).contains(limit) { throw ValidationError("--limit must be between 1 and 100.") }
     }
-}
 
-struct MessagesUnread: CobbleCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "unread",
-        abstract: "Unread Conversations with their latest Turns."
-    )
-
-    @OptionGroup var options: CobbleOptions
-    var route: CommandRoute {
-        let options = readOptions
-        return .messagesRead(self) { try await Self.verb.read($0, options: options) }
-    }
-    @OptionGroup var window: MessagesWindowOptions
-
-    static let verb = MessagesReadVerb.unread
-
-    var readOptions: MessagesReadOptions {
-        MessagesReadOptions(
-            noGroups: window.noGroups,
-            limit: window.limit,
-            cursor: window.cursor
-        )
-    }
-}
-
-struct MessagesRecent: CobbleCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "recent",
-        abstract: "Recent Conversations, read or unread (15 by default)."
-    )
-
-    @OptionGroup var options: CobbleOptions
-    var route: CommandRoute {
-        let options = readOptions
-        return .messagesRead(self) { try await Self.verb.read($0, options: options) }
-    }
-    @OptionGroup var window: MessagesWindowOptions
-
-    @Option(help: "Only Conversations and Turns at or after this time (20m, 12h, 3d, 2w, YYYY-MM-DD, ISO-8601).")
-    var since: String?
-
-    @Option(help: "Only Conversations and Turns at or before this time.")
-    var before: String?
-
-    static let verb = MessagesReadVerb.recent
-
-    var readOptions: MessagesReadOptions {
-        MessagesReadOptions(
-            noGroups: window.noGroups,
-            limit: window.limit,
-            since: since,
-            before: before,
-            cursor: window.cursor
-        )
-    }
-}
-
-struct MessagesOwe: CobbleCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "owe",
-        abstract: "Conversations where someone else sent the newest Message (15 by default)."
-    )
-
-    @OptionGroup var options: CobbleOptions
-    var route: CommandRoute {
-        let options = readOptions
-        return .messagesRead(self) { try await Self.verb.read($0, options: options) }
-    }
-    @OptionGroup var window: MessagesWindowOptions
-
-    static let verb = MessagesReadVerb.owe
-
-    var readOptions: MessagesReadOptions {
-        MessagesReadOptions(
-            noGroups: window.noGroups,
-            limit: window.limit,
-            cursor: window.cursor
+    var listOptions: MessagesListOptions {
+        MessagesListOptions(
+            unread: unread, owe: owe, with: person, noGroups: noGroups, limit: limit,
+            since: since, before: before, cursor: cursor
         )
     }
 }

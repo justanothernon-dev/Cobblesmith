@@ -65,10 +65,9 @@ protocol MessagesWriteEngine: Sendable {
         conversationId: String, messageId: String, reactionKey: String, active: Bool
     ) async throws -> EngineReactionOutcome
     func editMessage(conversationId: String, messageId: String, text: String) async throws
-    func undoSend(conversationId: String, messageId: String) async throws
+    func unsend(conversationId: String, messageId: String) async throws
     func markAsUnread(conversationId: String) async throws
     func setMuted(conversationId: String, muted: Bool) async throws
-    func notifyAnyway(conversationId: String) async throws
     /// Clicks the offloaded attachment cell of one Message part so Messages downloads it.
     func loadAttachment(conversationId: String, messageId: String) async throws
 }

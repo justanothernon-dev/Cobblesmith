@@ -35,13 +35,24 @@ final class FixtureMessagesReadEngine: MessagesReadEngine, @unchecked Sendable {
                 for message in messages {
                     let candidates = [message.editedTimestamp, message.historyChangeTimestamp]
                         .compactMap { $0 }
-                        .filter { $0 >= since && $0 <= upper }
+                        .filter { $0 >= since && $0 < upper }
                     if let latest = candidates.max() {
                         changes[conversationID, default: [:]][message.id] = latest
                     }
                 }
             }
             return changes
+        }
+    }
+
+    /// Like `chat.db`: each Conversation's latest original Message inside `[since, before)`.
+    func windowActivity(since: Date?, before: Date) async throws -> [ConversationActivity] {
+        lock.withLock {
+            conversationsValue.compactMap { chat in
+                let dates = (messagesByConversationValue[chat.id] ?? []).map(\.timestamp)
+                    .filter { $0 >= (since ?? .distantPast) && $0 < before }
+                return dates.max().map { ConversationActivity(id: chat.id, rowId: chat.rowId, latest: $0) }
+            }
         }
     }
 

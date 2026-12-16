@@ -22,6 +22,7 @@ final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable
     private let readReceiptError: (any Error)?
     private var readReceiptCallsValue: [String] = []
     private let unseenByConversation: [String: [SmithErrorMessagePreview]]
+    private let unseenAfterSends: Int
     private var matchingSnapshotsQueue: [[ParticipantConversationSnapshot]]
     private let sendDelayMilliseconds: Int
     private let readback: (@Sendable (String, String) throws -> String?)?
@@ -53,6 +54,7 @@ final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable
         unreadQueues: [String: [Bool]] = [:],
         readReceiptError: (any Error)? = nil,
         unseenByConversation: [String: [SmithErrorMessagePreview]] = [:],
+        unseenAfterSends: Int = 0,
         matchingSnapshotsQueue: [[ParticipantConversationSnapshot]] = [[]],
         sendDelayMilliseconds: Int = 0,
         messages: [EngineMessageSnapshot] = [],
@@ -69,6 +71,7 @@ final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable
         self.unreadQueues = unreadQueues
         self.readReceiptError = readReceiptError
         self.unseenByConversation = unseenByConversation
+        self.unseenAfterSends = unseenAfterSends
         self.matchingSnapshotsQueue = matchingSnapshotsQueue
         self.sendDelayMilliseconds = sendDelayMilliseconds
         self.messages = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
@@ -139,7 +142,8 @@ final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable
 
     func newestIncomingMessages(conversationId: String, afterMessageId: String) async throws
         -> [SmithErrorMessagePreview] {
-        unseenByConversation[conversationId] ?? []
+        // New incoming Messages appear only once `unseenAfterSends` items have been sent.
+        lock.withLock { sendCallsValue.count >= unseenAfterSends ? unseenByConversation[conversationId] ?? [] : [] }
     }
 
     func matchingConversations(normalizedHandles: Set<String>) async throws -> [ParticipantConversationSnapshot] {
@@ -176,8 +180,8 @@ final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable
         try await act("edit:\(conversationId):\(messageId)", conversationId: conversationId)
     }
 
-    func undoSend(conversationId: String, messageId: String) async throws {
-        try await act("undoSend:\(conversationId):\(messageId)", conversationId: conversationId)
+    func unsend(conversationId: String, messageId: String) async throws {
+        try await act("unsend:\(conversationId):\(messageId)", conversationId: conversationId)
     }
 
     func markAsUnread(conversationId: String) async throws {
@@ -187,10 +191,6 @@ final class FixtureMessagesWriteEngine: MessagesWriteEngine, @unchecked Sendable
 
     func setMuted(conversationId: String, muted: Bool) async throws {
         try await act("\(muted ? "mute" : "unmute"):\(conversationId)", conversationId: conversationId)
-    }
-
-    func notifyAnyway(conversationId: String) async throws {
-        try await act("notifyAnyway:\(conversationId)", conversationId: conversationId)
     }
 
     func loadAttachment(conversationId: String, messageId: String) async throws {

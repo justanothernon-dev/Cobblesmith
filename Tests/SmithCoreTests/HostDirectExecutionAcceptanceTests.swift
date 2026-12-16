@@ -106,8 +106,8 @@ struct HostDirectExecutionAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: home) }
 
         let directInvocations: [[String]] = [
-            ["messages", "recent", "--direct"],
-            ["messages", "unread", "--direct"],
+            ["messages", "list", "--direct"],
+            ["messages", "list", "--unread", "--direct"],
             ["messages", "watch", "--direct"],
             ["messages", "send", "+14155550101", "--text", "hi", "--direct"],
             ["messages", "index-scan", "--direct"]

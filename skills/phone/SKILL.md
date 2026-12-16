@@ -1,6 +1,6 @@
 ---
 name: phone
-description: Reads macOS Call History (cellular, FaceTime Audio, and FaceTime Video Calls) and Voicemails with their Apple Embedded Transcripts passively through `cobble phone`. Use to list or filter Calls, fetch one Call by ID, list or search Voicemails, read one Voicemail with its Embedded Transcript, export Voicemail audio, or transcribe a Voicemail by UUID. Not for placing or deleting Calls, deleting Voicemails, Apple Messages (`skills/texting`), or editing Contact Cards (`skills/contacts`).
+description: Reads macOS Call History (cellular, FaceTime Audio, and FaceTime Video Calls) and Voicemails with their Apple Embedded Transcripts passively through `cobble phone`. Use to list or filter Calls, fetch one Call by ID, list or search Voicemails, read one Voicemail with its Embedded Transcript, export Voicemail audio, or transcribe a Voicemail by UUID. Not for placing or deleting Calls, deleting Voicemails, Apple Messages (`skills/messages`), or editing Contact Cards (`skills/contacts`).
 ---
 
 # Phone

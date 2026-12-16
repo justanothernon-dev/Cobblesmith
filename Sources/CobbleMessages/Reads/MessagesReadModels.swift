@@ -29,7 +29,6 @@ public struct MessagesOutcomeExtras: SmithDomainOutcomeExtras, Encodable {
 
 /// Identical Reactions on one Message grouped under their emoji, with sender names (Handle fallback).
 public struct MessageReactionGroup: Encodable, Sendable, Equatable {
-    public let count: Int
     public let emoji: String
     public let senders: [String]
 }
@@ -117,14 +116,19 @@ public struct ConversationInlineError: Encodable, Sendable, Equatable {
     public let message: String
 }
 
-/// Unified Conversation read item shared by `unread`, `recent`, `owe`, and `thread`.
+/// Unified Conversation read item shared by `list` and `get`.
+///
+/// `list` keeps `type` and `participantCount` because it does not expand the roster; `get` drops both and
+/// carries the current `participants`. `unread` appears only when `unreadCount` cannot say it (a manually
+/// marked-unread Conversation with no count). `olderCursor` pages one clipped `list` preview's history; on `get`
+/// line-1 `nextCursor` already carries it, so only `truncated` remains.
 public struct ConversationReadItem: Encodable, Sendable, Equatable {
     public let id: String
-    public let type: String
+    public let type: String?
     public let title: String?
     /// Display-only names of up to 8 other members of a group Conversation; never a command target.
     public let memberPreview: String?
-    public let participantCount: Int
+    public let participantCount: Int?
     public let latestMessageId: String?
     public let unread: Bool?
     public let unreadCount: Int?
@@ -137,15 +141,16 @@ public struct ConversationReadItem: Encodable, Sendable, Equatable {
 
     init(
         id: String,
-        type: String,
+        type: String? = nil,
         title: String? = nil,
         memberPreview: String? = nil,
-        participantCount: Int = 0,
+        participantCount: Int? = nil,
         latestMessageId: String? = nil,
         unread: Bool = false,
         unreadCount: Int? = nil,
         markedUnread: Bool = false,
         participants: [MessageParticipant]? = nil,
+        truncated: Bool = false,
         olderCursor: String? = nil,
         turns: [MessageTurn] = [],
         error: ConversationInlineError? = nil
@@ -156,11 +161,11 @@ public struct ConversationReadItem: Encodable, Sendable, Equatable {
         self.memberPreview = memberPreview
         self.participantCount = participantCount
         self.latestMessageId = latestMessageId
-        self.unread = unread ? true : nil
+        self.unread = unread && unreadCount == nil ? true : nil
         self.unreadCount = unreadCount
         self.markedUnread = markedUnread ? true : nil
         self.participants = participants
-        self.truncated = olderCursor == nil ? nil : true
+        self.truncated = truncated || olderCursor != nil ? true : nil
         self.olderCursor = olderCursor
         self.turns = turns
         self.error = error
@@ -201,46 +206,11 @@ public struct SearchHitItem: Encodable, Sendable, Equatable {
     }
 }
 
-/// A Conversation summary returned by `cobble messages who`.
-public struct WhoConversationItem: Encodable, Sendable, Equatable {
-    public let id: String
-    public let type: String
-    public let title: String?
-    /// Display-only names of up to 8 other members of a group Conversation; never a command target.
-    public let memberPreview: String?
-    public let participantCount: Int
-    public let participants: [MessageParticipant]?
-    public let lastMessageAt: String?
-    public let unread: Bool?
-    public let error: ConversationInlineError?
-
-    init(
-        id: String,
-        type: String,
-        title: String? = nil,
-        memberPreview: String? = nil,
-        participantCount: Int = 0,
-        participants: [MessageParticipant]? = nil,
-        lastMessageAt: String? = nil,
-        unread: Bool = false,
-        error: ConversationInlineError? = nil
-    ) {
-        self.id = id
-        self.type = type
-        self.title = title
-        self.memberPreview = memberPreview
-        self.participantCount = participantCount
-        self.participants = participants
-        self.lastMessageAt = lastMessageAt
-        self.unread = unread ? true : nil
-        self.error = error
-    }
-}
-
-/// Options controlling `cobble messages thread <target>`.
-public struct MessagesThreadOptions: Sendable, Equatable {
+/// Options controlling `cobble messages get <target>`.
+public struct MessagesGetOptions: Sendable, Equatable {
     public var target: String
-    public var turns: Int?
+    /// Latest Turns per page (1-50); `nil` means 3, or every Turn inside a `--since`/`--before` window.
+    public var limit: Int?
     public var since: String?
     public var before: String?
     public var from: String?
@@ -248,14 +218,14 @@ public struct MessagesThreadOptions: Sendable, Equatable {
 
     public init(
         target: String,
-        turns: Int? = nil,
+        limit: Int? = nil,
         since: String? = nil,
         before: String? = nil,
         from: String? = nil,
         cursor: String? = nil
     ) {
         self.target = target
-        self.turns = turns
+        self.limit = limit
         self.since = since
         self.before = before
         self.from = from

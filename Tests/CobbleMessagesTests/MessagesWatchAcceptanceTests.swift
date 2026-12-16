@@ -97,7 +97,7 @@ struct MessagesWatchAcceptanceTests {
         let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "watch", "--help"])
         #expect(help.exitCode == 0)
-        #expect(help.stdout.contains("--chat"))
+        #expect(help.stdout.contains("--in"))
         #expect(!help.stdout.contains("--after-rowid"))
         #expect(help.stdout.contains("--events"))
         #expect(help.stdout.contains("--debounce-ms"))

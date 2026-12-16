@@ -71,25 +71,41 @@ struct SearchHostSources: Sendable {
         return .object(fields.filter { compactEventKeys.contains($0.key) })
     }
 
+    /// Most history pages one sliced hydration follows looking for a live Message before reporting unavailable.
+    static let maxSlicePages = 20
+
     private func hydrateConversation(_ candidate: SemanticHydrationCandidate) async throws -> SemanticHydrationOutcome {
-        let arguments: [String]
-        let sliced: Bool
-        if let start = candidate.spanStart, let end = candidate.spanEnd {
-            sliced = true
-            let since = Self.isoString(epochSeconds: start)
-            let before = Self.isoString(epochSeconds: max(start, end) + 1)
-            arguments = ["messages", "thread", candidate.sourceID, "--since", since, "--before", before]
-        } else {
-            sliced = false
-            arguments = ["messages", "thread", candidate.sourceID]
+        guard let start = candidate.spanStart, let end = candidate.spanEnd else {
+            return try await hydrateConversationPage(["messages", "get", candidate.sourceID]).outcome
         }
+        // The indexed span is whole seconds; `--before` is exclusive, so the end second stays inside.
+        let window = ["--since", Self.isoString(epochSeconds: start),
+                      "--before", Self.isoString(epochSeconds: max(start, end) + 1)]
+        var cursor: String?
+        for _ in 0..<Self.maxSlicePages {
+            let page = try await hydrateConversationPage(
+                ["messages", "get", candidate.sourceID] + window + (cursor.map { ["--cursor", $0] } ?? [])
+            )
+            guard case let .found(item) = page.outcome else { return page.outcome }
+            if !Self.hasNoActiveMessages(in: item["turns"]?.items ?? []) { return page.outcome }
+            // Every Message on this page was retracted; an older page in the span may still hold a live one.
+            guard let next = page.nextCursor else { return .emptySlice }
+            guard next != cursor else { return .unavailable }
+            cursor = next
+        }
+        return .unavailable
+    }
+
+    private func hydrateConversationPage(
+        _ arguments: [String]
+    ) async throws -> (outcome: SemanticHydrationOutcome, nextCursor: String?) {
         do {
-            guard let item = try await run(arguments).results.first else { return .notFound }
-            if let error = item["error"], error != .null { return .unavailable }
-            if sliced, Self.hasNoActiveMessages(in: item["turns"]?.items ?? []) { return .emptySlice }
-            return .found(item)
+            let page = try await run(arguments)
+            guard let item = page.results.first else { return (.notFound, nil) }
+            if let error = item["error"], error != .null { return (.unavailable, nil) }
+            return (.found(item), page.nextCursor)
         } catch let error as SmithError where Self.isNotFound(error) {
-            return .notFound
+            return (.notFound, nil)
         }
     }
 

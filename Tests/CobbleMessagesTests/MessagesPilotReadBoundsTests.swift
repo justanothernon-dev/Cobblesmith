@@ -67,17 +67,17 @@ struct MessagesPilotReadBoundsTests {
         let service = Self.service(
             [EngineConversationSnapshot(id: chat, rowId: 1, timestamp: Self.now)], [chat: messages]
         )
-        let page1 = try await service.thread(MessagesThreadOptions(target: chat, since: "1d"))
+        let page1 = try await service.get(MessagesGetOptions(target: chat, since: "1d"))
         #expect(page1.results.first?.turns.flatMap(\.messages).count == 50)
         let cursor = try #require(page1.outcome.nextCursor)
-        let page2 = try await service.thread(MessagesThreadOptions(target: chat, since: "1d", cursor: cursor))
+        let page2 = try await service.get(MessagesGetOptions(target: chat, since: "1d", cursor: cursor))
         #expect(page2.results.first?.turns.flatMap(\.messages).count == 20)
         #expect(page2.outcome.nextCursor == nil)
 
-        let bounded = try await service.thread(MessagesThreadOptions(target: chat, turns: 2, since: "1d"))
+        let bounded = try await service.get(MessagesGetOptions(target: chat, limit: 2, since: "1d"))
         #expect(bounded.results.first?.turns.count == 2)
         let invalid = await #expect(throws: SmithError.self) {
-            try await service.thread(MessagesThreadOptions(target: chat, turns: 0))
+            try await service.get(MessagesGetOptions(target: chat, limit: 0))
         }
         #expect(invalid?.exitCode == .usageError)
     }
@@ -115,13 +115,13 @@ struct MessagesPilotReadBoundsTests {
             now: { Self.now }
         )
 
-        let owed = try await service.owe()
+        let owed = try await service.list(MessagesListOptions(owe: true))
         #expect(owed.results.map(\.id) == [group, human])
         // The answered short code is not owed, so it is neither loaded nor counted as skipped.
         #expect(owed.outcome.warnings == ["Skipped 2 automated 1:1 Conversations."])
         #expect(engine.listMessagesCalls == [group, human])
 
-        let recent = try await service.recent()
+        let recent = try await service.list()
         #expect(recent.results.count == 5 && (recent.outcome.warnings ?? []).isEmpty)
     }
 
@@ -132,7 +132,7 @@ struct MessagesPilotReadBoundsTests {
             participants: [EngineParticipantSnapshot(handle: "urn:biz:example")]
         )
         let engine = FixtureMessagesReadEngine(conversations: [chat])
-        let owed = try await Self.service([chat], [:], engine: engine).owe()
+        let owed = try await Self.service([chat], [:], engine: engine).list(MessagesListOptions(owe: true))
         #expect(owed.results.isEmpty)
         #expect(owed.outcome.warnings == ["Skipped 1 automated 1:1 Conversation."])
         #expect(engine.listMessagesCalls.isEmpty)

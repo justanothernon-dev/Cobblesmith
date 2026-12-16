@@ -53,7 +53,7 @@ extension MessagesEngineContractTests {
             writeEngine: engine, readEngine: FixtureMessagesReadEngine(conversations: [.init(id: chat)]),
             contactResolver: resolver, isScreenLocked: { false }
         )
-        let output = try await service.markUnread(.init(targets: [chat]))
+        let output = try await service.update(.init(targets: [chat], field: .read(false)))
         #expect(output.results.first?.status == "verified")
         #expect(engine.markUnreadCalls == (unread ? [] : [chat]))
     }
@@ -61,7 +61,7 @@ extension MessagesEngineContractTests {
     @Test func boundedHistoryAndSearchUseEngineResults() async throws {
         let engine = IndexedReadFixture(id: chat)
         let service = MessagesReadService(engine: engine, contactResolver: resolver)
-        let recent = try await service.recent()
+        let recent = try await service.list()
         #expect((recent.outcome.warnings ?? []).contains("listing-warning"))
         #expect(recent.results.first?.turns.first?.messages.first?.id == "bounded")
         let search = try await service.search(.init(query: "needle", limit: 3))

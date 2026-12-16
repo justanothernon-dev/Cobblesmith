@@ -28,7 +28,7 @@ struct UnifiedMessagesHostAcceptanceTests {
             contactResolver: resolver, probe: processes.makeProbe()
         )
 
-        _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
+        _ = try await coordinator.performRead { try await $0.list(MessagesListOptions()) }
         #expect(!coordinator.isSecondaryActive)
 
         async let slowWrite = coordinator.performWrite { service in
@@ -36,7 +36,7 @@ struct UnifiedMessagesHostAcceptanceTests {
             return try await service.send(MessagesSendOptions(target: chatID, texts: ["Hello"]))
         }
         await writeEngine.waitUntilSendStarts()
-        async let concurrentRead = coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
+        async let concurrentRead = coordinator.performRead { try await $0.list(MessagesListOptions()) }
 
         let readOut = try await concurrentRead
         #expect(writeEngine.isSendInFlight)
@@ -70,7 +70,7 @@ struct UnifiedMessagesHostAcceptanceTests {
             contactResolver: resolver, probe: processes.makeProbe(), config: config
         )
 
-        _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
+        _ = try await coordinator.performRead { try await $0.list(MessagesListOptions()) }
         let scansBefore = contacts.enumerateCallCount
         _ = try await coordinator.performWrite { service in
             processes.launchOwned(41_902)
@@ -81,7 +81,7 @@ struct UnifiedMessagesHostAcceptanceTests {
         let disposed = try await waitFor(timeout: .seconds(10)) { !coordinator.isSecondaryActive }
         #expect(disposed && processes.signals.map(\.pid) == [41_902])
 
-        _ = try await coordinator.performRead { try await $0.recent(MessagesReadOptions()) }
+        _ = try await coordinator.performRead { try await $0.list(MessagesListOptions()) }
         #expect(contacts.enumerateCallCount == scansBefore)
 
         coordinator.configDidReload(SmithConfig(messages: CobbleMessagesConfig(secondaryIdleTimeout: "0s")))

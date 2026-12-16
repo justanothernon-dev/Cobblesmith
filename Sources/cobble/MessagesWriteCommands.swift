@@ -3,88 +3,81 @@ import Foundation
 import SmithCore
 import CobbleMessages
 
-struct MessagesWriteFlags: ParsableArguments {
-    @Flag(inversion: .prefixedNo, help: "Clear unread state after a verified write.")
+struct MessagesCleanupOption: ParsableArguments {
+    @Option(help: "Mark the Conversation read after a verified write: true or false (default: messages.autoMarkRead).")
     var markRead: Bool?
 }
 
 struct Send: CobbleCommand {
-    static let configuration = CommandConfiguration(commandName: "send", abstract: "Send text or a file.")
+    static let configuration = CommandConfiguration(
+        commandName: "send",
+        abstract: "Send a file and texts to an existing Conversation.",
+        discussion: """
+        Sends --file first, then each --text in order. --reply-to quotes that Message's Thread Root on every item. \
+        --expect-latest stops before any item if incoming Messages arrived after that Message.
+        """
+    )
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
-    @OptionGroup var flags: MessagesWriteFlags
-    @OptionGroup var guards: MessageContentGuards
-    @OptionGroup var conversation: ConversationArgument
-    @Option(name: .customLong("text"), help: "Text item. Repeat for additional items.") var texts: [String] = []
+    var route: CommandRoute { .messagesWrite(self, markRead: cleanup.markRead, action) }
+    @Argument(help: "Conversation ID.") var id: String
     @Option(help: "File to send before the texts.") var file: String?
-    @Option(help: "Block if incoming Messages arrived after this Message ID.") var expectLatest: String?
+    @Option(name: .customLong("text"), help: "Text item. Repeat for more items.") var texts: [String] = []
+    @Option(help: "Message ID to reply to in its thread.") var replyTo: String?
+    @Option(help: "Stop if incoming Messages arrived after this Message ID.") var expectLatest: String?
+    @OptionGroup var cleanup: MessagesCleanupOption
 
     func action(callerCwd: String) throws -> WriteAction {
-        try guards.check()
-        let recipient = try conversation.resolve()
         let path = file.map { SmithPaths.resolvePath($0, relativeTo: callerCwd) }
-        try MessagesWriteService.validateSend(.init(target: recipient, texts: texts, filePath: path))
-        return .send(target: recipient, texts: texts, file: path, anchor: expectLatest)
+        let send = MessagesSendOptions(target: id, texts: texts, filePath: path, replyTo: replyTo,
+                                       expectLatest: expectLatest)
+        try MessagesWriteService.validateSend(send)
+        return .send(send)
     }
 }
 
 struct New: CobbleCommand {
-    static let configuration = CommandConfiguration(commandName: "new", abstract: "Start a Conversation.")
+    static let configuration = CommandConfiguration(
+        commandName: "new",
+        abstract: "Start a Conversation with phone or email Handles.",
+        discussion: "Reuses the one existing Conversation with exactly these members; several stop with candidates."
+    )
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesWrite(self, markRead: flags.markRead, action) }
-    @OptionGroup var flags: MessagesWriteFlags
-    @OptionGroup var guards: MessageContentGuards
-    @Option(name: .customLong("to"), parsing: .upToNextOption, help: "Recipient Handles or Contact Card names.")
+    var route: CommandRoute { .messagesWrite(self, markRead: cleanup.markRead, action) }
+    @Option(name: .customLong("to"), parsing: .upToNextOption, help: "Recipient phone or email Handles.")
     var recipients: [String]
     @Option(help: "First Message.") var text: String
-    @Option(help: .hidden) var title: String?
-    @Option(help: .hidden) var name: String?
+    @OptionGroup var cleanup: MessagesCleanupOption
 
     func action(callerCwd: String) throws -> WriteAction {
-        try guards.check()
-        // SIP-on refusal runs here, in preflight, so it wins over --direct and host routing.
-        if title != nil || name != nil {
-            throw MessagesWriteService.unsupportedSIPOnError(feature: "Setting a Conversation title")
-        }
-        try MessagesWriteService.validateCreation(MessagesNewOptions(recipients: recipients, text: text))
-        return .new(recipients: recipients, text: text)
+        let options = MessagesNewOptions(recipients: recipients, text: text)
+        _ = try MessagesWriteService.validateCreation(options, normalize: { $0 })
+        return .new(options)
     }
 }
 
+/// A validated Messages write, built in the caller's process and replayed in the Permission Host.
 enum WriteAction: Sendable {
-    case send(target: String, texts: [String], file: String?, anchor: String?)
-    case new(recipients: [String], text: String)
-
-    case reply(target: String, message: String, text: String?, file: String?, anchor: String?)
-    case reaction(target: String, message: String, key: String, adding: Bool)
-    case edit(target: String, message: String, text: String)
-    case undoSend(target: String, message: String)
-    case batch(verb: BatchWriteVerb, targets: [String])
-    case notifyAnyway(target: String)
-    case loadAttachment(target: String, message: String)
-
-    var name: String {
-        switch self {
-        case .send: "send"
-        case .new: "new"
-        case .reply: "reply"
-        case let .reaction(_, _, _, adding): adding ? "react" : "unreact"
-        case .edit: "edit"
-        case .undoSend: "undo-send"
-        case let .batch(verb, _): verb.rawValue
-        case .notifyAnyway: "notify-anyway"
-        case .loadAttachment: "load-attachment"
-        }
-    }
+    case send(MessagesSendOptions)
+    case new(MessagesNewOptions)
+    case reaction(MessagesReactionOptions)
+    case edit(MessagesEditOptions)
+    case unsend(MessagesUnsendOptions)
+    case update(MessagesUpdateOptions)
+    case loadAttachment(MessagesLoadAttachmentOptions)
 }
 
 struct WriteInvocation: Sendable {
     let action: WriteAction
-    let markRead: Bool
+    /// The explicit `--mark-read` value, else `messages.autoMarkRead`; `nil` for verbs without cleanup.
+    let markRead: Bool?
 
-    init(_ action: WriteAction, markRead: Bool?, config: SmithConfig) {
+    init(_ action: WriteAction, markRead explicit: Bool?, config: SmithConfig) {
         self.action = action
-        self.markRead = markRead ?? config.messages.autoMarkRead
+        switch action {
+        case .send, .new: markRead = explicit ?? config.messages.autoMarkRead
+        case let .reaction(options): markRead = options.remove ? nil : explicit ?? config.messages.autoMarkRead
+        default: markRead = nil
+        }
     }
 
     static func errorResult(for error: any Error) -> PermissionHostOneShotResult {
@@ -100,66 +93,58 @@ struct WriteInvocation: Sendable {
         return try SmithRenderer.renderList(page)
     }
 
+    /// One uncertain receipt for every planned item: nothing proves which ones reached Messages.
     private func disconnectedReceipts(hint: String) -> [WriteReceiptItem] {
+        func uncertain(
+            _ target: String?, message: String? = nil, kind: String? = nil, read: Bool? = nil, muted: Bool? = nil
+        ) -> WriteReceiptItem {
+            WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false, targetMessageId: message,
+                             warning: "write_host_disconnected", hint: hint,
+                             nextCommand: target.map(MessagesFormatting.getCommand(for:)), itemKind: kind,
+                             read: read, muted: muted)
+        }
         switch action {
-        case let .send(target, texts, file, _):
-            let kinds = (file == nil ? [] : ["file"]) + texts.map { _ in "text" }
-            return kinds.map { kind in
-                WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
-                                 warning: "write_host_disconnected", hint: hint,
-                                 nextCommand: MessagesFormatting.threadCommand(for: target), itemKind: kind)
-            }
-        case .new:
+        case let .send(options):
+            let kinds = (options.filePath == nil ? [] : ["file"]) + options.texts.map { _ in "text" }
+            return kinds.map { uncertain(options.target, message: options.replyTo, kind: $0) }
+        case let .new(options):
+            let handle = options.recipients.first.map(MessagesFormatting.shellQuoted) ?? ""
             return [WriteReceiptItem(status: "uncertain", retrySafe: false, warning: "write_host_disconnected",
-                                     hint: hint, nextCommand: "cobble messages recent")]
-        case let .reply(target, message, _, _, _),
-             let .reaction(target, message, _, _),
-             let .edit(target, message, _),
-             let .undoSend(target, message),
-             let .loadAttachment(target, message):
+                                     hint: hint, nextCommand: "cobble messages list --with \(handle)")]
+        case let .reaction(options): return [uncertain(options.target, message: options.messageId)]
+        case let .edit(options): return [uncertain(options.target, message: options.messageId)]
+        case let .unsend(options): return [uncertain(options.target, message: options.messageId)]
+        case let .loadAttachment(options):
             // A lost load-attachment receipt omits downloaded: nothing proves whether bytes arrived.
-            return [WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
-                                     targetMessageId: message, warning: "write_host_disconnected", hint: hint,
-                                     nextCommand: MessagesFormatting.threadCommand(for: target))]
-        case let .batch(_, targets):
-            return targets.map { target in
-                WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
-                                 warning: "write_host_disconnected", hint: hint,
-                                 nextCommand: MessagesFormatting.threadCommand(for: target))
+            return [uncertain(options.target, message: options.messageId)]
+        case let .update(options):
+            let (read, muted): (Bool?, Bool?) = switch options.field {
+            case let .read(value): (value, nil)
+            case let .muted(value): (nil, value)
             }
-        case let .notifyAnyway(target):
-            return [WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
-                                     warning: "write_host_disconnected", hint: hint,
-                                     nextCommand: MessagesFormatting.threadCommand(for: target))]
+            return options.targets.map { uncertain($0, read: read, muted: muted) }
         }
     }
 
     func execute(_ service: MessagesWriteService) async throws -> PermissionHostOneShotResult {
         let output: MessagesWritePage
         switch action {
-        case let .send(target, texts, file, anchor):
-            output = try await service.send(.init(target: target, texts: texts, filePath: file, markRead: markRead,
-                                                  expectLatest: anchor))
-        case let .new(recipients, text):
-            output = try await service.createConversation(.init(recipients: recipients, text: text,
+        case let .send(options):
+            output = try await service.send(.init(
+                target: options.target, texts: options.texts, filePath: options.filePath, replyTo: options.replyTo,
+                markRead: markRead, expectLatest: options.expectLatest
+            ))
+        case let .new(options):
+            output = try await service.createConversation(.init(recipients: options.recipients, text: options.text,
                                                                 markRead: markRead))
-        case let .reply(target, message, text, file, anchor):
-            output = try await service.reply(.init(target: target, messageId: message, text: text, filePath: file,
-                                                   markRead: markRead, expectLatest: anchor))
-        case let .reaction(target, message, key, adding):
-            let options = MessagesReactionOptions(target: target, messageId: message, reaction: key,
-                                                  markRead: markRead)
-            output = try await (adding ? service.react(options) : service.unreact(options))
-        case let .edit(target, message, text):
-            output = try await service.edit(.init(target: target, messageId: message, text: text))
-        case let .undoSend(target, message):
-            output = try await service.undoSend(.init(target: target, messageId: message))
-        case let .batch(verb, targets):
-            output = try await verb.execute(service, options: MessagesBatchTargetOptions(targets: targets))
-        case let .notifyAnyway(target):
-            output = try await service.notifyAnyway(.init(target: target))
-        case let .loadAttachment(target, message):
-            output = try await service.loadAttachment(.init(target: target, messageId: message))
+        case let .reaction(options):
+            output = try await service.react(.init(target: options.target, messageId: options.messageId,
+                                                   reaction: options.reaction, remove: options.remove,
+                                                   markRead: markRead))
+        case let .edit(options): output = try await service.edit(options)
+        case let .unsend(options): output = try await service.unsend(options)
+        case let .update(options): output = try await service.update(options)
+        case let .loadAttachment(options): output = try await service.loadAttachment(options)
         }
         return try SmithRenderer.renderList(output)
     }

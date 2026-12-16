@@ -22,42 +22,38 @@ struct MessagesReadRendering {
         return trimmed
     }
 
+    /// A `list` item (`detailed: false`: `type`, `participantCount`, `olderCursor` for a clipped preview) or a
+    /// `get` item (`detailed: true`: the current `participants` roster and `truncated` only).
     func conversation(
         _ snapshot: EngineConversationSnapshot,
         groups: [[EngineMessageSnapshot]],
         error: ConversationInlineError?,
+        clipped: Bool = false,
         olderCursor: String? = nil,
-        includeParticipants: Bool = false
+        detailed: Bool = false
     ) -> ConversationReadItem {
         let turns = groups.map(makeTurn)
-        let members = participants(snapshot, messages: groups.flatMap { $0 })
         return ConversationReadItem(
             id: snapshot.id,
-            type: snapshot.type,
+            type: detailed ? nil : snapshot.type,
             title: Self.nonEmptyTitle(snapshot.title),
             memberPreview: memberPreview(snapshot),
-            participantCount: snapshot.participants.isEmpty ? members.count : snapshot.participants.count,
+            participantCount: detailed ? nil : snapshot.participants.count,
             latestMessageId: turns.last?.messages.last?.id,
             unread: snapshot.isUnread || snapshot.isMarkedUnread,
             unreadCount: snapshot.unreadCount > 0 ? snapshot.unreadCount : nil,
             markedUnread: snapshot.isMarkedUnread,
-            participants: includeParticipants ? members : nil,
-            olderCursor: olderCursor,
+            participants: detailed ? participants(snapshot) : nil,
+            truncated: clipped,
+            olderCursor: detailed || !clipped ? nil : olderCursor,
             turns: turns,
             error: error
         )
     }
 
-    func participants(
-        _ snapshot: EngineConversationSnapshot,
-        messages: [EngineMessageSnapshot] = []
-    ) -> [MessageParticipant] {
-        var participants = snapshot.participants.map { participant($0.handle, isSelf: $0.isSelf) }
-        for message in messages {
-            participants.append(participant(message.senderHandle, isSelf: message.isFromMe))
-            if includeReactions { participants += message.reactions.map { participant($0.participantHandle) } }
-        }
-        return SmithDeduplication.deduplicate(participants)
+    /// The current roster only; historical senders and reactors stay on their Messages.
+    func participants(_ snapshot: EngineConversationSnapshot) -> [MessageParticipant] {
+        SmithDeduplication.deduplicate(snapshot.participants.map { participant($0.handle, isSelf: $0.isSelf) })
     }
 
     func participant(_ handle: String, isSelf: Bool = false) -> MessageParticipant {
@@ -117,9 +113,7 @@ struct MessagesReadRendering {
             if senders[key] == nil { order.append(key) }
             senders[key, default: []].append(names[reaction.participantHandle] ?? reaction.participantHandle)
         }
-        return order.map { key in
-            MessageReactionGroup(count: senders[key]?.count ?? 0, emoji: key.emoji, senders: senders[key] ?? [])
-        }
+        return order.map { key in MessageReactionGroup(emoji: key.emoji, senders: senders[key] ?? []) }
     }
 
     func makeAttachment(_ attachment: EngineAttachmentSnapshot) -> MessageAttachmentItem {

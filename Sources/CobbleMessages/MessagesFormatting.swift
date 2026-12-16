@@ -18,7 +18,7 @@ public enum MessagesFormatting {
     }
 
     /// POSIX single-quotes a shell argument when it contains characters such as `;` or spaces.
-    static func shellQuoted(_ value: String) -> String {
+    public static func shellQuoted(_ value: String) -> String {
         let safe = value.unicodeScalars.allSatisfy { scalar in
             ("A"..."Z").contains(scalar) || ("a"..."z").contains(scalar)
                 || ("0"..."9").contains(scalar) || "._/@:+-".unicodeScalars.contains(scalar)
@@ -27,8 +27,9 @@ public enum MessagesFormatting {
         return "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    public static func threadCommand(for conversationId: String) -> String {
-        "cobble messages thread \(shellQuoted(conversationId))"
+    /// The read that inspects one Conversation after an Uncertain Write.
+    public static func getCommand(for conversationId: String) -> String {
+        "cobble messages get \(shellQuoted(conversationId))"
     }
 
     static func timestampString(_ date: Date) -> String {

@@ -29,7 +29,7 @@ struct MessagesHardeningAcceptanceTests {
         ]
         let service = Self.readService(conversations: conversations)
 
-        let defaultOut = try await service.unread(MessagesReadOptions())
+        let defaultOut = try await service.list(MessagesListOptions(unread: true))
         #expect(defaultOut.resolvedExitCode == .success)
         #expect(defaultOut.results.map(\.id) == conversations.map(\.id))
         #expect(defaultOut.results.last?.markedUnread == true)
@@ -52,7 +52,7 @@ struct MessagesHardeningAcceptanceTests {
             ]
         )
 
-        let oweDefault = try await service.owe(MessagesReadOptions())
+        let oweDefault = try await service.list(MessagesListOptions(owe: true))
         #expect(oweDefault.results.map(\.id) == [human.id])
         #expect(oweDefault.outcome.warnings == ["Skipped 2 automated 1:1 Conversations."])
     }
@@ -73,7 +73,7 @@ struct MessagesHardeningAcceptanceTests {
             isScreenLocked: { false }
         )
 
-        let output = try await service.mute(MessagesBatchTargetOptions(targets: [chat1, chat2]))
+        let output = try await service.update(MessagesUpdateOptions(targets: [chat1, chat2], field: .muted(true)))
         #expect(output.resolvedExitCode == .success)
         #expect(output.results.map(\.conversationId) == [chat1, chat2])
         #expect(output.results.map(\.status) == ["verified", "verified"])
@@ -84,9 +84,9 @@ struct MessagesHardeningAcceptanceTests {
     func cliExposesHardeningFlags() async throws {
         let binaryURL = try TestCLI.executable()
         let checks: [([String], [String])] = [
-            (["messages", "unread", "--help"], ["--limit", "--cursor", "--no-groups"]),
-            (["messages", "owe", "--help"], ["--limit", "--cursor", "--no-groups"]),
-            (["messages", "recent", "--help"], ["--limit", "--cursor", "--since"]),
+            (["messages", "list", "--unread", "--help"], ["--limit", "--cursor", "--no-groups"]),
+            (["messages", "list", "--owe", "--help"], ["--limit", "--cursor", "--no-groups"]),
+            (["messages", "list", "--help"], ["--limit", "--cursor", "--since"]),
             (["stop-host", "--help"], ["--force", "--restart-messages"])
         ]
         for (args, expected) in checks {
@@ -96,7 +96,7 @@ struct MessagesHardeningAcceptanceTests {
         }
     }
 
-    @Test("Installer smoke check, texting skill, and README cover write hardening and unread defaults")
+    @Test("Installer smoke check, messages skill, and README cover write hardening and unread defaults")
     func installerSkillAndReadmeCoverHardening() throws {
         let installer = try String(contentsOf: repoRoot.appendingPathComponent("scripts/install-macos.sh"),
                                    encoding: .utf8)
@@ -104,7 +104,7 @@ struct MessagesHardeningAcceptanceTests {
             #expect(installer.contains(token), "Missing \(token) in scripts/install-macos.sh")
         }
         let tokens = ["--force", "--restart-messages"]
-        for relative in ["skills/texting/SKILL.md", "README.md"] {
+        for relative in ["skills/messages/references/host-and-config.md", "README.md"] {
             let text = try String(contentsOf: repoRoot.appendingPathComponent(relative), encoding: .utf8)
             for token in tokens { #expect(text.contains(token), "Missing \(token) in \(relative)") }
         }

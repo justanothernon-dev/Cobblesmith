@@ -66,7 +66,7 @@ Every domain follows two rules: **one read path** and **one write backend** (no 
 
 | Domain (`cobble <cmd>`) | Read Path | Write Backend | Notes & Key ADR |
 | --- | --- | --- | --- |
-| **Messages** (`messages`) | Read-only `chat.db` via `SmithSQLite` + `beeper/platform-imessage` | `beeper/platform-imessage` on a lease-safe secondary `Messages.app` | Refuses `--direct`; bounded 2-**Turn** previews ([ADR 0002](adr/0002-beeper-as-sole-messages-engine.md)) |
+| **Messages** (`messages`) | Read-only `chat.db` via `SmithSQLite` + `beeper/platform-imessage` | `beeper/platform-imessage` on a lease-safe secondary `Messages.app` | Refuses `--direct`; 11 verbs, bounded 3-**Turn** previews, half-open read windows, exact-ID writes ([ADR 0002](adr/0002-beeper-as-sole-messages-engine.md)) |
 | **Photos** (`photos`) | Read-only `Photos.sqlite` via `SmithSQLite` (+ `psi`/`leo` search labels) | Native `PhotoKit` (`PHPhotoLibrary`) | No delete command; review candidates in a user **Album** ([ADR 0007](adr/0007-split-photos-between-sqlite-reads-and-photokit-writes.md)) |
 | **Notes** (`notes`) | Read-only `NoteStore.sqlite` via `SmithSQLite` (WAL or guarded `immutable=1`) | `Notes.app` ScriptingBridge + opt-in Shortcuts v2 helper | Refuses **Locked Note** bodies ([ADR 0014](adr/0014-split-notes-between-sqlite-reads-and-public-notes-writes.md)) |
 | **Reminders** (`reminders`) | Read-only Reminders SQLite via `SmithSQLite` | Private `ReminderKit` (`CReminderKit`) single-save commits | EventKit kept only for TCC check ([ADR 0016](adr/0016-single-backend-reminderkit-writes-and-sqlite-only-reads.md)) |

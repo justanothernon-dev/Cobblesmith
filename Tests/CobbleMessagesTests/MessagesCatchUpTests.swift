@@ -62,7 +62,7 @@ struct MessagesCatchUpTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { since.addingTimeInterval(60) }
         )
-        let recent = try await service.recent(MessagesReadOptions(since: "1m"))
+        let recent = try await service.list(MessagesListOptions(since: "1m"))
         #expect(recent.results.map(\.id) == [conversation.id])
         let messages = recent.results.flatMap { $0.turns.flatMap(\.messages) }
         #expect(messages.map(\.id) == ["retracted"])
@@ -99,10 +99,10 @@ struct MessagesCatchUpTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { since.addingTimeInterval(120) }
         )
-        let recent = try await service.recent(MessagesReadOptions(since: "2m", before: "1m"))
+        let recent = try await service.list(MessagesListOptions(since: "2m", before: "1m"))
         #expect(recent.results.map(\.id) == ["conversation-ok"])
-        let thread = try await service.thread(
-            MessagesThreadOptions(target: lateConv.id, since: "2m", before: "1m")
+        let thread = try await service.get(
+            MessagesGetOptions(target: lateConv.id, since: "2m", before: "1m")
         )
         #expect(thread.results.first?.turns.isEmpty == true)
     }
@@ -132,10 +132,10 @@ struct MessagesCatchUpTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { since.addingTimeInterval(60) }
         )
-        let page1 = try await service.thread(MessagesThreadOptions(target: conversation.id, turns: 2, since: "1m"))
+        let page1 = try await service.get(MessagesGetOptions(target: conversation.id, limit: 2, since: "1m"))
         let cursor = try #require(page1.outcome.nextCursor)
-        let page2 = try await service.thread(
-            MessagesThreadOptions(target: conversation.id, turns: 2, since: "1m", cursor: cursor)
+        let page2 = try await service.get(
+            MessagesGetOptions(target: conversation.id, limit: 2, since: "1m", cursor: cursor)
         )
         let page2IDs = page2.results.flatMap { $0.turns.flatMap(\.messages) }.map(\.id)
         #expect(page2IDs == ["edited-old"])
@@ -215,7 +215,7 @@ struct MessagesCatchUpTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { since.addingTimeInterval(60) }
         )
-        let recent = try await service.recent(MessagesReadOptions(limit: 1, since: "1m"))
+        let recent = try await service.list(MessagesListOptions(limit: 1, since: "1m"))
         #expect(recent.results.map(\.id) == ["conversation-a"])
         #expect(recent.outcome.nextCursor != nil)
     }

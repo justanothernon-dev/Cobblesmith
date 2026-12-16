@@ -97,7 +97,7 @@ struct MessagesCoreReadsUnitTests {
             Self.message("m2", in: chat.id, minutesAgo: 1, fromMe: true, isAction: true)
         ]
         let engine = FixtureMessagesReadEngine(conversations: [chat], messagesByConversation: [chat.id: messages])
-        let output = try await Self.service(engine).owe()
+        let output = try await Self.service(engine).list(MessagesListOptions(owe: true))
         #expect(output.results.map(\.id) == ["chat-owe"])
         #expect(output.results[0].turns.count == 1)
     }
@@ -107,14 +107,14 @@ struct MessagesCoreReadsUnitTests {
         let chat = Self.conversation("chat-quiet", minutesAgo: 60)
         let old = [Self.message("old", in: chat.id, minutesAgo: 60 * 24 * 3, fromMe: false)]
         let engine = FixtureMessagesReadEngine(conversations: [chat], messagesByConversation: [chat.id: old])
-        let output = try await Self.service(engine).recent(MessagesReadOptions(since: "1d"))
+        let output = try await Self.service(engine).list(MessagesListOptions(since: "1d"))
         #expect(output.results[0].turns.isEmpty)
     }
 
     @Test("A zero limit is a usage error")
     func zeroLimitRejected() async {
         let error = await #expect(throws: SmithError.self) {
-            _ = try await Self.service(FixtureMessagesReadEngine()).recent(MessagesReadOptions(limit: 0))
+            _ = try await Self.service(FixtureMessagesReadEngine()).list(MessagesListOptions(limit: 0))
         }
         #expect(error?.exitCode == .usageError)
     }

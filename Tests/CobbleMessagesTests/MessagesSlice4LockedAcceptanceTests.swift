@@ -39,10 +39,10 @@ extension MessagesInputAliasTests {
         }
 
         let sticker = try await TestCLI.runIsolated(
-            binary, ["messages", "react", "+14155550101", "--message", "m-1", "--sticker"], home: home.path
+            binary, ["messages", "react", "+14155550101", "--message", "m-1", "--reaction", "sticker"], home: home.path
         )
         #expect(sticker.exitCode == SmithExitCode.usageError.rawValue)
-        #expect(sticker.stdout.contains("unsupported_sip_on"))
+        #expect(sticker.stdout.contains("unsupported_reaction"))
 
         let writeService = try readSlice4Source("Sources/CobbleMessages/Writes/MessagesWriteService.swift")
         #expect(writeService.contains("static func reactionKey("))
@@ -158,8 +158,8 @@ extension MessagesAdvancedWritesUnitTests {
             "Sources/CobbleMessages/Writes/LiveBeeperMessagesEngine+AdvancedWrites.swift"
         )
         let combined = writeService + "\n" + advWrites
-        #expect(combined.contains("cannot_undo_failed_message"))
-        #expect(combined.contains("cannot_undo_pending_message"))
+        #expect(combined.contains("cannot_unsend_failed_message"))
+        #expect(combined.contains("cannot_unsend_pending_message"))
     }
 
     @Test("S-13: timedTarget deleted and batch tracks preDispatch vs dispatched phase sequentially")
