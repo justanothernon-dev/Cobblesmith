@@ -69,7 +69,7 @@ Every local caller runs as the Mac owner over the verified same-user Unix domain
 
 Lists, lookups, and writes emit one JSON document with top-level `results` and one item per line. Fields such as `warnings` and `nextCursor` appear at the top level when present. Commands such as `doctor` and `search index status` emit a single flat JSON object. `messages watch` emits one JSON object per frame.
 
-Use `--view summary` or `--view full` on commands with detail views. Missing booleans mean `false`, missing arrays mean `[]`, and missing optional keys mean absent (`nil`). Explicit `false` and empty strings carry information, such as unavailable local audio and a silent recording.
+Every command emits one fixed JSON shape per verb (`list` returns compact fields; `get` returns full detail). Missing booleans mean `false`, missing arrays mean `[]`, and missing optional keys mean absent (`nil`). Explicit `false` and empty strings carry information, such as unavailable local audio and a silent recording.
 
 A batch that has failed items exits `5` with per-item results. A fatal error returns a top-level `error` object. On exit `5`, check which key is present before retrying.
 
