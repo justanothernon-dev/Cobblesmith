@@ -43,6 +43,9 @@ extension RemindersWriteService {
                 "single_target_field", "\(single.joined(separator: ", ")) changes one Reminder; pass a single ID."
             )
         }
+        guard request != ReminderUpdateRequest() else {
+            throw RemindersChecks.usage("no_changes", "Pass at least one field to change.")
+        }
         _ = try updateSpec(request)
         return try await eachTarget(targets, action: "update") { id in
             var one = request
@@ -263,7 +266,7 @@ extension RemindersWriteService {
     ) async throws -> RemindersWritePage {
         try RemindersChecks.conflict([(!request.targets.isEmpty, request.matchTitle != nil)], request.action)
         guard !request.targets.isEmpty || request.matchTitle != nil else {
-            throw RemindersChecks.usage("target_required", "Pass at least one Reminder identifier or --title.")
+            throw RemindersChecks.usage("target_required", "Pass at least one Reminder identifier.")
         }
         try requireAccess()
         return try await run { store in

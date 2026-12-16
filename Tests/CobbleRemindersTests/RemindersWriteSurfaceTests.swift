@@ -18,6 +18,34 @@ struct RemindersWriteSurfaceTests {
         #expect(store.mutations.allSatisfy { $0.flagged == true && $0.priority == "high" })
     }
 
+    // Proves a multi-ID update with nothing to change fails fast with exit 2, before any target is read.
+    @Test func emptyBulkUpdateFailsFast() async throws {
+        let store = Store()
+        let error = await #expect(throws: SmithError.self) {
+            try await writeService(store).update(targets: [Store.task, Store.parent], ReminderUpdateRequest())
+        }
+        #expect(error?.code == "no_changes" && error?.exitCode == .usageError)
+        #expect(store.operations.isEmpty && store.mutations.isEmpty)
+    }
+
+    // Proves the same Reminder given twice (different case or as a URI) is updated once.
+    @Test func duplicateIDsCollapseByCanonicalUUID() async throws {
+        let store = Store()
+        var request = ReminderUpdateRequest()
+        request.flagged = true
+        let targets = [Store.task, Store.task.lowercased(), "x-apple-reminderkit://REMCDReminder/\(Store.task)"]
+        let page = try await writeService(store).update(targets: targets, request)
+        #expect(page.results.count == 1 && store.mutations.count == 1)
+    }
+
+    // Proves a missing target no longer suggests the removed --title selector.
+    @Test func targetHintsNameOnlyIdentifiers() async throws {
+        let error = await #expect(throws: SmithError.self) {
+            try await writeService(Store()).delete(targets: [])
+        }
+        #expect(error?.code == "target_required" && error?.message.contains("--title") == false)
+    }
+
     // Proves --title, --notes, --subtask, and --image refuse more than one ID before any save (exit 2).
     @Test func singleTargetFieldsRejectSeveralIDs() async throws {
         for edit in [\ReminderUpdateRequest.newTitle, \ReminderUpdateRequest.notes] {
@@ -79,6 +107,12 @@ struct RemindersWriteSurfaceTests {
             try await writeService(store).move(targets: [deletedID], toList: "Studio Ops", section: "Morning")
         }
         #expect(error?.code == "restore_section_unsupported")
+        // A Reminder deleted from another account is not restored into this one, even without --account.
+        store.trash.append(.init(id: "EEEEEEEE-0000-4000-8000-000000000002", title: "Elsewhere", account: "On My Mac"))
+        let crossAccount = await #expect(throws: SmithError.self) {
+            try await writeService(store).move(targets: ["EEEEEEEE-0000-4000-8000-000000000002"], toList: "Studio Ops")
+        }
+        #expect(crossAccount?.code == "cross_account_restore_unsupported")
         let missing = await #expect(throws: SmithError.self) {
             try await writeService(store).move(targets: [Store.missing], toList: "Studio Ops")
         }
@@ -105,21 +139,25 @@ struct RemindersWriteSurfaceTests {
     // Proves negative flagged, several included lists, and excluded lists encode into the native filter.
     @Test func smartListEncodesNegativeFlagAndListSets() async throws {
         let store = Store()
-        let filter = ReminderSmartListFilterInput(
-            flagged: false, includeLists: ["Studio Ops", "Errands"], excludeLists: [Store.local]
-        )
+        let filter = ReminderSmartListFilterInput(flagged: false, includeLists: ["Studio Ops", "Errands"])
         _ = try await writeService(store).createSmartList(title: "Unflagged", filter: filter)
         let saved = try #require(
             try JSONSerialization.jsonObject(with: store.storedSmartListFilterData) as? [String: Any]
         )
         #expect(saved["flagged"] as? Bool == false)
         let lists = try #require(saved["lists"] as? [String: [String]])
-        #expect(lists["include"] == [Store.studio, Store.errands] && lists["exclude"] == [Store.local])
+        #expect(lists["include"] == [Store.studio, Store.errands] && lists["exclude"] == [])
+        let excluded = ReminderSmartListFilterInput(excludeLists: [Store.local])
+        _ = try await writeService(store).createSmartList(title: "Not Local", filter: excluded)
+        let savedExclude = try JSONSerialization.jsonObject(with: store.storedSmartListFilterData) as? [String: Any]
+        #expect((savedExclude?["lists"] as? [String: [String]])?["exclude"] == [Store.local])
 
-        let overlap = ReminderSmartListFilterInput(includeLists: [Store.studio], excludeLists: [Store.studio])
-        await #expect(throws: SmithError.self) {
-            try await writeService(store).createSmartList(title: "Overlap", filter: overlap)
+        // Including and excluding lists in one rule is a usage error.
+        let both = ReminderSmartListFilterInput(includeLists: [Store.studio], excludeLists: [Store.errands])
+        let error = await #expect(throws: SmithError.self) {
+            try await writeService(store).createSmartList(title: "Both", filter: both)
         }
+        #expect(error?.exitCode == .usageError)
     }
 
     // Proves Smart List rule edits need --replace-rules so a partial edit never drops existing rules.

@@ -91,7 +91,9 @@ extension RemindersWriteService {
                 uuid, in: store.deletedReminders(), id: \.id, title: \.title,
                 notFound: RemindersNotFound.reminder("No Recently Deleted Reminder has identifier \(uuid)."))
             try policy.requireAllowedDeleted(trashed)
-            if let account, let source = trashed.account, source.caseInsensitiveCompare(account) != .orderedSame {
+            // Restore stays in the Reminder's own account, whether or not --account was passed.
+            if let source = trashed.account, let target = account ?? list.account,
+               source.caseInsensitiveCompare(target) != .orderedSame {
                 throw SmithError(
                     code: "cross_account_restore_unsupported",
                     message: "Deleted Reminder belongs to a different account.",

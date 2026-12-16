@@ -26,7 +26,7 @@ private struct ScopedCandidate {
 extension RemindersWriteService {
     func target(_ query: ReminderTargetQuery, in store: any RemindersStore) throws -> ReminderRecord {
         if query.id != nil && query.title != nil {
-            throw RemindersChecks.usage("conflicting_flags", "Pass either a Reminder identifier or --title, not both.")
+            throw RemindersChecks.usage("conflicting_flags", "Pass either a Reminder identifier or a title, not both.")
         }
         let scope = try listScope(query, in: store)
         let record: ReminderRecord
@@ -45,7 +45,7 @@ extension RemindersWriteService {
             }
         } else {
             guard let title = query.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
-                throw RemindersChecks.usage("target_required", "Pass a Reminder identifier or --title.")
+                throw RemindersChecks.usage("target_required", "Pass a Reminder identifier.")
             }
             let state = query.completedTitle
             let pool = try candidates(scope: scope, account: query.account, includeCompleted: state, in: store)

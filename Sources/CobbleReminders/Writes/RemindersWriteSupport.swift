@@ -95,8 +95,9 @@ extension RemindersWriteService {
     func eachTarget(
         _ targets: [String], action: String, _ body: (String) async throws -> RemindersWritePage
     ) async throws -> RemindersWritePage {
+        // The same Reminder spelled twice (case, or URI vs UUID) runs once.
         var seen: Set<String> = []
-        let distinct = targets.filter { seen.insert($0).inserted }
+        let distinct = targets.filter { seen.insert(RemindersIdentifier.normalizeUUID($0) ?? $0.uppercased()).inserted }
         guard let first = distinct.first else {
             throw RemindersChecks.usage("target_required", "Pass at least one Reminder identifier.")
         }

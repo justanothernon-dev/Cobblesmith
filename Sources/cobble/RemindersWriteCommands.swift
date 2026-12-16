@@ -123,8 +123,14 @@ extension RemindersCLI {
             try await service.update(targets: ids, changes(host: host), completed: completed)
         }
 
-        private func changes(host: WarmHostInvocation?) throws -> ReminderUpdateRequest {
+        func changes(host: WarmHostInvocation?) throws -> ReminderUpdateRequest {
             let clears = Set(clear)
+            if clears.contains(.earlyReminder), fields.earlyReminder != nil {
+                throw SmithError(
+                    code: "conflicting_flags", message: "Pass either --early-reminder or --clear early-reminder.",
+                    exitCode: .usageError
+                )
+            }
             var request = ReminderUpdateRequest()
             (request.newTitle, request.notes, request.clearNotes) = (title, fields.notes, clears.contains(.notes))
             (request.priority, request.flagged, request.urgent) = (fields.priority, fields.flagged, fields.urgent)

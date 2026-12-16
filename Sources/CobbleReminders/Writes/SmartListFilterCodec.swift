@@ -52,7 +52,10 @@ public enum SmartListFilterCodec {
 
     /// Rejects filter shapes the native Smart List cannot store.
     private static func checkSupported(_ spec: ReminderSmartListFilterInput) throws {
-        guard ["all", "any"].contains(spec.match) else { throw invalid }
+        // A rule either includes lists or excludes them; Apple's filter editor never pairs the two.
+        guard ["all", "any"].contains(spec.match), spec.includeLists.isEmpty || spec.excludeLists.isEmpty else {
+            throw invalid
+        }
     }
 
     private static func listUUID(_ raw: String) throws -> String {

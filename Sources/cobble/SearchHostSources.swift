@@ -50,7 +50,9 @@ struct SearchHostSources: Sendable {
         case .reminders:
             command = "reminders"
         }
-        let arguments = [command, "get", candidate.sourceID, "--view", "summary"]
+        // Reminders `get` has one full shape and no --view.
+        let arguments = candidate.domain == .reminders
+            ? [command, "get", candidate.sourceID] : [command, "get", candidate.sourceID, "--view", "summary"]
         do {
             return try await run(arguments).results.first.map(SemanticHydrationOutcome.found) ?? .notFound
         } catch let error as SmithError where Self.isNotFound(error) {

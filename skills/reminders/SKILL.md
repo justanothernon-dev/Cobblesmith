@@ -47,7 +47,7 @@ cobble reminders get 1A2B3C4D
 - `get ID` returns the whole **Reminder**: full notes, every **Subtask** (completed ones carry `completed: true`), alarms, recurrence, rich links, assignment, `creationDate`, and attachments, whose `path` appears only after the file is verified on disk.
 - An ID is a canonical UUID, an `x-apple-reminderkit://` URI, or a unique hex prefix of at least 8 characters. `--list` and `--section` take a title or UUID; add `--account` when two lists share a title.
 - `~/.config/cobble/config.json` may hold `"reminders"`: `defaultList`, a `lists` allowlist, and `excludeLists`. `--all-lists` reads beyond the allowlist; `excludeLists` holds on every read and write.
-- `tags` counts open and total **Reminders** per tag. `sharees --list Crew` lists the people a shared **Reminder List** can be assigned to. For meaning search across Reminders, Events, Conversations, and Voice Memos, use `skills/search` (`cobble search`).
+- `tags` counts open and total **Reminders** per tag. `sharees --list Crew` lists the people a shared **Reminder List** can be assigned to. For meaning search across Reminders, Events, Conversations, and Voice Memos, use `skills/search` (`cobble search "<query>"`).
 
 ## Create and change Reminders
 

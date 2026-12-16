@@ -48,7 +48,7 @@ cobble reminders sidebar smart-list update "Launch Radar" --title "Launch Watch"
 cobble reminders sidebar smart-list delete "Launch Watch"
 ```
 
-- Rules: `--tag` (repeatable), `--date today` or `--from`/`--to` dates, `--time morning|afternoon|evening|night|no-time`, `--priority`, `--flagged true|false`, `--include-list` and `--exclude-list` (repeatable), a location (`--location-title` with coordinates or `--location-address`), or `--vehicle connected|disconnected`. `--match all|any` combines them.
+- Rules: `--tag` (repeatable), `--date today` or `--from`/`--to` dates, `--time morning|afternoon|evening|night|no-time`, `--priority`, `--flagged true|false`, `--include-list` or `--exclude-list` (repeatable; one or the other, exit `2` for both), a location (`--location-title` with coordinates or `--location-address`), or `--vehicle connected|disconnected`. `--match all|any` combines them.
 - Rule flags on `update` replace every existing rule, so they need `--replace-rules` with the complete rule set (exit `2`, `replace_rules_required`). Title, appearance, and `--pinned true|false` edits keep the saved rules untouched. Only custom **Smart Lists** change.
 
 ## Templates

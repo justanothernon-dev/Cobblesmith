@@ -60,6 +60,29 @@ struct RemindersReadSurfaceTests {
         ])
     }
 
+    // Proves --parent with a window finds Subtasks in the window even when their parent falls outside it.
+    @Test func parentFilterWorksWhenParentIsOutsideTheWindow() throws {
+        let fixture = try RemindersSQLiteFixtureBuilder.build()
+        defer { try? FileManager.default.removeItem(at: fixture.rootDir) }
+        let stamp = RemindersWindowTestSupport.appleTimestamp
+        try RemindersWindowTestSupport.seed(fixture, """
+        INSERT INTO ZREMCDREMINDER (
+            Z_PK, Z_ENT, ZLIST, ZCKIDENTIFIER, ZTITLE, ZCOMPLETED, ZDUEDATE, ZALLDAY, ZPARENTREMINDER
+        ) VALUES
+            (611, 1, 11, '30000000-0000-4000-8000-000000000611', 'Later parent', 0,
+             \(stamp("2027-02-01T00:00:00Z")), 1, NULL),
+            (612, 1, 11, '30000000-0000-4000-8000-000000000612', 'Child due today', 0,
+             \(stamp("2026-12-01T00:00:00Z")), 1, 611);
+        """)
+        let service = try Self.service(fixture)
+        for options in [
+            RemindersReadOptions(parent: "30000000-0000-4000-8000-000000000611", window: .today),
+            RemindersReadOptions(parent: "30000000-0000-4000-8000-000000000611".lowercased(), window: .days(3))
+        ] {
+            #expect(try service.list(options: options).results.map(\.id) == ["30000000-0000-4000-8000-000000000612"])
+        }
+    }
+
     // Proves get drops the duplicate section.listId and the deterministic deepLink from its JSON.
     @Test func getDropsSectionListIdAndDeepLink() throws {
         let fixture = try RemindersSQLiteFixtureBuilder.build()

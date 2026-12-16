@@ -1,5 +1,6 @@
 @testable import cobble
 import CobbleReminders
+import CobbleSemanticIndex
 import Foundation
 import SmithCore
 import Testing
@@ -17,15 +18,51 @@ struct RemindersCLISurfaceTests {
         ).filter { $0.pathExtension == "md" }
         var recipes: [String] = []
         for url in [skill.appendingPathComponent("SKILL.md")] + references {
-            recipes += Self.fencedCommands(try String(contentsOf: url, encoding: .utf8))
+            let text = try String(contentsOf: url, encoding: .utf8)
+            recipes += Self.fencedCommands(text) + Self.inlineCommands(text)
         }
-        #expect(recipes.count >= 30)
+        #expect(recipes.count >= 35)
         for recipe in recipes {
             let arguments = try Self.shellWords(recipe)
             #expect(throws: Never.self, Comment(rawValue: recipe)) {
                 _ = try Cobble.parseAsRoot(Array(arguments.dropFirst()))
             }
         }
+    }
+
+    // Proves inline spans are extracted too, with placeholders filled and prose spans ignored.
+    @Test func inlineCommandExtraction() {
+        let text = "Run `cobble reminders get <id>` or `cobble doctor`; see `list`.\n"
+        #expect(Self.inlineCommands(text) == ["cobble reminders get 1A2B3C4D", "cobble doctor"])
+    }
+
+    // Proves search hydration reads a Reminder with plain `reminders get ID` (no removed --view flag).
+    @Test func searchHydratesRemindersWithoutView() async throws {
+        let recorder = ArgumentRecorder()
+        let sources = SearchHostSources { arguments in
+            await recorder.record(arguments)
+            return PermissionHostOneShotResult(
+                exitCode: 0, stdout: Data(#"{"results":[{"id":"1A2B3C4D"}]}"#.utf8), stderr: Data()
+            )
+        }
+        let candidate = SemanticHydrationCandidate(
+            itemKey: "reminders:default:1A2B3C4D", domain: .reminders, accountScope: "default",
+            sourceID: "1A2B3C4D", chunkID: "c1", spanStart: nil, spanEnd: nil, score: 1
+        )
+        let outcome = try await sources.hydrate(candidate)
+        #expect(outcome == .found(.object(["id": .string("1A2B3C4D")])))
+        let sent = await recorder.calls
+        #expect(sent == [["reminders", "get", "1A2B3C4D"]])
+        #expect(try Cobble.parseAsRoot(sent[0]) is RemindersCLI.Get)
+    }
+
+    // Proves --early-reminder with --clear early-reminder is a usage error, not a silent clear.
+    @Test func earlyReminderAndItsClearConflict() throws {
+        let update = try #require(try Cobble.parseAsRoot([
+            "reminders", "update", "1A2B3C4D", "--early-reminder", "1d", "--clear", "early-reminder"
+        ]) as? RemindersCLI.Update)
+        let error = #expect(throws: SmithError.self) { try update.changes(host: nil) }
+        #expect(error?.code == "conflicting_flags" && error?.exitCode == .usageError)
     }
 
     // Proves the daily catch-up recipe stays the two documented calls.
@@ -106,6 +143,25 @@ struct RemindersCLISurfaceTests {
         return commands
     }
 
+    /// Inline `cobble ...` code spans, with documented placeholders filled by sample values.
+    static func inlineCommands(_ markdown: String) -> [String] {
+        let samples = [
+            "<command>": "list", "<id>": "1A2B3C4D", "<list>": "Studio", "<UUID>": "1A2B3C4D", "<query>": "invoice"
+        ]
+        var commands: [String] = []
+        for line in markdown.split(separator: "\n") where !line.hasPrefix("cobble ") {
+            for (index, span) in line.split(separator: "`", omittingEmptySubsequences: false).enumerated()
+            where index % 2 == 1 && span.hasPrefix("cobble ") {
+                var command = String(span)
+                for (placeholder, value) in samples {
+                    command = command.replacingOccurrences(of: placeholder, with: value)
+                }
+                commands.append(command)
+            }
+        }
+        return commands
+    }
+
     /// Splits a command line into words the way a POSIX shell does for plain, single-, and double-quoted words.
     static func shellWords(_ line: String) throws -> [String] {
         var words: [String] = []
@@ -129,4 +185,9 @@ struct RemindersCLISurfaceTests {
         if inWord { words.append(current) }
         return words
     }
+}
+
+actor ArgumentRecorder {
+    private(set) var calls: [[String]] = []
+    func record(_ arguments: [String]) { calls.append(arguments) }
 }

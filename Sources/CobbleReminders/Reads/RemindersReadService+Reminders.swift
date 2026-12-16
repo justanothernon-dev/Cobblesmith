@@ -26,7 +26,8 @@ extension RemindersReadService {
     ) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
         let visibleList: ((ReminderListRecord) -> Bool)? = options.list == nil
             ? { [policy] in Self.isInScope($0, options: options, policy: policy) } : nil
-        let source = try read(.reminders, window: window, visibleList: visibleList)
+        // With --parent the parent may sit outside the window, so read unfiltered and apply the window in memory.
+        let source = try read(.reminders, window: options.parent == nil ? window : nil, visibleList: visibleList)
         let visible = try visibleReminders(source, options: options)
         let parent = try options.parent.map { raw in
             try RemindersIdentifier.resolveTarget(
