@@ -167,15 +167,18 @@ extension MapsService {
 
     private func temporaryImagePath() throws -> String {
         let folder = temporaryDirectory.appendingPathComponent("cobble-maps", isDirectory: true)
+        let stamp = now().formatted(.iso8601.year().month().day().dateSeparator(.omitted)
+            .time(includingFractionalSeconds: true).timeSeparator(.omitted).timeZone(separator: .omitted))
+        let path = folder.appendingPathComponent("look-around-\(stamp).jpg").path
+        // A protected TMPDIR has to fail before anything is created inside it.
+        _ = try publisher.validatedDestination(path)
         do {
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         } catch {
             throw SmithPublishErrorPolicy.standard.publishFailed("Could not create the temporary image directory.")
         }
-        let stamp = now().formatted(.iso8601.dateSeparator(.omitted).timeSeparator(.omitted)
-            .time(includingFractionalSeconds: true))
-        return folder.appendingPathComponent("look-around-\(stamp).jpg").path
+        return path
     }
 }
 
@@ -256,8 +259,14 @@ extension MapsService {
         if !name.lowercased().hasSuffix("station") { attempts.append(("\(name) station", false)) }
         attempts.append((name, false))
         var candidates: [StationCandidate] = []
-        for attempt in attempts where candidates.isEmpty {
-            candidates = try await stationCandidates(attempt, near: near, line: options.line)
+        for attempt in attempts {
+            // Stop at the first station serving several lines. A bus or single-line stop widens to the next search.
+            if candidates.contains(where: { $0.board.lines.count > 1 }) { break }
+            // The unfiltered name search is only a last resort for finding any station at all.
+            if !candidates.isEmpty && attempt.query == name { break }
+            let known = Set(candidates.compactMap(\.place.id))
+            candidates += try await stationCandidates(attempt, near: near, line: options.line)
+                .filter { $0.place.id.map { !known.contains($0) } ?? true }
         }
         let exact = candidates.firstIndex { $0.place.name?.caseInsensitiveCompare(name) == .orderedSame }
         let primary = exact ?? candidates.indices.max {

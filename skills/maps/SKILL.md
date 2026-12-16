@@ -67,5 +67,5 @@ Each command prints one JSON document on `stdout`, with list items under `result
 | `place_not_found`, `route_not_found`, `stop_not_found`, `look_around_unavailable` | `3` | Try another query, a more exact address, or a candidate station ID. |
 | `protected_output_path`, `destination_exists` | `4` | Choose another `--out` path or pass `--overwrite`. |
 | `maps_throttled`, `maps_timeout`, `maps_unavailable` | `5` | Retry later (`retrySafe: true`). |
-| `capability_unavailable` | `5` | Transit is unavailable on this macOS: check `maps.transitBridge` with `cobble doctor`; `--mode walk` and `drive` still work. |
+| `capability_unavailable` | `5` | Transit is unavailable on this macOS: check `maps.transitBridge` with `cobble doctor`; `--mode walk`, `drive`, and `cycle` still work. |
 | `maps_render_unavailable` | `5` | Report the rendering failure. |

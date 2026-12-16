@@ -68,6 +68,19 @@ struct MapsSlice2TransitTests {
         #expect(unfiltered.searches == ["transit:Hub-42 St", "Hub-42 St station", "Hub-42 St"])
     }
 
+    // Proves bus or single-line matches widen to "<name> station" so the larger subway station wins.
+    @Test func singleLineStopsWidenToStationSearch() async throws {
+        let stop = FakeMapKitBackend.target(id: "stop", name: "Grand Stop", lat: 1)
+        let subway = FakeMapKitBackend.target(id: "subway", name: "Grand Station", lat: 2)
+        let backend = FakeMapKitBackend(
+            boards: [1: board(["Express"]), 2: board(["4", "5", "6"])],
+            scripted: ["transit:Grand": [stop], "Grand station": [stop, subway]])
+        let page = try await MapsService(backend: backend).departures(.init(station: "Grand"))
+        #expect(page.extras.station.id == "subway")
+        #expect(page.extras.otherStations?.map(\.id) == ["stop"])
+        #expect(await backend.searches == ["transit:Grand", "Grand station"])
+    }
+
     @Test func rejectsInvalidStationAndLimits() async throws {
         let backend = FakeMapKitBackend()
         let service = MapsService(backend: backend)
@@ -292,7 +305,7 @@ extension MapsSlice2TransitTests {
         let errors = Mutex<[Int]>([])
         let token = CGSBridge.requestTransit(
             from: nil, originLocation: nil, to: nil, destinationLocation: nil, timepointKind: .none,
-            timepointDate: nil, prioritization: .default, avoidedModes: [], maxRouteCount: 1
+            timepointDate: nil, maxRouteCount: 1
         ) { routes, error in
             #expect(routes == nil)
             errors.withLock { $0.append((error as NSError?)?.code ?? 0) }

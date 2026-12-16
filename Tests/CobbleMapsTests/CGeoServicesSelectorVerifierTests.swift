@@ -150,7 +150,7 @@ extension MapsSlice2TransitTests {
                 count += 1
                 return missing != name
             }
-            #expect(count == 68)
+            #expect(count == 65)
             #expect(result.departuresAvailable == departures && result.transitAvailable == transit)
             if missing == "absent" {
                 #expect(result.missingSelectors.isEmpty)

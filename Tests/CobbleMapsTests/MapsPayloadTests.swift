@@ -26,6 +26,30 @@ struct MapsPayloadTests {
         #expect(item.mapsUrl == "https://maps.apple.com/place?place-id=sample-id")
     }
 
+    // Proves a temporary directory inside protected Apple data fails closed without creating anything.
+    @Test func protectedTemporaryDirectoryStaysUntouched() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let home = root.appendingPathComponent("home")
+        let protected = home.appendingPathComponent("Library/Messages")
+        try files.createDirectory(at: protected, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let backend = FakeMapKitBackend()
+        let service = MapsService(backend: backend, homeDirectoryURL: home, temporaryDirectory: protected)
+        await #expect {
+            try await service.lookAround(at: "1,2")
+        } throws: { ($0 as? SmithError)?.exitCode == .permissionOrGuardBlocked }
+        #expect(try files.contentsOfDirectory(atPath: protected.path).isEmpty)
+        #expect(await backend.calls.isEmpty)
+    }
+
+    // Proves stray spaces after place: are ignored and an empty identifier never builds a place link.
+    @Test func placeIdentifierEdges() throws {
+        #expect(try MapLocationSpec.parse("place:  sample-id ", flagName: "at") == .placeID("sample-id"))
+        let link = MapsURL.place(id: "", name: nil, coordinate: .init(lat: 1, lon: 2))
+        #expect(link == "https://maps.apple.com/?ll=1.0,2.0")
+    }
+
     // Proves a place without an identifier links by coordinate and URL-encoded name.
     @Test func placeLinkWithoutIdentifier() {
         let link = MapsURL.place(id: nil, name: "Sample & Co + Park", coordinate: .init(lat: 1.5, lon: -2))
@@ -90,7 +114,8 @@ struct MapsPayloadTests {
         let receipt = try await service.lookAround(at: "1,2")
         let file = URL(fileURLWithPath: receipt.path)
         #expect(file.deletingLastPathComponent().lastPathComponent == "cobble-maps")
-        #expect(file.lastPathComponent.hasPrefix("look-around-") && file.pathExtension == "jpg")
+        // The default name carries the full date and time, so files from different days never collide.
+        #expect(file.lastPathComponent.wholeMatch(of: /look-around-\d{8}T\d{6}\.\d{3}Z\.jpg/) != nil)
         #expect(files.fileExists(atPath: receipt.path))
         let folder = try files.attributesOfItem(atPath: file.deletingLastPathComponent().path)
         #expect(folder[.posixPermissions] as? Int == 0o700)

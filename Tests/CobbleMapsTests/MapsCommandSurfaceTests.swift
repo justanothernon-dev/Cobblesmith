@@ -34,6 +34,14 @@ struct MapsCommandSurfaceTests {
         }
     }
 
+    // Proves --depart-at and --arrive-by accept ISO-8601 with or without fractional seconds.
+    @Test func timestampsAcceptFractionalSeconds() throws {
+        let whole = try MapsCLI.timestamp("2027-01-05T09:00:00Z")
+        #expect(try MapsCLI.timestamp("2027-01-05T09:00:00.000Z") == whole)
+        #expect(try MapsCLI.timestamp("2027-01-05T04:00:00.500-05:00") == whole.addingTimeInterval(0.5))
+        #expect(throws: (any Error).self) { try MapsCLI.timestamp("2027-01-05") }
+    }
+
     // Proves help text never advertises coordinate input.
     @Test func helpOmitsCoordinatePairs() {
         for command in ["search", "directions", "departures", "look-around"] {

@@ -33,8 +33,9 @@ public enum MapLocationSpec: Sendable, Equatable {
 
     static func identifier(_ raw: String) throws -> String {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let value = text.hasPrefix("place:") ? String(text.dropFirst(6)) : text
-        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw invalid("Place ID") }
+        let value = (text.hasPrefix("place:") ? String(text.dropFirst(6)) : text)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { throw invalid("Place ID") }
         return value
     }
 
@@ -143,7 +144,7 @@ enum MapsURL {
     private static func pair(_ coordinate: MapCoordinate) -> String { "\(coordinate.lat),\(coordinate.lon)" }
 
     static func place(id: String?, name: String?, coordinate: MapCoordinate) -> String {
-        if let id { return "https://maps.apple.com/place?place-id=\(encode(id))" }
+        if let id, !id.isEmpty { return "https://maps.apple.com/place?place-id=\(encode(id))" }
         let query = name.map { "&q=\(encode($0))" } ?? ""
         return "https://maps.apple.com/?ll=\(pair(coordinate))\(query)"
     }

@@ -9,13 +9,17 @@ struct MapsImagePublisher: Sendable {
 
     func publish(out: String, overwrite: Bool, render: () async throws -> RenderedMapImage) async throws
         -> MapImageReceipt {
-        let pathContext = SmithPathValidationContext(homeDirectories: [home] + SmithPathSafety.liveHomes())
-        let destination = try SmithPathSafety.validatedOutputFile(out, context: pathContext)
+        let destination = try validatedDestination(out)
         try checkDestination(destination, overwrite: overwrite)
         let image = try await render()
         let data = try encode(image.cgImage)
         try SmithPublishedFile.writeData(data, to: destination, overwrite: overwrite)
         return MapImageReceipt(path: destination.path, bytes: data.count, center: image.coordinate)
+    }
+
+    func validatedDestination(_ path: String) throws -> URL {
+        let context = SmithPathValidationContext(homeDirectories: [home] + SmithPathSafety.liveHomes())
+        return try SmithPathSafety.validatedOutputFile(path, context: context)
     }
 
     private func checkDestination(_ destination: URL, overwrite: Bool) throws {

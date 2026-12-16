@@ -187,7 +187,6 @@ extension LiveMapKitBackend {
                 to: destinationItem,
                 destinationLocation: destinationItem == nil ? destination.place.coordinate.location : nil,
                 timepointKind: timepointKind, timepointDate: departureDate ?? arrivalDate,
-                prioritization: .default, avoidedModes: [],
                 maxRouteCount: UInt(maximumRoutes)
             ) { routes, error in
                 if let error {
