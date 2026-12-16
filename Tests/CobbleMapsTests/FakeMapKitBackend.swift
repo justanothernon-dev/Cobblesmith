@@ -26,6 +26,8 @@ actor FakeMapKitBackend: MapKitBackend {
     private let candidates: [MapResolvedTarget]?
     private let boards: [Double: StationBoardSnapshot]
     private(set) var calls: [String] = []
+    private(set) var searches: [String] = []
+    private let scripted: [String: [MapResolvedTarget]]?
     private(set) var transitCall: TransitCall?
     private(set) var searchNear: MapCoordinate?
     private(set) var searchRadius: Double?
@@ -34,18 +36,24 @@ actor FakeMapKitBackend: MapKitBackend {
     private let routeCount: Int
 
     init(sceneAvailable: Bool = true, candidates: [MapResolvedTarget]? = nil,
-         boards: [Double: StationBoardSnapshot] = [:], routeCount: Int = 1) {
+         boards: [Double: StationBoardSnapshot] = [:], routeCount: Int = 1,
+         scripted: [String: [MapResolvedTarget]]? = nil) {
+        self.scripted = scripted
         self.sceneAvailable = sceneAvailable
         self.candidates = candidates
         self.boards = boards
         self.routeCount = routeCount
     }
 
-    func search(query: String, near: MapCoordinate?, radiusMeters: Double, limit: Int) -> [MapResolvedTarget] {
+    func search(query: String, near: MapCoordinate?, radiusMeters: Double, limit: Int, transitOnly: Bool)
+        -> [MapResolvedTarget] {
         calls.append("search \(query)")
+        let key = transitOnly ? "transit:\(query)" : query
+        searches.append(key)
         searchNear = near
         searchRadius = radiusMeters
         searchLimit = limit
+        if let scripted { return scripted[key] ?? [] }
         return candidates ?? [item]
     }
 

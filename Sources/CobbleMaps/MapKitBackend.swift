@@ -5,8 +5,8 @@ import os
 import SmithCore
 
 public protocol MapKitBackend: Sendable {
-    func search(query: String, near: MapCoordinate?, radiusMeters: Double, limit: Int) async throws
-        -> [MapResolvedTarget]
+    func search(query: String, near: MapCoordinate?, radiusMeters: Double, limit: Int, transitOnly: Bool)
+        async throws -> [MapResolvedTarget]
     func place(identifier: String) async throws -> MapResolvedTarget
     func geocode(address: String, limit: Int) async throws -> [MapResolvedTarget]
     func directions(
@@ -43,7 +43,7 @@ public struct LiveMapKitBackend: MapKitBackend {
     }
 
     public func search(
-        query: String, near: MapCoordinate?, radiusMeters: Double, limit: Int
+        query: String, near: MapCoordinate?, radiusMeters: Double, limit: Int, transitOnly: Bool
     ) async throws -> [MapResolvedTarget] {
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = query
@@ -53,6 +53,10 @@ public struct LiveMapKitBackend: MapKitBackend {
                 center: near.location.coordinate,
                 latitudinalMeters: radiusMeters * 2,
                 longitudinalMeters: radiusMeters * 2)
+        }
+        if transitOnly {
+            request.resultTypes = .pointOfInterest
+            request.pointOfInterestFilter = MKPointOfInterestFilter(including: [.publicTransport])
         }
         let search = MKLocalSearch(request: request)
         return try await bounded(

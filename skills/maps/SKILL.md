@@ -38,7 +38,7 @@ cobble maps get place:I1234567890ABCDEF
 **Check a station.**
 
 ```sh
-cobble maps departures --station "34 St-Herald Sq" --near "Bryant Park, Manhattan" --line B --wrap-untrusted
+cobble maps departures --station "Times Sq-42 St" --near "Bryant Park, Manhattan" --line 7 --wrap-untrusted
 ```
 
 - Check the resolved `station`; if it is the wrong one, retry with `--station place:<id>` using an ID from `otherStations`.

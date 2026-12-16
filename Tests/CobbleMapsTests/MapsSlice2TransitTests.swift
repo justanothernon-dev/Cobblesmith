@@ -46,6 +46,28 @@ struct MapsSlice2TransitTests {
         #expect(try await service.departures(request).extras.station.id == "rich")
     }
 
+    // Proves a station name searches public transport first, then widens, and lists each Place ID once.
+    @Test func stationSearchPrefersPublicTransport() async throws {
+        let address = FakeMapKitBackend.target(id: "address", name: "42 Sample Ave", lat: 9)
+        let hub = FakeMapKitBackend.target(id: "hub", name: "Hub-42 St", lat: 1)
+        let side = FakeMapKitBackend.target(id: "side", name: "Side Entrance", lat: 2)
+        let boards = [1.0: board(["A", "B"]), 2.0: board(["A"])]
+        func search(_ scripted: [String: [MapResolvedTarget]]) async throws -> (ids: [String], searches: [String]) {
+            let backend = FakeMapKitBackend(boards: boards, scripted: scripted)
+            let page = try await MapsService(backend: backend).departures(.init(station: "Hub-42 St"))
+            let ids = [page.extras.station.id].compactMap { $0 } + (page.extras.otherStations?.map(\.id) ?? [])
+            return (ids, await backend.searches)
+        }
+        let direct = try await search(["transit:Hub-42 St": [side, hub, side, hub], "Hub-42 St": [address]])
+        #expect(direct.ids == ["hub", "side"] && direct.searches == ["transit:Hub-42 St"])
+        let suffixed = try await search(["transit:Hub-42 St": [address], "Hub-42 St station": [side]])
+        #expect(suffixed.ids == ["side"])
+        #expect(suffixed.searches == ["transit:Hub-42 St", "Hub-42 St station"])
+        let unfiltered = try await search(["Hub-42 St": [address, hub]])
+        #expect(unfiltered.ids == ["hub"])
+        #expect(unfiltered.searches == ["transit:Hub-42 St", "Hub-42 St station", "Hub-42 St"])
+    }
+
     @Test func rejectsInvalidStationAndLimits() async throws {
         let backend = FakeMapKitBackend()
         let service = MapsService(backend: backend)

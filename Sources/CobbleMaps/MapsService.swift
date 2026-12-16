@@ -27,7 +27,7 @@ public struct MapLocationResolver: Sendable {
             }
             guard
                 let first = try await backend.search(
-                    query: query, near: nil, radiusMeters: 5000, limit: 1
+                    query: query, near: nil, radiusMeters: 5000, limit: 1, transitOnly: false
                 ).first
             else {
                 throw MapKitErrorTranslator.placeMissing
@@ -93,7 +93,7 @@ public struct MapsService: Sendable {
         let items = try await backend.search(
             query: query, near: near,
             radiusMeters: (options.radiusMiles ?? Self.defaultRadiusMiles) * Self.metersPerMile,
-            limit: options.limit)
+            limit: options.limit, transitOnly: false)
         guard !items.isEmpty else { throw MapKitErrorTranslator.placeMissing }
         return items.map { $0.place.searchItem(near: near) }
     }
@@ -251,20 +251,13 @@ extension MapsService {
 
     private func searchStation(_ name: String, options: DeparturesOptions) async throws -> SelectedStation {
         let near = try await searchCenter(options.near)
-        let targets: [MapResolvedTarget]
-        do {
-            targets = try await backend.search(query: name, near: near, radiusMeters: 5000, limit: 8)
-        } catch let error as SmithError where error.code == MapKitErrorTranslator.placeMissing.code {
-            throw MapKitErrorTranslator.stationMissing
-        }
-        var candidates: [(place: MapPlace, board: StationBoardSnapshot)] = []
-        for target in targets {
-            let board = try await backend.stationBoard(target: target)
-            guard board.hasTransitInfo else { continue }
-            if let line = options.line, !board.lines.contains(where: { Self.matchesLine($0, filter: line) }) {
-                continue
-            }
-            candidates.append((target.place, board))
+        // Public transport first: a fuzzy name such as "<name>-42 St" otherwise matches street addresses.
+        var attempts = [(query: name, transitOnly: true)]
+        if !name.lowercased().hasSuffix("station") { attempts.append(("\(name) station", false)) }
+        attempts.append((name, false))
+        var candidates: [StationCandidate] = []
+        for attempt in attempts where candidates.isEmpty {
+            candidates = try await stationCandidates(attempt, near: near, line: options.line)
         }
         let exact = candidates.firstIndex { $0.place.name?.caseInsensitiveCompare(name) == .orderedSame }
         let primary = exact ?? candidates.indices.max {
@@ -280,6 +273,30 @@ extension MapsService {
         return SelectedStation(
             place: candidates[primary].place, board: candidates[primary].board,
             otherStations: otherStations.isEmpty ? nil : otherStations)
+    }
+
+    private typealias StationCandidate = (place: MapPlace, board: StationBoardSnapshot)
+
+    private func stationCandidates(
+        _ attempt: (query: String, transitOnly: Bool), near: MapCoordinate?, line: String?
+    ) async throws -> [StationCandidate] {
+        let targets: [MapResolvedTarget]
+        do {
+            targets = try await backend.search(
+                query: attempt.query, near: near, radiusMeters: 5000, limit: 8, transitOnly: attempt.transitOnly)
+        } catch let error as SmithError where error.code == MapKitErrorTranslator.placeMissing.code {
+            return []
+        }
+        var seen: Set<String> = []
+        var candidates: [StationCandidate] = []
+        for target in targets {
+            if let id = target.place.id, !seen.insert(id).inserted { continue }
+            let board = try await backend.stationBoard(target: target)
+            guard board.hasTransitInfo else { continue }
+            if let line, !board.lines.contains(where: { Self.matchesLine($0, filter: line) }) { continue }
+            candidates.append((target.place, board))
+        }
+        return candidates
     }
 
     private static func matchesLine(_ line: String, filter: String?) -> Bool {

@@ -16,6 +16,10 @@ All notable changes to Cobblesmith are documented in this file.
 
 - **`mapsUrl`** on `search`, `get`, and `directions` results opens the Place or route in Apple Maps.
 
+### Fixed
+
+- **`departures` finds stations from short names:** the station search looks at public transport places first, then retries with "station" added and then unfiltered, and lists each Place ID once. Names such as `Times Sq-42 St` no longer fail with `stop_not_found`.
+
 ## Unreleased — Core pruning, schema and Scope Token retirement, and hardened Permission Host
 
 ### Breaking Changes
