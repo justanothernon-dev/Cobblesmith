@@ -74,10 +74,7 @@ struct CalendarPruningAcceptanceLockTests {
         let endChange = changes.first { ($0["field"] as? String) == "end" }
         #expect(endChange?["after"] as? String == expectedEnd)
 
-        let fetched = try service.get(
-            id: try #require(receipt["id"] as? String),
-            view: .full
-        )
+        let fetched = try service.get(id: try #require(receipt["id"] as? String))
         let fetchedJSON = try #require(
             try JSONSerialization.jsonObject(with: try SmithRenderer.renderList(fetched).stdout) as? [String: Any]
         )
@@ -85,8 +82,8 @@ struct CalendarPruningAcceptanceLockTests {
         #expect(fetchedItem["end"] as? String == expectedEnd)
     }
 
-    @Test("S-10: events and search reject windows over 4 calendar years and summary get skips Contacts lookups")
-    func fourYearSpanCapAndSummarySkipsContacts() throws {
+    @Test("S-10: list rejects windows over 4 calendar years with or without a query")
+    func fourYearSpanCap() throws {
         let start = try #require(ISO8601DateFormatter().date(from: "2026-12-10T10:00:00Z"))
         let end = try #require(ISO8601DateFormatter().date(from: "2026-12-10T11:00:00Z"))
         let event = CalendarEventRecord(
@@ -119,16 +116,13 @@ struct CalendarPruningAcceptanceLockTests {
         )
 
         let eventsErr = #expect(throws: SmithError.self) {
-            _ = try service.events(from: "2026-01-01", to: "2031-01-01")
+            _ = try service.list(from: "2026-01-01", to: "2031-01-01")
         }
         #expect(eventsErr?.code == "usage_error" && eventsErr?.exitCode == SmithExitCode.usageError)
 
         let searchErr = #expect(throws: SmithError.self) {
-            _ = try service.search(query: "Sync", from: "2026-01-01", to: "2031-01-01")
+            _ = try service.list(from: "2026-01-01", to: "2031-01-01", query: "Sync")
         }
         #expect(searchErr?.code == "usage_error" && searchErr?.exitCode == SmithExitCode.usageError)
-
-        _ = try service.get(id: "evt-summary-1", view: .summary)
-        #expect(contacts.enumerateCallCount == 0 && contacts.targetedEmailLookups.isEmpty)
     }
 }

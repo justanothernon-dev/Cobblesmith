@@ -13,7 +13,7 @@ struct CalendarCursor: Codable, Comparable {
     init(token: String) throws {
         guard let data = Data(base64Encoded: token),
               let cursor = try? JSONDecoder().decode(Self.self, from: data), !cursor.id.isEmpty else {
-            throw usageError("Invalid --cursor value. Pass meta.nextCursor from the previous page.")
+            throw usageError("Invalid --cursor value. Pass nextCursor from the previous page.")
         }
         self = cursor
     }

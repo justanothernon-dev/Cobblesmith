@@ -43,7 +43,7 @@ extension CalendarService {
                 "end": CalendarReadWindow.timestamp(item.endDate, in: timeZone),
                 "calendar": item.calendarTitle, "source": item.source,
                 "location": item.location, "notes": item.notes, "url": item.url,
-                "availability": item.availability?.rawValue,
+                "availability": item.availability?.nonDefaultValue,
                 "alarms": item.alarms.isEmpty ? nil : item.alarms.map {
                     $0.absoluteDate ?? "\($0.relativeOffsetSeconds)s"
                 }.sorted().joined(separator: ", "),

@@ -202,7 +202,7 @@ extension SearchHostSources {
         var incomplete = false
         for (from, end) in zip(bounds, bounds.dropFirst()) {
             let page = try await run([
-                "calendar", "events", "--all-calendars", "--all", "--view", "full", "--from", from, "--to", end
+                "calendar", "list", "--all-calendars", "--all", "--index-fields", "--from", from, "--to", end
             ])
             incomplete = incomplete || (page.calendarsSkipped?.isEmpty == false) || (page.warnings?.isEmpty == false)
             // An Event that spans the split is returned by both reads.

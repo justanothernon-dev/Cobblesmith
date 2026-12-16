@@ -36,7 +36,7 @@ struct CalendarWriteVerificationTests {
             isRecurring: true, recurrence: CalendarRecurrence(frequency: .weekly)
         )
         let service = CalendarService(store: FixtureCalendarStore(calendars: [calendar], events: [event]))
-        let original = try #require(service.events(from: "2027-01-13", to: "2027-01-18").results.first)
+        let original = try #require(service.list(from: "2027-01-13", to: "2027-01-18").results.first)
         let moved = try #require(service.update(.init(
             id: original.id, start: "2027-01-19T01:00:00Z", end: "2027-01-19T02:00:00Z"
         )).results.first?.event)

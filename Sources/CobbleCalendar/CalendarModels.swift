@@ -15,6 +15,9 @@ public enum CalendarAvailability: String, Codable, Sendable, Equatable, CaseIter
     case free
     case tentative
     case unavailable
+
+    /// `busy` is every Event's default, so output omits it.
+    var nonDefaultValue: String? { self == .busy ? nil : rawValue }
 }
 
 /// Span for recurring Occurrence edits and deletions (`this` by default).
@@ -55,19 +58,6 @@ public struct CalendarInfo: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// Compact Calendar reference reported in `calendarsRead`.
-public struct CalendarSummaryRef: Codable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public let title: String
-    public let source: String
-
-    public init(id: String, title: String, source: String) {
-        self.id = id
-        self.title = title
-        self.source = source
-    }
-}
-
 /// Skipped Calendar rule reported in `calendarsSkipped`.
 public struct CalendarSkippedRef: Codable, Sendable, Equatable {
     public let title: String
@@ -101,17 +91,14 @@ public struct CalendarWindowMeta: Codable, Sendable, Equatable {
 public struct CalendarOutcomeExtras: SmithDomainOutcomeExtras, Codable {
     public let window: CalendarWindowMeta?
     public let calendarsSkipped: [CalendarSkippedRef]?
-    public let calendarsRead: [CalendarSummaryRef]?
 
-    /// Empty arrays collapse to `nil` so clean reads omit them.
+    /// An empty array collapses to `nil` so clean reads omit it.
     public init(
         window: CalendarWindowMeta? = nil,
-        calendarsSkipped: [CalendarSkippedRef] = [],
-        calendarsRead: [CalendarSummaryRef]? = nil
+        calendarsSkipped: [CalendarSkippedRef] = []
     ) {
         self.window = window
         self.calendarsSkipped = calendarsSkipped.isEmpty ? nil : calendarsSkipped
-        self.calendarsRead = calendarsRead
     }
 }
 
@@ -264,9 +251,10 @@ public struct CalendarEventRecord: Codable, Sendable, Equatable {
         self.calendarId = calendarId
         self.calendarTitle = calendarTitle
         self.source = source
-        self.location = location
-        self.notes = notes
-        self.url = url
+        // EventKit reports a cleared text field as "", which means the same as no value.
+        self.location = location?.isEmpty == true ? nil : location
+        self.notes = notes?.isEmpty == true ? nil : notes
+        self.url = url?.isEmpty == true ? nil : url
         self.availability = availability
         self.isRecurring = isRecurring
         self.alarms = alarms
@@ -276,7 +264,7 @@ public struct CalendarEventRecord: Codable, Sendable, Equatable {
     }
 }
 
-/// Compact Event record returned by list and search commands (`full` adds the detail keys).
+/// Compact Event record returned by `cobble calendar list`.
 public struct CalendarEventSummary: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let title: String
@@ -284,10 +272,8 @@ public struct CalendarEventSummary: Codable, Sendable, Equatable, Identifiable {
     public let end: String
     public let allDay: Bool?
     public let calendar: String
-    public let calendarId: String?
     public let source: String
     public let location: String?
-    public let availability: String?
     public let isRecurring: Bool?
     public let attendeeCount: Int?
     public let url: String?
@@ -300,10 +286,8 @@ public struct CalendarEventSummary: Codable, Sendable, Equatable, Identifiable {
         end: String,
         allDay: Bool = false,
         calendar: String,
-        calendarId: String? = nil,
         source: String,
         location: String? = nil,
-        availability: String? = nil,
         isRecurring: Bool = false,
         attendeeCount: Int? = nil,
         url: String? = nil,
@@ -315,10 +299,8 @@ public struct CalendarEventSummary: Codable, Sendable, Equatable, Identifiable {
         self.end = end
         self.allDay = allDay ? true : nil
         self.calendar = calendar
-        self.calendarId = calendarId
         self.source = source
         self.location = location
-        self.availability = availability
         self.isRecurring = isRecurring ? true : nil
         self.attendeeCount = attendeeCount == 0 ? nil : attendeeCount
         self.url = url

@@ -239,7 +239,7 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "CobbleCalendarTests",
-        dependencies: ["SmithCore", "SmithIdentity", "CobbleCalendar", "SmithTestSupport"]
+        dependencies: ["cobble", "SmithCore", "SmithIdentity", "CobbleCalendar", "SmithTestSupport"]
     ),
     .testTarget(
         name: "CobbleContactsTests",

@@ -71,7 +71,6 @@ struct CalendarWritesAcceptanceTests {
             location: "Room 4",
             notes: "Bring roadmap",
             url: "https://example.com/review",
-            availability: .tentative,
             alarms: ["15m", "1h"],
             repeatFrequency: .weekly,
             repeatCount: 4
@@ -102,7 +101,7 @@ struct CalendarWritesAcceptanceTests {
         }
     }
 
-    @Test("Update blocks cross-source moves, attendee mutations, and read-only calendars")
+    @Test("Update blocks cross-source moves and read-only calendars")
     func updateSafetyRefusals() throws {
         let store = Self.makeUpdateFixtureStore()
         let service = CalendarService(store: store, timeZone: Self.utc, now: { Self.fixedNow })
@@ -115,16 +114,6 @@ struct CalendarWritesAcceptanceTests {
             let mentionsReason = err.message.localizedCaseInsensitiveContains("attendee")
                 || err.message.localizedCaseInsensitiveContains("id")
             #expect(mentionsReason)
-        }
-
-        do {
-            _ = try service.update(CalendarUpdateRequest(id: "evt-1", attendees: ["casey@example.com"]))
-            Issue.record("Expected unsupported_public_eventkit on attendee mutation")
-        } catch let err as SmithError {
-            #expect(err.code == "unsupported_public_eventkit")
-            let mentionsGoogle = err.message.localizedCaseInsensitiveContains("google calendar")
-                || err.remediation?.localizedCaseInsensitiveContains("google calendar") == true
-            #expect(mentionsGoogle)
         }
 
         do {
@@ -145,7 +134,7 @@ struct CalendarWritesAcceptanceTests {
             title: "Client Sync Updated",
             calendar: "Team",
             source: "Fastmail",
-            clearAlarms: true
+            clear: [.alarms]
         ))
         #expect(moved.results.first?.event?.calendar == "Team")
         #expect(moved.results.first?.event?.alarms == nil)
@@ -179,7 +168,7 @@ struct CalendarWritesAcceptanceTests {
         let store = FixtureCalendarStore(calendars: Self.sampleCalendars(), events: events)
         let service = CalendarService(store: store, timeZone: Self.utc, now: { Self.fixedNow })
 
-        let listed = try service.events(from: "2026-12-01", to: "2026-12-20")
+        let listed = try service.list(from: "2026-12-01", to: "2026-12-20")
         #expect(listed.results.count == 3)
         let secondOccurrenceID = listed.results[1].id
 

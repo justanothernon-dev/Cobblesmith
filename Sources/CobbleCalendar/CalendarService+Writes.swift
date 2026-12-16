@@ -4,9 +4,7 @@ import SmithCore
 extension CalendarService {
     public func create(_ request: CalendarCreateRequest) throws -> CalendarWriteOutput {
         try store.authorizationStatus().requireFullAccess()
-        try validateCalendarFields(
-            title: request.title, url: request.url, availability: request.availability, attendees: request.attendees
-        )
+        try validateCalendarFields(title: request.title, url: request.url)
         let range = try writeDates(start: request.start, end: request.end, allDay: request.allDay)
         let target = try destination(title: request.calendar, source: request.source, inventory: store.fetchCalendars())
         let draft = CalendarEventRecord(
@@ -15,7 +13,7 @@ extension CalendarService {
             location: request.location.flatMap { $0.isEmpty ? nil : $0 },
             notes: request.notes.flatMap { $0.isEmpty ? nil : $0 },
             url: request.url.flatMap { $0.isEmpty ? nil : $0 },
-            availability: request.availability, alarms: try request.alarms.map(CalendarAlarm.init(duration:)),
+            availability: nil, alarms: try request.alarms.map(CalendarAlarm.init(duration:)),
             recurrence: try recurrence(for: request, start: range.start)
         )
         let saved = try store.apply(CalendarMutationPlan(operation: .create, draft: draft))
@@ -25,12 +23,8 @@ extension CalendarService {
 
     public func update(_ request: CalendarUpdateRequest) throws -> CalendarWriteOutput {
         try store.authorizationStatus().requireFullAccess()
-        try validateCalendarFields(
-            title: request.title, url: request.url, availability: request.availability, attendees: request.attendees
-        )
-        guard request.alarms.isEmpty || !request.clearAlarms else {
-            throw usageError("Use --alarm or --clear-alarms in one update.")
-        }
+        try validateCalendarFields(title: request.title, url: request.url)
+        try validateClear(request)
         let existing = try OccurrenceResolver(store: store).resolve(request.id)
         let inventory = try store.fetchCalendars()
         let origin = try writableCalendar(for: existing, in: inventory)
@@ -52,8 +46,10 @@ extension CalendarService {
         if let location = request.location { draft.location = location.isEmpty ? nil : location }
         if let notes = request.notes { draft.notes = notes.isEmpty ? nil : notes }
         if let url = request.url { draft.url = url.isEmpty ? nil : url }
-        draft.availability = request.availability ?? existing.availability
-        if request.clearAlarms || !request.alarms.isEmpty {
+        if request.clear.contains(.location) { draft.location = nil }
+        if request.clear.contains(.notes) { draft.notes = nil }
+        if request.clear.contains(.url) { draft.url = nil }
+        if request.clear.contains(.alarms) || !request.alarms.isEmpty {
             draft.alarms = try request.alarms.map(CalendarAlarm.init(duration:))
         }
         let plan = CalendarMutationPlan(operation: .update(target: existing, span: request.span), draft: draft)
@@ -78,6 +74,17 @@ extension CalendarService {
             throw unverifiedCalendarWrite("delete")
         }
         return writeReceipt("delete", record: existing, before: existing, span: request.span)
+    }
+
+    private func validateClear(_ request: CalendarUpdateRequest) throws {
+        let supplied: [CalendarClearField: Bool] = [
+            .alarms: !request.alarms.isEmpty, .location: request.location != nil,
+            .notes: request.notes != nil, .url: request.url != nil
+        ]
+        for field in CalendarClearField.allCases where request.clear.contains(field) && supplied[field] == true {
+            let flag = field == .alarms ? "--alarm" : "--\(field.rawValue)"
+            throw usageError("Do not combine \(flag) with --clear \(field.rawValue).")
+        }
     }
 
     private func readBack(

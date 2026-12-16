@@ -38,7 +38,7 @@ struct OccurrenceResolver {
         guard id.hasPrefix(Self.prefix) else {
             let candidates = try store.fetchEventCandidates(eventIdentifier: id, occurrenceDate: nil)
             if candidates.contains(where: { $0.canonicalOccurrenceStart != nil }) {
-                throw usageError("Use the Occurrence ID returned by a Calendar list or search command.")
+                throw usageError("Use the Occurrence ID returned by a `cobble calendar list`.")
             }
             return try unique(candidates)
         }
@@ -47,7 +47,7 @@ struct OccurrenceResolver {
         guard let bytes = Data(base64Encoded: token),
               let address = try? JSONDecoder().decode(Address.self, from: bytes),
               !address.eventIdentifier.isEmpty else {
-            throw usageError("Invalid Occurrence ID. Use the ID returned by a Calendar list or search command.")
+            throw usageError("Invalid Occurrence ID. Use the ID returned by a `cobble calendar list`.")
         }
         var candidates = try store.fetchEventCandidates(
             eventIdentifier: address.eventIdentifier, occurrenceDate: address.originalStart
