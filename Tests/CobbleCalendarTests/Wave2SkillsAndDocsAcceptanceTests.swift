@@ -31,7 +31,7 @@ struct Wave2SkillsAndDocsAcceptanceTests {
         #expect(calText.contains("name: calendar"))
         #expect(calText.contains("cobble calendar"))
         let calTerms = [
-            "calendars", "events", "search", "get", "create", "update", "delete", "--span"
+            "calendars", "list", "--query", "get", "create", "update", "delete", "--span"
         ]
         for term in calTerms {
             #expect(calText.contains(term), "Missing \(term) in skills/calendar/SKILL.md")

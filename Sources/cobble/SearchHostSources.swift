@@ -50,12 +50,24 @@ struct SearchHostSources: Sendable {
         case .reminders:
             command = "reminders"
         }
-        let arguments = [command, "get", candidate.sourceID, "--view", "summary"]
+        // `calendar get` has one full shape, so search keeps only the compact Event keys.
+        let isCalendar = candidate.domain == .calendar
+        let arguments = [command, "get", candidate.sourceID] + (isCalendar ? [] : ["--view", "summary"])
         do {
-            return try await run(arguments).results.first.map(SemanticHydrationOutcome.found) ?? .notFound
+            guard let item = try await run(arguments).results.first else { return .notFound }
+            return .found(isCalendar ? Self.compactEvent(item) : item)
         } catch let error as SmithError where Self.isNotFound(error) {
             return .notFound
         }
+    }
+
+    private static let compactEventKeys: Set<String> = [
+        "id", "title", "start", "end", "allDay", "calendar", "source", "location", "isRecurring"
+    ]
+
+    private static func compactEvent(_ event: JSONValue) -> JSONValue {
+        guard case let .object(fields) = event else { return event }
+        return .object(fields.filter { compactEventKeys.contains($0.key) })
     }
 
     private func hydrateConversation(_ candidate: SemanticHydrationCandidate) async throws -> SemanticHydrationOutcome {

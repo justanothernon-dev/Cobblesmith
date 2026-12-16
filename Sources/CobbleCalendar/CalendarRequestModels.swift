@@ -9,7 +9,8 @@ public struct CalendarReadOptions: Sendable, Equatable {
     public let limit: Int?
     public let cursor: String?
     public let all: Bool
-    public let view: OutputView
+    /// Adds `notes` and `url` to list items for the Semantic Index.
+    public let indexFields: Bool
 
     public init(
         calendars: [String] = [],
@@ -18,7 +19,7 @@ public struct CalendarReadOptions: Sendable, Equatable {
         limit: Int? = nil,
         cursor: String? = nil,
         all: Bool = false,
-        view: OutputView = .summary
+        indexFields: Bool = false
     ) {
         self.calendars = calendars
         self.source = source
@@ -26,7 +27,7 @@ public struct CalendarReadOptions: Sendable, Equatable {
         self.limit = limit
         self.cursor = cursor
         self.all = all
-        self.view = view
+        self.indexFields = indexFields
     }
 }
 
@@ -41,12 +42,10 @@ public struct CalendarCreateRequest: Sendable, Equatable {
     public let location: String?
     public let notes: String?
     public let url: String?
-    public let availability: CalendarAvailability?
     public let alarms: [String]
     public let repeatFrequency: CalendarRecurrenceFrequency?
     public let repeatUntil: String?
     public let repeatCount: Int?
-    public let attendees: [String]
 
     public init(
         title: String,
@@ -58,12 +57,10 @@ public struct CalendarCreateRequest: Sendable, Equatable {
         location: String? = nil,
         notes: String? = nil,
         url: String? = nil,
-        availability: CalendarAvailability? = nil,
         alarms: [String] = [],
         repeatFrequency: CalendarRecurrenceFrequency? = nil,
         repeatUntil: String? = nil,
-        repeatCount: Int? = nil,
-        attendees: [String] = []
+        repeatCount: Int? = nil
     ) {
         self.title = title
         self.start = start
@@ -74,12 +71,10 @@ public struct CalendarCreateRequest: Sendable, Equatable {
         self.location = location
         self.notes = notes
         self.url = url
-        self.availability = availability
         self.alarms = alarms
         self.repeatFrequency = repeatFrequency
         self.repeatUntil = repeatUntil
         self.repeatCount = repeatCount
-        self.attendees = attendees
     }
 }
 
@@ -96,10 +91,8 @@ public struct CalendarUpdateRequest: Sendable, Equatable {
     public let location: String?
     public let notes: String?
     public let url: String?
-    public let availability: CalendarAvailability?
     public let alarms: [String]
-    public let clearAlarms: Bool
-    public let attendees: [String]
+    public let clear: Set<CalendarClearField>
 
     public init(
         id: String,
@@ -113,10 +106,8 @@ public struct CalendarUpdateRequest: Sendable, Equatable {
         location: String? = nil,
         notes: String? = nil,
         url: String? = nil,
-        availability: CalendarAvailability? = nil,
         alarms: [String] = [],
-        clearAlarms: Bool = false,
-        attendees: [String] = []
+        clear: Set<CalendarClearField> = []
     ) {
         self.id = id
         self.span = span
@@ -129,11 +120,17 @@ public struct CalendarUpdateRequest: Sendable, Equatable {
         self.location = location
         self.notes = notes
         self.url = url
-        self.availability = availability
         self.alarms = alarms
-        self.clearAlarms = clearAlarms
-        self.attendees = attendees
+        self.clear = clear
     }
+}
+
+/// Event field emptied by `cobble calendar update --clear`.
+public enum CalendarClearField: String, Sendable, Equatable, CaseIterable {
+    case alarms
+    case location
+    case notes
+    case url
 }
 
 /// Request payload for `cobble calendar delete <id>`.

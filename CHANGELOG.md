@@ -2,6 +2,14 @@
 
 All notable changes to Cobblesmith are documented in this file.
 
+## Unreleased — Slim Calendar commands
+
+### Breaking Changes
+
+- **One list command:** `cobble calendar list` replaces `events` and `search`. It reads today by default, takes `--query` for text, and `--from`/`--to` also accept `today`, `tomorrow`, `now`, and offsets such as `+7d` or `-2h`.
+- **Removed flags:** `--view`, `--attendee`, `--availability`, and `--clear-alarms` (now `update --clear alarms|location|notes|url`).
+- **Smaller output:** `list` pages drop `calendarsRead`, and `get` omits the default `busy` availability.
+
 ## Unreleased — Core pruning, schema and Scope Token retirement, and hardened Permission Host
 
 ### Breaking Changes

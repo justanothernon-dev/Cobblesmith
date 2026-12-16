@@ -70,15 +70,3 @@ struct CalendarSelection {
         )
     }
 }
-
-extension CalendarInfo {
-    var coverage: CalendarSummaryRef {
-        CalendarSummaryRef(id: id, title: title, source: source)
-    }
-}
-
-extension CalendarEventRecord {
-    var coverage: CalendarSummaryRef {
-        CalendarSummaryRef(id: calendarId, title: calendarTitle, source: source)
-    }
-}

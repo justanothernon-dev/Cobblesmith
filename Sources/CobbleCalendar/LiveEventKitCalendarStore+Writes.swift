@@ -19,7 +19,6 @@ extension LiveEventKitCalendarStore {
             event.location = draft.location
             event.notes = draft.notes
             event.url = draft.url.flatMap(URL.init(string:))
-            if let availability = draft.availability { event.availability = availability.native }
             event.alarms = draft.alarms.map { EKAlarm(relativeOffset: Double($0.relativeOffsetSeconds)) }
             if let rule = draft.recurrence { event.addRecurrenceRule(try rule.native()) }
             return try save(event, in: store, span: .thisEvent, action: "create")
@@ -45,9 +44,6 @@ extension LiveEventKitCalendarStore {
             if draft.location != target.location { event.location = draft.location }
             if draft.notes != target.notes { event.notes = draft.notes }
             if draft.url != target.url { event.url = draft.url.flatMap(URL.init(string:)) }
-            if let availability = draft.availability, availability != target.availability {
-                event.availability = availability.native
-            }
             if draft.alarms != target.alarms {
                 event.alarms = draft.alarms.map { EKAlarm(relativeOffset: Double($0.relativeOffsetSeconds)) }
             }
@@ -142,17 +138,6 @@ func calendarWriteError(_ error: NSError) -> SmithError {
 
 private extension CalendarSpan {
     var native: EKSpan { self == .future ? .futureEvents : .thisEvent }
-}
-
-private extension CalendarAvailability {
-    var native: EKEventAvailability {
-        switch self {
-        case .busy: .busy
-        case .free: .free
-        case .tentative: .tentative
-        case .unavailable: .unavailable
-        }
-    }
 }
 
 private extension CalendarRecurrence {

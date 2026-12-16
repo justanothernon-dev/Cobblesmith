@@ -9,13 +9,11 @@ struct CalendarCLI: ParsableCommand {
         commandName: "calendar",
         abstract: "Read and manage Apple Calendar Events as JSON.",
         subcommands: [
-            Calendars.self, Events.self, Search.self, Get.self, Create.self, Update.self, Delete.self
+            Calendars.self, List.self, Get.self, Create.self, Update.self, Delete.self
         ]
     )
 
     struct Filters: ParsableArguments {
-        static let defaultView: OutputView = .summary
-
         @Option(name: .customLong("calendar"), help: "Calendar title. Repeat to select more than one Calendar.")
         var calendars: [String] = []
 
@@ -34,14 +32,6 @@ struct CalendarCLI: ParsableCommand {
         @Flag(help: "Return all remaining Events in one page.")
         var all = false
 
-        @OptionGroup var viewOptions: CobbleViewOptions
-
-        var readOptions: CalendarReadOptions {
-            CalendarReadOptions(
-                calendars: calendars, source: source, allCalendars: allCalendars,
-                limit: limit, cursor: cursor, all: all, view: viewOptions.view ?? Self.defaultView
-            )
-        }
     }
 
     struct Calendars: CobbleCommand {
@@ -54,37 +44,35 @@ struct CalendarCLI: ParsableCommand {
         }
     }
 
-    struct Events: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "List Events in an explicit date range.")
-        @OptionGroup var options: CobbleOptions
-        var route: CommandRoute { .calendar(self, execute) }
-        @OptionGroup var filters: Filters
-        @Option(help: "Start date or ISO-8601 timestamp.")
-        var from: String
-        @Option(name: .customLong("to"), help: "Inclusive local end date or ISO-8601 timestamp.")
-        var end: String
-
-        func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
-            try service.events(from: from, to: end, options: filters.readOptions)
-        }
-    }
-
-    struct Search: CobbleCommand {
+    struct List: CobbleCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Find Events by title, location, notes, or organizer and attendee names and emails."
+            abstract: "List Events: today by default, or six months either side of now with --query.",
+            discussion: """
+                --from and --to take YYYY-MM-DD, an ISO-8601 timestamp with a time zone, today, tomorrow, now, \
+                or an offset such as +7d, -2h, or +30m. A day includes all of that local day.
+
+                Without --query: no bounds reads today, --from alone reads that day, and --to alone reads from \
+                today through --to. With --query: a missing bound is six months before or after now. \
+                A window covers at most four years.
+                """
         )
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .calendar(self, execute) }
         @OptionGroup var filters: Filters
-        @Argument(help: "Text to find.")
-        var query: String
-        @Option(help: "Start date or ISO-8601 timestamp (default: six months ago).")
+        @Option(parsing: .unconditional, help: "Start of the window.")
         var from: String?
-        @Option(name: .customLong("to"), help: "End date or ISO-8601 timestamp (default: six months ahead).")
+        @Option(name: .customLong("to"), parsing: .unconditional, help: "Inclusive end of the window.")
         var end: String?
+        @Option(help: "Text in the title, location, notes, or organizer and attendee names and emails.")
+        var query: String?
+        /// Semantic Index sync only: adds `notes` and `url` to each item.
+        @Flag(help: .hidden) var indexFields = false
 
         func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventSummary> {
-            try service.search(query: query, from: from, to: end, options: filters.readOptions)
+            try service.list(from: from, to: end, query: query, options: CalendarReadOptions(
+                calendars: filters.calendars, source: filters.source, allCalendars: filters.allCalendars,
+                limit: filters.limit, cursor: filters.cursor, all: filters.all, indexFields: indexFields
+            ))
         }
     }
 
@@ -92,13 +80,11 @@ struct CalendarCLI: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Read full Event details.")
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .calendar(self, execute) }
-        static let defaultView: OutputView = .full
-        @OptionGroup var viewOptions: CobbleViewOptions
         @Argument(help: "Event or Occurrence ID from Calendar results.")
         var id: String
 
         func execute(_ service: CalendarService) throws -> CalendarPage<CalendarEventDetail> {
-            try service.get(id: id, view: viewOptions.view ?? Self.defaultView)
+            try service.get(id: id)
         }
     }
 }

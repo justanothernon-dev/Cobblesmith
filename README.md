@@ -146,7 +146,7 @@ Reads return canonical 36-character uppercase UUIDs. Summary responses clip `not
 
 ```bash
 cobble calendar calendars
-cobble calendar events --from 2030-01-14 --to 2030-01-20 --all-calendars
+cobble calendar list --from 2030-01-14 --to 2030-01-20 --all-calendars
 cobble contacts find "Example Organization" --limit 10
 cobble contacts duplicates
 ```

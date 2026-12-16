@@ -50,7 +50,7 @@ struct CalendarWritesUnitTests {
         #expect(receipt.event?.end == values[2])
         #expect(receipt.changes.first { $0.field == "end" }?.after == values[2])
         #expect(try service.get(id: receipt.id).results.first?.end == values[2])
-        #expect(try service.events(from: values[0], to: values[1]).results.map(\.end) == [values[2]])
+        #expect(try service.list(from: values[0], to: values[1]).results.map(\.end) == [values[2]])
     }
 
     @Test("Invalid or mismatched dates are rejected before mutation")
@@ -131,17 +131,12 @@ struct CalendarWritesUnitTests {
         #expect(store.mutations.isEmpty)
     }
 
-    @Test("Create refuses attendee writes, missing Calendars and read-only destinations")
+    @Test("Create refuses missing Calendars and read-only destinations")
     func createRefusals() throws {
         let store = FixtureCalendarStore(calendars: [
             CalendarInfo(id: writable.id, title: writable.title, source: writable.source, writable: false)
         ])
         let service = try service(store)
-        expectError("unsupported_public_eventkit") {
-            _ = try service.create(.init(
-                title: "Planning", start: start, end: end, attendees: ["guest@example.invalid"]
-            ))
-        }
         expectError("calendar_not_found") {
             _ = try service.create(.init(title: "Planning", start: start, end: end, calendar: "Absent"))
         }

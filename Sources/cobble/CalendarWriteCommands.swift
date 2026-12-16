@@ -3,14 +3,7 @@ import CobbleCalendar
 
 extension CalendarSpan: ExpressibleByArgument {}
 extension CalendarRecurrenceFrequency: ExpressibleByArgument {}
-extension CalendarAvailability: ExpressibleByArgument {
-    public static var allValueStrings: [String] { allCases.filter { $0 != .unavailable }.map(\.rawValue) }
-
-    public init?(argument: String) {
-        guard Self.allValueStrings.contains(argument) else { return nil }
-        self.init(rawValue: argument)
-    }
-}
+extension CalendarClearField: ExpressibleByArgument {}
 
 extension CalendarCLI {
     struct WriteFields: ParsableArguments {
@@ -19,11 +12,8 @@ extension CalendarCLI {
         @Option(help: "Event location.") var location: String?
         @Option(help: "Event notes.") var notes: String?
         @Option(help: "Event URL.") var url: String?
-        @Option(help: "Event availability.") var availability: CalendarAvailability?
         @Option(parsing: .unconditionalSingleValue, help: "Repeatable duration before the start, such as 15m or 1h.")
-        var alarm: [String] = []
-        @Option(help: "Attendee address (invitations require Google Calendar).") var attendee: [String] = []
-    }
+        var alarm: [String] = []    }
 
     struct Create: CobbleCommand {
         static let configuration = CommandConfiguration(abstract: "Create a Calendar Event.")
@@ -41,9 +31,8 @@ extension CalendarCLI {
         func execute(_ service: CalendarService) throws -> CalendarWriteOutput {
             try service.create(CalendarCreateRequest(
                 title: title, start: start, end: end, allDay: allDay, calendar: fields.calendar, source: fields.source,
-                location: fields.location, notes: fields.notes, url: fields.url, availability: fields.availability,
-                alarms: fields.alarm, repeatFrequency: frequency, repeatUntil: repeatUntil, repeatCount: repeatCount,
-                attendees: fields.attendee
+                location: fields.location, notes: fields.notes, url: fields.url,
+                alarms: fields.alarm, repeatFrequency: frequency, repeatUntil: repeatUntil, repeatCount: repeatCount
             ))
         }
     }
@@ -58,15 +47,15 @@ extension CalendarCLI {
         @Option(help: "New start timestamp or all-day local date.") var start: String?
         @Option(help: "New end timestamp or inclusive all-day local date.") var end: String?
         @Flag(inversion: .prefixedNo, help: "Set or unset the all-day flag.") var allDay: Bool?
-        @Flag(help: "Remove every alarm from the Event.") var clearAlarms = false
+        @Option(parsing: .unconditionalSingleValue, help: "Repeatable field to empty: alarms, location, notes, or url.")
+        var clear: [CalendarClearField] = []
         @Option(help: "Apply to this Occurrence or this and future Occurrences.") var span: CalendarSpan = .this
 
         func execute(_ service: CalendarService) throws -> CalendarWriteOutput {
             try service.update(CalendarUpdateRequest(
                 id: id, span: span, title: title, start: start, end: end, allDay: allDay,
                 calendar: fields.calendar, source: fields.source, location: fields.location, notes: fields.notes,
-                url: fields.url, availability: fields.availability, alarms: fields.alarm, clearAlarms: clearAlarms,
-                attendees: fields.attendee
+                url: fields.url, alarms: fields.alarm, clear: Set(clear)
             ))
         }
     }
