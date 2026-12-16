@@ -22,7 +22,7 @@ struct CLIContractMessagesAcceptanceTests {
             now: { Self.fixedNow }
         )
 
-        let summaryPage = try await service.owe(MessagesReadOptions())
+        let summaryPage = try await service.list(MessagesListOptions(owe: true))
         let summaryResult = try summaryPage.renderOutcomePage()
         #expect(summaryResult.exitCode == 0 && summaryResult.stderr.isEmpty)
         let summaryRoot = try #require(
@@ -46,7 +46,8 @@ struct CLIContractMessagesAcceptanceTests {
 
         let firstMsg = try #require((firstTurn["messages"] as? [[String: Any]])?.first)
         let grouped = try #require((firstMsg["reactions"] as? [[String: Any]])?.first)
-        #expect(grouped["emoji"] as? String == "😂" && grouped["count"] as? Int == 3)
+        #expect(grouped["emoji"] as? String == "😂" && grouped["count"] == nil
+              && (grouped["senders"] as? [String])?.count == 3)
         #expect((grouped["senders"] as? [String])?.count == 3)
 
         let attachment = try #require((firstMsg["attachments"] as? [[String: Any]])?.first)
@@ -58,7 +59,7 @@ struct CLIContractMessagesAcceptanceTests {
         #expect(summaryResult.stdout.count * 100 <= 2_520 * 35)
 
         let groupID = try #require(summaryItem["id"] as? String)
-        let fullPage = try await service.thread(MessagesThreadOptions(target: groupID))
+        let fullPage = try await service.get(MessagesGetOptions(target: groupID))
         let fullResult = try fullPage.renderOutcomePage()
         let fullRoot = try #require(try JSONSerialization.jsonObject(with: fullResult.stdout) as? [String: Any])
         let fullItem = try #require((fullRoot["results"] as? [[String: Any]])?.first)
@@ -77,7 +78,7 @@ struct CLIContractMessagesAcceptanceTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .denied)),
             now: { Self.fixedNow }
         )
-        let degradedPage = try await degradedService.owe(MessagesReadOptions())
+        let degradedPage = try await degradedService.list(MessagesListOptions(owe: true))
         let rendered = try degradedPage.renderOutcomePage()
         #expect(rendered.exitCode == 0)
         let root = try #require(try JSONSerialization.jsonObject(with: rendered.stdout) as? [String: Any])
@@ -97,8 +98,8 @@ struct CLIContractMessagesAcceptanceTests {
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)),
             isScreenLocked: { false }
         )
-        let batchPage = try await advService.markRead(
-            MessagesBatchTargetOptions(targets: [chatID, "iMessage;-;+14155559999"])
+        let batchPage = try await advService.update(
+            MessagesUpdateOptions(targets: [chatID, "iMessage;-;+14155559999"], field: .read(true))
         )
         let batchRendered = try batchPage.renderOutcomePage()
         #expect(batchRendered.exitCode == SmithExitCode.runtimeOrUncertainFailure.rawValue)
@@ -153,13 +154,13 @@ struct CLIContractMessagesAcceptanceTests {
         try Self.assertWatchFrames(snapshotLines)
     }
 
-    @Test("Messages owe, who, and watch normalize empty chat titles ('') to nil")
+    @Test("Messages list --owe, list --with, and watch normalize empty chat titles ('') to nil")
     func messagesEmptyStringTitleNormalizedToNil() async throws {
         let engine = Self.makeEmptyTitleMessagesEngine()
         let resolver = ContactResolver(store: FixtureContactStore(status: .granted))
         let service = MessagesReadService(engine: engine, contactResolver: resolver)
 
-        let oweRendered = try SmithRenderer.renderList(await service.owe(MessagesReadOptions()))
+        let oweRendered = try SmithRenderer.renderList(await service.list(MessagesListOptions(owe: true)))
         let oweRoot = try #require(try JSONSerialization.jsonObject(with: oweRendered.stdout) as? [String: Any])
         let oweItems = try #require(oweRoot["results"] as? [[String: Any]])
         let groupItem = try #require(oweItems.first { $0["type"] as? String == "group" })
@@ -167,7 +168,7 @@ struct CLIContractMessagesAcceptanceTests {
         #expect(groupItem["title"] == nil && (groupItem["memberPreview"] as? String)?.isEmpty == false)
         #expect(singleItem["title"] == nil)
 
-        let whoRendered = try SmithRenderer.renderList(await service.who(query: "+14155550191"))
+        let whoRendered = try SmithRenderer.renderList(await service.list(MessagesListOptions(with: "+14155550191")))
         let whoRoot = try #require(try JSONSerialization.jsonObject(with: whoRendered.stdout) as? [String: Any])
         let whoItems = try #require(whoRoot["results"] as? [[String: Any]])
         #expect(whoItems.allSatisfy { $0["title"] == nil })
@@ -225,7 +226,7 @@ struct CLIContractMessagesAcceptanceTests {
         #expect(msgFrame["participants"] == nil)
         let msgObj = try #require(msgFrame["message"] as? [String: Any])
         #expect((msgObj["from"] as? [String: Any])?["name"] as? String == "Alex Jordan")
-        #expect(((msgObj["reactions"] as? [[String: Any]])?.first)?["count"] as? Int == 1)
+        #expect(((msgObj["reactions"] as? [[String: Any]])?.first)?["count"] == nil)
 
         let reactFrame = try #require(decoded.first { $0["type"] as? String == "reaction.upserted" })
         #expect(reactFrame["participants"] == nil)

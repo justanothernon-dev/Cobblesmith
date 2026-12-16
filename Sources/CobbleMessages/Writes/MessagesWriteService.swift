@@ -31,17 +31,9 @@ public final class MessagesWriteService: Sendable {
         var kind: String { file == nil ? "text" : "file" }
     }
 
-    public static func unsupportedSIPOnError(feature: String) -> SmithError {
-        SmithError(
-            code: "unsupported_sip_on",
-            message: "\(feature) is not supported with System Integrity Protection enabled.",
-            exitCode: .usageError,
-            retrySafe: false,
-            hint: "Cobblesmith keeps System Integrity Protection enabled; perform this action manually in Messages."
-        )
-    }
-
     public static func validateSend(_ options: MessagesSendOptions) throws {
+        try requireConversationID(options.target)
+        if let replyTo = options.replyTo { try requireMessage(replyTo) }
         _ = try items(for: options)
     }
 
@@ -61,28 +53,39 @@ public final class MessagesWriteService: Sendable {
         return items
     }
 
-    public static func validateCreation(_ options: MessagesNewOptions) throws {
+    /// Explicit phone or email Handles only (names resolve on the read side first), each distinct once normalized.
+    public static func validateCreation(_ options: MessagesNewOptions, normalize: (String) -> String) throws
+        -> [String] {
         guard !options.recipients.isEmpty else {
-            throw SmithError(code: "usage_error", message: "Provide recipients and text.", exitCode: .usageError)
+            throw SmithError(code: "usage_error", message: "Provide --to and --text.", exitCode: .usageError)
         }
         try requireText(options.text)
-    }
-
-    public static func validateReply(_ options: MessagesReplyOptions) throws {
-        guard options.text == nil || options.filePath == nil else {
-            throw SmithError(code: "usage_error", message: "Choose one reply item.", exitCode: .usageError,
-                             hint: "Send file and text replies as two separate commands.")
+        var handles: [String] = []
+        for raw in options.recipients {
+            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard HandleKeys.looksLikeHandle(value) else {
+                throw SmithError(code: "invalid_recipient", message: "--to takes a phone number or email Handle.",
+                                 exitCode: .usageError,
+                                 hint: "Find the Handle with cobble messages list --with NAME or cobble contacts.")
+            }
+            let handle = normalize(value)
+            guard !handles.contains(handle) else {
+                throw SmithError(code: "duplicate_recipient", message: "A recipient is listed twice.",
+                                 exitCode: .usageError)
+            }
+            handles.append(handle)
         }
-        try requireMessage(options.messageId)
-        try validateSend(.init(target: options.target, texts: options.text.map { [$0] } ?? [],
-                               filePath: options.filePath))
+        return handles
     }
 
     /// The exact six classic tapback keys or one neutral Unicode emoji, so dispatch, `chat.db` proof and
-    /// receipts stay literal. Skin-tone modifiers (`U+1F3FB...U+1F3FF`) and sticker writes refuse with exit `2`.
+    /// receipts stay literal. Skin-tone modifiers (`U+1F3FB...U+1F3FF`) and stickers refuse with exit `2`.
     public static func reactionKey(_ value: String) throws -> String {
         let lower = value.lowercased()
-        if lower == "sticker" { throw unsupportedSIPOnError(feature: "Sticker reactions") }
+        if lower == "sticker" {
+            throw SmithError(code: "unsupported_reaction", message: "Sticker Reactions are not supported.",
+                             exitCode: .usageError, hint: "Use a tapback name or one emoji.")
+        }
         if ReactionStorageKey.classicKeys.contains(lower) { return lower }
         let scalars = value.unicodeScalars
         let modifiers = UInt32(0x1F3FB)...UInt32(0x1F3FF)
@@ -102,134 +105,125 @@ public final class MessagesWriteService: Sendable {
         return value
     }
 
+    /// Sends the file first, then each text in order, to one exact Conversation. With `--reply-to` every item
+    /// quotes the same Thread Root, resolved once. `--expect-latest` is checked before each item: before the first
+    /// it blocks (exit `4`); after a verified prefix the rest stay `not_sent` (exit `5`). Cleanup runs once, after
+    /// every item verified.
     public func send(_ options: MessagesSendOptions) async throws -> MessagesWritePage {
+        try Self.validateSend(options)
         let items = try Self.items(for: options)
         let target = try await conversation(options.target)
+        let root = try await options.replyTo.asyncMap { replyTo -> String in
+            let message = try await member(replyTo, in: target)
+            return message.linkedMessageId ?? message.id
+        }
         try requireUnlocked()
-        if let anchor = options.expectLatest { try await checkLatest(target, after: anchor) }
-        return try await sendItems(items, to: target, markRead: options.markRead)
+        let page = try await sendItems(items, to: target, replyTo: options.replyTo, root: root,
+                                       expectLatest: options.expectLatest)
+        return await withCleanup(page, target: target, enabled: options.markRead ?? config.messages.autoMarkRead)
     }
 
-    /// Sends items in order; an uncertain item stops the rest, which stay `not_sent`.
     func sendItems(
-        _ items: [SendItem], to target: String, markRead: Bool?, created: Bool? = nil
+        _ items: [SendItem], to target: String, replyTo: String? = nil, root: String? = nil,
+        expectLatest: String? = nil, created: Bool? = nil
     ) async throws -> MessagesWritePage {
-        try await sequential(items, describe: { (target, $0.kind) }, warning: "send_unconfirmed", run: { item in
+        try await sequential(items, independent: false, describe: { (target, $0.kind) },
+                             warning: "send_unconfirmed", run: { item in
             try self.requireUnlocked()
-            let outcome = try await self.writeEngine.sendMessage(
-                conversationId: target, text: item.text, filePath: item.file, quotedMessageId: nil
-            )
+            if let expectLatest { try await self.checkLatest(target, after: expectLatest) }
+            let outcome: EngineSendOutcome
+            do {
+                outcome = try await self.writeEngine.sendMessage(
+                    conversationId: target, text: item.text, filePath: item.file, quotedMessageId: root
+                )
+            } catch where !MessagesWriteShared.isPreDispatch(error) {
+                outcome = .uncertain(warning: "send_unconfirmed", detail: MessagesWriteShared.describeError(error))
+            }
+            let receipt = WriteReceiptItem(conversationId: target, status: "verified", targetMessageId: replyTo,
+                                           threadRootId: root, created: created, itemKind: item.kind)
             switch outcome {
+            case let .verified(messageId, linked) where root == nil || linked == root:
+                return receipt.verified(sentMessageId: messageId)
             case let .verified(messageId, _):
-                let cleanup = await self.cleanup(target, enabled: markRead ?? self.config.messages.autoMarkRead)
-                return .init(conversationId: target, status: "verified", sentMessageId: messageId, created: created,
-                             markedRead: cleanup.marked, warning: cleanup.warning, itemKind: item.kind)
+                return receipt.uncertain(sentMessageId: messageId, warning: "reply_thread_mismatch",
+                                         hint: "The sent item is attached to a different Thread Root.")
             case let .uncertain(messageId, warning, detail):
-                return .init(conversationId: target, status: "uncertain", retrySafe: false, sentMessageId: messageId,
-                             created: created, warning: warning, hint: detail,
-                             nextCommand: MessagesFormatting.threadCommand(for: target), itemKind: item.kind)
+                return receipt.uncertain(sentMessageId: messageId, warning: warning, hint: detail)
             }
         })
     }
 
-    public func reply(_ options: MessagesReplyOptions) async throws -> MessagesWritePage {
-        try Self.validateReply(options)
-        let target = try await conversation(options.target)
-        let message = try await member(options.messageId, in: target)
-        let root = message.linkedMessageId ?? message.id
-        try requireUnlocked()
-        if let anchor = options.expectLatest {
-            try await checkLatest(target, after: anchor)
-            try requireUnlocked()
-        }
-        let outcome: EngineSendOutcome
-        do {
-            outcome = try await writeEngine.sendMessage(conversationId: target, text: options.text,
-                                                        filePath: options.filePath, quotedMessageId: root)
-        } catch where !MessagesWriteShared.isPreDispatch(error) {
-            outcome = .uncertain(warning: "send_unconfirmed", detail: MessagesWriteShared.describeError(error))
-        }
-        var receipt = WriteReceiptItem(conversationId: target, status: "uncertain", retrySafe: false,
-                                       targetMessageId: options.messageId, threadRootId: root,
-                                       nextCommand: MessagesFormatting.threadCommand(for: target))
-        switch outcome {
-        case let .verified(messageId, linked) where linked == root:
-            let cleanup = await cleanup(target, enabled: options.markRead ?? config.messages.autoMarkRead)
-            receipt = .init(conversationId: target, status: "verified", sentMessageId: messageId,
-                            targetMessageId: options.messageId, threadRootId: root, markedRead: cleanup.marked,
-                            warning: cleanup.warning)
-        case let .verified(messageId, _):
-            receipt = receipt.uncertain(sentMessageId: messageId, warning: "reply_thread_mismatch",
-                                        hint: "The sent reply is attached to a different Thread Root.")
-        case let .uncertain(messageId, warning, detail):
-            receipt = receipt.uncertain(sentMessageId: messageId, warning: warning, hint: detail)
-        }
-        return .receipts([receipt], partialFailure: receipt.status != "verified")
+    /// Runs read cleanup once after every item verified and records its separate outcome on the final receipt.
+    /// A cleanup that was attempted and failed exits `5` while the primary receipts stay `verified`.
+    func withCleanup(_ page: MessagesWritePage, target: String, enabled: Bool) async -> MessagesWritePage {
+        guard enabled, !page.hasBatchPartialFailure, let last = page.results.last else { return page }
+        let result = await cleanup(target, enabled: true)
+        guard result.marked || result.warning != nil else { return page }
+        let updated = last.withCleanup(markedRead: result.marked, warning: result.warning)
+        return .receipts(page.results.dropLast() + [updated], partialFailure: result.warning != nil)
     }
 
     public func createConversation(_ options: MessagesNewOptions) async throws -> MessagesWritePage {
-        try Self.validateCreation(options)
-        var handles: [String] = []
-        for recipient in options.recipients {
-            let candidates = try MessagesWriteShared.resolveHandles(recipient, contactResolver: contactResolver)
-            guard candidates.count == 1, let handle = candidates.first else {
-                throw MessagesWriteShared.ambiguous(
-                    candidates.map { SmithCandidate(id: $0, displayName: $0, handles: [$0]) }
-                )
-            }
-            if !handles.contains(handle) { handles.append(handle) }
-        }
+        let handles = try Self.validateCreation(options, normalize: contactResolver.normalizeHandle)
         try requireUnlocked()
         let before = try await writeEngine.matchingConversations(normalizedHandles: Set(handles))
-        let directExisting = before.filter(\.isDirect)
-        if handles.count == 1, directExisting.count == 1, let existing = directExisting.first {
-            // A unique existing 1:1 DM is an ordinary verified send, never a creation.
-            let item = SendItem(text: options.text, file: nil)
-            return try await sendItems([item], to: existing.conversationId, markRead: options.markRead,
-                                       created: false)
+        let existing = before.filter { handles.count == 1 ? $0.isDirect : !$0.isDirect }
+        if existing.count > 1 {
+            throw MessagesWriteShared.ambiguous(existing.map {
+                SmithCandidate(id: $0.conversationId, displayName: $0.conversationId, handles: handles)
+            }, hint: "Several Conversations have exactly these members; send to one ID with cobble messages send.")
+        }
+        if handles.count == 1, let direct = existing.first {
+            // A unique existing 1:1 Conversation is an ordinary verified send, never a creation.
+            let page = try await sendItems([SendItem(text: options.text, file: nil)], to: direct.conversationId,
+                                           created: false)
+            return await withCleanup(page, target: direct.conversationId,
+                                     enabled: options.markRead ?? config.messages.autoMarkRead)
         }
         try requireUnlocked()
         let outcome: EngineCreateThreadOutcome
         do {
             outcome = try await writeEngine.createThread(handles: handles, text: options.text)
         } catch where !MessagesWriteShared.isPreDispatch(error) {
-            return Self.unconfirmedCreation(conversationId: nil, hint: MessagesWriteShared.describeError(error))
+            return Self.unconfirmedCreation(conversationId: nil, handles: handles,
+                                            hint: MessagesWriteShared.describeError(error))
         }
-        return await finalizeCreation(outcome, handles: Set(handles), before: before, options: options)
+        return await finalizeCreation(outcome, handles: handles, before: before, options: options)
     }
 }
 
 extension MessagesWriteService {
     /// Refuses failed, pending or indeterminate Messages from the looked-up snapshot (no second read), because
     /// Messages would only delete them locally; then the engine proves the exact part was retracted.
-    public func undoSend(_ options: MessagesUndoSendOptions) async throws -> MessagesWritePage {
+    public func unsend(_ options: MessagesUnsendOptions) async throws -> MessagesWritePage {
         try Self.requireMessage(options.messageId)
         return try await single(target: options.target, message: options.messageId,
-                                warning: "undo_send_unconfirmed") { target, message in
+                                warning: "unsend_unconfirmed") { target, message in
             if message?.isErrored == true || message?.sendStatus == .failed {
-                throw SmithError(code: "cannot_undo_failed_message",
-                                 message: "Cannot undo-send a failed Message; Messages would only delete it locally.",
+                throw SmithError(code: "cannot_unsend_failed_message",
+                                 message: "Cannot unsend a failed Message; Messages would only delete it locally.",
                                  exitCode: .permissionOrGuardBlocked, retrySafe: true)
             }
             if message.map({ [.pending, .indeterminate].contains($0.sendStatus) }) ?? true {
-                throw SmithError(code: "cannot_undo_pending_message",
-                                 message: "Cannot undo-send a Message that has not finished sending.",
+                throw SmithError(code: "cannot_unsend_pending_message",
+                                 message: "Cannot unsend a Message that has not finished sending.",
                                  exitCode: .permissionOrGuardBlocked, retrySafe: true,
                                  hint: "Wait for delivery, then retry.")
             }
             try self.requireUnlocked()
-            try await self.writeEngine.undoSend(conversationId: target, messageId: options.messageId)
-            return nil
+            try await self.writeEngine.unsend(conversationId: target, messageId: options.messageId)
+            return .applied
         }
     }
 
-    /// Runs items one at a time on the Write Lane. Each item ends verified, skipped, `failed` (its target never
-    /// resolved) or uncertain. A pre-dispatch guard (exit `4`) before anything ran rethrows; after an earlier item it
-    /// leaves this and every later item `not_sent`. An uncertain item (including the first) stops dispatch and
-    /// marks untouched items `not_sent` (`retrySafe: true`), exiting `5`.
+    /// Runs items one at a time on the Write Lane. Each item ends verified, `failed` (its target never resolved)
+    /// or uncertain. A pre-dispatch guard (exit `4`) before anything ran rethrows; after an earlier item it leaves
+    /// this and every later item `not_sent`. An uncertain item (including the first) stops dispatch and marks
+    /// untouched items `not_sent` (`retrySafe: true`), exiting `5`. `independent` items (`update` IDs) continue
+    /// past a `failed` one; the ordered items of one `send` stop there.
     func sequential<Item: Sendable>(
-        _ items: [Item], describe: (Item) -> (conversationId: String, kind: String?), warning: String,
-        run: (Item) async throws -> WriteReceiptItem
+        _ items: [Item], independent: Bool, describe: (Item) -> (conversationId: String, kind: String?),
+        warning: String, run: (Item) async throws -> WriteReceiptItem
     ) async throws -> MessagesWritePage {
         var receipts: [WriteReceiptItem] = []
         func stop(at index: Int, reason: SmithError? = nil) -> MessagesWritePage {
@@ -251,10 +245,13 @@ extension MessagesWriteService {
                 receipts.append(receipt)
                 if receipt.status == "uncertain" { return stop(at: index + 1) }
             } catch let error as SmithError where MessagesWriteShared.isTargetLevel(error) {
+                if !independent && receipts.isEmpty { throw error }
                 receipts.append(.init(conversationId: describe(item).conversationId, status: "failed",
                                       retrySafe: error.retrySafe, hint: error.hint,
+                                      itemKind: describe(item).kind,
                                       error: .init(code: error.code, message: error.message),
                                       candidates: error.candidates))
+                if !independent { return stop(at: index + 1, reason: error) }
             } catch let error as SmithError where error.exitCode == .permissionOrGuardBlocked {
                 if receipts.isEmpty { throw error }
                 return stop(at: index, reason: error)
@@ -262,7 +259,7 @@ extension MessagesWriteService {
                 let (conversationId, kind) = describe(item)
                 receipts.append(.init(conversationId: conversationId, status: "uncertain", retrySafe: false,
                                       warning: warning, hint: MessagesWriteShared.describeError(error),
-                                      nextCommand: MessagesFormatting.threadCommand(for: conversationId),
+                                      nextCommand: MessagesFormatting.getCommand(for: conversationId),
                                       itemKind: kind))
                 return stop(at: index + 1)
             }
@@ -272,21 +269,20 @@ extension MessagesWriteService {
 
     /// Skips an already unread Conversation, marks a read one unread, and refuses one with no incoming row,
     /// whose unread state Messages cannot show.
-    public func markUnread(_ options: MessagesBatchTargetOptions) async throws -> MessagesWritePage {
-        try await batch("mark-unread", options) { target in
-            switch try await self.writeEngine.readObservation(conversationId: target) {
-            case .unread:
-                return .init(conversationId: target, status: "verified", hint: "Already unread; nothing was sent.")
-            case .noIncomingRows:
-                throw SmithError(code: "cannot_verify_unread_state",
-                                 message: "Messages cannot show unread state without an incoming Message.",
-                                 exitCode: .permissionOrGuardBlocked, retrySafe: true,
-                                 hint: "Only Conversations with an incoming Message can be marked unread.")
-            case .read:
-                try self.requireUnlocked()
-                try await self.writeEngine.markAsUnread(conversationId: target)
-                return .init(conversationId: target, status: "verified")
-            }
+    func markUnread(_ target: String) async throws -> WriteReceiptItem {
+        let receipt = WriteReceiptItem(conversationId: target, status: "verified", read: false)
+        switch try await writeEngine.readObservation(conversationId: target) {
+        case .unread:
+            return receipt.with(hint: "Already unread; nothing was sent.")
+        case .noIncomingRows:
+            throw SmithError(code: "cannot_verify_unread_state",
+                             message: "Messages cannot show unread state without an incoming Message.",
+                             exitCode: .permissionOrGuardBlocked, retrySafe: true,
+                             hint: "Only Conversations with an incoming Message can be marked unread.")
+        case .read:
+            try requireUnlocked()
+            try await writeEngine.markAsUnread(conversationId: target)
+            return receipt
         }
     }
 
@@ -362,9 +358,10 @@ extension MessagesWriteService {
     /// Proves a creation: the Conversation whose full participant set equals `handles` gained one new outgoing
     /// Message with the requested text. Anything unprovable is an Uncertain Write.
     func finalizeCreation(
-        _ outcome: EngineCreateThreadOutcome, handles: Set<String>, before: [ParticipantConversationSnapshot],
+        _ outcome: EngineCreateThreadOutcome, handles ordered: [String], before: [ParticipantConversationSnapshot],
         options: MessagesNewOptions
     ) async -> MessagesWritePage {
+        let handles = Set(ordered)
         let expectedId: String?
         var match: ParticipantConversationSnapshot?
         switch outcome {
@@ -380,21 +377,23 @@ extension MessagesWriteService {
         guard let match, let sentId = match.latestMessageId,
               (try? await writeEngine.matchingConversations(normalizedHandles: handles))?
                   .contains(where: { $0.conversationId == match.conversationId }) == true else {
-            return Self.unconfirmedCreation(conversationId: expectedId,
-                                            hint: "Check recent Conversations before retrying.")
+            return Self.unconfirmedCreation(conversationId: expectedId, handles: ordered,
+                                            hint: "Check the Conversations with these recipients before retrying.")
         }
         let matchesText = (try? await writeEngine.verifyNewMessage(
             conversationId: match.conversationId, messageId: sentId, expectedText: options.text
         )) ?? false
         guard matchesText else {
             return Self.unconfirmedCreation(
-                conversationId: match.conversationId,
+                conversationId: match.conversationId, handles: ordered,
                 hint: "New outgoing Message did not match requested text; inspect before retrying."
             )
         }
-        let cleanup = await cleanup(match.conversationId, enabled: options.markRead ?? config.messages.autoMarkRead)
-        return .receipts([.init(conversationId: match.conversationId, status: "verified", sentMessageId: sentId,
-                                created: !before.contains { $0.conversationId == match.conversationId },
-                                markedRead: cleanup.marked, warning: cleanup.warning)])
+        let page = MessagesWritePage.receipts([.init(
+            conversationId: match.conversationId, status: "verified", sentMessageId: sentId,
+            created: !before.contains { $0.conversationId == match.conversationId }
+        )])
+        return await withCleanup(page, target: match.conversationId,
+                                 enabled: options.markRead ?? config.messages.autoMarkRead)
     }
 }

@@ -1,118 +1,71 @@
 ---
 name: messages
-description: Reads, searches and watches Apple Messages Conversations (text, iMessage, SMS, RCS) and sends, replies, reacts, edits, unsends and changes read or mute state through the cobble messages CLI on macOS. Use when the user asks to check unread texts, see who they owe a reply, read or search a Messages Conversation, find someone's Conversations, send or reply to a text, react to a Message, or watch for new Messages. Not for Apple Notes, Reminders, Calendar, Contacts card edits, or Call History and Voicemail.
+description: Reads, searches and watches Apple Messages Conversations (texts, iMessage, SMS, RCS) and sends, replies, reacts, edits, unsends and changes read or mute state through the cobble messages CLI on macOS. Use when the user asks to check unread texts, find who is waiting on a reply, read or search a Messages Conversation, look up a login code, send or answer a text, react to a Message, or watch for new Messages. For meaning-based search across Messages and other apps, use the search skill.
 ---
 
 # Messages
 
-- **One JSON document per command.** Line 1 opens with any non-default run keys (`nextCursor`, `warnings`, `contactsAccess`, `reactionsOmitted`) before `"results":[`, then one item per line. A fatal error prints `{"error": {...}}` instead.
-- **Conversation, Turn, Message.** Reads return each **Conversation** with its latest 3 **Turns** (one sender's run of **Messages**), at most 50 **Messages** a page.
-- **Read first, then write by ID.** Write to the **Conversation ID** you just read, so the write lands where the user was looking. Run `cobble messages <verb> --help` for full flags.
+`cobble messages` has four reads (`list`, `get`, `search`, `watch`) and seven writes (`send`, `new`, `react`, `edit`, `unsend`, `update`, `load-attachment`). Each verb's `--help` (for example `cobble messages react --help`) lists its flags, defaults, Reaction names and invalid combinations.
 
-## Safety Boundary
+Each one-shot command prints one JSON document: line 1 holds non-default run keys (`nextCursor`, `warnings`, `contactsAccess`, `reactionsOmitted`), then one result per line. `watch` is the exception: it streams one JSON event per line.
 
-- Reads and `watch` are passive: nothing is marked read and nothing is sent.
-- Before any send or mutation, confirm the target and the exact text with the user. There is no preview mode, and a sent text cannot be reliably taken back.
-- Writes need an unlocked Mac. A locked screen exits `4` with `screen_locked` and `retrySafe: true`; retry once the user unlocks it.
+## What needs the user's go
 
-## Triage & Catch-up
+Reads and `watch` are passive. For an existing Conversation, read it first and use its quoted `id`. For `new`, check the exact recipient Handles against the recipients the user named. A draft stays in chat.
 
-```bash
-cobble messages unread                # up to 15 unread Conversations of any age, every sender
-cobble messages owe                   # 15 Conversations where someone else spoke last
-cobble messages recent --since today  # today's activity, every sender
-```
+For a send, new Conversation, Reaction change, edit or unsend, use the exact destination and effect the user authorized. If either is missing, show the proposed recipients, Message, text and files and get approval before acting. An exact request already supplies that approval.
 
-`owe` skips automated 1:1 senders (short codes, business senders) and reports the count in line-1 `warnings`; `unread` and `recent` never skip them. Follow `nextCursor` with `--cursor` for the next page.
+Apply requested read and mute changes directly. Marking read can send a read receipt, and by default `send`, `new` and an applied Reaction mark the Conversation read once every item is verified; `--mark-read false` skips that step, though opening the Conversation can still mark it read. Writes need an unlocked Mac.
 
-## Reading a Conversation & Finding People
+## Choosing a read
+
+- `list` returns the newest 15 Conversations, each with its latest 3 Turns. Filters combine: `--unread`, `--owe` (someone else sent the last Message), `--with` (a Handle or Contact Card name, direct and group Conversations), `--no-groups`, `--since` and `--before`.
+- `--owe` skips automated one-to-one senders such as short codes and counts them in `warnings`. Plain `list` or `--unread` keeps them, which is what a login-code lookup needs.
+- `get` returns one Conversation with its current `participants` and full Messages; use it to check a group's members or the newest Message before replying. `memberPreview` on `list` is display text, never a target.
+- Times: `--since` is inclusive, `--before` exclusive, and a date-only `--before 2026-12-15` includes that whole day.
+- `nextCursor` on line 1 continues the same command. On `list`, a clipped preview's `olderCursor` continues that Conversation with `get ID --cursor`.
 
 ```bash
-cobble messages who "Alex Rivera"                             # Conversations for a Contact Card name or Handle
-cobble messages thread "iMessage;+;chat123" --turns 5         # the latest 5 Turns
-cobble messages thread "iMessage;+;chat123" --cursor <olderCursor>  # page further back
-cobble messages search "dinner"                               # Message bodies, every Conversation
-cobble messages search "dinner" --in "iMessage;+;chat123"     # one Conversation, Reactions included
+# Include short codes when looking for a login code
+cobble messages list --unread
+
+# Narrow reply triage to unread Conversations with this person
+cobble messages list --unread --owe --with "Alex Rivera" --since 2d
+
+# Check the roster and the current Message before choosing a reply
+cobble messages get 'iMessage;+;chat123'
+
+# Find matching text, with Reaction evidence, in one Conversation
+cobble messages search "dinner" --in 'iMessage;+;chat123'
 ```
 
-- A target is a **Conversation ID**, a **Handle** (phone number or email), a **Contact Card** name, or a group's exact title. Always quote a **Conversation ID**: its `;` ends an unquoted shell command.
-- A clipped **Conversation** carries `truncated: true` and `olderCursor`. `thread` with `--since` or `--before` and no `--turns` pages the whole window through `nextCursor`.
-- `search` matches **Message** bodies only; read the `thread` to see rich-card `links` and `buttons`.
+Quote every Conversation ID in single quotes: its `;` ends an unquoted shell command.
 
-## Sending, Replying & Reacting
+## Writing
 
 ```bash
-# Send, blocked if anything arrived after the Message you read
-cobble messages send --to "iMessage;+;chat123" --text "See you at 7" --expect-latest <id>
-# File first, then the text, as separate Messages
-cobble messages send --to "iMessage;+;chat123" --file /tmp/photo.png --text "From Saturday"
-# Start a Conversation (reuses an existing one-to-one Conversation)
-cobble messages new --to "+15550101" --text "Hi, it's Alex"
-# Threaded reply: one item, so either a text or a file
-cobble messages reply "iMessage;+;chat123" --message <id> --text "Yes, works for me"
-# Reaction: heart, like, dislike, laugh, emphasize, question, or one literal emoji
-cobble messages react "iMessage;+;chat123" --message <id> --reaction heart
-cobble messages unreact "iMessage;+;chat123" --message <id> --reaction heart
-cobble messages edit "iMessage;+;chat123" --message <id> --text "See you at 8"
-cobble messages undo-send "iMessage;+;chat123" --message <id>
-# State changes take one or more targets
-cobble messages mark-read "iMessage;+;chat123"
-cobble messages mark-unread "iMessage;+;chat123"
-cobble messages mute "iMessage;+;chat123"
-cobble messages unmute "iMessage;+;chat123"
-# Single-target actions
-cobble messages notify-anyway "iMessage;+;chat123"                # deliver through the recipient's Focus
-cobble messages load-attachment "iMessage;+;chat123" --message <id>  # download an offloaded file, returns its path
+# Answer one Message, stopping if newer incoming Messages arrived after the one the user saw
+cobble messages send 'iMessage;+;chat123' --reply-to 'msg-7' --expect-latest 'msg-9' --text 'Seven works.'
+
+# Apply one state change to two existing Conversations
+cobble messages update 'iMessage;+;chat123' 'iMessage;+;chat456' --muted true
 ```
 
-`--message` and `--expect-latest` take a **Message** `id` from read output. A skin-tone emoji **Reaction** exits `2` with `unsupported_reaction_modifier`; use the neutral emoji. No verb sends at a later time.
+- `send` takes the Conversation ID only. It sends `--file` first, then each `--text` in order; with `--reply-to` every item answers the same Message.
+- `new --to` takes phone or email Handles. Find a person's Handle with `list --with` first. Several existing Conversations with exactly those members stop with `candidates`; send to the one the user means by ID.
+- `update` sets one field per call: `--read true|false` or `--muted true|false`. Run a second `update` for the other field.
+- `load-attachment` returns an already-local file without opening Messages. Downloading opens the Conversation in a hidden Messages window, which may mark it read; if the user needs it to stay unread, pause before downloading.
 
-## Compact Output & Safety Rules
+## Reading Write Receipts
 
-- **Missing keys mean the default.** A missing boolean (`unread`, `truncated`, `isSelf`) is `false`; a missing `attachments`, `reactions`, `links` or `buttons` is empty.
-- **`memberPreview`** names up to 8 other group members, then `, +N`. It is display-only and never a target. `thread` and `who` list every member in `participants`.
-- **`latestMessageId`** is the newest **Message**, ready for `reply`, `react` or `--expect-latest` without another read.
-- **Global `search` omits Reactions.** Line 1 says `reactionsOmitted: true`; search with `--in` or read the `thread` to see them.
-- **Write Receipt.** Every write returns one receipt per item in `results[]`. Read `status` before telling the user anything went out: `verified` (read back from Messages, with `sentMessageId` on sends), `uncertain`, `not_sent` (never dispatched) or `failed`. Anything but `verified` exits `5`.
-- **Uncertain Write.** `status: "uncertain"` carries `retrySafe: false`: the **Message** may already be on the recipient's phone. Run the receipt's `nextCommand` or `thread` and resend only what a complete exit-`0` read proves absent.
-- **`--expect-latest`** (`send`, `reply`): if anything incoming arrived after that **Message**, the command exits `4` with `new_messages_arrived`, lists the unseen **Messages** in `error.newMessages` and sends nothing. Re-read and reconsider the draft.
-- **`--mark-read` / `--no-mark-read`** exist only on `send`, `new`, `reply` and `react`. A verified write clears the unread badge by default (`markedRead` on the receipt); pass `--no-mark-read` to leave it.
-- **SIP-on rejections.** Send-later, message effects, sticker Reactions, group renames and similar actions exit `2` with `unsupported_sip_on`. No other flag gets around it; tell the user to do it by hand in Messages.
-- **Degraded Contacts access.** When line-1 `contactsAccess` is present (anything but granted), people show as **Handles** and a name target exits `4` with `contacts_permission_required`. Carry on with **Handles** or **Conversation IDs**; `cobble authorize` in the user's own terminal restores names.
-- **Meaning-based search** across old **Conversations** and other Apple apps lives in `skills/search` (`cobble search`, `cobble classify`).
+Check for a root `error` first. Otherwise inspect each Write Receipt in order, including the cleanup fields on the last one (`markedRead`, `warning`). Report only the effect a receipt proves: `verified`, `not_sent` (never dispatched, `retrySafe: true`), `failed` (that ID never resolved) or `uncertain`.
 
-## Pitfalls
+After an Uncertain Write, run the receipt's `nextCommand` and page through the attempt, checking `warnings` and `nextCursor`. Keep unresolved items uncertain. Never automatically replay a send or a batch. If `new_messages_arrived` blocked a send, read the Messages in `error.newMessages` and reconsider the draft with the user.
 
-```bash
-# Bad: the unquoted ; ends the command after "iMessage"
-cobble messages thread iMessage;+;chat123
-# Good
-cobble messages thread "iMessage;+;chat123"
-
-# Bad: memberPreview is display text, not a target
-cobble messages send --to "Alex, Sam, +2" --text "Running late"
-# Good: the Conversation id from the same read
-cobble messages send --to "iMessage;+;chat123" --text "Running late"
-
-# Bad: after an uncertain receipt, sending the same text again
-cobble messages send --to "iMessage;+;chat123" --text "Running late"
-# Good: inspect first, resend only if the Message is absent
-cobble messages thread "iMessage;+;chat123" --turns 10
-```
-
-## Exit codes
-
-| Exit | Meaning | Recovery |
-| --- | --- | --- |
-| `2` | Usage error, or an action unsupported with SIP on | Fix the command; never work around `unsupported_sip_on` |
-| `3` | Target, **Message** or file not found | Re-read and correct the ID or path |
-| `4` | Blocked by a guard or permission | Follow `hint`; receipts say what, if anything, went out |
-| `5` | Runtime failure or an **Uncertain Write** | Inspect with `thread` before any retry |
-| `10` | Ambiguous target | Show `candidates` to the user and let them pick |
-
-A read that only partly covered its source still exits `0` with line-1 `warnings`.
+Exit codes: `2` usage, `3` not found, `4` permission or guard (follow `hint`), `5` runtime failure or an uncertain or partial write (receipts in `results`), `10` ambiguous (show `candidates` and let the user pick). A read with coverage gaps exits `0` with `warnings`. When line 1 carries `contactsAccess`, people appear as Handles and names cannot resolve; carry on with Handles or IDs, or ask the user to run `cobble authorize`.
 
 ## References
 
 - Running `watch`, or catching up after a gap: read [references/watch-and-recovery.md](references/watch-and-recovery.md).
-- Changing config defaults, a wedged **Permission Host** (`cobble stop-host`), the full SIP-on refusal list, or a **Reaction** readback that looks wrong: read [references/host-and-config.md](references/host-and-config.md).
+- Changing defaults, a host that seems stuck (`cobble stop-host`), an unmute or download receipt to interpret, or a Reaction readback that disagrees with its receipt: read [references/host-and-config.md](references/host-and-config.md).
+- Searching by meaning across Messages and other apps: use the search skill (`skills/search`).

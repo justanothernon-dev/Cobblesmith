@@ -48,7 +48,7 @@ struct MessagesOweLastSpeakerTests {
             paid.id: [Self.message("p-in", in: paid.id, fromMe: false)],
             owed.id: [Self.message("o-in", in: owed.id, fromMe: false)]
         ])
-        let output = try await Self.service(engine).owe()
+        let output = try await Self.service(engine).list(MessagesListOptions(owe: true))
         #expect(output.results.map(\.id) == ["chat-owed"])
     }
 
@@ -58,7 +58,7 @@ struct MessagesOweLastSpeakerTests {
         let engine = FixtureMessagesReadEngine(conversations: [mine], messagesByConversation: [
             mine.id: [Self.message("m-out", in: mine.id, fromMe: true)]
         ])
-        #expect(try await Self.service(engine).owe().results.isEmpty)
+        #expect(try await Self.service(engine).list(MessagesListOptions(owe: true)).results.isEmpty)
     }
 
     @Test("A before bound ignores chat.db's whole-history answer")
@@ -67,7 +67,7 @@ struct MessagesOweLastSpeakerTests {
         let engine = FixtureMessagesReadEngine(conversations: [paid], messagesByConversation: [
             paid.id: [Self.message("p-in", in: paid.id, fromMe: false)]
         ])
-        let output = try await Self.service(engine).owe(MessagesReadOptions(before: "2026-11-29T12:00:00Z"))
+        let output = try await Self.service(engine).list(MessagesListOptions(owe: true, before: "2026-11-29T12:00:00Z"))
         #expect(output.results.map(\.id) == ["chat-paid"])
     }
 
@@ -132,7 +132,8 @@ extension MessagesOweLastSpeakerTests {
                                   senderHandle: "self@example.invalid", isFromMe: true, isAction: true)
         ]
         let engine = FixtureMessagesReadEngine(conversations: [chat], messagesByConversation: [chat.id: messages])
-        let page = try await Self.service(engine).owe(.init(before: MessagesFormatting.timestampString(now)))
+        let before = MessagesFormatting.timestampString(now)
+        let page = try await Self.service(engine).list(.init(owe: true, before: before))
         #expect(page.results.map(\.id) == [chat.id])
     }
 }

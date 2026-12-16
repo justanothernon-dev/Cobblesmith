@@ -7,11 +7,14 @@ import Testing
 
 @Suite("Messages Advanced Writes Acceptance")
 struct MessagesAdvancedWritesAcceptanceTests {
-    @Test("reply normalizes nested targets to Thread Root, flags mismatches as Uncertain Write, and rejects file+text")
-    func replyThreadRootNormalizationMismatchAndFileTextRejection() async throws {
+    // Proves send --reply-to resolves a nested Message to its Thread Root once, quotes that root on a file and a
+    // text in order, and turns a returned link to another root into an Uncertain Write that stops the rest.
+    @Test("send --reply-to quotes one Thread Root on every item and flags a mismatched link as uncertain")
+    func replyThreadRootNormalizationMismatchAndFileThenText() async throws {
         let chatID = "iMessage;-;+14155550931"
         let fixture = AdvancedWriteFixtures.makeReplyFixture(chatID: chatID, sendOutcomes: [
-            .verified(messageId: "sent-reply-1", linkedMessageId: "msg-root"),
+            .verified(messageId: "sent-file", linkedMessageId: "msg-root"),
+            .verified(messageId: "sent-text", linkedMessageId: "msg-root"),
             .verified(messageId: "sent-bad-link", linkedMessageId: "wrong-root"),
             .uncertain(messageId: "sent-reported", warning: "reply_thread_mismatch", detail: "Wrong thread")
         ])
@@ -22,37 +25,33 @@ struct MessagesAdvancedWritesAcceptanceTests {
         try Data("file".utf8).write(to: tempFile)
         defer { try? FileManager.default.removeItem(at: tempFile) }
 
-        let both = await #expect(throws: SmithError.self) {
-            _ = try await service.reply(MessagesReplyOptions(
-                target: chatID, messageId: "msg-nested", text: "both", filePath: tempFile.path
-            ))
-        }
-        #expect(both?.exitCode == .usageError && both?.hint != nil)
-
-        let verified = try await service.reply(MessagesReplyOptions(
-            target: chatID, messageId: "msg-nested", text: "Nested answer"
+        let both = try await service.send(MessagesSendOptions(
+            target: chatID, texts: ["Nested answer"], filePath: tempFile.path, replyTo: "msg-nested"
         ))
-        #expect(verified.resolvedExitCode == .success)
+        #expect(both.resolvedExitCode == .success)
         #expect(fixture.engine.lastReplyRoot == "msg-root")
-        #expect(verified.results.first?.status == "verified")
-        #expect(verified.results.first?.targetMessageId == "msg-nested")
-        #expect(verified.results.first?.threadRootId == "msg-root")
+        #expect(both.results.map(\.itemKind) == ["file", "text"])
+        #expect(both.results.map(\.sentMessageId) == ["sent-file", "sent-text"])
+        #expect(both.results.allSatisfy {
+            $0.status == "verified" && $0.targetMessageId == "msg-nested" && $0.threadRootId == "msg-root"
+        })
 
         for expectedId in ["sent-bad-link", "sent-reported"] {
-            let mismatch = try await service.reply(MessagesReplyOptions(
-                target: chatID, messageId: "msg-nested", text: "Mismatch"
+            let mismatch = try await service.send(MessagesSendOptions(
+                target: chatID, texts: ["Mismatch", "Never sent"], replyTo: "msg-nested"
             ))
-            let receipt = try #require(mismatch.results.first)
             #expect(mismatch.resolvedExitCode == .runtimeOrUncertainFailure)
-            #expect(receipt.status == "uncertain" && receipt.retrySafe == false)
-            #expect(receipt.warning == "reply_thread_mismatch")
+            #expect(mismatch.results.map(\.status) == ["uncertain", "not_sent"])
+            let receipt = try #require(mismatch.results.first)
+            #expect(receipt.retrySafe == false && receipt.warning == "reply_thread_mismatch")
             #expect(receipt.sentMessageId == expectedId)
             #expect(receipt.targetMessageId == "msg-nested" && receipt.threadRootId == "msg-root")
+            #expect(mismatch.results[1].retrySafe == true)
         }
     }
 
-    @Test("react, unreact, edit, and undo-send verify classic and custom keys, skip satisfied state, refuse bad input")
-    func reactUnreactEditUndoSendAndGuards() async throws {
+    @Test("react, react --remove, edit and unsend verify keys, skip satisfied state, refuse bad input")
+    func reactRemoveEditUnsendAndGuards() async throws {
         let chatID = "iMessage;-;+14155550931"
         let fixture = AdvancedWriteFixtures.makeReplyFixture(chatID: chatID)
         let service = fixture.service
@@ -67,16 +66,18 @@ struct MessagesAdvancedWritesAcceptanceTests {
         #expect(again.results.first?.status == "verified" && again.results.first?.hint != nil)
         #expect(fixture.engine.actionLog.filter { $0.hasPrefix("addReaction") }.count == 2)
 
-        let unreactOut = try await service.unreact(.init(target: chatID, messageId: "msg-root", reaction: "🔥"))
+        let unreactOut = try await service.react(
+            .init(target: chatID, messageId: "msg-root", reaction: "🔥", remove: true)
+        )
         #expect(unreactOut.resolvedExitCode == .success)
 
         let editOut = try await service.edit(.init(target: chatID, messageId: "msg-root", text: "Fixed typo"))
         #expect(editOut.resolvedExitCode == .success && editOut.results.first?.status == "verified")
 
-        let undoOut = try await service.undoSend(.init(target: chatID, messageId: "msg-mine"))
+        let undoOut = try await service.unsend(.init(target: chatID, messageId: "msg-mine"))
         #expect(undoOut.resolvedExitCode == .success && undoOut.results.first?.status == "verified")
 
-        for (reaction, code) in [("sticker", "unsupported_sip_on"), ("👍🏽", "unsupported_reaction_modifier"),
+        for (reaction, code) in [("sticker", "unsupported_reaction"), ("👍🏽", "unsupported_reaction_modifier"),
                                  ("love", "usage_error")] {
             let error = await #expect(throws: SmithError.self) {
                 _ = try await service.react(.init(target: chatID, messageId: "msg-root", reaction: reaction))
@@ -89,17 +90,17 @@ struct MessagesAdvancedWritesAcceptanceTests {
         #expect(foreign?.code == "message_not_found" && foreign?.exitCode == .notFound)
     }
 
-    @Test("S-13: mark-read calls the read receipt directly and mark-unread follows the 3-state observation")
+    @Test("S-13: update --read true sends one read receipt and --read false follows the 3-state observation")
     func markReadDirectAndThreeStateMarkUnreadAcceptance() async throws {
         let (chat1, chat2) = ("iMessage;-;+14155550931", "iMessage;-;+14155550932")
         let cleared = AdvancedWriteFixtures.makeBatchFixture(chat1: chat1, chat2: chat2,
                                                               readStates: [chat1: .unread])
-        let markRead = try await cleared.service.markRead(.init(targets: [chat1]))
-        #expect(markRead.resolvedExitCode == .success && markRead.results.first?.markedRead == true)
+        let markRead = try await cleared.service.update(.init(targets: [chat1], field: .read(true)))
+        #expect(markRead.resolvedExitCode == .success && markRead.results.first?.read == true)
         #expect(cleared.engine.actionLog == ["sendReadReceipt:\(chat1)"])
 
         let stuck = AdvancedWriteFixtures.makeBatchFixture(chat1: chat1, chat2: chat2, unreadQueues: [chat1: [true]])
-        let stillUnread = try await stuck.service.markRead(.init(targets: [chat1, chat2]))
+        let stillUnread = try await stuck.service.update(.init(targets: [chat1, chat2], field: .read(true)))
         #expect(stillUnread.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(stillUnread.results.map(\.status) == ["uncertain", "not_sent"])
         #expect(stillUnread.results[0].retrySafe == false && stillUnread.results[1].retrySafe == true)
@@ -107,20 +108,17 @@ struct MessagesAdvancedWritesAcceptanceTests {
         let states = AdvancedWriteFixtures.makeBatchFixture(
             chat1: chat1, chat2: chat2, readStates: [chat1: .unread, chat2: .read]
         )
-        let unread = try await states.service.markUnread(.init(targets: [chat1, chat2]))
+        let unread = try await states.service.update(.init(targets: [chat1, chat2], field: .read(false)))
         #expect(unread.resolvedExitCode == .success && unread.results.map(\.status) == ["verified", "verified"])
         #expect(states.engine.actionLog == ["markAsUnread:\(chat2)"])
 
         let outgoingOnly = AdvancedWriteFixtures.makeBatchFixture(chat1: chat1, chat2: chat2,
                                                                    readStates: [chat1: .noIncomingRows])
         let refused = await #expect(throws: SmithError.self) {
-            _ = try await outgoingOnly.service.markUnread(.init(targets: [chat1]))
+            _ = try await outgoingOnly.service.update(.init(targets: [chat1], field: .read(false)))
         }
         #expect(refused?.code == "cannot_verify_unread_state" && refused?.exitCode == .permissionOrGuardBlocked)
         #expect(refused?.retrySafe == true && outgoingOnly.engine.actionLog.isEmpty)
-
-        let notify = try await cleared.service.notifyAnyway(.init(target: chat1))
-        #expect(notify.resolvedExitCode == .success && notify.results.first?.status == "verified")
     }
 
     @Test("S-14: load-attachment returns local files without UI and verifies downloads with the voiceNote projection")
@@ -159,26 +157,30 @@ struct MessagesAdvancedWritesAcceptanceTests {
         #expect(remote.engine.actionLog == ["loadAttachment:\(chatID):msg-voice"])
     }
 
-    @Test("cobble messages CLI exposes every write verb and enforces reply --file --text exit 2")
-    func cliExposesAllWriteVerbs() async throws {
+    // Proves the help lists exactly the 11 public verbs and that retired verbs, including notify-anyway, exit 2.
+    @Test("cobble messages exposes exactly the 11 public verbs and retired verbs exit 2")
+    func cliExposesElevenVerbs() async throws {
         let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
-        for verb in [
-            "reply", "react", "unreact", "edit", "undo-send",
-            "mark-read", "mark-unread", "mute", "unmute", "notify-anyway", "load-attachment"
+        let listed = Set(help.stdout.split(separator: "\n").compactMap { line -> String? in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("  "), let word = trimmed.split(separator: " ").first else { return nil }
+            return String(word)
+        })
+        let verbs: Set = ["list", "get", "search", "watch", "send", "new", "react", "edit", "unsend", "update",
+                          "load-attachment"]
+        #expect(verbs.isSubset(of: listed))
+        for retired in [
+            "recent", "unread", "owe", "who", "thread", "reply", "unreact", "undo-send",
+            "mark-read", "mark-unread", "mute", "unmute", "notify-anyway", "rename-group", "schedule", "index-scan"
         ] {
-            #expect(help.stdout.contains(verb))
+            #expect(!listed.contains(retired), "\(retired) is still listed")
         }
-
-        let badReply = try await TestProcess.run(
-            executable: binaryURL,
-            arguments: [
-                "messages", "reply", "+14155550931",
-                "--message", "m-1", "--file", "/tmp/x.txt", "--text", "both", "--direct"
-            ]
-        )
-        #expect(badReply.exitCode == SmithExitCode.usageError.rawValue)
+        for retired in ["notify-anyway", "reply", "mark-read", "rename-group", "schedule"] {
+            let run = try await TestProcess.run(executable: binaryURL, arguments: ["messages", retired, "chat-1"])
+            #expect(run.exitCode == SmithExitCode.usageError.rawValue, "\(retired)")
+        }
     }
 }
 

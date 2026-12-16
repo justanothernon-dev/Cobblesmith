@@ -6,7 +6,7 @@ Read this when running `cobble messages watch` or catching up after downtime.
 
 ```bash
 cobble messages watch                                   # every Conversation, every event type
-cobble messages watch --chat "iMessage;+;chat123" --events message.upserted,reaction.upserted
+cobble messages watch --in 'iMessage;+;chat123' --events message.upserted,reaction.upserted
 ```
 
 `watch` is passive and live-only. It prints one JSON object per line until interrupted, `ready` first, and replays nothing from before `ready`. No watch state is kept on disk, so the consumer owns checkpoints and deduplication. `ready` and `warning` always pass an `--events` filter.
@@ -26,7 +26,7 @@ Every frame carries `type` and `timestamp`; all but `ready` and `warning` carry 
 | Type | Payload |
 | --- | --- |
 | `ready` | `contactsAccess`; a `contacts_degraded` warning follows when it is not `granted` |
-| `message.upserted`, `message.updated` | `message`, exactly as `thread` returns it, with `from`, grouped `reactions`, `links` and `buttons` |
+| `message.upserted`, `message.updated` | `message`, exactly as `get` returns it, with `from`, grouped `reactions` (`emoji`, `senders`), `links` and `buttons` |
 | `reaction.upserted`, `reaction.deleted` | `messageId` and `reaction: {emoji, sender}` |
 | `conversation.updated` | `unread`, `muted`, `pinned`, `title` and `participants`; the only frame with `participants` |
 | `warning` | `code` and `message` |
@@ -36,7 +36,7 @@ Every frame carries `type` and `timestamp`; all but `ready` and `warning` carry 
 ## Catching up after a gap
 
 1. Start `cobble messages watch` and buffer every line from `ready` on.
-2. Read `cobble messages recent --since <timestamp>` to its last page, then `cobble messages thread "<id>" --since <timestamp>` for each **Conversation** it lists, following `nextCursor` through the 50-**Message** pages to the end.
+2. Read `cobble messages list --since 2026-12-01T09:00:00Z` to its last page (no other filters, so nothing is skipped), then `cobble messages get 'iMessage;+;chat123' --since 2026-12-01T09:00:00Z` for each **Conversation** it lists, following `nextCursor` through the 50-**Message** pages to the end. Use the same absolute time on every call and overlap the last checkpoint slightly.
 3. Apply that snapshot first, then the buffered lines in arrival order, matching **Messages** by `id` so a **Message** in both counts once and the later line wins.
 
 ## Gap limits
@@ -50,4 +50,4 @@ Catch-up cannot recover:
 ## Warnings and exits
 
 - `watch_buffer_overflow`: a watcher more than 256 frames behind gets this one `warning` and exits `5`. A lost **Permission Host** connection also exits `5`. Restart and catch up as above.
-- `unkeyed_reaction_removal`: a **Reaction** was removed but which one is unknown; re-read that **Message** with `thread`.
+- `unkeyed_reaction_removal`: a **Reaction** was removed but which one is unknown; re-read that **Message** with `get`.

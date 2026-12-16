@@ -12,7 +12,7 @@ struct MessagesDocsSkillAcceptanceTests {
             .deletingLastPathComponent()
     }
 
-    @Test("skills/messages is public-safe, non-duplicated, and documents all verbs and write safety rules")
+    @Test("skills/messages is public-safe, non-duplicated, and names the 11 verbs and the write rules")
     func messagesShippedSkillIsCompleteAndPublicSafe() throws {
         let skillDir = repoRoot.appendingPathComponent("skills/messages")
         let skillURL = skillDir.appendingPathComponent("SKILL.md")
@@ -31,17 +31,15 @@ struct MessagesDocsSkillAcceptanceTests {
 
         // Inline: the 80% workflows and write-safety rules stay in the playbook itself.
         let verbs = [
-            "unread", "recent", "owe", "thread", "search", "who", "watch",
-            "send", "reply", "react", "unreact", "edit", "undo-send", "new",
-            "mark-read", "mark-unread", "mute", "unmute", "notify-anyway", "load-attachment"
+            "list", "get", "search", "watch", "send", "new", "react", "edit", "unsend", "update", "load-attachment"
         ]
         for verb in verbs {
-            #expect(content.contains(verb), "Missing verb \(verb) in skills/messages/SKILL.md")
+            #expect(content.contains("`\(verb)`"), "Missing verb \(verb) in skills/messages/SKILL.md")
         }
         let inlineConcepts = [
-            "Safety Boundary", "Write Receipt", "Uncertain Write", "--expect-latest", "--turns", "memberPreview",
-            "latestMessageId", "unsupported_reaction_modifier", "unsupported_sip_on", "contactsAccess",
-            "contacts_permission_required", "references/watch-and-recovery.md", "references/host-and-config.md"
+            "Write Receipt", "Uncertain Write", "--expect-latest", "--reply-to", "--mark-read", "--unread", "--owe",
+            "--with", "memberPreview", "nextCommand", "new_messages_arrived", "contactsAccess",
+            "references/watch-and-recovery.md", "references/host-and-config.md"
         ]
         for concept in inlineConcepts {
             #expect(content.contains(concept), "Missing \(concept) in skills/messages/SKILL.md")
@@ -60,12 +58,16 @@ struct MessagesDocsSkillAcceptanceTests {
         }
 
         let retiredTokens = [
-            "--direct", "--no-direct", "--view", "--max-turn-messages", "--lines", "--limit", "--all",
-            "Conversation GUID", "compatibility:", "allowed-tools:"
+            "--direct", "--no-direct", "--view", "--max-turn-messages", "--lines", "--turns", "--chat", "--all",
+            "--no-mark-read", "unsupported_sip_on", "notify-anyway", "Conversation GUID", "compatibility:",
+            "allowed-tools:"
         ]
         for token in retiredTokens {
             #expect(!directory.contains(token), "Retired token \(token) in skills/messages/")
         }
+        let retiredVerb = #"cobble messages (recent|unread|owe|who|thread|reply|unreact|undo-send|"#
+            + #"mark-read|mark-unread|mute|unmute)\b"#
+        #expect(directory.range(of: retiredVerb, options: .regularExpression) == nil)
         assertNoRetiredWords(in: directory)
     }
 
@@ -83,8 +85,8 @@ struct MessagesDocsSkillAcceptanceTests {
     @Test("The public client surface quotes thread targets and names a Message's time `at`")
     func publicThreadCommandAndMessageTime() {
         #expect(
-            MessagesFormatting.threadCommand(for: "iMessage;-;+14155550101")
-                == "cobble messages thread 'iMessage;-;+14155550101'"
+            MessagesFormatting.getCommand(for: "iMessage;-;+14155550101")
+                == "cobble messages get 'iMessage;-;+14155550101'"
         )
         let time: KeyPath<MessageItem, String> = \.at
         #expect(time == \MessageItem.at)

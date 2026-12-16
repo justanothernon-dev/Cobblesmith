@@ -1,5 +1,7 @@
 # Cobblesmith Messages Pilot: CLI Cleanup and Shipped Skill Playbook
 
+> **Superseded in part (2026-12-16).** The Messages CLI cutover replaced this pilot's verbs with 11: `list`, `get`, `search`, `watch`, `send`, `new`, `react`, `edit`, `unsend`, `update` and `load-attachment`. Read `unread`, `recent`, `owe` and `who` below as `list --unread`, `list`, `list --owe` and `list --with`; `thread --turns` as `get --limit`; `reply` as `send --reply-to`; `unreact` as `react --remove`; `undo-send` as `unsend`; `mark-read`, `mark-unread`, `mute` and `unmute` as `update --read` or `--muted`. `notify-anyway`, the `--mark-read`/`--no-mark-read` pair and the SIP-on refusal stubs are gone. The skill lives in `skills/messages/`. Current behaviour is recorded in [ADR 0012](../adr/0012-slim-single-json-output-contract.md)'s changelog and the [messages Shipped Skill](../../skills/messages/SKILL.md); the scenarios below stay as the pilot's record.
+
 * **Author:** justanothernon-dev
 * **Status:** Proposed
 * **Date:** 2026-12-11

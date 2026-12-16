@@ -2,73 +2,80 @@ import Foundation
 import SmithCore
 
 extension MessagesReadService {
-    public func unread(
-        _ options: MessagesReadOptions = MessagesReadOptions()
+    static let defaultListLimit = 15
+
+    /// Newest Conversations first, by activity inside the window, after every filter. Bare `list` returns 15.
+    ///
+    /// Without `--before`, the native Beeper page order already equals in-window activity; changed Messages
+    /// (edits, retractions) inside a `--since` window advance their Conversation too. With `--before`, a
+    /// Conversation's newest Message can sit past the bound, so one read-only `chat.db` query keys every
+    /// Conversation by its latest original Message inside the window before paging.
+    public func list(
+        _ options: MessagesListOptions = MessagesListOptions()
     ) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
-        try await readConversations(.unread, options: options)
-    }
-
-    public func recent(
-        _ options: MessagesReadOptions = MessagesReadOptions()
-    ) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
-        try await readConversations(.recent, options: options)
-    }
-
-    public func owe(
-        _ options: MessagesReadOptions = MessagesReadOptions()
-    ) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
-        try await readConversations(.owe, options: options)
-    }
-
-    private enum ConversationRead {
-        case unread, recent, owe
-
-        var defaultLimit: Int {
-            switch self {
-            case .unread: 15
-            case .recent: 15
-            case .owe: 15
-            }
-        }
-    }
-
-    private func readConversations(
-        _ kind: ConversationRead, options: MessagesReadOptions
-    ) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
-        let limit = try Self.positive(options.limit ?? kind.defaultLimit, flag: "--limit")
+        let limit = try Self.bounded(options.limit ?? Self.defaultListLimit, flag: "--limit", max: Self.maxListLimit)
         let window = try MessageReadWindow(
             since: options.since, before: options.before, cursor: options.cursor, now: now()
         )
-        let changes = try await recentHistoryChanges(kind, window: window)
-        let includeUndated = kind == .recent && window.since == nil && window.before == nil
-        var selection = ConversationSelection(window: window, options: options, kind: kind, changes: changes)
-        if includeUndated, let cursor = window.cursor,
-           cursor.timestampMs == MessagesFormatting.milliseconds(.distantPast) {
-            selection.position = .undated(beforeRowID: cursor.rowId)
+        let members = try await options.with.asyncMap { try await memberConversationIDs($0) }
+        let filter = ConversationFilter(options: options, members: members)
+        var changes: [String: [String: Date]] = [:]
+        if let since = window.since {
+            changes = try await engine.historyChanges(since: since, before: window.before)
+            if let members { changes = changes.filter { members.contains($0.key) } }
         }
-        if !changes.isEmpty { try await selection.seedChanges(engine) }
+        let source = try await conversationSource(window: window, filter: filter, changes: changes)
+        let page = try await collect(from: source, owe: options.owe, limit: limit, window: window, changes: changes)
+        return try render(page.selected, hasMore: page.hasMore, warnings: page.warnings)
+    }
+
+    private func conversationSource(
+        window: MessageReadWindow, filter: ConversationFilter, changes: [String: [String: Date]]
+    ) async throws -> any ConversationSource {
+        if let before = window.before {
+            return try await KeyedConversationSource(
+                engine: engine, window: window, before: before, filter: filter, changes: changes
+            )
+        }
+        var native = NativeConversationSource(window: window, filter: filter, changes: changes)
+        if filter.includeUndated, let cursor = window.cursor,
+           cursor.timestampMs == MessagesFormatting.milliseconds(.distantPast) {
+            native.position = .undated(beforeRowID: cursor.rowId)
+        }
+        if !changes.isEmpty { try await native.seedChanges(engine) }
+        return native
+    }
+
+    /// Fills one page, probing one result past the limit so `nextCursor` never points at an empty page.
+    private func collect(
+        from initial: any ConversationSource, owe: Bool, limit: Int, window: MessageReadWindow,
+        changes: [String: [String: Date]]
+    ) async throws -> CollectedPage {
+        var source = initial
         var selected: [LoadedConversation] = []
         var warnings: [String] = []
         var hasMore = false
-        var skippedAutomatedCount = 0
-        while !hasMore && !selection.finished {
+        var skipped = 0
+        var trailingSkipped = 0
+        while !hasMore && !source.finished {
             try Task.checkCancellation()
-            let candidates = try await selection.nextBatch(engine, includeUndated: includeUndated)
+            let candidates = try await source.nextBatch(engine)
             warnings += candidates.warnings
             for candidate in candidates.conversations {
-                if kind != .owe && selected.count == limit {
+                if !owe && selected.count == limit {
                     hasMore = true
                     break
                 }
-                if kind == .owe, MessagesAutomatedHandle.isAutomatedSingle(candidate) {
-                    // Skipped before any history load. Past the limit this only probes for a next page:
-                    // nextCursor points at the last selected item, so the next page counts those skips.
-                    let owed = window.before != nil || candidate.lastSpeakerIsSelf != true
-                    if owed, selected.count < limit { skippedAutomatedCount += 1 }
+                if owe, MessagesAutomatedHandle.isAutomatedSingle(candidate) {
+                    // Skipped before any history load. Skips past a full page belong to the next page when another
+                    // result exists, otherwise to this final page.
+                    if window.before != nil || candidate.lastSpeakerIsSelf != true {
+                        if selected.count < limit { skipped += 1 } else { trailingSkipped += 1 }
+                    }
                     continue
                 }
                 let loaded = try await loadCandidate(
-                    candidate, kind: kind, window: window, changes: changes[candidate.id]
+                    candidate, owe: owe, window: window, changes: changes[candidate.id]
                 )
                 warnings += loaded.warnings
                 guard let entry = loaded.entry else { continue }
@@ -79,44 +86,124 @@ extension MessagesReadService {
                 selected.append(entry)
             }
         }
-        let nextCursor = hasMore ? selected.last.map { MessagesCursor(conversation: $0.snapshot).token } : nil
-        if skippedAutomatedCount > 0 {
-            let noun = skippedAutomatedCount == 1 ? "Conversation" : "Conversations"
-            warnings.append("Skipped \(skippedAutomatedCount) automated 1:1 \(noun).")
+        if !hasMore { skipped += trailingSkipped }
+        if skipped > 0 {
+            let noun = skipped == 1 ? "Conversation" : "Conversations"
+            warnings.append("Skipped \(skipped) automated 1:1 \(noun).")
         }
-        return render(selected, nextCursor: nextCursor, warnings: warnings)
+        return CollectedPage(selected: selected, hasMore: hasMore, warnings: warnings)
     }
 
-    private func recentHistoryChanges(
-        _ kind: ConversationRead, window: MessageReadWindow
-    ) async throws -> [String: [String: Date]] {
-        guard kind == .recent, let since = window.since else { return [:] }
-        return try await engine.historyChanges(since: since, before: window.before)
+    private struct CollectedPage {
+        let selected: [LoadedConversation]
+        let hasMore: Bool
+        let warnings: [String]
     }
 
     private func loadCandidate(
-        _ candidate: EngineConversationSnapshot, kind: ConversationRead, window: MessageReadWindow,
-        changes: [String: Date]?
+        _ candidate: EngineConversationSnapshot, owe: Bool, window: MessageReadWindow, changes: [String: Date]?
     ) async throws -> (entry: LoadedConversation?, warnings: [String]) {
-        let owing = kind == .owe
-        if owing, window.before == nil, candidate.lastSpeakerIsSelf == true { return (nil, []) }
+        if owe, window.before == nil, candidate.lastSpeakerIsSelf == true { return (nil, []) }
         let request = MessageHistoryRequest(
             minTimestamp: window.since, maxTimestamp: window.before, minTurnCount: Self.defaultTurnCount,
-            maxMessages: Self.defaultPageMessageCap, requiresLastSpeaker: owing,
-            historyChanges: kind == .recent && window.since != nil ? .known(changes ?? [:]) : .off
+            maxMessages: Self.defaultPageMessageCap, requiresLastSpeaker: owe,
+            historyChanges: window.since != nil ? .known(changes ?? [:]) : .off
         )
         let entry = try await load(candidate, request: request)
-        guard owing else { return (entry, []) }
+        guard owe else { return (entry, []) }
         if let error = entry.error { return (nil, [Self.warning(candidate.id, error: error)]) }
-        return Self.otherPartySpokeLast(entry.messages) ? (entry, []) : (nil, [])
+        return Self.otherPartySpokeLast(entry.messages, window: window) ? (entry, []) : (nil, [])
+    }
+
+    /// The cheap per-Conversation predicates applied before any history load.
+    struct ConversationFilter {
+        let unread: Bool
+        let noGroups: Bool
+        let members: Set<String>?
+        /// Undated Conversations close an unwindowed, unfiltered-by-person enumeration.
+        let includeUndated: Bool
+
+        init(options: MessagesListOptions, members: Set<String>?) {
+            unread = options.unread
+            noGroups = options.noGroups
+            self.members = members
+            includeUndated = options.since == nil && options.before == nil
+        }
+
+        func admits(_ chat: EngineConversationSnapshot) -> Bool {
+            if unread && !(chat.isUnread || chat.isMarkedUnread) { return false }
+            if noGroups && chat.type == "group" { return false }
+            if let members, !members.contains(chat.id) { return false }
+            return true
+        }
+    }
+
+    /// One batch of candidates newest first; `finished` once the source can produce no more.
+    protocol ConversationSource {
+        var finished: Bool { get }
+        mutating func nextBatch(_ engine: any MessagesReadEngine) async throws -> ConversationListingResult
+    }
+
+    /// Conversations keyed by their latest original Message inside `[since, before)` (merged with in-window
+    /// changes), sorted and paged before any Beeper hydration, then fetched in small batches.
+    struct KeyedConversationSource: ConversationSource {
+        static let batchSize = 25
+        private var queue: [ConversationActivity]
+        var finished: Bool { queue.isEmpty }
+
+        init(
+            engine: any MessagesReadEngine, window: MessageReadWindow, before: Date, filter: ConversationFilter,
+            changes: [String: [String: Date]]
+        ) async throws {
+            var keyed: [String: ConversationActivity] = [:]
+            for activity in try await engine.windowActivity(since: window.since, before: before) {
+                keyed[activity.id] = activity
+            }
+            for (id, guids) in changes {
+                guard let change = guids.values.max() else { continue }
+                if let current = keyed[id] {
+                    if change > current.latest {
+                        keyed[id] = ConversationActivity(id: id, rowId: current.rowId, latest: change)
+                    }
+                } else {
+                    keyed[id] = ConversationActivity(id: id, rowId: 0, latest: change)
+                }
+            }
+            queue = keyed.values.filter { activity in
+                if let members = filter.members, !members.contains(activity.id) { return false }
+                let key = MessagesCursor(timestampMs: MessagesFormatting.milliseconds(activity.latest),
+                                         rowId: activity.rowId)
+                return window.cursor?.precedes(key) ?? true
+            }.sorted {
+                MessagesCursor(timestampMs: MessagesFormatting.milliseconds($0.latest), rowId: $0.rowId)
+                    .precedes(MessagesCursor(timestampMs: MessagesFormatting.milliseconds($1.latest), rowId: $1.rowId))
+            }
+            self.filter = filter
+        }
+
+        private let filter: ConversationFilter
+
+        mutating func nextBatch(_ engine: any MessagesReadEngine) async throws -> ConversationListingResult {
+            let batch = Array(queue.prefix(Self.batchSize))
+            queue.removeFirst(batch.count)
+            let byID = Dictionary(batch.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let fetched = try await engine.listConversations(matchingIDs: Set(byID.keys))
+            var hydrated: [EngineConversationSnapshot] = []
+            for var chat in fetched where filter.admits(chat) || chat.loadError != nil {
+                guard let activity = byID[chat.id] else { continue }
+                chat.timestamp = activity.latest
+                hydrated.append(chat)
+            }
+            // A Conversation with rowId 0 came only from a change; its hydrated row ID breaks ties.
+            return .init(conversations: MessagesReadService.newestFirst(hydrated), warnings: [])
+        }
     }
 
     /// Merges changed Conversations with the native stream. A changed Conversation waits until the
     /// native frontier has passed its millisecond, so its ROWID can break ties against both sources.
-    private struct ConversationSelection {
+    struct NativeConversationSource: ConversationSource {
         let window: MessageReadWindow
-        let options: MessagesReadOptions
-        let kind: ConversationRead
+        let filter: ConversationFilter
         let changes: [String: [String: Date]]
         var pending: [String: EngineConversationSnapshot] = [:]
         var seen = Set<String>()
@@ -125,18 +212,22 @@ extension MessagesReadService {
         var position: ConversationPagePosition?
         var finished = false
 
+        init(window: MessageReadWindow, filter: ConversationFilter, changes: [String: [String: Date]]) {
+            self.window = window
+            self.filter = filter
+            self.changes = changes
+        }
+
         mutating func seedChanges(_ engine: any MessagesReadEngine) async throws {
             for chat in try await engine.listConversations(matchingIDs: Set(changes.keys)) {
                 insert(chat)
             }
         }
 
-        mutating func nextBatch(
-            _ engine: any MessagesReadEngine, includeUndated: Bool
-        ) async throws -> ConversationListingResult {
-            let upper = kind == .owe ? nil : window.conversationUpperBound
+        mutating func nextBatch(_ engine: any MessagesReadEngine) async throws -> ConversationListingResult {
+            let upper = window.conversationUpperBound
             let page = try await engine.conversationPage(
-                after: position, startingAt: upper, includeUndated: includeUndated
+                after: position, startingAt: upper, includeUndated: filter.includeUndated
             )
             for chat in page.conversations { insert(chat) }
             let progressed = position != page.continuation
@@ -158,7 +249,8 @@ extension MessagesReadService {
                 emitted.insert(chat.id)
             }
             let stalled = position != nil && !progressed ? ["Conversation pagination cursor did not advance."] : []
-            return .init(conversations: newestFirst(Array(ready), options: options), warnings: page.warnings + stalled)
+            return .init(conversations: MessagesReadService.newestFirst(Array(ready)),
+                         warnings: page.warnings + stalled)
         }
 
         private mutating func insert(_ chat: EngineConversationSnapshot) {
@@ -170,31 +262,23 @@ extension MessagesReadService {
             } else if chat.loadError != nil {
                 failedSeeds.insert(chat.id)
             }
-            if kind == .unread && !(chat.isUnread || chat.isMarkedUnread) { return }
+            if chat.loadError == nil && !filter.admits(chat) { return }
+            if chat.loadError != nil, let members = filter.members, !members.contains(chat.id) { return }
             let change = changes[chat.id]?.values.max()
-            let original = chat.timestamp.flatMap { date in
-                window.before.map { date > $0 } == true ? nil : date
-            }
             var candidate = chat
-            if kind == .recent {
-                candidate.timestamp = max(original ?? .distantPast, change ?? .distantPast)
-                if original == nil && change == nil {
-                    guard window.since == nil && window.before == nil else { return }
-                    candidate.timestamp = nil
-                }
-                if let since = window.since, (candidate.timestamp ?? .distantPast) < since { return }
+            candidate.timestamp = max(chat.timestamp ?? .distantPast, change ?? .distantPast)
+            if chat.timestamp == nil && change == nil {
+                guard filter.includeUndated else { return }
+                candidate.timestamp = nil
             }
+            if let since = window.since, (candidate.timestamp ?? .distantPast) < since { return }
             if window.cursor?.precedes(MessagesCursor(conversation: candidate)) == false { return }
             pending[candidate.id] = candidate
         }
     }
 
-    static func newestFirst(
-        _ conversations: [EngineConversationSnapshot], options: MessagesReadOptions
-    ) -> [EngineConversationSnapshot] {
-        conversations.filter { !options.noGroups || $0.type != "group" }.sorted {
-            MessagesCursor(conversation: $0).precedes(MessagesCursor(conversation: $1))
-        }
+    static func newestFirst(_ conversations: [EngineConversationSnapshot]) -> [EngineConversationSnapshot] {
+        conversations.sorted { MessagesCursor(conversation: $0).precedes(MessagesCursor(conversation: $1)) }
     }
 
     struct LoadedConversation {
@@ -226,15 +310,20 @@ extension MessagesReadService {
         }
     }
 
-    private static func otherPartySpokeLast(_ messages: [EngineMessageSnapshot]) -> Bool {
-        messages.filter { !$0.isAction && !$0.isRetracted }.max {
+    /// Decided by original Messages inside the window only: an edit or retraction cannot create a debt.
+    private static func otherPartySpokeLast(_ messages: [EngineMessageSnapshot], window: MessageReadWindow) -> Bool {
+        messages.filter {
+            !$0.isAction && !$0.isRetracted && $0.isActive(from: window.since, to: window.before, includeChanges: false)
+        }.max {
             MessagesFormatting.MessageSortKey($0) < MessagesFormatting.MessageSortKey($1)
         }.map { !$0.isFromMe } ?? false
     }
 
+    /// Renders the page, keeping whole Conversations inside the byte budget; a clipped page continues after the
+    /// last kept Conversation.
     private func render(
-        _ loaded: [LoadedConversation], nextCursor: String?, warnings: [String]
-    ) -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
+        _ loaded: [LoadedConversation], hasMore: Bool, warnings: [String]
+    ) throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
         let previews = loaded.map { entry in
             Self.preview(entry.messages, lines: Self.defaultPageMessageCap, turns: Self.defaultTurnCount)
         }
@@ -245,10 +334,14 @@ extension MessagesReadService {
         let renderer = MessagesReadRendering(names: resolved.names)
         let items = zip(loaded, previews).map { entry, preview in
             renderer.conversation(entry.snapshot, groups: preview.groups, error: entry.error,
-                                  olderCursor: preview.truncated ? preview.olderCursor : nil)
+                                  clipped: preview.truncated, olderCursor: preview.olderCursor)
         }
-        return readPage(items, nextCursor: nextCursor,
-                        warnings: warnings + loaded.flatMap { Self.readWarnings($0) },
+        let kept = try Self.fitting(items)
+        let more = hasMore || kept.count < items.count
+        let last = loaded.prefix(kept.count).last
+        let nextCursor = more ? last.map { MessagesCursor(conversation: $0.snapshot).token } : nil
+        return readPage(Array(kept), nextCursor: nextCursor,
+                        warnings: warnings + loaded.prefix(kept.count).flatMap { Self.readWarnings($0) },
                         contactsAccess: resolved.access)
     }
 }

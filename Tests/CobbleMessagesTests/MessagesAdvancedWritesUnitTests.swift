@@ -42,8 +42,7 @@ struct MessagesAdvancedWritesUnitTests {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data("attachment".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
-        let result = try await service.reply(.init(target: "FIXTURE@example.invalid", messageId: "child",
-                                                   filePath: file.path))
+        let result = try await service.send(.init(target: target, filePath: file.path, replyTo: "child"))
         #expect(result.resolvedExitCode == .success)
         #expect(result.results.first?.sentMessageId == "sent-1" && result.results.first?.threadRootId == "root")
         #expect(engine.actionLog == ["sendReply:\(target):root"])
@@ -58,7 +57,7 @@ struct MessagesAdvancedWritesUnitTests {
                                           senderHandle: "fixture@example.invalid", isFromMe: false)
         let (service, engine) = fixture(engine: .init(unseenByConversation: [target: unseen], messages: [child]))
         let error = await #expect(throws: SmithError.self) {
-            _ = try await service.reply(.init(target: target, messageId: "child", text: "test", expectLatest: "a"))
+            _ = try await service.send(.init(target: target, texts: ["test"], replyTo: "child", expectLatest: "a"))
         }
         #expect(error?.code == "new_messages_arrived" && error?.exitCode == .permissionOrGuardBlocked)
         #expect(error?.retrySafe == true && error?.newMessages?.map(\.id) == unseen.suffix(20).map(\.id))
@@ -78,7 +77,7 @@ struct MessagesAdvancedWritesUnitTests {
     func invalidReaction(_ key: String) async throws {
         let (service, engine) = fixture()
         let error = await #expect(throws: SmithError.self) {
-            _ = try await service.unreact(.init(target: target, messageId: "child", reaction: key))
+            _ = try await service.react(.init(target: target, messageId: "child", reaction: key, remove: true))
         }
         #expect(error?.exitCode == .usageError)
         if key.unicodeScalars.contains(where: { (0x1F3FB...0x1F3FF).contains($0.value) }) {
@@ -88,25 +87,25 @@ struct MessagesAdvancedWritesUnitTests {
         #expect(engine.actionLog.isEmpty)
     }
 
-    @Test("S-11: undo-send refuses failed and pending targets before dispatch and verifies settled ones")
+    @Test("S-11: unsend refuses failed and pending targets before dispatch and verifies settled ones")
     func undoSendFailsClosed() async throws {
         let messages = [snapshot("failed", errored: true), snapshot("rejected", status: .failed),
                         snapshot("pending", status: .pending), snapshot("unknown", status: .indeterminate),
                         snapshot("settled")]
         let (service, engine) = fixture(messages: messages)
-        for (id, code) in [("failed", "cannot_undo_failed_message"), ("rejected", "cannot_undo_failed_message"),
-                           ("pending", "cannot_undo_pending_message"), ("unknown", "cannot_undo_pending_message")] {
+        for (id, code) in [("failed", "cannot_unsend_failed_message"), ("rejected", "cannot_unsend_failed_message"),
+                           ("pending", "cannot_unsend_pending_message"), ("unknown", "cannot_unsend_pending_message")] {
             let error = await #expect(throws: SmithError.self) {
-                _ = try await service.undoSend(.init(target: target, messageId: id))
+                _ = try await service.unsend(.init(target: target, messageId: id))
             }
             #expect(error?.code == code && error?.exitCode == .permissionOrGuardBlocked && error?.retrySafe == true)
         }
         #expect(engine.actionLog.isEmpty)
-        let undone = try await service.undoSend(.init(target: target, messageId: "settled"))
-        #expect(undone.results.first?.status == "verified" && engine.actionLog == ["undoSend:\(target):settled"])
+        let undone = try await service.unsend(.init(target: target, messageId: "settled"))
+        #expect(undone.results.first?.status == "verified" && engine.actionLog == ["unsend:\(target):settled"])
     }
 
-    @Test("A post-dispatch undo-send readback failure is an Uncertain Write")
+    @Test("A post-dispatch unsend readback failure is an Uncertain Write")
     func undoSendMissingReadbackIsUncertain() async throws {
         let engine = FixtureMessagesWriteEngine(
             messages: [snapshot("settled")],
@@ -114,7 +113,7 @@ struct MessagesAdvancedWritesUnitTests {
                                                 exitCode: .runtimeOrUncertainFailure)]
         )
         let (service, _) = fixture(engine: engine)
-        let output = try await service.undoSend(.init(target: target, messageId: "settled"))
+        let output = try await service.unsend(.init(target: target, messageId: "settled"))
         #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(output.results.first?.status == "uncertain" && output.results.first?.retrySafe == false)
         #expect(output.results.first?.error?.code == "undo_send_unconfirmed")
@@ -126,7 +125,7 @@ struct MessagesAdvancedWritesUnitTests {
         for (failing, expected) in [(target, ["uncertain", "not_sent", "not_sent"]),
                                     (other, ["verified", "uncertain", "not_sent"])] {
             let (service, engine) = fixture(engine: .init(failingTargets: [failing: failure]))
-            let output = try await service.mute(.init(targets: [target, other, third]))
+            let output = try await service.update(.init(targets: [target, other, third], field: .muted(true)))
             #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
             #expect(output.results.map(\.status) == expected)
             #expect(output.results.map(\.conversationId) == [target, other, third])
@@ -140,13 +139,13 @@ struct MessagesAdvancedWritesUnitTests {
     func sequentialBatchPreDispatchGuards() async throws {
         let (locked, lockedEngine) = fixture(locked: true)
         let lockError = await #expect(throws: SmithError.self) {
-            _ = try await locked.mute(.init(targets: [target, other]))
+            _ = try await locked.update(.init(targets: [target, other], field: .muted(true)))
         }
         #expect(lockError?.code == "screen_locked" && lockError?.retrySafe == true && lockedEngine.actionLog.isEmpty)
 
         let engine = FixtureMessagesWriteEngine(readStates: [target: .read, other: .noIncomingRows, third: .read])
         let (service, _) = fixture(engine: engine)
-        let output = try await service.markUnread(.init(targets: [target, other, third]))
+        let output = try await service.update(.init(targets: [target, other, third], field: .read(false)))
         #expect(output.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(output.results.map(\.status) == ["verified", "not_sent", "not_sent"])
         #expect(output.results[1].warning == "cannot_verify_unread_state" && output.results[1].retrySafe == true)
@@ -156,10 +155,47 @@ struct MessagesAdvancedWritesUnitTests {
     @Test("A target that never resolves fails alone while the batch continues")
     func unresolvedTargetFailsAlone() async throws {
         let (service, engine) = fixture()
-        let output = try await service.unmute(.init(targets: ["iMessage;-;missing@example.invalid", target]))
+        let output = try await service.update(.init(targets: ["iMessage;-;missing@example.invalid", target],
+                                                    field: .muted(true)))
         #expect(output.results.map(\.status) == ["failed", "verified"])
         #expect(output.results.first?.error?.code == "target_not_found")
+        #expect(output.results.last?.muted == true)
+        #expect(engine.actionLog == ["mute:\(target)"])
+    }
+
+    // Proves an unmute cannot be proved (Beeper reads a missing Hide Alerts list as "not muted"), so it is uncertain.
+    @Test("update --muted false dispatches once and reports an unproved unmute as uncertain")
+    func unmuteIsUncertain() async throws {
+        let (service, engine) = fixture()
+        let output = try await service.update(.init(targets: [target], field: .muted(false)))
+        let receipt = try #require(output.results.first)
+        #expect(receipt.status == "uncertain" && receipt.retrySafe == false && receipt.muted == false)
+        #expect(receipt.warning == "unmute_unproved" && output.resolvedExitCode == .runtimeOrUncertainFailure)
         #expect(engine.actionLog == ["unmute:\(target)"])
+    }
+
+    // Proves read housekeeping is a verified no-op without dispatch when nothing needs sending.
+    @Test("update --read true on an already-read or outgoing-only Conversation sends nothing")
+    func markReadNoOps() async throws {
+        let engine = FixtureMessagesWriteEngine(readStates: [target: .read, other: .noIncomingRows])
+        let (service, _) = fixture(engine: engine)
+        let output = try await service.update(.init(targets: [target, other], field: .read(true)))
+        #expect(output.resolvedExitCode == .success && output.results.map(\.status) == ["verified", "verified"])
+        #expect(output.results.allSatisfy { $0.read == true && $0.hint != nil && $0.markedRead == nil })
+        #expect(engine.actionLog.isEmpty)
+    }
+
+    // Proves invalid update shapes stop in validation before any Conversation is touched.
+    @Test("update rejects no IDs and duplicate IDs before dispatch")
+    func updateValidation() async throws {
+        let (service, engine) = fixture()
+        for targets in [[], [target, target]] {
+            let error = await #expect(throws: SmithError.self) {
+                _ = try await service.update(.init(targets: targets, field: .read(true)))
+            }
+            #expect(error?.exitCode == .usageError)
+        }
+        #expect(engine.actionLog.isEmpty)
     }
 }
 
@@ -268,24 +304,24 @@ extension MessagesAdvancedWritesUnitTests {
         #expect(error?.exitCode == .notFound)
     }
 
-    @Test func unsupportedCLI() async throws {
+    // Proves the retired SIP-on grammar is gone: unknown verbs and flags are ordinary usage errors (exit 2).
+    @Test func retiredSIPOnGrammarIsAnOrdinaryUsageError() async throws {
         let stubs = ["rename-group", "add-member", "remove-member", "leave-group", "group-photo",
-                     "schedule", "delete-for-me"]
-        let arguments = stubs.map { [$0, "sample", "--unused"] } + [
-            ["reply", "sample", "--message", "child", "--text", "hello", "--schedule", "later"],
+                     "schedule", "delete-for-me", "notify-anyway"]
+        let arguments = stubs.map { [$0, "sample"] } + [
+            ["send", "sample", "--text", "hello", "--schedule", "later"],
             ["new", "--to", "user@example.invalid", "--text", "hello", "--account", "other"],
+            ["new", "--to", "user@example.invalid", "--text", "hello", "--title", "Group"],
             ["send", "sample", "--text", "hello", "--rich-format"],
             ["edit", "sample", "--message", "child", "--text", "hello", "--effect", "slam"],
-            ["undo-send", "sample", "--message", "child", "--for-me"],
-            ["react", "sample", "--message", "child", "--reaction", "heart", "--sticker"],
-            ["unreact", "sample", "--message", "child", "--sticker"]
+            ["unsend", "sample", "--message", "child", "--for-me"],
+            ["react", "sample", "--message", "child", "--reaction", "heart", "--sticker"]
         ]
         for args in arguments {
             let result = try await TestProcess.run(executable: try TestCLI.executable(),
                                                    arguments: ["messages"] + args + ["--direct"])
             #expect(result.exitCode == 2, "\(args)")
-            let error = try JSONDecoder().decode(SmithErrorEnvelope.self, from: Data(result.stdout.utf8)).error
-            #expect(error.code == "unsupported_sip_on" && !error.retrySafe, "\(args)")
+            #expect(!result.stdout.contains("unsupported_sip_on"), "\(args)")
         }
     }
 }
@@ -312,7 +348,7 @@ extension MessagesAdvancedWritesUnitTests {
             writeEngine: engine, readEngine: readEngine,
             contactResolver: ContactResolver(store: FixtureContactStore(status: .granted)), isScreenLocked: { false }
         )
-        let task = Task { try await service.markRead(MessagesBatchTargetOptions(targets: [slow, next])) }
+        let task = Task { try await service.update(MessagesUpdateOptions(targets: [slow, next], field: .read(true))) }
         try await Task.sleep(for: .milliseconds(50))
         task.cancel()
         let output = try await task.value
@@ -334,13 +370,13 @@ extension MessagesAdvancedWritesUnitTests {
         )
         let targets = (slow, next)
         async let batch = coordinator.performWrite { service -> Date in
-            _ = try await service.markRead(.init(targets: [targets.0]))
+            _ = try await service.update(.init(targets: [targets.0], field: .read(true)))
             return Date()
         }
         try await Task.sleep(for: .milliseconds(50))
         async let second = coordinator.performWrite { service -> Date in
             let started = Date()
-            _ = try await service.mute(.init(targets: [targets.1]))
+            _ = try await service.update(.init(targets: [targets.1], field: .muted(true)))
             return started
         }
         let (finished, started) = try await (batch, second)

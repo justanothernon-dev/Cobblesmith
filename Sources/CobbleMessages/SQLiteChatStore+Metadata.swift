@@ -188,7 +188,7 @@ extension SQLiteChatStore {
         }
     }
 
-    /// Reads `date_edited` and `date_retracted` to prove `edit` and `undo-send` actually landed in `chat.db`.
+    /// Reads `date_edited` and `date_retracted` to prove `edit` and `unsend` actually landed in `chat.db`.
     func messageMutationState(conversationId: String, messageGuid: String) throws -> MessageMutationState {
         let bare = messageGUID(fromID: messageGuid)
         return try withReadOnlyDatabase { connection in

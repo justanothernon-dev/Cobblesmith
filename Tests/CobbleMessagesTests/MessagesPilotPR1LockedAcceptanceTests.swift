@@ -222,7 +222,7 @@ struct MessagesPilotPR1LockedAcceptanceTests {
     func scenario1_globalHiddenDirectPreservesRuntimePolicy() async throws {
         let binaryURL = try TestCLI.executable()
 
-        for args in [["--help"], ["messages", "unread", "--help"], ["calendar", "agenda", "--help"]] {
+        for args in [["--help"], ["messages", "list", "--unread", "--help"], ["calendar", "agenda", "--help"]] {
             let help = try await TestProcess.run(executable: binaryURL, arguments: args)
             #expect(help.exitCode == 0)
             #expect(!help.stdout.contains("--direct"))
@@ -231,7 +231,7 @@ struct MessagesPilotPR1LockedAcceptanceTests {
 
         let refused = try await TestProcess.run(
             executable: binaryURL,
-            arguments: ["messages", "unread", "--direct"]
+            arguments: ["messages", "list", "--unread", "--direct"]
         )
         #expect(refused.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         #expect(refused.stdout.contains("direct_not_allowed"))
@@ -242,15 +242,19 @@ struct MessagesPilotPR1LockedAcceptanceTests {
         let binaryURL = try TestCLI.executable()
 
         let rejectedCommands: [[String]] = [
-            ["messages", "unread", "--view", "summary"],
-            ["messages", "unread", "--view", "full"],
-            ["messages", "unread", "--max-turn-messages", "10"],
-            ["messages", "thread", "chat-1", "--lines", "5"],
-            ["messages", "thread", "chat-1", "--limit", "5"],
-            ["messages", "thread", "chat-1", "--all"],
-            ["messages", "unreact", "chat-1", "--message", "m1", "--reaction", "like", "--no-mark-read"],
+            ["messages", "list", "--unread", "--view", "summary"],
+            ["messages", "list", "--unread", "--view", "full"],
+            ["messages", "list", "--unread", "--max-turn-messages", "10"],
+            ["messages", "get", "chat-1", "--lines", "5"],
+            ["messages", "get", "chat-1", "--turns", "5"],
+            ["messages", "get", "chat-1", "--all"],
+            ["messages", "react", "chat-1", "--message", "m1", "--reaction", "like", "--remove",
+             "--mark-read", "false"],
+            ["messages", "send", "chat-1", "--text", "hi", "--no-mark-read"],
+            ["messages", "update", "chat-1", "--read", "true", "--muted", "true"],
+            ["messages", "update", "chat-1"],
             ["messages", "edit", "chat-1", "--message", "m1", "--text", "hi", "--no-mark-read"],
-            ["messages", "undo-send", "chat-1", "--message", "m1", "--no-mark-read"],
+            ["messages", "unsend", "chat-1", "--message", "m1", "--no-mark-read"],
             ["messages", "mark-read", "chat-1", "--no-mark-read"],
             ["messages", "mark-unread", "chat-1", "--mark-read"],
             ["messages", "mute", "chat-1", "--no-mark-read"],
@@ -262,14 +266,14 @@ struct MessagesPilotPR1LockedAcceptanceTests {
             #expect(run.exitCode == SmithExitCode.usageError.rawValue, "Expected exit 2 for \(args)")
         }
 
-        for verb in ["send", "new", "reply", "react"] {
+        for verb in ["send", "new", "react"] {
             let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", verb, "--help"])
             #expect(help.exitCode == 0)
             #expect(help.stdout.contains("--mark-read"))
-            #expect(help.stdout.contains("--no-mark-read"))
+            #expect(!help.stdout.contains("--no-mark-read"))
         }
 
-        for verb in ["thread", "send", "watch", "react", "unreact"] {
+        for verb in ["get", "send", "watch", "react", "update"] {
             let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", verb, "--help"])
             #expect(help.exitCode == 0)
             #expect(!help.stdout.contains("Conversation GUID"), "Found Conversation GUID in \(verb) --help")
@@ -292,7 +296,7 @@ struct MessagesPilotPR1LockedAcceptanceTests {
         let groupID = "iMessage;+;chat-titled-10"
         let service = PilotPR1Fixtures.makeGroupService(now: now, groupID: groupID)
 
-        let unreadRoot = try renderJSONObject(try await service.unread(MessagesReadOptions()))
+        let unreadRoot = try renderJSONObject(try await service.list(MessagesListOptions(unread: true)))
         let unreadFirst = try #require((unreadRoot["results"] as? [[String: Any]])?.first)
         #expect(unreadFirst["title"] as? String == "Friday Crew")
         #expect(unreadFirst["label"] == nil)
@@ -310,28 +314,29 @@ struct MessagesPilotPR1LockedAcceptanceTests {
         #expect(renderedAtt["mime"] == nil)
         #expect(renderedAtt["fileSize"] as? Int == 4096)
 
-        let whoRoot = try renderJSONObject(try await service.who(query: "Person 1"))
-        let whoFirst = try #require((whoRoot["results"] as? [[String: Any]])?.first)
-        #expect(whoFirst["label"] == nil)
-        #expect(whoFirst["memberPreview"] is String)
-        #expect((whoFirst["participants"] as? [[String: Any]])?.count == 10)
+        let withRoot = try renderJSONObject(try await service.list(MessagesListOptions(with: "Person 1")))
+        let withFirst = try #require((withRoot["results"] as? [[String: Any]])?.first)
+        #expect(withFirst["label"] == nil)
+        #expect(withFirst["memberPreview"] is String)
+        #expect(withFirst["participants"] == nil)
+        #expect(withFirst["participantCount"] as? Int == 10)
 
-        let threadRoot = try renderJSONObject(try await service.thread(MessagesThreadOptions(target: groupID)))
+        let threadRoot = try renderJSONObject(try await service.get(MessagesGetOptions(target: groupID)))
         let threadFirst = try #require((threadRoot["results"] as? [[String: Any]])?.first)
         #expect((threadFirst["participants"] as? [[String: Any]])?.count == 10)
         #expect(threadFirst["memberPreview"] is String)
     }
 
-    @Test("Scenario 4: Default 3-Turn preview, --turns CLI flag, and fixed 50-Message burst clipping")
+    @Test("Scenario 4: Default 3-Turn preview, get --limit Turns flag, and fixed 50-Message burst clipping")
     func scenario4_threeTurnsDefaultTurnsFlagAndBurstCap() async throws {
         let binaryURL = try TestCLI.executable()
-        let threadHelp = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "thread", "--help"])
+        let threadHelp = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "get", "--help"])
         #expect(threadHelp.exitCode == 0)
-        #expect(threadHelp.stdout.contains("--turns"))
+        #expect(threadHelp.stdout.contains("--limit") && !threadHelp.stdout.contains("--turns"))
 
         let invalidTurns = try await TestProcess.run(
             executable: binaryURL,
-            arguments: ["messages", "thread", "chat-1", "--turns", "0"]
+            arguments: ["messages", "get", "chat-1", "--limit", "0"]
         )
         #expect(invalidTurns.exitCode == SmithExitCode.usageError.rawValue)
 
@@ -344,19 +349,20 @@ struct MessagesPilotPR1LockedAcceptanceTests {
             burstChat: burstChat
         )
 
-        let recentPage = try await service.recent(MessagesReadOptions())
+        let recentPage = try await service.list(MessagesListOptions())
         let fiveTurnItem = try #require(recentPage.results.first { $0.id == fiveTurnChat })
         #expect(fiveTurnItem.turns.count == 3)
 
-        let threadDefault = try await service.thread(MessagesThreadOptions(target: fiveTurnChat))
+        let threadDefault = try await service.get(MessagesGetOptions(target: fiveTurnChat))
         #expect(threadDefault.results.first?.turns.count == 3)
 
-        let burstPage = try await service.thread(MessagesThreadOptions(target: burstChat))
+        let burstPage = try await service.get(MessagesGetOptions(target: burstChat))
         let burstItem = try #require(burstPage.results.first)
         #expect(burstItem.turns.flatMap(\.messages).count == 50)
         #expect(burstItem.truncated == true)
-        #expect(burstItem.olderCursor != nil)
-        #expect(burstPage.outcome.nextCursor == burstItem.olderCursor)
+        // get carries the continuation once, on line 1; the item keeps only truncated.
+        #expect(burstItem.olderCursor == nil)
+        #expect(burstPage.outcome.nextCursor != nil)
     }
 
     @Test("Scenario 5: owe defaults to 15, skips 1:1 automated senders pre-cursor without double counting")
@@ -364,17 +370,17 @@ struct MessagesPilotPR1LockedAcceptanceTests {
         let now = Date(timeIntervalSince1970: 1_765_000_000)
         let service = PilotPR1Fixtures.makeOweAutomatedSkipService(now: now)
 
-        let page1 = try await service.owe(MessagesReadOptions())
+        let page1 = try await service.list(MessagesListOptions(owe: true))
         #expect(page1.results.count == 15)
         #expect(page1.results.contains { $0.id == "iMessage;+;group-with-bot" })
         #expect(page1.outcome.warnings == ["Skipped 5 automated 1:1 Conversations."])
         let cursor = try #require(page1.outcome.nextCursor)
 
-        let page2 = try await service.owe(MessagesReadOptions(cursor: cursor))
+        let page2 = try await service.list(MessagesListOptions(owe: true, cursor: cursor))
         #expect(page2.results.map(\.id) == ["iMessage;-;+14155551098"])
         #expect(page2.outcome.warnings == ["Skipped 2 automated 1:1 Conversations."])
 
-        let recentAll = try await service.recent(MessagesReadOptions(limit: 30))
+        let recentAll = try await service.list(MessagesListOptions(limit: 30))
         #expect(recentAll.results.count == 23)
         #expect((recentAll.outcome.warnings ?? []).isEmpty)
     }

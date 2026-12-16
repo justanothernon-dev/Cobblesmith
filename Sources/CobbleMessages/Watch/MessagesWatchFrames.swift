@@ -31,7 +31,7 @@ enum WatchInboxItem: Sendable {
     case overflow(String)
 }
 
-/// The `--chat` and `--events` choices, applied before an event enters a subscriber's inbox.
+/// The `--in` and `--events` choices, applied before an event enters a subscriber's inbox.
 struct WatchFilter: Sendable {
     let eventTypes: Set<WatchEventType>?
     let chats: Set<String>?

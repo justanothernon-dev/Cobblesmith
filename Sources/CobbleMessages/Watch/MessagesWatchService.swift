@@ -22,7 +22,7 @@ public struct MessagesWatchService: Sendable {
         self.now = now
     }
 
-    /// Resolves `--chat` first, subscribes, emits `ready`, then streams until `waitUntilCancelled` returns
+    /// Resolves `--in` first, subscribes, emits `ready`, then streams until `waitUntilCancelled` returns
     /// (exit 0), the watcher dies, or this subscriber's inbox overflows (both exit 5 after their warning line).
     public func run(
         _ options: MessagesWatchOptions = MessagesWatchOptions(),
@@ -91,7 +91,7 @@ public struct MessagesWatchService: Sendable {
         }
     }
 
-    /// Resolves every `--chat` target (Conversation ID, group title, Handle, or Contact name) before subscribing.
+    /// Resolves every `--in` target (Conversation ID, group title, Handle, or Contact name) before subscribing.
     /// Unlike single-target commands, a target may match several Conversations; all of them are watched.
     private func chatFilter(_ targets: [String]) async throws -> Set<String>? {
         guard !targets.isEmpty else { return nil }
@@ -100,7 +100,7 @@ public struct MessagesWatchService: Sendable {
             let target = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             let matches = try await chatMatches(target)
             guard !matches.isEmpty else {
-                let message = "No Conversation matched --chat \"\(target)\"."
+                let message = "No Conversation matched --in \"\(target)\"."
                 throw SmithError(code: "conversation_not_found", message: message, exitCode: .notFound)
             }
             ids.formUnion(matches)
@@ -176,7 +176,7 @@ private actor WatchSession {
         write(ready)
         if access != .granted {
             warn("contacts_degraded", "Contacts access is \(access.rawValue): participants carry Handles without "
-                + "names and --chat cannot match Contact names. Run cobble authorize to grant it.")
+                + "names and --in cannot match Contact names. Run cobble authorize to grant it.")
         }
     }
 

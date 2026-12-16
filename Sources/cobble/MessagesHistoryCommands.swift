@@ -3,44 +3,46 @@ import Foundation
 import SmithCore
 import CobbleMessages
 
-struct MessagesExtendedWindowOptions: ParsableArguments {
-    @Option(help: "Include Messages at or after this time.")
-    var since: String?
-
-    @Option(help: "Include Messages at or before this time.")
-    var before: String?
-
-    @Option(help: "Filter by sender: me, others, or target.")
-    var from: String?
-
-    @Option(help: "Opaque nextCursor value from the previous page.")
-    var cursor: String?
-}
-
-/// The `thread` subcommand (named to avoid shadowing `Foundation.Thread`).
-struct MessagesThread: CobbleCommand {
-    static let configuration = CommandConfiguration(commandName: "thread", abstract: "Read Turns in a Conversation.")
+struct MessagesGet: CobbleCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "get",
+        abstract: "Read one Conversation: its roster and latest Turns.",
+        discussion: """
+        Returns the latest 3 Turns, or every Turn inside a --since/--before window, at most 50 Messages per page; \
+        follow nextCursor for older history.
+        """
+    )
 
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesRead(self, read) }
-    @OptionGroup var window: MessagesExtendedWindowOptions
+    var route: CommandRoute {
+        let query = getOptions
+        return .messagesRead(self) { try await $0.get(query) }
+    }
 
     @Argument(help: "Conversation ID, Handle, Contact Card name, or group title.")
     var target: String
 
-    @Option(help: "Number of recent Turns to return (default: 3).")
-    var turns: Int?
+    @Option(help: "Latest Turns per page, 1-50 (default: 3).")
+    var limit: Int?
+
+    @Option(help: "Only Messages at or after this time.")
+    var since: String?
+
+    @Option(help: "Only Messages before this time; a date includes that whole day.")
+    var before: String?
+
+    @Option(help: "Only Messages from me, others, or target (the resolved person).")
+    var from: String?
+
+    @Option(help: "Opaque nextCursor value from the previous page.")
+    var cursor: String?
 
     func validate() throws {
-        if let turns, turns < 1 { throw ValidationError("--turns must be at least 1.") }
+        if let limit, !(1...50).contains(limit) { throw ValidationError("--limit must be between 1 and 50.") }
     }
 
-    var read: @Sendable (MessagesReadService) async throws -> SmithPage<MessagesOutcomeExtras, ConversationReadItem> {
-        let query = MessagesThreadOptions(
-            target: target, turns: turns, since: window.since, before: window.before,
-            from: window.from, cursor: window.cursor
-        )
-        return { try await $0.thread(query) }
+    var getOptions: MessagesGetOptions {
+        MessagesGetOptions(target: target, limit: limit, since: since, before: before, from: from, cursor: cursor)
     }
 }
 
@@ -48,8 +50,10 @@ struct Search: CobbleCommand {
     static let configuration = CommandConfiguration(abstract: "Search Message text across Conversations.")
 
     @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesRead(self, read) }
-    @OptionGroup var window: MessagesExtendedWindowOptions
+    var route: CommandRoute {
+        let query = searchOptions
+        return .messagesRead(self) { try await $0.search(query) }
+    }
 
     @Argument(help: "Case-insensitive text to find.")
     var query: String
@@ -60,32 +64,32 @@ struct Search: CobbleCommand {
     )
     var inTarget: String?
 
-    @Flag(help: "Include only Messages with attachments.")
+    @Option(help: "Only Messages at or after this time.")
+    var since: String?
+
+    @Option(help: "Only Messages before this time; a date includes that whole day.")
+    var before: String?
+
+    @Option(help: "Only Messages from me, others, or target (with --in).")
+    var from: String?
+
+    @Flag(help: "Only Messages with attachments.")
     var mediaOnly = false
 
-    @Option(help: "Maximum results per page (default: 10).")
+    @Option(help: "Results per page, 1-100 (default: 10).")
     var limit: Int?
 
-    var read: @Sendable (MessagesReadService) async throws -> SmithPage<MessagesOutcomeExtras, SearchHitItem> {
-        let query = MessagesSearchOptions(
-            query: query, inTarget: inTarget, from: window.from, since: window.since,
-            before: window.before, mediaOnly: mediaOnly, limit: limit, cursor: window.cursor
-        )
-        return { try await $0.search(query) }
+    @Option(help: "Opaque nextCursor value from the previous page.")
+    var cursor: String?
+
+    func validate() throws {
+        if let limit, !(1...100).contains(limit) { throw ValidationError("--limit must be between 1 and 100.") }
     }
-}
 
-struct Who: CobbleCommand {
-    static let configuration = CommandConfiguration(abstract: "Find Conversations for a Contact Card or Handle.")
-
-    @OptionGroup var options: CobbleOptions
-    var route: CommandRoute { .messagesRead(self, read) }
-
-    @Argument(help: "Contact Card name or Handle.")
-    var query: String
-
-    var read: @Sendable (MessagesReadService) async throws -> SmithPage<MessagesOutcomeExtras, WhoConversationItem> {
-        let query = query
-        return { try await $0.who(query: query) }
+    var searchOptions: MessagesSearchOptions {
+        MessagesSearchOptions(
+            query: query, inTarget: inTarget, from: from, since: since,
+            before: before, mediaOnly: mediaOnly, limit: limit, cursor: cursor
+        )
     }
 }

@@ -14,32 +14,32 @@ struct MessagesExtendedReadsAcceptanceTests {
         let now = Self.fixedNow
         let service = ExtendedReadsFixtures.makeThreadService(now: now, contactsStatus: .granted)
 
-        let byName = try await service.thread(MessagesThreadOptions(target: "Alex Rivera"))
+        let byName = try await service.get(MessagesGetOptions(target: "Alex Rivera"))
         #expect(byName.resolvedExitCode == .success)
         #expect(byName.results.count == 1)
         #expect(byName.results[0].turns.count == 3)
 
-        let oneTurn = try await service.thread(MessagesThreadOptions(target: "+14155550701", turns: 1))
+        let oneTurn = try await service.get(MessagesGetOptions(target: "+14155550701", limit: 1))
         #expect(oneTurn.results[0].turns.count == 1)
 
-        let fromMe = try await service.thread(MessagesThreadOptions(target: "+14155550701", turns: 50, from: "me"))
+        let fromMe = try await service.get(MessagesGetOptions(target: "+14155550701", limit: 50, from: "me"))
         let allFromMe = fromMe.results[0].turns.allSatisfy { $0.from.handle == "+14155550199" }
         #expect(allFromMe)
 
-        let emptyWin = try await service.thread(
-            MessagesThreadOptions(target: "iMessage;-;+14155550702", since: "1h")
+        let emptyWin = try await service.get(
+            MessagesGetOptions(target: "iMessage;-;+14155550702", since: "1h")
         )
         #expect(emptyWin.results[0].turns.isEmpty == true)
 
         do {
-            _ = try await service.thread(MessagesThreadOptions(target: "+14155559999"))
+            _ = try await service.get(MessagesGetOptions(target: "+14155559999"))
             Issue.record("Expected notFound error for missing conversation")
         } catch let error as SmithError {
             #expect(error.exitCode == .notFound)
         }
 
         do {
-            _ = try await service.thread(MessagesThreadOptions(target: "Jordan"))
+            _ = try await service.get(MessagesGetOptions(target: "Jordan"))
             Issue.record("Expected ambiguousTarget error for ambiguous name")
         } catch let error as SmithError {
             #expect(error.exitCode == .ambiguousTarget)
@@ -90,12 +90,12 @@ struct MessagesExtendedReadsAcceptanceTests {
         #expect(guids.count == 30)
 
         let service = ExtendedReadsFixtures.makeWhoService(contactsStatus: .granted)
-        let found = try await service.who(query: "Casey Morgan")
+        let found = try await service.list(MessagesListOptions(with: "Casey Morgan", limit: 100))
         #expect(found.resolvedExitCode == .success)
         #expect(found.results.count == 30)
 
         do {
-            _ = try await service.who(query: "Jordan")
+            _ = try await service.list(MessagesListOptions(with: "Jordan"))
             Issue.record("Expected exit 10 on ambiguous who query")
         } catch let error as SmithError {
             #expect(error.exitCode == .ambiguousTarget)
@@ -105,7 +105,7 @@ struct MessagesExtendedReadsAcceptanceTests {
 
         let deniedService = ExtendedReadsFixtures.makeWhoService(contactsStatus: .denied)
         do {
-            _ = try await deniedService.who(query: "Casey Morgan")
+            _ = try await deniedService.list(MessagesListOptions(with: "Casey Morgan"))
             Issue.record("Expected exit 4 when Contacts access is denied")
         } catch let error as SmithError {
             #expect(error.exitCode == .permissionOrGuardBlocked)
@@ -113,14 +113,15 @@ struct MessagesExtendedReadsAcceptanceTests {
         }
     }
 
-    @Test("cobble messages CLI exposes thread, search, and who with expected flags")
-    func cliExposesThreadSearchAndWho() async throws {
+    @Test("cobble messages CLI exposes get, search, and list --with with expected flags")
+    func cliExposesGetSearchAndListWith() async throws {
         let binaryURL = try TestCLI.executable()
         let help = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "--help"])
         #expect(help.exitCode == 0)
-        #expect(help.stdout.contains("thread"))
+        #expect(help.stdout.contains("get"))
         #expect(help.stdout.contains("search"))
-        #expect(help.stdout.contains("who"))
+        let listHelp = try await TestProcess.run(executable: binaryURL, arguments: ["messages", "list", "--help"])
+        #expect(listHelp.stdout.contains("--with"))
 
         let searchHelp = try await TestProcess.run(
             executable: binaryURL,

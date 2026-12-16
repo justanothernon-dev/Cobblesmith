@@ -60,10 +60,10 @@ extension MessagesCoreReadsAcceptanceTests {
         let service = MessagesReadService(
             engine: engine, contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
         )
-        let page1 = try await service.recent(MessagesReadOptions(limit: 2))
+        let page1 = try await service.list(MessagesListOptions(limit: 2))
         #expect(page1.results.map(\.id) == [conv1.id, conv2.id])
         let cursor = try #require(page1.outcome.nextCursor)
-        let page2 = try await service.recent(MessagesReadOptions(limit: 2, cursor: cursor))
+        let page2 = try await service.list(MessagesListOptions(limit: 2, cursor: cursor))
         #expect(page2.results.map(\.id) == [undated.id])
         #expect(page2.outcome.nextCursor == nil)
 
@@ -77,13 +77,13 @@ extension MessagesCoreReadsAcceptanceTests {
         let service = makeS05FixtureService(now: now)
         let (streakChat, groupChat) = ("iMessage;-;+14155550202", "iMessage;+;chat203")
 
-        let unreadPage = try await service.unread(MessagesReadOptions())
+        let unreadPage = try await service.list(MessagesListOptions(unread: true))
         #expect(unreadPage.results.count == 1 && !unreadPage.results[0].turns.isEmpty)
         let unreadJSON = try renderJSON(unreadPage)
         #expect(!unreadJSON.contains("windowEmpty") && !unreadJSON.contains("reactionOnly"))
         #expect(!unreadJSON.contains("automated"))
 
-        let recentPage = try await service.recent(MessagesReadOptions())
+        let recentPage = try await service.list(MessagesListOptions())
         let streak = try #require(recentPage.results.first { $0.id == streakChat })
         #expect(streak.turns.flatMap(\.messages).count == 50)
         let recentJSON = try renderJSON(recentPage)
@@ -172,10 +172,10 @@ extension MessagesCatchUpTests {
         let service = MessagesReadService(
             engine: engine, contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
         )
-        let page1 = try await service.recent(MessagesReadOptions(limit: 2, since: sinceISO))
+        let page1 = try await service.list(MessagesListOptions(limit: 2, since: sinceISO))
         #expect(page1.results.count == 2)
         let cursor = try #require(page1.outcome.nextCursor)
-        let page2 = try await service.recent(MessagesReadOptions(limit: 2, since: sinceISO, cursor: cursor))
+        let page2 = try await service.list(MessagesListOptions(limit: 2, since: sinceISO, cursor: cursor))
         let allIDs = Set(page1.results.map(\.id) + page2.results.map(\.id))
         #expect(allIDs == Set([tieA.id, tieB.id, editedOld.id]))
         #expect(page2.outcome.nextCursor == nil)
@@ -207,7 +207,7 @@ extension MessagesOweLastSpeakerTests {
         let service = MessagesReadService(
             engine: engine, contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
         )
-        let page = try await service.owe(MessagesReadOptions(limit: 1))
+        let page = try await service.list(MessagesListOptions(owe: true, limit: 1))
         #expect(page.results.map(\.id) == [owed.id])
         #expect(page.outcome.nextCursor == nil)
 
@@ -226,14 +226,14 @@ extension CLIContractMessagesAcceptanceTests {
         defer { try? FileManager.default.removeItem(at: home) }
 
         let rejectedInvocations: [[String]] = [
-            ["messages", "unread", "--skip-reaction-only"],
-            ["messages", "unread", "--no-automated"],
-            ["messages", "unread", "--include-automated"],
-            ["messages", "unread", "--context-since", "24h"],
-            ["messages", "unread", "--all"],
-            ["messages", "unread", "--max-turn-messages", "0"],
-            ["messages", "recent", "--max-turn-messages", "101"],
-            ["messages", "thread", "+14155550101", "--max-turn-messages", "0"]
+            ["messages", "list", "--unread", "--skip-reaction-only"],
+            ["messages", "list", "--unread", "--no-automated"],
+            ["messages", "list", "--unread", "--include-automated"],
+            ["messages", "list", "--unread", "--context-since", "24h"],
+            ["messages", "list", "--unread", "--all"],
+            ["messages", "list", "--unread", "--max-turn-messages", "0"],
+            ["messages", "list", "--max-turn-messages", "101"],
+            ["messages", "get", "+14155550101", "--max-turn-messages", "0"]
         ]
         for args in rejectedInvocations {
             let output = try await TestCLI.runIsolated(binary, args, home: home.path)
@@ -244,7 +244,7 @@ extension CLIContractMessagesAcceptanceTests {
         }
 
         let historyCommands = try readSlice2Source("Sources/cobble/MessagesHistoryCommands.swift")
-        #expect(!historyCommands.contains("maxTurnMessages") && historyCommands.contains("var turns: Int?"))
+        #expect(!historyCommands.contains("maxTurnMessages") && historyCommands.contains("var limit: Int?"))
     }
 }
 
@@ -339,7 +339,7 @@ extension MessagesReadsContractAcceptanceTests {
         let service = MessagesReadService(
             engine: engine, contactResolver: ContactResolver(store: FixtureContactStore(status: .granted))
         )
-        let page = try await service.thread(MessagesThreadOptions(target: chatID))
+        let page = try await service.get(MessagesGetOptions(target: chatID))
         let attachments = try #require(page.results.first?.turns.first?.messages.first?.attachments)
         #expect(attachments.first(where: { $0.id == "att-1" })?.path == tempFile.path)
         #expect(attachments.first(where: { $0.id == "att-1" })?.loading == nil)
@@ -388,8 +388,8 @@ extension MessagesCoreReadsUnitTests {
             EngineReactionSnapshot(reactionKey: "😂", participantHandle: "+14155550802", isEmoji: true)
         ], names: ["+14155550801": "Alice", "+14155550802": "Bob"])
         try #require(grouped.count == 2)
-        #expect(grouped[0].emoji == "laugh" && grouped[0].count == 1 && grouped[0].senders == ["Alice"])
-        #expect(grouped[1].emoji == "😂" && grouped[1].count == 1 && grouped[1].senders == ["Bob"])
+        #expect(grouped[0].emoji == "laugh" && grouped[0].senders == ["Alice"])
+        #expect(grouped[1].emoji == "😂" && grouped[1].senders == ["Bob"])
 
         let modelsSource = try readSlice2Source("Sources/CobbleMessages/Reads/MessagesReadModels.swift")
         #expect(modelsSource.contains("struct MessageLinkItem"))

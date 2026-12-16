@@ -29,7 +29,7 @@ extension CommandRoute {
         _ action: @escaping (_ callerCwd: String) throws -> WriteAction
     ) -> CommandRoute {
         func invocation(_ config: SmithConfig, _ cwd: String) throws -> WriteInvocation {
-            try WriteInvocation(action(cwd), markRead: markRead, config: config)
+            WriteInvocation(try action(cwd), markRead: markRead, config: config)
         }
         return CommandRoute(
             domain: CobbleMessagesDomain.descriptor,

@@ -113,16 +113,14 @@ extension SQLiteChatStore {
         before: Date? = nil,
         conversationID: String? = nil
     ) throws -> [String: [String: Date]] {
-        let cutoff = max(1, MessagesFormatting.cocoaNanoseconds(since, rounding: .down))
-        let upperCutoff = before.map { MessagesFormatting.cocoaNanoseconds($0, rounding: .up) }
+        let bounds = NormalizedDateBounds(since: since, before: before)
         return try withReadOnlyDatabase { connection in
             let columns = try connection.columns(in: "message")
             var branches: [String] = []
             var bindings: [SmithSQLiteValue] = []
             if columns.contains("date_edited") {
                 let predicates = Self.changePredicates(
-                    column: "m.date_edited", cutoff: cutoff, upperCutoff: upperCutoff,
-                    conversationID: conversationID, into: &bindings
+                    column: "m.date_edited", bounds: bounds, conversationID: conversationID, into: &bindings
                 )
                 branches.append("""
                     SELECT j.chat_id, m.guid, m.date_edited AS changed
@@ -136,8 +134,7 @@ extension SQLiteChatStore {
                     ? "message AS m CROSS JOIN chat_message_join AS j ON j.message_id = m.ROWID"
                     : "chat_message_join AS j CROSS JOIN message AS m ON m.ROWID = j.message_id"
                 let predicates = Self.changePredicates(
-                    column: "m.date_retracted", cutoff: cutoff, upperCutoff: upperCutoff,
-                    conversationID: conversationID, into: &bindings
+                    column: "m.date_retracted", bounds: bounds, conversationID: conversationID, into: &bindings
                 )
                 branches.append("""
                     SELECT j.chat_id, m.guid, m.date_retracted AS changed
@@ -147,7 +144,7 @@ extension SQLiteChatStore {
             }
             guard !branches.isEmpty else { return [:] }
             let sql = """
-                SELECT chat.guid, changes.guid, MAX(changes.changed) FROM (
+                SELECT chat.guid, changes.guid, MAX(\(NormalizedDateBounds.normalized("changes.changed"))) FROM (
                     \(branches.joined(separator: "\nUNION ALL\n"))
                 ) AS changes
                 CROSS JOIN chat ON chat.ROWID = changes.chat_id
@@ -165,17 +162,11 @@ extension SQLiteChatStore {
 
     private static func changePredicates(
         column: String,
-        cutoff: Int64,
-        upperCutoff: Int64?,
+        bounds: NormalizedDateBounds,
         conversationID: String?,
         into bindings: inout [SmithSQLiteValue]
     ) -> String {
-        var clauses = ["\(column) >= ?"]
-        bindings.append(.integer(cutoff))
-        if let upperCutoff {
-            clauses.append("\(column) <= ?")
-            bindings.append(.integer(upperCutoff))
-        }
+        var clauses = [bounds.predicate(column, into: &bindings)]
         if let conversationID {
             clauses.append("j.chat_id = (SELECT ROWID FROM chat WHERE guid = ?)")
             bindings.append(.text(conversationID))
@@ -188,4 +179,82 @@ extension SQLiteChatStore {
     ) throws -> [String] {
         try connection.query(sql, bindings: bindings) { $0.string(at: 0) }.compactMap { $0 }
     }
+}
+
+extension SQLiteChatStore {
+    /// Each Conversation's latest original join date inside `[since, before)`, normalized to nanoseconds before
+    /// the maximum so a legacy seconds row never outranks a newer nanoseconds row. Recently Deleted stays out.
+    func windowActivity(since: Date?, before: Date) throws -> [ConversationActivity] {
+        try withReadOnlyDatabase { connection in
+            let joinColumns = try connection.columns(in: "chat_message_join")
+            let dateColumn = joinColumns.contains("message_date") ? "j.message_date" : "m.date"
+            let source = joinColumns.contains("message_date")
+                ? "chat_message_join AS j"
+                : "chat_message_join AS j CROSS JOIN message AS m ON m.ROWID = j.message_id"
+            let hideDeleted = try connection.tables().contains("chat_recoverable_message_join")
+                ? "AND NOT EXISTS (SELECT 1 FROM chat_recoverable_message_join r WHERE r.chat_id = j.chat_id)" : ""
+            var bindings: [SmithSQLiteValue] = []
+            let bounds = NormalizedDateBounds(since: since ?? Date(timeIntervalSinceReferenceDate: 0), before: before)
+            let predicate = bounds.predicate(dateColumn, into: &bindings)
+            let sql = """
+                SELECT chat.guid, chat.ROWID, MAX(\(NormalizedDateBounds.normalized(dateColumn))) FROM \(source)
+                CROSS JOIN chat ON chat.ROWID = j.chat_id
+                WHERE \(predicate) \(hideDeleted)
+                GROUP BY j.chat_id
+                """
+            return try connection.query(sql, bindings: bindings) { row -> ConversationActivity? in
+                guard let guid = row.string(at: 0), let rowId = row.int64(at: 1), let raw = row.int64(at: 2) else {
+                    return nil
+                }
+                return ConversationActivity(id: guid, rowId: rowId, latest: MessagesFormatting.cocoaDate(raw))
+            }.compactMap { $0 }
+        }
+    }
+}
+
+/// A half-open `[since, before)` range matched against both `chat.db` date encodings: legacy Cocoa seconds
+/// (`<= cocoaSecondsThreshold`) and current nanoseconds, so mixed-unit stores compare on one clock.
+struct NormalizedDateBounds {
+    let lowerNanoseconds: Int64
+    let upperNanoseconds: Int64?
+    let lowerSeconds: Int64
+    let upperSeconds: Int64?
+
+    init(since: Date, before: Date?) {
+        lowerNanoseconds = max(1, MessagesFormatting.cocoaNanoseconds(since, rounding: .down))
+        upperNanoseconds = before.map { MessagesFormatting.cocoaNanoseconds($0, rounding: .up) }
+        lowerSeconds = max(1, Int64(since.timeIntervalSinceReferenceDate.rounded(.down).clamped))
+        upperSeconds = before.map { Int64($0.timeIntervalSinceReferenceDate.rounded(.up).clamped) }
+    }
+
+    /// SQL turning a raw date column into nanoseconds.
+    static func normalized(_ column: String) -> String {
+        let threshold = MessagesFormatting.cocoaSecondsThreshold
+        return "(CASE WHEN \(column) BETWEEN -\(threshold) AND \(threshold) THEN \(column) * 1000000000 "
+            + "ELSE \(column) END)"
+    }
+
+    /// Two indexable ranges, one per encoding, so the column's own index still serves the lookup.
+    func predicate(_ column: String, into bindings: inout [SmithSQLiteValue]) -> String {
+        let threshold = MessagesFormatting.cocoaSecondsThreshold
+        var nanos = ["\(column) >= ?"]
+        bindings.append(.integer(max(lowerNanoseconds, threshold + 1)))
+        if let upperNanoseconds {
+            nanos.append("\(column) < ?")
+            bindings.append(.integer(upperNanoseconds))
+        }
+        var seconds = ["\(column) >= ?", "\(column) <= ?"]
+        bindings.append(.integer(lowerSeconds))
+        bindings.append(.integer(threshold))
+        if let upperSeconds {
+            seconds.append("\(column) < ?")
+            bindings.append(.integer(upperSeconds))
+        }
+        return "((\(nanos.joined(separator: " AND "))) OR (\(seconds.joined(separator: " AND "))))"
+    }
+}
+
+private extension Double {
+    /// Keeps extreme dates inside `Int64` so a far-future bound never traps.
+    var clamped: Double { Swift.min(Swift.max(self, -9_000_000_000_000_000_000), 9_000_000_000_000_000_000) }
 }

@@ -3,33 +3,15 @@ import SmithCore
 import SmithIdentity
 
 extension MessagesReadService {
-    public func who(
-        query: String
-    ) async throws -> SmithPage<MessagesOutcomeExtras, WhoConversationItem> {
-        let handles = try targetHandles(query)
-        let keys = Set(handles)
-        let conversations = try await engine.conversations(matchingHandles: handles).filter {
-            $0.loadError != nil || matches($0, handleKeys: keys)
+    /// IDs of every direct and group Conversation where a Handle, or any Handle on one resolved Contact Card,
+    /// is a non-self member. An unknown name exits `3`, an ambiguous card `10`, and missing Contacts `4`.
+    func memberConversationIDs(_ person: String) async throws -> Set<String> {
+        let handles = try targetHandles(person)
+        // A candidate that failed to load stays in, so its inline error shows instead of hiding a possible match.
+        let matches = try await engine.conversations(matchingHandles: handles).filter {
+            $0.loadError != nil || matches($0, handleKeys: handles)
         }
-        let ordered = MessagesReadService.newestFirst(conversations, options: MessagesReadOptions())
-        let resolved = resolveNames(ordered.flatMap { MessagesReadRendering.handles($0, messages: []) })
-        let renderer = MessagesReadRendering(names: resolved.names)
-        let items = ordered.map { conversation in
-            WhoConversationItem(
-                id: conversation.id, type: conversation.type,
-                title: MessagesReadRendering.nonEmptyTitle(conversation.title),
-                memberPreview: renderer.memberPreview(conversation),
-                participantCount: conversation.participants.count,
-                participants: renderer.participants(conversation),
-                lastMessageAt: conversation.timestamp.map(MessagesFormatting.timestampString),
-                unread: conversation.isUnread || conversation.isMarkedUnread,
-                error: conversation.loadError
-            )
-        }
-        let warnings = ordered.compactMap { conversation in
-            conversation.loadError.map { Self.warning(conversation.id, error: $0) }
-        }
-        return readPage(items, nextCursor: nil, warnings: warnings, contactsAccess: resolved.access)
+        return Set(matches.map(\.id))
     }
 
     struct Target {
@@ -83,7 +65,7 @@ extension MessagesReadService {
         return Target(conversation: match, handles: handles)
     }
 
-    private func targetHandles(_ query: String) throws -> Set<String> {
+    func targetHandles(_ query: String) throws -> Set<String> {
         let cleaned = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if HandleKeys.looksLikeHandle(cleaned) {
             return [contactResolver.normalizeHandle(cleaned)]

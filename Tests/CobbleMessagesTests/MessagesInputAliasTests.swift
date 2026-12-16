@@ -24,8 +24,8 @@ struct MessagesInputAliasTests {
         #expect(result.stdout.contains("--limit"))
     }
 
-    @Test("thread accepts --turns and rejects the retired --limit alias before reaching the host")
-    func threadTurnsReplacesLimitAlias() async throws {
+    @Test("get accepts --limit and rejects the retired --turns flag before reaching the host")
+    func getLimitReplacesTurns() async throws {
         let home = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cbl-limit-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -33,19 +33,19 @@ struct MessagesInputAliasTests {
         let isolated = ["COBBLE_APP_BUNDLE": "/tmp/missing-limit-\(UUID().uuidString)/Cobblesmith.app"]
         let target = "iMessage;-;+15550100181"
         let both = try await TestCLI.runIsolated(
-            TestCLI.executable(), ["messages", "thread", target, "--limit", "1"],
+            TestCLI.executable(), ["messages", "get", target, "--turns", "1"],
             home: home.path, environment: isolated
         )
         #expect(both.exitCode == SmithExitCode.usageError.rawValue)
         let alone = try await TestCLI.runIsolated(
-            TestCLI.executable(), ["messages", "thread", target, "--turns", "1"], home: home.path, environment: isolated
+            TestCLI.executable(), ["messages", "get", target, "--limit", "1"], home: home.path, environment: isolated
         )
         // Parsing passed: the isolated run reaches host routing and stops there.
         #expect(alone.exitCode == SmithExitCode.permissionOrGuardBlocked.rawValue)
         let aloneError = (try JSONSerialization.jsonObject(with: Data(alone.stdout.utf8)) as? [String: Any])?["error"]
             as? [String: Any]
         #expect(aloneError?["code"] as? String == "permission_host_missing")
-        let help = try await TestCLI.run(TestCLI.executable(), ["messages", "thread", "--help"])
-        #expect(help.stdout.contains("--turns") && !help.stdout.contains("--limit"))
+        let help = try await TestCLI.run(TestCLI.executable(), ["messages", "get", "--help"])
+        #expect(help.stdout.contains("--limit") && !help.stdout.contains("--turns"))
     }
 }

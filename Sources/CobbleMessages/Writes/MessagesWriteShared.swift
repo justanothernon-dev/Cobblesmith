@@ -19,68 +19,31 @@ enum MessagesWriteShared {
         [.usageError, .notFound, .ambiguousTarget].contains(error.exitCode)
     }
 
-    static func resolveHandles(_ raw: String, contactResolver: ContactResolver) throws -> [String] {
-        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { throw targetNotFound() }
-        if HandleKeys.looksLikeHandle(value) { return [contactResolver.normalizeHandle(value)] }
-        let card: ContactCard
-        do {
-            card = try contactResolver.resolveByName(value)
-        } catch let error as SmithError where error.exitCode == .ambiguousTarget {
-            throw ambiguous(error.candidates ?? [])
-        }
-        let handles = Set((card.phoneHandles + card.emailHandles).map(contactResolver.normalizeHandle)).sorted()
-        guard !handles.isEmpty else { throw targetNotFound() }
-        return handles
-    }
-
-    static func resolveConversationTarget(
-        _ raw: String, readEngine: any MessagesReadEngine, contactResolver: ContactResolver
-    ) async throws -> String {
+    /// Writes to an existing Conversation take its exact ID only: no title, name or Handle fallback, and a
+    /// Conversation that fails to load is refused before anything reaches Messages.
+    static func exactConversation(_ raw: String, readEngine: any MessagesReadEngine) async throws -> String {
         let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { throw targetNotFound() }
-        if let exact = try await readEngine.lookupConversation(query) { return exact.id }
-        if let titled = try await MessagesTargetMatching.resolveTitle(
-            query, engine: readEngine, contactResolver: contactResolver
-        ) {
-            return titled.id
-        }
-        if query.contains(";") { throw targetNotFound() }
-        let handles: [String]
-        do {
-            handles = try resolveHandles(query, contactResolver: contactResolver)
-        } catch let error as SmithError where error.exitCode == .notFound {
+        guard let exact = try await readEngine.lookupConversation(query), exact.id == query else {
             throw targetNotFound()
         }
-        let chats = try await readEngine.conversations(matchingHandles: Set(handles))
-        if let failed = chats.first(where: { $0.loadError != nil }), let error = failed.loadError {
-            throw SmithError(
-                code: error.code,
-                message: "Could not resolve target because candidate Conversation \(failed.id) failed to load: "
-                    + error.message,
-                exitCode: .runtimeOrUncertainFailure,
-                retrySafe: true
-            )
+        if let error = exact.loadError {
+            throw SmithError(code: error.code, message: "Conversation \(exact.id) failed to load: \(error.message)",
+                             exitCode: .runtimeOrUncertainFailure, retrySafe: true)
         }
-        let matches = MessagesTargetMatching.singleConversations(
-            chats, handles: Set(handles), normalize: contactResolver.normalizeHandle
-        )
-        guard let match = matches.first else { throw targetNotFound() }
-        guard matches.count == 1 else {
-            throw ambiguous(matches.sorted { $0.id < $1.id }.map {
-                SmithCandidate(id: $0.id, displayName: $0.title ?? $0.id, handles: $0.participants.map(\.handle))
-            })
-        }
-        return match.id
+        return exact.id
     }
 
-    static func ambiguous(_ candidates: [SmithCandidate]) -> SmithError {
+    static func ambiguous(
+        _ candidates: [SmithCandidate], hint: String = "Choose one candidate explicitly."
+    ) -> SmithError {
         SmithError(code: "ambiguous_target", message: "Multiple targets match.", exitCode: .ambiguousTarget,
-                   retrySafe: true, hint: "Choose one candidate explicitly.", candidates: candidates)
+                   retrySafe: true, hint: hint, candidates: candidates)
     }
 
     static func targetNotFound() -> SmithError {
-        SmithError(code: "target_not_found", message: "No matching target.", exitCode: .notFound, retrySafe: true)
+        SmithError(code: "target_not_found", message: "No Conversation has that exact ID.", exitCode: .notFound,
+                   retrySafe: true, hint: "Copy the quoted id from cobble messages list or get.")
     }
 
     static func messageNotFound() -> SmithError {
@@ -129,13 +92,19 @@ enum MessagesWriteShared {
 }
 
 extension MessagesWriteService {
-    static func requireMessage(_ identifier: String) throws {
+    public static func requireConversationID(_ identifier: String) throws {
+        guard !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SmithError(code: "usage_error", message: "Specify a Conversation ID.", exitCode: .usageError)
+        }
+    }
+
+    public static func requireMessage(_ identifier: String) throws {
         guard !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw SmithError(code: "usage_error", message: "Specify a Message ID.", exitCode: .usageError)
         }
     }
 
-    static func requireText(_ text: String) throws {
+    public static func requireText(_ text: String) throws {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw SmithError(code: "usage_error", message: "Specify nonempty text.", exitCode: .usageError)
         }
@@ -153,9 +122,7 @@ extension MessagesWriteService {
     }
 
     func conversation(_ raw: String) async throws -> String {
-        try await MessagesWriteShared.resolveConversationTarget(
-            raw, readEngine: readEngine, contactResolver: contactResolver
-        )
+        try await MessagesWriteShared.exactConversation(raw, readEngine: readEngine)
     }
 
     /// The exact requested part, which the engine returns only when `chat_message_join` places it in `target`.
@@ -198,25 +165,31 @@ extension MessagesWriteService {
     }
 }
 
+/// What one targeted dispatch did: `noOp` carries why nothing was sent, so no cleanup follows.
+enum EngineDispatchResult: Sendable, Equatable {
+    case applied
+    case noOp(String)
+}
+
 extension MessagesWriteService {
+    /// Adds a Reaction, or removes it with `remove`. Removal and an already-satisfied add never run cleanup, and
+    /// an explicit `markRead` with `remove` is a usage error.
     public func react(_ options: MessagesReactionOptions) async throws -> MessagesWritePage {
-        try await reaction(options, active: true)
-    }
-
-    public func unreact(_ options: MessagesReactionOptions) async throws -> MessagesWritePage {
-        try await reaction(options, active: false)
-    }
-
-    private func reaction(_ options: MessagesReactionOptions, active: Bool) async throws -> MessagesWritePage {
+        if options.remove && options.markRead != nil {
+            throw SmithError(code: "usage_error", message: "--mark-read does not apply with --remove.",
+                             exitCode: .usageError)
+        }
         try Self.requireMessage(options.messageId)
         let key = try Self.reactionKey(options.reaction)
+        let active = !options.remove
         let markRead = active ? options.markRead ?? config.messages.autoMarkRead : nil
         return try await single(target: options.target, message: options.messageId, cleanup: markRead,
                                 warning: active ? "react_unconfirmed" : "unreact_unconfirmed") { target, _ in
             let outcome = try await self.writeEngine.setReaction(
                 conversationId: target, messageId: options.messageId, reactionKey: key, active: active
             )
-            return outcome == .alreadySatisfied ? "The reaction was already in that state; nothing was sent." : nil
+            return outcome == .alreadySatisfied
+                ? .noOp("The Reaction was already in that state; nothing was sent.") : .applied
         }
     }
 
@@ -227,92 +200,51 @@ extension MessagesWriteService {
                                 warning: "edit_unconfirmed") { target, _ in
             try await self.writeEngine.editMessage(conversationId: target, messageId: options.messageId,
                                                    text: options.text)
-            return nil
+            return .applied
         }
     }
 
-    public func notifyAnyway(_ options: MessagesNotifyAnywayOptions) async throws -> MessagesWritePage {
-        try await single(target: options.target, warning: "notify_anyway_unconfirmed") { target, _ in
-            try await self.writeEngine.notifyAnyway(conversationId: target)
-            return nil
-        }
-    }
-
-    /// One targeted write. `dispatch` returns an optional hint; a guard it throws stays pre-dispatch (exit `4`)
-    /// while any other failure becomes an Uncertain Write.
+    /// One targeted write. A guard `dispatch` throws stays pre-dispatch (exit `4`) while any other failure becomes
+    /// an Uncertain Write; cleanup follows only an applied change.
     func single(
         target raw: String, message: String? = nil, cleanup enabled: Bool? = nil, warning: String,
-        dispatch: (String, EngineMessageSnapshot?) async throws -> String?
+        dispatch: (String, EngineMessageSnapshot?) async throws -> EngineDispatchResult
     ) async throws -> MessagesWritePage {
+        try Self.requireConversationID(raw)
         let target = try await conversation(raw)
         let snapshot = try await message.asyncMap { try await member($0, in: target) }
         try requireUnlocked()
-        let hint: String?
+        let result: EngineDispatchResult
         do {
-            hint = try await dispatch(target, snapshot)
+            result = try await dispatch(target, snapshot)
         } catch where !MessagesWriteShared.isPreDispatch(error) {
             let receipt = WriteReceiptItem(
                 conversationId: target, status: "uncertain", retrySafe: false, targetMessageId: message,
                 warning: warning, hint: "Check the Conversation before retrying.",
-                nextCommand: MessagesFormatting.threadCommand(for: target),
+                nextCommand: MessagesFormatting.getCommand(for: target),
                 error: .init(code: (error as? SmithError)?.code ?? warning,
                              message: MessagesWriteShared.describeError(error))
             )
             return .receipts([receipt], partialFailure: true)
         }
-        let result = await enabled.asyncMap { await cleanup(target, enabled: $0) }
-        return .receipts([.init(conversationId: target, status: "verified", targetMessageId: message,
-                                markedRead: result?.marked, warning: result?.warning, hint: hint)])
+        let receipt = WriteReceiptItem(conversationId: target, status: "verified", targetMessageId: message)
+        if case let .noOp(hint) = result { return .receipts([receipt.with(hint: hint)]) }
+        return await withCleanup(.receipts([receipt]), target: target, enabled: enabled ?? false)
     }
 
-    /// Sends a read receipt and verifies `chat.db` no longer shows the Conversation unread.
-    public func markRead(_ options: MessagesBatchTargetOptions) async throws -> MessagesWritePage {
-        try await batch("mark-read", options) { target in
-            try self.requireUnlocked()
-            var failure: (any Error)?
-            do {
-                try await self.writeEngine.sendReadReceipt(conversationId: target)
-            } catch where !MessagesWriteShared.isPreDispatch(error) {
-                failure = error // Beeper also throws on a readback timeout; chat.db decides.
-            }
-            let unread = try? await self.writeEngine.readObservation(conversationId: target) == .unread
-            guard unread == false else {
-                return WriteReceiptItem(conversationId: target, status: "uncertain", markedRead: false)
-                    .uncertain(warning: "mark_read_unconfirmed",
-                               hint: failure.map(MessagesWriteShared.describeError)
-                                   ?? "Check unread state in Messages.")
-            }
-            return .init(conversationId: target, status: "verified", markedRead: true)
-        }
-    }
-
-    public func mute(_ options: MessagesBatchTargetOptions) async throws -> MessagesWritePage {
-        try await setMuted(true, options)
-    }
-
-    public func unmute(_ options: MessagesBatchTargetOptions) async throws -> MessagesWritePage {
-        try await setMuted(false, options)
-    }
-
-    private func setMuted(_ muted: Bool, _ options: MessagesBatchTargetOptions) async throws -> MessagesWritePage {
-        try await batch(muted ? "mute" : "unmute", options) { target in
-            try self.requireUnlocked()
-            try await self.writeEngine.setMuted(conversationId: target, muted: muted)
-            return .init(conversationId: target, status: "verified")
-        }
-    }
-
-    /// Resolves and writes each target in turn on the Write Lane (see `sequential` for the phase rules).
-    func batch(
-        _ verb: String, _ options: MessagesBatchTargetOptions,
-        perTarget: (String) async throws -> WriteReceiptItem
-    ) async throws -> MessagesWritePage {
-        guard !options.targets.isEmpty else {
-            throw SmithError(code: "usage_error", message: "Specify at least one target.", exitCode: .usageError)
-        }
+    /// Sets one state field on each Conversation ID, each with its own Write Receipt. A missing or unreadable ID
+    /// fails alone and the rest continue; an already-satisfied state is verified without a toggle.
+    public func update(_ options: MessagesUpdateOptions) async throws -> MessagesWritePage {
+        try Self.validateUpdate(options)
         try requireUnlocked()
-        let warning = verb.replacingOccurrences(of: "-", with: "_") + "_unconfirmed"
-        return try await sequential(options.targets, describe: { ($0, nil) }, warning: warning, run: { raw in
+        let warning: String = switch options.field {
+        case .read(true): "mark_read_unconfirmed"
+        case .read(false): "mark_unread_unconfirmed"
+        case .muted(true): "mute_unconfirmed"
+        case .muted(false): "unmute_unconfirmed"
+        }
+        return try await sequential(options.targets, independent: true, describe: { ($0, nil) }, warning: warning,
+                                    run: { raw in
             let target: String
             do {
                 target = try await self.conversation(raw)
@@ -322,14 +254,70 @@ extension MessagesWriteService {
                     error: .init(code: error.code, message: error.message), candidates: error.candidates
                 )
             }
-            return try await perTarget(target)
+            switch options.field {
+            case .read(true): return try await self.markRead(target)
+            case .read(false): return try await self.markUnread(target)
+            case let .muted(muted): return try await self.setMuted(muted, target)
+            }
         })
+    }
+
+    public static func validateUpdate(_ options: MessagesUpdateOptions) throws {
+        guard !options.targets.isEmpty else {
+            throw SmithError(code: "usage_error", message: "Specify at least one Conversation ID.",
+                             exitCode: .usageError)
+        }
+        for target in options.targets { try requireConversationID(target) }
+        guard Set(options.targets).count == options.targets.count else {
+            throw SmithError(code: "usage_error", message: "Each Conversation ID may appear once.",
+                             exitCode: .usageError)
+        }
+    }
+
+    /// Sends a read receipt and verifies `chat.db` no longer shows the Conversation unread. An already-read
+    /// Conversation, or one with no incoming Message, is a verified no-op: no receipt is sent.
+    func markRead(_ target: String) async throws -> WriteReceiptItem {
+        let receipt = WriteReceiptItem(conversationId: target, status: "verified", read: true)
+        switch try await writeEngine.readObservation(conversationId: target) {
+        case .read: return receipt.with(hint: "Already read; nothing was sent.")
+        case .noIncomingRows: return receipt.with(hint: "No incoming Messages; no read receipt was sent.")
+        case .unread: break
+        }
+        try requireUnlocked()
+        var failure: (any Error)?
+        do {
+            try await writeEngine.sendReadReceipt(conversationId: target)
+        } catch where !MessagesWriteShared.isPreDispatch(error) {
+            failure = error // Beeper also throws on a readback timeout; chat.db decides.
+        }
+        let unread = try? await writeEngine.readObservation(conversationId: target) == .unread
+        guard unread == false else {
+            return receipt.uncertain(warning: "mark_read_unconfirmed",
+                                     hint: failure.map(MessagesWriteShared.describeError)
+                                         ?? "Check unread state in Messages.")
+        }
+        return receipt
+    }
+
+    /// Mute means permanent Hide Alerts. Beeper proves a positive mute, but it reads an unavailable preference
+    /// list as "not muted", so an unmute cannot be proved and stays uncertain.
+    func setMuted(_ muted: Bool, _ target: String) async throws -> WriteReceiptItem {
+        try requireUnlocked()
+        try await writeEngine.setMuted(conversationId: target, muted: muted)
+        let receipt = WriteReceiptItem(conversationId: target, status: "verified", muted: muted)
+        guard muted else {
+            return receipt.uncertain(warning: "unmute_unproved",
+                                     hint: "Messages cannot prove Hide Alerts is off; check it in the Conversation's "
+                                         + "details in Messages before retrying.")
+        }
+        return receipt
     }
 }
 
 extension MessagesWriteService {
-    static func unconfirmedCreation(conversationId: String?, hint: String) -> MessagesWritePage {
-        let next = conversationId.map(MessagesFormatting.threadCommand(for:)) ?? "cobble messages recent"
+    static func unconfirmedCreation(conversationId: String?, handles: [String], hint: String) -> MessagesWritePage {
+        let next = conversationId.map(MessagesFormatting.getCommand(for:))
+            ?? "cobble messages list --with \(MessagesFormatting.shellQuoted(handles.first ?? ""))"
         return .receipts([.init(conversationId: conversationId, status: "uncertain", retrySafe: false,
                                 warning: "create_thread_unconfirmed", hint: hint, nextCommand: next)],
                          partialFailure: true)
@@ -352,4 +340,5 @@ extension MessagesWriteService {
             if changed.count > 1 { return nil }
         }
         return nil
-    }}
+    }
+}

@@ -81,7 +81,7 @@ extension LiveBeeperMessagesWriteEngine {
 
     /// The service already refused failed and pending targets from its snapshot; this proves the exact part
     /// was retracted, and a part that cannot be read back stays uncertain.
-    func undoSend(conversationId: String, messageId: String) async throws {
+    func unsend(conversationId: String, messageId: String) async throws {
         try await perform { try await $0.deleteMessage(threadID: conversationId, messageID: messageId) }
         try await pollUntil(timeoutSeconds: 3, failureCode: "undo_send_unconfirmed",
                             message: "Unsent Message was not marked retracted in Messages database.") {
@@ -109,10 +109,6 @@ extension LiveBeeperMessagesWriteEngine {
 
     func setMuted(conversationId: String, muted: Bool) async throws {
         try await perform { try await $0.updateThread(threadID: conversationId, muted: muted) }
-    }
-
-    func notifyAnyway(conversationId: String) async throws {
-        try await perform { try await $0.notifyAnyway(threadID: conversationId) }
     }
 
     /// GUID-only SDK call: the service has already proved the Message joins exactly this one Conversation.

@@ -27,19 +27,17 @@ extension MessagesDocsSkillAcceptanceTests {
         _ = MessagesReadService.self
         _ = MessagesWatchService.self
         _ = MessagesWriteService.self
-        _ = MessagesReadOptions()
-        _ = MessagesThreadOptions(target: "iMessage;-;+14155550101")
+        _ = MessagesListOptions()
+        _ = MessagesGetOptions(target: "iMessage;-;+14155550101")
         _ = MessagesSearchOptions(query: "hello")
         _ = WatchEventType.allCases
         _ = MessagesWatchOptions()
         _ = MessagesSendOptions(target: "iMessage;-;+14155550101", texts: ["hi"])
         _ = MessagesNewOptions(recipients: ["+14155550101"], text: "hi")
-        _ = MessagesReplyOptions(target: "iMessage;-;+14155550101", messageId: "m-1", text: "hi")
         _ = MessagesReactionOptions(target: "iMessage;-;+14155550101", messageId: "m-1", reaction: "heart")
         _ = MessagesEditOptions(target: "iMessage;-;+14155550101", messageId: "m-1", text: "edited")
-        _ = MessagesUndoSendOptions(target: "iMessage;-;+14155550101", messageId: "m-1")
-        _ = MessagesBatchTargetOptions(targets: ["iMessage;-;+14155550101"])
-        _ = MessagesNotifyAnywayOptions(target: "iMessage;-;+14155550101")
+        _ = MessagesUnsendOptions(target: "iMessage;-;+14155550101", messageId: "m-1")
+        _ = MessagesUpdateOptions(targets: ["iMessage;-;+14155550101"], field: .read(true))
         _ = MessagesLoadAttachmentOptions(target: "iMessage;-;+14155550101", messageId: "m-1")
         _ = WriteReceiptItem(status: "verified")
 
@@ -67,7 +65,7 @@ extension MessagesDocsSkillAcceptanceTests {
 
         let formatting = try readSlice5File("Sources/CobbleMessages/MessagesFormatting.swift")
         #expect(formatting.contains("public enum MessagesFormatting"))
-        #expect(formatting.contains("public static func threadCommand("))
+        #expect(formatting.contains("public static func getCommand("))
         #expect(!formatting.contains("MessagesTimeParser"))
         #expect(!formatting.contains("ISO8601DateFormatter()"))
 
@@ -88,7 +86,7 @@ extension MessagesDocsSkillAcceptanceTests {
 
     private func verifySlice5DocsAndHygiene() throws {
         let skill = try readSlice5File("skills/messages/SKILL.md")
-        for required in ["load-attachment", "--turns", "reactionsOmitted", "links", "buttons"] {
+        for required in ["load-attachment", "--reply-to", "--expect-latest"] {
             #expect(skill.contains(required), "Missing \(required) in skills/messages/SKILL.md")
         }
         for retired in [
@@ -106,7 +104,7 @@ extension MessagesDocsSkillAcceptanceTests {
         #expect(standards.contains("MessagesHostCoordinator.swift"))
 
         let adr0005 = try readSlice5File("docs/adr/0005-the-consumer-owns-watch-state.md")
-        #expect(adr0005.contains("recent --since"))
+        #expect(adr0005.contains("list --since") && !adr0005.contains("recent --since"))
 
         let docsTest = try readSlice5File("Tests/CobbleMessagesTests/MessagesDocsSkillAcceptanceTests.swift")
         #expect(docsTest.contains("import CobbleMessages") && !docsTest.contains("@testable import CobbleMessages"))
@@ -148,7 +146,7 @@ extension MessagesSemanticScanTests {
         let searchHostMsgs = try readSlice5File("Sources/cobble/SearchHostSources+Messages.swift")
         #expect(searchHostMsgs.contains("index-scan"))
         let searchHost = try readSlice5File("Sources/cobble/SearchHostSources.swift")
-        #expect(searchHost.contains(#""messages", "thread""#))
+        #expect(searchHost.contains(#""messages", "get""#))
         #expect(searchHost.contains("--since") && searchHost.contains("--before"))
     }
 }
