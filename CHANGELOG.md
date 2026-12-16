@@ -2,6 +2,12 @@
 
 All notable changes to Cobblesmith are documented in this file.
 
+## Unreleased — One `cobble doctor` payload
+
+### Breaking Changes
+
+- **`cobble doctor --view` removed:** Passing it now fails with usage exit `2`. The one payload matches the former `summary` view, so `bundleIdentifier`, `appBundlePath`, `signingIdentity`, `entitlements`, `bundledSkills`, and the Reminders framework path and selector probes are no longer reported ([ADR 0012](docs/adr/0012-slim-single-json-output-contract.md)).
+
 ## Unreleased — Core pruning, schema and Scope Token retirement, and hardened Permission Host
 
 ### Breaking Changes

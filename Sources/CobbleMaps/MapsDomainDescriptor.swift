@@ -21,7 +21,7 @@ public enum CobbleMapsDomain {
     static func makeDescriptor(probeHealth: (@Sendable () -> MapsTransitBridgeHealth)? = nil) -> DomainDescriptor {
         DomainDescriptor(
             id: "maps", allowDirect: true,
-            inspectDiagnostics: { _, environment, _ in
+            inspectDiagnostics: { _, environment in
                 let health: MapsTransitBridgeHealth
                 if let probeHealth {
                     health = probeHealth()

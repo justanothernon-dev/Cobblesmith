@@ -73,10 +73,6 @@ Use `--view summary` or `--view full` on commands with detail views. Missing boo
 
 A batch that has failed items exits `5` with per-item results. A fatal error returns a top-level `error` object. On exit `5`, check which key is present before retrying.
 
-```bash
-cobble doctor --view full
-```
-
 ## Read and write Notes
 
 ```bash

@@ -68,7 +68,7 @@ public enum CobbleNotesDomain {
                 return [DomainAuthorizeOutcome(promptedKey: "notesAutomation", wasPrompted: prompt)]
             },
             validateConfig: { try NotesConfiguration.validate($0, url: $1) },
-            inspectDiagnostics: { mode, environment, _ in
+            inspectDiagnostics: { mode, environment in
                 let access = environment.inspectSnapshot(executionMode: mode).permissions.fullDiskAccess
                 let diagnostic = diagnose(
                     storeRootURL: storeRootURL ?? NotesStoreLocator.defaultStoreRootURL(),

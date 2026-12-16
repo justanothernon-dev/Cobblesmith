@@ -1,33 +1,19 @@
 ---
 name: search
 description: >-
-  Searches across Messages Conversations, Voice Memos, Photos Media Assets,
-  Calendar Events, and Reminders by meaning and exact words with cobble search,
-  manages the zero-plaintext Semantic Index (cobble search index), and
-  classifies text or images on-device with cobble classify.
-  Use when a lookup spans multiple Apple apps, searches by meaning,
-  or runs structured yes/no, choice, or rubric classification
-  on-device. Not for exact single-domain operator searches or writing to Apple
-  apps, which belong to each domain's skill.
+  Finds Apple Messages, Voice Memos, Photos Media Assets, Calendar Events, and
+  Reminders by meaning and exact words with cobble search, manages its Semantic
+  Index, and classifies text or images on-device with cobble classify. Use when a
+  lookup spans Apple apps or depends on meaning, or for a yes/no, choice, or
+  rubric judgement made on this Mac. Not for exact single-app lookups or writes,
+  which belong to that app's skill.
 ---
 
-# Search and Classify
+# Search and classify
 
-Use `cobble search --help`, `cobble search index --help`, and `cobble classify --help` for flags. Search and default Decision 3.0 mini classification need `cobble-ml`. `cobble classify --engine apple` uses the system model directly. `cobble doctor` reports the runtime and **Model Listener** status without waking a dormant listener.
+Each command's `--help` lists its flags. Search and default classification need the `cobble-ml` runtime.
 
-## Cross-domain search (`cobble search`)
-
-- **Initialize once, then search directly.** An uninitialized **Semantic Index** returns `search_index_not_ready` (`retrySafe: true`) rather than starting a multi-minute initial backfill unasked: run `cobble search index sync` once first. After initialization, `cobble search` automatically runs a fast incremental delta sync across already-synced domains whenever a searched domain is older than `ml.searchAutoSyncAfterMinutes` (default `15` minutes in `~/.config/cobble/config.json`). Pass `--no-sync` to query the existing index without syncing.
-- **Retry incomplete text on demand.** Run `cobble search index sync --domain memos` to retry incomplete Voice Memo transcripts for unchanged records; automatic catch-up reuses existing index entries for those Memos. Photos reads refresh labels on each sync.
-- **Include exact words in the query.** Schema v4 ranks by meaning and boosts slices containing all query words via Keychain-keyed contentless FTS5. JSON `score` is still cosine similarity. If the exact-word key is unavailable, v4 search warns and ranks by meaning alone. For `search_index_key_locked`, unlock the login Keychain and retry sync. For `search_index_key_mismatch` or a v3 upgrade, run `cobble search index rebuild` with the Keychain unlocked. Add `--include-media` when rebuilding audio and image coverage.
-- **All five domains by default.** `cobble search` and `cobble search index sync` cover `messages`, `memos`, `photos`, `calendar`, and `reminders` (narrow with `--domain <csv>`). During a default sync with no `--domain`, domains lacking macOS privacy permission or configuration are skipped with a warning in `warning`; an explicit `--domain` fails closed with the permission error.
-- **Excluded Conversations.** Self-chats are never indexed. Agent threads and other numbers the owner uses go in `ml.searchExcludeConversations` in `~/.config/cobble/config.json` (a Conversation ID, or the Handle of a one-to-one Conversation); the next sync removes them from the index.
-- **How records are sliced and read back live.** The **Semantic Index** (`~/.local/state/cobble/semantic-index.sqlite`, `0600`, excluded from backups) holds zero **Message**, transcript, or caption text. Every result is hydrated live through the `Cobblesmith.app` **Permission Host**, and deleted items are removed automatically when readback reports them gone:
-  - `messages`: backfills full **Conversation** history in 3-hour / ~900-character **Turn** slices (`cursor:messages` keeps later syncs incremental). A match carries `spanStart` and `spanEnd` and hydrates the matching **Turns** from that time window rather than only the newest lines.
-  - `memos`: indexes Apple's embedded transcript when available, otherwise transcribes unindexed local recordings in memory with Parakeet Ultra (`--inline`, leaving no transcript cache file on disk).
-  - `photos`: indexes title, caption, keywords, named **Persons**, **Albums**, places, and Apple Photos' scene, document-type, and Live Text OCR categories (`--include-media` on `index sync` or `rebuild` adds GPU pixel and raw-audio vectors for uncaptioned media).
-  - `calendar`, `reminders`: index **Events** (5 years back to 2 years ahead) and **Reminders** (open and completed, with notes, tags, and **Subtasks**).
-- **Contact Cards are not indexed.** Look up people by name, **Handle**, or organization with `cobble contacts find` (see the [contacts skill](../contacts/SKILL.md)).
+## Search
 
 ```bash
 cobble search index sync
@@ -35,25 +21,38 @@ cobble search "dentist receipt" --since 1y --limit 10
 cobble search "airport pickup" --domain messages,calendar --since 2026-01-01 --before 2026-04-01
 ```
 
-Inspect hits from `cobble search "train receipt" --domain photos` before selecting Media Asset IDs. When asked to add the reviewed set to the existing Album, run `cobble photos album add "Receipts Review" --ids-from receipt-ids.txt` with the selected IDs saved in that file.
-See the [photos skill](../photos/SKILL.md) for Album review and batch edits.
+- Search covers `messages`, `memos`, `photos`, `calendar`, and `reminders`; narrow with `--domain`. Contact Cards are not indexed, so use the [contacts skill](../contacts/SKILL.md) to look up a person.
+- Run the sync once when a search returns `search_index_not_ready`; the first backfill takes several minutes. Later searches catch up stale domains by themselves (`ml.searchAutoSyncAfterMinutes`, default 15); pass `--no-sync` to skip that.
+- Results are read live through the Permission Host. A `messages` match carries `spanStart` and `spanEnd`, the time window of the matching Turns.
+- To change what the index holds or act on a hit, use that app's skill. For example, review Media Asset hits, then add the chosen ones to an Album with the [photos skill](../photos/SKILL.md).
 
 ## Writing high-signal queries
 
-- **Phrase queries like the text you want back.** Meaning search returns text that reads like the query, so write concrete words the record would contain rather than a label for them: `"thinking of you, when can I see you"` finds more than `"<name> flirting"`. Leave the Mac owner's name out, because their own lines are stored as `Me` and a name pulls in chats where other people greet them.
-- **Narrow before ranking.** Pass `--domain` with `--since` and `--before` (`30d`, `12h`, `2w`, `YYYY-MM-DD`, or ISO-8601) so SQLite filters slice timestamps before scoring vectors.
-- **Use `--rerank` for intent questions** ("did they confirm the time?"), where a surface match can outrank the real answer. Cached Decision 3.0 mini judges the top `3 × --limit` hits (20 to 50) and orders them by `rerankScore`. Any tail past 50 keeps the default search order. If reranking fails or the model is uncached, results keep that order and include a `warnings` entry.
-- **Use `cobble classify --jsonl` for your own judgement.** Similarity scores sit close together, so rank by order rather than a cutoff. When the question differs from the query, run two or three phrasings with a generous `--limit`, merge hits on `id` plus `spanStart`, write one `{"id":…,"text":…}` line per hit, and keep the `yes` answers from `cobble classify --jsonl hits.jsonl --schema noul --question "<the judgement>"`.
+- **Phrase the query like the text you want back.** `"thinking of you, when can I see you"` finds more than a label such as `"flirting"`. Leave the Mac owner's name out: their own lines are stored as `Me`, so a name pulls in chats where other people greet them.
+- **Include exact words.** Ranking is by meaning, with an exact-word boost for slices containing every query word. `score` is cosine similarity, so compare results by order rather than a cutoff.
+- **Narrow with `--since` and `--before`** (`30d`, `12h`, `2w`, `YYYY-MM-DD`, or ISO-8601).
+- **Add `--rerank` for intent questions** ("did they confirm the time?"). Decision 3.0 mini reorders the top hits by `rerankScore`; if it cannot run, the default order returns with a `warnings` entry.
+- **Judge many hits yourself** when your question differs from the query: run two or three phrasings with a generous `--limit`, merge hits on `id` plus `spanStart`, write one `{"id":…,"text":…}` line per hit, and keep the `yes` answers from `cobble classify --jsonl hits.jsonl --schema noul --question "Did they confirm the time?"`.
 
-## On-device classification (`cobble classify`)
+## Semantic Index
 
-`cobble classify` defaults to `--engine d3` (Decision 3.0 mini), which prints calibrated `probabilities` alongside `winner`. It loads the smallest bucket that fits, up to 1,536 text tokens. Use `--engine apple` for the on-device Foundation Models system model when you need a winner and the model is available on this Mac. Successful Apple results include `engine: "apple"` and `winner`, with probability, bucket, and revision fields omitted. Both engines accept text, images, `--photo-id`, and `--jsonl` batches.
+The Semantic Index stores vectors and keyed word hashes, never readable text. `cobble search index status` reports it without changing it.
 
-Choose the answer format.
+- `cobble search index sync --domain memos` retries Voice Memo transcripts that were incomplete.
+- `cobble search index sync --include-media` also indexes audio and image content, for items with no transcript or labels.
+- For `search_index_key_locked`, unlock the login Keychain and sync again. For `search_index_key_mismatch` or an old index version, run `cobble search index rebuild` with the Keychain unlocked.
+- A default sync skips domains without macOS permission and says so in `warning`; a named `--domain` fails with the permission error.
+- Self-chats are never indexed. To leave out other Conversations (agent threads, second numbers), list their Conversation IDs or one-to-one Handles in `ml.searchExcludeConversations` in `~/.config/cobble/config.json`, then sync.
 
-- `--schema choice`: 1 to 255 options as a JSON array of keys or an object mapping keys to descriptions.
-- `--schema noul`: binary `no` / `yes` gate (optional `{"no":"...","yes":"..."}` criteria).
-- `--schema score`: 2 to 10 ordered rubric levels, lowest first.
+## Classify
+
+| `--schema` | Answer | `--options` |
+| --- | --- | --- |
+| `noul` | `no` or `yes` | optional `{"no":"…","yes":"…"}` criteria |
+| `choice` | one of 1 to 255 options | JSON array of keys, or object of key to description |
+| `score` | one of 2 to 10 levels | ordered array, lowest first |
+
+The default `--engine d3` returns calibrated `probabilities` with the `winner` and reads up to 1,536 text tokens. `--engine apple` uses the system model, needs no download, and returns the `winner` only. Input is `--text`, `--text-file`, `--image`, `--photo-id`, or a `--jsonl` batch.
 
 ```bash
 cobble classify --engine apple --schema noul --question "Does this message ask for a reply?" --text "Checking if Thursday at 3pm still works."

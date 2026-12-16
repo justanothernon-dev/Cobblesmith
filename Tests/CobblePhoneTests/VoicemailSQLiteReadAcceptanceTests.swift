@@ -109,7 +109,7 @@ struct VoicemailSQLiteReadAcceptanceTests {
         let registry = DomainRegistry()
         CobbleVoicemailDomain.register(in: registry)
         let report = try DoctorService(environment: env, registry: registry)
-            .evaluate(executionMode: .permissionHost, view: .summary)
+            .evaluate(executionMode: .permissionHost)
         #expect(report.domainDiagnostics["voicemail"] != nil)
         #expect(env.requestContactsCallCount == 0 && env.requestAccessibilityCallCount == 0)
     }

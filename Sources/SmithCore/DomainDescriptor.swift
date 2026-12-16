@@ -116,7 +116,7 @@ public struct DomainDescriptor: Sendable {
     /// Builds the one warm service this domain keeps alive inside the Permission Host.
     public let makeWarmService: (@Sendable (WarmHostServiceContext) -> any Sendable)?
     public let inspectDiagnostics: (
-        @Sendable (DoctorExecutionMode, any SystemEnvironment, OutputView) -> [DomainDoctorDiagnostic]
+        @Sendable (DoctorExecutionMode, any SystemEnvironment) -> [DomainDoctorDiagnostic]
     )?
     public var hostHooks: DomainHostHooks
 
@@ -135,7 +135,7 @@ public struct DomainDescriptor: Sendable {
         hostIdleTimeout: (@Sendable (Data) -> String?)? = nil,
         makeWarmService: (@Sendable (WarmHostServiceContext) -> any Sendable)? = nil,
         inspectDiagnostics: (@Sendable (
-            DoctorExecutionMode, any SystemEnvironment, OutputView
+            DoctorExecutionMode, any SystemEnvironment
         ) -> [DomainDoctorDiagnostic])? = nil,
         hostHooks: DomainHostHooks = DomainHostHooks()
     ) {

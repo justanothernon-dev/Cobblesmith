@@ -8,7 +8,7 @@ public enum CobbleCallsDomain {
         id: "calls",
         writeLane: nil,
         allowDirect: false,
-        inspectDiagnostics: { mode, environment, _ in
+        inspectDiagnostics: { mode, environment in
             let access = environment.fullDiskAccessState(executionMode: mode)
             let diagnostic = CallsDoctorDiagnostic.inspect(
                 fullDiskAccess: access,

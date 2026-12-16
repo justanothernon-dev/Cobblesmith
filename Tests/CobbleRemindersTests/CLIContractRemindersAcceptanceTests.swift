@@ -66,8 +66,9 @@ struct CLIContractRemindersAcceptanceTests {
         #expect(store.mutations.map(\.completed) == [true])
     }
 
-    @Test("Doctor summary omits Reminders ObjC probes and empty diagnostic arrays")
-    func doctorSummaryOmitsRemindersProbesAndEmptyArrays() throws {
+    // Proves doctor leaves out Reminders selector probes, the framework path and empty diagnostic arrays.
+    @Test("Doctor omits Reminders ObjC probes and empty diagnostic arrays")
+    func doctorOmitsRemindersProbesAndEmptyArrays() throws {
         let probes = (1...40).map { idx in
             RemindersSelectorProbe(
                 capability: "subtasks", className: "REMReminderChangeItem",
@@ -82,7 +83,7 @@ struct CLIContractRemindersAcceptanceTests {
         )
         let messagesEmptyOrphans = DomainDescriptor(
             id: "messages",
-            inspectDiagnostics: { _, _, _ in
+            inspectDiagnostics: { _, _ in
                 [DomainDoctorDiagnostic(key: "orphanedMessagesPids", payload: Data("[]".utf8))]
             }
         )
@@ -92,24 +93,15 @@ struct CLIContractRemindersAcceptanceTests {
         ])
         let env = FixtureSystemEnvironment(snapshot: Self.doctorSnapshot)
 
-        let summaryData = try SmithRenderer.renderSingleton(
-            DoctorService(environment: env, registry: registry).evaluate(executionMode: .permissionHost, view: .summary)
+        let data = try SmithRenderer.renderSingleton(
+            DoctorService(environment: env, registry: registry).evaluate(executionMode: .permissionHost)
         ).stdout
-        let summaryObj = try #require(try JSONSerialization.jsonObject(with: summaryData) as? [String: Any])
-        #expect(summaryObj["orphanedMessagesPids"] == nil)
-        let summaryHealth = try #require(summaryObj["remindersRuntimeHealth"] as? [String: Any])
-        #expect(summaryHealth["probes"] == nil && summaryHealth["frameworkPath"] == nil)
-        #expect(summaryHealth["missingRequired"] == nil && summaryHealth["missingOptional"] == nil)
-        #expect(summaryHealth["frameworkLoaded"] as? Bool == true)
-
-        let fullData = try SmithRenderer.renderSingleton(
-            DoctorService(environment: env, registry: registry).evaluate(executionMode: .permissionHost, view: .full)
-        ).stdout
-        let fullObj = try #require(try JSONSerialization.jsonObject(with: fullData) as? [String: Any])
-        #expect((fullObj["orphanedMessagesPids"] as? [Int])?.isEmpty == true)
-        let fullHealth = try #require(fullObj["remindersRuntimeHealth"] as? [String: Any])
-        #expect((fullHealth["probes"] as? [[String: Any]])?.count == 40)
-        #expect(fullHealth["frameworkPath"] != nil && summaryData.count * 2 < fullData.count)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["orphanedMessagesPids"] == nil)
+        let runtime = try #require(object["remindersRuntimeHealth"] as? [String: Any])
+        #expect(runtime["probes"] == nil && runtime["frameworkPath"] == nil)
+        #expect(runtime["missingRequired"] == nil && runtime["missingOptional"] == nil)
+        #expect(runtime["frameworkLoaded"] as? Bool == true)
     }
 
     @Test("ReminderRecord assignment and section omit empty-string names and titles")

@@ -90,7 +90,7 @@ struct MapsPruningAcceptanceLockTests {
             #expect(result.exitCode == 2, "Expected exit 2 for `cobble \(args.joined(separator: " "))`")
         }
 
-        let doctor = try await TestCLI.runIsolated(bin, ["doctor", "--direct", "--view", "full"], home: home.path)
+        let doctor = try await TestCLI.runIsolated(bin, ["doctor", "--direct"], home: home.path)
         #expect(doctor.exitCode == 0, "Doctor stderr: \(doctor.stderr)")
         let json = try JSONSerialization.jsonObject(with: Data(doctor.stdout.utf8)) as? [String: Any]
         let maps = json?["maps"] as? [String: Any]

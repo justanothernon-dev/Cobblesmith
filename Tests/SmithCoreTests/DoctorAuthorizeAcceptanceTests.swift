@@ -31,7 +31,6 @@ struct DoctorAuthorizeAcceptanceTests {
         #expect(healthyReport.executionMode == .permissionHost)
         #expect(healthyReport.signatureKind == .localCertificate)
         #expect(healthyReport.phoneNumberMetadataReady == true)
-        #expect(healthyReport.bundledSkills == ["photos"])
         #expect(healthyReport.version == SmithCore.version)
         #expect(healthyReport.commit == SmithCore.buildCommit)
         #expect(healthyReport.remediations.isEmpty)

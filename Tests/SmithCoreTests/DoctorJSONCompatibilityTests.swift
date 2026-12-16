@@ -21,17 +21,17 @@ struct DoctorJSONCompatibilityTests {
 
     private static func registry(reporting pids: [Int32], remediations: [String] = []) -> DomainRegistry {
         DomainRegistry(descriptors: [
-            DomainDescriptor(id: "messages", inspectDiagnostics: { _, _, _ in
+            DomainDescriptor(id: "messages", inspectDiagnostics: { _, _ in
                 [DomainDoctorDiagnostic(key: "orphanedMessagesPids", payload: try? JSONEncoder().encode(pids),
                                         remediations: remediations)]
             })
         ])
     }
 
-    private func doctorJSON(_ registry: DomainRegistry, view: OutputView) throws -> [String: Any] {
+    private func doctorJSON(_ registry: DomainRegistry) throws -> [String: Any] {
         let report = try DoctorService(
             environment: FixtureSystemEnvironment(snapshot: Self.snapshot), registry: registry
-        ).evaluate(executionMode: .permissionHost, view: view)
+        ).evaluate(executionMode: .permissionHost)
         let data = try SmithRenderer.renderSingleton(report).stdout
         return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
@@ -39,42 +39,35 @@ struct DoctorJSONCompatibilityTests {
     @Test("A domain's inspectDiagnostics still fills the top-level orphanedMessagesPids doctor key")
     func domainDiagnosticFillsTopLevelOrphanKey() throws {
         let step = "Found orphaned hidden Messages process (PID 41001). Run cobble stop-host to reclaim."
-        let json = try doctorJSON(Self.registry(reporting: [41_001], remediations: [step]), view: .summary)
+        let json = try doctorJSON(Self.registry(reporting: [41_001], remediations: [step]))
 
         #expect(json["orphanedMessagesPids"] as? [Int] == [41_001])
         #expect(json["healthy"] as? Bool == false)
         #expect(json["remediations"] as? [String] == [step])
     }
 
-    @Test("With no orphans the key stays an empty list in --view full and drops from summary output")
-    func emptyOrphanListKeepsItsShape() throws {
-        let registry = Self.registry(reporting: [])
+    @Test("With no orphans the empty list drops from doctor output")
+    func emptyOrphanListIsOmitted() throws {
+        let json = try doctorJSON(Self.registry(reporting: []))
 
-        let full = try doctorJSON(registry, view: .full)
-        #expect((full["orphanedMessagesPids"] as? [Int])?.isEmpty == true)
-        #expect(full["healthy"] as? Bool == true)
-
-        let summary = try doctorJSON(registry, view: .summary)
-        #expect(summary["orphanedMessagesPids"] == nil)
-        #expect(summary["healthy"] as? Bool == true)
+        #expect(json["orphanedMessagesPids"] == nil)
+        #expect(json["healthy"] as? Bool == true)
     }
 
-    @Test("The ml object always carries its non-optional fields and omits absent optionals in both views")
+    @Test("The ml object always carries its non-optional fields and omits absent optionals")
     func mlObjectKeepsItsShapeWhenCobbleMLIsAbsent() throws {
-        for view in [OutputView.summary, .full] {
-            let json = try doctorJSON(Self.registry(reporting: []), view: view)
-            let mlReport = try #require(json["ml"] as? [String: Any])
-            #expect(mlReport["versionMatches"] as? Bool == false)
-            #expect((mlReport["traits"] as? [String])?.isEmpty == true)
-            #expect((mlReport["licenses"] as? [String])?.isEmpty == true)
-            #expect((mlReport["cachedModels"] as? [String])?.isEmpty == true)
-            #expect(mlReport["binaryPath"] == nil && mlReport["commit"] == nil)
-            let listener = try #require(mlReport["listener"] as? [String: Any])
-            #expect(listener["running"] as? Bool == false && listener["plistInstalled"] is Bool)
-            #expect(listener["pid"] == nil && listener["health"] == nil)
-            #expect((mlReport["semanticIndex"] as? [String: Any])?["present"] is Bool)
-            #expect(json["healthy"] as? Bool == true)
-        }
+        let json = try doctorJSON(Self.registry(reporting: []))
+        let mlReport = try #require(json["ml"] as? [String: Any])
+        #expect(mlReport["versionMatches"] as? Bool == false)
+        #expect((mlReport["traits"] as? [String])?.isEmpty == true)
+        #expect((mlReport["licenses"] as? [String])?.isEmpty == true)
+        #expect((mlReport["cachedModels"] as? [String])?.isEmpty == true)
+        #expect(mlReport["binaryPath"] == nil && mlReport["commit"] == nil)
+        let listener = try #require(mlReport["listener"] as? [String: Any])
+        #expect(listener["running"] as? Bool == false && listener["plistInstalled"] is Bool)
+        #expect(listener["pid"] == nil && listener["health"] == nil)
+        #expect((mlReport["semanticIndex"] as? [String: Any])?["present"] is Bool)
+        #expect(json["healthy"] as? Bool == true)
     }
 
     @Test("An installed cobble-ml reports its commit, traits and licenses, and only a commit mismatch is unhealthy")

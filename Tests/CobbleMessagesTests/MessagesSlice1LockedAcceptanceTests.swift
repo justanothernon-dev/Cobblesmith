@@ -111,7 +111,7 @@ extension LiveSecondaryMessagesRuntimeTests {
 }
 
 extension MessagesDoctorDiagnosticTests {
-    @Test("S-02: Doctor 3-arg inspectDiagnostics emits orphanedMessagesPids on full view and omits it on summary")
+    @Test("S-02: Doctor leaves an empty orphanedMessagesPids list out of its payload")
     func s02_orphanedPidsExcludeForeignLeases() throws {
         let snapshot = SystemSnapshot(
             bundleIdentifier: "dev.cobblesmith.Cobblesmith",
@@ -127,16 +127,11 @@ extension MessagesDoctorDiagnosticTests {
             bundledSkills: []
         )
         let registry = DomainRegistry(descriptors: [CobbleMessagesDomain.descriptor])
-        let full = try DoctorService(environment: FixtureSystemEnvironment(snapshot: snapshot), registry: registry)
-            .evaluate(executionMode: .permissionHost, view: .full)
-        #expect(full.orphanedMessagesPids.isEmpty)
-        let fullData = try SmithRenderer.renderSingleton(full).stdout
-        #expect(try #require(String(data: fullData, encoding: .utf8)).contains(#""orphanedMessagesPids""#))
-
-        let summary = try DoctorService(environment: FixtureSystemEnvironment(snapshot: snapshot), registry: registry)
-            .evaluate(executionMode: .permissionHost, view: .summary)
-        let summaryData = try SmithRenderer.renderSingleton(summary).stdout
-        #expect(!(try #require(String(data: summaryData, encoding: .utf8)).contains("orphanedMessagesPids")))
+        let report = try DoctorService(environment: FixtureSystemEnvironment(snapshot: snapshot), registry: registry)
+            .evaluate(executionMode: .permissionHost)
+        #expect(report.orphanedMessagesPids.isEmpty)
+        let data = try SmithRenderer.renderSingleton(report).stdout
+        #expect(!(try #require(String(data: data, encoding: .utf8)).contains("orphanedMessagesPids")))
 
         let descriptorSource = try readSource("Sources/CobbleMessages/MessagesDomainDescriptor.swift")
         #expect(!descriptorSource.contains("LiveSecondaryMessagesRuntime"))
