@@ -76,7 +76,7 @@ public struct ContactsSocialProfile: Encodable, Sendable, Equatable {
     }
 }
 
-/// Compact Contact Card returned by `cobble contacts find`.
+/// Compact Contact Card returned by `cobble contacts list`.
 public struct ContactsCompactCard: Encodable, Sendable, Equatable, Identifiable {
     public let id: String
     public let displayName: String
@@ -212,18 +212,16 @@ public struct ContactsOutcomeExtras: SmithDomainOutcomeExtras, Codable {
     }
 }
 
-/// Options for `cobble contacts find`.
-public struct ContactsFindOptions: Sendable, Equatable {
+/// Options for `cobble contacts list`.
+public struct ContactsListOptions: Sendable, Equatable {
     public let limit: Int?
     public let cursor: String?
     public let all: Bool
-    public let view: OutputView
 
-    public init(limit: Int? = nil, cursor: String? = nil, all: Bool = false, view: OutputView = .summary) {
+    public init(limit: Int? = nil, cursor: String? = nil, all: Bool = false) {
         self.limit = limit
         self.cursor = cursor
         self.all = all
-        self.view = view
     }
 }
 
@@ -263,12 +261,10 @@ public struct ContactsDeleteReceipt: Encodable, Sendable, Equatable {
 }
 
 extension ContactsCompactCard {
-    func projected(view: OutputView, phones: [ContactsLabeledPhone]) -> Self {
-        let full = view == .full
-        return Self(
-            id: id, displayName: displayName, givenName: full ? givenName : "", familyName: full ? familyName : "",
-            nickname: nickname, organizationName: organizationName,
-            phones: full ? phones : phones.map(\.withoutRedundantValue), emails: emails
+    func withPhones(_ phones: [ContactsLabeledPhone]) -> Self {
+        Self(
+            id: id, displayName: displayName, givenName: givenName, familyName: familyName,
+            nickname: nickname, organizationName: organizationName, phones: phones, emails: emails
         )
     }
 
@@ -281,20 +277,5 @@ extension ContactsCompactCard {
             },
             emails: card.labeledEmails.map { ContactsLabeledValue(label: $0.label, value: $0.value) }
         )
-    }
-}
-
-extension ContactsFullCard {
-    var summary: Self {
-        Self(
-            id: id, displayName: displayName, nickname: nickname, organizationName: organizationName,
-            phones: phones.map(\.withoutRedundantValue), emails: emails
-        )
-    }
-}
-
-private extension ContactsLabeledPhone {
-    var withoutRedundantValue: Self {
-        value == normalized ? Self(label: label, value: "", normalized: normalized) : self
     }
 }

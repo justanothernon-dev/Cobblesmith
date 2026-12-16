@@ -20,8 +20,8 @@ struct ContactsEdgeCaseTests {
         #expect(full.phones.map(\.normalized) == ["+12025550101"])
     }
 
-    @Test("find matches email substrings including domains and local parts case-insensitively")
-    func findMatchesEmailSubstrings() throws {
+    @Test("list matches email substrings including domains and local parts case-insensitively")
+    func listMatchesEmailSubstrings() throws {
         let card = ContactsFullCard(
             id: "c-email",
             displayName: "Pat Taylor",
@@ -29,9 +29,9 @@ struct ContactsEdgeCaseTests {
         )
         let service = ContactsService(repository: FixtureContactsRepository(cards: [card]))
 
-        #expect(try service.find(query: "@harborlabs.example").results.map(\.id) == ["c-email"])
-        #expect(try service.find(query: "p.taylor").results.map(\.id) == ["c-email"])
-        #expect(try service.find(query: "harborlabs").results.map(\.id) == ["c-email"])
+        #expect(try service.list(query: "@harborlabs.example").results.map(\.id) == ["c-email"])
+        #expect(try service.list(query: "p.taylor").results.map(\.id) == ["c-email"])
+        #expect(try service.list(query: "harborlabs").results.map(\.id) == ["c-email"])
     }
 
     @Test("update with a failed post-save readback is contact_write_unverified with retrySafe false in CLI JSON")
@@ -107,27 +107,56 @@ struct ContactsEdgeCaseTests {
         #expect(bare.message == "Apple Contacts rejected one or more Contact Card values.")
     }
 
-    @Test("get --view summary builds its card from compact fields with normalized phones")
-    func summaryCardUsesCompactFields() {
-        let native = CNMutableContact()
-        native.givenName = "Fixture"
-        native.jobTitle = "Extended field"
-        native.phoneNumbers = [
-            CNLabeledValue(label: CNLabelPhoneNumberiPhone, value: CNPhoneNumber(stringValue: "202.555.0101"))
-        ]
-        let card = LiveContactsRepository().summaryCard(native)
-        #expect(card.displayName == "Fixture" && card.jobTitle.isEmpty && card.groups.isEmpty)
-        #expect(card.phones.map(\.normalized) == ["+12025550101"] && card.phones.map(\.label) == ["iPhone"])
+    @Test("phones[] encodes one value key (E.164 when valid, raw otherwise) and omits blank labels")
+    func phonesEncodeSingleValueKeyWithoutNormalized() throws {
+        let card = ContactsFullCard(
+            id: "card-phones",
+            displayName: "Phone Fixture",
+            phones: [
+                ContactsLabeledPhone(label: "mobile", value: "(415) 555-0199", normalized: ""),
+                ContactsLabeledPhone(label: "", value: "ext 402", normalized: "")
+            ]
+        )
+        let service = ContactsService(repository: FixtureContactsRepository(cards: [card]))
+        let fetched = try #require(try service.get(id: "card-phones").results.first)
+        let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(fetched)) as? [String: Any])
+        let phones = try #require(json["phones"] as? [[String: Any]])
+        #expect(phones.count == 2)
+        #expect(phones[0]["label"] as? String == "mobile")
+        #expect(phones[0]["value"] as? String == "+14155550199")
+        #expect(phones[0]["normalized"] == nil)
+        #expect(phones[1]["label"] == nil)
+        #expect(phones[1]["value"] as? String == "ext 402")
+        #expect(phones[1]["normalized"] == nil)
+
+        // Empty or whitespace-only phone entries never emit "value":"" and are omitted from card phones[].
+        let emptyPhone = ContactsLabeledPhone(label: "mobile", value: "", normalized: "")
+        let whitespacePhone = ContactsLabeledPhone(label: "  ", value: "   ", normalized: "")
+        for blank in [emptyPhone, whitespacePhone] {
+            let blankJSON = try #require(
+                JSONSerialization.jsonObject(with: JSONEncoder().encode(blank)) as? [String: Any]
+            )
+            #expect(blankJSON["value"] == nil && blankJSON["normalized"] == nil)
+        }
+
+        let cardWithOnlyEmptyPhone = ContactsFullCard(
+            id: "card-empty-phone", displayName: "Empty Phone", givenName: "Empty",
+            phones: [emptyPhone, whitespacePhone]
+        )
+        let emptyCardJSON = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(cardWithOnlyEmptyPhone)) as? [String: Any]
+        )
+        #expect(emptyCardJSON["phones"] == nil)
     }
 
-    @Test("find validates --limit and --cursor even when --all is set")
-    func findAllStillValidatesLimitAndCursor() {
+    @Test("list validates --limit and --cursor even when --all is set")
+    func listAllStillValidatesLimitAndCursor() {
         let service = ContactsService(repository: FixtureContactsRepository(cards: []))
         #expect(throws: SmithError.self) {
-            _ = try service.find(query: "a", options: ContactsFindOptions(limit: 0, all: true))
+            _ = try service.list(query: "a", options: ContactsListOptions(limit: 0, all: true))
         }
         #expect(throws: SmithError.self) {
-            _ = try service.find(query: "a", options: ContactsFindOptions(cursor: "not-base64", all: true))
+            _ = try service.list(query: "a", options: ContactsListOptions(cursor: "not-base64", all: true))
         }
     }
 }
@@ -146,7 +175,7 @@ private final class RecordingRepository: ContactsRepository, @unchecked Sendable
     func authorizationStatus() -> ContactsAccessStatus { .granted }
     func hasNotesEntitlement() -> Bool { false }
     func fetchHandleCards() throws -> [ContactsCompactCard] { [] }
-    func fetchContact(id: String, includeExtended: Bool, includeNotes: Bool) throws -> ContactsFullCard? {
+    func fetchContact(id: String, includeNotes: Bool) throws -> ContactsFullCard? {
         id == card.id && !(missingAfterWrite && !operations.isEmpty) ? card : nil
     }
     func createContact(_ card: ContactsFullCard) throws -> String { card.id }

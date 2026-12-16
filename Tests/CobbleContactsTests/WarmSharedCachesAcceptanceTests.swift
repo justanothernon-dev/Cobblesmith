@@ -34,7 +34,7 @@ struct WarmSharedCachesAcceptanceTests {
         #expect(first.labeledPhones.map(\.normalized) == ["+14155550190", "+14155550191"])
         #expect(first.labeledEmails.map(\.label) == ["work"])
 
-        let found = try service.find(query: "Jordan")
+        let found = try service.list(query: "Jordan")
         #expect(found.results.count == 2)
         #expect(found.results.first(where: { $0.id == "card-1" })?.phones.map(\.label) == ["mobile", "work"])
         #expect(try service.duplicates().results.first?.handle == "+14155550190")
@@ -48,7 +48,7 @@ struct WarmSharedCachesAcceptanceTests {
             )
         ], notify: true)
 
-        #expect(try service.find(query: "Taylor").results.map(\.id) == ["card-3"])
+        #expect(try service.list(query: "Taylor").results.map(\.id) == ["card-3"])
         #expect(try resolver.resolveHandle("+14155550192").contact?.displayName == "Taylor Updated")
         #expect(store.enumerateCallCount == 2)
 

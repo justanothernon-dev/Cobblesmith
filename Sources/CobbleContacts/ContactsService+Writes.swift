@@ -4,9 +4,10 @@ import SmithCore
 extension ContactsService {
     public func create(_ request: ContactsCreateRequest) throws -> SmithPage<ContactsOutcomeExtras, ContactsFullCard> {
         try requirePermission()
-        try requireNotesEntitlement(for: request.note)
-        let identity = [request.givenName, request.familyName, request.nickname, request.organizationName]
-        guard identity.contains(where: { !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+        guard Self.hasIdentity(
+            givenName: request.givenName, familyName: request.familyName,
+            nickname: request.nickname, organizationName: request.organizationName
+        ) else {
             throw ContactsErrors.usage("Set a given name, family name, nickname, or organization.")
         }
 
@@ -17,7 +18,7 @@ extension ContactsService {
             jobTitle: request.jobTitle ?? "",
             phones: try newPhones(request.phones), emails: try newEmails(request.emails),
             addresses: request.addresses, urls: request.urls,
-            birthday: try ContactsBirthday.validated(request.birthday), note: request.note
+            birthday: try ContactsBirthday.validated(request.birthday)
         )
         if !request.allowDuplicate {
             try checkDuplicates(for: card)
@@ -31,13 +32,16 @@ extension ContactsService {
         _ request: ContactsUpdateRequest
     ) throws -> SmithPage<ContactsOutcomeExtras, ContactsUpdateReceipt> {
         try requirePermission()
+        try request.validate()
         let before = try existingCard(id: request.id)
-        try requireNotesEntitlement(for: request.note)
-        guard request.hasMutation else {
-            throw ContactsErrors.usage("Supply at least one field to update.")
-        }
 
         let expected = try applying(request, to: before)
+        guard Self.hasIdentity(
+            givenName: expected.givenName, familyName: expected.familyName,
+            nickname: expected.nickname, organizationName: expected.organizationName
+        ) else {
+            throw ContactsErrors.usage("Keep a given name, family name, nickname, or organization on the Contact Card.")
+        }
         guard !expected.changedFields(from: before).isEmpty else {
             // Supplied values already match: nothing to save, read back, or invalidate.
             return output(ContactsUpdateReceipt(id: before.id, changedFields: [], before: before, after: before))
@@ -59,15 +63,29 @@ extension ContactsService {
         return output(ContactsDeleteReceipt(id: card.id, displayName: card.displayName, deleted: true, card: card))
     }
 
+    private static func hasIdentity(
+        givenName: String?,
+        familyName: String?,
+        nickname: String?,
+        organizationName: String?
+    ) -> Bool {
+        [givenName, familyName, nickname, organizationName].contains {
+            !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
     private func applying(_ request: ContactsUpdateRequest, to before: ContactsFullCard) throws -> ContactsFullCard {
         var card = before
-        card.givenName = request.givenName ?? before.givenName
-        card.familyName = request.familyName ?? before.familyName
-        card.nickname = request.nickname ?? before.nickname
-        card.organizationName = request.organizationName ?? before.organizationName
-        card.jobTitle = request.jobTitle ?? before.jobTitle
-        card.note = request.note ?? before.note
-        if let birthday = request.birthday {
+        let cleared = Set(request.clear)
+        card.givenName = cleared.contains(.givenName) ? "" : (request.givenName ?? before.givenName)
+        card.familyName = cleared.contains(.familyName) ? "" : (request.familyName ?? before.familyName)
+        card.nickname = cleared.contains(.nickname) ? "" : (request.nickname ?? before.nickname)
+        card.organizationName = cleared.contains(.organization)
+            ? "" : (request.organizationName ?? before.organizationName)
+        card.jobTitle = cleared.contains(.jobTitle) ? "" : (request.jobTitle ?? before.jobTitle)
+        if cleared.contains(.birthday) {
+            card.birthday = nil
+        } else if let birthday = request.birthday {
             card.birthday = try ContactsBirthday.validated(birthday)
         }
 
@@ -99,12 +117,6 @@ extension ContactsService {
         }
     }
 
-    private func requireNotesEntitlement(for note: String?) throws {
-        if note != nil, !repository.hasNotesEntitlement() {
-            throw ContactsErrors.notesEntitlementRequired
-        }
-    }
-
     private func newPhones(_ values: [ContactsLabeledValue]) throws -> [ContactsLabeledPhone] {
         try values.map {
             let value = normalize($0.value)
@@ -122,16 +134,49 @@ extension ContactsService {
     }
 }
 
+public extension ContactsUpdateRequest {
+    /// Validates update flags before Permission Host or Contacts store handoff.
+    func validate() throws {
+        guard hasMutation else {
+            throw ContactsErrors.usage("Supply at least one field to update.")
+        }
+        let cleared = Set(clear)
+        let scalars: [(ContactsClearableField, String?)] = [
+            (.givenName, givenName),
+            (.familyName, familyName),
+            (.nickname, nickname),
+            (.organization, organizationName),
+            (.jobTitle, jobTitle),
+            (.birthday, birthday)
+        ]
+        for (field, value) in scalars {
+            guard let value else { continue }
+            if cleared.contains(field) {
+                throw ContactsErrors.usage("Cannot both set and --clear \(field.rawValue).")
+            }
+            if field != .birthday, value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw ContactsErrors.usage(
+                    "Use --clear \(field.rawValue) instead of an empty --\(field.rawValue) value."
+                )
+            }
+        }
+        if let birthday {
+            _ = try ContactsBirthday.validated(birthday)
+        }
+    }
+}
+
 private extension ContactsUpdateRequest {
     var hasMutation: Bool {
-        [givenName, familyName, nickname, organizationName, jobTitle, birthday, note].contains { $0 != nil }
+        [givenName, familyName, nickname, organizationName, jobTitle, birthday].contains { $0 != nil }
+            || !clear.isEmpty
             || !addPhones.isEmpty || !removePhones.isEmpty || !addEmails.isEmpty || !removeEmails.isEmpty
             || !addURLs.isEmpty || !removeURLs.isEmpty || !addAddresses.isEmpty || !removeAddresses.isEmpty
     }
 }
 
 enum ContactsField: String {
-    case givenName, familyName, nickname, organizationName, jobTitle, birthday, phones, emails, urls, addresses, note
+    case givenName, familyName, nickname, organizationName, jobTitle, birthday, phones, emails, urls, addresses
 }
 
 extension ContactsFullCard {
@@ -146,8 +191,7 @@ extension ContactsFullCard {
             (.phones, normalizedPhoneKeys(phones) != normalizedPhoneKeys(before.phones)),
             (.emails, normalizedEmailKeys(emails) != normalizedEmailKeys(before.emails)),
             (.urls, normalizedURLKeys(urls) != normalizedURLKeys(before.urls)),
-            (.addresses, addresses.map(\.comparable) != before.addresses.map(\.comparable)),
-            (.note, note != before.note)
+            (.addresses, addresses.map(\.comparable) != before.addresses.map(\.comparable))
         ]
         return comparisons.compactMap { field, changed in changed ? field : nil }
     }

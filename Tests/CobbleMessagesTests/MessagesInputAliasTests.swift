@@ -17,11 +17,11 @@ struct MessagesInputAliasTests {
         }
     }
 
-    @Test("contacts search is an alias of contacts find")
-    func contactsSearchAlias() async throws {
-        let result = try await TestCLI.run(TestCLI.executable(), ["contacts", "search", "--help"])
+    @Test("contacts list exposes --query and --limit after retiring find and search")
+    func contactsListReplacesFindAndSearch() async throws {
+        let result = try await TestCLI.run(TestCLI.executable(), ["contacts", "list", "--help"])
         #expect(result.exitCode == 0)
-        #expect(result.stdout.contains("--limit"))
+        #expect(result.stdout.contains("--query") && result.stdout.contains("--limit"))
     }
 
     @Test("thread accepts --turns and rejects the retired --limit alias before reaching the host")

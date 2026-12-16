@@ -6,6 +6,11 @@ private func nonEmpty<Value: Collection>(_ value: Value?) -> Value? {
     return value
 }
 
+private func nonEmpty(_ value: String?) -> String? {
+    guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    return value
+}
+
 extension ContactsLabeledValue {
     private enum CodingKeys: String, CodingKey {
         case label, value
@@ -20,14 +25,17 @@ extension ContactsLabeledValue {
 
 extension ContactsLabeledPhone {
     private enum CodingKeys: String, CodingKey {
-        case label, value, normalized
+        case label, value
+    }
+
+    var wireValue: String? {
+        nonEmpty(normalized) ?? nonEmpty(value)
     }
 
     public func encode(to encoder: Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encodeIfPresent(nonEmpty(label), forKey: .label)
-        try fields.encodeIfPresent(nonEmpty(value), forKey: .value)
-        try fields.encode(normalized, forKey: .normalized)
+        try fields.encodeIfPresent(wireValue, forKey: .value)
     }
 }
 
@@ -67,19 +75,16 @@ extension ContactsSocialProfile {
 
 extension ContactsCompactCard {
     private enum CodingKeys: String, CodingKey {
-        case id, displayName, givenName, familyName, nickname
-        case organizationName, phones, emails
+        case id, displayName, nickname, organizationName, phones, emails
     }
 
     public func encode(to encoder: Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(id, forKey: .id)
         try fields.encode(displayName, forKey: .displayName)
-        try fields.encodeIfPresent(nonEmpty(givenName), forKey: .givenName)
-        try fields.encodeIfPresent(nonEmpty(familyName), forKey: .familyName)
         try fields.encodeIfPresent(nonEmpty(nickname), forKey: .nickname)
         try fields.encodeIfPresent(nonEmpty(organizationName), forKey: .organizationName)
-        try fields.encodeIfPresent(nonEmpty(phones), forKey: .phones)
+        try fields.encodeIfPresent(nonEmpty(phones.filter { $0.wireValue != nil }), forKey: .phones)
         try fields.encodeIfPresent(nonEmpty(emails), forKey: .emails)
     }
 }
@@ -104,7 +109,7 @@ extension ContactsFullCard {
         try fields.encodeIfPresent(nonEmpty(organizationName), forKey: .organizationName)
         try fields.encodeIfPresent(nonEmpty(departmentName), forKey: .departmentName)
         try fields.encodeIfPresent(nonEmpty(jobTitle), forKey: .jobTitle)
-        try fields.encodeIfPresent(nonEmpty(phones), forKey: .phones)
+        try fields.encodeIfPresent(nonEmpty(phones.filter { $0.wireValue != nil }), forKey: .phones)
         try fields.encodeIfPresent(nonEmpty(emails), forKey: .emails)
         try fields.encodeIfPresent(nonEmpty(addresses), forKey: .addresses)
         try fields.encodeIfPresent(nonEmpty(urls), forKey: .urls)

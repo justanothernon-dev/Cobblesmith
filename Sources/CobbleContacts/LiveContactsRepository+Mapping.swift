@@ -39,16 +39,6 @@ extension LiveContactsRepository {
         )
     }
 
-    /// A card read with only `LiveContactStore.compactKeys`; it never touches an unfetched key.
-    func summaryCard(_ contact: CNContact) -> ContactsFullCard {
-        let compact = compactCard(contact, normalizePhones: true)
-        return ContactsFullCard(
-            id: compact.id, displayName: compact.displayName, givenName: compact.givenName,
-            familyName: compact.familyName, nickname: compact.nickname, organizationName: compact.organizationName,
-            phones: compact.phones, emails: compact.emails
-        )
-    }
-
     func fullCard(_ contact: CNContact, groups: [String], includeNotes: Bool) -> ContactsFullCard {
         let compact = compactCard(contact, normalizePhones: true)
         return ContactsFullCard(
