@@ -130,12 +130,20 @@ struct NotesSearchEngine {
 
     private var schema: NotesSchema { reader.schema }
 
+    /// Rows to fetch for one page: one past the scan budget when a content filter may reject rows, else one past
+    /// the page.
+    static func rowFetchLimit(_ query: NotesListQuery) -> Int {
+        let scanLimit = max(1, query.metadataScanLimit)
+        let page = min(max(query.limit, 1), NotesListQuery.maxLimit)
+        return (query.filtersContent ? scanLimit : min(page, scanLimit)) + 1
+    }
+
     func list(_ query: NotesListQuery) throws -> SmithPage<NotesListOutcomeExtras, NoteReadItem> {
         let accounts = try reader.scope.selection(query.account)
         let limit = min(max(query.limit, 1), NotesListQuery.maxLimit)
         let scanLimit = max(1, query.metadataScanLimit)
         let text = query.query?.trimmingCharacters(in: .whitespacesAndNewlines)
-        var filter = NotesNoteFilter(accountKeys: accounts.map(\.primaryKey), limit: scanLimit + 1)
+        var filter = NotesNoteFilter(accountKeys: accounts.map(\.primaryKey), limit: Self.rowFetchLimit(query))
         filter.folderKeys = try query.folder.map { try reader.folderKeys(matching: $0, in: accounts) }
         if !query.includeTrashed { filter.excludedFolderKeys = reader.trashFolderKeys }
         filter.pinnedOnly = query.pinnedOnly

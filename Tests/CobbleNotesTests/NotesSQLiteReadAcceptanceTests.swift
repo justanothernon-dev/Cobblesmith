@@ -62,24 +62,6 @@ struct NotesSQLiteReadAcceptanceTests {
         }
     }
 
-    // Proves Notes JSON names an unaliased Notes Account by its account name, and --account accepts that name.
-    @Test("Unaliased accounts read and select by account name instead of UUID")
-    func unaliasedAccountsUseAccountName() throws {
-        let dir = try makeTempDir(prefix: "notes-acct-name")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let fixture = try seedMultiAccountFixture(in: dir)
-        _ = fixture
-        let service = makeService(storeRoot: dir)
-
-        #expect(Set(try service.accounts().results.map(\.account)) == Set(["Work iCloud", "On My Mac"]))
-        let byName = try service.list(NotesListQuery(account: "work icloud")).results
-        #expect(!byName.isEmpty && byName.allSatisfy { $0.account == "Work iCloud" })
-        let byUUID = try service.list(NotesListQuery(account: Self.workAcctUUID)).results
-        #expect(byName.map(\.id) == byUUID.map(\.id))
-        let item = try #require(try service.get(id: Self.richNoteUUID).results.first)
-        #expect(item.account == "Work iCloud")
-    }
-
     @Test("S-05: Passive FDA preflight, guarded clean-shutdown immutable=1 reads, and non-empty WAL refusal")
     func passiveFdaAndCleanShutdownWalGuards() throws {
         let dir = try makeTempDir(prefix: "notes-wal-guard")

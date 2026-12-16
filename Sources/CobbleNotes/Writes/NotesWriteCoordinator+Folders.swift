@@ -18,7 +18,7 @@ extension NotesWriteCoordinator {
             let folder = try reader.regularFolder(target, account: account)
             guard !folder.isShared else { throw NotesErrors.folderShared }
             try reader.checkName(name, account: folder.accountKey, parent: folder.parentKey, except: folder.primaryKey)
-            var receipt = reader.folderReceipt(folder, action: "folder.rename")
+            var receipt = reader.folderReceipt(folder, action: "folder.update")
             receipt.name = name
             receipt.folderPath = [folder.parentKey.flatMap { reader.folders[$0]?.path }, name]
                 .compactMap { $0 }.joined(separator: "/")

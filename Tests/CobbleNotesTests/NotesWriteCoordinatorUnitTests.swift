@@ -178,6 +178,8 @@ extension NotesWriteCoordinatorUnitTests {
         #expect(renamed.results.first?.id == Self.dupPersonalFolderUUID)
         #expect(renamed.results.first?.name == "Release Plans")
         #expect(renamed.results.first?.account == "personal")
+        // The receipt action names the folder update verb.
+        #expect(renamed.results.first?.action == "folder.update")
         let trashed = try await harness.coordinator.trashFolder(target: "Release Plans", account: "personal")
         #expect(trashed.results.first?.id == Self.dupPersonalFolderUUID)
         #expect(trashed.results.first?.trashed == true)

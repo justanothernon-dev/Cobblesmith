@@ -62,7 +62,7 @@ struct NotesAccountResolver {
     }
 
     func label(for identifier: String, name: String) -> String {
-        aliasByIdentifier[identifier.uppercased()] ?? (name.isEmpty ? identifier : name)
+        aliasByIdentifier[identifier.uppercased()] ?? (Self.trimmed(name).isEmpty ? identifier : name)
     }
 
     func scope(in snapshot: NotesSQLSnapshot, schema: NotesSchema) throws -> NotesAccountScope {

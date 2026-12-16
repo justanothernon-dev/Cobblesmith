@@ -207,6 +207,20 @@ extension NotesShortcutsBridgeTests {
         #expect(!probe.inspect().availableActions.contains("SetChecklistItemChecked" + "LinkActionv2"))
     }
 
+    // Proves one Note Tag on both --add and --remove is refused before any Shortcut step runs.
+    @Test("A tag passed to both add and remove is a usage error")
+    func overlappingTagAddAndRemoveIsRefused() async throws {
+        let harness = try ShortcutsTestHarness()
+        defer { harness.cleanup() }
+        let bridge = harness.makeBridge()
+        await expectNotesSmithError("invalid_tag", exit: .usageError) {
+            _ = try await bridge.tag(
+                id: NotesWriteCoordinatorUnitTests.richNoteUUID, adding: ["Launch"], removing: ["#launch"]
+            )
+        }
+        #expect(harness.controller.runCount == 0)
+    }
+
     @Test("A v1 manifest is rejected and a missing v2 success marker is uncertain")
     func rejectsOldManifestAndMissingMarker() async throws {
         let harness = try ShortcutsTestHarness()
