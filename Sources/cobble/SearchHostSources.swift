@@ -44,7 +44,7 @@ struct SearchHostSources: Sendable {
         case .memos:
             return try await hydrateMemo(candidate)
         case .photos:
-            arguments = ["photos", "get", candidate.sourceID]
+            arguments = ["photos", "get", candidate.sourceID, "--compact"]
         case .calendar:
             arguments = ["calendar", "get", candidate.sourceID, "--view", "summary"]
         case .reminders:

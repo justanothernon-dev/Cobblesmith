@@ -153,6 +153,26 @@ struct EndOfCharterSyncTests {
             #expect(media.map(\.sourceID) == ["asset-1", "asset-2"])
             #expect(media[0].fingerprint.contains("2026-12-09T12:00:00Z"))
             #expect(media[1].fingerprint.contains("2026-12-10T15:00:00Z"))
+
+            let hydratedArgs = ArgCollector()
+            let hydrator = SearchHostSources { args in
+                await hydratedArgs.append(args)
+                return try Self.encodePage([.object([
+                    "id": .string("asset-1"),
+                    "originalFilename": .string("IMG_0001.HEIC"),
+                    "mediaKind": .string("image")
+                ])])
+            }
+            let outcome = try await hydrator.hydrate(SemanticHydrationCandidate(
+                itemKey: "photos::asset-1", domain: .photos, accountScope: "",
+                sourceID: "asset-1", score: 0.9
+            ))
+            #expect(await hydratedArgs.calls == [["photos", "get", "asset-1", "--compact"]])
+            guard case let .found(item) = outcome else {
+                Issue.record("Expected compact hydrated photo item")
+                return
+            }
+            #expect(item["id"]?.text == "asset-1" && item["persons"] == nil && item["exif"] == nil)
         }
     }
 
@@ -254,4 +274,9 @@ struct EndOfCharterSyncTests {
 private actor DocCollector {
     private(set) var sourceIDs: [String] = []
     func append(_ docs: [SemanticSourceDocument]) { sourceIDs += docs.map(\.sourceID) }
+}
+
+private actor ArgCollector {
+    private(set) var calls: [[String]] = []
+    func append(_ args: [String]) { calls.append(args) }
 }

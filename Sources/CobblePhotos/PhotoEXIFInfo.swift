@@ -21,7 +21,6 @@ public struct PhotoEXIFInfo: Encodable, Sendable, Equatable {
     public let meteringMode: Int?
     public let whiteBalance: Int?
     public let digitalZoomRatio: Double?
-    public let location: PhotoCoordinate?
     public let sampleRate: Int?
     public let trackFormat: Int?
 
@@ -42,7 +41,6 @@ public struct PhotoEXIFInfo: Encodable, Sendable, Equatable {
         meteringMode: Int? = nil,
         whiteBalance: Int? = nil,
         digitalZoomRatio: Double? = nil,
-        location: PhotoCoordinate? = nil,
         sampleRate: Int? = nil,
         trackFormat: Int? = nil
     ) {
@@ -62,7 +60,6 @@ public struct PhotoEXIFInfo: Encodable, Sendable, Equatable {
         self.meteringMode = meteringMode
         self.whiteBalance = whiteBalance
         self.digitalZoomRatio = digitalZoomRatio
-        self.location = location
         self.sampleRate = sampleRate
         self.trackFormat = trackFormat
     }
@@ -72,7 +69,7 @@ public struct PhotoEXIFInfo: Encodable, Sendable, Equatable {
             && aperture == nil && shutterSpeed == nil && focalLength == nil && focalLength35mm == nil
             && flashFired == nil && codec == nil && fps == nil && bitrate == nil
             && exposureBias == nil && meteringMode == nil && whiteBalance == nil && digitalZoomRatio == nil
-            && location == nil && sampleRate == nil && trackFormat == nil
+            && sampleRate == nil && trackFormat == nil
     }
 }
 

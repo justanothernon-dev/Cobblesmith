@@ -81,7 +81,7 @@ extension CobblePhotosSuite.PhotosAuditDocsAcceptanceTests {
         ]
         let absent: [[String]: [String]] = [
             ["photos", "list"]: ["--library", "--view", "--all", "--shared"],
-            ["photos", "get"]: ["--library", "--view"],
+            ["photos", "get"]: ["--library", "--view", "--compact"],
             ["photos", "people"]: ["--library", "--include-unnamed", "--unnamed-only", "--export-crops"],
             ["photos", "import"]: ["--library", "--dry-run"],
             ["photos", "update"]: [

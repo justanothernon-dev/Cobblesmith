@@ -34,7 +34,6 @@ struct PhotosResourceInventory {
                     meteringMode: row.integer("ZMETERINGMODE"),
                     whiteBalance: row.integer("ZWHITEBALANCE"),
                     digitalZoomRatio: row.number("ZDIGITALZOOMRATIO"),
-                    location: PhotosModelConstants.coordinate(row),
                     sampleRate: row.integer("ZSAMPLERATE"),
                     trackFormat: row.integer("ZTRACKFORMAT")
                 )

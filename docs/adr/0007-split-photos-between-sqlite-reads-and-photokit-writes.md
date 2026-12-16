@@ -17,11 +17,11 @@ status: accepted
 ## Consequences
 
 - Cobblesmith builds and runs on macOS 27 and retains support for Photo Libraries with macOS 26 and 27 database layouts.
-- Read commands (`libraries`, `query`, `get`, `albums`, `people`) run passively under Full Disk Access and accept `--library <path>` for external or backup **Photo Libraries**. `export`, `import`, `edit`, and `album` require Photos Read/Write consent and an available **System Photo Library**. When supplied, `--library` must resolve to the canonical system library path. Import also uses Full Disk Access for its SQLite and bundle duplicate check.
-- Library discovery checks the **System Photo Library**, `~/Pictures`, and any explicit `--library`. It rejects conflicting last-opened and conventional paths when the system preference is absent.
+- Read commands (`list`, `get`, `people`, `album list`) run passively under Full Disk Access against the **System Photo Library**. `export`, `score`, `import`, `update`, and `album create|add|remove` require Photos Read/Write consent and an available **System Photo Library**. Import also uses Full Disk Access for its SQLite and bundle duplicate check.
+- System Photo Library discovery resolves the designated **System Photo Library** from system preferences and rejects conflicting last-opened and conventional paths when the system preference is absent.
 - `export` defaults to `--variant current` (preserving adjustments when edited, or untouched originals when unedited, alongside `original` for complete multi-file Live Photo / RAW+JPEG sets and `preview` for compact visual-inspection JPEGs) and stays local-only unless `--download` opts into bounded iCloud downloads.
 - `import` inspects headers once via `ImageIO` and `AVFoundation` to automatically merge passed Live Photo pairs (`ContentIdentifier`) and RAW+JPEG pairs (matching stem and capture metadata), queries `Photos.sqlite` by exact byte size (`ZORIGINALFILESIZE`), and skips matching candidates in two fast public-API tiers: streamed `CryptoKit.SHA256` when local originals exist on disk, or `pixel dimensions + EXIF capture timestamp / video duration` (falling back to `pixel dimensions + original filename` when camera EXIF is absent) when originals are offloaded to iCloud.
-- `edit` supports favorite, hidden, creation date, location, caption, keywords, and star rating. Changes are validated before committing and the readback verifies the requested fields.
+- `update` supports favorite, hidden, creation date, location, caption, keywords, star rating, and repeatable `--clear` (`location`, `caption`, `keywords`, `rating`). Changes are validated before committing and the readback verifies the requested fields.
 
 ## Changelog
 

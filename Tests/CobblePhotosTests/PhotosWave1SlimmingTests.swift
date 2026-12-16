@@ -7,12 +7,15 @@ import Testing
 
 @Suite("Photos Wave 1 CLI Surface, JSON Payload Trims, and Skill Recipe Drift")
 struct PhotosWave1SlimmingTests {
-    @Test("Every cobble command snippet in skills/photos/SKILL.md parses cleanly through Cobble.parseAsRoot")
+    @Test("Every fenced and inline cobble snippet in skills/photos/SKILL.md parses cleanly through Cobble.parseAsRoot")
     func skillRecipesParseWithoutDrift() throws {
         let skillURL = PhotosCLITestHelper.repoRoot.appendingPathComponent("skills/photos/SKILL.md")
         let markdown = try String(contentsOf: skillURL, encoding: .utf8)
         let commands = Self.extractCobbleCommands(from: markdown)
-        #expect(commands.count >= 12, "Expected concrete cobble commands in skills/photos/SKILL.md")
+        #expect(commands.count >= 20, "Expected both fenced and inline cobble commands in skills/photos/SKILL.md")
+        #expect(commands.contains { $0.hasPrefix("cobble classify --photo-id ") })
+        #expect(commands.contains { $0.hasPrefix("cobble photos score --labels ") })
+        #expect(commands.contains("cobble authorize"))
         for command in commands {
             let tokens = Self.shellTokens(command)
             #expect(tokens.first == "cobble", "Unexpected recipe prefix: \(command)")
@@ -111,6 +114,35 @@ struct PhotosWave1SlimmingTests {
         #expect(calls[0].contains("--limit") && !calls[0].contains("--cursor"))
         #expect(calls[1].contains("--cursor") && calls[1].contains("c1"))
     }
+
+    @Test("Compact single-asset get (--compact) returns list summary shape without faces, EXIF, labels, or comments")
+    func compactGetSkipsHeavyDetailFieldsForSearchHydration() async throws {
+        let root = try Stage2DecoderSupport.makeTempDir(prefix: "cobble-compact-get")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try Self.seedTrimFixture(in: root)
+        try SyntheticSearchAndPlaceGenerator.createPSISearchDatabase(in: library, entries: [
+            PSIEntry(assetUUID: Self.videoID, category: 1203, text: "LIVE TEXT RECEIPT")
+        ])
+
+        let run = try await PhotosCLITestHelper.run(
+            ["photos", "get", Self.videoID, "--compact", "--direct"], systemLibrary: library
+        )
+        #expect(run.exitCode == 0, "\(run.stdout) \(run.stderr)")
+        let json = try PhotosCLITestHelper.parseJSON(run.stdout)
+        #expect(json["total"] == nil && json["warnings"] == nil)
+        let item = try #require((json["results"] as? [[String: Any]])?.first)
+        #expect(item["id"] as? String == Self.videoID)
+        #expect(item["originalFilename"] as? String == "22222222.MOV")
+        #expect(item["durationSeconds"] as? Double == 12.4)
+        #expect((item["sizeBytes"] as? NSNumber)?.int64Value == 9_876_543)
+        for heavy in ["persons", "searchLabels", "exif", "sharedComments", "burstMemberIds",
+                      "place", "originalAvailability", "dimensions", "width", "height", "filename"] {
+            #expect(item[heavy] == nil, "Compact hydration should omit \(heavy)")
+        }
+
+        let service = PhotosService(systemLibraryURL: library)
+        #expect(throws: SmithError.self) { _ = try service.getSummary(id: "00000000-0000-0000-0000-000000000000") }
+    }
 }
 
 extension PhotosWave1SlimmingTests {
@@ -198,7 +230,7 @@ extension PhotosWave1SlimmingTests {
         let exif = try #require(videoDetail["exif"] as? [String: Any])
         #expect(exif["flashFired"] as? Bool == true && exif["fps"] as? Double == 30.0)
         for dropped in ["creationDate", "duration", "durationSeconds", "orientation",
-                        "timezoneName", "timezoneOffsetSeconds"] {
+                        "timezoneName", "timezoneOffsetSeconds", "location"] {
             #expect(exif[dropped] == nil)
         }
     }
@@ -212,11 +244,30 @@ extension PhotosWave1SlimmingTests {
                 inFence.toggle()
                 continue
             }
-            if inFence, line.hasPrefix("cobble ") {
-                commands.append(line)
+            if inFence {
+                if line.hasPrefix("cobble ") { commands.append(line) }
+                continue
+            }
+            for snippet in Self.inlineBacktickSpans(in: line) where snippet.hasPrefix("cobble ") {
+                if snippet.contains("--help") || (snippet.contains("<") && snippet.contains(">")) {
+                    continue
+                }
+                commands.append(snippet)
             }
         }
         return commands
+    }
+
+    private static func inlineBacktickSpans(in line: String) -> [String] {
+        var spans: [String] = []
+        var remainder = line[...]
+        while let open = remainder.firstIndex(of: "`") {
+            let afterOpen = remainder.index(after: open)
+            guard let close = remainder[afterOpen...].firstIndex(of: "`") else { break }
+            spans.append(String(remainder[afterOpen..<close]))
+            remainder = remainder[remainder.index(after: close)...]
+        }
+        return spans
     }
 
     private static func shellTokens(_ command: String) -> [String] {

@@ -53,6 +53,14 @@ extension PhotosService {
             try captured.page(library: library)
         }
     }
+
+    /// Targeted single-asset summary read for `cobble search` live hydration, skipping faces, EXIF,
+    /// search-index labels, shared comments, and resource availability lookups.
+    public func getSummary(id: String) throws -> PhotosResult<PhotoAssetSummary> {
+        try read(command: "photos get") { catalog, _ in
+            try catalog.captureSummary(uuid: PhotosLibraryIdentityBridge.assetUUID(id))
+        }
+    }
 }
 
 struct PhotoQueryCandidate {
@@ -123,6 +131,22 @@ enum PhotoQuerySnapshot {
 }
 
 private extension PhotosCatalog {
+    func captureSummary(uuid: String) throws -> PhotoPage<PhotoAssetSummary> {
+        let sql = """
+            \(assetProjection(includeKeywords: false))
+            \(assetJoins) WHERE a.ZUUID = ? COLLATE NOCASE AND a.ZTRASHEDSTATE = 0
+            """
+        let assets = try store.rows(sql, [uuid], map: PhotoAssetSummary.init)
+        guard let asset = assets.first else {
+            throw SmithError(
+                code: "not_found",
+                message: "Media Asset not found in this Photo Library.",
+                exitCode: .notFound
+            )
+        }
+        return PhotoPage(items: [asset], total: nil)
+    }
+
     func captureDetail(uuid: String) throws -> PhotoDetailSnapshot {
         let sql = """
             \(assetProjection(includeKeywords: true)), \(schema.placeProjection) AS placeArchive

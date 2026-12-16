@@ -72,13 +72,19 @@ struct PhotosCLI: ParsableCommand {
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .host(domain: CobblePhotosDomain.descriptor, rendered) }
         @Argument(help: "Media Asset UUID or Photos local identifier.") var id: String
+        /// Internal flag used by `cobble search` hydration to fetch the compact `list` shape without
+        /// decoding faces, search labels, EXIF, shared comments, or burst members.
+        @Flag(help: .hidden) var compact = false
 
         func rendered(
             executionMode: DoctorExecutionMode,
             environment: any SystemEnvironment,
             host: WarmHostInvocation?
         ) throws -> PermissionHostOneShotResult {
-            try photosResponse(PhotosService().get(id: id))
+            if compact {
+                return try photosResponse(PhotosService().getSummary(id: id))
+            }
+            return try photosResponse(PhotosService().get(id: id))
         }
     }
 }
