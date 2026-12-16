@@ -103,7 +103,7 @@ struct PhoneAstraReviewFixesTests {
         #expect(seen.contains("null-date-1") && seen.contains("null-date-2"))
     }
 
-    @Test("Voicemail skips 16-byte TEXT UUIDs, pages across NULL dates, and rejects malformed/NaN transcripts")
+    @Test("Voicemail skips 16-byte TEXT UUIDs, pages across NULL dates, and ignores unused NaN confidence")
     func voicemailTextUUIDNullPagingAndMalformedTranscripts() throws {
         let store = try VoicemailFixtureBuilder(prefix: "cbl-f7")
         defer { store.cleanup() }
@@ -215,22 +215,31 @@ private extension PhoneAstraReviewFixesTests {
                 <key>$class</key><dict><key>CF$UID</key><integer>2</integer></dict>
                 <key>transcriptionString</key><string>Hello</string>
                 <key>confidence</key><real>nan</real>
+                <key>segments</key><dict><key>CF$UID</key><integer>3</integer></dict>
             </dict>
             <dict><key>$classname</key><string>VMVoicemailTranscript</string></dict>
+            <dict>
+                <key>$class</key><dict><key>CF$UID</key><integer>5</integer></dict>
+                <key>NS.objects</key>
+                <array><dict><key>CF$UID</key><integer>4</integer></dict></array>
+            </dict>
+            <dict>
+                <key>$class</key><dict><key>CF$UID</key><integer>6</integer></dict>
+                <key>substring</key><string>Hello</string>
+                <key>confidence</key><real>nan</real>
+            </dict>
+            <dict><key>$classname</key><string>NSArray</string></dict>
+            <dict><key>$classname</key><string>VMVoicemailTranscriptSegment</string></dict>
             """
         let nanID = "33333333-3333-4333-8333-333333333308"
         let nanArchive = try Self.binaryArchive(nanXML)
         try store.insertVoicemail(.init(uuidString: nanID, dateCreated: Self.baseDate, transcriptBlob: nanArchive))
-        do {
-            _ = try VoicemailTranscriptDecoder.decode(data: nanArchive, id: nanID)
-            Issue.record("Expected transcript_decode_failed on NaN confidence")
-        } catch let err as SmithError {
-            #expect(err.code == "transcript_decode_failed")
-        }
-        let softGet = try service.get(id: nanID)
-        #expect(softGet.results.first?.transcript == nil)
-        #expect(softGet.outcome.warnings?.first?.contains(nanID) == true)
-        _ = try SmithRenderer.renderList(softGet)
+        let decodedNan = try VoicemailTranscriptDecoder.decode(data: nanArchive, id: nanID)
+        #expect(decodedNan.text == "Hello")
+        let cleanGet = try service.get(id: nanID)
+        #expect(cleanGet.results.first?.transcript == "Hello")
+        #expect(cleanGet.outcome.warnings == nil)
+        _ = try SmithRenderer.renderList(cleanGet)
 
         let emptyText = try VoicemailArchiveFixtures.carrierArchive(text: "")
         #expect(try VoicemailTranscriptDecoder.decode(data: emptyText, id: nanID).text == "")

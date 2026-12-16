@@ -11,7 +11,7 @@ struct PhoneSkillRecipeDriftTests {
             .deletingLastPathComponent()
     }
 
-    @Test("Every cobble command snippet in skills/phone/SKILL.md parses through Cobble.parseAsRoot with zero errors")
+    @Test("Every cobble command snippet in skills/phone/SKILL.md parses into a real CobbleCommand")
     func phoneSkillCommandsParseCleanly() throws {
         let skillURL = repoRoot.appendingPathComponent("skills/phone/SKILL.md")
         let content = try String(contentsOf: skillURL, encoding: .utf8)
@@ -19,10 +19,25 @@ struct PhoneSkillRecipeDriftTests {
         #expect(!snippets.isEmpty, "Expected at least one cobble command snippet in skills/phone/SKILL.md")
 
         for snippet in snippets {
-            let args = Self.tokenize(snippet).dropFirst().map(Self.substitutePlaceholder)
-            #expect(throws: Never.self, "Failed to parse snippet `\(snippet)` -> \(Array(args))") {
-                _ = try Cobble.parseAsRoot(Array(args))
-            }
+            // Strip --help/-h so ArgumentParser validates real subcommands and flags instead of HelpCommand.
+            let args = Self.tokenize(snippet)
+                .dropFirst()
+                .filter { $0 != "--help" && $0 != "-h" }
+                .map(Self.substitutePlaceholder)
+            let parsed = try Cobble.parseAsRoot(Array(args))
+            let typeName = String(describing: type(of: parsed))
+            #expect(
+                typeName != "HelpCommand",
+                "Unexpected HelpCommand for `\(snippet)` -> \(Array(args))"
+            )
+            let isValidCommand = (parsed is any CobbleCommand)
+                || (parsed is PhoneCLI)
+                || (parsed is CallsCLI)
+                || (parsed is VoicemailCLI)
+            #expect(
+                isValidCommand,
+                "Expected concrete command for `\(snippet)` -> \(Array(args)), got \(typeName)"
+            )
         }
     }
 
@@ -45,20 +60,26 @@ struct PhoneSkillRecipeDriftTests {
         }
     }
 
-    /// Extracts `cobble ...` commands from fenced code blocks and inline backticks in markdown.
+    /// Extracts `cobble ...` commands from fenced code blocks (``` or ~~~) and inline backticks in markdown.
     private static func extractCobbleSnippets(from markdown: String) -> [String] {
         var snippets: [String] = []
-        var inFence = false
+        var activeFence: String?
         for rawLine in markdown.components(separatedBy: "\n") {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") {
-                inFence.toggle()
-                continue
-            }
-            if inFence {
-                if trimmed.hasPrefix("cobble ") {
+            if let fence = activeFence {
+                if trimmed.hasPrefix(fence) {
+                    activeFence = nil
+                } else if trimmed.hasPrefix("cobble ") {
                     snippets.append(trimmed)
                 }
+                continue
+            }
+            if trimmed.hasPrefix("```") {
+                activeFence = "```"
+                continue
+            }
+            if trimmed.hasPrefix("~~~") {
+                activeFence = "~~~"
                 continue
             }
             var index = rawLine.startIndex

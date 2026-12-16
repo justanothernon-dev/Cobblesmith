@@ -44,17 +44,6 @@ public enum VoicemailStorePaths {
     }
 }
 
-/// Single segment inside a decoded Apple Voicemail **Embedded Transcript**.
-public struct VoicemailTranscriptSegment: Codable, Sendable, Equatable {
-    public let text: String
-    public let confidence: Double?
-
-    public init(text: String, confidence: Double? = nil) {
-        self.text = text
-        self.confidence = confidence
-    }
-}
-
 /// Voicemail item emitted by `cobble phone voicemail list` and `cobble phone voicemail get`.
 public struct VoicemailItem: Codable, Sendable, Equatable {
     public let id: String

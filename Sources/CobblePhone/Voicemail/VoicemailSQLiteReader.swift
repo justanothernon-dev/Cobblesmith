@@ -8,7 +8,6 @@ struct VoicemailRawRow: Sendable {
     let recordUUID: Data?
     let from: String?
     let rawDate: Double
-    let rawModified: Double?
     let duration: Double
     let isRead: Int?
     let fileType: String?
@@ -16,8 +15,6 @@ struct VoicemailRawRow: Sendable {
     let provider: String?
     let messageType: Int?
     let recipient: String?
-    let transcriptionStatus: Int?
-    let transcriptType: String?
     let callUUID: Data?
     let hasTranscript: Bool
     let transcriptBlob: Data?
@@ -112,7 +109,6 @@ struct VoicemailSQLiteReader {
             recordUUID: strictBlob(row, "ZRECORDUUID"),
             from: row.string("ZFROM"),
             rawDate: row.double("ZDATECREATED") ?? 0,
-            rawModified: row.double("ZDATEMODIFIED"),
             duration: row.double("ZDURATION") ?? 0,
             isRead: row.int("ZISREAD"),
             fileType: row.string("ZFILETYPE"),
@@ -120,8 +116,6 @@ struct VoicemailSQLiteReader {
             provider: row.string("ZPROVIDER"),
             messageType: row.int("ZMESSAGETYPE"),
             recipient: row.string("ZRECIPIENT"),
-            transcriptionStatus: row.int("ZTRANSCRIPTIONSTATUS"),
-            transcriptType: row.string("ZTRANSCRIPTTYPE"),
             callUUID: strictBlob(row, "ZCALLUUID"),
             hasTranscript: (row.int("HASTRANSCRIPT") ?? 0) != 0,
             transcriptBlob: row.data("TRANSCRIPTBLOB")
@@ -171,7 +165,7 @@ struct VoicemailSQLiteReader {
     }
 }
 
-/// Budgeted newest-first scan state for one `cobble voicemail search` call.
+/// Budgeted newest-first scan state for one `cobble phone voicemail list --query` call.
 struct VoicemailSearchScan {
     struct Match {
         let row: VoicemailRawRow

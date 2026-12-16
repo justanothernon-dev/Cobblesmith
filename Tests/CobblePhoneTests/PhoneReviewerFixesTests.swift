@@ -76,7 +76,6 @@ struct PhoneReviewerFixesTests {
             id: "11111111-2222-4333-8444-555555555555"
         )
         #expect(decoded.text == "Callback requested")
-        #expect(decoded.segments.count == 1)
 
         let allNullData = try Self.makeBinaryKeyedArchive(objectsBody: Self.allNullTranscriptXML)
         do {

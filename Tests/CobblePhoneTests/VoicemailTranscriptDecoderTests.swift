@@ -3,7 +3,7 @@ import Foundation
 import SmithCore
 import Testing
 
-@Suite("VoicemailTranscriptDecoder Archive, Segment Cap, and Error Tests")
+@Suite("VoicemailTranscriptDecoder Archive and Error Tests")
 struct VoicemailTranscriptDecoderTests {
     private static let sampleID = "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
 
@@ -16,32 +16,24 @@ struct VoicemailTranscriptDecoderTests {
         )
         let carrier = try VoicemailTranscriptDecoder.decode(data: carrierBlob, id: Self.sampleID)
         #expect(carrier.text == "Call back & confirm.")
-        #expect(carrier.confidence == 0.94)
-        #expect(carrier.segments.count == 2)
-        #expect(carrier.segments[0].text == "Call back")
-        #expect(carrier.segmentsTruncated == false)
 
         let ftBlob = try VoicemailArchiveFixtures.faceTimeCaptionArrayArchive(
             segments: [("Checking in", 0.9), ("about tomorrow.", 0.85)]
         )
         let faceTime = try VoicemailTranscriptDecoder.decode(data: ftBlob, id: Self.sampleID)
-        #expect(faceTime.text.contains("Checking in"))
-        #expect(faceTime.text.contains("about tomorrow."))
-        #expect(faceTime.segments.count == 2)
-        #expect(faceTime.segmentsTruncated == false)
+        #expect(faceTime.text == "Checking in about tomorrow.")
     }
 
-    @Test("S-10: Caps decoded segments at 2,000 and rejects corrupt, cyclic, or depth > 32 archives")
-    func enforcesSegmentCapAndRejectsMalformedArchives() throws {
+    @Test("S-10: Decodes large segment arrays and rejects corrupt, cyclic, or depth > 32 archives")
+    func decodesLargeArraysAndRejectsMalformedArchives() throws {
         let manySegments = (0..<2_050).map { ("word-\($0)", 0.9) }
         let hugeBlob = try VoicemailArchiveFixtures.carrierArchive(
             text: "Oversized transcript",
             confidence: 0.9,
             segments: manySegments
         )
-        let capped = try VoicemailTranscriptDecoder.decode(data: hugeBlob, id: Self.sampleID)
-        #expect(capped.segments.count == 2_000)
-        #expect(capped.segmentsTruncated == true)
+        let decoded = try VoicemailTranscriptDecoder.decode(data: hugeBlob, id: Self.sampleID)
+        #expect(decoded.text == "Oversized transcript")
 
         let badBlobs = [
             Data("not-a-plist".utf8),
