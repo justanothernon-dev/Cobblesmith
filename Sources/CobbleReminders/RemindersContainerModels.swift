@@ -15,6 +15,7 @@ public struct ReminderRecord: Codable, Sendable, Equatable {
     public let completionDate: String?
     public let dueDate: String?
     public let startDate: String?
+    public let creationDate: String?
     public let allDay: Bool?
     public let priority: String?
     public let flagged: Bool?
@@ -47,6 +48,7 @@ public struct ReminderRecord: Codable, Sendable, Equatable {
         completionDate: String? = nil,
         dueDate: String? = nil,
         startDate: String? = nil,
+        creationDate: String? = nil,
         allDay: Bool = false,
         priority: String? = nil,
         flagged: Bool = false,
@@ -78,6 +80,7 @@ public struct ReminderRecord: Codable, Sendable, Equatable {
         self.completionDate = completionDate
         self.dueDate = dueDate
         self.startDate = startDate
+        self.creationDate = creationDate
         self.allDay = allDay ? true : nil
         self.priority = priority == "none" ? nil : priority
         self.flagged = flagged ? true : nil

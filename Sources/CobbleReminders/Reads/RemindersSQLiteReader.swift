@@ -97,7 +97,7 @@ struct RemindersSQLiteReader {
         return counts + [
             "ZCKIDENTIFIER", "ZTITLE", "ZNOTES", "ZCOMPLETIONDATE", "ZPRIORITY", "ZFLAGGED",
             "ZISURGENTSTATEENABLEDFORCURRENTUSER", "ZDUEDATE", "ZDISPLAYDATEDATE", "ZTIMEZONE", "ZALLDAY",
-            "ZSTARTDATE", "ZPARENTREMINDER", "ZICSURL", "ZDUEDATEDELTAALERTSDATA", "ZCONTACTHANDLES"
+            "ZSTARTDATE", "ZCREATIONDATE", "ZPARENTREMINDER", "ZICSURL", "ZDUEDATEDELTAALERTSDATA", "ZCONTACTHANDLES"
         ]
     }
 
@@ -131,12 +131,24 @@ struct RemindersSQLiteReader {
         for window: RemindersWindowEvaluator, reminders: [SmithSQLiteRow], metadata: RemindersSQLiteMetadata
     ) -> Set<Int64> {
         let matching = Set(reminders.compactMap { row -> Int64? in
-            guard let key = row.key, let raw = row.double("ZDUEDATE") else { return nil }
+            guard let key = row.key else { return nil }
             let allDay = row.flag("ZALLDAY")
-            let date = allDay ? dates.allDayDate(raw) : timedDueDate(raw, row: row, hasAbsoluteAlarm:
-                metadata.alarms(key, dates: dates).contains { $0.absoluteDate != nil })
-            guard let date, window.contains(date, allDay: allDay, completed: row.flag("ZCOMPLETED")) else { return nil }
-            return key
+            let dueDate = row.double("ZDUEDATE").flatMap { raw in
+                allDay ? dates.allDayDate(raw) : timedDueDate(raw, row: row, hasAbsoluteAlarm:
+                    metadata.alarms(key, dates: dates).contains { $0.absoluteDate != nil })
+            }
+            let startDate = row.double("ZSTARTDATE").flatMap { raw in
+                allDay ? dates.allDayDate(raw) : RemindersReadDates.coreDataDate(raw)
+            }
+            let candidate = RemindersWindowEvaluator.Candidate(
+                dueDate: dueDate,
+                startDate: startDate,
+                creationDate: RemindersReadDates.coreDataDate(row.double("ZCREATIONDATE")),
+                earlyReminders: dueDate == nil ? [] : metadata.earlyAlerts(row),
+                allDay: allDay,
+                completed: row.flag("ZCOMPLETED")
+            )
+            return window.matchingDate(candidate) != nil ? key : nil
         })
 
         // Inline open Subtasks are shown on matching parents even when the child's own due date is outside the window.
@@ -166,7 +178,8 @@ struct RemindersSQLiteReader {
             parentId: parent?.uuid, parentTitle: parent?.string("ZTITLE"),
             completed: row.flag("ZCOMPLETED"), completionDate: dates.display(row.double("ZCOMPLETIONDATE")),
             dueDate: dueDate(row, allDay: allDay, alarms: alarms),
-            startDate: dates.display(row.double("ZSTARTDATE"), allDay: allDay), allDay: allDay,
+            startDate: dates.display(row.double("ZSTARTDATE"), allDay: allDay),
+            creationDate: dates.display(row.double("ZCREATIONDATE")), allDay: allDay,
             priority: RemindersPriority.name(row.int64("ZPRIORITY")), flagged: row.flag("ZFLAGGED"),
             urgent: row.flag("ZISURGENTSTATEENABLEDFORCURRENTUSER"),
             notes: row.string("ZNOTES").flatMap { $0.isEmpty ? nil : $0 },

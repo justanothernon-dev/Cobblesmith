@@ -19,28 +19,38 @@ extension RemindersCLI {
         @Flag(help: "Return all matching Reminders in one page.") var all = false
         @OptionGroup var viewOptions: CobbleViewOptions
 
-        func readOptions(defaultView: OutputView = .summary, beforeTodayOnly: Bool = false) -> RemindersReadOptions {
+        func readOptions(
+            defaultView: OutputView = .summary,
+            beforeTodayOnly: Bool = false,
+            includeCreatedToday: Bool = false
+        ) -> RemindersReadOptions {
             RemindersReadOptions(
                 list: list, account: account, allLists: allLists, section: section, tag: tag,
                 flaggedOnly: flagged, includeCompleted: completed, includeNotes: !noNotes,
                 includeSubtasks: !noSubtasks, beforeTodayOnly: beforeTodayOnly,
+                includeCreatedToday: includeCreatedToday,
                 limit: limit, cursor: cursor, all: all, view: viewOptions.view ?? defaultView
             )
         }
     }
 
     struct Today: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "List Reminders due today.")
+        static let configuration = CommandConfiguration(
+            abstract: "List Reminders due, starting, or with an active Early Reminder today."
+        )
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
         @OptionGroup var flags: ReadFlags
+        @Flag(help: "Also include open undated Reminders created today.") var createdToday = false
         func execute(_ service: RemindersReadService) throws -> SmithPage<RemindersOutcomeExtras, ReminderRecord> {
-            try service.today(options: flags.readOptions())
+            try service.today(options: flags.readOptions(includeCreatedToday: createdToday))
         }
     }
 
     struct Tomorrow: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "List Reminders due tomorrow.")
+        static let configuration = CommandConfiguration(
+            abstract: "List Reminders due, starting, or with an active Early Reminder tomorrow."
+        )
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
         @OptionGroup var flags: ReadFlags
@@ -50,7 +60,9 @@ extension RemindersCLI {
     }
 
     struct Week: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "List Reminders due in the next seven days.")
+        static let configuration = CommandConfiguration(
+            abstract: "List Reminders due, starting, or with an active Early Reminder in the next seven days."
+        )
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
         @OptionGroup var flags: ReadFlags
@@ -60,7 +72,9 @@ extension RemindersCLI {
     }
 
     struct Upcoming: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "List Reminders due in a number of days.")
+        static let configuration = CommandConfiguration(
+            abstract: "List Reminders due, starting, or with an active Early Reminder in a number of days."
+        )
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
         @OptionGroup var flags: ReadFlags
@@ -94,7 +108,9 @@ extension RemindersCLI {
     }
 
     struct Due: CobbleCommand {
-        static let configuration = CommandConfiguration(abstract: "List Reminders due in an explicit window.")
+        static let configuration = CommandConfiguration(
+            abstract: "List Reminders due, starting, or with an active Early Reminder in an explicit window."
+        )
         @OptionGroup var options: CobbleOptions
         var route: CommandRoute { .remindersRead(self, execute) }
         @OptionGroup var flags: ReadFlags

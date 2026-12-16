@@ -200,12 +200,7 @@ struct RemindersReadsUnitTests {
     }
 
     private func seed(_ fixture: RemindersSQLiteFixtureBuilder.FixturePaths, _ sql: String) throws {
-        var connection: OpaquePointer?
-        let store = fixture.storesDir.appendingPathComponent("Data-account1.sqlite")
-        let status = sqlite3_open_v2(store.path, &connection, SQLITE_OPEN_READWRITE, nil)
-        defer { sqlite3_close(connection) }
-        #expect(status == SQLITE_OK)
-        RemindersSQLiteFixtureBuilder.exec(try #require(connection), sql)
+        try RemindersSQLiteFixtureBuilder.seed(fixture, sql)
     }
 
     private func reader(_ fixture: RemindersSQLiteFixtureBuilder.FixturePaths) -> RemindersReadService {
